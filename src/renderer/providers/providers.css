@@ -1,0 +1,34 @@
+/* The default provider: three named choices in a row (the look of a goal's kinds, goals.css), each a name with its state
+   after it, and under them the banners for what the user has to do. */
+
+.provider-choice {
+  margin: 0;
+}
+
+/* A provider is one line: its mark is centred on the name. */
+.provider-option {
+  align-items: center;
+}
+
+.provider-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+}
+
+/* The banners stand under the choice they are about. */
+.provider-choice ~ .goal-banners {
+  margin: var(--s2) 0 0;
+}
+
+.provider-problem {
+  margin: var(--s2) 0 0;
+  color: var(--bad);
+  font-weight: 600;
+}
+
+/* A command to type, inside a banner's sentence. */
+.goal-banner-question code {
+  font: 400 var(--fs-1) / var(--lh-ui) var(--mono);
+}

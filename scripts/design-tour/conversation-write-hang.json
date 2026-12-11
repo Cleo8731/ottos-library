@@ -1,0 +1,3 @@
+[
+ {"name":"reteach-writing","about":"After Write my re-teach with the model never answering: the screen says the re-teach is being written","js":"await go('Review'); await waitForText('Write my re-teach'); await press('Write my re-teach', 2500)","wait":1000,"scrollAll":true}
+]

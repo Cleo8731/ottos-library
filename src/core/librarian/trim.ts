@@ -1,0 +1,102 @@
+// Move C, the second call (SN-8): after the general note is written, the older note it was split from is trimmed
+// to what the general note does not say, and gains the general note as a prerequisite. It is one more call of the
+// note writer's job (the same model and settings), and its answer has the note writer's shape, so the same code
+// checks hold: every claim's source was saved, every anchor has a claim, the planned prerequisites (the general
+// note among them) are in the note, and the front matter reads back. Git keeps the old text, so the trim can be undone.
+import { runModelCall, type CallResult } from "../calls/call.ts";
+import { defineShape } from "../calls/output-shape.ts";
+import { sourceTools } from "../sources/tools.ts";
+import type { SourceStore } from "../sources/store.ts";
+import type { PageDeps } from "../sources/page.ts";
+import type { CallDeps } from "../calls/call.ts";
+import type { ClaimsFile } from "../../shared/claims.ts";
+import type { Note } from "../../shared/notes.ts";
+import { withoutAnchors } from "./library-index.ts";
+import { writtenNoteSchema, writerProblems, type WriterCheckContext, type WrittenNote } from "./writer.ts";
+
+export interface TrimInput {
+  /** The older note, as it is now, and its claims file. */
+  older: Note;
+  olderClaims: ClaimsFile | null;
+  /** The general note the app has just written. */
+  general: Note;
+}
+
+const SYSTEM = `You are the note writer of a personal study app. A note in the learner's Library was written for one course and mixes the general idea with that course's own specifics. The app has just written a general note on the idea. Your job is to trim the older note: it keeps only what the general note does not say, so that the two notes read as one idea in two parts, with no overlap.
+
+What to keep and what to cut:
+- Cut what the general note already says: the general definition, the general example, the general traps, and the general reasons the idea matters.
+- Keep what is only about the older note's own course or setting: its own facts, its own example, its own traps, and the rules and details that hold only there. Keep the note's id, its title and its place in its course.
+- The trimmed note builds on the general note. Start it so the reader knows that: its first paragraph is the course's own statement of the idea, and the general note is listed in prerequisites. Link to the general note once, as [term](id), using the id you are given.
+- Keep the note's shape (a first paragraph, **Why it matters.**, **Definition.**, **Example.**, **Traps.**, **Related.**), each part now holding only what is specific. A part with nothing specific to say is one plain sentence that points to the general note.
+
+Claims. Every anchored sentence of the older note rests on a claim, listed in the request. Keep a claim (with the same basis, copied exactly) for each anchored sentence you keep. Number the anchors c1, c2, c3 in order again, and give every anchor a claim and every claim an anchor. Do not invent a quote, and do not add a claim that rests on a source the older note did not cite, unless you read it with search_sources or read_source first. A sentence you write yourself has no anchor.
+
+Keep every prerequisite and link the older note has, and add the general note to prerequisites. Give the finished note by calling the output tool.`;
+
+/** The claim lines the trim is shown: each claim's id and what it rests on. */
+function claimLines(claims: ClaimsFile | null): string[] {
+  if (claims === null) return ["(The note has no claims file.)"];
+  return claims.claims.map((c) => {
+    const b = c.basis;
+    if (b.kind === "quote") return `- ${c.id}: quote from ${b.source}${b.page === undefined ? "" : ` page ${b.page}`}: ${b.quote}${c.status === "disputed" ? " (disputed)" : ""}`;
+    if (b.kind === "computed") return `- ${c.id}: computed: ${b.detail}`;
+    return `- ${c.id}: reasoned from ${b.from.join(", ")}`;
+  });
+}
+
+export function trimPrompt(input: TrimInput): string {
+  const { older, general } = input;
+  const lines = [
+    `Trim the note ${older.id}, "${older.title}", written for the ${older.subject} course.`,
+    "",
+    `The general note the app has just written, ${general.id} "${general.title}" (the older note must build on it; do not repeat what it says):`,
+    withoutAnchors(general.body).trim().replace(/^/gm, "  > "),
+    "",
+    `The older note ${older.id} as it is now:`,
+    `Terms: ${older.terms.join(", ")}`,
+    `Study first: ${older.prerequisites.length === 0 ? "none" : older.prerequisites.join(", ")}`,
+    `A kind of: ${older.kindOf ?? "none"}`,
+    older.body.trim().replace(/^/gm, "  > "),
+    "",
+    "The claims its anchors rest on:",
+    ...claimLines(input.olderClaims),
+    "",
+    `Give the trimmed note by calling the output tool. Its prerequisites must include ${general.id}.`,
+  ];
+  return lines.join("\n");
+}
+
+/** The code checks of a trimmed note: the note writer's own, with the general note as a planned prerequisite. */
+export function trimContext(input: TrimInput, base: Pick<WriterCheckContext, "notes" | "sources" | "subjectCodes"> & { subjectCode: string }): WriterCheckContext {
+  return {
+    ...base,
+    noteId: input.older.id,
+    plannedPrerequisites: [...new Set([...input.older.prerequisites, input.general.id])],
+    subjectName: input.older.subject,
+    title: input.older.title,
+  };
+}
+
+export interface TrimDeps {
+  call: CallDeps;
+  sources: SourceStore;
+  page?: PageDeps;
+}
+
+/** Runs the trim. A result is a trimmed note that passed every code check of the note writer. */
+export async function runTrim(deps: TrimDeps, input: TrimInput, ctx: WriterCheckContext): Promise<CallResult<WrittenNote>> {
+  const result = await runModelCall(deps.call, {
+    job: "note_writer",
+    system: SYSTEM,
+    prompt: trimPrompt(input),
+    shape: defineShape({
+      name: "give_trimmed_note",
+      description: "Give the trimmed note: its terms, links, Markdown text with claim anchors, and the claims table.",
+      schema: writtenNoteSchema,
+      extraChecks: (out) => writerProblems(out, ctx),
+    }),
+    tools: sourceTools({ store: deps.sources, subject: ctx.subjectCode ?? ctx.noteId.slice(0, ctx.noteId.indexOf("-")), db: deps.call.db, reader: "writer", ...(deps.page === undefined ? {} : { page: deps.page }) }),
+  });
+  return result as CallResult<WrittenNote>;
+}

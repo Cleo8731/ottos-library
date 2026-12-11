@@ -1,0 +1,67 @@
+// The Learn mode's side of the bridge: the window asks, the lesson service answers, and
+// the service's progress messages are pushed to the window.
+import { BrowserWindow, ipcMain } from "electron";
+import type { PlanUsage } from "../core/calls/plan-usage.ts";
+import type { StudyDb } from "../core/db.ts";
+import { logEvent } from "../core/events.ts";
+import type { NoteStore } from "../core/notes/store.ts";
+import { advancedOptions } from "../core/options.ts";
+import type { CodeChecking } from "../core/containers/code-tool.ts";
+import { LessonService } from "../core/teach/lessons.ts";
+import { CHANNELS } from "../shared/api.ts";
+import type { FinishLessonResult, LearnList, OpenLessonResult, WriteLessonResult } from "../shared/learn.ts";
+import { backupNow } from "./backups.ts";
+
+/**
+ * `onStarted` is called with the concept after it is started (a lesson was finished): the Librarian then brings the
+ * next note forward, because one fewer written note is ahead of the user, and Review's first question for the
+ * concept is written.
+ */
+export function registerLearnBridge(db: StudyDb, studyDir: string, notes: NoteStore, usage?: PlanUsage, onStarted?: (noteId: string) => void, codeChecking?: CodeChecking): LessonService {
+  const service = new LessonService({
+    db,
+    studyDir,
+    notes,
+    ...(usage === undefined ? {} : { usage }),
+    ...(codeChecking === undefined ? {} : { codeChecking }),
+    // Settings > Advanced, read at each run, so a change applies the next time Learn is opened.
+    ahead: () => advancedOptions(db).lessonsAhead,
+    aheadInClass: () => advancedOptions(db).classLessonsAhead,
+    onEvent: (event) => {
+      for (const win of BrowserWindow.getAllWindows()) win.webContents.send(CHANNELS.learnEvent, event);
+    },
+    // A backup when a session ends (M13.3): finishing a lesson ends the study of that concept.
+    onFinished: ({ lessonId, noteId }) => {
+      onStarted?.(noteId);
+      void backupNow(`lesson ${lessonId} finished`).catch((e: unknown) => console.error("[backup] after a lesson:", e));
+    },
+  });
+
+  /** Writing ahead runs in the background; a failure is logged and the user meets it when they open the lesson. */
+  const writeAhead = (): void => {
+    service.prepareAhead().catch((e: unknown) => logEvent(db, "lesson_write_ahead_failed", { error: e instanceof Error ? e.message : String(e) }));
+  };
+
+  ipcMain.handle(CHANNELS.getLearnList, (): LearnList => service.list());
+  ipcMain.handle(CHANNELS.prepareLessons, (): void => writeAhead());
+  // The window is not trusted to send only what the bridge promises.
+  ipcMain.handle(CHANNELS.writeLesson, (_event, noteId: unknown): Promise<WriteLessonResult> | WriteLessonResult => {
+    if (typeof noteId !== "string") return { ok: false, message: "No concept was named." };
+    return service.write(noteId);
+  });
+  ipcMain.handle(CHANNELS.openLesson, (_event, noteId: unknown): Promise<OpenLessonResult> | OpenLessonResult => {
+    if (typeof noteId !== "string") return { ok: false, message: "No concept was named." };
+    return service.open(noteId);
+  });
+  ipcMain.handle(CHANNELS.saveLessonAnswers, (_event, lessonId: unknown, answers: unknown): void => {
+    if (typeof lessonId === "number") service.saveAnswers(lessonId, answers);
+  });
+  ipcMain.handle(CHANNELS.finishLesson, (_event, lessonId: unknown): FinishLessonResult => {
+    if (typeof lessonId !== "number") return { ok: false, message: "No lesson was named." };
+    const result = service.finish(lessonId);
+    // After a lesson ends, the next one is written ahead.
+    if (result.ok) writeAhead();
+    return result;
+  });
+  return service;
+}

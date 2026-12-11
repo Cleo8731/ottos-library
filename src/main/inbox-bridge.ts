@@ -1,0 +1,87 @@
+// The queue that takes files in (M40), on the main process's side: the window gives file, zip and folder paths, the main process
+// reads and takes each file in as a source (a zip's or folder's files one by one), and tells the window as each file's state
+// changes. The one queue of the app lives here. What follows from a file is the course's Materials' to decide
+// (materials-bridge.ts), which is told what became of each drop.
+import { BrowserWindow, ipcMain } from "electron";
+import { readFile, stat } from "node:fs/promises";
+import { basename } from "node:path";
+import type { StudyDb } from "../core/db.ts";
+import { scanCachePath } from "../core/notes/paths.ts";
+import { folderSource, kindOfPath, zipSource } from "../core/sources/bundle.ts";
+import { Inbox, type DropEntry, type EntryOutcome, type InboxFile } from "../core/sources/inbox.ts";
+import { removalProblem, removeOwnSource } from "../core/sources/remove.ts";
+import { ScanCache } from "../core/sources/scan-cache.ts";
+import type { SourceStore } from "../core/sources/store.ts";
+import { INBOX_CHANNELS as CH, type InboxItem, type RemoveSourceResult } from "../shared/inbox.ts";
+import { SUBJECT_CODE } from "../shared/subject-codes.ts";
+
+/** What a path on the computer is: a folder or a zip (opened when its turn comes), else a file. The path is kept, so the thing can be given again. */
+async function entryAt(path: string): Promise<DropEntry> {
+  const kind = await kindOfPath(path);
+  if (kind === "folder") return { type: "bundle", bundle: folderSource(path), from: path };
+  if (kind === "zip") return { type: "bundle", bundle: zipSource(path), from: path };
+  return { type: "file", file: fileAt(path), from: path };
+}
+
+/** A file by its path; a path that is not a regular file is refused when its turn comes. */
+function fileAt(path: string): InboxFile {
+  return {
+    name: basename(path),
+    read: async () => {
+      if (!(await stat(path)).isFile()) throw new Error("it is not a file");
+      return new Uint8Array(await readFile(path));
+    },
+  };
+}
+
+/**
+ * Gives the things at these paths to a course. Every file, zip and folder of the drop is queued and shown, so none is dropped
+ * without the user seeing it. The window is not trusted to send only what the bridge promises.
+ */
+export async function giveFiles(inbox: Inbox, subject: unknown, paths: unknown): Promise<void> {
+  if (typeof subject !== "string" || !SUBJECT_CODE.test(subject) || !Array.isArray(paths)) return;
+  const given = paths.filter((p): p is string => typeof p === "string" && p !== "");
+  if (given.length > 0) inbox.addDrop(subject, await Promise.all(given.map(entryAt)));
+}
+
+export interface InboxBridgeOptions {
+  /** The study folder, where the pages already read from scanned PDFs are kept. */
+  studyDir?: string;
+  /** Told what became of each thing of a drop, once all of them are done (see src/core/sources/inbox.ts). */
+  afterDrop?: (subject: string, entries: EntryOutcome[]) => void | Promise<void>;
+  /** Called whenever a file's state changes, with the window's own message. */
+  onChange?: () => void;
+}
+
+export function registerInboxBridge(db: StudyDb, sources: SourceStore, options: InboxBridgeOptions = {}): Inbox {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // A burst of page-by-page progress reaches the window as one message at a time.
+  const changed = (): void => {
+    options.onChange?.();
+    if (timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(CH.inboxChanged);
+    }, 100);
+  };
+  const inbox = new Inbox({
+    store: sources,
+    call: { db },
+    onChange: changed,
+    // A file of a kind the app does not read is kept as it is when it is given alone: a problem may need it (a data set, a recording).
+    keepUnread: true,
+    ...(options.studyDir === undefined ? {} : { scanCache: new ScanCache(scanCachePath(options.studyDir)) }),
+    ...(options.afterDrop === undefined ? {} : { afterDrop: options.afterDrop }),
+  });
+
+  // A taken file says whether it can still be removed, so the window shows Remove only then.
+  ipcMain.handle(CH.getInbox, (): InboxItem[] => inbox.items().map((i) => (i.state.kind === "taken" ? { ...i, removable: removalProblem(db, sources, i.subject, i.state.sourceId) === null } : i)));
+  ipcMain.handle(CH.removeSource, (_e, subject: unknown, sourceId: unknown): RemoveSourceResult => {
+    if (typeof subject !== "string" || !SUBJECT_CODE.test(subject) || typeof sourceId !== "string") return { ok: false, reason: "That file could not be found." };
+    const result = removeOwnSource(db, sources, subject, sourceId);
+    if (result.ok) inbox.forget(subject, sourceId);
+    return result;
+  });
+  ipcMain.handle(CH.clearInboxFinished, () => inbox.clearFinished());
+  return inbox;
+}

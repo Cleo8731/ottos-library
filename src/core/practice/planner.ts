@@ -1,0 +1,748 @@
+// The Practice planner's work (milestone 3, PD-13 to PD-16, PD-33, PD-44): it plans a subject's Practice and waits for the user's
+// yes (step 1), makes the entries on the yes, and plans each section's ladders (step 2).
+//
+// When each call runs, and whether the usage stop holds it (PD-33):
+// - Step 1 (`setUp`, "Plan practice again", Try again, a refine) follows the user's press (the yes of the course plan, or a button),
+//   so it runs past the usage stop, in the background: nothing waits for it. The tool finder works the same way.
+// - A section's ladders planned when the user starts the section's first concept, on the yes for each section that already has a
+//   started concept, and when a refine of the course adds concepts, are background work: the usage stop holds them (the row
+//   stays "waiting" and starts by itself when the window resets).
+// - "Plan this section again" and "Plan it now" follow the user's press and run past the stop.
+// A failed call shows with its button and is never started again by itself. An app closed during a call shows it as stopped.
+import { startStudiedEntry } from "../librarian/studied.ts";
+import type { CallDeps } from "../calls/call.ts";
+import type { PlanUsage } from "../calls/plan-usage.ts";
+import { resolveSetting } from "../calls/settings.ts";
+import { whenText } from "../calls/usage-windows.ts";
+import { systemClock, type Clock } from "../clock.ts";
+import type { StudyDb } from "../db.ts";
+import { logEvent } from "../events.ts";
+import { classCourses, learnerContext } from "../learner.ts";
+import { planRow } from "../librarian/state.ts";
+import type { PageDeps } from "../sources/page.ts";
+import type { Allowed, PracticePlanAnswer, PracticeEdits, PracticeResult, Recipe } from "../../shared/practice.ts";
+import { withdrawUnstarted } from "./items.ts";
+import { failureText } from "./failure.ts";
+import { fileIndexOf, fileSourcesOf, setFileTicked, usableBank } from "./files-store.ts";
+import { presetRecipes, PLANNED } from "./presets.ts";
+import { recipeProblems, sourceUrlSet } from "./shapes.ts";
+import { runStep1 } from "./step1.ts";
+import { runStep2, type Step2Answer } from "./step2.ts";
+import {
+  addLink,
+  allPlans,
+  allowedFor,
+  applyConcepts,
+  brokenOf,
+  clearRecipeNotice,
+  courseConcepts,
+  deleteRungs,
+  entriesOf,
+  entryById,
+  entryByKey,
+  getPlan,
+  getSettings,
+  insertEntry,
+  normalizeUrl,
+  patchEntry,
+  removeLink,
+  replaceRungs,
+  rungsOf,
+  saveBankProblem,
+  saveLadderProblem,
+  saveLinkLine,
+  saveNone,
+  saveSectionRun,
+  saveSource,
+  saveSwitch,
+  saveWords,
+  sectionRun,
+  sectionRuns,
+  setEntryRecipe,
+  setPracticeWanted,
+  sourcesOf,
+  startPlan,
+  startedNotes,
+  updatePlan,
+  userLinks,
+  type EntryRow,
+  type SwitchName,
+} from "./store.ts";
+
+export type { SwitchName };
+
+export interface PracticePlannerOptions {
+  db: StudyDb;
+  clock?: Clock;
+  /** The model-call settings; tests pass a fake `query`. The database, clock and usage are set here. */
+  call?: Omit<CallDeps, "db" | "clock" | "usage">;
+  /** The user's plan usage: it is given to every call, and it holds the background section calls (PD-33). */
+  usage?: PlanUsage;
+  page?: PageDeps;
+  /** Called after what the window shows has changed. */
+  onChange?: () => void;
+  /** Called after ladders were planned, with the entries that got one: their next items are written (PD-17). */
+  onLaddersPlanned?: (entryIds: number[]) => void;
+  /** Called after a concept was started, which may have brought entries onto the New list. */
+  onConceptStarted?: () => void;
+  /** Whether the subject's practice files are still being taken in or read; a plan made then would not see them. */
+  filesBusy?: (subject: string) => boolean;
+  /** Runs a function later; tests replace it. */
+  schedule?: (run: () => void, ms: number) => { cancel(): void };
+}
+
+const defaultSchedule: NonNullable<PracticePlannerOptions["schedule"]> = (run, ms) => {
+  const timer = setTimeout(run, ms);
+  timer.unref();
+  return { cancel: () => clearTimeout(timer) };
+};
+
+/** The recipe the plan uses for a concept: the user's choice, else the planner's. Unticked outside sites are not used (PD-15). */
+export function effectiveRecipe(recipe: Recipe, ticked: ReadonlySet<string>): Recipe {
+  const sources = recipe.sources.filter((s) => ticked.has(normalizeUrl(s) ?? s));
+  if (!recipe.workspaces.includes("outside_site") || sources.length > 0) return { ...recipe, sources };
+  const workspaces = recipe.workspaces.filter((w) => w !== "outside_site");
+  const checks = recipe.checks.filter((c) => c !== "outside_verdict");
+  return {
+    ...recipe,
+    sources: [],
+    workspaces: workspaces.length === 0 ? ["text_box"] : workspaces,
+    checks: checks.includes("judge") || checks.length === 0 ? (checks.length === 0 ? ["judge"] : checks) : [...checks, "judge"],
+    reason: "The site you unticked is not used, so this is practised in the app.",
+  };
+}
+
+/** The addresses of the sources the plan keeps: those the user has not unticked, normalized. */
+export function tickedUrls(plan: PracticePlanAnswer, edits: PracticeEdits): Set<string> {
+  const off = new Set(edits.unticked.flatMap((u) => normalizeUrl(u) ?? u));
+  return new Set(plan.sources.flatMap((s) => normalizeUrl(s.url) ?? []).filter((u) => !off.has(u)));
+}
+
+/** A concept's recipe on the yes page: the user's choice when they made one, else the planner's, with unticked sites left out. */
+export function recipeFor(plan: PracticePlanAnswer, edits: PracticeEdits, concept: string): Recipe | null {
+  const planned = plan.recipes.find((r) => r.concept === concept)?.recipe;
+  const recipe = edits.recipes[concept] ?? planned;
+  return recipe === undefined ? null : effectiveRecipe(recipe, tickedUrls(plan, edits));
+}
+
+/** The user's changes that still apply to a new plan (PD-15): a chosen recipe for a concept the plan still has and the subject still allows, an unticked source the plan still lists, a capstone still proposed. */
+export function carriedEdits(previous: PracticeEdits, answer: PracticePlanAnswer, allowed: Allowed): PracticeEdits {
+  const urls = sourceUrlSet(answer.sources);
+  const concepts = new Set(answer.recipes.map((r) => r.concept));
+  const recipes: Record<string, Recipe> = {};
+  for (const [concept, recipe] of Object.entries(previous.recipes)) {
+    if (concepts.has(concept) && recipeProblems(recipe, concept, { allowed, sourceUrls: urls }).length === 0) recipes[concept] = recipe;
+  }
+  return {
+    recipes,
+    unticked: previous.unticked.filter((u) => urls.has(normalizeUrl(u) ?? u)),
+    capstonesDropped: previous.capstonesDropped.filter((k) => answer.capstones.some((c) => c.key === k)),
+  };
+}
+
+const FILES_BUSY = "The course's files that hold problems are still being read. Plan again when they are done, so the plan sees their problems.";
+const sectionKey = (subject: string, section: string): string => `${subject}\u0000${section}`;
+const ASK_FOR_CAPSTONES = "Please propose capstones for this subject: whole problems that use several skills at once, and say which skills each needs.";
+
+export class PracticePlanner {
+  private readonly o: PracticePlannerOptions;
+  private readonly clock: Clock;
+  private readonly planning = new Set<string>();
+  private readonly refiningNow = new Set<string>();
+  private readonly sectionsRunning = new Set<string>();
+  private pumping: Promise<void> | null = null;
+  private wake: { cancel(): void } | null = null;
+  private stopped = false;
+  private readonly running = new Set<Promise<unknown>>();
+
+  constructor(options: PracticePlannerOptions) {
+    this.o = options;
+    this.clock = options.clock ?? systemClock;
+  }
+
+  // ---- Starting and stopping -----------------------------------------------------------------------
+
+  /**
+   * At the app's start: a plan or a section that was being made when the app closed is shown as stopped, with its button (a call
+   * can take long, so it is not started again by itself), and the sections that waited in the background go on.
+   */
+  start(): void {
+    const db = this.o.db;
+    for (const plan of allPlans(db)) {
+      if (plan.status === "planning") updatePlan(db, plan.subject, { status: "failed", note: "The app was closed while this plan was being made, so it stopped. Press Try again." });
+    }
+    for (const run of sectionRuns(db)) {
+      if (run.status === "planning") saveSectionRun(db, run.subject, run.section, { status: "failed", note: "The app was closed while these ladders were being planned, so it stopped. Press Plan it now." }, this.clock);
+    }
+    // A course learned in class needs no lessons, so each of its sections lacking ladders is queued, a course switched to that kind included.
+    const inClass = classCourses(db);
+    for (const plan of allPlans(db)) if (plan.status === "approved" && inClass.has(plan.subject)) this.queueNeeded(plan.subject, { open: true });
+    this.changed();
+    this.kick();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.wake?.cancel();
+    this.wake = null;
+  }
+
+  /** Resolves when nothing is running (tests wait on this). */
+  async idle(): Promise<void> {
+    while (this.running.size > 0 || this.pumping !== null) await Promise.all([...this.running, ...(this.pumping === null ? [] : [this.pumping])]);
+  }
+
+  private track<T>(promise: Promise<T>): Promise<T> {
+    const tracked = promise.finally(() => this.running.delete(tracked));
+    this.running.add(tracked);
+    return tracked;
+  }
+
+  private changed(): void {
+    this.o.onChange?.();
+  }
+
+  private callDeps(): CallDeps {
+    return { ...this.o.call, db: this.o.db, clock: this.clock, ...(this.o.usage === undefined ? {} : { usage: this.o.usage }) };
+  }
+
+  /** True while the planner works on a refine of this subject's waiting plan. */
+  refining(subject: string): boolean {
+    return this.refiningNow.has(subject);
+  }
+
+  // ---- Step 1: the subject's practice plan (PD-13) ----------------------------------------------------
+
+  /**
+   * Plans a subject's Practice: after the tool finder for a new course, the one-time offer's button, "Plan practice again" and Try
+   * again. It follows the user's press, so it runs past the usage stop. It needs the course's yes, and it makes no plan for a course with
+   * no Apply concepts (the card says so).
+   */
+  setUp(subject: string): PracticeResult {
+    return this.startPlanning(subject, { previous: false });
+  }
+
+  private startPlanning(subject: string, options: { previous: boolean; words?: string }): PracticeResult {
+    const db = this.o.db;
+    if (planRow(db, subject)?.status !== "approved") return { ok: false, reason: "This course's plan is not confirmed yet." };
+    if (this.planning.has(subject)) return { ok: false, reason: "Practice is being planned for this course now." };
+    if (this.o.filesBusy?.(subject) === true) return { ok: false, reason: FILES_BUSY };
+    if (applyConcepts(db, subject).length === 0) {
+      saveNone(db, subject, this.clock);
+      this.changed();
+      return { ok: true };
+    }
+    const before = getPlan(db, subject);
+    const refines = [...(before?.refines ?? []), ...(options.words === undefined ? [] : [options.words])];
+    startPlan(db, subject, { ...(before === null ? {} : { edits: before.edits }), refines }, this.clock);
+    this.planning.add(subject);
+    logEvent(db, "practice_plan_started", { subject, refine: options.words !== undefined }, this.clock);
+    this.changed();
+    this.track(
+      this.runPlan(subject, options.previous ? (before?.plan ?? null) : null, refines).finally(() => {
+        this.planning.delete(subject);
+        this.changed();
+      }),
+    );
+    return { ok: true };
+  }
+
+  private async runPlan(subject: string, previous: PracticePlanAnswer | null, refines: string[]): Promise<void> {
+    const db = this.o.db;
+    try {
+      const learner = learnerContext(db);
+      const info = learner?.subjects.find((s) => s.code === subject);
+      if (learner === null || info === undefined) throw new Error(`no subject ${subject}`);
+      const { allowed, ready } = allowedFor(db, subject);
+      const result = await runStep1(
+        { call: this.callDeps(), ...(this.o.page === undefined ? {} : { page: this.o.page }) },
+        {
+          learner,
+          subject: info,
+          concepts: courseConcepts(db, subject),
+          settings: getSettings(db, subject),
+          allowed,
+          readyLanguages: ready,
+          links: userLinks(db, subject).map((l) => ({ url: l.url, line: l.line })),
+          fileIndex: this.fileIndex(subject),
+          ...(refines.length === 0 && previous === null ? {} : { revision: { previous, words: refines } }),
+        },
+      );
+      if (!result.ok) {
+        updatePlan(db, subject, { status: "failed", note: failureText(result, "The practice planner", "Try again"), callId: result.callId });
+        logEvent(db, "practice_plan_failed", { subject, outcome: result.outcome, reason: result.reason, callId: result.callId }, this.clock);
+        return;
+      }
+      const edits = carriedEdits(getPlan(db, subject)?.edits ?? { recipes: {}, unticked: [], capstonesDropped: [] }, result.value, allowed);
+      updatePlan(db, subject, { status: "ready", plan: result.value, edits, note: null, callId: result.callId, plannedAt: this.clock() });
+      logEvent(db, "practice_plan_ready", { subject, callId: result.callId, sources: result.value.sources.length, bank: result.value.bank.length, capstones: result.value.capstones.length }, this.clock);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      try {
+        updatePlan(db, subject, { status: "failed", note: `The practice planner stopped by a program error: ${reason}. Press Try again.` });
+        logEvent(db, "practice_plan_failed", { subject, outcome: "program_error", reason }, this.clock);
+      } catch (inner) {
+        // The app is closing and the database may already be shut; the row is repaired at the next start.
+        void inner;
+      }
+    }
+  }
+
+  /** The short index of the problems read from the subject's files, which step 1 reads in place of the problems (PD-14). */
+  private fileIndex(subject: string): ReturnType<typeof fileIndexOf> {
+    return fileIndexOf(this.o.db, subject, new Map(courseConcepts(this.o.db, subject).map((c) => [c.key, c.title])));
+  }
+
+  /** "Refine the plan" on the yes page: the planner reworks the waiting plan with the user's words, and the plan stays as it is until it is replaced. */
+  refine(subject: string, words: string): PracticeResult {
+    const db = this.o.db;
+    const plan = getPlan(db, subject);
+    const text = words.trim();
+    if (plan === null || plan.status !== "ready" || plan.plan === null) return { ok: false, reason: "The plan is not waiting to be confirmed." };
+    if (this.refiningNow.has(subject)) return { ok: false, reason: "The plan is being refined now." };
+    if (this.o.filesBusy?.(subject) === true) return { ok: false, reason: FILES_BUSY };
+    if (text === "") return { ok: false, reason: "Write what should change first." };
+    this.refiningNow.add(subject);
+    const refines = [...plan.refines, text];
+    updatePlan(db, subject, { refines, note: null });
+    logEvent(db, "practice_refine_requested", { subject, words: text.length }, this.clock);
+    this.changed();
+    this.track(this.runRefine(subject, plan.plan, refines).finally(() => {
+      this.refiningNow.delete(subject);
+      this.changed();
+    }));
+    return { ok: true };
+  }
+
+  private async runRefine(subject: string, previous: PracticePlanAnswer, refines: string[]): Promise<void> {
+    const db = this.o.db;
+    try {
+      const learner = learnerContext(db);
+      const info = learner?.subjects.find((s) => s.code === subject);
+      if (learner === null || info === undefined) throw new Error(`no subject ${subject}`);
+      const { allowed, ready } = allowedFor(db, subject);
+      const result = await runStep1(
+        { call: this.callDeps(), ...(this.o.page === undefined ? {} : { page: this.o.page }) },
+        { learner, subject: info, concepts: courseConcepts(db, subject), settings: getSettings(db, subject), allowed, readyLanguages: ready, links: userLinks(db, subject).map((l) => ({ url: l.url, line: l.line })), fileIndex: this.fileIndex(subject), revision: { previous, words: refines } },
+      );
+      if (!result.ok) {
+        // The plan the user is looking at stays; the line says why the refine did not work out.
+        updatePlan(db, subject, { note: failureText(result, "The refine", "Refine").replace(/ Press Refine\.$/, " The plan is as it was."), callId: result.callId });
+        logEvent(db, "practice_refine_failed", { subject, outcome: result.outcome, reason: result.reason, callId: result.callId }, this.clock);
+        return;
+      }
+      const edits = carriedEdits(getPlan(db, subject)?.edits ?? { recipes: {}, unticked: [], capstonesDropped: [] }, result.value, allowed);
+      updatePlan(db, subject, { plan: result.value, edits, note: null, callId: result.callId, plannedAt: this.clock() });
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      updatePlan(db, subject, { note: `The refine stopped by a program error: ${reason}. The plan is as it was.` });
+    }
+  }
+
+  /** The yes page's way to ask for capstones when the plan has none (PD-38): a refine with fixed words. */
+  askForCapstones(subject: string): PracticeResult {
+    const plan = getPlan(this.o.db, subject);
+    if (plan?.plan === undefined || plan?.plan === null || plan.plan.capstones.length > 0) return { ok: false, reason: "The plan already has capstones." };
+    return this.refine(subject, ASK_FOR_CAPSTONES);
+  }
+
+  // ---- What the user decides on the yes page (PD-15) -----------------------------------------------
+
+  private readyPlan(subject: string): { plan: PracticePlanAnswer; edits: PracticeEdits } | null {
+    const row = getPlan(this.o.db, subject);
+    return row === null || row.status !== "ready" || row.plan === null || this.refiningNow.has(subject) ? null : { plan: row.plan, edits: row.edits };
+  }
+
+  /** Changes a concept's recipe to one of the menu's ways ("planned" puts the planner's own back). */
+  setRecipe(subject: string, concept: string, preset: string): void {
+    const ready = this.readyPlan(subject);
+    if (ready === null || !ready.plan.recipes.some((r) => r.concept === concept)) return;
+    const recipes = { ...ready.edits.recipes };
+    if (preset === PLANNED) delete recipes[concept];
+    else {
+      const keep = tickedUrls(ready.plan, ready.edits);
+      const chosen = presetRecipes(allowedFor(this.o.db, subject).allowed, ready.plan.sources.filter((s) => keep.has(normalizeUrl(s.url) ?? s.url))).find((p) => p.id === preset);
+      if (chosen === undefined) return;
+      recipes[concept] = chosen.recipe;
+    }
+    updatePlan(this.o.db, subject, { edits: { ...ready.edits, recipes } });
+    this.changed();
+  }
+
+  setSourceTicked(subject: string, url: string, ticked: boolean): void {
+    const ready = this.readyPlan(subject);
+    const n = normalizeUrl(url);
+    if (ready === null || n === null || !ready.plan.sources.some((s) => normalizeUrl(s.url) === n)) return;
+    const rest = ready.edits.unticked.filter((u) => normalizeUrl(u) !== n);
+    updatePlan(this.o.db, subject, { edits: { ...ready.edits, unticked: ticked ? rest : [...rest, url] } });
+    this.changed();
+  }
+
+  /** The tick on a file on the yes page: an unticked file's problems are not offered to the ladders. True when the tick was set. */
+  setFileTicked(subject: string, id: number, ticked: boolean): boolean {
+    if (this.readyPlan(subject) === null || !setFileTicked(this.o.db, subject, id, ticked)) return false;
+    this.changed();
+    return true;
+  }
+
+  setCapstoneDropped(subject: string, key: string, dropped: boolean): void {
+    const ready = this.readyPlan(subject);
+    if (ready === null || !ready.plan.capstones.some((c) => c.key === key)) return;
+    const rest = ready.edits.capstonesDropped.filter((k) => k !== key);
+    updatePlan(this.o.db, subject, { edits: { ...ready.edits, capstonesDropped: dropped ? [...rest, key] : rest } });
+    this.changed();
+  }
+
+  /**
+   * The user's yes. One entry for each Apply concept and one for each capstone the user kept, all new (which of them show on the
+   * New list, and when, is the Practice page's: a skill once its concept is started, a capstone once every skill it needs is
+   * mastered). The ticked sources and the problems found on them are written. After a plan made again, an entry that exists keeps
+   * its place on its ladder; it takes the new recipe, and an entry never tried loses its ladder, which is planned again.
+   */
+  approve(subject: string): PracticeResult {
+    const db = this.o.db;
+    const ready = this.readyPlan(subject);
+    if (ready === null) return { ok: false, reason: "The plan is not waiting to be confirmed." };
+    const { plan, edits } = ready;
+    const concepts = applyConcepts(db, subject);
+    const byKey = new Map(concepts.map((c) => [c.key, c]));
+    const ticked = tickedUrls(plan, edits);
+    const now = this.clock();
+    let made = 0;
+    db.exec("BEGIN");
+    try {
+      const sourceIds = new Map<string, number>();
+      for (const s of plan.sources) {
+        const n = normalizeUrl(s.url) ?? s.url;
+        sourceIds.set(n, saveSource(db, subject, s, ticked.has(n), this.clock));
+      }
+      for (const p of plan.bank) {
+        const n = normalizeUrl(p.source) ?? p.source;
+        if (ticked.has(n)) saveBankProblem(db, subject, p, sourceIds.get(n) ?? null, this.clock);
+      }
+      const place = (key: string, kind: "skill" | "capstone", fields: { section: string; position: number; title: string; recipe: Recipe; conceptKey: string | null; noteId: string | null; needs: string[] }): void => {
+        const existing = entryByKey(db, subject, key);
+        if (existing === null) {
+          insertEntry(db, { kind, subject, key, ...fields }, this.clock);
+          made += 1;
+          return;
+        }
+        const changed = existing.recipe === null || JSON.stringify(existing.recipe) !== JSON.stringify(fields.recipe);
+        db.prepare("UPDATE practice_entries SET section = ?, position = ?, title = ?, needs = ? WHERE id = ?").run(fields.section, fields.position, fields.title, JSON.stringify(fields.needs), existing.id);
+        if (changed) {
+          setEntryRecipe(db, existing.id, fields.recipe, false);
+          if (existing.phase === "new") {
+            deleteRungs(db, existing.id);
+            withdrawUnstarted(db, existing.id, "its practice plan changed");
+          }
+        }
+      };
+      for (const c of concepts) {
+        const recipe = recipeFor(plan, edits, c.key);
+        if (recipe === null) continue;
+        place(c.key, "skill", { section: c.section, position: c.position, title: c.title, recipe, conceptKey: c.key, noteId: c.noteId, needs: [] });
+      }
+      for (const cap of plan.capstones) {
+        if (edits.capstonesDropped.includes(cap.key)) continue;
+        const needed = cap.needs.flatMap((k) => byKey.get(k) ?? []);
+        const first = needed[0];
+        if (first === undefined) continue;
+        const last = needed.reduce((a, b) => (b.position > a.position ? b : a), first);
+        place(cap.key, "capstone", {
+          section: last.section,
+          position: last.position + 0.5,
+          title: cap.title,
+          recipe: effectiveRecipe(cap.recipe, ticked),
+          conceptKey: null,
+          noteId: null,
+          needs: cap.needs,
+        });
+      }
+      updatePlan(db, subject, { status: "approved", approvedAt: now });
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    logEvent(db, "practice_plan_approved", { subject, entries: made, capstones: plan.capstones.length - edits.capstonesDropped.length }, this.clock);
+    // The sections whose skills can be practised now are planned in the background (PD-44), and their skills join the New list.
+    this.queueNeeded(subject, { open: true });
+    this.o.onConceptStarted?.();
+    this.changed();
+    return { ok: true };
+  }
+
+  /**
+   * Switches a course's Practice on or off: the switch on the course plan's yes page, and "No thanks" on the offer of a course
+   * from before Practice. Off, the yes of the course plans no Practice and reads no file for problems.
+   */
+  setWanted(subject: string, on: boolean): void {
+    if (setPracticeWanted(this.o.db, subject, on, this.clock)) this.changed();
+  }
+
+  // ---- Settings (PD-12) -------------------------------------------------------------------------------------
+
+  setSwitch(subject: string, which: SwitchName, on: boolean): void {
+    if (saveSwitch(this.o.db, subject, which, on, this.clock)) this.changed();
+  }
+
+  setWords(subject: string, words: string): void {
+    if (saveWords(this.o.db, subject, words, this.clock)) this.changed();
+  }
+
+  addLink(subject: string, url: string, line: string): PracticeResult {
+    if (normalizeUrl(url) === null) return { ok: false, reason: "That is not a web address. It must start with https://." };
+    if (!addLink(this.o.db, subject, url, line, this.clock)) return { ok: false, reason: "This link is already in the list." };
+    this.changed();
+    return { ok: true };
+  }
+
+  removeLink(subject: string, id: number): void {
+    removeLink(this.o.db, subject, id, this.clock);
+    this.changed();
+  }
+
+  setLinkLine(subject: string, id: number, line: string): void {
+    saveLinkLine(this.o.db, subject, id, line, this.clock);
+    this.changed();
+  }
+
+  // ---- Step 2: a section's ladders (PD-44) -----------------------------------------------------------------------
+
+  /** A concept was started (a lesson ended): the first started concept of a section brings its ladders, in the background. */
+  conceptStarted(noteId: string): void {
+    // A note several courses hold is started for each of them: Practice is kept by course and concept (SN-11).
+    const subjects = this.o.db.prepare("SELECT DISTINCT subject_code FROM plan_concepts WHERE note_id = ? AND status <> 'dropped'").all(noteId) as { subject_code: string }[];
+    const approved = subjects.filter((s) => getPlan(this.o.db, s.subject_code)?.status === "approved");
+    if (approved.length === 0) return;
+    for (const s of approved) this.queueNeeded(s.subject_code, { open: true });
+    // The skill may have joined the New list: it gets its first item (its ladder may still be planned first).
+    this.o.onConceptStarted?.();
+  }
+
+  /**
+   * A refine of the course added concepts (their plan had its yes): each new Apply concept gets an entry with no recipe yet, and
+   * its section's ladders are planned in the background, with a proposed recipe the user can change.
+   */
+  conceptsAdded(subject: string): void {
+    const db = this.o.db;
+    if (getPlan(db, subject)?.status !== "approved") return;
+    const sections = new Set<string>();
+    for (const c of applyConcepts(db, subject)) {
+      if (entryByKey(db, subject, c.key) !== null) continue;
+      insertEntry(db, { kind: "skill", subject, section: c.section, key: c.key, conceptKey: c.key, noteId: c.noteId, title: c.title, position: c.position, recipe: null, recipeNotice: true }, this.clock);
+      sections.add(c.section);
+    }
+    if (sections.size === 0) return;
+    logEvent(db, "practice_concepts_added", { subject, sections: [...sections] }, this.clock);
+    this.queueNeeded(subject, { sections });
+    this.changed();
+  }
+
+  /**
+   * Queues, in the background, the sections of an approved plan that have an entry with no ladder: the open sections (`open`: those with a
+   * started concept, or every section of a course learned in class, whose skills need no lesson), or the given sections. They run in teaching
+   * order. A section that waits, runs, or failed is left alone: a failure is the user's to try again.
+   */
+  private queueNeeded(subject: string, scope: { open: true } | { sections: ReadonlySet<string> }): void {
+    const db = this.o.db;
+    const entries = entriesOf(db, subject);
+    const started = startedNotes(db);
+    const inClass = classCourses(db).has(subject);
+    const startedSections = new Set(courseConcepts(db, subject).filter((c) => started.has(c.noteId)).map((c) => c.section));
+    let queued = false;
+    for (const section of new Set(entries.map((e) => e.section ?? ""))) {
+      if (section === "") continue;
+      if ("open" in scope ? !inClass && !startedSections.has(section) : !scope.sections.has(section)) continue;
+      const lacking = entries.filter((e) => e.section === section && rungsOf(db, e.id).length === 0);
+      if (lacking.length === 0) continue;
+      const run = sectionRun(db, subject, section);
+      if (run !== null && run.status !== "planned") continue;
+      saveSectionRun(db, subject, section, { status: "waiting" }, this.clock);
+      queued = true;
+    }
+    if (queued) {
+      this.changed();
+      this.kick();
+    }
+  }
+
+  /**
+   * "Plan it now" (scope "missing") plans only the section's entries that have no ladder; "Plan this section again" (scope "all") plans
+   * every entry of the section again. Both run now, past the usage stop, because the user pressed.
+   */
+  planSection(subject: string, section: string, scope: "missing" | "all"): void {
+    const db = this.o.db;
+    if (getPlan(db, subject)?.status !== "approved" && entriesOf(db, subject).length === 0) return;
+    if (!entriesOf(db, subject).some((e) => e.section === section)) return;
+    if (this.sectionsRunning.has(sectionKey(subject, section))) return;
+    this.track(this.runSection(subject, section, scope));
+  }
+
+  /** Runs the sections that wait in the background, one at a time, unless the usage stop holds them. */
+  kick(): void {
+    if (this.stopped || this.pumping !== null) return;
+    this.pumping = this.pump()
+      .catch((e: unknown) => void logEvent(this.o.db, "practice_section_failed", { error: e instanceof Error ? e.message : String(e) }, this.clock))
+      .finally(() => {
+        this.pumping = null;
+      });
+  }
+
+  private async pump(): Promise<void> {
+    const db = this.o.db;
+    while (!this.stopped) {
+      const next = sectionRuns(db).find((r) => r.status === "waiting" && !this.sectionsRunning.has(sectionKey(r.subject, r.section)));
+      if (next === undefined) return;
+      const stop = this.o.usage === undefined ? null : await this.o.usage.stopFor(resolveSetting(db, "practice_planner").model);
+      if (stop !== null) {
+        this.hold(stop.until);
+        return;
+      }
+      await this.runSection(next.subject, next.section, "missing");
+    }
+  }
+
+  /** The usage stop holds the waiting sections: they say so, and start by themselves when the window resets. */
+  private hold(until: string): void {
+    const note = `Waiting for your Claude usage to come down. This starts by itself at ${whenText(new Date(until), this.clock())}.`;
+    for (const r of sectionRuns(this.o.db)) if (r.status === "waiting") saveSectionRun(this.o.db, r.subject, r.section, { status: "waiting", note, holdUntil: until }, this.clock);
+    this.changed();
+    this.wake?.cancel();
+    const wait = Math.max(1000, Date.parse(until) - this.clock().getTime());
+    this.wake = (this.o.schedule ?? defaultSchedule)(() => {
+      this.wake = null;
+      this.kick();
+    }, wait);
+  }
+
+  /** The usage percents changed: sections held at the old ones are judged again at once. */
+  usageSettingsChanged(): void {
+    this.wake?.cancel();
+    this.wake = null;
+    this.kick();
+  }
+
+  /** Plans one section's ladders: the entries with no ladder ("missing"), or every entry of the section ("all"). */
+  private async runSection(subject: string, section: string, scope: "missing" | "all"): Promise<void> {
+    const db = this.o.db;
+    const key = sectionKey(subject, section);
+    if (this.sectionsRunning.has(key)) return;
+    this.sectionsRunning.add(key);
+    saveSectionRun(db, subject, section, { status: "planning" }, this.clock);
+    this.changed();
+    try {
+      const all = entriesOf(db, subject).filter((e) => e.section === section);
+      const entries = scope === "all" ? all : all.filter((e) => rungsOf(db, e.id).length === 0);
+      if (entries.length === 0) {
+        saveSectionRun(db, subject, section, { status: "planned" }, this.clock);
+        return;
+      }
+      const learner = learnerContext(db);
+      const info = learner?.subjects.find((s) => s.code === subject);
+      if (learner === null || info === undefined) throw new Error(`no subject ${subject}`);
+      const concepts = courseConcepts(db, subject);
+      const { allowed } = allowedFor(db, subject);
+      const result = await runStep2(
+        { call: this.callDeps(), ...(this.o.page === undefined ? {} : { page: this.o.page }) },
+        {
+          learner,
+          subject: info,
+          section,
+          entries,
+          concepts: concepts.filter((c) => c.section === section),
+          allConcepts: concepts,
+          bank: usableBank(db, subject),
+          files: fileSourcesOf(db, subject),
+          sources: sourcesOf(db, subject),
+          allowed,
+          words: getSettings(db, subject).words,
+          broken: brokenOf(db, subject),
+        },
+      );
+      if (!result.ok) {
+        saveSectionRun(db, subject, section, { status: "failed", note: failureText(result, "The ladder planner", "Plan it now"), callId: result.callId }, this.clock);
+        logEvent(db, "practice_section_failed", { subject, section, outcome: result.outcome, reason: result.reason, callId: result.callId }, this.clock);
+        // An outage stops the background sections that wait for the same call, and says why (RD-48); Plan it now tries one.
+        if (result.outage !== undefined) this.failWaiting(failureText(result, "The ladder planner", "Plan it now"));
+        return;
+      }
+      const laid = this.saveLadders(subject, entries, result.value, result.callId);
+      saveSectionRun(db, subject, section, { status: "planned", callId: result.callId }, this.clock);
+      this.o.onLaddersPlanned?.(laid);
+      logEvent(db, "practice_section_planned", { subject, section, entries: entries.length, callId: result.callId }, this.clock);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      try {
+        saveSectionRun(db, subject, section, { status: "failed", note: `The ladder planner stopped by a program error: ${reason}. Press Plan it now.` }, this.clock);
+      } catch (inner) {
+        void inner;
+      }
+    } finally {
+      this.sectionsRunning.delete(key);
+      this.changed();
+    }
+  }
+
+  private failWaiting(note: string): void {
+    for (const r of sectionRuns(this.o.db)) if (r.status === "waiting") saveSectionRun(this.o.db, r.subject, r.section, { status: "failed", note }, this.clock);
+  }
+
+  /**
+   * Writes the ladders one call planned: each entry's rungs, the recipe proposed for an entry that had none, and a bank row for each
+   * outside problem named. An entry with progress keeps its phase and its rung number, kept inside the new ladder; its waiting item that was
+   * not started is withdrawn, and written again from the new rung (PD-17). Returns the entries that got a ladder.
+   */
+  private saveLadders(subject: string, entries: readonly EntryRow[], answer: Step2Answer, callId: number): number[] {
+    const db = this.o.db;
+    const laid: number[] = [];
+    db.exec("BEGIN");
+    try {
+      for (const planned of answer.entries) {
+        const planStart = entries.find((e) => e.key === planned.entry);
+        if (planStart === undefined) continue;
+        // The call took a while: the entry may have moved since, so its phase and rung are read again.
+        const entry = entryById(db, planStart.id) ?? planStart;
+        if (entry.recipe === null && planned.recipe !== null) setEntryRecipe(db, entry.id, planned.recipe, true);
+        const rungs = planned.rungs.map((r, i) => ({ number: i + 1, kind: r.kind, items: r.items }));
+        for (const r of rungs) for (const item of r.items) if (item.origin === "outside" && item.url !== null && item.name !== null) saveLadderProblem(db, subject, item.name, item.url, this.clock);
+        replaceRungs(db, entry.id, rungs, callId, this.clock);
+        if (entry.phase !== "new" && entry.rung > rungs.length) patchEntry(db, entry.id, { rung: rungs.length });
+        withdrawUnstarted(db, entry.id, "its ladder was planned again");
+        // A skill of a section the user studied before starts partway up its new ladder (M27).
+        startStudiedEntry(db, entry.id);
+        laid.push(entry.id);
+      }
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return laid;
+  }
+
+  /** The user has looked at a proposed recipe (or changed it): the notice goes. */
+  dismissRecipeNotice(subject: string, key: string): void {
+    const entry = entryByKey(this.o.db, subject, key);
+    if (entry === null) return;
+    clearRecipeNotice(this.o.db, entry.id);
+    this.changed();
+  }
+
+  /** Changes the recipe of an entry to one of the menu's ways; its ladder is planned again when the entry was never tried. */
+  setEntryRecipe(subject: string, key: string, preset: string): void {
+    const db = this.o.db;
+    const entry = entryByKey(db, subject, key);
+    if (entry === null || entry.kind === "rehearsal") return;
+    const sources = sourcesOf(db, subject).filter((s) => s.ticked);
+    const chosen = presetRecipes(allowedFor(db, subject).allowed, sources).find((p) => p.id === preset);
+    if (chosen === undefined) return;
+    setEntryRecipe(db, entry.id, chosen.recipe, false);
+    if (entry.phase === "new") {
+      deleteRungs(db, entry.id);
+      withdrawUnstarted(db, entry.id, "its way of practising changed");
+    }
+    this.changed();
+    if (entry.section !== null) this.queueNeeded(subject, { sections: new Set([entry.section]) });
+  }
+}

@@ -1,0 +1,920 @@
+/* Practice schedules (M29.7): the schedule cards in Practice's title row, the next row lifted to the top of its list, the bar on the schedule's
+   rows, the schedules page and the archive. Each schedule has its own colour (--sched), one of six, which marks what the schedule asks
+   for: its card, the glow on its next skill and its pulsing rungs (the user, 2026-12-07). Everything else keeps the
+   page's own colours. */
+
+/* ---- The six schedule colours: an element with data-sched="<colour>" sets them for itself and everything inside it. The page sets the
+   shown schedule's colour; each card, tab and archive row sets its own. Each has a darker shade for text, bars and ticks, and a
+   brighter one for the glow, since a glow of the darker shade reads as a grey shadow. ---- */
+
+[data-sched="blue"] {
+  --sched: #0369a1;
+  --sched-glow: #38bdf8;
+}
+
+[data-sched="purple"] {
+  --sched: #7c3aed;
+  --sched-glow: #a78bfa;
+}
+
+[data-sched="teal"] {
+  --sched: #0f766e;
+  --sched-glow: #2dd4bf;
+}
+
+[data-sched="orange"] {
+  --sched: #c2410c;
+  --sched-glow: #fb923c;
+}
+
+[data-sched="pink"] {
+  --sched: #be185d;
+  --sched-glow: #f472b6;
+}
+
+[data-sched="gold"] {
+  --sched: #a16207;
+  --sched-glow: #facc15;
+}
+
+[data-sched] {
+  --sched-wash: color-mix(in srgb, var(--sched) 8%, transparent);
+  --sched-edge: color-mix(in srgb, var(--sched) 32%, transparent);
+}
+
+/* Reading Room's shades: softer and inkier, to sit on its paper. */
+:root[data-theme="reading-room"] [data-sched="blue"] {
+  --sched: #2a5d8f;
+  --sched-glow: #5b9fd8;
+}
+
+:root[data-theme="reading-room"] [data-sched="purple"] {
+  --sched: #6b4c9a;
+  --sched-glow: #a088cc;
+}
+
+:root[data-theme="reading-room"] [data-sched="teal"] {
+  --sched: #1f7a73;
+  --sched-glow: #5fb3a9;
+}
+
+:root[data-theme="reading-room"] [data-sched="orange"] {
+  --sched: #a8501e;
+  --sched-glow: #e08a4f;
+}
+
+:root[data-theme="reading-room"] [data-sched="pink"] {
+  --sched: #a3406f;
+  --sched-glow: #d97aa6;
+}
+
+:root[data-theme="reading-room"] [data-sched="gold"] {
+  --sched: #8a6a12;
+  --sched-glow: #d4ac3a;
+}
+
+:root[data-theme="reading-room"] [data-sched] {
+  --sched-wash: color-mix(in srgb, var(--sched) 12%, var(--paper));
+  --sched-edge: color-mix(in srgb, var(--sched) 45%, var(--paper));
+}
+
+/* A small round mark in a schedule's colour: on its tab, beside its colour menu, on its archive row. */
+.schedule-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--sched);
+}
+
+/* ---- The schedule cards: one card in view, the arrows at its sides and the dots inside it ---- */
+
+/* The cards sit in the middle column of Practice's title row (practice-page.css), their top level with the title's. A card is two
+   short lines, a little taller than the title, so it pushes the lists down a little and never the title (the user, 2026-12-08). */
+.sched-deck {
+  grid-area: 1 / 2;
+  justify-self: center;
+  width: 100%;
+  max-width: 760px;
+  user-select: none;
+}
+
+/* The arrows' columns keep their width when there are no arrows (one card), so the card is always as wide and in the middle. */
+.sched-deck-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.sched-arrow {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.sched-arrow:hover {
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+/* The card's own width decides how a narrow card is set out (below). The dots are placed against it. */
+.sched-viewport {
+  position: relative;
+  grid-column: 2;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+/* One dot a card, in a row at the middle of the card's lower edge, under a schedule's bar; the card keeps a strip free for them
+   there. Each is a small button drawing a dot; the dot of the card in view grows into a short bar in its schedule's colour (the
+   first card's in the page's grey). */
+.sched-dots {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  display: flex;
+  transform: translateX(-50%);
+}
+
+.sched-dot {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 11px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.sched-dot::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hair-strong);
+  transition:
+    width var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
+}
+
+.sched-dot:hover::before {
+  background: var(--ink-2);
+}
+
+.sched-dot[aria-current="true"]::before {
+  width: 12px;
+  background: var(--ink-2);
+}
+
+.sched-dot[data-sched][aria-current="true"]::before {
+  background: var(--sched);
+}
+
+/* Both kinds of card are the same height, so moving from one to the other does not move the lists. The lower padding is the dots'
+   strip. */
+.sched-card {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  height: 60px;
+  margin: 0;
+  padding: 7px var(--s3) 13px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+.sched-card p {
+  margin: 0;
+}
+
+/* The card that came in slides a little from the side it came from. */
+.sched-card[data-dir="next"] {
+  animation: sched-in-next var(--dur-slow) var(--ease);
+}
+
+.sched-card[data-dir="prev"] {
+  animation: sched-in-prev var(--dur-slow) var(--ease);
+}
+
+@keyframes sched-in-next {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+@keyframes sched-in-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+
+/* The first card: "Currently showing" and "All cards" at the left, its two buttons at the right, both in the middle of its height. */
+.sched-card-all {
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding-block: 0;
+}
+
+.sched-card-lead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.sched-card-kicker {
+  flex: none;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+/* A card's name ("All cards", or a schedule's goal) is in the interface's type, smaller and plainer than a title (the user,
+   2026-12-08). */
+.sched-card-name {
+  min-width: 0;
+  overflow: hidden;
+  font: 600 var(--fs-2) / 1.3 var(--sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sched-card-buttons {
+  display: flex;
+  flex: none;
+  gap: var(--s2);
+}
+
+/* In a narrow window the card is too narrow for the two buttons side by side, so they stack, each made low enough for the card. */
+@container (max-width: 560px) {
+  .sched-card-buttons {
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .sched-card-buttons button {
+    min-height: 0;
+    padding: 2px var(--s2);
+    font-size: var(--fs-1);
+    line-height: 1.3;
+  }
+}
+
+/* Narrower still (Reading Room's larger title at the smallest window), "All cards" goes under "Currently showing" so it is not cut off. */
+@container (max-width: 390px) {
+  .sched-card-lead {
+    flex-direction: column;
+    gap: 0;
+  }
+}
+
+/* A schedule's card, tinted in its colour: two lines, close together. */
+.sched-card-plan {
+  flex-direction: column;
+  gap: 4px;
+  border-color: var(--sched-edge);
+  background: linear-gradient(var(--sched-wash), var(--sched-wash)), var(--pop);
+}
+
+/* The goal's name opens the schedule, so it reads as a link: underlined under the pointer. */
+.sched-card-open {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: text-decoration-color var(--dur) var(--ease);
+}
+
+.sched-card-open:hover {
+  text-decoration-color: currentColor;
+}
+
+/* Its top line: the goal at the left, its date at the right. */
+.sched-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.sched-card-date {
+  flex: none;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Its lower line: "Today", the bar, and the figure at the bar's end, in a fixed width so the bar does not move as the figure changes. */
+.sched-card-today {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 13ch;
+  align-items: center;
+  gap: var(--s3);
+  line-height: 1.25;
+}
+
+.sched-card-label {
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+.sched-track {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--sched) 22%, var(--pop));
+}
+
+.sched-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--sched);
+  transition: width var(--dur-slow) var(--ease);
+}
+
+.sched-figure {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s1);
+  color: var(--sched);
+  font-size: var(--fs-1);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: opacity 250ms var(--ease);
+}
+
+.sched-figure[data-fading="true"] {
+  opacity: 0;
+}
+
+/* What a schedule is doing instead of today's bar (planning, stopped, nothing today): one line, cut with three dots where the card
+   is too narrow for it. */
+.sched-card-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  line-height: 1.25;
+}
+
+.sched-card-status > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sched-card-status > svg {
+  flex: none;
+}
+
+.sched-card-status.is-warn svg {
+  color: var(--warn);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sched-card[data-dir],
+  .sched-card-open,
+  .sched-track > span,
+  .sched-figure,
+  .sched-dot::before {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* The button that starts the next step on the schedules page: the page's main button in the schedule's colour, at the small buttons'
+   height so it sits in a row. */
+.primary.schedule-go {
+  min-height: 28px;
+  padding: 0 var(--s3);
+  background: var(--sched);
+  font-size: var(--fs-1);
+}
+
+.primary.schedule-go:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--sched) 86%, black);
+}
+
+/* ---- The next row, lifted to the top of its list ---- */
+
+/* The glow that marks what the schedule asks for next: the schedule's bright blue, since a glow of its darker text colour reads as a
+   grey shadow. */
+.practice-row.is-next,
+.schedule-topic[data-next="true"] {
+  --next-glow: var(--sched-glow);
+}
+
+/* The row keeps its own fill; a soft glow around its outline marks it (the user, 2026-12-06). It sits above its neighbours so their
+   fill does not cut the glow off. */
+.practice-row.is-next .practice-row-line {
+  z-index: 1;
+  border-color: color-mix(in srgb, var(--next-glow) 60%, var(--pop));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--next-glow) 35%, transparent),
+    0 0 14px 3px color-mix(in srgb, var(--next-glow) 40%, transparent);
+}
+
+.practice-row.is-next .practice-row-line:has(.practice-row-open:is(:hover, :focus-visible):not(:disabled)) {
+  border-color: var(--sched);
+}
+
+.schedule-next-label {
+  color: var(--sched);
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+/* The unfilled rungs to climb on this step pulse slowly in the schedule's blue; the filled ones stay in the page's colour. Under reduced
+   motion they stand still, fully blue (the animation ends on its first frame's colour). */
+.ladder i.aim {
+  background: var(--sched);
+  animation: rung-aim 1.6s ease-in-out infinite;
+}
+
+@keyframes rung-aim {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* ---- The schedules page ---- */
+
+.schedules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+  max-width: 920px;
+  margin: 0 0 var(--s7);
+}
+
+.schedules > p {
+  margin: 0;
+}
+
+.schedules-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.schedules-head .practice-list-title {
+  margin: 0;
+}
+
+.schedule-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.schedule-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: var(--control-h);
+  padding: 0 var(--s3);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-2);
+  cursor: pointer;
+}
+
+.schedule-tab[aria-selected="true"] {
+  border-color: var(--sched-edge);
+  background: var(--sched-wash);
+  font-weight: 600;
+}
+
+/* One schedule: a raised card on the panel. */
+.schedule-card,
+.schedule-make {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  padding: var(--s5);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+}
+
+.schedule-card p,
+.schedule-make p {
+  margin: 0;
+}
+
+.schedule-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+/* The colour menu and Show or Hide, at the head's right. */
+.schedule-card-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+.schedule-colour {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-2);
+}
+
+.schedule-colour label {
+  font-weight: 600;
+}
+
+/* The schedule's name is the name of what the card is about: a section heading, no larger than the page's own heading over it.
+   The card's colour is the dot beside the colour menu (and on its tab), never a band along an edge. */
+.practice-page .panel h3.schedule-goal {
+  margin: 0;
+  font: var(--w-title) var(--fs-5) / 1.25 var(--serif);
+}
+
+.schedule-when {
+  margin-top: var(--s1);
+  font-size: var(--fs-2);
+}
+
+.schedule-working {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  color: var(--ink-soft);
+}
+
+.schedule-working svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.schedule-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  margin: 0;
+}
+
+/* The scheduler's few sentences, in the reading face, as the plan's own words. */
+.schedule-summary {
+  max-width: 68ch;
+  font: 400 var(--fs-4) / 1.55 var(--serif);
+}
+
+.schedule-levels {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.schedule-levels legend {
+  margin-bottom: var(--s2);
+  padding: 0;
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+.schedule-level-choice,
+.schedule-goal-choice {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--s2);
+}
+
+/* The three levels (and the goals to pick from) are answers to one question, set out like the Goals page's levels. */
+.schedule-level {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s2);
+  padding: 10px 12px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+  cursor: pointer;
+}
+
+.schedule-level:hover {
+  border-color: var(--blue-edge);
+}
+
+.schedule-level:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.schedule-level.chosen {
+  border-color: var(--blue-edge);
+  background: var(--blue-wash);
+}
+
+.schedule-level input {
+  margin: 4px 0 0;
+}
+
+.schedule-level b,
+.schedule-level .muted,
+.schedule-level-minutes {
+  display: block;
+}
+
+.schedule-level .muted {
+  margin-top: 2px;
+  font-size: var(--fs-1);
+  line-height: 1.4;
+}
+
+.schedule-level-minutes {
+  margin-top: 2px;
+  color: var(--sched);
+  font-size: var(--fs-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-hint {
+  margin-top: var(--s2) !important;
+  font-size: var(--fs-1);
+}
+
+.schedule-minutes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+
+.schedule-minutes label {
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+.schedule-minutes input {
+  width: 6.5em;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-minutes .muted {
+  font-size: var(--fs-2);
+}
+
+/* What does not fit at the user's minutes: amber, with the minutes at which it would. */
+.schedule-wont-fit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--warn-edge);
+  border-radius: var(--r-control);
+  background: var(--warn-wash);
+}
+
+.schedule-wont-fit ul,
+.schedule-left-out {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.schedule-left-out {
+  color: var(--ink-soft);
+  font-size: var(--fs-2);
+}
+
+/* ---- Day by day ---- */
+
+.schedule-days {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.practice-page .panel h4.schedule-days-title {
+  margin: var(--s2) 0 0;
+  padding-bottom: var(--s1);
+  border-bottom: 1px solid var(--edge);
+  font: 600 var(--fs-4) / 1.3 var(--sans);
+}
+
+.schedule-day-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.schedule-day {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.schedule-day-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s1);
+}
+
+.schedule-day-name {
+  font-weight: 600;
+}
+
+.schedule-day[data-today="true"] .schedule-day-name {
+  color: var(--sched);
+}
+
+.schedule-day-minutes {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-topics {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: var(--s1);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+  list-style: none;
+}
+
+.schedule-topic {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s3);
+  border-radius: calc(var(--r-control) - 2px);
+}
+
+/* The next topic glows like the next row on Practice: raised out of the sunken list, with a soft blue outline. */
+.schedule-topic[data-next="true"] {
+  position: relative;
+  z-index: 1;
+  background: var(--pop);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--next-glow) 60%, var(--pop)),
+    0 0 12px 2px color-mix(in srgb, var(--next-glow) 38%, transparent);
+}
+
+/* A round mark at the left: empty for a topic to do, a blue tick once it is done. */
+.schedule-topic-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--hair-strong);
+  border-radius: 50%;
+  color: var(--on-blue);
+}
+
+.schedule-topic[data-done="true"] .schedule-topic-mark {
+  border-color: var(--sched);
+  background: var(--sched);
+}
+
+.schedule-topic-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.schedule-topic-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-weight: 600;
+}
+
+.schedule-topic[data-done="true"] .schedule-topic-name {
+  color: var(--ink-2);
+}
+
+.schedule-topic-meta {
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  line-height: 1.4;
+}
+
+.schedule-card-foot,
+.schedule-make-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--hair);
+}
+
+.schedule-make-foot {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.schedule-remove-ask {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-2);
+}
+
+.schedule-make-intro {
+  max-width: 68ch;
+  font-size: var(--fs-2);
+  line-height: 1.5;
+}
+
+/* ---- The archive ---- */
+
+.schedule-archive {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.schedule-archived {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--pop);
+}
+
+.schedule-archived-text {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.schedule-archived-name {
+  font-weight: 600;
+}
+
+.schedule-archived .muted {
+  font-size: var(--fs-2);
+}

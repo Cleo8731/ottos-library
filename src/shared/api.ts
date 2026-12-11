@@ -1,0 +1,107 @@
+// The bridge between the window and the main process. The main process owns all data
+// and all model calls; the window may ask only for what is listed here. Both sides import
+// these types, so a change to the bridge shows up as a type error on both.
+import type { FormulaPassApi } from "./formula-pass.ts";
+import type { WindowAction } from "./title-bar.ts";
+import type { ShellView } from "./courses.ts";
+import type { GoalsApi } from "./goals.ts";
+import type { InboxApi } from "./inbox.ts";
+import type { MaterialsApi } from "./materials.ts";
+import type { LibrarianApi } from "./librarian-api.ts";
+import type { LibraryGraph, Note, SearchHit } from "./notes.ts";
+import type { CheckingApi } from "./checking.ts";
+import type { DictationApi } from "./dictation.ts";
+import type { FinderApi } from "./finder.ts";
+import type { GitSetupApi } from "./git-setup.ts";
+import type { PracticeApi } from "./practice.ts";
+import type { PracticeConversationApi } from "./practice-conversation.ts";
+import type { PracticeItemApi } from "./practice-item.ts";
+import type { PracticeListsApi } from "./practice-lists.ts";
+import type { PracticeScheduleApi } from "./practice-schedule.ts";
+import type { FinishLessonResult, LearnEvent, LearnList, OpenLessonResult, WriteLessonResult } from "./learn.ts";
+import type { Answers } from "./lesson.ts";
+import type { ReviewApi } from "./review-session.ts";
+import type { SettingsApi } from "./settings.ts";
+import type { SignInApi } from "./sign-in.ts";
+import type { StudyRecordApi } from "./study-record.ts";
+import type { TimetableApi } from "./timetable.ts";
+import type { UpdatesApi } from "./updates.ts";
+
+/** The five modes (M12.1), in the order the sidebar shows them. */
+export const MODES = ["review", "practice", "learn", "explore", "library"] as const;
+export type Mode = (typeof MODES)[number];
+
+/** Everything the sidebar can open: Home, the five modes, the Inbox, Goals, Theme and Settings. The courses are in the Library. */
+export type View = "home" | Mode | "goals" | "theme" | "settings";
+export const VIEWS: readonly View[] = ["home", ...MODES, "goals", "theme", "settings"];
+
+export interface AppInfo {
+  /** Today's study day, "YYYY-MM-DD" (the day turns at 4 a.m.). */
+  studyDay: string;
+  schemaVersion: number;
+}
+
+/** How the backups stand, for the notice on Home (M13.3). */
+export interface BackupStatus {
+  /** "none": no backup tried yet; "ok": the latest one worked; "failed": the latest one failed its copy or its checks. */
+  state: "none" | "ok" | "failed";
+  /** When the newest good backup started, ISO 8601 in UTC; null if there is none. */
+  lastGoodAt: string | null;
+}
+
+/** What the window can call, as `window.otto`. */
+export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, TimetableApi, SettingsApi, CheckingApi, FinderApi, PracticeApi, PracticeListsApi, PracticeItemApi, PracticeConversationApi, PracticeScheduleApi, GoalsApi, ReviewApi, DictationApi, StudyRecordApi, GitSetupApi, SignInApi, UpdatesApi, FormulaPassApi {
+  getAppInfo(): Promise<AppInfo>;
+  /** Zooms the whole page (Electron's page zoom, as Ctrl and plus does): 1 is normal size. The Theme page's size choice calls it. */
+  setPageZoom(factor: number): void;
+  /** One of the window's three buttons was pressed (WindowButtons.tsx): minimise, maximise or restore, close. */
+  windowAction(action: WindowAction): void;
+  /** Whether the window is maximised: told once at the start and again at each change. Returns a function that stops listening. */
+  onWindowMaximised(listener: (maximised: boolean) => void): () => void;
+  /** Tells the main process the user opened a view, for the events log. */
+  viewOpened(view: View): Promise<void>;
+  /** Every note with its links, and how well the user remembers each (the Library's graph). */
+  getLibraryGraph(): Promise<LibraryGraph>;
+  /** One note by id, or null when there is none. */
+  getNote(id: string): Promise<Note | null>;
+  /** A concept whose note is not written yet, as the reader shows it; null when none has this id (or it is written now). */
+  getShell(id: string): Promise<ShellView | null>;
+  /** Instant keyword search over the notes; no model is called. */
+  searchNotes(query: string): Promise<SearchHit[]>;
+  getBackupStatus(): Promise<BackupStatus>;
+  /** Learn: the concepts ready to learn, in teaching order. */
+  getLearnList(): Promise<LearnList>;
+  /** Learn: the window is on the Learn screen; the app starts writing the next lessons in the background. */
+  prepareLessons(): Promise<void>;
+  /** Learn: writes one concept's lesson now without opening it ("Write lesson"); this can take a minute or two. */
+  writeLesson(noteId: string): Promise<WriteLessonResult>;
+  /** Learn: opens a concept's lesson (writes it first when there is none; this can take a minute or two). */
+  openLesson(noteId: string): Promise<OpenLessonResult>;
+  /** Learn: saves the user's answers to a lesson's inline questions. */
+  saveLessonAnswers(lessonId: number, answers: Answers): Promise<void>;
+  /** Learn: finishes a lesson, which starts its concept. */
+  finishLesson(lessonId: number): Promise<FinishLessonResult>;
+  /** Learn: progress while lessons are written. Returns a function that stops listening. */
+  onLearnEvent(listener: (event: LearnEvent) => void): () => void;
+}
+
+/** The channel names the bridge uses; shared so the two sides cannot drift apart. */
+export const CHANNELS = {
+  getAppInfo: "otto:get-app-info",
+  windowAction: "otto:window-action",
+  getWindowMaximised: "otto:get-window-maximised",
+  windowMaximised: "otto:window-maximised",
+  viewOpened: "otto:view-opened",
+  getLibraryGraph: "otto:get-library-graph",
+  getNote: "otto:get-note",
+  getShell: "otto:get-shell",
+  searchNotes: "otto:search-notes",
+  getBackupStatus: "otto:get-backup-status",
+  getLearnList: "otto:get-learn-list",
+  prepareLessons: "otto:prepare-lessons",
+  writeLesson: "otto:write-lesson",
+  openLesson: "otto:open-lesson",
+  saveLessonAnswers: "otto:save-lesson-answers",
+  finishLesson: "otto:finish-lesson",
+  learnEvent: "otto:learn-event",
+} as const;

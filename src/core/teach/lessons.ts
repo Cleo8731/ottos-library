@@ -1,0 +1,502 @@
+// The Learn mode's engine (M22): which concepts are ready to learn, writing a lesson with
+// the Teacher, keeping it, and finishing it (which starts the concept).
+//
+// A lesson is a row in `lessons`. It is written once and kept as shown. A lesson the user
+// has opened and not finished reopens where they left it, with no rewrite (M22.6), unless
+// its note has changed since: then a fresh lesson is written.
+import type { Clock } from "../clock.ts";
+import { systemClock, timestamp } from "../clock.ts";
+import type { StudyDb } from "../db.ts";
+import { logEvent } from "../events.ts";
+import { studyDayOf } from "../study-day.ts";
+import { runModelCall, type QueryFn } from "../calls/call.ts";
+import { describeOutage } from "../calls/outage.ts";
+import type { PlanUsage } from "../calls/plan-usage.ts";
+import { resolveSetting } from "../calls/settings.ts";
+import type { NoteStore } from "../notes/store.ts";
+import { classCourses } from "../learner.ts";
+import { classWaits } from "../librarian/in-class.ts";
+import { bylineFromJson } from "../../shared/byline.ts";
+import { isReady } from "../../shared/claims.ts";
+import type { FinishLessonResult, LearnEntry, LearnEvent, LearnList, LessonStatus, LessonView, OpenLessonResult, WriteLessonResult } from "../../shared/learn.ts";
+import { allAnswered, isResponseFor, questionsOf, type Answers, type Lesson } from "../../shared/lesson.ts";
+import type { Note } from "../../shared/notes.ts";
+import { noteHash, readClaims, readSourceText } from "./claims-io.ts";
+import { SourceStore } from "../sources/store.ts";
+import { openCodeTool, withCodeRules, type CodeChecking } from "../containers/code-tool.ts";
+import type { SourceName } from "../../shared/claim-marks.ts";
+import { lessonLearner, type LessonLearner } from "./learner-context.ts";
+import { lensesOf } from "../librarian/lenses.ts";
+import { buildLesson, lessonShape, type LessonContext, type LessonLens, type NoteContext } from "./lesson-shape.ts";
+import { planRanks, teachingOrder } from "./order.ts";
+import { lessonPrompt } from "./prompt.ts";
+import { TEACHER_SKILL } from "./skill.ts";
+
+export interface LessonServiceDeps {
+  db: StudyDb;
+  studyDir: string;
+  notes: NoteStore;
+  clock?: Clock;
+  /** The model query function; a test passes a fake (see the call layer). */
+  query?: QueryFn;
+  env?: Record<string, string>;
+  tempRoot?: string;
+  timeoutMs?: number;
+  /**
+   * The user's plan usage. With it, no lesson is written ahead while the usage stop holds (plan-usage.ts).
+   * A lesson the user asks for (by opening it, or with Write lesson) is written even past the stop, because
+   * the user pressed for it (the user, 2026-11-28); Claude's own limit still refuses it.
+   */
+  usage?: PlanUsage;
+  /** Decides whether a lesson's call gets the `run_code` tool (RD-60); without it no lesson does. */
+  codeChecking?: CodeChecking;
+  /** About me and the goal; by default the ones saved at the first run. */
+  learner?: () => LessonLearner;
+  /** Told about progress while a lesson is written, and when the list changes. */
+  onEvent?: (event: LearnEvent) => void;
+  /** How many lessons to keep written ahead in the courses the app teaches (Settings > Advanced); `WRITE_AHEAD` when not given. */
+  ahead?: () => number;
+  /** How many to keep written ahead in courses learned in class (Settings > Advanced); `CLASS_WRITE_AHEAD` when not given. */
+  aheadInClass?: () => number;
+  /** Called once a lesson is finished and the concept is started; the app takes a backup here. */
+  onFinished?: (info: { lessonId: number; noteId: string; title: string }) => void;
+}
+
+interface LessonRow {
+  id: number;
+  note_id: string;
+  note_hash: string;
+  lesson: string;
+  state: "written" | "finished" | "replaced";
+  opened_at: string | null;
+  answers: string;
+  author: string;
+  written_at: string;
+}
+
+type Written = { ok: true; lessonId: number } | { ok: false; message: string };
+
+/**
+ * How many lessons ahead of the user the app keeps written by default: the one they will open, and the
+ * one after. Each costs a call even if never taken (the user, 2026-11-27: keep 2). The user can change it
+ * in Settings > Advanced, from 0 up (the user, 2026-11-28).
+ */
+export const WRITE_AHEAD = 2;
+
+/**
+ * The same for a course learned in class: none. The user's class teaches it, so its lessons are written only when asked (the user,
+ * 2026-12-07). The user can change it in Settings > Advanced.
+ */
+export const CLASS_WRITE_AHEAD = 0;
+
+/**
+ * The notes, of `noteIds`, that belong to courses learned in class only: every course whose plan holds the note is learned in class (a note
+ * with no plan belongs to the course its id's code names). A note a course the app teaches also holds is written ahead as that course's.
+ */
+export function inClassOnly(db: StudyDb, noteIds: readonly string[]): Set<string> {
+  const inClass = classCourses(db);
+  const coursesOf = new Map<string, string[]>();
+  for (const r of db.prepare("SELECT note_id, subject_code FROM plan_concepts WHERE status <> 'dropped'").all() as { note_id: string; subject_code: string }[]) {
+    coursesOf.set(r.note_id, [...(coursesOf.get(r.note_id) ?? []), r.subject_code]);
+  }
+  return new Set(noteIds.filter((id) => (coursesOf.get(id) ?? [id.slice(0, id.indexOf("-"))]).every((code) => inClass.has(code))));
+}
+
+export class LessonService {
+  private readonly deps: LessonServiceDeps;
+  private readonly clock: Clock;
+  /** Lessons being written now, by note id: a second request for the same note waits for the first. */
+  private readonly writing = new Map<string, Promise<Written>>();
+  private preparing: Promise<void> | undefined;
+
+  constructor(deps: LessonServiceDeps) {
+    this.deps = deps;
+    this.clock = deps.clock ?? systemClock;
+  }
+
+  // ---- The list ------------------------------------------------------------------
+
+  /**
+   * The concepts ready to learn (M22), in teaching order, an unfinished lesson first (M22.6); and apart from them the concepts marked
+   * Studied before, whose lessons are optional refreshers on Learn's second tab (the user, 2026-12-07).
+   */
+  list(): LearnList {
+    const notes = this.deps.notes.list();
+    const titles = new Map(notes.map((n) => [n.id, n.title] as const));
+    const started = this.startedIds();
+    const startedBy = this.startedWithoutLesson();
+    const forClass = classWaits(this.deps.db, studyDayOf(this.clock()));
+    const learned = this.learnedIds();
+    const candidates = notes.filter((n) => !learned.has(n.id) && isReady(readClaims(this.deps.studyDir, n.id)));
+    const byId = new Map(candidates.map((n) => [n.id, n] as const));
+    const order = teachingOrder(candidates, planRanks(this.deps.db));
+
+    const rows = new Map<string, LessonRow>();
+    for (const id of order) {
+      const row = this.currentRow(id);
+      if (row !== undefined) rows.set(id, row);
+    }
+    // Unfinished lessons come first, the one opened earliest at the top (M22.6). A lesson counts
+    // as unfinished once the user has answered a question in it: opening it to look, and leaving,
+    // must not hold back the subject's other lessons (the lesson is kept, so it reopens just the same).
+    const openedAt = (id: string): string => {
+      const row = rows.get(id);
+      return row !== undefined && row.answers !== "{}" ? (row.opened_at ?? "") : "";
+    };
+    const unfinished = order.filter((id) => openedAt(id) !== "").sort((a, b) => openedAt(a).localeCompare(openedAt(b)));
+    const sorted = [...unfinished, ...order.filter((id) => !unfinished.includes(id))];
+    // A Studied before lesson under way holds back no other lesson, and waits for none: the user knows the concept already, so the
+    // lessons after it do not build on this lesson.
+    const holding = unfinished.filter((id) => startedBy.get(id) !== "studied");
+
+    const entryOf = (id: string): LearnEntry => {
+      const note = byId.get(id) as Note;
+      const row = rows.get(id);
+      const by = startedBy.get(id) ?? null;
+      let status: LessonStatus = "none";
+      if (this.writing.has(id)) status = "writing";
+      else if (row !== undefined) status = unfinished.includes(id) ? "in_progress" : "written";
+      const blocker = status === "in_progress" || by === "studied" ? undefined : holding.find((u) => byId.get(u)?.subject === note.subject);
+      return {
+        id,
+        title: note.title,
+        subject: note.subject,
+        status,
+        buildsOn: note.prerequisites.filter((p) => !started.has(p) && titles.has(p)).map((p) => titles.get(p) as string),
+        waitsFor: blocker === undefined ? null : (titles.get(blocker) ?? blocker),
+        startedBy: by,
+        waitsForClass: by === null ? (forClass.get(id)?.topic.title ?? null) : null,
+      };
+    };
+    // A Studied before concept whose lesson is under way is listed with the unfinished lessons, at the top of Learn, not on its tab.
+    const onStudiedTab = (id: string): boolean => startedBy.get(id) === "studied" && !unfinished.includes(id);
+    return {
+      entries: sorted.filter((id) => !onStudiedTab(id)).map(entryOf),
+      studiedBefore: sorted.filter(onStudiedTab).map(entryOf),
+      startedCount: started.size,
+    };
+  }
+
+  // ---- Opening, answering, finishing -----------------------------------------------
+
+  /** Opens a concept's lesson: the kept one, or a new one written now. Marks it opened. */
+  async open(noteId: string): Promise<OpenLessonResult> {
+    const entry = this.entryOf(noteId);
+    if (entry === undefined) return { ok: false, message: "This concept is not ready to learn, or you have started it already." };
+    if (entry.waitsFor !== null) return { ok: false, message: `Finish your lesson on ${entry.waitsFor} first.` };
+
+    const written = await this.ensureLesson(noteId);
+    if (!written.ok) return written;
+    const row = this.row(written.lessonId);
+    if (row === undefined) return { ok: false, message: "The lesson could not be found." };
+    if (row.opened_at === null) {
+      const at = this.clock();
+      this.deps.db.prepare("UPDATE lessons SET opened_at = ? WHERE id = ?").run(timestamp(at), row.id);
+      logEvent(this.deps.db, "lesson_opened", { lessonId: row.id, noteId }, this.clock);
+      this.deps.onEvent?.({ kind: "changed", noteId });
+    }
+    return { ok: true, view: this.viewOf(row) };
+  }
+
+  /**
+   * Saves the user's responses. An answer once given stays (practice is answered once);
+   * a response for a question that is not in the lesson, or of the wrong shape, is dropped.
+   */
+  saveAnswers(lessonId: number, answers: unknown): boolean {
+    const row = this.row(lessonId);
+    if (row === undefined || row.state !== "written" || typeof answers !== "object" || answers === null) return false;
+    const lesson = JSON.parse(row.lesson) as Lesson;
+    const kept = JSON.parse(row.answers) as Answers;
+    for (const q of questionsOf(lesson)) {
+      const given = (answers as Record<string, unknown>)[q.id];
+      if (kept[q.id] === undefined && given !== undefined && isResponseFor(q, given)) kept[q.id] = given;
+    }
+    this.deps.db.prepare("UPDATE lessons SET answers = ? WHERE id = ?").run(JSON.stringify(kept), lessonId);
+    return true;
+  }
+
+  /**
+   * Finishing a lesson starts the concept (the record milestone 2 schedules reviews from)
+   * and keeps the lesson as shown, with the answers given. Every question must be answered.
+   */
+  finish(lessonId: number): FinishLessonResult {
+    const row = this.row(lessonId);
+    if (row === undefined || row.state !== "written") return { ok: false, message: "This lesson is not open." };
+    const lesson = JSON.parse(row.lesson) as Lesson;
+    if (!allAnswered(lesson, JSON.parse(row.answers) as Answers)) return { ok: false, message: "Answer the questions first." };
+
+    const before = this.entryOf(row.note_id);
+    const at = this.clock();
+    const db = this.deps.db;
+    let startedNow = false;
+    db.exec("BEGIN");
+    try {
+      db.prepare("UPDATE lessons SET state = 'finished', finished_at = ?, finished_study_day = ? WHERE id = ?").run(timestamp(at), studyDayOf(at), lessonId);
+      // A concept is started once; a lesson on a concept its class or a Studied before mark started (or a second lesson, later) does
+      // not move its start, so its reviews stay as they were.
+      startedNow =
+        Number(
+          db.prepare("INSERT OR IGNORE INTO concept_starts (note_id, started_at, study_day, how, lesson_id) VALUES (?, ?, ?, 'lesson', ?)").run(row.note_id, timestamp(at), studyDayOf(at), lessonId).changes,
+        ) > 0;
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    logEvent(db, "lesson_finished", { lessonId, noteId: row.note_id }, this.clock);
+    this.deps.onFinished?.({ lessonId, noteId: row.note_id, title: lesson.conceptTitle });
+    this.deps.onEvent?.({ kind: "changed", noteId: row.note_id });
+    const after = this.list();
+    // After a Studied before lesson the next one is the next Studied before concept of the same course, so the user can go on refreshing.
+    const next =
+      before?.startedBy === "studied" ? after.studiedBefore.find((e) => e.subject === before.subject) : after.entries.find((e) => e.waitsFor === null);
+    return { ok: true, next: next === undefined ? null : { id: next.id, title: next.title }, started: startedNow };
+  }
+
+  // ---- Writing ahead ---------------------------------------------------------------
+
+  /**
+   * Writes the lessons the user will open next, in the background (so they rarely wait): the first entries of the list in the courses
+   * the app teaches (as many as the setting, `WRITE_AHEAD` by default), and the first in courses learned in class (their own
+   * setting, `CLASS_WRITE_AHEAD`, none by default), that have no lesson. One run at a time; a failure stops the run (the user sees it when they
+   * open the lesson, not before).
+   */
+  prepareAhead(): Promise<void> {
+    this.preparing ??= (async () => {
+      // Nothing is written ahead for a Studied before concept; one listed here has its lesson under way already.
+      const entries = this.list().entries.filter((e) => e.startedBy !== "studied");
+      const inClass = inClassOnly(this.deps.db, entries.map((e) => e.id));
+      const taught = entries.filter((e) => !inClass.has(e.id)).slice(0, this.deps.ahead?.() ?? WRITE_AHEAD);
+      const fromClass = entries.filter((e) => inClass.has(e.id)).slice(0, this.deps.aheadInClass?.() ?? CLASS_WRITE_AHEAD);
+      for (const entry of entries.filter((e) => taught.includes(e) || fromClass.includes(e))) {
+        if (entry.status !== "none") continue;
+        // Nothing is written ahead while the usage stop holds; a lesson the user asks for is still written.
+        if ((await this.usageStop()) !== null) break;
+        const written = await this.ensureLesson(entry.id);
+        if (!written.ok) break;
+      }
+    })().finally(() => {
+      this.preparing = undefined;
+    });
+    return this.preparing;
+  }
+
+  /**
+   * "Write lesson": writes one concept's lesson now, at the user's ask, without opening it (the way to
+   * get a lesson when none are written ahead). It is written even past the usage stop, because the user
+   * pressed for it; the answer says why when the lesson could not be written.
+   */
+  async write(noteId: string): Promise<WriteLessonResult> {
+    const entry = this.entryOf(noteId);
+    if (entry === undefined) return { ok: false, message: "This concept is not ready to learn, or you have started it already." };
+    const written = await this.ensureLesson(noteId);
+    return written.ok ? { ok: true } : written;
+  }
+
+  // ---- Internals -------------------------------------------------------------------
+
+  /** The plain sentence that says why no lesson may be written ahead now (the usage stop), or null when one may. */
+  private async usageStop(): Promise<string | null> {
+    const usage = this.deps.usage;
+    if (usage === undefined) return null;
+    const stop = await usage.stopFor(resolveSetting(this.deps.db, "teacher").model);
+    return stop === null ? null : usage.describe(stop, "lesson");
+  }
+
+  /** The concept's entry, on either list (ready to learn, or Studied before), or undefined when Learn does not list it. */
+  private entryOf(noteId: string): LearnEntry | undefined {
+    const list = this.list();
+    return list.entries.find((e) => e.id === noteId) ?? list.studiedBefore.find((e) => e.id === noteId);
+  }
+
+  /** The concepts started with no lesson, by their class or by a Studied before mark, with which of the two. */
+  private startedWithoutLesson(): Map<string, "class" | "studied"> {
+    const rows = this.deps.db.prepare("SELECT note_id, how FROM concept_starts WHERE how IN ('class', 'studied')").all() as { note_id: string; how: "class" | "studied" }[];
+    return new Map(rows.map((r) => [r.note_id, r.how] as const));
+  }
+
+  private startedIds(): Set<string> {
+    return new Set((this.deps.db.prepare("SELECT note_id FROM concept_starts").all() as { note_id: string }[]).map((r) => r.note_id));
+  }
+
+  /**
+   * The notes Learn no longer lists: those started by a lesson or a split, and those started with no lesson (by their class or a
+   * Studied before mark) once the user has finished a lesson on them. Until then such a concept stays listed, for the user who wants
+   * its lesson: one of a course learned in class with the concepts ready to learn, one marked Studied before on its own tab.
+   */
+  private learnedIds(): Set<string> {
+    const rows = this.deps.db
+      .prepare("SELECT note_id FROM concept_starts WHERE how NOT IN ('class', 'studied') UNION SELECT note_id FROM lessons WHERE finished_at IS NOT NULL")
+      .all() as { note_id: string }[];
+    return new Set(rows.map((r) => r.note_id));
+  }
+
+  private row(id: number): LessonRow | undefined {
+    return this.deps.db.prepare("SELECT id, note_id, note_hash, lesson, state, opened_at, answers, author, written_at FROM lessons WHERE id = ?").get(id) as LessonRow | undefined;
+  }
+
+  /**
+   * The note's kept lesson that is still good: written and not finished, from the note as
+   * it is now. One written from an older note is marked replaced.
+   */
+  private currentRow(noteId: string): LessonRow | undefined {
+    const rows = this.deps.db
+      .prepare("SELECT id, note_id, note_hash, lesson, state, opened_at, answers, author, written_at FROM lessons WHERE note_id = ? AND state = 'written' ORDER BY id DESC")
+      .all(noteId) as unknown as LessonRow[];
+    const hash = noteHash(this.deps.studyDir, noteId);
+    let good: LessonRow | undefined;
+    for (const row of rows) {
+      if (good === undefined && row.note_hash === hash) good = row;
+      else this.deps.db.prepare("UPDATE lessons SET state = 'replaced' WHERE id = ?").run(row.id);
+    }
+    return good;
+  }
+
+  private viewOf(row: LessonRow): LessonView {
+    const lesson = JSON.parse(row.lesson) as Lesson;
+    return {
+      lessonId: row.id,
+      noteId: row.note_id,
+      // A kept lesson holds the name its course had when it was written; the page shows the name the course has now.
+      lesson: { ...lesson, subject: this.deps.notes.read(row.note_id)?.subject ?? lesson.subject },
+      byline: bylineFromJson(row.author, row.written_at),
+      answers: JSON.parse(row.answers) as Answers,
+    };
+  }
+
+  /** The kept lesson for a note, or a new one written now; two requests for one note share one writing. */
+  private ensureLesson(noteId: string): Promise<Written> {
+    const kept = this.currentRow(noteId);
+    if (kept !== undefined) return Promise.resolve({ ok: true, lessonId: kept.id });
+    let running = this.writing.get(noteId);
+    if (running === undefined) {
+      running = this.writeLesson(noteId).finally(() => {
+        this.writing.delete(noteId);
+        this.deps.onEvent?.({ kind: "changed", noteId });
+      });
+      this.writing.set(noteId, running);
+      this.deps.onEvent?.({ kind: "changed", noteId });
+    }
+    return running;
+  }
+
+  /** The note and the notes it builds on, as the Teacher may see them. Null when the note is gone. */
+  private contextFor(noteId: string): LessonContext | null {
+    const { studyDir, notes } = this.deps;
+    const noteContext = (note: Note): NoteContext | null => {
+      const claims = readClaims(studyDir, note.id);
+      return claims === null
+        ? null
+        : { id: note.id, title: note.title, subject: note.subject, terms: note.terms, prerequisites: note.prerequisites, body: note.body, sources: note.sources, claims };
+    };
+    const note = notes.read(noteId);
+    const concept = note === null ? null : noteContext(note);
+    if (note === null || concept === null) return null;
+    const cited = new Map<string, NoteContext>([[concept.id, concept]]);
+    for (const id of note.prerequisites) {
+      const prerequisite = notes.read(id);
+      const context = prerequisite === null ? null : noteContext(prerequisite);
+      if (context !== null) cited.set(id, context);
+    }
+    const store = new SourceStore(studyDir);
+    const sourceNames: Record<string, SourceName> = {};
+    const sourceTitles: Record<string, string> = {};
+    for (const context of cited.values()) {
+      for (const source of context.sources) {
+        const record = store.record(source.id);
+        if (record !== null) {
+          sourceNames[source.id] = { short: record.short, kind: record.kind };
+          sourceTitles[source.id] = record.title;
+        }
+      }
+    }
+    const lens = this.lensFor(noteId);
+    return { concept, notes: cited, readSource: (sourceId) => readSourceText(studyDir, sourceId), sourceNames, sourceTitles, ...(lens === undefined ? {} : { lens }) };
+  }
+
+  /** The course a note's lesson is written for: the one that places the note earliest (the lens Learn ranks it by), with the other courses that hold it. */
+  private lensFor(noteId: string): LessonLens | undefined {
+    const [first, ...others] = lensesOf(this.deps.db, noteId);
+    if (first === undefined) return undefined;
+    return { course: first.subjectName, subject: first.subject, depth: first.depth, depthReason: first.depthReason, whyHere: first.whyHere, otherCourses: others.map((l) => l.subjectName) };
+  }
+
+  private async writeLesson(noteId: string): Promise<Written> {
+    const { db, studyDir } = this.deps;
+    const emit = (event: LearnEvent): void => this.deps.onEvent?.(event);
+    const fail = (message: string): Written => {
+      logEvent(db, "lesson_failed", { noteId, message }, this.clock);
+      emit({ kind: "failed", noteId, message });
+      return { ok: false, message };
+    };
+
+    emit({ kind: "stage", noteId, stage: "reading" });
+    const ctx = this.contextFor(noteId);
+    if (ctx === null) return fail("The note could not be read, or it has no claims file yet.");
+    // The fingerprint is taken before the call: a note that changes while the lesson is written marks it stale.
+    const hash = noteHash(studyDir, noteId);
+    const learner = (this.deps.learner ?? ((): LessonLearner => lessonLearner(db)))();
+
+    emit({ kind: "stage", noteId, stage: "writing" });
+    // Whether this call gets the code tool is looked at once, before it starts (RD-60).
+    const code = await openCodeTool({ db, clock: this.clock, ...(this.deps.codeChecking === undefined ? {} : { codeChecking: this.deps.codeChecking }) }, ctx.lens?.subject ?? noteId.slice(0, noteId.indexOf("-")), "teacher");
+    const result = await runModelCall(
+      {
+        db,
+        clock: this.clock,
+        ...(this.deps.query === undefined ? {} : { query: this.deps.query }),
+        ...(this.deps.env === undefined ? {} : { env: this.deps.env }),
+        ...(this.deps.tempRoot === undefined ? {} : { tempRoot: this.deps.tempRoot }),
+        ...(this.deps.timeoutMs === undefined ? {} : { timeoutMs: this.deps.timeoutMs }),
+        ...(this.deps.usage === undefined ? {} : { usage: this.deps.usage }),
+      },
+      {
+        job: "teacher",
+        system: withCodeRules(TEACHER_SKILL, code),
+        prompt: lessonPrompt(ctx, learner),
+        shape: lessonShape(ctx, () => emit({ kind: "stage", noteId, stage: "rewriting" }), code?.runs),
+        ...(code === null ? {} : { tools: code.tools }),
+      },
+    );
+    if (!result.ok) {
+      if (result.outage !== undefined) return fail(describeOutage(result.outage));
+      if (result.outcome === "timeout") return fail("Writing the lesson took too long and was stopped. Try again.");
+      if (result.outcome === "refused_shape") return fail("The lesson did not pass the app's checks, even after a rewrite. Try again; the details are in the log.");
+      return fail(`The lesson could not be written: ${result.reason}`);
+    }
+
+    const lesson = buildLesson(result.value, ctx);
+    const at = this.clock();
+    const saved = db
+      .prepare("INSERT INTO lessons (note_id, note_hash, written_at, study_day, call_id, author, lesson, state) VALUES (?, ?, ?, ?, ?, ?, ?, 'written')")
+      .run(noteId, hash, timestamp(at), studyDayOf(at), result.callId, JSON.stringify(result.author), JSON.stringify(lesson));
+    const lessonId = Number(saved.lastInsertRowid);
+    logEvent(db, "lesson_written", { lessonId, noteId, callId: result.callId }, this.clock);
+    return { ok: true, lessonId };
+  }
+}
+
+export type ReplaceLessonResult =
+  | { ok: true; lessonId: number; noteId: string; title: string; answered: number }
+  | { ok: false; message: string };
+
+/**
+ * Marks a written, unfinished lesson as replaced, so the app's normal path (the Learn list,
+ * opening the concept, writing ahead) writes a fresh lesson for the note the next time it is
+ * asked. Used to try a new lesson design on a lesson that was already written. A finished
+ * lesson is the user's record and is never replaced; one already replaced has nothing to do.
+ * The answers given in the replaced lesson stay in its row but are not carried to the new one.
+ */
+export function markLessonReplaced(db: StudyDb, lessonId: number, clock: Clock = systemClock): ReplaceLessonResult {
+  const row = db.prepare("SELECT id, note_id, lesson, state, answers FROM lessons WHERE id = ?").get(lessonId) as
+    | { id: number; note_id: string; lesson: string; state: LessonRow["state"]; answers: string }
+    | undefined;
+  if (row === undefined) return { ok: false, message: `There is no lesson ${lessonId}.` };
+  if (row.state === "finished") return { ok: false, message: `Lesson ${lessonId} is finished, so it is kept as it was. Only a written, unfinished lesson can be replaced.` };
+  if (row.state === "replaced") return { ok: false, message: `Lesson ${lessonId} is already replaced.` };
+  const title = (JSON.parse(row.lesson) as Lesson).conceptTitle;
+  const answered = Object.keys(JSON.parse(row.answers) as Answers).length;
+  db.prepare("UPDATE lessons SET state = 'replaced' WHERE id = ? AND state = 'written'").run(lessonId);
+  logEvent(db, "lesson_replaced", { lessonId, noteId: row.note_id, answered }, clock);
+  return { ok: true, lessonId, noteId: row.note_id, title, answered };
+}

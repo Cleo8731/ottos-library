@@ -1,0 +1,203 @@
+// The default model and effort for each job, in one table (R12). A call names its job; the
+// call layer reads the user's own choice for the job from the study record (settings.ts)
+// and falls back to this table, so changing a default is a one-line edit.
+//
+// A call that does a kind of task no job covers gets a job of its own, with its own line in Settings (the user, 2026-12-10:
+// "Any new model calls that are separate types of tasks from existing ones deserve a new setting (for which model is picked for
+// it)"). It never borrows another job's setting. A second call of the same kind of task shares its job: a refine is course
+// planning, a trimmed note is note writing, a contested verdict is judging.
+import { PROVIDER_LABEL, type JobGroupId, type JobLimit, type ProviderName } from "../../shared/settings.ts";
+import { CODEX_MODELS_KNOWN, effortOn, GEMINI_MODELS_KNOWN, latestModel, type Effort, type ModelChoice } from "./models.ts";
+
+export interface JobSetting {
+  /** The model id the call runs on. */
+  model: string;
+  effort: Effort;
+  /** How long one call may run before it is stopped; the call layer's default when absent. */
+  timeoutMs?: number;
+}
+
+// A time limit is a guard against a call that never ends, not a limit on what the user gets. Each
+// sits above the largest real case, written beside it. When one is hit, the call fails with
+// outcome "timeout" and its last answer stays in the model_calls table; the app shows the failure
+// and never starts a plan again by itself (the Librarian, librarian.ts).
+export const JOBS = {
+  // The course planner draws plan usage fastest; the user chose it for planning taught courses.
+  // Two hours (the user's no-size-range rule of 2026-11-27 lets a plan run longer than before): the
+  // largest real plan, 202 concepts from 42 pages, took 1,465 seconds (2026-11-26), and a refine
+  // rewrites the whole plan.
+  course_planner: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
+  // Sorting a course's files (materials/sort.ts): says what each file is and what the app may use it for. It ran on the course
+  // planner's setting before it had its own, so it keeps that model, effort and time limit; no sorting call has been timed with a
+  // real model yet.
+  file_sorter: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
+  // Reading a course's timetable (timetable/read.ts): its topics and exams, from its files of course facts. As the file sorter, it
+  // keeps the course planner's model, effort and time limit, which it ran on before; no read has been timed with a real model yet.
+  timetable_reader: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
+  // Practice planning (PD-32): both of the Practice planner's steps (the subject, then a section's ladders), on the course
+  // planner's model because it is the same kind of work (R12). Two hours, the course planner's guard: no Practice plan has
+  // been measured, and the largest course plan, 202 concepts from 42 pages, took 1,465 seconds on 2026-11-26. It is set again
+  // from the first measured Practice runs (docs/practice-design.md, "Figures").
+  practice_planner: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
+  // Reading a file's problems into the problem bank (PD-13, PD-14; practice/file-reader.ts), one call for each file or part of a
+  // long file. It ran on the Practice planner's setting before it had its own, so it keeps that model, effort and time limit; no
+  // file has been read by a real model yet.
+  problem_reader: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
+  // Practice item writing (PD-17, PD-32): the next problem of an entry's ladder, with its key and key points. Opus 5.5 at high effort
+  // (the user's rule on the app's models). It uses the call layer's default time limit: no item has been written by a real model yet.
+  practice_writer: { model: "claude-opus-5-5", effort: "high" },
+  // Practice hints (PD-24, PD-32): the live hint after "Where are you stuck?" and the first nudge of a pasted problem. Opus 5.5 at high
+  // effort; the call layer's default time limit (no hint has been written by a real model yet). It follows the user's press and runs
+  // past the usage stop (PD-33).
+  practice_hints: { model: "claude-opus-5-5", effort: "high" },
+  // Practice judging (PD-5, PD-25, PD-32): reads the user's work beside the key points and scores it; for a pasted problem it also writes
+  // the reference. Opus 5.5 at high effort, the call layer's default time limit, past the usage stop (PD-33).
+  practice_judge: { model: "claude-opus-5-5", effort: "high" },
+  // The practice scheduler (M29.7): orders a goal's skills and capstones and sets the rung each should reach at each level. Opus 5.5 at
+  // high effort (the user, 2026-12-06). The call layer's default time limit: no schedule has been made by a real
+  // model yet.
+  practice_scheduler: { model: "claude-opus-5-5", effort: "high" },
+  // The teacher uses the call layer's default time limit (call-types.ts).
+  teacher: { model: "claude-opus-5-5", effort: "high" },
+  // 12 minutes: a note takes 35 to 58 seconds (measured 2026-11-24), so a note with a lot of
+  // research still has room.
+  note_writer: { model: "claude-opus-5-5", effort: "high", timeoutMs: 720_000 },
+  // The formula pass (librarian/formula-pass.ts): rewrites the maths of a note written before notes had formulas, one call for
+  // each note. It ran on the note writer's setting before it had its own, so it keeps that model, effort and time limit.
+  formula_writer: { model: "claude-opus-5-5", effort: "high", timeoutMs: 720_000 },
+  // Research helpers of the course planner (R12). No call runs them yet, because the planner
+  // searches the web itself, so Settings does not list them.
+  research_subagent: { model: "claude-sonnet-5-5", effort: "high" },
+  // Reads the pages of a scanned PDF and writes their text out (M39.1); a few pages per call. Sonnet 5.5, so that every
+  // job starts on Claude (the user, 2026-12-10). Its 15 minutes have no real case measured yet.
+  pdf_reader: { model: "claude-sonnet-5-5", effort: "high", timeoutMs: 900_000 },
+  // Names the languages and libraries a subject's questions and lessons could be checked with (RD-61, RD-64). It searches the web
+  // and picks tools only. It uses the call layer's default time limit: no finder call has been measured yet.
+  tool_finder: { model: "claude-opus-5-5", effort: "high" },
+  // Review's three jobs (RD-47). Each starts on Opus 5.5 at high effort. The question writer's model was chosen by
+  // the model test's round 1 (the user's choice after it, 2026-11-29);
+  // the other two by the user's decision (design decisions row 57). They use the call layer's default time limit.
+  review_writer: { model: "claude-opus-5-5", effort: "high" },
+  probe: { model: "claude-opus-5-5", effort: "high" },
+  reteach: { model: "claude-opus-5-5", effort: "high" },
+  // Describe it (PD-41, P-18, PD-32): reads what a test covers against a course plan and ticks sections and concepts, for the user to check.
+  // Haiku 5.5 at medium effort by default (the user, 2026-12-01); a short read of a few
+  // lines or one topic sheet against a plan, whose ticks the user checks before saving, and code checks every tick against the plan.
+  // The call layer's default time limit: no Describe it has been timed with a real model yet.
+  goal_scope: { model: "claude-haiku-5-5", effort: "medium" },
+  // Only the opt-in smoke script (npm run smoke:claude) uses this one: a tiny, cheap call.
+  smoke_test: { model: "claude-haiku-5-5", effort: "low" },
+} as const satisfies Record<string, JobSetting>;
+
+export type JobName = keyof typeof JOBS;
+
+/** The jobs the user can choose a model for in Settings, in the order the screen lists them (a group's jobs are together). */
+export const SETTINGS_JOBS = [
+  "course_planner",
+  "file_sorter",
+  "timetable_reader",
+  "note_writer",
+  "formula_writer",
+  "pdf_reader",
+  "tool_finder",
+  "teacher",
+  "review_writer",
+  "probe",
+  "reteach",
+  "goal_scope",
+  "practice_planner",
+  "problem_reader",
+  "practice_writer",
+  "practice_hints",
+  "practice_judge",
+  "practice_scheduler",
+] as const satisfies readonly JobName[];
+export type SettingsJob = (typeof SETTINGS_JOBS)[number];
+
+/** The header each Settings job sits under (RD-47): Library's jobs, Learn's, and Review's. */
+const JOB_GROUP: Record<SettingsJob, JobGroupId> = {
+  course_planner: "library",
+  file_sorter: "library",
+  timetable_reader: "library",
+  note_writer: "library",
+  formula_writer: "library",
+  pdf_reader: "library",
+  tool_finder: "library",
+  teacher: "learn",
+  review_writer: "review",
+  probe: "review",
+  reteach: "review",
+  goal_scope: "review",
+  practice_planner: "practice",
+  problem_reader: "practice",
+  practice_writer: "practice",
+  practice_hints: "practice",
+  practice_judge: "practice",
+  practice_scheduler: "practice",
+};
+
+/** How Settings names a job to the user: a plain name and one line on what it does. */
+export const JOB_INFO: Record<SettingsJob, { label: string; blurb: string }> = {
+  course_planner: { label: "Course planning", blurb: "Plans a course: its concepts, their order and the pages each is written from." },
+  file_sorter: { label: "File sorting", blurb: "Says what each file you gave a course is, and what the app may use it for. You can correct any file on the course's Materials page." },
+  timetable_reader: { label: "Timetable reading", blurb: "Reads a course's topics and exams, with their days, from its syllabus or class schedule." },
+  note_writer: { label: "Note writing", blurb: "Writes each note of the Library from saved sources." },
+  formula_writer: { label: "Formula rewriting", blurb: "Rewrites the maths of older notes, written as plain text, as formulas the reader draws. It runs only after you say yes on the Library's card." },
+  teacher: { label: "Lesson writing", blurb: "Writes the lesson and its questions for a new concept." },
+  pdf_reader: { label: "PDF reading", blurb: "Reads scanned pages and writes out their text and figures." },
+  tool_finder: { label: "Tool finder", blurb: "Names the languages and libraries a course's questions and lessons could be checked with by running code." },
+  review_writer: { label: "Review question writing", blurb: "Writes each concept's next Review question and its feedback." },
+  probe: { label: "Probing conversation", blurb: "Talks with you about the Review answers you marked unclear, to find what went wrong." },
+  reteach: { label: "Re-teaching", blurb: "Writes the short re-teach after a conversation, one unit for each cause found." },
+  goal_scope: { label: "Reading a goal's scope", blurb: "Reads what a test covers (your words or a topic sheet) against a course plan and ticks the sections and concepts, on the Goals page. You check the ticks before they are saved." },
+  practice_planner: { label: "Practice planning", blurb: "Plans how a course is practised: the sites and problems to use, how each skill is practised, and each skill's ladder of problems." },
+  problem_reader: { label: "Reading problems from files", blurb: "Reads the problems of a file you gave a course, and their solutions when the file has them, word for word into the course's problem bank." },
+  practice_writer: { label: "Practice item writing", blurb: "Writes the next problem of each skill's ladder, with its answer key and key points." },
+  practice_hints: { label: "Practice hints", blurb: "Gives a hint aimed at where you are stuck, and the first nudge for a problem you pasted." },
+  practice_judge: { label: "Practice judging", blurb: "Reads your work beside the key points and scores it; for a problem you pasted, it also writes the reference solution." },
+  practice_scheduler: { label: "Practice schedules", blurb: "Plans a goal's practice: the order of its skills and capstones, and the rung each should reach at each level of preparation." },
+};
+
+/** The group a Settings job sits under. */
+export function groupOfJob(job: SettingsJob): JobGroupId {
+  return JOB_GROUP[job];
+}
+
+/**
+ * The model of another provider that stands in for each of Claude's (the user, 2026-12-10). "Latest" is the newest
+ * model of that family in the app's own lists (models.ts), so a newer one becomes the default when it is added there.
+ */
+const STAND_IN: Record<Exclude<ProviderName, "claude">, { list: readonly ModelChoice[]; family: Record<string, string> }> = {
+  codex: { list: CODEX_MODELS_KNOWN, family: { fable: "astra", opus: "sol", sonnet: "terra", haiku: "terra" } },
+  gemini: { list: GEMINI_MODELS_KNOWN, family: { fable: "neon", opus: "neon", sonnet: "hydrogen", haiku: "hydrogen" } },
+};
+
+/**
+ * The model and effort a job runs on when the user has chosen none for it. Every job's own default is a Claude model (the
+ * table above). With another default provider, the job runs on that provider's stand-in for its Claude model, at the same
+ * effort where the stand-in offers it and at the highest lower one where it does not. The time limit is the job's own.
+ */
+export function defaultSetting(job: JobName, provider: ProviderName = "claude"): JobSetting {
+  const own: JobSetting = JOBS[job];
+  if (provider === "claude") return own;
+  const table = STAND_IN[provider];
+  const tier = Object.keys(table.family).find((word) => own.model.includes(word));
+  const model = tier === undefined ? undefined : latestModel(table.list, table.family[tier] as string);
+  if (model === undefined) return own;
+  return { model: model.id, effort: effortOn(model, own.effort), ...(own.timeoutMs === undefined ? {} : { timeoutMs: own.timeoutMs }) };
+}
+
+/** The jobs whose text the user watches being written (the Teacher's turn in a conversation). Only a Claude call can show it so. */
+const SHOWN_AS_WRITTEN: readonly JobName[] = ["probe"];
+
+/**
+ * What a provider's models cannot do for one kind of job, said where the user chooses that job's model (the user, 2026-12-11:
+ * "Real limits ... should be stated if that model is selected for a specific task"). Only a limit the user would meet in
+ * that job belongs here. One that holds for every job, or that changes nothing the user sees, is not said in the app.
+ */
+export function limitOf(job: JobName, provider: ProviderName): JobLimit | null {
+  if (provider !== "claude" && SHOWN_AS_WRITTEN.includes(job)) {
+    return { tag: "Replies arrive whole", about: `${PROVIDER_LABEL[provider]}'s models give each reply whole, when it is finished. Claude's models show a reply as it is written.` };
+  }
+  return null;
+}

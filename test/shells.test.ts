@@ -1,0 +1,337 @@
+// Shell notes: a concept of an approved plan whose note is not written yet shows in the Library,
+// the graph and search from the plan; the Librarian writes 10 notes ahead of the user in each course.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { openDbFile } from "../src/core/db.ts";
+import { MIGRATIONS } from "../src/core/migrations.ts";
+import { NOTES_AHEAD, shellsToRelease } from "../src/core/librarian/ahead.ts";
+import { Librarian } from "../src/core/librarian/librarian.ts";
+import { mergedHits, searchShells, shellNotes, shellView } from "../src/core/librarian/shells.ts";
+import { conceptRows, setPause } from "../src/core/librarian/state.ts";
+import { coursesView } from "../src/core/librarian/view.ts";
+import { advancedOptions, isLessonsAhead, setClassLessonsAhead, setLessonsAhead } from "../src/core/options.ts";
+import type { CoursePlan, PlanConcept } from "../src/shared/courses.ts";
+import { DEFAULT_SEARCH_SHOWS, deriveGraph, filterHits, incomingLinks } from "../src/shared/notes.ts";
+import { firstRun, fixture, planFor, type Fixture } from "./helpers/librarian-fixture.ts";
+import { tempStudyDir } from "./helpers/temp.ts";
+
+/** A course of `n` concepts in chains of five: each concept needs the one before it, except every fifth, which starts a new chain. */
+function bigPlan(n: number): CoursePlan {
+  const base = planFor();
+  const template = (base.sections[0] as { concepts: PlanConcept[] }).concepts[0] as PlanConcept;
+  const concepts: PlanConcept[] = Array.from({ length: n }, (_, i) => ({
+    ...template,
+    key: `c${i + 1}`,
+    title: `Concept ${i + 1}`,
+    idea: `Concept ${i + 1} is one idea about hashing and sorting.`,
+    terms: [`term ${i + 1}`],
+    prerequisites: i % 5 === 0 ? [] : [`c${i}`],
+  }));
+  return { summary: "A big test course of many small concepts.", references: base.references, sections: [{ title: "Everything", concepts }], forwardLinks: [] };
+}
+
+const big = (n: number) => ({ plan: () => bigPlan(n) });
+const options = { planSize: { min: 1, max: 100 } };
+const subject = (f: Fixture, code: string) => coursesView(f.study.db).subjects.find((s) => s.code === code)!;
+const statuses = (f: Fixture) => conceptRows(f.study.db, "cd").map((r) => r.status);
+const start = (f: Fixture, noteId: string): void => void f.study.db.prepare("INSERT INTO concept_starts (note_id, started_at, study_day, how) VALUES (?, '2026-11-24T20:00:00.000Z', '2026-11-24', 'lesson')").run(noteId);
+
+async function approved(f: Fixture): Promise<void> {
+  firstRun(f, { cd: "taught" });
+  f.librarian.start();
+  await f.librarian.idle();
+  f.librarian.approve("cd");
+  await f.librarian.idle();
+}
+
+test("the yes writes the first 10 notes; every other concept is a shell with no file, and the course says so truthfully", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    assert.equal(f.calls.filter((c) => c.startsWith("write:")).length, NOTES_AHEAD);
+    assert.deepEqual(statuses(f), [...Array(10).fill("done"), ...Array(15).fill("shell")]);
+    assert.equal(f.notes.list().length, 10, "no file is written for a shell");
+    assert.equal(existsSync(join(f.study.dir, "notes", "cd-11.md")), false);
+
+    const view = subject(f, "cd");
+    assert.equal(view.stage, "ahead", "nothing is being written, and some notes are not written yet");
+    assert.equal(view.ahead, 10);
+    assert.equal(view.keepAhead, 10);
+    assert.equal(view.queue.filter((q) => q.status === "shell").length, 15);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("starting a concept in Learn brings the next shell forward; started notes are not ahead", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    f.calls.length = 0;
+    start(f, "cd-01");
+    f.librarian.kick();
+    await f.librarian.idle();
+    assert.deepEqual(f.calls, ["write:cd-11"]);
+    start(f, "cd-02");
+    start(f, "cd-03");
+    f.librarian.kick();
+    await f.librarian.idle();
+    assert.deepEqual(f.calls, ["write:cd-11", "write:cd-12", "write:cd-13"]);
+    assert.equal(statuses(f).filter((s) => s === "shell").length, 12);
+    assert.equal(subject(f, "cd").ahead, 10);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a course is done only when every concept is written", async () => {
+  const f = await fixture(big(12), options);
+  try {
+    await approved(f);
+    assert.equal(subject(f, "cd").stage, "ahead");
+    start(f, "cd-01");
+    start(f, "cd-02");
+    f.librarian.kick();
+    await f.librarian.idle();
+    assert.equal(subject(f, "cd").stage, "done");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("Write now puts a shell, with the shells it builds on, at the front of the queue", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    f.calls.length = 0;
+    // c23 is the third of its chain: c21 and c22 are shells it builds on.
+    f.librarian.writeNow("cd", "c23");
+    await f.librarian.idle();
+    assert.deepEqual(f.calls, ["write:cd-21", "write:cd-22", "write:cd-23"]);
+    assert.equal(f.notes.read("cd-23")?.title, "Concept 23");
+    assert.equal(statuses(f).filter((s) => s === "shell").length, 12, "the ten ahead stay, and nothing else was released");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("Write more now releases the next shells in teaching order on top of the ten ahead, and the ten ahead release nothing more meanwhile", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    f.calls.length = 0;
+    f.librarian.writeMore("cd", 4);
+    await f.librarian.idle();
+    assert.deepEqual(f.calls, ["write:cd-11", "write:cd-12", "write:cd-13", "write:cd-14"]);
+    assert.equal(statuses(f).filter((s) => s === "shell").length, 11);
+    assert.equal(subject(f, "cd").ahead, 14);
+    // Starting one concept leaves 13 ahead, still past ten: nothing more is released.
+    start(f, "cd-1");
+    f.librarian.writeMore("cd", 0);
+    await f.librarian.idle();
+    assert.equal(statuses(f).filter((s) => s === "shell").length, 11);
+    // "All" writes every shell left, and asking for more than are left is the same.
+    f.librarian.writeMore("cd", 500);
+    await f.librarian.idle();
+    assert.equal(statuses(f).filter((s) => s === "shell").length, 0);
+    assert.equal(subject(f, "cd").stage, "done");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("each Write more now press adds the next notes to those asked for, and Put them back returns the ones not started", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    // A pause holds every note, so the asked notes stay waiting and can be seen and put back.
+    setPause(f.study.db, { until: null, why: "unreachable", text: "Writing is paused." });
+    f.calls.length = 0;
+    f.librarian.writeMore("cd", 3);
+    f.librarian.writeMore("cd", 3);
+    await f.librarian.idle();
+    assert.deepEqual(f.calls, [], "nothing starts during the pause");
+    const asked = () => subject(f, "cd").queue.filter((q) => q.status === "queued" && q.asked).map((q) => q.noteId);
+    assert.deepEqual(asked(), ["cd-11", "cd-12", "cd-13", "cd-14", "cd-15", "cd-16"], "the second press asked for the next three, not the same three");
+
+    assert.equal(f.librarian.putBackMore("cd"), 6);
+    assert.deepEqual(asked(), []);
+    assert.equal(statuses(f).filter((s) => s === "shell").length, 15, "the ten ahead are written, so nothing else is released");
+    assert.equal(f.librarian.putBackMore("cd"), 0);
+    await f.librarian.idle();
+  } finally {
+    f.dispose();
+  }
+});
+
+test("lessons written ahead starts at 2 (0 in courses learned in class) and takes any whole number from 0", async () => {
+  const f = await fixture(big(12), options);
+  try {
+    assert.deepEqual(advancedOptions(f.study.db), { lessonsAhead: 2, classLessonsAhead: 0, showRetentionTargets: false });
+    assert.equal(setLessonsAhead(f.study.db, 0).lessonsAhead, 0);
+    assert.equal(setLessonsAhead(f.study.db, 7).lessonsAhead, 7);
+    assert.deepEqual(setClassLessonsAhead(f.study.db, 3), { lessonsAhead: 7, classLessonsAhead: 3, showRetentionTargets: false }, "each count is kept apart");
+    assert.equal(isLessonsAhead(-1) || isLessonsAhead(1.5) || isLessonsAhead("3"), false);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a pause holds a note that was asked for, and the reader's view says so", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    firstRun(f, { cd: "taught" });
+    f.librarian.start();
+    await f.librarian.idle();
+    setPause(f.study.db, { until: null, why: "unreachable", text: "Writing is paused." });
+    f.librarian.approve("cd");
+    await f.librarian.idle();
+    assert.deepEqual(f.calls.filter((c) => c.startsWith("write:")), [], "nothing is written while paused");
+    const none = new Set<string>();
+    const released = shellView(f.study.db, "cd-01", none);
+    assert.equal(released?.status, "queued");
+    assert.equal(released?.held, "Writing is paused.");
+    const shell = shellView(f.study.db, "cd-20", none);
+    assert.equal(shell?.status, "shell");
+    assert.equal(shell?.held, null);
+    f.librarian.writeNow("cd", "c20");
+    await f.librarian.idle();
+    assert.equal(shellView(f.study.db, "cd-20", none)?.status, "queued");
+    assert.equal(shellView(f.study.db, "cd-20", none)?.held, "Writing is paused.");
+    assert.deepEqual(shellView(f.study.db, "cd-20", none)?.waitingFor, ["Concept 19"]);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("shells are in the graph with the plan's links, and a written note's link to a shell is drawn", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    const written = f.notes.list();
+    const shells = shellNotes(f.study.db, new Set(written.map((n) => n.id)));
+    assert.equal(shells.length, 15);
+    const graph = deriveGraph(written, shells);
+    assert.equal(graph.notes.length, 25);
+    assert.deepEqual(graph.notes.filter((n) => n.shell === true).map((n) => n.id), shells.map((s) => s.id));
+    // c12 (cd-12) needs c11 (cd-11): both shells. c11 (the first of its chain) needs nothing; c16 starts a chain too.
+    assert.ok(graph.prerequisites.some((l) => l.from === "cd-11" && l.to === "cd-12"));
+    assert.deepEqual(incomingLinks(graph, "cd-11").neededFor, ["cd-12"]);
+    // A shell that needs a written note: c10 (cd-10) is written, c11 starts a chain, so link c10 into c11 by hand.
+    const withLink = deriveGraph(written, [{ ...(shells[0] as (typeof shells)[number]), prerequisites: ["cd-10"] }]);
+    assert.ok(withLink.prerequisites.some((l) => l.from === "cd-10" && l.to === "cd-11"));
+    // A written note that lists a shell as a prerequisite is drawn too.
+    const linked = deriveGraph([{ ...(written[0] as (typeof written)[number]), prerequisites: ["cd-11"] }], shells);
+    assert.ok(linked.prerequisites.some((l) => l.from === "cd-11" && l.to === "cd-01"));
+  } finally {
+    f.dispose();
+  }
+});
+
+test("search finds shells by title, idea, key term and id, marks them not written, and leaves written notes to the notes' own search", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    const written = new Set(f.notes.list().map((n) => n.id));
+    const search = (q: string) => searchShells(f.study.db, q, written);
+    assert.deepEqual(search("concept 15").map((h) => h.id), ["cd-15"], "the title");
+    assert.equal(search("term 17")[0]?.id, "cd-17", "a key term");
+    assert.equal(search("cd-18")[0]?.id, "cd-18", "the note's id");
+    assert.ok(search("hash").length > 0, "a word of the idea, from its start");
+    assert.ok(search("hash").every((h) => h.notWritten === true));
+    assert.match(search("hash")[0]?.snippet ?? "", /\u0001hashing\u0002/);
+    assert.ok(search("concept 3").every((h) => !written.has(h.id)), "a written note is never listed as a shell");
+    // Every matching shell comes back, not only the first dozen: each of the 25 ideas mentions hashing.
+    assert.equal(search("hashing").length, 25 - written.size);
+    assert.ok(25 - written.size > 12);
+    assert.deepEqual(search("zzzz"), []);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a shell whose title holds the words is listed before written notes that only mention them", () => {
+  const hit = (id: string, title: string, notWritten?: true) => ({ id, title, subject: "Coding", snippet: "", ...(notWritten === true ? { notWritten } : {}) });
+  const merged = mergedHits("search", [hit("cd-01", "Sets"), hit("cd-02", "Binary search")], [hit("cd-16", "Depth-first search", true), hit("cd-17", "Graphs", true)]);
+  assert.deepEqual(merged.map((h) => h.id), ["cd-02", "cd-16", "cd-01", "cd-17"]);
+});
+
+test("the search filter starts on written notes only, and says how many results of the other kind it hid", () => {
+  const hit = (id: string, notWritten?: true) => ({ id, title: id, subject: "Coding", snippet: "", ...(notWritten === true ? { notWritten } : {}) });
+  const hits = [hit("cd-02"), hit("cd-16", true), hit("cd-01"), hit("cd-17", true), hit("cd-18", true)];
+  assert.equal(DEFAULT_SEARCH_SHOWS, "written");
+  assert.deepEqual(filterHits(hits, "written"), { shown: [hits[0], hits[2]], hidden: 3 });
+  assert.deepEqual(filterHits(hits, "notWritten"), { shown: [hits[1], hits[3], hits[4]], hidden: 2 });
+  assert.deepEqual(filterHits(hits, "both"), { shown: hits, hidden: 0 });
+});
+
+test("the ten ahead are counted from where the user is: released shells bring the shells they need, in order", () => {
+  const row = (n: number, status: string, prerequisites: string[] = []) => ({
+    subject: "cd",
+    key: `k${n}`,
+    noteId: `cd-${String(n).padStart(2, "0")}`,
+    position: n,
+    title: `K${n}`,
+    depth: "Understand",
+    depthReason: "",
+    entry: { prerequisites, kindOf: null },
+    status,
+    attempts: 0,
+    problem: null,
+    urgent: 0,
+  });
+  // 8 written ahead (the first started), then shells; k11 needs the later shell k14, which is released with it.
+  const rows = [
+    ...Array.from({ length: 9 }, (_, i) => row(i + 1, "done")),
+    row(10, "shell"),
+    row(11, "shell", ["k14"]),
+    row(12, "shell"),
+    row(13, "shell"),
+    row(14, "shell"),
+  ] as never;
+  assert.deepEqual(shellsToRelease(rows, new Set(["cd-01"]), []), ["k10", "k14", "k11"]);
+  assert.deepEqual(shellsToRelease(rows, new Set(), []), ["k10"]);
+  assert.deepEqual(shellsToRelease(rows, new Set(["cd-01", "cd-02", "cd-03", "cd-04"]), []), ["k10", "k14", "k11", "k12", "k13"]);
+});
+
+test("migration 12 turns queued concepts into shells and keeps every other row as it was", () => {
+  const { dir, remove } = tempStudyDir();
+  const file = join(dir, "study.db");
+  const old = openDbFile(file, MIGRATIONS.filter((m) => m.version <= 11));
+  try {
+    old.prepare("INSERT INTO subjects (code, name, mode, position, created_at) VALUES ('cd', 'Coding', 'taught', 0, 'now')").run();
+    const insert = old.prepare("INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES ('cd', ?, ?, ?, 'T', 'Apply', 'r', '{}', ?, 'now')");
+    insert.run("a", "cd-01", 0, "done");
+    insert.run("b", "cd-02", 1, "queued");
+    insert.run("c", "cd-03", 2, "failed");
+    insert.run("d", "cd-04", 3, "queued");
+  } finally {
+    old.close();
+  }
+  const db = openDbFile(file, MIGRATIONS);
+  try {
+    const rows = db.prepare("SELECT key, status, urgent FROM plan_concepts ORDER BY position").all() as { key: string; status: string; urgent: number }[];
+    assert.deepEqual(rows.map((r) => [r.key, r.status, r.urgent]), [["a", "done", 0], ["b", "shell", 0], ["c", "failed", 0], ["d", "shell", 0]]);
+  } finally {
+    db.close();
+    remove();
+  }
+});
+
+test("a reopened app keeps its shells as shells when ten are already written ahead", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    f.calls.length = 0;
+    const reopened = new Librarian({ db: f.study.db, notes: f.notes, sources: f.sources, call: { query: f.model, tempRoot: f.study.dir }, clock: () => f.now.value, schedule: () => ({ cancel: () => undefined }), ...options });
+    reopened.start();
+    await reopened.idle();
+    assert.deepEqual(f.calls, []);
+    assert.equal(statuses(f).filter((s) => s === "shell").length, 15);
+    reopened.stop();
+  } finally {
+    f.dispose();
+  }
+});

@@ -1,0 +1,104 @@
+<!doctype html>
+<!-- The app's logo, drawn on a canvas from Reading Room's font so it matches the app exactly. draw-logo.cjs loads this page
+     in a hidden Electron window and asks it for pictures at each size. -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: Newsreader;
+        src: url("../../node_modules/@fontsource-variable/newsreader/files/newsreader-latin-opsz-normal.woff2") format("woff2");
+        font-weight: 200 800;
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      // The logo (the user, 2026-12-05, version "2C"): a capital O and L in Newsreader at the side bar name's weight. The L
+      // sits below and to the right of the O, its top left corner 30% of the way across and down the O, and passes over the
+      // O: a thin gap of the background is cut into the O around the L.
+      const INK = "#211c17"; // Reading Room's ink
+      const PAPER = "#f8f5ee"; // Reading Room's paper
+      const EDGE = "#d9d2c3"; // a hairline, so the tile shows on a light taskbar
+      const WEIGHT = 500;
+      const L_CORNER = 0.3; // where the L's top left corner sits, as a share of the O's width and height
+      const GAP = 0.045; // the gap around the L, as a share of the letter size
+
+      // The ink box of one letter at size f, measured from the font.
+      function box(ctx, ch, f) {
+        ctx.font = `${WEIGHT} ${f}px Newsreader`;
+        const m = ctx.measureText(ch);
+        return { l: m.actualBoundingBoxLeft, r: m.actualBoundingBoxRight, a: m.actualBoundingBoxAscent, d: m.actualBoundingBoxDescent };
+      }
+
+      // The pen positions of O and L at size f with the pair's ink box at (0, 0), and the pair's width and height.
+      function layout(ctx, f) {
+        const o = box(ctx, "O", f);
+        const l = box(ctx, "L", f);
+        const oW = o.l + o.r;
+        const oH = o.a + o.d;
+        const lX = oW * L_CORNER + l.l;
+        const lY = oH * L_CORNER + l.a;
+        return { oX: o.l, oY: o.a, lX, lY, w: Math.max(oW, lX + l.r), h: Math.max(oH, lY + l.d) };
+      }
+
+      // Draws the pair with its larger side `size` pixels, centred on (cx, cy); `bg` is the colour the gap is cut in.
+      function drawMark(ctx, cx, cy, size, bg) {
+        const unit = layout(ctx, 100);
+        const f = (100 * size) / Math.max(unit.w, unit.h);
+        const p = layout(ctx, f);
+        ctx.save();
+        ctx.translate(cx - p.w / 2, cy - p.h / 2);
+        ctx.font = `${WEIGHT} ${f}px Newsreader`;
+        ctx.fillStyle = INK;
+        ctx.fillText("O", p.oX, p.oY);
+        ctx.lineJoin = "round";
+        if (bg === null) {
+          // On a clear background the gap is cut out of the O.
+          ctx.globalCompositeOperation = "destination-out";
+          ctx.lineWidth = Math.max(1, f * GAP) * 2;
+          ctx.strokeText("L", p.lX, p.lY);
+          ctx.globalCompositeOperation = "source-over";
+        } else {
+          ctx.strokeStyle = bg;
+          ctx.lineWidth = Math.max(1, f * GAP) * 2;
+          ctx.strokeText("L", p.lX, p.lY);
+        }
+        ctx.fillText("L", p.lX, p.lY);
+        ctx.restore();
+      }
+
+      function canvas(size) {
+        const c = document.createElement("canvas");
+        c.width = size;
+        c.height = size;
+        return c;
+      }
+
+      // The app icon: the logo on a tile of paper with rounded corners and a hairline edge.
+      window.makeIcon = (size) => {
+        const c = canvas(size);
+        const ctx = c.getContext("2d");
+        const edge = Math.max(1, size / 64);
+        ctx.beginPath();
+        ctx.roundRect(edge / 2, edge / 2, size - edge, size - edge, size * 0.22);
+        ctx.fillStyle = PAPER;
+        ctx.fill();
+        ctx.lineWidth = edge;
+        ctx.strokeStyle = EDGE;
+        ctx.stroke();
+        drawMark(ctx, size / 2, size / 2, size * 0.74, PAPER);
+        return c.toDataURL("image/png");
+      };
+
+      // The logo alone, on a clear background.
+      window.makeMark = (size) => {
+        const c = canvas(size);
+        drawMark(c.getContext("2d"), size / 2, size / 2, size * 0.96, null);
+        return c.toDataURL("image/png");
+      };
+
+      window.ready = document.fonts.load(`${WEIGHT} 100px Newsreader`).then((faces) => faces.length > 0);
+    </script>
+  </body>
+</html>

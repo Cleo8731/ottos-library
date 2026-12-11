@@ -1,0 +1,135 @@
+/* A tree (docs/design-rules.md, section 6): rows only. A row's name is its heading and the button that opens it, and its children
+   sit one step inside it. The Library's outline is drawn from these rows (Tree.tsx). */
+
+.tree,
+.tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree {
+  /* How far a row's first mark stands from the row's left edge: the room its hover wash has there. */
+  --tree-pad: var(--s3);
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 32px;
+  padding: 0 var(--s2) 0 var(--tree-pad);
+  border-radius: var(--r-control);
+  color: var(--ink);
+}
+
+/* A row's name is its heading, drawn as the row's own text and as tall as the row, so a press anywhere on it counts. */
+.panel .tree-row .tree-row-head {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  min-height: inherit;
+  margin: 0;
+  font: inherit;
+  letter-spacing: normal;
+}
+
+/* The part of a row that is pressed: the chevron or the dot, then the name, and a count after it. */
+.tree-row-button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-width: 0;
+  min-height: inherit;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tree-row:has(> .tree-row-button:hover, > .tree-row-head > .tree-row-button:hover) {
+  background: var(--hover);
+}
+
+.tree-row-button:focus-visible {
+  border-radius: var(--r-small);
+  outline-offset: 2px;
+}
+
+.tree-row .chev {
+  flex: none;
+  color: var(--ink-2);
+  transition: transform var(--dur) var(--ease);
+}
+
+.tree-row-button[aria-expanded="true"] .chev {
+  transform: rotate(90deg);
+}
+
+.tree-row .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What stands at a row's right end: a state, the row's own controls. */
+.tree-row .end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+
+/* A row's children sit one step inside it. */
+.tree .tree-children {
+  padding-left: var(--s4);
+}
+
+/* A row that opens onto rows of its own (a section) has its name in the heavier weight. A row at the end of the tree (a note, a
+   concept) is a little lower. */
+.tree-section .name {
+  font-weight: 600;
+}
+
+.tree-leaf {
+  min-height: 30px;
+}
+
+/* How many things a row holds: in brackets right after its name, in the name's size, as counts stand across the app. */
+.tree-count {
+  flex: none;
+  margin-left: calc(var(--s1) - var(--s2));
+  color: var(--ink-2);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+/* A state at a row's right end. */
+.tree-when {
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  white-space: nowrap;
+}
+
+/* The mark before a leaf's name: a dot, or a ring for what is not there yet. */
+.tree-mark {
+  flex: none;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  margin: 0 3px;
+  border-radius: 50%;
+}
+
+.tree-mark.ring {
+  border: 1.5px solid var(--graph-shell);
+  background: transparent;
+}

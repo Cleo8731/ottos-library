@@ -1,0 +1,333 @@
+// Practice's written items and its page, as the window sees them (milestone 3, PD-17, PD-18, PD-21, PD-22, PD-36): what the item
+// writer hands back, the lists the user picks from, Home's Practice card, and the few things the user can press on a row (open it, Too easy, I know this). Nothing here touches the disk or a model.
+import type { SavedConversation } from "./practice-conversation.ts";
+import type { OpenItemResult } from "./practice-item.ts";
+import type { Check, Workspace } from "./practice.ts";
+
+// ---- A written item (PD-17, PD-18) ---------------------------------------------------------------
+
+/** What an item's key rests on (PD-18), recorded with the item; the result screen shows it. */
+export const BASES = ["source_solution", "code_run", "tests_passed", "outside_site", "writer_answer", "key_points", "none"] as const;
+export type Basis = (typeof BASES)[number];
+
+export const BASIS_LABEL: Record<Basis, string> = {
+  source_solution: "the source's own solution",
+  code_run: "checked by running code",
+  tests_passed: "the reference solution passed every test",
+  outside_site: "the outside site's own check",
+  writer_answer: "the writer's answer, not checked",
+  key_points: "the key points of a good answer",
+  none: "no key yet: you paste the statement and the judge reads your work",
+};
+
+/**
+ * The parts of an item done in the code box (PD-26). The tests are named by their place: the example tests are e1, e2, ... in the order of
+ * `exampleTests`, the hidden tests h1, h2, ... in the order of `hiddenTests`, and the test program prints one marked line for each.
+ */
+export interface CodeParts {
+  /** The language's id, such as "python". */
+  language: string;
+  /** The program that loads the user's file and prints one marked line for each test. */
+  testProgram: string;
+  /** The reference solution as the user's file: the code that passes every test. Never sent to the window. Absent in an item written before the code box. */
+  solution?: string;
+  /** A starting file the user's editor opens with; null or absent for an empty file. */
+  starter?: string | null;
+  /** What the example tests (the ones the user sees) check, one line each, with the call and what it should give. */
+  exampleTests: string[];
+  /** The kinds of case the hidden tests check, one line each. The user is told the kind of case that failed, never the input. */
+  hiddenTests: string[];
+  dataFiles: { name: string; content: string }[];
+}
+
+/** Where an item's problem came from when it is, or models, a problem of the user's own files (PD-14): the file and the place in it. */
+export interface ItemSource {
+  /** The file's title. */
+  title: string;
+  /** "page 3, Question 4"; empty when the file gives neither. */
+  where: string;
+  /** "itself": the problem is served word for word; "model": the item is a new problem modelled on it. */
+  as: "itself" | "model";
+  /** The problem was copied from a PDF, so its text is plain text, not Markdown: the window shows its signs as they are. */
+  plain: boolean;
+}
+
+/** "from "Exam 2024", page 3" or "modelled on "Exam 2024", page 3": what the item screens and the Practice page say of an item's source. */
+export function sourceLine(s: ItemSource): string {
+  return `${s.as === "itself" ? "from" : "modelled on"} "${s.title}"${s.where === "" ? "" : `, ${s.where}`}`;
+}
+
+/** Everything the user sees and the checks use for one item. */
+export interface ItemContent {
+  workspace: Workspace;
+  checks: Check[];
+  /** An outside problem's name and link; null for a problem the app wrote. */
+  name: string | null;
+  url: string | null;
+  /** The problem as the user reads it; null for an outside problem the app cannot read, whose statement the user pastes (PD-17, P-15). */
+  statement: string | null;
+  /** About how long it takes. */
+  minutes: number | null;
+  /** What to notice, without the method (the first nudge, PD-24). */
+  nudge: string | null;
+  /** The reference solution. */
+  reference: string | null;
+  /** The points a good answer covers: the judge's list and the user's ticks. */
+  keyPoints: string[];
+  /**
+   * The reference's time and space cost. Present only when speed is part of the skill the item practises (an algorithm or data-structure
+   * problem): the judge may then fail a correct answer for being slower. Null when speed is not part of the skill, so a correct answer
+   * is never failed for it.
+   */
+  costs: { time: string; space: string } | null;
+  /** The answer key for an answer-key check: the values, or the short exact answer. */
+  answerKey: string[] | null;
+  code: CodeParts | null;
+  /** For an item that is, or is modelled on, a problem of the user's own files: where it came from. Absent in an item written before practice files. */
+  source?: ItemSource | null;
+  /** The picture of the page that holds the figure of a problem served as itself (a path under the study folder's `sources/practice/`); absent or null when it has none. */
+  figure?: string | null;
+  /**
+   * For an item done on an outside site: true when the answer the user hands in is code, false when it is words, numbers or a worked
+   * answer (a language lesson, a science problem). Absent in an item kept before the field, and in any other item: it counts as code,
+   * so such an item asks for code as it always did.
+   */
+  codeAnswer?: boolean;
+}
+
+/** Whether an outside item's answer is code (the report then asks for code); an item that does not say counts as code. */
+export const answersWithCode = (content: Pick<ItemContent, "codeAnswer">): boolean => content.codeAnswer !== false;
+
+// ---- The Practice page (PD-22) -----------------------------------------------------------------------
+
+/** The four sorts inside each tier of In progress and Due for upkeep (PD-22). */
+export const PRACTICE_SORTS = ["best", "goal", "untouched", "trouble"] as const;
+export type PracticeSort = (typeof PRACTICE_SORTS)[number];
+
+export const PRACTICE_SORT_LABEL: Record<PracticeSort, string> = {
+  best: "Best order",
+  goal: "Goal date",
+  untouched: "Days untouched",
+  trouble: "Recent trouble",
+};
+
+/** Where a row's next item stands. */
+export type RowState =
+  /** The next item is written: the row opens at once. */
+  | "ready"
+  /** The ladder is planned and the item is being written, or waits in the writer's queue. The row does not open until it is written. */
+  | "being_written"
+  /** The usage stop holds the writing of the next item: it goes on at the window's reset, or at Resume now. The row does not open. */
+  | "paused"
+  /** The writer could not write it; opening the row tries again. */
+  | "write_failed"
+  /** A probing conversation about the entry is open: its next item is written when the conversation and the re-teach end (PD-17, PD-19). Pressing the row opens the conversation again. */
+  | "in_conversation"
+  /** The entry has no ladder yet: Plan it now. */
+  | "no_ladder"
+  /** The entry has no ladder yet, and its section's ladders are being planned now. */
+  | "ladder_planning"
+  /** The entry has no ladder yet, and the usage stop holds the planning of its section's ladders: Plan it now, or Resume now. */
+  | "ladder_paused";
+
+/**
+ * True for the states whose row opens: a written item, or one the user's press writes now (a failed write, or an item waiting for a
+ * conversation to end). A row with no ladder, or with an item the writer is writing or the usage stop holds, does not open.
+ */
+export const rowOpens = (state: RowState): boolean => state === "ready" || state === "write_failed" || state === "in_conversation";
+
+/** Why a row in a state that does not open cannot, in plain words (for tooltips); null for a state that opens. */
+export function notOpenReason(state: RowState): string | null {
+  switch (state) {
+    case "being_written":
+      return "Its problem is being written. It opens when it is ready.";
+    case "paused":
+      return "The usage stop has paused the writing of its problem. It goes on by itself when the usage window resets, or press Resume now.";
+    case "no_ladder":
+      return "The practice for this skill is not planned yet.";
+    case "ladder_planning":
+      return "Its ladder is being planned.";
+    case "ladder_paused":
+      return "The usage stop has paused the planning of its ladder.";
+    default:
+      return null;
+  }
+}
+
+/** True for the states of a row with no ladder. */
+export const hasNoLadder = (state: RowState): boolean => state === "no_ladder" || state === "ladder_planning" || state === "ladder_paused";
+
+/** What the usage stop holds of Practice's background work, for the notice with Resume now. */
+export interface PracticeHeld {
+  /** Rows whose next item waits to be written. */
+  items: number;
+  /** Sections whose ladders wait to be planned. */
+  sections: number;
+  /** The usage stop's sentence: how high the usage is, and when the work goes on by itself. */
+  text: string;
+}
+
+/** "Practice is paused: 2 problems wait to be written, and the ladders of 1 section wait to be planned.": what waits, before the stop's sentence. */
+export function heldLine(held: PracticeHeld): string {
+  const parts: string[] = [];
+  if (held.items > 0) parts.push(`${held.items} ${held.items === 1 ? "problem waits" : "problems wait"} to be written`);
+  if (held.sections > 0) parts.push(`the ladders of ${held.sections} ${held.sections === 1 ? "section wait" : "sections wait"} to be planned`);
+  return parts.length === 0 ? "Practice's writing is paused." : `Practice is paused: ${parts.join(", and ")}.`;
+}
+
+export interface PracticeRow {
+  entryId: number;
+  subject: string;
+  subjectName: string;
+  section: string;
+  key: string;
+  title: string;
+  kind: "skill" | "capstone";
+  phase: "new" | "climbing" | "mastered";
+  rung: number;
+  /** How many rungs the ladder has; 0 while it is not planned. */
+  rungCount: number;
+  /** Where the next item is done, in words: "on Khan Academy", "in the app", "on paper", "in the code box". Null when there is no ladder. */
+  where: string | null;
+  /** About how many minutes the next item takes, once it is written. */
+  minutes: number | null;
+  state: RowState;
+  /** Why the next item could not be written, or why the section's ladders wait, in plain words. */
+  note: string | null;
+  /** A mastered entry's next upkeep day; null when its subject is Off (nothing is scheduled) or the entry is not mastered. */
+  dueOn: string | null;
+  /** The last day the user worked on it: a result or their word. */
+  lastDay: string | null;
+  /** Where the next item's problem came from, when it is or models a problem of the user's own files: `"Exam 2024", page 3`. Absent otherwise. */
+  from?: string | null;
+}
+
+/** "Past tense · rung 2 of 5 · on Khan Academy · about 25 min": the line a row, and Home's card, say. */
+export function rowLine(row: PracticeRow, withName = true): string {
+  const rung = row.phase === "mastered" ? "mastered" : row.rungCount > 0 ? `rung ${row.rung} of ${row.rungCount}` : null;
+  return [withName ? row.title : null, rung, row.where, row.minutes === null ? null : `about ${row.minutes} min`, row.from ?? null].filter((x): x is string => x !== null).join(" · ");
+}
+
+/** The entries in the scope of one dated goal, in a list's first tier. */
+export interface GoalGroup {
+  goalId: number;
+  goalName: string;
+  /** The goal's day, "YYYY-MM-DD". */
+  dueDate: string;
+  rows: PracticeRow[];
+}
+
+/** One list: its first tier (grouped under the goals) and its second. */
+export interface PracticeList {
+  tier1: GoalGroup[];
+  tier2: PracticeRow[];
+  count: number;
+}
+
+export interface PracticeSubjectInfo {
+  code: string;
+  name: string;
+  /** True when the subject has Practice entries at all. */
+  hasPractice: boolean;
+}
+
+/**
+ * An entry of a Practice plan that has not joined New yet. A skill waits for its concept to be started: its lesson in Learn ends, or its
+ * section is ticked as studied before. A capstone waits for every skill it needs to be mastered (PD-8, PD-9).
+ */
+export interface PracticeWaitingRow {
+  entryId: number;
+  kind: "skill" | "capstone";
+  title: string;
+  /** A skill's note, for Take the lesson; null for a capstone. */
+  noteId: string | null;
+  /**
+   * What the entry waits for: a skill of a course the app teaches waits for its lesson; a skill of a course learned in class needs no lesson and
+   * waits only for its note to be written, and then, when the course follows its class's timetable, for the class to cover its topic; a
+   * capstone waits for its skills.
+   */
+  waitsFor: "lesson" | "note" | "skills" | "class";
+  /** For "class": the timetable's topic the class has not covered yet, with the day it counts as covered. Null otherwise. */
+  topic: { id: number; title: string; day: string } | null;
+  /** A capstone's skills that are not mastered yet, by title; empty for a skill. */
+  needs: string[];
+}
+
+/** One section's entries that wait to join New, in teaching order. */
+export interface PracticeWaitingSection {
+  subject: string;
+  subjectName: string;
+  section: string;
+  rows: PracticeWaitingRow[];
+}
+
+export interface PracticePageView {
+  /** The study day the page is worked out for. */
+  today: string;
+  sort: PracticeSort;
+  /** The subjects the page is limited to; null shows every subject. */
+  filter: string[] | null;
+  subjects: PracticeSubjectInfo[];
+  inProgress: PracticeList;
+  due: PracticeList;
+  fresh: PracticeList;
+  /**
+   * The entries of the Practice plans that have not joined New, by section in teaching order, for the subjects shown. The page shows
+   * them on their own page, so a plan's skills never seem to be missing while they wait for their lessons.
+   */
+  waiting: PracticeWaitingSection[];
+  /** Every mastered entry, the one due first first (All mastered skills). */
+  mastered: PracticeRow[];
+  /** What the usage stop holds while it holds the item writing or the ladder planning; null otherwise. Counted on the subjects shown. */
+  held: PracticeHeld | null;
+  /** A Practice conversation or re-teach waiting for the user, so the page can say so and offer Continue; null when none is. */
+  saved: SavedConversation | null;
+}
+
+export interface PracticePageOptions {
+  sort: PracticeSort;
+  subjects: string[] | null;
+}
+
+export type KnowResult = { ok: true; wordId: number; nextDue: string | null } | { ok: false; reason: string };
+
+// ---- Home's Practice card (PD-36) ---------------------------------------------------------------------
+
+export interface HomePractice {
+  /** True when any subject has Practice entries; the card shows nothing otherwise. */
+  any: boolean;
+  fresh: number;
+  inProgress: number;
+  due: number;
+  /** The top entry by Best order, which the card opens; null when no list has an entry. */
+  top: { entryId: number; title: string; subjectName: string; minutes: number | null; list: "in_progress" | "due" | "new"; state: RowState } | null;
+  /** Items still being written. */
+  writing: number;
+  /** What the usage stop holds of Practice's background work; null when it holds nothing. */
+  held: PracticeHeld | null;
+  /** A Practice conversation or re-teach waiting for the user (RD-43's line, for Practice, PD-36); null when none is. */
+  saved: SavedConversation | null;
+}
+
+export interface PracticeListsApi {
+  getPracticePage(options: PracticePageOptions): Promise<PracticePageView>;
+  /** Opens a row: the entry's waiting item, written now past the usage stop when it is not written yet. */
+  openPracticeEntry(entryId: number): Promise<OpenItemResult>;
+  /** Too easy, move me up (PD-11). */
+  practiceTooEasy(entryId: number): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** I know this (PD-21): a Good review today. The result carries what Undo needs. */
+  practiceKnowThis(entryId: number): Promise<KnowResult>;
+  undoPracticeKnowThis(wordId: number): Promise<{ ok: true } | { ok: false; reason: string }>;
+  getHomePractice(): Promise<HomePractice>;
+  onPracticeChanged(callback: () => void): () => void;
+}
+
+export const PRACTICE_LIST_CHANNELS = {
+  getPracticePage: "otto:get-practice-page",
+  openPracticeEntry: "otto:open-practice-entry",
+  practiceTooEasy: "otto:practice-too-easy",
+  practiceKnowThis: "otto:practice-know-this",
+  undoPracticeKnowThis: "otto:undo-practice-know-this",
+  getHomePractice: "otto:get-home-practice",
+  practiceChanged: "otto:practice-changed",
+} as const;

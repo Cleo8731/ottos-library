@@ -1,0 +1,60 @@
+// The order concepts are taught in, in one function.
+//
+// The course plans (M28) set each concept's place within its subject. The Learn list takes
+// the subjects in turn by that place (the first concept of each subject, then the second of
+// each, and so on), so a day's lessons move both courses forward. A note never comes before
+// one of its prerequisites that is still waiting, whatever its place in the plan.
+import type { StudyDb } from "../db.ts";
+
+export interface OrderNote {
+  id: string;
+  prerequisites: readonly string[];
+}
+
+/**
+ * Each planned note's rank in teaching order, from the course plans: by its place within its
+ * subject, then the subjects' order, then id. A note no plan holds has no rank. A note that
+ * several courses hold takes the lowest rank among them: its earliest place in any course (SN-10).
+ */
+export function planRanks(db: StudyDb): Map<string, number> {
+  const rows = db
+    .prepare(
+      `SELECT pc.note_id AS id FROM plan_concepts pc JOIN subjects s ON s.code = pc.subject_code
+       ORDER BY pc.position, s.position, pc.note_id`,
+    )
+    .all() as { id: string }[];
+  const ranks = new Map<string, number>();
+  rows.forEach((r, i) => {
+    if (!ranks.has(r.id)) ranks.set(r.id, i);
+  });
+  return ranks;
+}
+
+/**
+ * The note ids in teaching order. Of the notes with no prerequisite still waiting, the one
+ * with the lowest rank comes next; notes without a rank come after ranked ones, by id. A
+ * prerequisite that is not in the list (already started, not ready or not written yet) holds
+ * nothing back, because it is not waiting to be taught. Notes that prerequisite each other
+ * in a loop come last, by id, rather than being lost.
+ */
+export function teachingOrder(notes: readonly OrderNote[], ranks: ReadonlyMap<string, number> = new Map()): string[] {
+  const ids = new Set(notes.map((n) => n.id));
+  const waitingFor = new Map<string, Set<string>>(
+    notes.map((n) => [n.id, new Set(n.prerequisites.filter((p) => ids.has(p) && p !== n.id))]),
+  );
+  const rankOf = (id: string): number => ranks.get(id) ?? Number.POSITIVE_INFINITY;
+  const byRank = (a: string, b: string): number => rankOf(a) - rankOf(b) || (a < b ? -1 : a > b ? 1 : 0);
+  const order: string[] = [];
+  const left = new Set([...ids].sort(byRank));
+  while (left.size > 0) {
+    // The first note, in rank order, with nothing left to wait for.
+    const next = [...left].find((id) => [...(waitingFor.get(id) ?? [])].every((p) => !left.has(p)));
+    if (next === undefined) {
+      order.push(...[...left].sort());
+      break;
+    }
+    order.push(next);
+    left.delete(next);
+  }
+  return order;
+}

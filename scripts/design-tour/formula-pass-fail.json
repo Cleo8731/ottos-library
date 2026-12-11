@@ -1,0 +1,15 @@
+[
+ {
+  "name": "formula-pass-stopped",
+  "about": "Rewrite the maths pressed with every model call failing: the pass stops on the first failure, which would hit every note, says why, keeps the notes as they were and offers Try again",
+  "js": "await go('Library'); await waitFor(() => document.querySelector('.formula-card') || null, 15000); await press('Rewrite the maths', 300); await waitFor(() => document.querySelector('.formula-card.is-stopped') || null, 20000)",
+  "wait": 600,
+  "expect": ["The formula pass stopped", "Try again", "Not now"]
+ },
+ {
+  "name": "formula-pass-not-now",
+  "about": "Not now pressed: the card goes away until the app's next start, and the graph takes the whole area again",
+  "js": "await press('Not now', 600)",
+  "wait": 400
+ }
+]

@@ -1,0 +1,5 @@
+[
+ {"name":"conversation-write-finished","about":"A Review conversation that has ended: Your conversation is finished, with Write my re-teach and Leave it for now","js":"await go('Review'); await waitForText('Write my re-teach')","wait":1500,"scrollAll":true,"expect":["Write my re-teach"]},
+ {"name":"conversation-write-error","about":"After Write my re-teach with model calls off: the error stays on the same screen","js":"await press('Write my re-teach', 3000)","wait":1500},
+ {"name":"conversation-write-left","about":"After Leave it for now: the sitting's end card","js":"await press('Leave it for now', 2000)","wait":1500,"scrollAll":true}
+]

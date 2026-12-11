@@ -1,0 +1,3 @@
+[
+ {"name":"backup-failed-home","about":"Home when the last backup did not work: the notice that the study data is still safe and the next backup will try again","wait":5000,"scrollAll":true,"expect":["The last backup did not work"]}
+]

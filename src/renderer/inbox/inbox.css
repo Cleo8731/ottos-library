@@ -1,0 +1,220 @@
+/* The parts that take the user's files: the area a file is dropped on, the list of the files of a form, and the small window
+   that asks which course a drop is for. Tokens come from styles.css. */
+
+/* ---- A drop on the window (DropHost.tsx) ---- */
+
+/* A course's row while files are held over it: the files go to this course. */
+.lib-course-line.drop-over {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+  background: var(--blue-wash);
+}
+
+/* The small window that asks which course a drop is for: the files' names, then a button for each course. */
+.drop-ask-files {
+  max-height: 9.5em;
+  margin: 0 0 var(--s4);
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.drop-ask-courses {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drop-ask-courses button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* ---- The drop list ---- */
+
+.drop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* The files dropped, folded by default into one line: how many, and any still being read or failed. On the Inbox page
+   the line is the section's heading, in the shared heading type (.tray-head in styles.css); inside a form it stays a
+   small label. */
+.drop-files > summary {
+  gap: 10px;
+  padding: 0 var(--s1);
+}
+
+.drop-list:not(.compact) .drop-files > summary .label {
+  font: var(--w-title) var(--fs-5) / 1.25 var(--serif);
+  font-variant: normal;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.drop-count {
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+.drop-note {
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.drop-note.bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.drop-files > .tray {
+  margin-top: var(--s2);
+}
+
+.drop-files .clear-finished {
+  margin-top: 8px;
+}
+
+/* One file: a card with a mark, its name, the folders it sat in (a file from a zip or folder), its subject and a Remove button, its
+   state under them. The name keeps its full width first; the folders take what is left and are cut short with an ellipsis. */
+.drop-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, max-content) minmax(0, 1fr) auto auto;
+  gap: 2px 10px;
+  align-items: center;
+  padding: var(--s2) var(--s3);
+}
+
+.drop-mark {
+  display: flex;
+  grid-column: 1;
+  grid-row: 1;
+  align-items: center;
+  justify-content: center;
+  color: var(--good);
+}
+
+.drop-name {
+  grid-column: 2;
+  grid-row: 1;
+  overflow: hidden;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drop-path {
+  grid-column: 3;
+  grid-row: 1;
+  overflow: hidden;
+  font-size: var(--fs-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The subject's name and the "For gaps" tag sit side by side. */
+.drop-chips {
+  display: flex;
+  grid-column: 4;
+  grid-row: 1;
+  gap: 6px;
+}
+
+.drop-remove {
+  grid-column: 5;
+  grid-row: 1;
+}
+
+.drop-problem {
+  grid-column: 2 / -1;
+  color: var(--bad);
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+.drop-state {
+  grid-column: 2 / -1;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.drop-taken .drop-state {
+  color: var(--good);
+}
+
+.drop-refused .drop-state {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+/* A done zip or folder: what it left out, one line each, the path first and the reason after it in grey. */
+.drop-left-out {
+  grid-column: 2 / -1;
+  margin-top: var(--s2);
+  font-size: var(--fs-1);
+}
+
+.drop-left-out .label {
+  margin: 0 0 var(--s1);
+}
+
+.drop-skipped {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+}
+
+.drop-skipped-path {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.drop-bar {
+  grid-column: 2 / -1;
+  height: 4px;
+  margin-top: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--hair);
+}
+
+.drop-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--blue);
+  transition: width var(--dur-slow) var(--ease);
+}
+
+.drop-mark .spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--hair);
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: drop-spin 0.9s linear infinite;
+}
+
+@keyframes drop-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drop-mark .spinner {
+    animation-duration: 3s;
+  }
+}

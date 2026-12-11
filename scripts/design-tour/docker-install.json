@@ -1,0 +1,83 @@
+[
+ {
+  "name": "docker-install-offer",
+  "about": "Settings > Checking code on a computer with no Docker Desktop: the sentence on what it is for, Install Docker Desktop with what to expect under it (Windows asks for permission, several hundred megabytes, ten minutes or more, a restart), and the link to Docker's page. There is no Check again: the page looks again by itself",
+  "js": "await go('Settings'); await press('Checking code', 1500)",
+  "wait": 600,
+  "expect": [
+   "Install Docker Desktop",
+   "Windows asks for your permission",
+   "Download Docker Desktop"
+  ]
+ },
+ {
+  "name": "docker-install-working",
+  "about": "Install Docker Desktop pressed: the button shows a spinner and 'Installing Docker Desktop…' (the fake installer waits 12 seconds, then fails)",
+  "js": "await press('Install Docker Desktop', 400)",
+  "wait": 1200,
+  "expect": [
+   "Installing Docker Desktop"
+  ]
+ },
+ {
+  "name": "docker-install-kept",
+  "about": "The user left Settings while the install ran and came back: the button still shows the install running, because the app keeps it, not the page",
+  "js": "await go('Home'); await go('Settings'); await press('Checking code', 1500)",
+  "wait": 600,
+  "expect": [
+   "Installing Docker Desktop"
+  ]
+ },
+ {
+  "name": "docker-install-failed",
+  "about": "The install failed: Windows' installer's last words, in plain words under the buttons; Install Docker Desktop can be pressed again",
+  "js": "await waitForText('stopped before Docker Desktop was in', 15000)",
+  "wait": 600,
+  "expect": [
+   "stopped before Docker Desktop was in"
+  ]
+ },
+ {
+  "name": "docker-install-restart",
+  "about": "The second install works and Windows asks for a restart: the line says Docker Desktop is installed and to restart Windows; Start Docker Desktop is not offered until then",
+  "js": "await press('Install Docker Desktop', 400); await waitForText('Restart Windows to finish', 15000); await sleep(1500)",
+  "wait": 600,
+  "expect": [
+   "Restart Windows to finish"
+  ]
+ },
+ {
+  "name": "docker-install-kept-restart",
+  "about": "The user left Settings and came back before restarting Windows: the page still says to restart, and Start Docker Desktop is still not offered",
+  "js": "await go('Home'); await go('Settings'); await press('Checking code', 1500)",
+  "wait": 600,
+  "same": true,
+  "expect": [
+   "Restart Windows to finish"
+  ]
+ },
+ {
+  "name": "docker-restarted",
+  "about": "After the restart (here: the window loaded again, which is what the app's restart does to what it keeps): Home",
+  "js": "setTimeout(() => location.reload(), 50)",
+  "wait": 4000
+ },
+ {
+  "name": "docker-start-working",
+  "about": "After the restart, Docker Desktop is installed but not running; Start Docker Desktop pressed: its button shows a spinner and 'Starting Docker Desktop…'; the corner notice steps aside, since this page says it itself",
+  "js": "await go('Settings'); await press('Checking code', 1500); await press('Start Docker Desktop', 400)",
+  "wait": 1500,
+  "expect": [
+   "Starting Docker Desktop…"
+  ]
+ },
+ {
+  "name": "docker-start-done",
+  "about": "The start ended (the fake Docker answers 12 seconds after it is opened, then the computer's own Docker does): the section says Docker Desktop is running",
+  "js": "await waitForText('Docker Desktop is running', 20000)",
+  "wait": 600,
+  "expect": [
+   "Docker Desktop is running"
+  ]
+ }
+]

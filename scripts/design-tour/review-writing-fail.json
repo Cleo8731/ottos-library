@@ -1,0 +1,6 @@
+[
+ {"name":"review-writing-fail-home","about":"Home on a Review day whose questions could not be written (calls off): the notice that they wait for tomorrow, with Try again","wait":3500,"scrollAll":true},
+ {"name":"review-writing-fail-screen","about":"Review when no question could be written: what the screen says and offers","js":"await go('Review')","wait":3500},
+ {"name":"review-writing-fail-why","about":"Home's Why line on the Review card, opened","js":"await go('Home'); await sleep(1500); await press('Why', 700)","wait":800},
+ {"name":"review-writing-fail-try-again-fails-again","about":"Try again on Home's notice with model calls off: the questions fail to write again at once, so the notice and the open Why line look as they did in the shot before it","js":"await press('Try again', 3000)","wait":1500,"same":true}
+]

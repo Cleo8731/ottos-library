@@ -1,0 +1,16 @@
+[
+ {
+  "name": "learn-hang-list",
+  "about": "Learn's list while the next lessons are being written (calls left waiting): their status says writing",
+  "js": "await go('Learn'); await waitFor('.learn-row'); for (const b of document.querySelectorAll('.learn-group .fold-button')) { if (b.getAttribute('aria-expanded')!=='true') b.click(); } await sleep(1500)",
+  "wait": 3000,
+  "scrollAll": true
+ },
+ {
+  "name": "learn-hang-home-lessons",
+  "about": "Home while lessons are being written: the Lessons card",
+  "js": "await go('Home')",
+  "wait": 2000,
+  "scrollAll": true
+ }
+]

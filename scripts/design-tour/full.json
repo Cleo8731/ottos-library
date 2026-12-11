@@ -1,0 +1,280 @@
+[
+ {
+  "name": "home-full",
+  "about": "Home with everything: the thin banners on top (goals whose date passed, then a banner for each course that waits on the user), the grid of four boxes (Review with a notice and Practice on the top row, the next lessons and the Explore placeholder under them), the goals line and the backup line",
+  "wait": 3500,
+  "scrollAll": true,
+  "expect": [
+   "Review",
+   "Practice"
+  ]
+ },
+ {
+  "name": "home-progress-line-tip",
+  "about": "Home's Your goals: a goal's line with the keyboard's focus shows its counts in a tooltip (hovering shows the same)",
+  "js": "const b=document.querySelector('.progress-line'); if(!b) throw new Error('no goal line'); toMiddle(b); b.focus(); await sleep(400); if(!document.querySelector('.progress-tip')) throw new Error('no tooltip');",
+  "wait": 900
+ },
+ {
+  "name": "home-course-open",
+  "about": "A course's own page on the Library's left side (Coding, all notes written): the way back to the courses, its name with its count in brackets, what waits on the user as banners, then its sections, each with its count in brackets; the graph has moved to the course",
+  "js": "await go('Library'); await openCourse('Coding'); await sleep(500)",
+  "wait": 1500
+ },
+ {
+  "name": "home-again",
+  "about": "Home again, from the top, after the Library's course steps",
+  "same": true,
+  "js": "await closeCourse('Coding'); await go('Home'); scrollPage(0); await sleep(500)",
+  "wait": 800,
+  "scrollAll": true
+ },
+ {
+  "name": "library-graph",
+  "about": "The Library: the list of courses on the left, one line each, and on the right the graph of notes: written notes, notes not written yet (pale ring), colours for due and never studied, with the key closed at its foot",
+  "js": "await go('Library')",
+  "wait": 3500
+ },
+ {
+  "name": "library-section-open",
+  "about": "Coding's page opened from the list and then its first section: the notes one step inside the section, each with its dot in the graph's colour; the graph has glided to the section",
+  "js": "await openCourse('Coding'); libCourse('Coding').querySelector('.lib-section-row .tree-row-button').click(); await sleep(1400)",
+  "wait": 1500
+ },
+ {
+  "name": "library-note-marked",
+  "about": "A written note pressed once on the left: its row is marked and carries the two small buttons; in the graph its dot is ringed and its title shows",
+  "js": "[...libCourse('Coding').querySelectorAll('.lib-note-row:not(.unwritten) .tree-row-button')][1].click(); await sleep(1400)",
+  "wait": 1200
+ },
+ {
+  "name": "library-note-marked-graph-only",
+  "about": "The courses' side closed with a note marked: the graph fills the width, and the marked note's name stands at its foot beside the key, with the same two buttons",
+  "js": "await press('Courses', 900)",
+  "wait": 1200
+ },
+ {
+  "name": "library-note-opened",
+  "about": "The marked note's row pressed a second time (the courses shown again): the note opens across the whole page, with Open in its own window and the search",
+  "js": "await press('Courses', 900); document.querySelector('.lib-note-row.chosen .tree-row-button').click(); await sleep(1500)",
+  "wait": 1200,
+  "expect": [
+   "Open in its own window"
+  ]
+ },
+ {
+  "name": "library-note-own-window",
+  "about": "Open in its own window pressed: the note is in a window of its own, drawn as the Library's reader draws it",
+  "js": "await press('Open in its own window', 2000)",
+  "wait": 1500,
+  "otherWindow": true
+ },
+ {
+  "name": "library-after-own-window",
+  "about": "The app's window after the note went to its own window: the Library shows its two sides again, the note still marked",
+  "js": "await sleep(300); if (document.querySelector('.library-body.reading')) throw new Error('the note is still across the page')",
+  "wait": 900
+ },
+ {
+  "name": "library-graph-layout-paused",
+  "about": "The graph with Moving layout switched off (the first switch of the Library settings window's Graph tab), the window closed again",
+  "js": "await closeCourse('Coding'); await openGraphSettings(); [...document.querySelectorAll('.gs-switch')].find((b)=>b.textContent.includes('Moving layout')).click(); await sleep(300); await closePageSettings(); await sleep(800)",
+  "wait": 800
+ },
+ {
+  "name": "library-graph-zoomed",
+  "about": "The graph zoomed in with the + button",
+  "js": "document.querySelector('button[aria-label=\"Zoom in\"]').click(); document.querySelector('button[aria-label=\"Zoom in\"]').click(); await sleep(800)",
+  "wait": 800
+ },
+ {
+  "name": "library-graph-fit",
+  "about": "The graph fitted to the window again with Fit",
+  "js": "await press('Fit', 800); await openGraphSettings(); [...document.querySelectorAll('.gs-switch')].find((b)=>b.textContent.includes('Moving layout')).click(); await sleep(300); await closePageSettings(); await sleep(500)",
+  "wait": 800
+ },
+ {
+  "name": "library-graph-key-opened",
+  "about": "The key opened with its small button at the graph's foot: eight short names in two columns; each name's longer words are its tooltip",
+  "js": "document.querySelector('.graph-key-toggle').click(); await sleep(600); if(!document.querySelector('.graph-key.is-open')) throw new Error('the key did not open')",
+  "wait": 1200
+ },
+ {
+  "name": "library-graph-key-closed",
+  "about": "The key closed again with the same button",
+  "js": "document.querySelector('.graph-key-toggle').click(); await sleep(600); if(document.querySelector('.graph-key.is-open')) throw new Error('the key did not close')",
+  "wait": 1200,
+  "same": true
+ },
+ {
+  "name": "library-search-results",
+  "about": "The Library's search for 'binary': the written notes that match, each with where it sits (course and section), its snippet and the two small buttons; the last line says what choosing a result does",
+  "js": "typeInto('.search-input','binary'); await sleep(1500)",
+  "wait": 900,
+  "expect": [
+   "Binary search"
+  ]
+ },
+ {
+  "name": "library-search-filters",
+  "about": "The Filters panel opened: written notes, not written yet, or both",
+  "js": "await press('Filters', 600)",
+  "wait": 800
+ },
+ {
+  "name": "library-search-both",
+  "about": "The search with both written and not-written concepts shown",
+  "js": "await searchFilter('Both')",
+  "wait": 900
+ },
+ {
+  "name": "library-search-not-written",
+  "about": "The search showing only concepts not written yet, each with the Not written yet tag",
+  "js": "typeInto('.search-input','queue'); await searchFilter('Not written yet')",
+  "wait": 900
+ },
+ {
+  "name": "library-shell-note",
+  "about": "A note not written yet (a shell): what the plan says about it, its connections and the Write now button",
+  "js": "await sleep(100); await openHit()",
+  "wait": 1200,
+  "scrollAll": true
+ },
+ {
+  "name": "library-shell-write-now-pressed",
+  "about": "Write now pressed on a shell with model calls off: nothing visible changes. The note stays 'waiting its turn' with the notice that the app will try again later, as in the shot before it",
+  "js": "scrollPage(0); const b=[...document.querySelectorAll('button')].filter(shown).find((x)=>/^Write( this note)? now|Write now/.test(x.textContent.trim())); if(!b) throw new Error('no write-now button: '+document.querySelector('.shell-status')?.textContent); b.click(); await sleep(3500); await waitForText('waiting its turn')",
+  "wait": 1200,
+  "same": true
+ },
+ {
+  "name": "library-note-reader",
+  "about": "A written note in the Library: its text with claim marks, terms, connections and where it is used",
+  "js": "await backToLibrary(); typeInto('.search-input','binary search'); await searchFilter('Written notes'); await openHit('cd-05')",
+  "wait": 1200,
+  "scrollAll": true
+ },
+ {
+  "name": "library-note-claim-panel",
+  "about": "A claim mark pressed: the panel showing the source of the claim, with the quoted passage",
+  "js": "scrollPage(0); const m=document.querySelector('.claim-ref button'); toMiddle(m); m.click(); await sleep(800)",
+  "wait": 1000
+ },
+ {
+  "name": "library-note-lenses",
+  "about": "The note's 'In your courses' section: where the note is used and why it matters there",
+  "js": "const s=document.querySelector('.note-lenses'); if(s) toMiddle(s); await sleep(500)",
+  "wait": 900
+ },
+ {
+  "name": "library-note-why",
+  "about": "'Why this note is here' opened",
+  "js": "const d=document.querySelector('details.why'); if(d){ toMiddle(d); d.querySelector('summary').click(); await sleep(500);}",
+  "wait": 900
+ },
+ {
+  "name": "library-note-sources",
+  "about": "The note's Sources card",
+  "js": "const s=document.querySelector('.sources-card'); if(s) toMiddle(s); await sleep(400)",
+  "wait": 900
+ },
+ {
+  "name": "library-note-claim-panel-maths",
+  "about": "A claim whose sentence holds formulas, pressed in the halving note (cd-06): the panel draws the sentence as the note does, its formulas as maths, with the quoted passage under it",
+  "js": "scrollPage(0); await backToLibrary(); typeInto('.search-input','halving'); await searchFilter('Written notes'); await openHit('cd-06'); if ([...document.querySelectorAll('label')].filter(shown).some((l)=>l.textContent.includes('Written notes'))) { findBtn('Filters').click(); await sleep(300); } const m=document.querySelectorAll('.claim-ref button')[1]; toMiddle(m); m.click(); await sleep(800); if (!document.querySelector('.claim-sentence .katex')) throw new Error('no formula in the claim panel: '+document.querySelector('.claim-sentence')?.textContent)",
+  "wait": 1000
+ },
+ {
+  "name": "learn-list-full",
+  "about": "Learn's list of the next lessons, grouped by subject, with their status",
+  "js": "await go('Learn'); await waitFor('.learn-group'); for (const b of document.querySelectorAll('.learn-group .fold-button')) { if (b.getAttribute('aria-expanded')!=='true') b.click(); } await sleep(1500)",
+  "wait": 3000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-lists-full",
+  "about": "The Practice page with its three columns",
+  "js": "await go('Practice')",
+  "wait": 2500
+ },
+ {
+  "name": "settings-goals-tab",
+  "about": "The Goals page: the first goal opened (its kind, subjects, scope and date), the others closed, and subjects by priority",
+  "js": "await go('Goals'); document.querySelector('.goal-item .goal-chevron').click(); await sleep(700)",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "What kind of goal is this"
+  ]
+ },
+ {
+  "name": "settings-goals-top",
+  "about": "The Goals page at its top: the title, then the goals (no subheading and no lead line about saving)",
+  "js": "await go('Goals'); scrollPage(0)",
+  "wait": 1200,
+  "expect": [
+   "Add a goal"
+  ]
+ },
+ {
+  "name": "settings-models-tab",
+  "about": "Settings, its LLM tab: the model and effort for each job, the switch for the line that names the model that wrote a text, Codex and Claude usage",
+  "js": "await go('Settings')",
+  "wait": 2000,
+  "scrollAll": true
+ },
+ {
+  "name": "settings-models-reading",
+  "about": "The LLM tab's switch for the line that names the model that wrote a text, under the models' tray",
+  "js": "toMiddle(document.querySelector('.settings-byline')); await sleep(400)",
+  "wait": 900
+ },
+ {
+  "name": "settings-microphone",
+  "about": "The Microphone tab of Settings (a made-up key is set in this folder, so it says a key is set)",
+  "js": "await press('Microphone')",
+  "wait": 900
+ },
+ {
+  "name": "settings-checking-code",
+  "about": "The Checking code tab of Settings: Docker, and the containers the app downloaded or built",
+  "js": "await press('Checking code', 900)",
+  "wait": 900
+ },
+ {
+  "name": "settings-advanced",
+  "about": "The Advanced tab of Settings: manual note writing, the retention targets' numbers and how many lessons are written ahead",
+  "js": "await press('Advanced')",
+  "wait": 900
+ },
+ {
+  "name": "settings-study-record",
+  "about": "The Study record tab of Settings: where the study folder is, and the zip export and import",
+  "js": "await press('Study record')",
+  "wait": 900
+ },
+ {
+  "name": "settings-reset-window",
+  "about": "Reset the study record's window, empty: the warning, what resets and what stays, and the Reset button off until the phrase is typed",
+  "js": "await press('Reset the study record…')",
+  "wait": 700
+ },
+ {
+  "name": "settings-reset-typed",
+  "about": "The same window with Otto's Library typed, so the red Reset button is on (the tour never presses it)",
+  "js": "fill('#record-reset-typed', \"Otto's Library\"); await sleep(300)",
+  "wait": 500
+ },
+ {
+  "name": "explore-placeholder",
+  "about": "Explore, which is not built yet",
+  "js": "await go('Explore')",
+  "wait": 900
+ },
+ {
+  "name": "review-quiz-from-full",
+  "about": "Review opened from the full folder: the first question of the day",
+  "js": "await go('Review'); await waitFor('.question-block', 8000)",
+  "wait": 1500
+ }
+]

@@ -1,0 +1,28 @@
+[
+ {
+  "name": "packed-home",
+  "about": "The packed app's Home on a study folder with one subject and no plan: no sign-in banner, because the packed Claude Code answered the sign-in check",
+  "js": "await go('Home'); await sleep(6000); if (document.querySelector('.sign-in-banner') !== null) throw new Error('the sign-in banner shows: the packed Claude Code did not say it is signed in')",
+  "wait": 800,
+  "expect": ["Review", "Practice"]
+ },
+ {
+  "name": "packed-settings-sign-in",
+  "about": "Settings, LLM tab: the Claude sign-in section says Claude is signed in (read through the packed Claude Code)",
+  "js": "await go('Settings'); toMiddle(heading('Claude sign-in'))",
+  "wait": 1500,
+  "expect": ["Claude is signed in with your claude.ai subscription"]
+ },
+ {
+  "name": "packed-settings-usage",
+  "about": "Settings, LLM tab: Your usage now, the plan's usage windows read through the packed Claude Code's usage request (no model call)",
+  "js": "toMiddle(heading('Your usage now')); await sleep(4000)",
+  "wait": 800
+ },
+ {
+  "name": "packed-library",
+  "about": "The Library page in the packed app",
+  "js": "await go('Library')",
+  "wait": 1500
+ }
+]

@@ -1,0 +1,135 @@
+// Two small parts whose words are placed against the window, not inside the page, so a box that clips or a bar that stays in view
+// never cuts them off (docs/design-rules.md, section 0):
+//
+// - HoverNote: a name with a short description that shows beside it while the pointer rests on the name, or the keyboard is at it.
+//   It is for a row of a list or a table whose one-sentence description is wanted now and then: the row stays one line, and
+//   nothing is nested under it.
+// - FloatTip: a "?" like HelpTip's, for the head of a table that stays in view while the page scrolls, and for the place to drop
+//   files (FileDrop.tsx), which stands in the middle of a page or of a narrow pane.
+//
+// The words open under their owner, or over it when it is near the bottom of the window. Scrolling puts them away, since the owner
+// moves and the words would not.
+import { CircleQuestionMark } from "lucide-react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+
+/** How long the pointer rests on a name before its note shows, so a pointer crossing the rows does not flash a note for each. */
+const REST_MS = 250;
+/** The gap between the owner and its words, in pixels. */
+const GAP = 6;
+/** The room the words need under their owner; with less, they open over it. */
+const ROOM_BELOW = 190;
+/** The widest the words are drawn (`.hover-note` in styles.css), which keeps them inside the window's right edge. */
+const WIDTH = 360;
+
+/** What shows and hides the words, for the element they belong to. */
+interface Owner {
+  onMouseEnter: (e: { currentTarget: HTMLElement }) => void;
+  onMouseLeave: () => void;
+  onFocus: (e: { currentTarget: HTMLElement }) => void;
+  onBlur: () => void;
+  onKeyDown: (e: { key: string }) => void;
+}
+
+/** Where the words are drawn, once they show, and the handlers for their owner. `rest` is how long the pointer rests before they show. */
+function useFloat(rest: number): { place: CSSProperties | null; owner: Owner } {
+  const [place, setPlace] = useState<CSSProperties | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+
+  const hide = (): void => {
+    window.clearTimeout(timer.current);
+    setPlace(null);
+  };
+  const show = (owner: HTMLElement, wait: number): void => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      const r = owner.getBoundingClientRect();
+      const left = Math.max(GAP, Math.min(r.left, window.innerWidth - WIDTH - GAP));
+      setPlace(window.innerHeight - r.bottom < ROOM_BELOW ? { left, bottom: window.innerHeight - r.top + GAP } : { left, top: r.bottom + GAP });
+    }, wait);
+  };
+
+  useEffect(() => {
+    if (place === null) return undefined;
+    const away = (): void => setPlace(null);
+    window.addEventListener("scroll", away, true);
+    return () => window.removeEventListener("scroll", away, true);
+  }, [place]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  return {
+    place,
+    owner: {
+      onMouseEnter: (e) => show(e.currentTarget, rest),
+      onMouseLeave: hide,
+      onFocus: (e) => show(e.currentTarget, 0),
+      onBlur: hide,
+      onKeyDown: (e) => {
+        if (e.key === "Escape") hide();
+      },
+    },
+  };
+}
+
+/** The words themselves: always in the page, unseen, so a screen reader reads them as their owner's description; drawn against the window while they show. */
+function Words({ id, place, children }: { id: string; place: CSSProperties | null; children: ReactNode }): ReactElement {
+  return (
+    <>
+      <span id={id} hidden>
+        {children}
+      </span>
+      {place !== null &&
+        createPortal(
+          <span role="tooltip" className="hover-note" style={place}>
+            {children}
+          </span>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+interface NoteProps {
+  /** The description: one or two short sentences. */
+  note: string;
+  /** The name it describes. */
+  children: ReactNode;
+  className?: string;
+}
+
+export function HoverNote({ note, children, className }: NoteProps): ReactElement {
+  const noteId = useId();
+  const { place, owner } = useFloat(REST_MS);
+  return (
+    <>
+      <span className={`hover-note-name${className === undefined ? "" : ` ${className}`}`} tabIndex={0} aria-describedby={noteId} {...owner}>
+        {children}
+      </span>
+      <Words id={noteId} place={place}>
+        {note}
+      </Words>
+    </>
+  );
+}
+
+interface TipProps {
+  /** The tip's words: one or two short sentences, or a few short lines (each a `span.tip-line`) for the values of one column. */
+  tip: ReactNode;
+  /** What the tip is about, for a screen reader: "About: Depth". */
+  label: string;
+}
+
+export function FloatTip({ tip, label }: TipProps): ReactElement {
+  const tipId = useId();
+  const { place, owner } = useFloat(0);
+  return (
+    <>
+      <button type="button" className="help-tip-button" aria-label={label} aria-describedby={tipId} {...owner}>
+        <CircleQuestionMark size={15} strokeWidth={1.8} aria-hidden="true" />
+      </button>
+      <Words id={tipId} place={place}>
+        {tip}
+      </Words>
+    </>
+  );
+}

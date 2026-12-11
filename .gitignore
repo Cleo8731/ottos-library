@@ -1,0 +1,20 @@
+# Keys stay on this computer only.
+.env
+.env.*
+!.env.example
+
+# Installed packages and build output.
+node_modules/
+out/
+dist/
+
+# Tool settings and scratch folders of this computer.
+.claude/settings.local.json
+.claude/worktrees/
+.impeccable/*
+!.impeccable/surfaces/
+!.impeccable/design.json
+
+# Working files that are rebuilt when needed.
+docs/reviews/*-pack/
+docs/reviews/question-writer-runs/

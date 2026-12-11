@@ -1,0 +1,80 @@
+[
+ {
+  "name": "practice-hang-lists",
+  "about": "The Practice page while calls are left waiting (it looks as usual: nothing is being written yet)",
+  "js": "await go('Practice'); await sleep(1500)",
+  "wait": 2000
+ },
+ {
+  "name": "practice-hang-plan-it-now",
+  "about": "Plan it now pressed on a skill with no ladder yet (Binary search tree) while the model never answers: the button shows its spinner and says Planning the ladder…",
+  "js": "const b=[...document.querySelectorAll('button')].filter(shown).find((x)=>x.textContent.trim()==='Plan it now'); toMiddle(b); b.click(); await sleep(2500)",
+  "wait": 1000
+ },
+ {
+  "name": "practice-hang-ask-hint",
+  "about": "Ask for help, then Ask, while the model never answers: the button says Writing a hint…",
+  "js": "await openRow('Frequency counting'); await press('Ask for help', 700); fill('#item-stuck','I do not know when to move the left side.'); await sleep(300); await press('Ask', 2500)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-hang-hint-kept",
+  "about": "The user left Practice while the hint was being written and came back to the problem: the button still says Writing a hint, because the app keeps the call, not the page, and the words they wrote are still in the box",
+  "js": "scrollPage(0); await backToLists(); await go('Home'); await go('Practice'); await sleep(800); await openRow('Frequency counting'); await sleep(800)",
+  "wait": 1000,
+  "scrollAll": true,
+  "same": true,
+  "expect": ["Writing a hint"]
+ },
+ {
+  "name": "practice-hang-no-idea",
+  "about": "Get a pre-written hint on another problem (Binary search): the problem's writer left one, so it shows at once with no model call, even while the model never answers",
+  "js": "scrollPage(0); await backToLists(); await openRow('Binary search'); await press('Get a pre-written hint', 2500)",
+  "wait": 1000,
+  "expect": ["Pre-written hint", "What does the middle item tell you"]
+ },
+ {
+  "name": "practice-hang-text-box-judging",
+  "about": "Submit on a design typed on paper (Load balancer) while the model never answers: Checking…",
+  "js": "await backToLists(); await openRow('Load balancer'); fill('#item-answer','A balancer in front of the three servers with weights.'); await sleep(400); await press('Submit', 2500)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-hang-judging-kept",
+  "about": "The user left Practice while the answer was being checked and came back to the problem: Submit still says Checking, and no second check can be started",
+  "js": "await backToLists(); await go('Home'); await go('Practice'); await sleep(800); await openRow('Load balancer'); await sleep(800)",
+  "wait": 1000,
+  "scrollAll": true,
+  "expect": ["Checking"]
+ },
+ {
+  "name": "practice-hang-report-reading",
+  "about": "Submit while the model never answers: Checking…",
+  "js": "await backToLists(); scrollPage(0); await openRow('Frequency counting'); document.querySelector('fieldset input[type=radio]').click(); fill('#item-code','print(1)'); fill('#item-words','Accepted'); await sleep(300); await press('Submit', 2500)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-hang-conversation-thinking",
+  "about": "A Practice conversation reply sent while the model never answers: Thinking about what to say next",
+  "js": "await go('Practice'); await sleep(800); await backToLists().catch(()=>{}); await openRow('Sliding window'); await sleep(1000); document.querySelector('.turn.open input[type=radio]').click(); await sleep(300); await press('Send', 2500)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-hang-find-what-went-wrong",
+  "about": "Find what went wrong pressed while the model never answers: the conversation is being started",
+  "js": "await go('Practice'); await sleep(800); await backToLists().catch(()=>{}); await openRow('Hash map'); scrollPage('end'); await press('Submit', 3500); await waitFor('.item-verdict', 60000); const b=[...document.querySelectorAll('button')].filter(shown).find((x)=>/Find what went wrong/.test(x.textContent)); toMiddle(b); b.click(); await sleep(3000)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-hang-yes-setup",
+  "about": "Yes, set up Practice pressed on Data science while the model never answers",
+  "js": "await go('Library'); await sleep(1500); await openCourse('Data science'); await openWaiting('Data science', 'Practice plan'); const b=[...document.querySelectorAll('button')].filter(shown).find((x)=>x.textContent.includes('Yes, set up Practice')); toMiddle(b); b.click(); await sleep(3000)",
+  "wait": 1000,
+  "scrollAll": true
+ }
+]

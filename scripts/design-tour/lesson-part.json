@@ -1,0 +1,86 @@
+[
+ {
+  "name": "learn-list",
+  "about": "Learn's list: a lesson to pick up where you left off (one question answered), and the concepts ready to learn in teaching order, each with its status",
+  "js": "await go('Learn'); await waitFor('.learn-row')",
+  "wait": 2500,
+  "scrollAll": true,
+  "expect": [
+   "Unfinished lessons",
+   "Ready to learn"
+  ]
+ },
+ {
+  "name": "learn-list-groups-open",
+  "about": "Learn's list with the subject groups opened (each subject's concepts in teaching order, with 'builds on' notes and the status of each lesson)",
+  "js": "for (const b of document.querySelectorAll('.learn-group .fold-button, .learn-group summary')) { if (b.getAttribute('aria-expanded')==='false') b.click(); if (b.tagName==='SUMMARY' && !b.parentElement.open) b.click(); } await sleep(600)",
+  "wait": 800,
+  "scrollAll": true
+ },
+ {
+  "name": "lesson-page-part",
+  "about": "A lesson part-way: the win line, the outline at the side, blocks of text with roles, an example, a table and the first question answered",
+  "js": "scrollPage(0); await press('Continue', 2500)",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "Outline"
+  ]
+ },
+ {
+  "name": "lesson-page-citation-popup",
+  "about": "The lesson with the pointer over a citation mark, showing the passage it rests on",
+  "hover": "document.querySelector('.cite-button')"
+ },
+ {
+  "name": "lesson-page-term-hover",
+  "about": "The lesson with the pointer over a defined term",
+  "hover": "document.querySelector('.lesson-page mark, .lesson-page .term, .lesson-page dfn')"
+ },
+ {
+  "name": "lesson-question-right",
+  "about": "A question answered right (the first, answered when the lesson was made): the verdict, the feedback and where the answer comes from",
+  "js": "scrollPage(0); toMiddle(document.querySelector('.question-block'))",
+  "wait": 800,
+  "expect": [
+   "Right."
+  ]
+ },
+ {
+  "name": "lesson-question-wrong",
+  "about": "A question answered wrong: Not quite, with feedback on the option chosen",
+  "js": "await checkQuestion('wrong'); await sleep(400); const q=document.querySelectorAll('.question-block.missed'); if(q.length) toMiddle(q[q.length-1])",
+  "wait": 800,
+  "expect": [
+   "Not quite"
+  ]
+ },
+ {
+  "name": "lesson-question-idk",
+  "about": "A question answered with I don't know: the answer is shown with its explanation",
+  "js": "await checkQuestion('idk'); await sleep(400); const q=[...document.querySelectorAll('.question-block')].find((x)=>x.textContent.includes('Here is the answer')); if(q) toMiddle(q)",
+  "wait": 800,
+  "expect": [
+   "Here is the answer"
+  ]
+ },
+ {
+  "name": "lesson-page-all-answered",
+  "about": "The lesson with every question answered: the Finish button appears and the progress shows",
+  "js": "await checkAllQuestions(); scrollPage('end')",
+  "wait": 1000,
+  "expect": [
+   "Finish"
+  ]
+ },
+ {
+  "name": "learn-write-lesson-error",
+  "about": "Back from a lesson to Learn's list, then Write lesson on a concept with no lesson yet, with model calls off: the problem line on the list (Start on a lesson that must be written shows the same line)",
+  "js": "scrollPage(0); await go('Learn'); await sleep(600); for (const b of document.querySelectorAll('.learn-group .fold-button')) { if (b.getAttribute('aria-expanded')!=='true') b.click(); } await sleep(600); const w=[...document.querySelectorAll('.learn-row button')].find((x)=>x.textContent.trim()==='Write lesson'); if(w){ w.click(); await sleep(3500); }",
+  "wait": 1000,
+  "scrollAll": true,
+  "expect": [
+   "Model calls are switched off"
+  ]
+ }
+]

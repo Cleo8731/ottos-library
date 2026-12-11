@@ -1,0 +1,190 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { htmlToText } from "../src/core/sources/html-to-text.ts";
+import { locateQuote } from "../src/core/sources/quote.ts";
+import { SourceStore } from "../src/core/sources/store.ts";
+import { PageRefused, isPrivateHost, takePage } from "../src/core/sources/page.ts";
+import { readSource, searchSources } from "../src/core/sources/search.ts";
+import { sourceTools } from "../src/core/sources/tools.ts";
+import { tempStudy, tempStudyDir } from "./helpers/temp.ts";
+
+const PAGE = `<html><head><title>Binary search - Docs</title><style>p{}</style></head><body><nav>Menu <a href="/">Home</a></nav>
+<main><h1>Binary search</h1>
+<p>Binary search finds an item in a <em>sorted</em> list in O(log&nbsp;n) time. Each step halves the range, so a list of a million items needs about twenty steps at most. The list must already be sorted, or the halving rule gives wrong answers.</p>
+<ul><li>Needs sorted input<ul><li>ascending order</li></ul></li><li>Halves the range</li></ul>
+<table><thead><tr><th>Case</th><th>Cost</th></tr></thead><tbody><tr><td>best</td><td>O(1)</td></tr><tr><td>worst | average</td><td>O(log n)</td></tr></tbody></table>
+<pre class="language-python"><code>def search(a, x):
+    lo, hi = 0, len(a)
+    while lo &lt; hi:
+        mid = (lo + hi) // 2
+</code></pre>
+<p>The formula <span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>x</mi></mrow><annotation encoding="application/x-tex">\\lceil \\log_2 n \\rceil</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">garbled copy</span></span> counts the steps.</p>
+<script>alert("hidden")</script></main><footer>Copyright text</footer></body></html>`;
+
+test("the converter keeps headings, lists, a table, a code block and a formula, and drops the page's furniture", () => {
+  const { title, text } = htmlToText(PAGE);
+  assert.equal(title, "Binary search - Docs");
+  assert.match(text, /^# Binary search$/m);
+  assert.match(text, /in O\(log n\) time\./);
+  assert.match(text, /^- Needs sorted input\n {2}- ascending order\n- Halves the range$/m);
+  assert.match(text, /^\| Case \| Cost \|\n\| --- \| --- \|\n\| best \| O\(1\) \|\n\| worst \\\| average \| O\(log n\) \|$/m);
+  assert.match(text, /^```python\ndef search\(a, x\):\n {4}lo, hi = 0, len\(a\)\n {4}while lo < hi:\n {8}mid = \(lo \+ hi\) \/\/ 2\n```$/m);
+  assert.match(text, /\$\\lceil \\log_2 n \\rceil\$ counts the steps/);
+  for (const gone of ["Menu", "Copyright", "alert", "garbled copy", "p{}"]) assert.ok(!text.includes(gone), `${gone} is dropped`);
+});
+
+test("a quote is located with whitespace normalised, and only then", () => {
+  const text = "Each step halves\nthe  range, so it is fast.\n\nThe next paragraph.";
+  const found = locateQuote(text, "halves the range, so");
+  assert.ok(found);
+  assert.equal(text.slice(found.start, found.end), "halves\nthe  range, so");
+  assert.equal(locateQuote(text, "halves the ranges, so"), null);
+  assert.equal(locateQuote(text, "Halves the range"), null, "capital letters count");
+  assert.equal(locateQuote(text, "   "), null);
+});
+
+test("the same text saved twice is one source; a second subject is added to it", () => {
+  const dir = tempStudyDir();
+  try {
+    const store = new SourceStore(dir.dir, () => new Date("2026-11-24T10:00:00Z"));
+    const one = { text: "Same words here.\nOn two lines.", original: new TextEncoder().encode("<p>Same</p>"), originalExtension: "html" as const, url: "https://a.example/x", title: "A", short: "Docs A", subject: "cd", contentType: "text/html" };
+    const first = store.add(one);
+    assert.equal(first.duplicate, false);
+    assert.equal(first.record.id, "web-01");
+    // The same words with different line breaks are the same text.
+    const again = store.add({ ...one, text: "Same words   here. On two\nlines.", url: "https://b.example/y" });
+    assert.equal(again.duplicate, true);
+    assert.equal(again.record.id, "web-01");
+    const other = store.add({ ...one, subject: "sd" });
+    assert.equal(other.duplicate, true);
+    assert.deepEqual(store.record("web-01")?.subjects, ["cd", "sd"]);
+    const second = store.add({ ...one, text: "Different words altogether." });
+    assert.equal(second.record.id, "web-02");
+    assert.deepEqual(store.list().map((r) => r.id), ["web-01", "web-02"]);
+
+    // The folder holds the record, the saved text and the original.
+    for (const file of ["record.json", "text.txt", "original.html"]) assert.ok(existsSync(join(dir.dir, "sources", "web-01", file)), file);
+    const record = JSON.parse(readFileSync(join(dir.dir, "sources", "web-01", "record.json"), "utf8")) as Record<string, unknown>;
+    assert.equal(record["kind"], "web");
+    assert.equal(record["short"], "Docs A");
+    assert.equal(record["takenAt"], "2026-11-24T10:00:00.000Z");
+    assert.equal(store.text("web-02"), "Different words altogether.");
+    assert.equal(store.text("../x"), null);
+  } finally {
+    dir.remove();
+  }
+});
+
+const htmlResponse = (body: string, extra: ResponseInit & { url?: string } = {}): Response => {
+  const res = new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8" }, ...extra });
+  if (extra.url !== undefined) Object.defineProperty(res, "url", { value: extra.url });
+  return res;
+};
+const fakeFetch = (pages: Record<string, () => Response>): typeof fetch =>
+  (async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const make = pages[url];
+    if (make === undefined) return new Response("missing", { status: 404 });
+    const res = make();
+    if (res.url === "") Object.defineProperty(res, "url", { value: url });
+    return res;
+  }) as typeof fetch;
+
+test("a page that needs JavaScript or a sign-in, a PDF and a private address are refused with a reason", async () => {
+  const fetchImpl = fakeFetch({
+    "https://spa.example/": () => htmlResponse("<html><body><div id=root></div><noscript>Please enable JavaScript to run this app.</noscript></body></html>"),
+    "https://login.example/": () => new Response("denied", { status: 403, headers: { "content-type": "text/html" } }),
+    "https://files.example/a.pdf": () => new Response("%PDF-1.4", { status: 200, headers: { "content-type": "application/pdf" } }),
+    "https://data.example/x": () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
+  });
+  const reason = async (url: string): Promise<string> => {
+    try {
+      await takePage(url, { fetch: fetchImpl });
+    } catch (e) {
+      assert.ok(e instanceof PageRefused);
+      return e.message;
+    }
+    return "accepted";
+  };
+  assert.match(await reason("https://spa.example/"), /almost no text.*JavaScript or a sign-in/);
+  assert.match(await reason("https://login.example/"), /sign-in/);
+  assert.match(await reason("https://files.example/a.pdf"), /PDF/);
+  assert.match(await reason("https://data.example/x"), /cannot be saved/);
+  assert.match(await reason("http://localhost:8080/secret"), /private network/);
+  assert.match(await reason("http://192.168.1.5/router"), /private network/);
+  assert.match(await reason("file:///etc/passwd"), /only web addresses/);
+  assert.match(await reason("not a url"), /not a web address/);
+  assert.equal(isPrivateHost("docs.python.org"), false);
+  assert.equal(isPrivateHost("172.20.0.1"), true);
+  assert.equal(isPrivateHost("[::1]"), true);
+});
+
+test("plain text and Markdown pages are saved as they are", async () => {
+  const body = `# Heap notes\n\n${"A heap keeps its smallest item on top. ".repeat(20)}`;
+  const fetchImpl = fakeFetch({ "https://raw.example/heap.md": () => new Response(body, { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } }) });
+  const page = await takePage("https://raw.example/heap.md", { fetch: fetchImpl });
+  assert.equal(page.originalExtension, "md");
+  assert.equal(page.title, "Heap notes");
+  assert.ok(page.text.startsWith("# Heap notes"));
+});
+
+test("the three tools save a page, find passages with their place, and read on from a place", async () => {
+  const dir = tempStudy();
+  try {
+    const store = new SourceStore(dir.dir);
+    const fetchImpl = fakeFetch({ "https://docs.example/bs": () => htmlResponse(PAGE) });
+    const [save, search, read] = sourceTools({ store, subject: "cd", db: dir.db, reader: "writer", page: { fetch: fetchImpl } });
+    assert.deepEqual([save?.name, search?.name, read?.name], ["save_page", "search_sources", "read_source"]);
+
+    const saved = await save!.run({ url: "https://docs.example/bs", short_name: "Search docs" });
+    assert.ok(saved.isError !== true);
+    assert.match(saved.text, /Saved as web-01 \("Search docs"\)/);
+    assert.match(saved.text, /# Binary search \(at 0\)/);
+    const duplicate = await save!.run({ url: "https://docs.example/bs" });
+    assert.match(duplicate.text, /Already saved as web-01/);
+    const refused = await save!.run({ url: "https://docs.example/missing" });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /Not saved: .*404/);
+
+    const found = await search!.run({ query: "how many steps does halving the range need" });
+    assert.match(found.text, /^1\. \[web-01 "Search docs" at \d+\]/);
+    assert.match(found.text, /halves the range/);
+    const none = await search!.run({ query: "quantum chromodynamics" });
+    assert.match(none.text, /No saved passage/);
+
+    const passage = searchSources(store, "cd", "halving rule sorted")[0];
+    assert.ok(passage);
+    assert.equal(store.text("web-01")?.startsWith(passage.text.slice(0, 40), passage.at), true, "the place is where the passage starts");
+    assert.deepEqual(searchSources(store, "sd", "halving rule sorted"), [], "another subject's search does not see it");
+
+    const first = readSource(store, "web-01", 0, 50);
+    assert.equal(first?.text.length, 50);
+    assert.equal(first?.next, 50);
+    const text = store.text("web-01") ?? "";
+    const rest = readSource(store, "web-01", 50, 100000);
+    assert.equal(rest?.text, text.slice(50, 50 + 12000), "a read is capped");
+    const reply = await read!.run({ source: "web-01", from: 10, length: 20 });
+    assert.match(reply.text, /^\[web-01, characters 10 to 30 of \d+\. Continue with from=30\.\]/);
+    assert.equal((await read!.run({ source: "web-99" })).isError, true);
+  } finally {
+    dir.dispose();
+  }
+});
+
+test("a search returns at most 8 passages, and no more than 4 from one source", () => {
+  const dir = tempStudyDir();
+  try {
+    const store = new SourceStore(dir.dir);
+    const paragraphs = Array.from({ length: 40 }, (_, i) => `Paragraph ${i} about hashing. ${"The hash map stores keys and values for fast lookup. ".repeat(10)}`).join("\n\n");
+    store.add({ text: paragraphs, original: new Uint8Array(), originalExtension: "txt", url: "https://a.example", title: "A", short: "A", subject: "cd", contentType: "text/plain" });
+    store.add({ text: `Other page. ${"A hash map is also called a dictionary. ".repeat(30)}`, original: new Uint8Array(), originalExtension: "txt", url: "https://b.example", title: "B", short: "B", subject: "cd", contentType: "text/plain" });
+    const found = searchSources(store, "cd", "hash map lookup");
+    assert.ok(found.length <= 8);
+    assert.ok(found.filter((p) => p.source === "web-01").length <= 4);
+    assert.ok(found.some((p) => p.source === "web-02"));
+  } finally {
+    dir.remove();
+  }
+});

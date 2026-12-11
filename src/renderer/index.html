@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://localhost:* http://localhost:* wss://api.deepgram.com"
+    />
+    <title>Otto's Library</title>
+  </head>
+  <body>
+    <!-- The title strip: the top of the window, which the user drags to move it (styles.css). -->
+    <div class="title-strip" aria-hidden="true"></div>
+    <!-- The window's own minimise, maximise and close buttons, at the strip's right end (WindowButtons.tsx). -->
+    <div id="window-buttons"></div>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,141 @@
+[
+ {
+  "name": "review-day-home-card",
+  "about": "Home with a Review day waiting: the Review card (questions, minutes, Start Review) and a notice that some questions could not be written",
+  "wait": 2500,
+  "scrollAll": true,
+  "expect": "Start Review"
+ },
+ {
+  "name": "review-day-home-why",
+  "about": "Home's Review card with its Why line opened",
+  "js": "press('Why')",
+  "expect": "Hide why"
+ },
+ {
+  "name": "review-quiz-1-match",
+  "about": "Review quiz, question 1 of 6, a match question: two shuffled columns of four items, a ring on each item's inner edge and no line yet, with Submit not yet ready",
+  "js": "scrollPage(0); await press('Hide why'); await press('Start Review', 1500); await waitFor('.question-block')"
+ },
+ {
+  "name": "review-quiz-1-match-help",
+  "about": "The pointer on the small ? after Question 1 of 6: a tip over it says the two ways to join a pair, floating clear of the question and moving nothing",
+  "js": "await sleep(50)",
+  "hover": "document.querySelector('.question-block .help-tip-button')",
+  "wait": 400
+ },
+ {
+  "name": "review-settings-open",
+  "about": "Review's three dots in the side bar pressed during the quiz: the Review settings window over the dimmed quiz, the Daily review time box showing the saved minutes",
+  "js": "await openPageSettings('Review')",
+  "expect": "Daily review time"
+ },
+ {
+  "name": "review-quiz-1-match-dragging",
+  "about": "A line being dragged from the last left item to the first right item: a dashed line follows the pointer, the item it began on and the item under the pointer take the accent",
+  "js": "await closePageSettings(); const side=(n)=>[...document.querySelectorAll(`.question-block [data-match-side=${n}]`)]; window.__drag = await dragFrom(side('left')[3], side('right')[0], -60, 6)",
+  "hover": "document.querySelectorAll('.question-block [data-match-side=right]')[0]"
+ },
+ {
+  "name": "review-quiz-1-match-part",
+  "about": "The match question partway: the dragged line now joins Weighted round robin to the first right item, two more pairs are joined, and a third left item is pressed and waits for its partner (the rings of the right column turn to the accent); Submit not yet ready",
+  "js": "await dropAt(window.__drag); await joinPairs(2); document.querySelectorAll('.question-block [data-match-side=left]')[2].click(); await sleep(400)"
+ },
+ {
+  "name": "review-quiz-1-match-filled",
+  "about": "The match question with every item joined to a partner by a line: Submit is ready",
+  "js": "document.querySelectorAll('.question-block [data-match-side=left]')[2].click(); await joinPairs(); await sleep(400)"
+ },
+ {
+  "name": "review-quiz-2-order",
+  "about": "Review quiz, question 2 of 6, an order question: steps to drag into order, each with its grip dots, its number and the two arrows (the quiz shows no grade after question 1)",
+  "js": "await answerQuestion(); await waitForText('Question 2 of 6')"
+ },
+ {
+  "name": "review-quiz-2-order-dragging",
+  "about": "The first step of the order question dragged down to the foot of the list: it is lifted with a shadow and the accent edge, the three steps it passed have moved up, and it already carries the number 4",
+  "js": "const steps=[...document.querySelectorAll('.question-block .order-item')]; window.__drag = await dragFrom(steps[0].querySelector('.order-text'), steps[3].querySelector('.order-text'), 0, 40); await sleep(300)",
+  "hover": "document.querySelector('.question-block .order-item.dragged .order-text')"
+ },
+ {
+  "name": "review-quiz-2-order-dropped",
+  "about": "That step let go in the last place, and then the third step dragged to the head of the list and let go: Compare the middle item is now first, and Throw away the half is last",
+  "js": "await dropAt(window.__drag); const steps=[...document.querySelectorAll('.question-block .order-item')]; await dropAt(await dragFrom(steps[2].querySelector('.order-text'), steps[0].querySelector('.order-text'), 0, -40))"
+ },
+ {
+  "name": "review-quiz-3-pick-after-skip",
+  "about": "Review quiz after Skip on question 2: the notice 'Skipped: ... it will come up a little less often' with Undo, above question 3, a choose-one question, with 'Finish for now and see answers' offered below it (a question has been answered)",
+  "js": "await press('Skip', 1200)",
+  "expect": [
+   "Skipped:",
+   "Undo",
+   "Finish for now and see answers"
+  ]
+ },
+ {
+  "name": "review-day-home-continue",
+  "about": "Home in the middle of a sitting: the Review card says Continue Review and how many questions are left",
+  "js": "await go('Home'); await sleep(1200)",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "Continue Review"
+  ]
+ },
+ {
+  "name": "review-quiz-resumed",
+  "about": "Review resumed from Home: the same question again",
+  "js": "await go('Review'); await waitFor('.question-block')",
+  "wait": 1200,
+  "expect": [
+   "Finish for now and see answers"
+  ]
+ },
+ {
+  "name": "review-quiz-4-pick",
+  "about": "Review quiz, question 4 of 6, a choose-one question with a formula in an option",
+  "js": "await answerQuestion(); await sleep(500)"
+ },
+ {
+  "name": "review-quiz-5-select-all",
+  "about": "Review quiz, question 5 of 6, a choose-all-that-apply question, after I don't know on question 4",
+  "js": "await press(\"I don't know\", 1200)"
+ },
+ {
+  "name": "review-quiz-6-pick-corner-notice",
+  "about": "Review quiz, question 6 of 6, with the small notice in the corner that this concept was skipped before (Back to normal, See it more often again)",
+  "js": "await answerQuestion(); await sleep(500)"
+ },
+ {
+  "name": "review-screen",
+  "about": "The review screen after the last question: each question with its answer, the right answer and a tick for what was unclear",
+  "js": "await answerQuestion(); await waitFor(()=>document.querySelector('.review-row'), 12000)",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "review-screen-note-window",
+  "otherWindow": true,
+  "about": "A row's Open the note link pressed: the concept's note in a window of its own, beside Review (the shot is of that window)",
+  "js": "scrollPage(0); const l=document.querySelector('.review-row[open] .note-link'); toMiddle(l); l.click(); await sleep(2500)",
+  "wait": 1000
+ },
+ {
+  "name": "review-screen-ticked",
+  "about": "The review screen with a row marked unclear: the bar at the bottom counts it, and names the model the conversation will run on beside Continue, with the menu that changes it",
+  "js": "const t=[...document.querySelectorAll('.unclear-tick input')].find((x)=>!x.checked); if(t){ toMiddle(t); t.click(); } await sleep(600)",
+  "expect": ["marked unclear", "Teacher:"]
+ },
+ {
+  "name": "review-screen-key-wrong",
+  "about": "The review screen with 'The key is wrong' opened on a row (a line to say what was wrong, Take it out, Cancel)",
+  "js": "scrollPage(0); toMiddle(findBtn('The key is wrong')); findBtn('The key is wrong').click()",
+  "expect": "Take it out"
+ },
+ {
+  "name": "review-screen-continue",
+  "about": "The review screen after Continue (its bar says Finish sitting when no row is ticked): the app turns to the conversation about the ticked rows, which needs a model, so with calls off it shows its error",
+  "js": "scrollPage(0); await press('Cancel'); const go=document.querySelector('.review-continue .primary'); toMiddle(go); go.click(); await sleep(2500)",
+  "wait": 1000
+ }
+]

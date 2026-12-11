@@ -1,0 +1,303 @@
+/*
+ * Reading Room: the rules that only this theme needs (mock-up B2, docs/mockups/b2-reading-room-colour.*).
+ * Everything the two themes share is in styles.css and the screens' own stylesheets, which read their colours,
+ * type and shapes from the tokens; this file adds what those tokens cannot say: the mode colours, the ledger rules
+ * above groups, and the places where the page is flat paper where Glass Workbench is glass.
+ * It sets colour, type, shape and the look's own marks (a tile behind an icon, a tag's box). It never sets the size of a
+ * part both looks have, or the space around one: those are one value for both (design rules, section 3), and
+ * test/looks.test.ts lists the few sizes that are set here and why.
+ * Every selector starts with the theme's attribute so it wins over a screen stylesheet that loads after this one.
+ */
+
+/* ---- The side bar: the canvas beside the page ---- */
+
+:root[data-theme="reading-room"] .nav-item {
+  color: var(--ink);
+}
+
+/* A mode's icon sits on a soft tile of the mode's colour, so each mode is found by colour before it is read. */
+:root[data-theme="reading-room"] .nav-icon {
+  border-radius: var(--r-control);
+  color: var(--ink-2);
+}
+
+:root[data-theme="reading-room"] .nav-item[data-mode] .nav-icon {
+  color: var(--m);
+  background: color-mix(in srgb, var(--m) var(--tint-2), var(--canvas));
+}
+
+:root[data-theme="reading-room"] .nav-item:hover,
+:root[data-theme="reading-room"] :where(.nav-entry:hover) > .nav-item {
+  background: color-mix(in srgb, var(--m, var(--ink-2)) 10%, var(--canvas));
+}
+
+:root[data-theme="reading-room"] .nav-item[data-mode]:hover .nav-icon,
+:root[data-theme="reading-room"] :where(.nav-entry:hover) > .nav-item[data-mode] .nav-icon {
+  background: color-mix(in srgb, var(--m) var(--tint-2), color-mix(in srgb, var(--m) 10%, var(--canvas)));
+}
+
+/* The selected place opens into the page: it takes the page's tone, the page's edge line, the accent and a bar at its left edge. */
+:root[data-theme="reading-room"] .nav-item[aria-current="page"] {
+  border-color: var(--edge);
+  background: var(--paper);
+  box-shadow: inset 3px 0 0 var(--blue);
+  color: var(--blue);
+}
+
+:root[data-theme="reading-room"] .nav-item[aria-current="page"] .nav-icon {
+  color: var(--m, var(--blue));
+}
+
+:root[data-theme="reading-room"] .nav-item[data-mode][aria-current="page"] .nav-icon {
+  background: color-mix(in srgb, var(--m) var(--tint-2), var(--paper));
+}
+
+
+/* ---- Headings: a group of the page sits on a thin ink rule, like a ledger ---- */
+
+:root[data-theme="reading-room"] .label-block {
+  border-top-color: var(--ink);
+}
+
+/* ---- The lesson's boxes ---- */
+
+/* A kind's label is small capitals in the box's colour; its title is the title font in ink. */
+:root[data-theme="reading-room"] :is(.role-label, .quote-label) {
+  font: 700 12px / 1.2 var(--sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+:root[data-theme="reading-room"] .role-title {
+  color: var(--ink);
+  font: 600 var(--read-size) / 1.2 var(--read-font);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* A worked example is plain steps: a dashed box with no fill. */
+:root[data-theme="reading-room"] .role-example {
+  border-style: dashed;
+}
+
+/* Your turn is a lighter box with a solid ink border, because it is for you to do. */
+:root[data-theme="reading-room"] .role-predict,
+:root[data-theme="reading-room"] .role-question {
+  border-width: 1.5px;
+}
+
+/* An answered question is a state, not a kind: it keeps its plain fill and takes a heavier border in the state's colour (teal right, brick missed). */
+:root[data-theme="reading-room"] .question-block.right {
+  --box-edge: var(--good);
+  border-width: 2px;
+}
+
+:root[data-theme="reading-room"] .question-block.missed {
+  --box-edge: var(--bad);
+  border-width: 2px;
+}
+
+/* ---- The mode mark: a mode's icon on a soft tile of the mode's colour ---- */
+
+:root[data-theme="reading-room"] .mode-tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-control);
+  background: color-mix(in srgb, var(--m) var(--tint-2), var(--paper));
+  color: var(--m);
+}
+
+:root[data-theme="reading-room"] .mode-tile.large {
+  width: 36px;
+  height: 36px;
+}
+
+/* Home's boxes: the heading takes its mode's colour (the box sets --m), so a Review box cannot be mistaken for a Practice box. */
+:root[data-theme="reading-room"] .panel .home-box .home-box-title {
+  color: var(--m);
+}
+
+/* ---- Review: ticks and rows ---- */
+
+/* A missed row's head has a faint brick wash. The row's tag says its grade, so no bar is drawn down its side. */
+:root[data-theme="reading-room"] .review-row {
+  overflow: hidden;
+  background: var(--raised);
+}
+
+:root[data-theme="reading-room"] .review-row.miss > summary {
+  background: color-mix(in srgb, var(--bad) 7%, var(--paper));
+}
+
+:root[data-theme="reading-room"] .review-row.miss > summary:hover {
+  background: color-mix(in srgb, var(--bad) 12%, var(--paper));
+}
+
+:root[data-theme="reading-room"] .review-row.pass > summary:hover {
+  background: color-mix(in srgb, var(--good) 8%, var(--paper));
+}
+
+/* The "Skipped" notice sits midway between the page's top and the question. The page here has no inset edge and a taller title,
+   so it drops less below the title's centre than in Glass Workbench. */
+:root[data-theme="reading-room"] .skipped-bar {
+  --skipped-drop: 2px;
+}
+
+:root[data-theme="reading-room"] .review-section > .tray-head {
+  color: var(--m-review);
+}
+
+/* ---- Practice: the mode's colour for the ladder, the conversation notice and a row's hover ---- */
+
+:root[data-theme="reading-room"] .ladder {
+  --ladder-on: var(--m-practice);
+}
+
+:root[data-theme="reading-room"] .practice-notice {
+  border-color: color-mix(in srgb, var(--m-practice) 45%, var(--paper));
+  background: color-mix(in srgb, var(--m-practice) var(--tint), var(--raised));
+}
+
+/* Work the usage stop holds keeps the warning amber, so it does not read as the conversation that waits for the user. */
+:root[data-theme="reading-room"] .practice-notice.paused {
+  border-color: var(--warn-edge);
+  background: var(--warn-wash);
+}
+
+:root[data-theme="reading-room"] .practice-row-line:has(.practice-row-open:is(:hover, :focus-visible):not(:disabled)) {
+  border-color: color-mix(in srgb, var(--m-practice) 55%, var(--paper));
+}
+
+/* The lists' headings are in the title font: each column's heading the largest, in the mode's colour; each goal's title
+   smaller, in the ink. An entry's name stays in the interface sans, smaller again, so the three read in that order. */
+:root[data-theme="reading-room"] .practice-page .panel h2.practice-column-head {
+  color: var(--m-practice);
+  font: 500 var(--fs-5) / 1.25 var(--serif);
+}
+
+/* ---- Learn: the lists' headings, the progress bar and the outline in the mode's colour ---- */
+
+:root[data-theme="reading-room"] .learn .tray-head {
+  color: var(--m-learn);
+}
+
+:root[data-theme="reading-room"] .lesson-meter span {
+  background: var(--m-learn);
+}
+
+/* ---- The first-run card is raised paper on the page ---- */
+
+:root[data-theme="reading-room"] .first-run-card.glass {
+  border: 1px solid var(--edge);
+  border-radius: var(--r-bar);
+  background: var(--raised);
+}
+
+/* ---- The Library ---- */
+
+:root[data-theme="reading-room"] .note-link {
+  color: var(--note-link);
+  text-decoration-color: color-mix(in srgb, var(--note-link) 50%, transparent);
+}
+
+:root[data-theme="reading-room"] .sources-card {
+  padding: var(--s4);
+  border: 1px solid color-mix(in srgb, var(--cite-ink) 40%, var(--paper));
+  border-radius: var(--r-control);
+  background: color-mix(in srgb, var(--cite-ink) 6%, var(--raised));
+}
+
+:root[data-theme="reading-room"] .sources-card .label {
+  color: var(--cite-ink);
+}
+
+:root[data-theme="reading-room"] .source-number {
+  color: var(--cite-ink);
+}
+
+:root[data-theme="reading-room"] .claim.doubt {
+  background: color-mix(in srgb, var(--bad) 9%, transparent);
+}
+
+/* ---- Headings of the page's groups are in the title font ("Waiting today", "Connections"); small labels stay small ---- */
+
+:root[data-theme="reading-room"] h2.label {
+  font: 500 var(--fs-5) / 1.2 var(--serif);
+  letter-spacing: -0.005em;
+}
+
+:root[data-theme="reading-room"] :is(.lesson-margin, .sources-card, .lesson-fold) .label {
+  font: 600 var(--fs-1) / 1.3 var(--sans);
+  letter-spacing: 0.02em;
+}
+
+:root[data-theme="reading-room"] .sources-card h2.label {
+  font: 600 var(--fs-2) / 1.3 var(--sans);
+  letter-spacing: 0;
+}
+
+/* ---- The reading cue ---- */
+
+/* A saved source's number is a faint blue chip. [?] (the writer's own knowledge) and [calc] (worked out by code) are not
+   saved sources, so they stay grey. */
+:root[data-theme="reading-room"] .cite-ref button:is([aria-label="Beyond your notes"], [aria-label^="Worked out"]) {
+  background: color-mix(in srgb, var(--ink-2) 11%, transparent);
+  color: var(--ink-2);
+}
+
+/* A source's own words, quoted in a lesson: a blue bar down the left, the colour of a source number. */
+:root[data-theme="reading-room"] .excerpt-block {
+  padding: var(--s3) var(--s5);
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--cite-ink);
+  border-radius: var(--r-control);
+  background: color-mix(in srgb, var(--cite-ink) 6%, var(--raised));
+}
+
+:root[data-theme="reading-room"] .quote-label {
+  color: var(--cite-ink);
+}
+
+/* A margin's small labels and a note's groups: the lesson's margin has hairlines, the note's Connections a rule in the colour of a link to a note. */
+:root[data-theme="reading-room"] .lesson-margin .label-block {
+  border-top-color: var(--hair);
+}
+
+:root[data-theme="reading-room"] .reader-section.label-block {
+  border-top-color: var(--note-link);
+}
+
+/* ---- Learn: the outline marks the place with a dot and the accent, not a tinted row ---- */
+
+:root[data-theme="reading-room"] .lesson-outline-item {
+  border-radius: var(--r-small);
+  color: var(--ink);
+}
+
+:root[data-theme="reading-room"] .lesson-outline-item:hover {
+  background: transparent;
+  color: var(--blue);
+}
+
+:root[data-theme="reading-room"] .lesson-outline-item[aria-current="location"] {
+  background: transparent;
+  color: var(--blue);
+}
+
+:root[data-theme="reading-room"] .lesson-outline-item[aria-current="location"]::before {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 var(--s2) 1px -14px;
+  border-radius: 50%;
+  background: var(--blue);
+  content: "";
+}
+
+:root[data-theme="reading-room"] .lesson-outline {
+  padding-left: var(--s4);
+}
+

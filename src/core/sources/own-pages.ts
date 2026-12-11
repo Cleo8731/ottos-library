@@ -1,0 +1,98 @@
+// The user's own files for a subject, as a planner or a writer is told about them (M28.2,
+// M27): which "yours" sources the subject has, what each is called, how long it is and where
+// its headings are, so the model can go to the right place before it searches the web.
+import { PAGE_BREAK } from "./pdf.ts";
+import type { SourceRecord, SourceStore } from "./store.ts";
+import { headingOutline } from "./tools.ts";
+
+/** How many headings of one file are listed; a long book is found by searching, not by a long list. */
+const HEADINGS_LISTED = 25;
+
+export interface OwnPage {
+  /** The source id, for example yours-02. */
+  id: string;
+  /** The short name claims cite. */
+  short: string;
+  title: string;
+  /** Where the file was inside the zip or folder it came from, with that zip's or folder's name at the top ("Biology/Part 4/Week 2/lecture.pdf"); null for a file given alone. */
+  path: string | null;
+  characters: number;
+  /** The page count of a PDF; null for other files. */
+  pages: number | null;
+  /** The file's headings with their places, or an empty string when it has none. */
+  headings: string;
+  /** True for gap material: a file dropped on a plan's Refine area, which fills what the plan lacks and never guides it. Course material is false. */
+  forGaps: boolean;
+  /** True for a file that only holds facts about the course itself (a syllabus, a schedule): it says what the course covers and in what order, and no note is written from it. */
+  facts?: boolean;
+}
+
+/**
+ * The "yours" sources of a subject, in the order they were taken; `gap` holds the ids that are gap material (gapFileIds).
+ * `allowed` leaves out the files the reader may not read (materials/uses.ts), so a model is never told about a file it cannot open.
+ * `facts` holds the ids of the files that only hold facts about the course (factsOnlyIds).
+ * A file the app keeps and cannot read has no text, so it is never one of these.
+ */
+export function ownPagesOf(
+  store: SourceStore,
+  subject: string,
+  gap: ReadonlySet<string> = new Set(),
+  allowed: (record: SourceRecord) => boolean = () => true,
+  facts: ReadonlySet<string> = new Set(),
+): OwnPage[] {
+  return store
+    .forSubject(subject)
+    .filter((r) => r.kind === "yours" && r.unread !== true && allowed(r))
+    .map((r) => {
+      const text = store.text(r.id) ?? "";
+      const breaks = text.split(PAGE_BREAK).length - 1;
+      return { id: r.id, short: r.short, title: r.title, path: r.path ?? null, characters: r.textLength, pages: breaks > 0 ? breaks + 1 : null, headings: headingOutline(text, HEADINGS_LISTED), forGaps: gap.has(r.id), ...(facts.has(r.id) && !gap.has(r.id) ? { facts: true } : {}) };
+    });
+}
+
+/** The ids of the "yours" sources of a subject, without reading their text; `allowed` as in ownPagesOf. */
+export function ownPageIds(store: SourceStore, subject: string, allowed: (record: SourceRecord) => boolean = () => true): string[] {
+  return store
+    .forSubject(subject)
+    .filter((r) => r.kind === "yours" && r.unread !== true && allowed(r))
+    .map((r) => r.id);
+}
+
+/** The saved pages of a subject for the first-run screen, in the order they were taken, each with its role (`gap`: the ids that are gap material); no text is read. */
+export function savedPagesOf(store: SourceStore, subject: string, gap: ReadonlySet<string> = new Set()): { id: string; short: string; fileName: string; path: string | null; forGaps: boolean }[] {
+  return store
+    .forSubject(subject)
+    .filter((r) => r.kind === "yours")
+    .map((r) => ({ id: r.id, short: r.short, fileName: r.fileName ?? "", path: r.path ?? null, forGaps: gap.has(r.id) }));
+}
+
+/** The pages that only hold facts about the course, and the rest, each in the order given. */
+export function splitFacts(pages: readonly OwnPage[]): { facts: OwnPage[]; rest: OwnPage[] } {
+  return { facts: pages.filter((p) => p.facts === true), rest: pages.filter((p) => p.facts !== true) };
+}
+
+/** The pages split by role: course material and gap material, each in the order given. */
+export function splitByRole(pages: readonly OwnPage[]): { course: OwnPage[]; gap: OwnPage[] } {
+  return { course: pages.filter((p) => !p.forGaps), gap: pages.filter((p) => p.forGaps) };
+}
+
+/** The lines that tell a model about the pages: one for each, with its place in the learner's folders when it has one, and its headings underneath. */
+export function ownPageLines(pages: readonly OwnPage[]): string[] {
+  return pages.flatMap((p) => {
+    const size = `${p.characters.toLocaleString("en-US")} characters${p.pages === null ? "" : `, ${p.pages} pages`}`;
+    const title = p.title === p.short ? "" : `, titled "${p.title}"`;
+    const where = p.path === null ? "" : `, file path "${p.path}"`;
+    return [`- ${p.id} "${p.short}"${title}${where} (${size})`, ...(p.headings === "" ? [] : [p.headings])];
+  });
+}
+
+/**
+ * What a planner is told when some of the pages came from a zip or a folder (so their file paths show the learner's own folders); nothing
+ * when none did. A part or a week of the folders is often a section, but the folders do not bind the plan.
+ */
+export const FOLDER_RULE = `The pages' file paths show how the learner kept them in folders (a zip's or folder's own name comes first). Folders often show how the material is organised: a part, a unit or a week is often a section of the course, and the files in it often belong together. Use them to shape the sections where they fit the ideas, but you are not bound by them: where the teaching order or the ideas cut across the folders, follow the ideas.`;
+
+/** The lines that carry the folder rule, for a prompt whose pages are these; empty when no page has a file path. */
+export function folderLines(pages: readonly OwnPage[]): string[] {
+  return pages.some((p) => p.path !== null) ? [FOLDER_RULE, ""] : [];
+}

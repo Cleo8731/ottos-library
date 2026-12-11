@@ -1,0 +1,372 @@
+[
+ {
+  "name": "practice-lists",
+  "about": "The Practice page: Filter at the right of the title (no Sort menu), the conversation notice, and the three columns In progress, Due for upkeep and New side by side, each with its count and its rows grouped by the goal they serve (a row: title, rung bar and short time at the right, subject under it; All mastered skills ends the Due column)",
+  "js": "await go('Practice'); await waitFor('.practice-row, button')",
+  "wait": 2500,
+  "scrollAll": true,
+  "expect": [
+   "In progress",
+   "Due for upkeep",
+   "New"
+  ]
+ },
+ {
+  "name": "practice-lists-filter-open",
+  "about": "The Filter button pressed: its panel lists a tick box for each subject, none ticked, with a line saying every subject is shown",
+  "js": "scrollPage(0); findBtn('Filter').click(); await waitFor('.practice-filter-panel')",
+  "wait": 500,
+  "expect": [
+   "Subjects",
+   "None ticked"
+  ]
+ },
+ {
+  "name": "practice-lists-subject-coding",
+  "about": "Coding ticked in the Filter panel: the three columns list only that subject, their counts change, and the Filter button carries a dot",
+  "js": "const c=[...document.querySelectorAll('.practice-filter-choice')].find((x)=>x.textContent.trim()==='Coding'); c.querySelector('input').click(); await sleep(700)",
+  "wait": 800,
+  "expect": [
+   "Only the ticked subjects"
+  ]
+ },
+ {
+  "name": "practice-lists-filter-closed",
+  "about": "The Filter panel closed with Escape: the page stays filtered to Coding, and the dot on the button says so",
+  "js": "document.querySelector('.practice-filter-panel input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await sleep(400); if(document.querySelector('.practice-filter-panel')) throw new Error('the panel did not close'); if(!document.querySelector('.practice-filter-dot')) throw new Error('no dot on Filter')",
+  "wait": 500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-lists-reset",
+  "about": "The Practice page with the filter put back (the same as practice-lists)",
+  "js": "scrollPage(0); findBtn('Filter').click(); await waitFor('.practice-filter-panel'); const c=[...document.querySelectorAll('.practice-filter-choice input:checked')]; for (const i of c) i.click(); findBtn('Filter').click(); await sleep(500)",
+  "wait": 600,
+  "same": true
+ },
+ {
+  "name": "practice-lists-arrow-keys",
+  "about": "Arrow keys inside a group: Down from Home in the sidebar reaches Library, and in the rows of the first Practice column (In progress) Down, End and Home move the focus; the shot shows the focus ring on the second row",
+  "js": "const key=(el,k)=>el.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true})); const side=[...document.querySelectorAll('nav.sidebar [data-arrow-item]')]; side[0].focus(); key(side[0],'ArrowDown'); if(document.activeElement!==side[1]) throw new Error('sidebar: Down from Home did not reach Library'); const rows=[...document.querySelectorAll('.practice-column:first-child [data-arrow-item]')]; rows[0].focus(); key(rows[0],'ArrowDown'); if(document.activeElement!==rows[1]) throw new Error('Practice rows: Down did not reach the second row'); key(rows[1],'End'); if(document.activeElement!==rows[rows.length-1]) throw new Error('Practice rows: End did not reach the last row'); key(rows[rows.length-1],'Home'); key(rows[0],'ArrowDown')",
+  "wait": 500
+ },
+ {
+  "name": "practice-mastered",
+  "about": "All mastered skills: the list of skills that are climbed and only kept up",
+  "js": "await press('All mastered skills', 900)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-dots",
+  "about": "The keyboard on the Practice settings button, at the right end of the Practice page's head",
+  "js": "await backToLists(); scrollPage(0); findBtn('Practice settings').focus(); await sleep(300)",
+  "wait": 600
+ },
+ {
+  "name": "practice-settings-page",
+  "about": "The Practice settings button pressed: the Library settings window over the dimmed page, on its Courses tab, with a drop-down for the course and that course's Practice settings brought into view",
+  "js": "await openPracticeSettings(); await sleep(300)",
+  "wait": 800,
+  "expect": [
+   "Library settings",
+   "Coding"
+  ]
+ },
+ {
+  "name": "practice-settings-coding",
+  "about": "Coding picked in the window's drop-down, at its Practice settings: where Practice stands in one line, then the form (the ways to practise, the user's words, the links as a table, the files with problems as a table), then the sections' ladders",
+  "js": "await pickSettingsCourse('Coding'); document.querySelector('dialog.settings-window[open] .practice').scrollIntoView({ block: 'start' }); await sleep(500)",
+  "wait": 1000,
+  "expect": [
+   "Ways to practise"
+  ]
+ },
+ {
+  "name": "practice-settings-system-design",
+  "about": "System design picked in the drop-down: the same window shows its Practice settings",
+  "js": "await pickSettingsCourse('System design'); document.querySelector('dialog.settings-window[open] .practice').scrollIntoView({ block: 'start' }); await sleep(400)",
+  "wait": 1000,
+  "expect": [
+   "Ways to practise"
+  ]
+ },
+ {
+  "name": "practice-item-leetcode-statement",
+  "about": "A practice item done on LeetCode (Frequency counting): on the left the problem's name and link, the pasted statement in the problem type (Computer Modern, smaller than Review's question), then 'Stuck or not sure where to start? Try:' with three links (Reading the relevant Library Note, Get a pre-written hint, Ask for help) and two hints asked earlier; on the right the report; the bar at the top with Report, Skip and Submit",
+  "js": "await closePageSettings(); scrollPage(0); await openRow('Frequency counting')",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "How did it go"
+  ]
+ },
+ {
+  "name": "practice-item-leetcode-hint-open",
+  "about": "Ask for help opened: the box to say where you are stuck, with Ask",
+  "js": "scrollPage(0); await press('Ask for help', 800); document.querySelector('.item-side').scrollTop = 1e6",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-item-leetcode-ask-hint-error",
+  "about": "Ask with model calls off: the error under the box",
+  "js": "fill('#item-stuck','I count the letters but I do not know when to move the left side.'); await sleep(300); await press('Ask', 3500)",
+  "wait": 1000
+ },
+ {
+  "name": "practice-item-leetcode-no-idea-error",
+  "about": "Get a pre-written hint with model calls off: the error under the links",
+  "js": "await press('Get a pre-written hint', 3500); document.querySelector('.item-side').scrollTop = 1e6",
+  "wait": 1000
+ },
+ {
+  "name": "practice-item-leetcode-study",
+  "otherWindow": true,
+  "about": "Reading the relevant Library Note: the skill's note in a window of its own, beside the app (the shot is of that window)",
+  "js": "scrollPage(0); await press('Reading the relevant Library Note', 2500)",
+  "wait": 1000
+ },
+ {
+  "name": "practice-item-leetcode-report-form",
+  "about": "The item again, with the note window open beside it: the report on the right, how did it go (the outcomes), and Submit",
+  "js": "scrollPage(0); document.querySelector('.item-side').scrollTop = 0; await sleep(300)",
+  "wait": 1000,
+  "scrollAll": true,
+  "expect": [
+   "How did it go"
+  ]
+ },
+ {
+  "name": "practice-item-leetcode-report-filled",
+  "about": "The report filled in: an outcome chosen, code pasted and words typed",
+  "js": "document.querySelector('fieldset input[type=radio]').click(); await sleep(300); fill('#item-code','def longest(s):\\n    left = 0\\n    seen = {}\\n    best = 0\\n    for right, ch in enumerate(s):\\n        if ch in seen and seen[ch] >= left:\\n            left = seen[ch] + 1\\n        seen[ch] = right\\n        best = max(best, right - left + 1)\\n    return best'); fill('#item-words','Accepted, 58 ms'); await sleep(400)",
+  "wait": 900
+ },
+ {
+  "name": "practice-item-leetcode-report-submitted-error",
+  "about": "Submit with model calls off: the judge could not read it (Try again, Skip the approach check, Count nothing and move on)",
+  "js": "await press('Submit', 4000)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-item-broken-form",
+  "about": "Report pressed: the window that asks what is wrong (a kind chosen), the box for more words, Send the report, and the X",
+  "js": "await backToLists(); await openRow('Frequency counting'); await press('Report', 700); document.querySelector('input[name=report-kind]').click(); await sleep(300)",
+  "wait": 1000
+ },
+ {
+  "name": "practice-item-give-up-confirm",
+  "about": "Skip pressed: the window with I already know this and Too hard, I give up, and the X",
+  "js": "document.querySelector('.settings-window-close').click(); await sleep(400); await press('Skip', 700)",
+  "wait": 1000
+ },
+ {
+  "name": "practice-item-leetcode-report-kept-open",
+  "about": "Another LeetCode item (Tree traversal) with its report form still open from before: the statement, the hint, and the form's boxes",
+  "js": "document.querySelector('.settings-window-close').click(); await sleep(400); await backToLists(); await openRow('Tree traversal')",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-item-text-box",
+  "about": "A practice item with an answer key (Cache): the bar at the top holds Back, Report, the Final answer box (0.999 typed), Submit and Skip; the right pane has Your work, the line that showing it is optional, the typed working and the microphone button",
+  "js": "await backToLists(); scrollPage('end'); await sleep(200); await openRow('Cache')",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "Submit"
+  ]
+ },
+ {
+  "name": "practice-item-text-box-submitted-not-yet",
+  "about": "The work cleared and a final answer the key does not match (0.998) submitted: the result says Not yet with no model call, a line under the verdict saying the final answer does not match the key 0.999, then the reference and its key points",
+  "js": "fill('#item-answer', ''); fill('.item-final input', '0.998'); await sleep(400); await press('Submit', 4000)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-item-paper",
+  "about": "A design done on paper (Load balancer): three tabs, Text box, Handwrite and Upload; it opens on the text box, a few lines tall; the bar at the top has Back, Report, Finish (nothing is added yet) and Skip",
+  "js": "await backToLists(); await openRow('Load balancer')",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-item-paper-text-grown",
+  "about": "Many lines typed in the text box: it has grown down to the pane's bottom and scrolls inside past that; its tab counts the words",
+  "js": "fill('#item-answer', Array.from({length: 40}, (_, i) => 'Line ' + (i + 1) + ' of the working: weights in proportion to each server\\'s speed.').join('\\n')); await sleep(500)",
+  "wait": 700
+ },
+ {
+  "name": "practice-item-paper-handwrite",
+  "about": "The Handwrite tab: the tool bar (Pen, Eraser, three pen widths, Undo and Redo, Page 1 of 1 with arrows, Add a page), the window onto a squared page fitted to its width, the zoom in its corner, and the line on how to zoom and move",
+  "js": "fill('#item-answer', ''); await sleep(300); await press('Handwrite', 500)",
+  "wait": 700
+ },
+ {
+  "name": "practice-item-paper-ink",
+  "about": "Writing on the pad with the mouse: a sketch of clients, the balancer and three servers, and four lines of writing; the Handwrite tab counts 1 page",
+  "draw": {
+   "selector": "canvas.ink-canvas",
+   "box": "(e) => { const r = e.getBoundingClientRect(); const w = r.width - 28; return { x: r.x + 14, y: r.y + 14, width: w, height: w * 1.414 }; }",
+   "strokes": [
+    [[0.0694,0.077],[0.0826,0.0768],[0.0944,0.0775],[0.105,0.0778],[0.1171,0.0776],[0.1293,0.0769],[0.1426,0.0785],[0.1538,0.0772],[0.1676,0.0788],[0.1795,0.0776],[0.193,0.0768],[0.2047,0.0773],[0.2146,0.0769],[0.2272,0.0785],[0.239,0.078],[0.2402,0.0808],[0.2386,0.0852],[0.2406,0.0898],[0.2394,0.0942],[0.2399,0.0975],[0.2409,0.1025],[0.2392,0.1063],[0.2401,0.111],[0.2407,0.1137],[0.2415,0.1173],[0.2397,0.1228],[0.2389,0.1263],[0.2385,0.1307],[0.2408,0.1345],[0.2285,0.1346],[0.216,0.1343],[0.2047,0.1354],[0.1913,0.1347],[0.1779,0.1348],[0.1676,0.1355],[0.156,0.1339],[0.1425,0.1348],[0.1292,0.1343],[0.1175,0.1335],[0.105,0.135],[0.0931,0.1338],[0.0818,0.1352],[0.0687,0.1343],[0.071,0.1313],[0.0693,0.1264],[0.0695,0.1236],[0.0715,0.118],[0.069,0.1143],[0.0691,0.111],[0.0703,0.1066],[0.0684,0.1031],[0.0696,0.0995],[0.0714,0.0959],[0.07,0.0919],[0.0706,0.0867],[0.0713,0.0844],[0.0712,0.0806]],
+    [[0.095,0.1048],[0.1037,0.1072],[0.1088,0.1131],[0.1096,0.1091],[0.1084,0.1042],[0.1092,0.1118],[0.1143,0.1114],[0.123,0.1065],[0.1317,0.1074],[0.1368,0.1131],[0.1376,0.1091],[0.1364,0.1059]],
+    [[0.157,0.1048],[0.1657,0.1072],[0.1708,0.1131],[0.1716,0.1091],[0.1704,0.1042],[0.1712,0.1118],[0.1763,0.1114],[0.185,0.1065],[0.1937,0.1074],[0.1988,0.1131],[0.1996,0.1091],[0.1984,0.1059],[0.1992,0.1118],[0.2043,0.111]],
+    [[0.2497,0.1059],[0.2617,0.1064],[0.2746,0.1051],[0.2881,0.1053],[0.3015,0.1051],[0.3134,0.1053],[0.3267,0.1058],[0.3395,0.1069],[0.3544,0.1053],[0.3662,0.1057],[0.3796,0.1052]],
+    [[0.3656,0.111],[0.38,0.1061],[0.3656,0.1012]],
+    [[0.3911,0.0754],[0.4049,0.0742],[0.4187,0.0734],[0.4345,0.0737],[0.4511,0.0735],[0.4635,0.0753],[0.4801,0.0735],[0.4951,0.0732],[0.5101,0.0753],[0.5262,0.0747],[0.5392,0.074],[0.5539,0.0749],[0.5701,0.0749],[0.5845,0.0736],[0.601,0.0754],[0.601,0.0793],[0.5991,0.0834],[0.5995,0.0868],[0.5985,0.0919],[0.5992,0.0974],[0.6015,0.1014],[0.6014,0.1072],[0.6015,0.1103],[0.5991,0.1146],[0.599,0.1191],[0.6004,0.1252],[0.6011,0.1288],[0.6005,0.134],[0.5987,0.1383],[0.5858,0.1379],[0.569,0.1386],[0.5545,0.1386],[0.5415,0.1377],[0.5247,0.1389],[0.5107,0.1372],[0.4938,0.1371],[0.4813,0.1386],[0.4639,0.1386],[0.4515,0.1383],[0.4345,0.138],[0.4188,0.1368],[0.4065,0.1382],[0.3901,0.1389],[0.391,0.1329],[0.3892,0.1286],[0.3892,0.1249],[0.3892,0.1201],[0.3888,0.1169],[0.3895,0.1114],[0.3903,0.1081],[0.3897,0.1037],[0.39,0.0984],[0.3901,0.0929],[0.3898,0.0888],[0.3884,0.0858],[0.389,0.0807],[0.3907,0.0765]],
+    [[0.41,0.1048],[0.4191,0.1078],[0.4241,0.1129],[0.4244,0.1083],[0.4233,0.1056],[0.4251,0.113],[0.432,0.1096],[0.4416,0.1067],[0.4496,0.1114],[0.4527,0.1106]],
+    [[0.466,0.1048],[0.4747,0.1072],[0.4798,0.1131],[0.4806,0.1091],[0.4794,0.1042],[0.4802,0.1118],[0.4853,0.1114],[0.494,0.1065],[0.5027,0.1074],[0.5078,0.1131],[0.5086,0.1091],[0.5074,0.1059],[0.5082,0.1118],[0.5133,0.111],[0.522,0.1075],[0.5307,0.1082],[0.5358,0.1131],[0.5366,0.1084],[0.5354,0.1073],[0.5362,0.1118],[0.5413,0.1105],[0.55,0.1073],[0.5587,0.1092],[0.5638,0.1131],[0.5646,0.1072]],
+    [[0.7194,0.0425],[0.733,0.0431],[0.7445,0.0426],[0.7578,0.0419],[0.7723,0.0425],[0.7845,0.043],[0.7985,0.0423],[0.8104,0.0424],[0.8229,0.0429],[0.8356,0.0425],[0.8485,0.0434],[0.8621,0.0433],[0.8757,0.0419],[0.8873,0.0434],[0.9011,0.0416],[0.8986,0.0454],[0.8986,0.0499],[0.9009,0.0539],[0.8989,0.0571],[0.9005,0.0593],[0.9012,0.0647],[0.8991,0.0682],[0.8997,0.0707],[0.9016,0.075],[0.8989,0.0776],[0.9,0.081],[0.899,0.0845],[0.9007,0.0873],[0.9002,0.0918],[0.8875,0.092],[0.8729,0.093],[0.8624,0.093],[0.8473,0.0914],[0.8342,0.0926],[0.8221,0.0911],[0.8098,0.0929],[0.7982,0.0914],[0.7832,0.0929],[0.7717,0.0924],[0.7573,0.0909],[0.7463,0.0918],[0.7315,0.0929],[0.7204,0.0926],[0.7186,0.0894],[0.7199,0.0848],[0.7202,0.0827],[0.7193,0.0776],[0.7201,0.0744],[0.7188,0.0709],[0.7186,0.0676],[0.7194,0.0644],[0.7208,0.061],[0.72,0.0574],[0.7195,0.0536],[0.7192,0.0502],[0.7207,0.0481],[0.719,0.0445]],
+    [[0.74,0.0659],[0.7489,0.0686],[0.754,0.0741],[0.7545,0.0698],[0.7533,0.066],[0.7546,0.0737],[0.7607,0.0716],[0.7699,0.0675],[0.7783,0.0708],[0.7824,0.0733],[0.7823,0.0691],[0.7813,0.0688],[0.7834,0.0742],[0.7904,0.0694],[0.7998,0.0688],[0.8075,0.0727],[0.8107,0.0716],[0.81,0.0676]],
+    [[0.828,0.0659],[0.8379,0.07],[0.8425,0.0731],[0.842,0.0685]],
+    [[0.6064,0.1052],[0.6167,0.102],[0.6264,0.0991],[0.6368,0.0944],[0.6484,0.0916],[0.658,0.0874],[0.6699,0.0831],[0.6796,0.0785],[0.6892,0.0741],[0.6999,0.0716],[0.7112,0.0664]],
+    [[0.7024,0.0762],[0.712,0.0672],[0.696,0.0675]],
+    [[0.7187,0.1139],[0.734,0.1135],[0.745,0.1126],[0.7579,0.1131],[0.7703,0.113],[0.7835,0.1142],[0.7987,0.1133],[0.8092,0.1142],[0.8222,0.1128],[0.8341,0.1129],[0.8485,0.1132],[0.8605,0.1132],[0.8727,0.1126],[0.8858,0.1129],[0.8985,0.1121],[0.9003,0.1168],[0.9008,0.1206],[0.9007,0.1246],[0.8996,0.1269],[0.9016,0.13],[0.9007,0.1347],[0.8985,0.1387],[0.9013,0.1417],[0.9007,0.1457],[0.8988,0.1486],[0.9,0.1528],[0.901,0.1563],[0.9003,0.16],[0.9006,0.1631],[0.886,0.1623],[0.873,0.1634],[0.8616,0.1629],[0.849,0.1631],[0.8357,0.1615],[0.8238,0.1632],[0.81,0.1627],[0.7977,0.1617],[0.785,0.1621],[0.7701,0.1621],[0.7593,0.162],[0.7465,0.1637],[0.7328,0.1624],[0.7199,0.1631],[0.7205,0.1583],[0.7189,0.1553],[0.7208,0.1521],[0.7202,0.148],[0.7186,0.1452],[0.7206,0.1428],[0.7206,0.1385],[0.7201,0.1355],[0.7199,0.1313],[0.7213,0.1281],[0.7215,0.1264],[0.7185,0.122],[0.721,0.1197],[0.7198,0.1148]],
+    [[0.74,0.1366],[0.7489,0.1394],[0.754,0.1448],[0.7545,0.1405],[0.7533,0.1367],[0.7546,0.1444],[0.7607,0.1423],[0.7699,0.1383],[0.7783,0.1415],[0.7824,0.144],[0.7823,0.1398],[0.7813,0.1395],[0.7834,0.145],[0.7904,0.1401],[0.7998,0.1396],[0.8075,0.1435],[0.8107,0.1424],[0.81,0.1383]],
+    [[0.828,0.1366],[0.8379,0.1407],[0.8425,0.1439],[0.842,0.1392]],
+    [[0.6041,0.1071],[0.6148,0.1094],[0.6253,0.1125],[0.6385,0.1148],[0.6488,0.1188],[0.6597,0.1225],[0.6683,0.1261],[0.6799,0.1273],[0.689,0.1315],[0.7011,0.1343],[0.7109,0.1376]],
+    [[0.696,0.1385],[0.712,0.1379],[0.7014,0.1294]],
+    [[0.7194,0.1846],[0.7313,0.1844],[0.7468,0.183],[0.7599,0.1844],[0.7727,0.1834],[0.7839,0.1836],[0.7987,0.1841],[0.8096,0.1837],[0.8221,0.1829],[0.8344,0.1846],[0.8479,0.1849],[0.8606,0.1833],[0.8743,0.1832],[0.8867,0.1849],[0.9012,0.1846],[0.9014,0.1875],[0.9007,0.1899],[0.9007,0.1944],[0.9008,0.1983],[0.8993,0.2005],[0.9014,0.2042],[0.8999,0.2083],[0.8994,0.2127],[0.9015,0.2152],[0.9005,0.2188],[0.9002,0.2225],[0.8989,0.2255],[0.8991,0.2308],[0.9,0.2327],[0.887,0.2326],[0.8733,0.2325],[0.8609,0.2325],[0.8477,0.2328],[0.8359,0.2343],[0.8237,0.2332],[0.8097,0.2334],[0.7967,0.233],[0.7829,0.2329],[0.7729,0.2325],[0.7586,0.2337],[0.7469,0.2327],[0.7321,0.2328],[0.7197,0.2333],[0.7212,0.2289],[0.7185,0.2271],[0.7213,0.2232],[0.7203,0.2187],[0.7197,0.2174],[0.721,0.2139],[0.7215,0.2091],[0.7187,0.2055],[0.7201,0.2033],[0.7214,0.2],[0.7205,0.1968],[0.7199,0.1929],[0.7185,0.19],[0.7191,0.1869]],
+    [[0.74,0.2074],[0.7489,0.2101],[0.754,0.2155],[0.7545,0.2112],[0.7533,0.2075],[0.7546,0.2152],[0.7607,0.213],[0.7699,0.209],[0.7783,0.2122],[0.7824,0.2147],[0.7823,0.2105],[0.7813,0.2102],[0.7834,0.2157],[0.7904,0.2108],[0.7998,0.2103],[0.8075,0.2142],[0.8107,0.2131],[0.81,0.209]],
+    [[0.828,0.2074],[0.8379,0.2115],[0.8425,0.2146],[0.842,0.2099]],
+    [[0.6055,0.1056],[0.6145,0.1158],[0.6268,0.127],[0.6359,0.1359],[0.6479,0.1473],[0.6581,0.1567],[0.6695,0.1665],[0.6793,0.1778],[0.6921,0.1884],[0.7025,0.1983],[0.7112,0.2081]],
+    [[0.6978,0.2034],[0.712,0.2086],[0.709,0.1975]],
+    [[0.08,0.2887],[0.0887,0.2911],[0.0938,0.297],[0.0946,0.2929],[0.0934,0.2881],[0.0942,0.2957],[0.0993,0.2953],[0.108,0.2904],[0.1167,0.2913],[0.1218,0.297],[0.1226,0.293],[0.1214,0.2897],[0.1222,0.2956],[0.1273,0.2949],[0.136,0.2914],[0.1447,0.2921]],
+    [[0.158,0.2887],[0.1669,0.2914],[0.172,0.2969],[0.1725,0.2926],[0.1713,0.2886],[0.1725,0.2963],[0.1783,0.2946],[0.1875,0.2903],[0.196,0.2931],[0.2003,0.2963],[0.2004,0.2921],[0.1993,0.2911],[0.2011,0.2969],[0.2076,0.2928],[0.217,0.2914],[0.225,0.2948],[0.2286,0.2952],[0.2282,0.2906],[0.2273,0.2931],[0.2298,0.297],[0.237,0.2905],[0.2464,0.2916],[0.2538,0.2961]],
+    [[0.266,0.2887],[0.2747,0.2911],[0.2798,0.297],[0.2806,0.2929],[0.2794,0.2881],[0.2802,0.2957],[0.2853,0.2953],[0.294,0.2904],[0.3027,0.2913],[0.3078,0.297],[0.3086,0.293]],
+    [[0.324,0.2887],[0.3328,0.2913],[0.338,0.2969],[0.3386,0.2927],[0.3373,0.2885],[0.3384,0.2962],[0.3441,0.2947],[0.3532,0.2903],[0.3617,0.2928],[0.3663,0.2965],[0.3664,0.2922],[0.3653,0.2908],[0.3669,0.2967],[0.3732,0.2932],[0.3824,0.2913],[0.3906,0.2944],[0.3945,0.2957],[0.3943,0.2908],[0.3933,0.2927],[0.3954,0.297],[0.4023,0.2912],[0.4116,0.2914],[0.4193,0.2956],[0.4226,0.2947],[0.4221,0.2887],[0.4213,0.2939],[0.4241,0.297],[0.4314,0.2893]],
+    [[0.452,0.2887],[0.4609,0.2914],[0.466,0.2969],[0.4665,0.2925],[0.4653,0.2888],[0.4666,0.2965],[0.4727,0.2944],[0.4819,0.2903],[0.4903,0.2936],[0.4944,0.296],[0.4943,0.2918],[0.4933,0.2916],[0.4954,0.297],[0.5024,0.2922],[0.5118,0.2916],[0.5195,0.2955],[0.5227,0.2944],[0.522,0.2903]],
+    [[0.08,0.3226],[0.0887,0.3251],[0.0938,0.3309],[0.0946,0.3269],[0.0934,0.322],[0.0942,0.3296],[0.0993,0.3293],[0.108,0.3244],[0.1167,0.3253],[0.1218,0.3309],[0.1226,0.327],[0.1214,0.3237],[0.1222,0.3296],[0.1273,0.3288],[0.136,0.3253],[0.1447,0.326],[0.1498,0.3309],[0.1506,0.3262],[0.1494,0.3252],[0.1502,0.3297],[0.1553,0.3284]],
+    [[0.178,0.3226],[0.187,0.3255],[0.1921,0.3308],[0.1925,0.3263],[0.1913,0.3231],[0.1928,0.3307],[0.1993,0.3279],[0.2087,0.3243],[0.2169,0.3284],[0.2206,0.3293],[0.2201,0.3255],[0.2193,0.3265],[0.2222,0.3309]],
+    [[0.246,0.3226],[0.2547,0.3251],[0.2598,0.3309],[0.2606,0.3269],[0.2594,0.322],[0.2602,0.3296],[0.2653,0.3293],[0.274,0.3244],[0.2827,0.3253],[0.2878,0.3309],[0.2886,0.327],[0.2874,0.3237],[0.2882,0.3296],[0.2933,0.3288],[0.302,0.3253],[0.3107,0.326],[0.3158,0.3309],[0.3166,0.3262],[0.3154,0.3252],[0.3162,0.3297],[0.3213,0.3284],[0.33,0.3252],[0.3387,0.327],[0.3438,0.3309],[0.3446,0.325],[0.3434,0.3258],[0.3442,0.3298],[0.3493,0.3281],[0.358,0.3239],[0.3667,0.3278],[0.3718,0.3309]],
+    [[0.384,0.3226],[0.3927,0.3251],[0.3978,0.3309],[0.3986,0.3269],[0.3974,0.322],[0.3982,0.3296],[0.4033,0.3293],[0.412,0.3244],[0.4207,0.3253],[0.4258,0.3309],[0.4266,0.327],[0.4254,0.3237],[0.4262,0.3296],[0.4313,0.3288],[0.44,0.3253],[0.4487,0.326]],
+    [[0.08,0.3566],[0.0887,0.359],[0.0938,0.3649],[0.0946,0.3608],[0.0934,0.356],[0.0942,0.3636],[0.0993,0.3632],[0.108,0.3583],[0.1167,0.3592],[0.1218,0.3648],[0.1226,0.3609]],
+    [[0.138,0.3566],[0.1467,0.359],[0.1518,0.3649],[0.1526,0.3608],[0.1514,0.356],[0.1522,0.3636],[0.1573,0.3632],[0.166,0.3583],[0.1747,0.3592],[0.1798,0.3648],[0.1806,0.3609],[0.1794,0.3576],[0.1802,0.3635],[0.1853,0.3628],[0.194,0.3593],[0.2027,0.36],[0.2078,0.3648],[0.2086,0.3602],[0.2074,0.3591],[0.2082,0.3636],[0.2133,0.3623],[0.222,0.3591],[0.2307,0.3609],[0.2358,0.3648],[0.2366,0.3589],[0.2354,0.3598]],
+    [[0.256,0.3566],[0.2649,0.3593],[0.27,0.3648],[0.2705,0.3604],[0.2693,0.3567],[0.2706,0.3644],[0.2767,0.3622],[0.2859,0.3582],[0.2943,0.3615],[0.2984,0.3639],[0.2983,0.3597],[0.2973,0.3595],[0.2994,0.3649],[0.3064,0.3601],[0.3158,0.3595],[0.3235,0.3634],[0.3267,0.3623],[0.326,0.3582]],
+    [[0.344,0.3566],[0.3529,0.3592],[0.358,0.3648],[0.3585,0.3605],[0.3573,0.3565],[0.3585,0.3642],[0.3643,0.3625],[0.3735,0.3582],[0.382,0.361],[0.3863,0.3642],[0.3864,0.3599],[0.3853,0.359],[0.3871,0.3648],[0.3936,0.3607],[0.403,0.3593],[0.411,0.3627],[0.4146,0.3631],[0.4142,0.3585],[0.4133,0.361],[0.4158,0.3649],[0.423,0.3584],[0.4324,0.3595],[0.4398,0.364]],
+    [[0.452,0.3566],[0.4612,0.3597],[0.4662,0.3646],[0.4664,0.3599],[0.4653,0.3579],[0.4675,0.3649],[0.4748,0.3608],[0.4846,0.3588]],
+    [[0.08,0.3905],[0.0888,0.3931],[0.094,0.3988],[0.0946,0.3945],[0.0933,0.3903],[0.0944,0.3981],[0.1001,0.3966],[0.1092,0.3921],[0.1177,0.3946],[0.1223,0.3983],[0.1224,0.3941],[0.1213,0.3926],[0.1229,0.3986],[0.1292,0.395],[0.1384,0.3932],[0.1466,0.3962],[0.1505,0.3975],[0.1503,0.3926],[0.1493,0.3946],[0.1514,0.3988],[0.1583,0.393],[0.1676,0.3932],[0.1753,0.3975],[0.1786,0.3965],[0.1781,0.3906],[0.1773,0.3957],[0.1801,0.3988],[0.1874,0.3911]],
+    [[0.208,0.3905],[0.2167,0.393],[0.2218,0.3988],[0.2226,0.3948],[0.2214,0.3899],[0.2222,0.3975],[0.2273,0.3972],[0.236,0.3923],[0.2447,0.3932],[0.2498,0.3988],[0.2506,0.3949],[0.2494,0.3916],[0.2502,0.3975],[0.2553,0.3967],[0.264,0.3932],[0.2727,0.3939]],
+    [[0.286,0.3905],[0.2947,0.393],[0.2998,0.3988],[0.3006,0.3948],[0.2994,0.3899],[0.3002,0.3975],[0.3053,0.3972],[0.314,0.3923],[0.3227,0.3932],[0.3278,0.3988],[0.3286,0.3949],[0.3274,0.3916],[0.3282,0.3975],[0.3333,0.3967],[0.342,0.3932],[0.3507,0.3939],[0.3558,0.3988],[0.3566,0.3941],[0.3554,0.3931],[0.3562,0.3975],[0.3613,0.3962]]
+   ]
+  },
+  "wait": 900
+ },
+ {
+  "name": "practice-item-paper-ink-erased",
+  "about": "The Eraser chosen and dragged across the third line of writing: each word it passed over is gone",
+  "js": "document.querySelector('.ink-icon[aria-label=Eraser]').click(); await sleep(300)",
+  "draw": {
+   "selector": "canvas.ink-canvas",
+   "box": "(e) => { const r = e.getBoundingClientRect(); const w = r.width - 28; return { x: r.x + 14, y: r.y + 14, width: w, height: w * 1.414 }; }",
+   "strokes": [
+    [[0.0715,0.3859],[0.0866,0.3844],[0.1045,0.3859],[0.1215,0.385],[0.1395,0.3866],[0.1554,0.3846],[0.173,0.3856],[0.1913,0.3851],[0.209,0.3864],[0.2253,0.3852],[0.244,0.3855],[0.2608,0.3854],[0.2761,0.3867],[0.2936,0.3871],[0.3115,0.3855],[0.3279,0.386],[0.3465,0.3873],[0.3621,0.3861],[0.3796,0.3875],[0.3966,0.3854],[0.4136,0.3863],[0.4335,0.3874],[0.4502,0.3877],[0.4681,0.3863],[0.483,0.3877],[0.502,0.3857],[0.519,0.3865],[0.5353,0.3865],[0.5519,0.3858],[0.5695,0.3866],[0.589,0.3862],[0.6062,0.3864],[0.6215,0.3879],[0.6403,0.387],[0.6551,0.3872],[0.6733,0.3882],[0.69,0.387],[0.7095,0.3863],[0.7252,0.3882],[0.7436,0.3865],[0.7585,0.3866]]
+   ]
+  },
+  "wait": 900
+ },
+ {
+  "name": "practice-item-paper-ink-undo",
+  "about": "Undo brings the erased line back; the pen is chosen again",
+  "js": "document.querySelector('.ink-icon[aria-label=Undo]').click(); await sleep(300); document.querySelector('.ink-icon[aria-label=Pen]').click(); await sleep(300)",
+  "wait": 700
+ },
+ {
+  "name": "practice-item-paper-ink-zoomed",
+  "about": "Zoomed in with a trackpad pinch over the writing (three steps): the grid and the strokes stay sharp, the point under the pointer stays put, and the corner shows the zoom",
+  "js": "const c = document.querySelector('canvas.ink-canvas'); const r = c.getBoundingClientRect(); for (let i = 0; i < 3; i++) { c.parentElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, clientX: r.x + r.width * 0.3, clientY: r.y + r.height * 0.3, bubbles: true, cancelable: true })); await sleep(120); }",
+  "wait": 700
+ },
+ {
+  "name": "practice-item-paper-ink-help",
+  "about": "The pointer on the small ? at the left of the zoom bar: a tip over it says how to zoom and move the page with a mouse and by touch",
+  "js": "await sleep(50)",
+  "hover": "document.querySelector('.ink-zoom .help-tip-button')",
+  "wait": 400
+ },
+ {
+  "name": "practice-item-paper-ink-fine",
+  "about": "The fine pen chosen and a line written small at that zoom",
+  "js": "document.querySelector('.ink-icon[aria-label=\"Fine pen\"]').click(); await sleep(200)",
+  "draw": {
+   "selector": "canvas.ink-canvas",
+   "strokes": [
+    [[0.2,0.7],[0.24,0.68],[0.28,0.71],[0.32,0.68],[0.36,0.71],[0.4,0.68],[0.44,0.71],[0.48,0.68],[0.52,0.71]]
+   ]
+  },
+  "wait": 700
+ },
+ {
+  "name": "practice-item-paper-ink-two-pages",
+  "about": "Add a page: the window turns to page 2 of 2, empty, at the same zoom; the arrows go back to page 1",
+  "js": "await press('Add a page', 500)",
+  "wait": 900
+ },
+ {
+  "name": "practice-item-paper-upload-tab",
+  "about": "The Upload tab: Upload files, its line on what it takes, and Add files; the Handwrite tab still counts its 1 page",
+  "js": "await press('Upload', 500)",
+  "wait": 700
+ },
+ {
+  "name": "practice-item-paper-words-submit-error",
+  "about": "Words typed in the text box, with the written page, and Submit pressed with model calls off: the pages are saved as pictures, then the judge could not read the work (Try again, Count nothing and move on)",
+  "js": "await press('Text box', 400); fill('#item-answer','A balancer in front of the three servers. Weights in proportion to speed, and a health check every few seconds.'); await sleep(400); await press('Submit', 4000)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-item-paper-files",
+  "about": "Two photos of the sketch and a workbook of the working added under Upload: two thumbnails and a file tile (XLSX), each with Remove; the tab counts 3 files",
+  "js": "fill('#item-answer',''); await sleep(300); await press('Upload', 400)",
+  "setFiles": {
+   "selector": "input[type=file]",
+   "files": [
+    "{{FILES}}/sketch-1.png",
+    "{{FILES}}/sketch-2.png",
+    "{{FILES}}/working.xlsx"
+   ]
+  },
+  "wait": 2500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-item-paper-remove-files",
+  "about": "The photos and the workbook taken off again so the sketch can be checked by hand",
+  "js": "for (const b of [...document.querySelectorAll('button')].filter((x)=>x.textContent.trim()==='Remove')) { b.click(); await sleep(400); }",
+  "wait": 800
+ },
+ {
+  "name": "practice-item-paper-ink-cleared",
+  "about": "Back on Handwrite, the second page removed and the first cleared, so the pad is empty and Done can be pressed",
+  "js": "await press('Handwrite', 400); await press('Remove page', 400); await press('Clear page', 500)",
+  "wait": 800
+ },
+ {
+  "name": "practice-item-sketch-reveal",
+  "about": "Finish: the reference design and its key points to tick",
+  "js": "await press('Finish', 1800)",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "Which points did your work have"
+  ]
+ },
+ {
+  "name": "practice-item-sketch-reveal-ticked",
+  "about": "Key points ticked on the sketch reveal, with Finish",
+  "js": "for (const c of [...document.querySelectorAll('.sketch-reveal input[type=checkbox], input[type=checkbox]')].slice(0,2)) { c.click(); await sleep(200); } scrollPage('end')",
+  "wait": 900
+ },
+ {
+  "name": "practice-item-sketch-finished",
+  "about": "After Finish on the sketch reveal: the next screen",
+  "js": "await press('Finish', 3000)",
+  "wait": 1500,
+  "scrollAll": true
+ }
+]

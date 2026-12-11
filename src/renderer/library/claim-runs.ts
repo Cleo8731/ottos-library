@@ -1,0 +1,125 @@
+// Sets each sentence of a note apart by who stands behind it. The text the reader gets has
+// every claim's sentence fenced (`withClaimRuns` in shared/claim-marks.ts). This Markdown
+// plugin turns the fences into spans: a claim's sentence becomes `<span class="claim">`,
+// and every other stretch of a paragraph, the note writer's own words, becomes
+// `<span class="own">`. Both are drawn in ink: a claim is told apart by the number after it,
+// not by a colour.
+//
+// Bold text outside a claim stays in ink, so a label such as "Why it matters." keeps its
+// weight and colour. Paragraphs with no fence at all are the writer's own, too.
+import type { Parent, Root } from "mdast";
+import { RUN_END, RUN_ID_END, RUN_START } from "../../shared/claim-marks.ts";
+
+/** A Markdown node, as loosely as this file needs to treat one. */
+interface AnyNode {
+  type: string;
+  value?: string;
+  url?: string;
+  children?: AnyNode[];
+  data?: unknown;
+}
+
+/** The fence pieces in a stretch of text: a claim's start (with its id) or the end of the claim. */
+const FENCES = new RegExp(`(${RUN_START}c\\d+${RUN_ID_END}|${RUN_END})`);
+const START = new RegExp(`^${RUN_START}(c\\d+)${RUN_ID_END}$`);
+const ANY_FENCE = new RegExp(`${RUN_START}c\\d+${RUN_ID_END}|${RUN_END}`, "g");
+
+export interface RunOptions {
+  /** The mark's tone for each claim id; a "doubt" claim is drawn apart from the cited ones. */
+  tones: ReadonlyMap<string, string>;
+  /** The claim whose source panel is open, if any. */
+  active: string | null;
+}
+
+/** Which run a wrapper holds: a claim's id, or "own". */
+const runKeys = new WeakMap<AnyNode, string>();
+
+function hasFence(node: AnyNode): boolean {
+  if (node.value !== undefined && new RegExp(ANY_FENCE.source).test(node.value)) return true;
+  return node.children?.some(hasFence) ?? false;
+}
+
+/** Removes every fence left in code, headings, tables and other places that are not drawn as runs. */
+function stripFences(node: AnyNode): void {
+  if (node.value !== undefined) node.value = node.value.replace(ANY_FENCE, "");
+  node.children?.forEach(stripFences);
+}
+
+function makeRun(key: string, child: AnyNode, options: RunOptions): AnyNode {
+  const classes = key === "own" ? ["own"] : ["claim", ...(options.tones.get(key) === "doubt" ? ["doubt"] : []), ...(options.active === key ? ["active"] : [])];
+  const run: AnyNode = {
+    type: "claimRun",
+    data: { hName: "span", hProperties: key === "own" ? { className: classes } : { className: classes, dataClaim: key } },
+    children: [child],
+  };
+  runKeys.set(run, key);
+  return run;
+}
+
+/** Rewrites one paragraph's inline content into runs. */
+function runsOfParagraph(paragraph: AnyNode, options: RunOptions): void {
+  /** The claim the text now being read belongs to; null outside every claim. */
+  let claim: string | null = null;
+
+  const emit = (out: AnyNode[], node: AnyNode, inBold: boolean): void => {
+    // A claim's own mark (the superscript link) is drawn as it is.
+    if (node.type === "link" && node.url?.startsWith("#claim-")) {
+      out.push(node);
+      return;
+    }
+    if (claim === null && (inBold || node.type === "strong")) {
+      out.push(node);
+      return;
+    }
+    const key = claim ?? "own";
+    const last = out.at(-1);
+    if (last !== undefined && runKeys.get(last) === key) last.children?.push(node);
+    else out.push(makeRun(key, node, options));
+  };
+
+  const walk = (children: AnyNode[], inBold: boolean): AnyNode[] => {
+    const out: AnyNode[] = [];
+    for (const child of children) {
+      if (child.type === "text") {
+        for (const part of (child.value ?? "").split(FENCES)) {
+          if (part === "") continue;
+          const start = START.exec(part);
+          if (start !== null) claim = start[1] ?? null;
+          else if (part === RUN_END) claim = null;
+          else emit(out, { type: "text", value: part }, inBold);
+        }
+      } else if (child.children !== undefined && hasFence(child)) {
+        // A fence inside bold or a link: the run is made inside it, and the node stays whole.
+        child.children = walk(child.children, inBold || child.type === "strong");
+        out.push(child);
+      } else {
+        emit(out, child, inBold);
+      }
+    }
+    return out;
+  };
+
+  paragraph.children = walk(paragraph.children ?? [], false);
+}
+
+function visit(node: AnyNode, options: RunOptions): void {
+  if (node.type === "paragraph") {
+    runsOfParagraph(node, options);
+    return;
+  }
+  if (node.children === undefined) {
+    stripFences(node);
+    return;
+  }
+  // Headings, table cells and the like are drawn as they are, without their fences.
+  if (node.type === "heading" || node.type === "tableCell") {
+    stripFences(node);
+    return;
+  }
+  node.children.forEach((c) => visit(c, options));
+}
+
+/** The remark plugin: runs for a note that has claims. */
+export function claimRuns(options: RunOptions): () => (tree: Root) => void {
+  return () => (tree) => visit(tree as Parent as AnyNode, options);
+}

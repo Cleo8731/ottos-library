@@ -1,0 +1,123 @@
+[
+ {
+  "name": "practice-result-pass-code-box",
+  "about": "The result screen of a code item whose tests all pass (Binary search): the headline, the tests, the judge's kept reasons, and what to do next",
+  "js": "await go('Practice'); await sleep(1500); await openRow('Binary search'); await sleep(500); await press('Submit', 3000); await waitFor('.item-verdict', 90000)",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-conversation-open",
+  "about": "A Practice conversation waiting (Sliding window): the Teacher's explanation and a choice question with an Other row, as its row on the Practice page opens it (the row's Conversation waiting tag; no notice at the top of the page)",
+  "js": "await go('Practice'); await sleep(1500); await openRow('Sliding window'); await sleep(1000)",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "Leave it for now"
+  ]
+ },
+ {
+  "name": "practice-conversation-option-sent-error",
+  "about": "A conversation answer sent with model calls off: the conversation cannot go on",
+  "js": "document.querySelector('.turn.open input[type=radio]').click(); await sleep(300); await press('Send', 3500)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-conversation-left",
+  "about": "Leave it for now on a Practice conversation: where the user lands, and what the conversation says about the next item",
+  "js": "await press('Leave it for now', 2500)",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-item-report-saved-hash-map",
+  "about": "An item whose report was already saved (Hash map): the item screen with its report form",
+  "js": "await go('Practice'); await sleep(1000); await backToLists().catch(()=>{}); await openRow('Hash map')",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-result-not-yet-hash-map",
+  "about": "The result screen of an item with a 'not yet' (Hash map: 2 of 6 key points): headline, the judge's reasons, cost, and Find what went wrong first",
+  "js": "scrollPage('end'); await press('Submit', 3500); await waitFor('.item-verdict', 60000)",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "Find what went wrong"
+  ]
+ },
+ {
+  "name": "practice-result-contest-form",
+  "about": "Contest this verdict opened: the box for why the verdict is wrong, with the microphone button, Send and Never mind",
+  "js": "scrollPage(0); toMiddle(findBtn('Contest this verdict')); findBtn('Contest this verdict').click(); await sleep(700)",
+  "wait": 1000
+ },
+ {
+  "name": "practice-result-contest-sent-error",
+  "about": "A contest sent with model calls off: the judge could not read it",
+  "js": "fill('textarea[aria-label=\"Why the verdict is wrong\"]','My code does handle the empty list, as the test on line 3 shows.'); await sleep(300); await press('Send', 3500)",
+  "wait": 1000
+ },
+ {
+  "name": "practice-result-find-what-went-wrong-error",
+  "about": "Find what went wrong pressed with model calls off: the conversation could not start, so the result screen says why",
+  "js": "await press('Never mind', 400).catch(()=>{}); scrollPage(0); const b=[...document.querySelectorAll('button')].filter(shown).find((x)=>/Find what went wrong/.test(x.textContent)); toMiddle(b); b.click(); await sleep(4000)",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-result-choice-after-hints",
+  "about": "A result after a pass with hints (Tree traversal): the choice Another item on this rung or Move me up before going on",
+  "js": "await go('Practice'); await sleep(800); await backToLists().catch(()=>{}); await openRow('Tree traversal'); await sleep(500); scrollPage('end'); await press('Submit', 3500); await waitFor('.item-verdict', 60000)",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-result-capstone-weak-skills",
+  "about": "A capstone's result (Whole searches): the key points scored, the skills used badly with Back to rung and Find what went wrong, and the handwritten page beside the reference with what the judge read",
+  "js": "await go('Practice'); await sleep(800); await backToLists().catch(()=>{}); await openRow('Whole searches'); await sleep(500); await press('Submit', 3500); await waitFor('.item-verdict', 60000)",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-result-back-to-rung",
+  "about": "Back to rung pressed on a weak skill: the skill goes back down its ladder",
+  "js": "const b=[...document.querySelectorAll('button')].filter(shown).find((x)=>x.textContent.startsWith('Back to rung')); if(b){ toMiddle(b); b.click(); await sleep(2500); }",
+  "wait": 1500
+ },
+ {
+  "name": "practice-lists-after-results",
+  "about": "The Practice page after the results above: the column counts and the rows have moved",
+  "js": "await go('Practice'); await sleep(1500)",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-yes-page-ds",
+  "about": "The Practice plan waiting for the yes (Data science), opened by its banner on the course's page in the Library, across the whole page: tabs over one box (Skills, Sites, Files, Capstones, Settings, Refine), the Skills tab's table with a menu for each skill, and the buttons Plan again and Yes, set up Practice",
+  "js": "await go('Library'); await sleep(1500); await openCourse('Data science'); await openWaiting('Data science', 'Practice plan'); await sleep(800)",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-yes-open-all",
+  "about": "The Sites tab of the Practice plan: each site with what it offers, whether it checks answers, its account, whether the app reads it, and its Use? box",
+  "js": "[...document.querySelectorAll('[role=tab]')].find((t) => t.textContent.startsWith('Sites'))?.click(); await sleep(400)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-yes-files-with-failure",
+  "about": "The Files tab of Data science's Practice plan: one file read, with its problems as rows under it, and one that could not be read, with its tag and its Read again button",
+  "js": "[...document.querySelectorAll('[role=tab]')].find((t) => t.textContent.startsWith('Files'))?.click(); await sleep(400)",
+  "wait": 1000
+ },
+ {
+  "name": "practice-yes-sent-error",
+  "about": "Yes, set up Practice pressed with model calls off: the Practice setup could not go on",
+  "js": "const b=[...document.querySelectorAll('button')].filter(shown).find((x)=>x.textContent.includes('Yes, set up Practice')); if(b){ toMiddle(b); b.click(); await sleep(4000); }",
+  "wait": 1500,
+  "scrollAll": true
+ }
+]

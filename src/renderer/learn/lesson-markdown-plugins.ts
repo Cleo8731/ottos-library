@@ -1,0 +1,96 @@
+// Two small Markdown plugins for a lesson's text (remark: they change the parsed tree).
+//
+// `termMarks` turns ==term== into a span with the class "term": a defined term, drawn bold
+// on a pale violet highlight. It is a text rule, not new Markdown syntax: it looks only at plain
+// text (never code or maths), and needs a non-space next to each pair of marks, so a sentence
+// that holds "a == b == c" is left alone. Ordinary **bold** is untouched.
+//
+// `citeSlot` puts a place at the very end of the text for the citation numbers, so a number
+// follows the last word like a footnote number instead of standing on a line of its own. The
+// last word and the slot are kept together on one line. A text that ends in a table, a code block
+// or a formula has the slot on the sentence before it (the one that leads into it), when there is one.
+import type { Paragraph, Parent, PhrasingContent, Root, RootContent } from "mdast";
+
+/** A node the plugins add; remark-rehype draws it from its `data.hName` and `data.hProperties`. */
+interface Drawn {
+  type: string;
+  data: { hName: string; hProperties?: Record<string, unknown> };
+  children: RootContent[];
+}
+
+/** ==term==: no space just inside either pair, and no equals sign or line break in the term. */
+const TERM = /==([^=\s](?:[^=\n]*[^=\s])?)==/g;
+
+function splitTerms(value: string): RootContent[] | null {
+  const out: RootContent[] = [];
+  let last = 0;
+  for (const match of value.matchAll(TERM)) {
+    const start = match.index ?? 0;
+    if (start > last) out.push({ type: "text", value: value.slice(last, start) });
+    const term: Drawn = { type: "term", data: { hName: "span", hProperties: { className: ["term"] } }, children: [{ type: "text", value: match[1] ?? "" }] };
+    out.push(term as unknown as RootContent);
+    last = start + match[0].length;
+  }
+  if (out.length === 0) return null;
+  if (last < value.length) out.push({ type: "text", value: value.slice(last) });
+  return out;
+}
+
+function markTerms(parent: Parent): void {
+  const next: RootContent[] = [];
+  for (const child of parent.children as RootContent[]) {
+    if (child.type === "text") {
+      next.push(...(splitTerms(child.value) ?? [child]));
+      continue;
+    }
+    if ("children" in child) markTerms(child as Parent);
+    next.push(child);
+  }
+  parent.children = next as Parent["children"];
+}
+
+/** The remark plugin for ==term==. */
+export function termMarks(): (tree: Root) => void {
+  return (tree) => markTerms(tree);
+}
+
+const SLOT: Drawn = { type: "citeSlot", data: { hName: "cite-slot" }, children: [] };
+
+/** The paragraph that ends this node's text, when its last child leads to one (a paragraph, a list's last item, a quote). */
+function lastParagraph(node: Parent): Paragraph | null {
+  const last = node.children.at(-1) as RootContent | undefined;
+  if (last === undefined) return null;
+  if (last.type === "paragraph") return last;
+  if (last.type === "list" || last.type === "listItem" || last.type === "blockquote") return lastParagraph(last);
+  return null;
+}
+
+/** The remark plugin that ends the text with the citation slot (drawn as a `cite-slot` element). */
+export function citeSlot(): (tree: Root) => void {
+  return (tree) => {
+    // A text that ends in a table, a code block or a formula: the slot goes on the paragraph just before it.
+    const paragraph = lastParagraph(tree) ?? (tree.children.at(-2)?.type === "paragraph" ? (tree.children.at(-2) as Paragraph) : null);
+    if (paragraph === null) tree.children.push({ type: "paragraph", children: [{ ...SLOT } as unknown as PhrasingContent] });
+    else keepWithLastWord(paragraph);
+  };
+}
+
+/**
+ * Ends a paragraph with the slot, held on one line with the word before it (a `cite-keep` span, which
+ * does not wrap), so a citation number never starts a line of its own. A last child that is not plain
+ * text (a formula, a term, emphasis) is held whole.
+ */
+function keepWithLastWord(paragraph: Paragraph): void {
+  const last = paragraph.children.pop();
+  const kept: RootContent[] = [];
+  if (last !== undefined && last.type === "text") {
+    const split = /^([\s\S]*\s)?(\S+)$/.exec(last.value.replace(/\s+$/, ""));
+    if (split !== null) {
+      if (split[1] !== undefined) paragraph.children.push({ type: "text", value: split[1] });
+      kept.push({ type: "text", value: split[2] as string });
+    } else paragraph.children.push(last);
+  } else if (last !== undefined) kept.push(last);
+  kept.push({ ...SLOT } as unknown as RootContent);
+  const keep: Drawn = { type: "citeKeep", data: { hName: "span", hProperties: { className: ["cite-keep"] } }, children: kept };
+  paragraph.children.push(keep as unknown as PhrasingContent);
+}

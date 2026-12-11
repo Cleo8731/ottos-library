@@ -1,0 +1,88 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { drawnGraphOf } from "../src/renderer/library/graph/derive.ts";
+import { junctionId, layOut, seedPlaces } from "../src/renderer/library/graph/layout.ts";
+import { arrowGeometry, fitTransform, labelOf, pickNearest, wrapLabel } from "../src/renderer/library/graph/graph-canvas.ts";
+import { dotColor, mixHex, type GraphPalette } from "../src/renderer/library/graph/colors.ts";
+import type { NoteGraph } from "../src/shared/notes.ts";
+
+const graph: NoteGraph = {
+  notes: ["a", "b", "c", "d"].map((x) => ({ id: `cd-0${"abcd".indexOf(x) + 1}`, title: `Note ${x}`, subject: "Coding", term: x })),
+  prerequisites: [{ from: "cd-01", to: "cd-02" }],
+  arguments: [{ id: "cd-04#1", conclusion: "cd-04", premises: ["cd-01", "cd-02"], basis: "together" }],
+  kindOf: [{ child: "cd-03", parent: "cd-01" }],
+};
+
+test("each kind of link becomes its own kind of line, and an argument gets one junction dot", () => {
+  const drawn = drawnGraphOf(graph);
+  assert.equal(drawn.dots.filter((d) => d.kind === "note").length, 4);
+  assert.deepEqual(drawn.dots.filter((d) => d.kind === "junction").map((d) => d.id), [junctionId("cd-04#1")]);
+  const kinds = drawn.lines.map((l) => `${l.kind}:${l.from}>${l.to}`);
+  assert.deepEqual(kinds, [
+    "prerequisite:cd-01>cd-02",
+    "kindOf:cd-03>cd-01",
+    "premise:cd-01>arg:cd-04#1",
+    "premise:cd-02>arg:cd-04#1",
+    "conclusion:arg:cd-04#1>cd-04",
+  ]);
+});
+
+test("the layout gives every dot a finite place, the same each time, and keeps remembered places", () => {
+  const make = () => drawnGraphOf(graph).dots.map((d) => ({ ...d }));
+  const lines = drawnGraphOf(graph).lines;
+  const first = make();
+  layOut(first, lines);
+  const second = make();
+  layOut(second, lines);
+  for (const d of first) assert.ok(Number.isFinite(d.x) && Number.isFinite(d.y), `${d.id} has a place`);
+  assert.deepEqual(first.map((d) => [d.x, d.y]), second.map((d) => [d.x, d.y]));
+  // Dots joined by a link end up closer than the spring's rest length times a few, not flung apart.
+  const at = (id: string) => first.find((d) => d.id === id)!;
+  assert.ok(Math.hypot(at("cd-01").x! - at("cd-02").x!, at("cd-01").y! - at("cd-02").y!) < 120);
+
+  // With every place remembered, nothing moves.
+  const remembered = new Map(first.map((d) => [d.id, { x: d.x!, y: d.y! }]));
+  const third = make();
+  layOut(third, lines, remembered);
+  assert.deepEqual(third.map((d) => [d.x, d.y]), first.map((d) => [d.x, d.y]));
+  // A new note is placed near the note it links to.
+  const places = seedPlaces([...first, { id: "cd-09" }], [...lines, { from: "cd-01", to: "cd-09" }], remembered);
+  const near = places.get("cd-09")!;
+  const origin = remembered.get("cd-01")!;
+  assert.ok(Math.hypot(near.x - origin.x, near.y - origin.y) < 40);
+});
+
+test("a dot's colour follows how well the note is remembered", () => {
+  const palette = { never: "#999999", due: "#ff9900", recallLow: "#000000", recallHigh: "#ffffff" } as GraphPalette;
+  assert.equal(dotColor({ kind: "never" }, palette), "#999999");
+  assert.equal(dotColor(undefined, palette), "#999999");
+  assert.equal(dotColor({ kind: "studied", recall: 0.2, due: true }, palette), "#ff9900");
+  assert.equal(dotColor({ kind: "studied", recall: 0, due: false }, palette), "#000000");
+  assert.equal(dotColor({ kind: "studied", recall: 1, due: false }, palette), "#ffffff");
+  assert.equal(mixHex("#000000", "#ffffff", 0.5), "#808080");
+});
+
+test("the canvas helpers: picking, arrows, framing, labels", () => {
+  const dots = [{ id: "a", x: 0, y: 0 }, { id: "b", x: 100, y: 0 }];
+  assert.equal(pickNearest(dots, 90, 3, 20)?.id, "b");
+  assert.equal(pickNearest(dots, 50, 50, 20), null);
+
+  const arrow = arrowGeometry({ x: 0, y: 0 }, { x: 10, y: 0 }, 1, 1, 2);
+  assert.deepEqual(arrow?.tip, { x: 9, y: 0 });
+  assert.deepEqual(arrow?.shaftFrom, { x: 1, y: 0 });
+  assert.equal(arrowGeometry({ x: 1, y: 1 }, { x: 1, y: 1 }, 1, 1, 2), null);
+
+  const camera = fitTransform({ minX: 0, maxX: 100, minY: 0, maxY: 50 }, 600, 400, 50);
+  assert.equal(camera.k, 5); // (600-100)/100, within the cap
+  assert.equal(camera.x, 300 - 50 * 5);
+  assert.equal(fitTransform({ minX: 3, maxX: 3, minY: 3, maxY: 3 }, 600, 400, 50).k, 5); // one dot does not zoom without end
+
+  const width = (s: string) => s.length;
+  assert.deepEqual(wrapLabel(width, "Binary search takes logarithmic time", 14), ["Binary search", "takes", "logarithmic", "time"]);
+  assert.deepEqual(wrapLabel(width, "abcdefghij", 4), ["abcd", "efgh", "ij"]);
+
+  // A title that needs too many lines ends in an ellipsis; the opening zoom can be capped.
+  assert.deepEqual(labelOf(width, "Binary search takes logarithmic time", 14, 2).lines, ["Binary search", "takes…"]);
+  assert.equal(labelOf(width, "Binary search", 14, 2).width, 13);
+  assert.equal(fitTransform({ minX: 0, maxX: 100, minY: 0, maxY: 50 }, 600, 400, 50, 2.8).k, 2.8);
+});

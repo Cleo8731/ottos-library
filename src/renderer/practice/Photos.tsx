@@ -1,0 +1,157 @@
+// The pictures and files a user adds to an item (PD-34): screenshots of a site's result when reporting back, and the work of a written item
+// done elsewhere (PD-27): photos of paper or a whiteboard, and files the model can read, such as a spreadsheet of the working (the user,
+// 2026-12-08; the main process checks each one, work-files.ts). They are pasted from the clipboard, picked from files (one or more at a
+// time) or dropped on the box, saved as taken, shown as small tiles (a picture as itself, another file as its kind's icon) and taken off
+// one at a time. No limit is set on how many.
+import { File as FileIcon, FileSpreadsheet, FileText, Presentation, type LucideIcon } from "lucide-react";
+import { useEffect, useState, type ClipboardEvent, type DragEvent, type ReactElement } from "react";
+import { MAX_IMAGE_BYTES, type ImageView } from "../../shared/practice-item.ts";
+import { FileDrop } from "../FileDrop.tsx";
+
+/** The icon a file that is not a picture shows in place of a thumbnail. */
+const FILE_ICON: Record<NonNullable<ImageView["kind"]>, LucideIcon> = { pdf: FileText, sheet: FileSpreadsheet, slides: Presentation, text: FileText };
+
+/** A saved picture as a thumbnail, or another file as its icon and kind, with its name and a Remove button. */
+export function Thumb({ itemId, image, onRemove }: { itemId: number; image: ImageView; onRemove: () => void }): ReactElement {
+  const [src, setSrc] = useState<string | null>(null);
+  const picture = image.kind === undefined;
+  useEffect(() => {
+    if (!picture) return;
+    let current = true;
+    void window.otto.getPracticeImage(itemId, image.id).then((s) => current && setSrc(s));
+    return () => {
+      current = false;
+    };
+  }, [itemId, image.id, picture]);
+  const Icon = image.kind === undefined ? FileIcon : FILE_ICON[image.kind];
+  // The extension names the kind under the icon ("XLSX"), since the user knows their files by it.
+  const extension = /\.([a-z0-9]{1,5})$/i.exec(image.name)?.[1]?.toUpperCase() ?? "";
+  return (
+    <li className="item-thumb">
+      {picture ? (
+        src === null ? (
+          <span className="muted">Loading…</span>
+        ) : (
+          <img src={src} alt={image.name} />
+        )
+      ) : (
+        <span className="item-thumb-file" aria-hidden="true">
+          <Icon size={28} strokeWidth={1.5} />
+          {extension !== "" && <span className="item-thumb-ext">{extension}</span>}
+        </span>
+      )}
+      <span className="item-thumb-name" title={image.name}>
+        {image.name}
+      </span>
+      <button type="button" className="quiet small" onClick={onRemove}>
+        Remove
+      </button>
+    </li>
+  );
+}
+
+export interface PhotoHandlers {
+  images: ImageView[];
+  problem: string | null;
+  /** Adds the files, one by one, in the order given. */
+  addFiles: (files: Iterable<File>) => void;
+  remove: (imageId: number) => Promise<void>;
+  /** A picture (or, where files are taken, any file) on the clipboard is added; text on it goes into the box as usual. */
+  onPaste: (e: ClipboardEvent) => void;
+  onDrop: (e: DragEvent) => void;
+}
+
+/** The photos, screenshots and files the user added, without the pictures made from handwritten pages (those have `page`). */
+const addedOnly = (images: ImageView[]): ImageView[] => images.filter((im) => im.page === undefined);
+
+/** A picture, by the type the browser gives it; a file with no type is let through for the main process to judge by its bytes. */
+const isPictureFile = (f: File): boolean => f.type === "" || f.type.startsWith("image/");
+
+/**
+ * The state and actions of an item's pictures and files: what is saved, what went wrong, and the ways to add and remove one. With `anyFile`,
+ * every file is sent on and the main process says which it cannot read; without it, only pictures are taken. The pictures of handwritten
+ * pages are left out: the pad shows those pages itself.
+ */
+export function usePhotos(itemId: number, initial: ImageView[], defaultName: string, anyFile = false): PhotoHandlers {
+  const [images, setImages] = useState<ImageView[]>(() => addedOnly(initial));
+  const [problem, setProblem] = useState<string | null>(null);
+  const takes = (f: File): boolean => anyFile || isPictureFile(f);
+
+  async function add(name: string, bytes: Uint8Array): Promise<void> {
+    setProblem(null);
+    const result = await window.otto.addPracticeImage(itemId, name, bytes);
+    if (result.ok) setImages(addedOnly(result.images));
+    else setProblem(result.reason);
+  }
+
+  // The files are added one after another: each save numbers the file from the ones already kept.
+  function addFiles(files: Iterable<File>): void {
+    const list = [...files].filter(takes);
+    void (async () => {
+      for (const f of list) await add(f.name === "" ? defaultName : f.name, new Uint8Array(await f.arrayBuffer()));
+    })();
+  }
+
+  return {
+    images,
+    problem,
+    addFiles,
+    remove: async (imageId) => {
+      const result = await window.otto.removePracticeImage(itemId, imageId);
+      if (result.ok) setImages(addedOnly(result.images));
+    },
+    onPaste: (e) => {
+      const files = [...e.clipboardData.files].filter((f) => (anyFile ? true : f.type.startsWith("image/")));
+      if (files.length === 0) return;
+      e.preventDefault();
+      addFiles(files);
+    },
+    onDrop: (e) => {
+      if (e.dataTransfer.files.length === 0) return;
+      e.preventDefault();
+      addFiles(e.dataTransfer.files);
+    },
+  };
+}
+
+interface ListProps {
+  itemId: number;
+  photos: PhotoHandlers;
+  /** The name over the list. */
+  pick: string;
+  /** What may be added and how: the box's "?" says it, with the largest size. */
+  hint: string;
+  /** Any readable file is taken, not pictures only. */
+  files?: boolean;
+}
+
+/** The largest file the box takes, as its "?" says it. */
+const BIGGEST = `The biggest the app takes is ${MAX_IMAGE_BYTES / 1_000_000} MB.`;
+
+/** The box that takes an item's pictures and files (FileDrop.tsx), and their tiles under it. */
+export function PhotoList({ itemId, photos, pick, hint, files = false }: ListProps): ReactElement {
+  return (
+    <div className="item-photos">
+      <span className="field-label">{pick}</span>
+      <FileDrop
+        what={files ? "files" : "pictures"}
+        tip={`${hint} ${BIGGEST}`}
+        // With files, the picker shows every file and the main process says which it cannot read, with what to save it as.
+        accept={files ? undefined : "image/png,image/jpeg,image/webp,image/gif"}
+        onFiles={(given) => photos.addFiles(given)}
+      />
+      {photos.problem !== null && (
+        <p className="practice-problem" role="alert">
+          {photos.problem}
+        </p>
+      )}
+      {photos.images.length > 0 && (
+        <ul className="item-thumbs">
+          {photos.images.map((im) => (
+            <Thumb key={im.id} itemId={itemId} image={im} onRemove={() => void photos.remove(im.id)} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

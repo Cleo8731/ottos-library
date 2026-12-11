@@ -1,0 +1,139 @@
+/* Updates (Updates.tsx): the title strip's "Update" button, the window it opens, and the update screen at the start. */
+
+/* The button stands in the title strip, to the left of the window's own three buttons (each 46 wide in a strip 36 tall) with
+   a gap of 12 between. Like them it keeps its size on the screen at every zoom, so every length is a share of the strip's
+   height: it is 24 tall, which leaves 6 above and below, with words of 13 and an arrow of 14. It is plain blue words; its
+   outline and wash show only under the mouse, so a waiting update is seen without being loud. It is not part of the strip
+   that drags the window. */
+.update-button {
+  position: fixed;
+  z-index: 70;
+  top: calc(var(--title-bar-h) * 6 / 36);
+  right: calc(var(--title-bar-h) * 150 / 36);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--title-bar-h) * 5 / 36);
+  height: calc(var(--title-bar-h) * 24 / 36);
+  margin: 0;
+  padding: 0 calc(var(--title-bar-h) * 9 / 36) 0 calc(var(--title-bar-h) * 6 / 36);
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--blue);
+  font: 600 calc(var(--title-bar-h) * 13 / 36) / 1 var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+  app-region: no-drag;
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+.update-button svg {
+  flex: none;
+  width: calc(var(--title-bar-h) * 14 / 36);
+  height: calc(var(--title-bar-h) * 14 / 36);
+  stroke-width: 2.25;
+}
+
+.update-button:hover {
+  border-color: var(--blue-edge);
+  background: var(--blue-wash);
+}
+
+.update-button:active {
+  border-color: var(--blue);
+  background: var(--blue-wash);
+}
+
+.update-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The window the button opens, and the update screen: short paragraphs, the release's notes in a quiet box, then the buttons. */
+.update-window p,
+.update-start p {
+  margin: 0 0 var(--s3);
+  text-wrap: pretty;
+}
+
+.update-window .update-lead {
+  font-weight: 500;
+}
+
+.update-window .update-how,
+.update-window .update-later {
+  color: var(--ink-2);
+}
+
+.update-notes {
+  margin: 0 0 var(--s4);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--well);
+}
+
+.update-notes h3 {
+  margin: 0 0 var(--s2);
+  font: var(--label-weight) var(--label-size) / 1.3 var(--label-family);
+  font-variant: var(--label-variant);
+  letter-spacing: var(--label-tracking);
+  color: var(--ink-2);
+}
+
+/* The notes keep the release's own lines ("• " items and paragraphs), and scroll when a release says a lot. */
+.update-notes p {
+  max-height: 220px;
+  margin: 0;
+  overflow-y: auto;
+  white-space: pre-line;
+  font-size: var(--fs-2);
+}
+
+.update-progress {
+  margin: 0 0 var(--s3);
+}
+
+.update-progress p {
+  margin: var(--s2) 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-meter {
+  display: block;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--hair);
+}
+
+.update-meter span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--blue);
+  transition: width var(--dur-slow) var(--ease);
+}
+
+.update-problem {
+  color: var(--bad);
+}
+
+.update-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin-top: var(--s4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-button,
+  .update-meter span {
+    transition: none;
+  }
+}

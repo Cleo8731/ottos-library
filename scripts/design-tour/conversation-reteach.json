@@ -1,0 +1,8 @@
+[
+ {"name":"reteach-unit-1","about":"Review's re-teach, unit 1: a short lesson on one idea the conversation found, with citation marks and a question to answer before going on","js":"await go('Review'); await waitForText('Your re-teach')","wait":1500,"scrollAll":true,"expect":["Your re-teach","Answer the question above to go on"]},
+ {"name":"reteach-unit-1-citation","about":"Unit 1 with the pointer over a citation mark","hover":"document.querySelector('.cite-ref button, .cite-button')"},
+ {"name":"reteach-unit-1-answered","about":"Unit 1 after its question was answered: the verdict, the feedback, and the Next button","js":"await checkAllQuestions(); scrollPage('end')","wait":1000,"expect":["Next:"]},
+ {"name":"reteach-unit-2","about":"Re-teach, unit 2 (the last): its lesson and question","js":"await press('Next:', 1500); scrollPage(0)","wait":1000,"scrollAll":true,"expect":["Lesson 2 of 2"]},
+ {"name":"reteach-unit-2-answered","about":"Unit 2 after its question was answered: Back, and the Finish button with its note","js":"await checkAllQuestions(); scrollPage('end')","wait":1000,"expect":["Finish"]},
+ {"name":"reteach-finished","about":"The screen after Finish: the end card of the sitting","js":"document.querySelector('.reteach-nav .primary').click(); await sleep(2500)","wait":1500,"scrollAll":true,"expect":"That is this sitting"}
+]

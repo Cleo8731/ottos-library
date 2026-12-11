@@ -1,0 +1,451 @@
+/* The yes page of a course's plan (PlanYes.tsx): a banner for news, a row of tabs, one box that holds the chosen tab, and the
+   buttons under it. The whole page scrolls; the tabs, a table's head, the section the user is in and the buttons stay in view.
+   Tokens come from styles.css. */
+
+/* ---- The page ---- */
+
+/* A course's page that holds a plan for the user's yes (CoursePage.tsx). The buttons that end it reach the bottom of the page. */
+.lib-page-column.plan-page {
+  padding: var(--s5) 0 0;
+}
+
+.panel .lib-page-column.plan-page > h1 {
+  margin-bottom: var(--s4);
+}
+
+.library-body:has(.plan-tabs-bar) {
+  /* A key that Tab moves to is never left under the bars that stay in view. */
+  scroll-padding: 150px 0 96px;
+  /* Room for the scroll bar is kept in every tab, so the page does not move sideways between a long tab and a short one. */
+  scrollbar-gutter: stable;
+}
+
+/* The course's name in the page's title: lighter than the words that say what the page is. */
+.title-of {
+  color: var(--ink-2);
+}
+
+.tabs-box {
+  /* The height of the bar of tabs, kept true by the box (TabsBox.tsx): a table's head stays in view right under the bar. */
+  --plan-bar-h: 53px;
+}
+
+/* ---- What the latest refine did: a banner the user can put away ---- */
+
+.plan-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+  padding: var(--s2) var(--s2) var(--s2) var(--s4);
+  border: 1px solid var(--blue-edge);
+  border-radius: var(--r-bar);
+  background: var(--blue-wash);
+}
+
+.plan-banner-words {
+  flex: 1;
+  min-width: 0;
+  padding: var(--s1) 0;
+}
+
+.plan-banner p {
+  margin: 0;
+}
+
+.plan-banner p + p {
+  margin-top: 2px;
+}
+
+.plan-banner-name {
+  font: var(--label-weight) var(--label-size) / 1.4 var(--label-family);
+  font-variant: var(--label-variant);
+  letter-spacing: var(--label-tracking);
+}
+
+.plan-dropped-names s {
+  color: var(--ink-2);
+}
+
+.plan-banner-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.plan-banner-close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* ---- The tabs, with the key of the row colours at the end of their row. They stay at the top of the page while it scrolls ---- */
+
+/* The bar (a .top-bar, styles.css) holds the row of tabs and the gap under it, so no row shows in the gap. */
+.plan-tabs-bar {
+  z-index: 5;
+  container-type: scroll-state;
+  padding-bottom: var(--s3);
+}
+
+/* While the bar is stuck, the box's top edge has scrolled under it: the bar draws that edge, over the top of the table's head. */
+.plan-tabs-bar::after {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 1px;
+  background: var(--hair-strong);
+  content: "";
+  opacity: 0;
+}
+
+@container scroll-state(stuck: top) {
+  .plan-tabs-bar::after {
+    opacity: 1;
+  }
+}
+
+.plan-tabs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  column-gap: var(--s5);
+  border-bottom: 1px solid var(--edge);
+}
+
+/* The row draws the line under the tabs. */
+.plan-tabs-row > .settings-tabs {
+  flex: 1 1 auto;
+  margin: 0;
+  border-bottom: 0;
+}
+
+.plan-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+/* How many rows a tab holds, after its name; the number of concepts a section keeps, after the section's. */
+.plan-count {
+  flex: none;
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.plan-tab .spinner {
+  margin-left: 2px;
+}
+
+.plan-tab-failed {
+  color: var(--bad);
+  font-size: var(--fs-1);
+}
+
+/* A word after a tab's name for a state that is not trouble: "off", "changed". */
+.plan-tab-note {
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  font-weight: 400;
+}
+
+/* What stands alone between the tabs and the box (a place to drop files): clear of the box by the same space as it is of the tabs. */
+.tabs-above {
+  margin-bottom: var(--s3);
+}
+
+/* ---- The box: one tab at a time, as long as its content ---- */
+
+.plan-box {
+  /* Cut at the rounded corners without making a place of its own to scroll, so the heads inside stay in view against the page. */
+  overflow: clip;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-bar);
+  /* Solid, so the heads that stay in view hide the rows that pass under them. */
+  background: var(--pop);
+}
+
+.plan-panel[hidden] {
+  display: none;
+}
+
+/* A tab that holds sentences or a form, not a table. */
+.plan-list {
+  margin: 0;
+  padding: var(--s4) var(--s5) var(--s4) calc(var(--s5) + var(--s4));
+}
+
+.plan-list li + li {
+  margin-top: var(--s2);
+}
+
+.plan-panel > .refine-area {
+  margin: 0;
+  padding: var(--s4) var(--s5) var(--s5);
+  border: 0;
+}
+
+/* A tab that holds a form: the same room around it as Refine's. */
+.plan-form {
+  padding: var(--s4) var(--s5) var(--s5);
+}
+
+.plan-form > .button-row {
+  margin-top: var(--s3);
+}
+
+.plan-panel > .refine-area > .refine-status {
+  margin: 0 0 var(--s3);
+}
+
+.plan-panel > .refine-area > .refine-body {
+  padding-top: 0;
+}
+
+/* ---- A row's state: a tag after the row's name (RowState in TableParts.tsx; the tag itself is styles.css's .tag). No row
+   is filled to say its state: in a table, a fill is what marks a head or a section's row. ---- */
+
+.plan-table .row-state {
+  vertical-align: 1px;
+}
+
+/* The space between a name and its tag is a real space, widened: where a long name pushes the tag to a line of its own, the space
+   goes with the line's end and the tag starts at the cell's edge, as the name does. A name with a description (HoverNote.tsx) keeps
+   the description's unseen words between itself and the tag. */
+.plan-name > .name:is(:has(+ .row-state), :has(+ [hidden] + .row-state))::after {
+  content: " ";
+  word-spacing: calc(var(--s2) - 0.2em);
+}
+
+/* In a section's row the tag is one of the button's things, which the button's own space parts. */
+.plan-row-button .row-state {
+  flex: none;
+}
+
+/* ---- The table: a line between every row and every column ---- */
+
+.plan-table {
+  /* The height of the head, which a section's row stays under while the table scrolls. */
+  --head-h: 40px;
+  /* The fills of the head and of a section's row, each solid. */
+  --head-fill: color-mix(in srgb, var(--ink) 7%, var(--pop));
+  --band-fill: color-mix(in srgb, var(--ink) 3%, var(--pop));
+  /* Where a name starts: after the room of a chevron. */
+  --name-start: calc(var(--s3) + 16px + var(--s2));
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.plan-table :is(th, td) {
+  box-sizing: border-box;
+  height: 40px;
+  padding: var(--s1) var(--s3);
+  border-bottom: 1px solid var(--hair);
+  /* A row is filled only when it is the one a link led to (materials.css sets --row). */
+  background-color: var(--row, transparent);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.plan-table :is(th, td) + :is(th, td) {
+  border-left: 1px solid var(--hair);
+}
+
+/* The head: each column's name, said once. It stays under the bar of tabs while the page scrolls, one pixel under the bar's edge
+   so no row shows between the two. Its names are the table's own text at its heaviest: the head is the top of the table, so it
+   is never smaller or lighter than the name of a section's row under it (which is 600). */
+.plan-table thead th {
+  position: sticky;
+  top: calc(var(--plan-bar-h) - 1px);
+  z-index: 3;
+  height: var(--head-h);
+  border-bottom-color: var(--hair-strong);
+  background: var(--head-fill);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* A column of words takes the room the others leave; a column of controls is as wide as its head and its control. */
+.plan-table :is(.plan-col-depth, .plan-depth, .plan-col-tick, .plan-tick) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.plan-table :is(.plan-col-tick, .plan-tick) {
+  text-align: center;
+}
+
+/* As wide as the widest depth's control, so the column keeps its width when the sections are collapsed and no control is drawn. */
+.plan-table .plan-col-depth {
+  min-width: 136px;
+}
+
+/* A column's name with its "?" beside it. */
+.plan-col-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* The chevron in the head of the names' column, in line with the sections' chevrons: it collapses and expands every section. */
+.plan-all-chev {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: -4px var(--s1) -4px -4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-small);
+  background: transparent;
+  color: var(--ink-2);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.plan-all-chev:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.plan-table :is(.plan-all-chev, .plan-row-button) .chev {
+  flex: none;
+  transition: transform var(--dur) var(--ease);
+}
+
+.plan-table :is(.plan-all-chev, .plan-row-button)[aria-expanded="true"] .chev {
+  transform: rotate(90deg);
+}
+
+/* A name without a chevron starts where a section's name does; a concept's is set well inside its section. */
+.plan-table :is(.plan-col-name, .plan-name) {
+  padding-left: var(--name-start);
+}
+
+.plan-table.grouped thead .plan-col-name,
+.plan-table .plan-section-row > .plan-name {
+  padding-left: var(--s3);
+}
+
+.plan-table.grouped .plan-item-row > .plan-name {
+  padding-left: calc(var(--name-start) + var(--s6));
+}
+
+.plan-table .name {
+  overflow-wrap: anywhere;
+}
+
+/* ---- A section: a sub-heading row, which stays under the head while its concepts scroll ---- */
+
+.plan-table .plan-section-row > * {
+  position: sticky;
+  /* One pixel under the head, so no row shows between the two. */
+  top: calc(var(--plan-bar-h) + var(--head-h) - 2px);
+  z-index: 2;
+  background-color: var(--band-fill);
+}
+
+.plan-section-row .name {
+  font-weight: 600;
+}
+
+/* A section's name: the part that is pressed to collapse and expand its rows. */
+.plan-row-button {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-row-button:focus-visible {
+  border-radius: var(--r-small);
+  outline-offset: 2px;
+}
+
+.plan-row-button .chev {
+  color: var(--ink-2);
+}
+
+.plan-row-button:hover .chev {
+  color: var(--ink);
+}
+
+/* ---- The last row: its box sets every row ---- */
+
+.plan-table .plan-all-row > * {
+  border-bottom-color: var(--hair);
+  background: var(--head-fill);
+  /* A stronger line over the row, which ends the rows. */
+  box-shadow: 0 -1px 0 var(--hair-strong);
+  font-weight: 600;
+}
+
+/* ---- The buttons that end the page: a .bottom-bar (styles.css), which stays at the bottom of the page while it scrolls ---- */
+
+.plan-end {
+  /* No fade over the rows above the bar: a faded tick box or menu reads as one that cannot be used. */
+  --bar-fade: 0px;
+  bottom: 0;
+  margin-top: var(--s4);
+  padding: var(--s3) 0 var(--s4);
+}
+
+.plan-end > .plan-foot {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.plan-all-row .plan-count {
+  margin-left: var(--s2);
+}
+
+/* ---- Cells ---- */
+
+.plan-table select {
+  padding: 3px var(--s2);
+  border-radius: var(--r-small);
+  font-size: var(--fs-2);
+}
+
+.plan-table .tick-box {
+  vertical-align: middle;
+}
+
+/* A cell of words: a reason, a title, a file's name. */
+.plan-words-cell {
+  padding-top: var(--s2);
+  padding-bottom: var(--s2);
+}
+
+.plan-site {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.plan-table a {
+  color: var(--link);
+}
+
+/* ---- A dropped row: its tag, its name quieter, and nothing left to set but the box that puts it back ---- */
+
+.plan-table tr.is-dropped {
+  color: var(--ink-2);
+}

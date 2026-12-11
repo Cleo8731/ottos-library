@@ -1,0 +1,154 @@
+/* The subjects the user adds, at the first run and on Home. Tokens come from styles.css. */
+
+.subjects-editor {
+  display: grid;
+  gap: 4px;
+}
+
+.subjects-editor .field-label {
+  display: block;
+  margin: 0 0 4px;
+  font: var(--label-weight) var(--label-size) / 1.3 var(--label-family);
+  font-variant: var(--label-variant);
+  letter-spacing: var(--label-tracking);
+}
+
+.subjects-editor .hint {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+.subjects-editor .problem {
+  margin: 12px 0 0;
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.subjects-editor .muted {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+/* One added subject: a heading line with its kind and a remove button, then its files. A rule parts it from the subject before. */
+.subjects-editor .subject {
+  margin-top: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--hair);
+}
+
+.subjects-editor .subject:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.subjects-editor .subject > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* A subject's name is the name of one card in the list: never in the title face, never larger than the heading over the list. */
+.subjects-editor .subject h3 {
+  margin: 0;
+  font: var(--card-name);
+}
+
+.subjects-editor .subject > header .quiet {
+  margin-left: auto;
+}
+
+.subjects-editor .subject > .muted {
+  margin: 4px 0 4px;
+  font-size: var(--fs-2);
+}
+
+.subject-add {
+  margin-top: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--hair);
+}
+
+.subject-add:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.subject-add input[type="text"] {
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+}
+
+.subject-add-actions {
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.subjects-editor .add-button {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+/* The two ways to make a course: full-width rows with a radio button, like the choices in a question. */
+.mode-choice {
+  display: grid;
+  gap: 8px;
+}
+
+.mode-option {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+  cursor: pointer;
+}
+
+.mode-option:hover {
+  border-color: var(--blue-edge);
+}
+
+.mode-option.chosen {
+  border-color: var(--blue-edge);
+  background: var(--blue-wash);
+}
+
+.mode-option input {
+  margin: 4px 0 0;
+}
+
+.mode-option b {
+  display: block;
+  font-size: var(--fs-3);
+}
+
+.mode-option .muted {
+  display: block;
+  font-size: var(--fs-2);
+}
+
+.subject-pages {
+  margin-top: 14px;
+}
+
+.subject-pages h4 {
+  margin: 0 0 2px;
+  font: var(--label-weight) var(--label-size) / 1.3 var(--label-family);
+  font-variant: var(--label-variant);
+  letter-spacing: var(--label-tracking);
+}
+
+.subject-pages > summary {
+  color: var(--link);
+  font-size: var(--fs-2);
+  font-weight: 600;
+}

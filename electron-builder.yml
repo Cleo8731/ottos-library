@@ -1,0 +1,39 @@
+# How `npm run dist` packs the app into a Windows installer (milestone 5). electron-builder reads this file.
+appId: com.ottoslibrary.app
+productName: Otto's Library
+directories:
+  # build/ holds the icon (drawn by `npm run logo`); dist/ receives the installer.
+  buildResources: build
+  output: dist
+# The built app (electron-vite's out/) and package.json; electron-builder adds the production dependencies itself.
+files:
+  - out/**/*
+  - package.json
+# Programs and native libraries cannot run from inside the packed archive (app.asar), so these stay as plain files
+# beside it, in app.asar.unpacked: Claude Code, which the Agent SDK starts, and the canvas library's native part.
+asarUnpack:
+  - node_modules/@anthropic-ai/claude-agent-sdk-*/**
+  - node_modules/@napi-rs/**
+# The native parts ship ready-built for Node's stable interface, so nothing is compiled for Electron.
+npmRebuild: false
+win:
+  target:
+    - target: nsis
+      arch: x64
+  icon: build/icon.ico
+nsis:
+  # A one-click install for this Windows user only: no admin prompt, into %LOCALAPPDATA%\Programs\Otto's Library,
+  # with a Start menu and a desktop shortcut. Uninstalling keeps the study folder, its backups and the app's settings.
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  shortcutName: Otto's Library
+  deleteAppDataOnUninstall: false
+  # A file name without an apostrophe or spaces, so it downloads cleanly from GitHub Releases.
+  artifactName: OttosLibrary-Setup-${version}.${ext}
+# Where the app looks for its updates (src/main/updates-bridge.ts): the releases of the public GitHub repository. electron-builder
+# then writes app-update.yml into the app and latest.yml and a .blockmap beside the installer; a release uploads all three.
+publish:
+  provider: github
+  owner: Cleo8731
+  repo: ottos-library

@@ -1,0 +1,455 @@
+/* Settings: one row for each job, with its model and effort. Tokens come from styles.css. */
+
+/* ---- The row of tabs under the title: plain words on one hairline, the open tab in ink over an accent underline ---- */
+
+.settings-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s5);
+  margin: 0 0 var(--s5);
+  border-bottom: 1px solid var(--edge);
+}
+
+.settings-tab {
+  margin: 0 0 -1px;
+  padding: var(--s2) 0 var(--s3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--ink-2);
+  font: 600 var(--fs-3) / 1.2 var(--sans);
+  cursor: pointer;
+}
+
+.settings-tab:hover {
+  color: var(--ink);
+}
+
+.settings-tab[aria-selected="true"] {
+  border-bottom-color: var(--blue);
+  color: var(--ink);
+}
+
+/* A tab's content starts right under the row, which already leaves the space a heading would take. */
+.panel .settings-tabpanel > :first-child {
+  margin-top: 0;
+}
+
+.settings-lead {
+  margin: -8px 0 16px;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+/* The line that says what the last change did; it keeps its height so the rows below do not move. */
+.settings-status {
+  min-height: 1.5em;
+  margin-bottom: 10px;
+}
+
+/* Over the models' table the line stands at the heading's right, where it takes no room of its own. */
+.settings-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--s4);
+}
+
+.settings-head-row .settings-status {
+  min-height: 0;
+  margin: 0;
+}
+
+/* The first heading under the tabs: the tabs' own space parts it from them. */
+.panel .settings-heading.first {
+  margin-top: 0;
+}
+
+/* What the last change did, under the models' table where the table has no heading (the welcome page's window). */
+.settings-said p {
+  margin: var(--s2) 0 0;
+  color: var(--good);
+  font-weight: 600;
+}
+
+.settings-said .settings-problem {
+  color: var(--bad);
+}
+
+/* A name with the question mark that explains it: a section's heading, a switch, a field's label. */
+.panel .settings-heading,
+.settings-usage-sub,
+.settings-named {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.settings-status p {
+  margin: 0;
+  color: var(--good);
+  font-weight: 600;
+}
+
+.settings-status .settings-problem {
+  color: var(--bad);
+}
+
+/* A section's heading, in the shared heading type (.tray-head in styles.css), parted from the section above by space.
+   Each section is its own element, so the first heading is spaced like the rest: the lead and the saved line sit above it. */
+.panel .settings-heading {
+  margin: var(--s6) 0 var(--s2);
+  font: var(--w-title) var(--fs-5) / 1.25 var(--serif);
+  letter-spacing: normal;
+}
+
+
+/* The models' table (the shared table of courses/plan-yes.css): a box with one row for each job under its group's name. Its
+   head stays at the top of the page while the rows scroll. Nothing stays in view above it, so it goes up into the room the
+   page keeps over its title. */
+.settings-models {
+  --plan-bar-h: calc(-1 * var(--s6));
+  border: 1px solid var(--edge);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+  overflow: clip;
+}
+
+.settings-models tbody:last-child tr:last-child > * {
+  border-bottom: 0;
+}
+
+/* A job sits one step inside its group. Its name, its tag and its way back share the cell: the way back at the cell's end. */
+.settings-models .plan-table.grouped .plan-item-row > .plan-name {
+  padding-left: calc(var(--s3) + var(--s4));
+}
+
+.settings-job {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.settings-job .settings-default {
+  margin-left: auto;
+}
+
+/* The two columns of menus are as wide as what they hold; the jobs' names take the rest. */
+.settings-models :is(.settings-model, .settings-effort) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.settings-models select {
+  width: 100%;
+  min-height: 30px;
+  padding: 3px var(--s2);
+  border-radius: var(--r-small);
+  cursor: pointer;
+}
+
+.settings-model select {
+  min-width: 190px;
+}
+
+.settings-effort select {
+  min-width: 110px;
+}
+
+/* A field with its small label over it: the usage stop's two percents, the microphone's key, a subject's priority on Goals. */
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.settings-field label {
+  padding-left: 2px;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.settings-field select {
+  min-width: 120px;
+  padding: 7px 12px;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-field:first-child select {
+  min-width: 190px;
+}
+
+.settings-field select:hover {
+  border-color: var(--blue-edge);
+}
+
+/* "Default" is a small text link, not a button of its own (its colour and underline are the shared text link's, in styles.css). */
+.settings-default {
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-2);
+}
+
+.settings-codex {
+  margin: 8px 0 0;
+  text-wrap: pretty;
+}
+
+.settings-codex.problem {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+/* The usage stop: two percent fields, the newest readings, and what one call uses. */
+
+.settings-usage-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px 24px;
+}
+
+.settings-usage-fields input[type="number"] {
+  width: 110px;
+  padding: 7px 12px;
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+.settings-usage-sub {
+  margin: 18px 0 6px;
+  font: var(--sub-heading);
+}
+
+.settings-usage-windows,
+.settings-usage-costs {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+
+/* ---- LLM: the byline switch under the models' tray ---- */
+
+.settings-byline {
+  margin-top: var(--s5);
+}
+
+/* ---- About you: the user's own paragraph, in a box as wide as a line of prose reads well ---- */
+
+.settings-about {
+  max-width: 720px;
+  gap: var(--s2);
+}
+
+.settings-about textarea {
+  display: block;
+  width: 100%;
+  padding: 10px 14px;
+  resize: vertical;
+}
+
+/* ---- Advanced: switches, each a checkbox with its name; a count that cannot be saved says so in red ---- */
+
+.settings-about .settings-problem,
+.settings-ahead .settings-problem {
+  color: var(--bad);
+  font-size: var(--fs-2);
+}
+
+.settings-switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.settings-switch input {
+  margin-top: 4px;
+  flex: none;
+}
+
+.settings-switch-detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+.settings-targets {
+  margin-top: 18px;
+}
+
+.settings-ahead {
+  margin-top: 18px;
+}
+
+.settings-ahead input {
+  width: 110px;
+  padding: 7px 12px;
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+/* Settings > Microphone: the Replace and Remove buttons for a saved key, and the box to paste one into. */
+.settings-key-buttons {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.settings-key-form {
+  margin-top: 14px;
+}
+
+.settings-key-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-key-row input {
+  width: 340px;
+  max-width: 100%;
+  padding: 7px 12px;
+  font-size: var(--fs-2);
+}
+
+.settings-key-form .settings-switch-detail {
+  display: block;
+  margin-top: 10px;
+}
+
+/* Settings > Checking code: the list of containers. */
+.settings-containers {
+  margin-top: 18px;
+}
+
+.settings-containers-title {
+  margin: 0 0 8px;
+  font-size: var(--fs-2);
+}
+
+.settings-containers ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-container {
+  padding: 10px 0;
+  border-top: 1px solid var(--blue-edge);
+}
+
+.settings-container p {
+  margin: 0 0 4px;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+/* The Study record tab: what the record is, then the folder it lives in, set apart as a path. */
+.settings-record-lead {
+  margin: 0 0 var(--s2);
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.settings-record-folder {
+  margin: 0 0 var(--s4);
+  color: var(--ink-2);
+}
+
+.settings-record-folder code {
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font: 400 var(--fs-1) / var(--lh-ui) var(--mono);
+}
+
+/* ---- Reset the study record: the window that asks for "Otto's Library" before deleting ---- */
+
+.record-reset p {
+  margin: 0 0 var(--s3);
+  text-wrap: pretty;
+}
+
+/* The warning comes first, in the "bad" wash, so the window says what it deletes before anything else. */
+.record-reset .record-reset-warning {
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--bad-edge);
+  border-radius: var(--r-control);
+  background: var(--bad-wash);
+}
+
+.record-reset-warning strong {
+  color: var(--bad);
+}
+
+.record-reset .record-reset-kept {
+  color: var(--ink-2);
+}
+
+.record-reset-label {
+  display: block;
+  margin: var(--s4) 0 var(--s2);
+  font-weight: 500;
+}
+
+.record-reset input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--control-h);
+  padding: 0 var(--s3);
+}
+
+.record-reset .settings-status {
+  margin: var(--s2) 0 0;
+}
+
+.record-reset-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+
+/* Settings > Checking code: Install or Start Docker Desktop, the page's one button when Docker Desktop is missing or stopped; what an
+   install involves sits under it. */
+.settings-docker-actions {
+  margin-top: var(--s3);
+}
+
+/* What the install does, under its button: as far from the button as the button is from the line above it. Both of its classes
+   are named, so the general rule for a hint (learn.css), which comes later in the built file, does not take the space away. */
+.hint.settings-docker-how {
+  margin: var(--s3) 0 0;
+  max-width: var(--read-measure);
+}
+
+/* The line that says there are no containers yet stands apart from Docker's own lines, as the list does. */
+.settings-containers-none {
+  margin-top: 18px;
+}
+
+/* ---- Installation: where updates stand, then Check now and, while an update is offered, Update now ---- */
+
+.settings-install-status {
+  margin: var(--s5) 0 var(--s3);
+}
+
+.settings-install-status p {
+  margin: 0 0 var(--s1);
+  color: var(--ink-2);
+}
+
+.settings-install-buttons {
+  display: flex;
+  gap: var(--s2);
+}
+
+.settings-install-status .settings-problem {
+  color: var(--bad);
+}

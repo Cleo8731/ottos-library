@@ -1,0 +1,1450 @@
+// The Librarian: plans each subject's course, waits for the user's yes, then writes the
+// notes in the background (M28, M31, M33).
+//
+// All of its state is in SQLite (state.ts), so closing the app and opening it later carries
+// on where it stopped. The writing queue is the `plan_concepts` table: after the yes every
+// concept is a shell (in the Library and the graph, note not written), and the next ones in
+// teaching order are released to the queue until NOTES_AHEAD notes are written ahead of the
+// user (ahead.ts). A released concept is written when everything it depends on (its
+// prerequisites, its parent idea, and an earlier concept that sets up a detail for it) is
+// written. A few notes are written at a time. When the plan's usage limit is reached the
+// Librarian pauses, and tries again after the reset time (or half an hour later when the
+// reset time is not known).
+import type { CallDeps, CallResult } from "../calls/call.ts";
+import type { JobName } from "../calls/jobs.ts";
+import { providerOf } from "../calls/models.ts";
+import { describeOutage, type Outage } from "../calls/outage.ts";
+import type { PlanUsage, UsageStop } from "../calls/plan-usage.ts";
+import { resolveSetting } from "../calls/settings.ts";
+import { systemClock, type Clock } from "../clock.ts";
+import type { StudyDb } from "../db.ts";
+import { logEvent } from "../events.ts";
+import { learnerContext, type LearnerContext } from "../learner.ts";
+import { modelWriter, type NoteStore } from "../notes/store.ts";
+import type { PageDeps } from "../sources/page.ts";
+import { ownPageIds, ownPagesOf, type OwnPage } from "../sources/own-pages.ts";
+import { factsOnlyIds, isUnsorted, materialRows, readableBy } from "../materials/uses.ts";
+import { locateQuote } from "../sources/quote.ts";
+import type { SourceStore } from "../sources/store.ts";
+import { CLAIM_ANCHOR } from "../../shared/claims.ts";
+import type { CoursePlan, Depth, PlanAddition, PlanConcept, PlanEdits, PlanPart } from "../../shared/courses.ts";
+import { DEPTHS } from "../../shared/courses.ts";
+import { nextShells, nextToAsk, pendingNotes, shellsToRelease, unwrittenNeededBy, waitingFor } from "./ahead.ts";
+import { importedSize, runImportedPlanner, runMorePlanner, type CourseSoFar } from "./imported.ts";
+import { libraryIndex, readNoteTool } from "./library-index.ts";
+import { conceptsOf, conceptsToWrite } from "./plan.ts";
+import { runPlanner, planSize, type PlanSize } from "./planner.ts";
+import { carriedEdits, mergedPlan, refineMarks, runRefine as runRefinePlanner, runTaughtMore } from "./refine.ts";
+import { choicesOf, type PassageNote, type PromptGoal } from "./sifting.ts";
+import { courseSections } from "./sections.ts";
+import { markConceptStudied, markStudied, startIfStudied, studiedConceptKeys, studiedMarks } from "./studied.ts";
+import { setInClass, startIfInClass, type ClassEffect } from "./in-class.ts";
+import { classCourses } from "../learner.ts";
+import {
+  addRefineFiles,
+  clearRefineFiles,
+  filesRead,
+  conceptRow,
+  conceptRows,
+  gapFileIds,
+  getPause,
+  getUsageStopped,
+  insertConcept,
+  insertConceptBefore,
+  insertMore,
+  insertPassageChoices,
+  insertRefine,
+  moreRows,
+  nextUrgent,
+  noEdits,
+  openMore,
+  openRefine,
+  passageChoices,
+  planRow,
+  planRows,
+  refineFiles,
+  refineRow,
+  refineRows,
+  repairsOrNull,
+  savePlanReady,
+  setConceptState,
+  setPause,
+  setUsageStopped,
+  startedNoteIds,
+  updateMore,
+  updatePlan,
+  updateRefine,
+  type ConceptRow,
+  type Pause,
+  type RefineRow,
+  type UsageStopped,
+} from "./state.ts";
+import { refineBlocked } from "./view.ts";
+import { runTrim, trimContext } from "./trim.ts";
+import { resultOf, runWriter, type WriterCheckContext, type WriterDeps, type WriterInput } from "./writer.ts";
+import { studyDayOf } from "../study-day.ts";
+import { isNoteId } from "../../shared/notes.ts";
+import { GENERAL_NOTE_PREFIX } from "../../shared/subject-codes.ts";
+import { timestamp } from "../clock.ts";
+
+/** How many notes are written at the same time. */
+export const WRITE_CONCURRENCY = 3;
+/** How long to wait after a usage limit whose reset time is not known. */
+export const UNKNOWN_RESET_WAIT_MS = 30 * 60_000;
+/** How long to wait after a sign-in, account or connection problem before trying again. */
+export const OUTAGE_WAIT_MS = 10 * 60_000;
+/**
+ * A note is started at most this many times: the first, and one more by itself, but only after a
+ * passing failure (the call layer's outcome "error": a dropped connection or a crashed process).
+ * A refused answer or a timeout would hit the same wall again, so those are shown at once with
+ * Try again and Drop. A note takes 35 to 58 seconds (measured 2026-11-24), so one more start is cheap.
+ * A plan, a plan for new pages and a refine are never started again by itself: a plan took 1,465
+ * seconds on 42 pages (measured 2026-11-26). The user presses Plan again or Try again.
+ */
+const AUTOMATIC_STARTS = 2;
+/** The longest a planned passage may run, in characters, when it is shown to the writer. */
+const PASSAGE_CHARS = 1800;
+
+export interface LibrarianOptions {
+  db: StudyDb;
+  notes: NoteStore;
+  sources: SourceStore;
+  /** The model-call settings; tests pass a fake `query`. The database and clock are set here. */
+  call?: Omit<CallDeps, "db" | "clock">;
+  clock?: Clock;
+  page?: PageDeps;
+  concurrency?: number;
+  /**
+   * The user's plan usage. With it, a job that runs on Claude is not started while the 5-hour window or a
+   * weekly window that counts for its model is at or over the user's percent (plan-usage.ts); without it
+   * the Librarian pauses only when Claude refuses. It is also given to every call, which reports its
+   * rate-limit messages and its readings at start and end to it.
+   */
+  usage?: PlanUsage;
+  /** A course size that replaces the usual one (for development runs). */
+  planSize?: PlanSize;
+  /** Called when a course's first plan arrives, before its yes: the plan says what each of the user's files is used for, and the course's Materials keeps that. */
+  onPlanReady?: (subject: string, plan: CoursePlan) => void;
+  /** Called after a course's own plan has had its yes (not a plan for pages added later): the tool finder starts then (RD-61). */
+  onCourseApproved?: (subject: string) => void;
+  /** Called after the plan for concepts added later (a refine after the course's yes, or new pages) had its yes: the Practice planner makes entries for the new concepts. */
+  onConceptsAdded?: (subject: string) => void;
+  /** Called after a note has been committed to the Library. */
+  onNoteCommitted?: (id: string) => void;
+  /**
+   * Called with the notes just started with no lesson (a "Studied before" mark, or a note written in a course learned in class): Review
+   * writes their questions, Practice lists their skills.
+   */
+  onConceptsStarted?: (noteIds: string[]) => void;
+  /** Called after the state the window shows has changed. */
+  onChange?: () => void;
+  /** Runs a function later; tests replace it. */
+  schedule?: (run: () => void, ms: number) => { cancel(): void };
+}
+
+const defaultSchedule: NonNullable<LibrarianOptions["schedule"]> = (run, ms) => {
+  const timer = setTimeout(run, ms);
+  timer.unref();
+  return { cancel: () => clearTimeout(timer) };
+};
+
+type Job = { kind: "plan"; subject: string } | { kind: "more"; id: number; subject: string } | { kind: "refine"; id: number } | { kind: "write"; row: ConceptRow };
+
+/** What a call that did not work means for the work it was doing. */
+type Failure = "paused" | "retry" | "failed";
+
+export class Librarian {
+  private readonly o: LibrarianOptions;
+  private readonly clock: Clock;
+  private readonly concurrency: number;
+  private pumping: Promise<void> | null = null;
+  private again = false;
+  /** Wakes the loop when new work arrives while notes are being written. */
+  private nudge: (() => void) | null = null;
+  private stopped = false;
+  private wake: { cancel(): void } | null = null;
+  private readonly runningPlans = new Set<string>();
+  private readonly runningMore = new Set<number>();
+  private readonly runningRefines = new Set<number>();
+  private readonly runningWrites = new Set<string>();
+
+  constructor(options: LibrarianOptions) {
+    this.o = options;
+    this.clock = options.clock ?? systemClock;
+    this.concurrency = options.concurrency ?? WRITE_CONCURRENCY;
+  }
+
+  // ---- Starting and stopping ---------------------------------------------------------
+
+  /**
+   * Picks up where the last run stopped. A note that was being written goes back to the queue (it is a
+   * short job). A plan, a plan for new pages or a refine that was running is a long job (1,465 seconds
+   * measured, 2026-11-26), so it is shown as stopped and the user starts it again.
+   */
+  start(): void {
+    const now = this.clock();
+    const stopped = (what: string, button: string): string => `The app was closed while ${what} was being made, so it stopped. Press ${button} to start it over.`;
+    for (const plan of planRows(this.o.db)) {
+      if (plan.status === "planning") updatePlan(this.o.db, plan.subject, { status: "failed", note: stopped("this plan", "Plan again") });
+    }
+    for (const more of moreRows(this.o.db)) {
+      if (more.status === "planning") updateMore(this.o.db, more.id, { status: "failed", note: stopped("the plan for the new pages", "Plan again") });
+    }
+    for (const refine of refineRows(this.o.db)) {
+      if (refine.status === "running") updateRefine(this.o.db, refine.id, { status: "failed", note: stopped("this refine", "Try again"), finishedAt: now });
+    }
+    for (const row of conceptRows(this.o.db)) {
+      if (row.status === "writing") setConceptState(this.o.db, row.subject, row.key, { status: "queued" }, now);
+    }
+    this.kick();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.wake?.cancel();
+    this.wake = null;
+  }
+
+  /** Starts working if there is work and the Librarian is not already at it. */
+  kick(): void {
+    if (this.stopped) return;
+    if (this.pumping !== null) {
+      this.again = true;
+      this.nudge?.();
+      return;
+    }
+    this.pumping = this.pump().finally(() => {
+      this.pumping = null;
+    });
+  }
+
+  /** Resolves when the Librarian has run out of work it can do now (tests wait on this). */
+  async idle(): Promise<void> {
+    while (this.pumping !== null) await this.pumping;
+  }
+
+  private changed(): void {
+    this.o.onChange?.();
+  }
+
+  // ---- What the user can do ----------------------------------------------------------
+
+  /** Changes a concept's (or a recommended addition's) suggested depth before the yes. */
+  setDepth(subject: string, key: string, depth: Depth, part: PlanPart = "course"): void {
+    const { plan, edits } = this.readyPlan(subject, part);
+    if (!DEPTHS.includes(depth) || ![...conceptsOf(plan), ...(plan.additions ?? [])].some((c) => c.key === key)) return;
+    this.saveEdits(subject, part, { ...edits, depth: { ...edits.depth, [key]: depth } });
+  }
+
+  /** Drops a concept from the plan, or puts it back, before the yes. */
+  setDropped(subject: string, key: string, dropped: boolean, part: PlanPart = "course"): void {
+    const { plan, edits } = this.readyPlan(subject, part);
+    if (!conceptsOf(plan).some((c) => c.key === key)) return;
+    const rest = edits.dropped.filter((k) => k !== key);
+    this.saveEdits(subject, part, { ...edits, dropped: dropped ? [...rest, key] : rest });
+  }
+
+  /**
+   * Drops every concept of a section, or puts them all back, before the yes. A concept the Library already has a note for is not
+   * written by this plan, so there is nothing of it to drop: it stays.
+   */
+  setSectionDropped(subject: string, section: string, dropped: boolean, part: PlanPart = "course"): void {
+    const { plan, edits } = this.readyPlan(subject, part);
+    const keys = plan.sections.find((s) => s.title === section)?.concepts.filter((c) => c.existingNote === null).map((c) => c.key);
+    if (keys === undefined) return;
+    const rest = edits.dropped.filter((k) => !keys.includes(k));
+    this.saveEdits(subject, part, { ...edits, dropped: dropped ? [...rest, ...keys] : rest });
+  }
+
+  /** Ticks a recommended addition, or unticks it, before the yes. Only ticked additions are written. */
+  setAdded(subject: string, key: string, ticked: boolean, part: PlanPart = "course"): void {
+    const { plan, edits } = this.readyPlan(subject, part);
+    if (!(plan.additions ?? []).some((a) => a.key === key)) return;
+    const rest = edits.added.filter((k) => k !== key);
+    this.saveEdits(subject, part, { ...edits, added: ticked ? [...rest, key] : rest });
+  }
+
+  /** Ticks an unsure passage of the user's files ("Not sure: teach these?"), or unticks it, before the yes. Only a ticked one is taught. */
+  setUnsureTicked(subject: string, key: string, ticked: boolean, part: PlanPart = "course"): void {
+    const { plan, edits } = this.readyPlan(subject, part);
+    if (!(plan.unsure ?? []).some((u) => u.key === key)) return;
+    const rest = edits.taught.filter((k) => k !== key);
+    this.saveEdits(subject, part, { ...edits, taught: ticked ? [...rest, key] : rest });
+  }
+
+  /**
+   * Ticks or unticks a section's "Studied before" on the yes page, which sets the box of every concept in it: the ticks the user set
+   * on its single concepts are cleared. The planner's mark stands for a section the user has not changed.
+   */
+  setStudiedTicked(subject: string, section: string, ticked: boolean, part: PlanPart = "course"): void {
+    const { plan, edits } = this.readyPlan(subject, part);
+    const keys = plan.sections.find((s) => s.title === section)?.concepts.map((c) => c.key);
+    if (keys === undefined) return;
+    const single = Object.fromEntries(Object.entries(edits.studiedConcepts ?? {}).filter(([key]) => !keys.includes(key)));
+    this.saveEdits(subject, part, { ...edits, studied: { ...(edits.studied ?? {}), [section]: ticked }, studiedConcepts: single });
+  }
+
+  /** Ticks or unticks one concept's "Studied before" on the yes page; the other concepts of its section stay as they are. */
+  setConceptStudiedTicked(subject: string, key: string, ticked: boolean, part: PlanPart = "course"): void {
+    const { plan, edits } = this.readyPlan(subject, part);
+    if (!conceptsOf(plan).some((c) => c.key === key)) return;
+    this.saveEdits(subject, part, { ...edits, studiedConcepts: { ...(edits.studiedConcepts ?? {}), [key]: ticked } });
+  }
+
+  /** Ticks "Studied before" on every section of the plan on the yes page, or unticks them all. */
+  setAllStudiedTicked(subject: string, ticked: boolean, part: PlanPart = "course"): void {
+    const { plan, edits } = this.readyPlan(subject, part);
+    this.saveEdits(subject, part, { ...edits, studied: Object.fromEntries(plan.sections.map((s) => [s.title, ticked])), studiedConcepts: {} });
+  }
+
+  /**
+   * Marks a section of a course after its yes as studied before, or takes the mark back, from the course's page. Its notes already
+   * written start as known; the rest are queued for writing and start as each is written.
+   */
+  setStudiedBefore(subject: string, section: string, studied: boolean): void {
+    if (planRow(this.o.db, subject)?.status !== "approved") return;
+    if (!courseSections(this.o.db, subject).some((s) => s.title === section)) return;
+    this.afterMarks(subject, markStudied(this.o.db, subject, section, studied, "user", "", this.clock).started);
+    this.changed();
+    this.kick();
+  }
+
+  /**
+   * Sets whether a course made from the user's pages, after its yes, is learned in class (in-class.ts): on, its written notes start now
+   * and the rest are written at once; off, the starts the user has not worked on are taken back and its concepts wait for their lessons.
+   */
+  setInClass(subject: string, inClass: boolean): ClassEffect | null {
+    if (planRow(this.o.db, subject)?.status !== "approved") return null;
+    const mode = (this.o.db.prepare("SELECT mode FROM subjects WHERE code = ?").get(subject) as { mode: string } | undefined)?.mode;
+    if (mode !== "course") return null;
+    const effect = setInClass(this.o.db, subject, inClass, this.clock);
+    if (effect.started.length > 0) this.o.onConceptsStarted?.(effect.started);
+    this.changed();
+    this.kick();
+    return effect;
+  }
+
+  /**
+   * What follows a change of "Studied before" marks (studied.ts). The notes not yet written of the concepts that now count as studied
+   * are queued, so their ideas reach Review without waiting for the user to come near them in Learn; Practice hears of the concepts
+   * the marks started.
+   */
+  private afterMarks(subject: string, started: readonly string[]): void {
+    const studied = studiedConceptKeys(this.o.db, subject);
+    const now = this.clock();
+    for (const row of conceptRows(this.o.db, subject)) if (studied.has(row.key) && row.status === "shell") setConceptState(this.o.db, subject, row.key, { status: "queued" }, now);
+    if (started.length > 0) this.o.onConceptsStarted?.([...started]);
+  }
+
+  /**
+   * The marks a plan's yes sets. A section is studied when the user ticked it, or when they left it and the planner marked it; an
+   * untick is saved only when it was the user's own, and a section the user marked on the course's page keeps their mark. A concept
+   * the user ticked or unticked by itself keeps a tick of its own where that differs from its section's mark.
+   */
+  private applyPlanMarks(subject: string, plan: CoursePlan, edits: PlanEdits): void {
+    const db = this.o.db;
+    const existing = studiedMarks(db, subject);
+    const inCourse = new Set(conceptRows(db, subject).filter((r) => r.status !== "dropped").map((r) => r.key));
+    const started: string[] = [];
+    for (const s of plan.sections) {
+      if (existing.get(s.title)?.setBy !== "user") {
+        const chosen = edits.studied?.[s.title];
+        const planner = s.studiedBefore ?? null;
+        if (chosen === undefined) {
+          if (planner !== null) started.push(...markStudied(db, subject, s.title, true, "planner", planner, this.clock).started);
+        } else if (chosen || existing.get(s.title)?.studied === true) started.push(...markStudied(db, subject, s.title, chosen, "user", "", this.clock).started);
+      }
+      const sectionMark = studiedMarks(db, subject).get(s.title)?.studied ?? false;
+      for (const c of s.concepts) {
+        const own = edits.studiedConcepts?.[c.key];
+        if (own !== undefined && own !== sectionMark && inCourse.has(c.key)) started.push(...markConceptStudied(db, subject, c.key, own, this.clock).started);
+      }
+    }
+    this.afterMarks(subject, started);
+  }
+
+  /**
+   * Ticks the split of a general concept (`splitFrom`, SN-8), or unticks it, before the yes. A split starts ticked. Unticked, the
+   * note is not split: the general concept is not written, and what named it names the older note instead.
+   */
+  setSplit(subject: string, key: string, ticked: boolean, part: PlanPart = "course"): void {
+    const { plan, edits } = this.readyPlan(subject, part);
+    if (!conceptsOf(plan).some((c) => c.key === key && (c.splitFrom ?? null) !== null)) return;
+    const rest = (edits.unsplit ?? []).filter((k) => k !== key);
+    this.saveEdits(subject, part, { ...edits, unsplit: ticked ? rest : [...rest, key] });
+  }
+
+  /** The plan that waits for the user's yes: the course's own, or the plan for pages added later. */
+  private readyPlan(subject: string, part: PlanPart): { plan: CoursePlan; edits: PlanEdits } {
+    const row = part === "more" ? openMore(this.o.db, subject) : planRow(this.o.db, subject);
+    if (row === null || row.status !== "ready" || row.plan === null) throw new Error("This plan is not waiting to be confirmed.");
+    return { plan: row.plan, edits: row.edits };
+  }
+
+  private saveEdits(subject: string, part: PlanPart, edits: PlanEdits): void {
+    if (part === "more") {
+      const row = openMore(this.o.db, subject);
+      if (row !== null) updateMore(this.o.db, row.id, { edits });
+    } else {
+      updatePlan(this.o.db, subject, { edits });
+    }
+    this.changed();
+  }
+
+  /**
+   * The user's yes: the plan's concepts (and the additions they ticked) all join the Library as shells, and the
+   * first ones in teaching order are released for writing (see `releaseAhead`); the rest are written as the user
+   * comes close to them in Learn.
+   */
+  approve(subject: string, part: PlanPart = "course"): void {
+    const { plan, edits } = this.readyPlan(subject, part);
+    // A plan being refined is about to change: the yes waits for the refined plan.
+    if (this.refineActive(subject, part)) throw new Error("This plan is being refined.");
+    this.dismissFailedRefine(subject, part);
+    const now = this.clock();
+    const kept = conceptsToWrite(plan, edits);
+    // Note numbers go on from the highest the subject has, in teaching order; concepts that join
+    // later go after the ones already there, so the Learn list shows them last (src/core/teach/order.ts).
+    // A general note made by a split takes the next `lib-` number instead (SN-5).
+    const numbers = new Map<string, number>();
+    const takeNumber = (prefix: string): string => {
+      const n = numbers.get(prefix) ?? this.firstFreeNumber(prefix);
+      numbers.set(prefix, n + 1);
+      return `${prefix}-${String(n).padStart(2, "0")}`;
+    };
+    const firstPosition = Math.max(-1, ...conceptRows(this.o.db, subject).map((r) => r.position)) + 1;
+    const splits: { concept: PlanConcept; noteId: string }[] = [];
+    this.o.db.exec("BEGIN");
+    try {
+      kept.forEach((c, i) => {
+        const existing = c.existingNote !== null;
+        const split = !existing && (c.splitFrom ?? null) !== null;
+        const noteId = existing ? (c.existingNote as string) : takeNumber(split ? GENERAL_NOTE_PREFIX : subject);
+        if (split) splits.push({ concept: c, noteId });
+        insertConcept(
+          this.o.db,
+          { subject, key: c.key, noteId, position: firstPosition + i, title: c.title, depth: edits.depth[c.key] ?? c.depth, depthReason: c.depthReason, entry: c, status: existing ? "existing" : "shell" },
+          now,
+        );
+      });
+      for (const s of splits) this.addSplitLenses(s.concept, s.noteId, subject, now);
+      // What the yes decided about the user's own passages is what every note's writer is told.
+      insertPassageChoices(this.o.db, subject, choicesOf(plan, edits, new Set(kept.map((c) => c.key))));
+      if (part === "more") updateMore(this.o.db, (openMore(this.o.db, subject) as { id: number }).id, { status: "approved", approvedAt: now });
+      else updatePlan(this.o.db, subject, { status: "approved", approvedAt: now });
+      this.o.db.exec("COMMIT");
+    } catch (e) {
+      this.o.db.exec("ROLLBACK");
+      throw e;
+    }
+    const additionsWritten = kept.filter((c) => (plan.additions ?? []).some((a) => a.key === c.key)).length;
+    logEvent(this.o.db, part === "more" ? "course_more_approved" : "course_plan_approved", { subject, concepts: kept.length, additions: additionsWritten, dropped: edits.dropped.length }, this.clock);
+    this.applyPlanMarks(subject, plan, edits);
+    this.releaseNotesNeededBy(kept);
+    this.changed();
+    this.kick();
+    // A later part of a course does not look for tools again; "Find tools again" on the card does.
+    if (part === "course") this.o.onCourseApproved?.(subject);
+    else this.o.onConceptsAdded?.(subject);
+  }
+
+  /**
+   * The first free note number for a prefix (a course's code, or `lib` for a general note). A number counts as taken when a
+   * note file has it, when one was given out before (the notes store keeps it, so a number is never reused), or when any
+   * course's plan gave it to a concept not written yet. Only notes with this prefix count: a note another course made and
+   * this course reuses keeps the other course's prefix (SN-5).
+   */
+  private firstFreeNumber(prefix: string): number {
+    const fromNotes = Number(/-(\d+)$/.exec(this.o.notes.nextId(prefix))?.[1] ?? 1);
+    const reserved = conceptRows(this.o.db)
+      .filter((r) => r.noteId.startsWith(`${prefix}-`))
+      .map((r) => Number(/-(\d+)$/.exec(r.noteId)?.[1] ?? 0));
+    return Math.max(fromNotes, ...reserved.map((n) => n + 1));
+  }
+
+  /**
+   * A split's older course gets a lens on the general note too, just before the older note and at the older note's depth, with no
+   * "why here" line (SN-8). Its row is "existing": the general note is written by the new course's row. A course that holds the
+   * older note and is the course making the split already has the general concept's own row, so it gets no second one.
+   */
+  private addSplitLenses(concept: PlanConcept, noteId: string, newSubject: string, now: Date): void {
+    const db = this.o.db;
+    for (const old of conceptRows(db)) {
+      if (old.noteId !== concept.splitFrom || old.subject === newSubject || old.status === "dropped") continue;
+      const taken = new Set(conceptRows(db, old.subject).map((r) => r.key));
+      let key = concept.key;
+      for (let n = 2; taken.has(key); n++) key = `${concept.key}-${n}`;
+      const entry: PlanConcept = { ...concept, key, existingNote: noteId, splitFrom: null, passages: [], prerequisites: [], kindOf: null, whyHere: undefined };
+      insertConceptBefore(db, { subject: old.subject, key, noteId, position: old.position, title: concept.title, depth: old.depth, depthReason: `Split out of "${old.title}" and taught at the same depth.`, entry, status: "existing" }, old.position, now);
+    }
+  }
+
+  /**
+   * A course that reuses a note another course has planned but not written, or names one under its prerequisites, must wait for
+   * it, so the course that holds it is asked to write it now: its shell and the shells it builds on are released.
+   */
+  private releaseNotesNeededBy(kept: readonly PlanConcept[]): void {
+    const written = this.o.notes.ids();
+    const wanted = new Set(kept.flatMap((c) => [c.existingNote, c.kindOf, ...c.prerequisites]).filter((id): id is string => id !== null && isNoteId(id) && !written.has(id)));
+    if (wanted.size === 0) return;
+    const now = this.clock();
+    for (const owner of conceptRows(this.o.db)) {
+      if (!wanted.has(owner.noteId) || owner.status !== "shell") continue;
+      const forward = planRow(this.o.db, owner.subject)?.plan?.forwardLinks ?? [];
+      for (const k of unwrittenNeededBy(conceptRows(this.o.db, owner.subject), owner.key, forward)) setConceptState(this.o.db, owner.subject, k, { status: "queued" }, now);
+    }
+  }
+
+  /** A failed plan, or a plan not yet approved, is planned again from the start. */
+  planAgain(subject: string, part: PlanPart = "course"): void {
+    if (this.refineActive(subject, part)) return;
+    if (part === "more") {
+      const row = openMore(this.o.db, subject);
+      if (row === null || (row.status !== "failed" && row.status !== "ready")) return;
+      updateMore(this.o.db, row.id, { status: "queued", note: null, plan: null, edits: noEdits(), marks: null, repairs: null, pages: [...new Set([...row.pages, ...this.unplannedPages(subject)])] });
+    } else {
+      const row = planRow(this.o.db, subject);
+      if (row === null || (row.status !== "failed" && row.status !== "ready")) return;
+      updatePlan(this.o.db, subject, { status: "queued", note: null, plan: null, edits: noEdits(), marks: null, repairs: null });
+    }
+    this.dismissFailedRefine(subject, part);
+    this.changed();
+    this.kick();
+  }
+
+  /** Clears the line that says pages brought nothing new (or a plan for them that failed). Their pages stay as sources. */
+  dismissMore(subject: string): void {
+    const row = openMore(this.o.db, subject);
+    if (row === null || (row.status !== "nothing" && row.status !== "failed")) return;
+    updateMore(this.o.db, row.id, { status: "dismissed" });
+    this.changed();
+  }
+
+  // ---- Pages added to an imported course -----------------------------------------------
+
+  /**
+   * The inbox took pages for a subject. Only an imported course reacts: pages no plan has read
+   * yet get a plan of their own, which waits for the user's yes (a planned course just keeps the
+   * pages as sources that later notes read). The plan waits until the course's own plan has had
+   * its yes, so it can be told which concepts the course has.
+   */
+  pagesAdded(subject: string): void {
+    const info = learnerContext(this.o.db)?.subjects.find((s) => s.code === subject);
+    const plan = planRow(this.o.db, subject);
+    if (info?.mode !== "course" || plan === null) return;
+    // The course's first plan has not read its pages yet, or failed: planning again reads them all.
+    if (plan.status === "queued" || plan.status === "failed") return;
+    const fresh = this.unplannedPages(subject);
+    if (fresh.length === 0) return;
+    const open = openMore(this.o.db, subject);
+    if (open === null) insertMore(this.o.db, subject, fresh);
+    else if (open.status === "nothing") {
+      updateMore(this.o.db, open.id, { status: "dismissed" });
+      insertMore(this.o.db, subject, fresh);
+    } else if (open.status !== "planning") {
+      // Not yet given its yes: it is planned again over every page not yet read, which now includes the new ones.
+      updateMore(this.o.db, open.id, { status: "queued", pages: [...new Set([...open.pages, ...fresh])], plan: null, edits: noEdits(), note: null, marks: null, repairs: null });
+    }
+    // A plan being made now checks for pages that came meanwhile when its call ends.
+    this.changed();
+    this.kick();
+  }
+
+  // ---- Refining a plan -------------------------------------------------------------------------
+
+  /**
+   * Picks files of the course for its next refine: they wait for the refine instead of starting a plan of their own (a refine
+   * reads them with the user's words). A file the course's plans have already read is not new, so it is left, and so is a
+   * file a planner may not read (materials/uses.ts).
+   */
+  pickForRefine(subject: string, ids: readonly string[]): void {
+    if (planRow(this.o.db, subject) === null) return;
+    const open = new Set(this.refineCandidates(subject));
+    const fresh = ids.filter((id) => open.has(id));
+    if (fresh.length === 0) return;
+    addRefineFiles(this.o.db, subject, fresh);
+    this.changed();
+  }
+
+  /** Takes a file off the next refine. */
+  unpickForRefine(subject: string, id: string): void {
+    if (!refineFiles(this.o.db, subject).includes(id)) return;
+    clearRefineFiles(this.o.db, subject, [id]);
+    this.changed();
+  }
+
+  /** The course's files a refine could read that no plan or refine has read yet, the ones already picked included. */
+  refineCandidates(subject: string): string[] {
+    const used = filesRead(this.o.db, subject);
+    return ownPageIds(this.o.sources, subject, readableBy(this.o.db, subject, "planner")).filter((id) => !used.has(id));
+  }
+
+  /** The subject's own files that a planner may read (materials/uses.ts), each with its role: course material, or gap material. */
+  private ownPages(subject: string): OwnPage[] {
+    return ownPagesOf(this.o.sources, subject, gapFileIds(this.o.db, subject), readableBy(this.o.db, subject, "planner"), factsOnlyIds(this.o.db, subject));
+  }
+
+  /** True while a refine of this plan is waiting to run or running. */
+  private refineActive(subject: string, part: PlanPart): boolean {
+    const open = openRefine(this.o.db, subject, part);
+    return open !== null && open.status !== "failed";
+  }
+
+  /** A failed refine that the user has moved past (a yes, or a plan made again) is cleared. */
+  private dismissFailedRefine(subject: string, part: PlanPart): void {
+    const open = openRefine(this.o.db, subject, part);
+    if (open !== null && open.status === "failed") updateRefine(this.o.db, open.id, { status: "dismissed" });
+  }
+
+  /**
+   * The user's refine: their words and the files waiting on the Refine area. Before the yes of the
+   * course's plan (or of a plan for later concepts) the planner reworks that plan, which stays as it
+   * is, with a note that it is refining, until the refined plan replaces it. After the course's yes
+   * the refine becomes a plan for later concepts, which waits for its own yes: notes already written
+   * stay as they are. `part` is the plan the user refines on the screen: the course's, or the plan
+   * for later concepts.
+   */
+  refine(subject: string, part: PlanPart, text: string): { ok: true } | { ok: false; reason: string } {
+    const blocked = refineBlocked(this.o.db, subject, part);
+    if (blocked !== null) return { ok: false, reason: blocked };
+    const words = text.trim();
+    const waiting = refineFiles(this.o.db, subject).filter((id) => this.o.sources.record(id)?.subjects.includes(subject) === true);
+    if (words === "" && waiting.length === 0) return { ok: false, reason: "Write what should change, or add a file, first." };
+    const now = this.clock();
+    this.dismissFailedRefine(subject, part);
+    const plan = planRow(this.o.db, subject) as { status: string };
+    const open = openMore(this.o.db, subject);
+    if (part === "course" && plan.status === "approved") {
+      // After the yes: only new concepts can be added, so the refine goes to a plan for later concepts. An earlier one that
+      // brought nothing new or failed is replaced; its pages are read again with this refine.
+      let sources = waiting;
+      if (open !== null) {
+        sources = [...new Set([...(open.status === "failed" ? open.pages : []), ...waiting])];
+        updateMore(this.o.db, open.id, { status: "dismissed" });
+      }
+      this.o.db.exec("BEGIN");
+      try {
+        const moreId = insertMore(this.o.db, subject, sources, words);
+        insertRefine(this.o.db, { subject, target: "new", moreId, text: words, sources, status: "done" }, now);
+        clearRefineFiles(this.o.db, subject);
+        this.o.db.exec("COMMIT");
+      } catch (e) {
+        this.o.db.exec("ROLLBACK");
+        throw e;
+      }
+    } else {
+      // Before a yes: files the user gave the inbox for an imported course, which wait for the course's yes, are read by this refine instead.
+      let sources = waiting;
+      if (part === "course" && open !== null && open.status === "queued") {
+        sources = [...new Set([...open.pages, ...waiting])];
+        updateMore(this.o.db, open.id, { status: "dismissed" });
+      }
+      const moreId = part === "more" ? (open as { id: number }).id : null;
+      this.o.db.exec("BEGIN");
+      try {
+        insertRefine(this.o.db, { subject, target: part === "more" ? "more" : "plan", moreId, text: words, sources, status: "queued" }, now);
+        clearRefineFiles(this.o.db, subject);
+        this.o.db.exec("COMMIT");
+      } catch (e) {
+        this.o.db.exec("ROLLBACK");
+        throw e;
+      }
+    }
+    logEvent(this.o.db, "course_refine_requested", { subject, part, words: words.length, files: waiting.length }, this.clock);
+    this.changed();
+    this.kick();
+    return { ok: true };
+  }
+
+  /** Sends a refine that failed back for another try, with the same words and files. */
+  retryRefine(subject: string, part: PlanPart): void {
+    const row = openRefine(this.o.db, subject, part);
+    if (row === null || row.status !== "failed") return;
+    updateRefine(this.o.db, row.id, { status: "queued", note: null });
+    this.changed();
+    this.kick();
+  }
+
+  /** Clears the line that says a refine did not work out; the plan is as it was. */
+  dismissRefine(subject: string, part: PlanPart): void {
+    this.dismissFailedRefine(subject, part);
+    this.changed();
+  }
+
+  /** The ids of a subject's own pages that no plan has read yet. */
+  private unplannedPages(subject: string): string[] {
+    const covered = new Set(planRow(this.o.db, subject)?.pages ?? []);
+    for (const more of moreRows(this.o.db, subject)) {
+      if (more.status === "approved" || more.status === "nothing" || more.status === "dismissed") for (const id of more.pages) covered.add(id);
+    }
+    // The files of a refine that is waiting, running or done (its plan reads or has read them), or that failed (it can be tried again).
+    for (const refine of refineRows(this.o.db, subject)) if (refine.status !== "dismissed") for (const id of refine.sources) covered.add(id);
+    // Files waiting on a Refine area are for the next refine, not for a plan of their own.
+    for (const id of refineFiles(this.o.db, subject)) covered.add(id);
+    // Only a file a planner may read can bring new concepts: a file of problems or solutions is not planned from.
+    return ownPageIds(this.o.sources, subject, readableBy(this.o.db, subject, "planner")).filter((id) => !covered.has(id));
+  }
+
+  /** Sends a note that failed back for another try. The user pressed for it, so it passes the usage stop. */
+  retryNote(subject: string, key: string): void {
+    const row = conceptRow(this.o.db, subject, key);
+    if (row === null || row.status !== "failed") return;
+    setConceptState(this.o.db, subject, key, { status: "queued", problem: null, attempts: 0, asked: true }, this.clock());
+    this.changed();
+    this.kick();
+  }
+
+  /**
+   * "Write now": a shell (or a note waiting its turn) goes to the front of the writing queue. The shells it
+   * builds on are released with it and go first, because a note is written only after the notes it builds on.
+   * These come on top of the notes kept ahead, so they may pass `NOTES_AHEAD` for a while. They are marked
+   * asked, so they start past the usage stop (`mayStart`).
+   */
+  writeNow(subject: string, key: string): void {
+    const rows = conceptRows(this.o.db, subject);
+    const row = rows.find((r) => r.key === key);
+    if (row === undefined || (row.status !== "shell" && row.status !== "queued")) return;
+    const forward = planRow(this.o.db, subject)?.plan?.forwardLinks ?? [];
+    const now = this.clock();
+    const urgent = nextUrgent(this.o.db);
+    // Shells it needs are released; a note already released is moved up with the notes it still waits for.
+    for (const k of unwrittenNeededBy(rows, key, forward, ["shell", "queued"])) setConceptState(this.o.db, subject, k, { status: "queued", urgent, asked: true }, now);
+    logEvent(this.o.db, "note_write_now", { subject, key }, this.clock);
+    this.changed();
+    this.kick();
+  }
+
+  /**
+   * "Write more now": the next `count` notes of an approved course that nobody asked for yet, in teaching
+   * order, are asked for: notes keeping-ahead queued first, then shells. They are marked asked, so they start
+   * past the usage stop, as everything the user presses does (the user, 2026-11-28). They keep teaching order
+   * (no "Write now" number), so a note asked for with Write now still goes first. Each press adds the next
+   * notes to those already asked for; the box on Home says how many are asked for and can put them back.
+   */
+  writeMore(subject: string, count: number): void {
+    if (planRow(this.o.db, subject)?.status !== "approved" || count < 1) return;
+    const forward = planRow(this.o.db, subject)?.plan?.forwardLinks ?? [];
+    const keys = nextToAsk(conceptRows(this.o.db, subject), count, forward);
+    if (keys.length === 0) return;
+    const now = this.clock();
+    for (const key of keys) setConceptState(this.o.db, subject, key, { status: "queued", asked: true }, now);
+    logEvent(this.o.db, "notes_write_more", { subject, asked: count, released: keys.length }, this.clock);
+    this.changed();
+    this.kick();
+  }
+
+  /**
+   * "Put them back": the notes Write more now asked for that have not started are shells again. Notes being
+   * written finish; notes asked for with Write now stay. Keeping-ahead then releases the notes it keeps ahead,
+   * as if Write more now had not been pressed. Returns how many went back.
+   */
+  putBackMore(subject: string): number {
+    const now = this.clock();
+    const back = conceptRows(this.o.db, subject).filter((r) => r.status === "queued" && r.asked && r.urgent === 0);
+    for (const r of back) setConceptState(this.o.db, subject, r.key, { status: "shell", asked: false }, now);
+    if (back.length === 0) return 0;
+    logEvent(this.o.db, "notes_put_back", { subject, count: back.length }, this.clock);
+    this.changed();
+    this.kick();
+    return back.length;
+  }
+
+  /** Drops a concept that is not written; notes that waited for it go on without it (M28.4). */
+  dropNote(subject: string, key: string): void {
+    const row = conceptRow(this.o.db, subject, key);
+    if (row === null || row.status === "done" || row.status === "writing" || row.status === "existing") return;
+    setConceptState(this.o.db, subject, key, { status: "dropped" }, this.clock());
+    logEvent(this.o.db, "concept_dropped", { subject, key }, this.clock);
+    this.changed();
+    this.kick();
+  }
+
+  /** Tries again now instead of waiting out a pause. */
+  resumeNow(): void {
+    const wasUsageStop = getPause(this.o.db)?.why === "usage_stop";
+    setPause(this.o.db, null);
+    setUsageStopped(this.o.db, {});
+    this.changed();
+    // A usage stop is judged on a new reading, not on the one that stopped it.
+    if (wasUsageStop && this.o.usage !== undefined) void this.o.usage.refreshAll().then(() => this.kick());
+    else this.kick();
+  }
+
+  /** The user changed the usage percents: a stop held at the old ones is judged again at once. */
+  usageSettingsChanged(): void {
+    if (getPause(this.o.db)?.why === "usage_stop") setPause(this.o.db, null);
+    setUsageStopped(this.o.db, {});
+    this.changed();
+    this.kick();
+  }
+
+  // ---- The loop ----------------------------------------------------------------------
+
+  private async pump(): Promise<void> {
+    do {
+      this.again = false;
+      await this.runUntilIdle();
+    } while (this.again && !this.stopped);
+  }
+
+  private async runUntilIdle(): Promise<void> {
+    const flying = new Set<Promise<void>>();
+    for (;;) {
+      this.again = false;
+      // Looked at on every round, so a lesson finished meanwhile (or a note dropped) brings the next note forward at once.
+      if (!this.stopped) this.releaseAhead();
+      // The usage reading is made before the pause is looked at, because the pause can change while it is read.
+      if (!this.stopped) await this.readUsageIfNeeded();
+      const pause = this.activePause();
+      // An outage pauses every job. The app's own usage stop is judged job by job instead: a job on Codex, or on
+      // a model whose windows are not full, is not held back by it.
+      if (!this.stopped && (pause === null || pause.why === "usage_stop")) {
+        const judged = new Map<JobName, UsageStop | null>();
+        const allow = (job: Job): boolean => this.mayStart(job, judged);
+        for (let job = this.nextJob(allow); job !== undefined; job = this.nextJob(allow)) {
+          const run = this.run(job).finally(() => flying.delete(run));
+          flying.add(run);
+        }
+        this.settleUsageStops(judged);
+      }
+      if (flying.size === 0) break;
+      // A yes given while notes are being written starts its notes at once, not after one of these ends.
+      const nudged = new Promise<void>((resolve) => {
+        this.nudge = resolve;
+      });
+      await Promise.race([...flying, nudged]);
+      this.nudge = null;
+    }
+    this.armWake();
+  }
+
+  /**
+   * Keeps each approved course's notes written ahead of the user: when fewer than NOTES_AHEAD of its notes are
+   * written (or on their way) and not started in Learn, the next shells in teaching order are released to the
+   * writing queue (ahead.ts). A course learned in class has every shell released at once: its concepts do not wait
+   * for the user in Learn. Releasing only changes a concept's status; the writing follows the usual rules.
+   */
+  private releaseAhead(): void {
+    const started = startedNoteIds(this.o.db);
+    const inClass = classCourses(this.o.db);
+    const now = this.clock();
+    let released = 0;
+    for (const plan of planRows(this.o.db)) {
+      if (plan.status !== "approved") continue;
+      const rows = conceptRows(this.o.db, plan.subject);
+      const forward = plan.plan?.forwardLinks ?? [];
+      const keys = inClass.has(plan.subject) ? nextShells(rows, Number.POSITIVE_INFINITY, forward) : shellsToRelease(rows, started, forward);
+      for (const key of keys) setConceptState(this.o.db, plan.subject, key, { status: "queued" }, now);
+      released += keys.length;
+    }
+    if (released > 0) this.changed();
+  }
+
+  /** The pause that still holds now, clearing one whose time has passed. */
+  private activePause(): Pause | null {
+    const pause = getPause(this.o.db);
+    if (pause === null) return null;
+    if (pause.until !== null && Date.parse(pause.until) <= this.clock().getTime()) {
+      setPause(this.o.db, null);
+      this.changed();
+      return null;
+    }
+    return pause;
+  }
+
+  // ---- The usage stop ------------------------------------------------------------------
+
+  /** The job name a piece of work calls the model by, which settles the model and so the provider. */
+  private jobNameOf(job: Job): JobName {
+    return job.kind === "write" ? "note_writer" : "course_planner";
+  }
+
+  /**
+   * Makes sure the usage reading of each provider that something waiting to start runs on is fresh, so the
+   * stop is judged on a reading no older than a minute (plan-usage.ts). A reading that cannot be made
+   * means no stop: the app then pauses only when the provider refuses.
+   */
+  private async readUsageIfNeeded(): Promise<void> {
+    const pause = getPause(this.o.db);
+    if (this.o.usage === undefined || (pause !== null && pause.why !== "usage_stop")) return;
+    const usage = this.o.usage;
+    const providers = new Set([...this.candidates()].map((job) => providerOf(resolveSetting(this.o.db, this.jobNameOf(job)).model)));
+    await Promise.all([...providers].map((provider) => usage.ensureFresh(provider)));
+  }
+
+  /**
+   * Whether this job may start now. A job the usage stop holds back is left queued and noted in `judged`.
+   * A note the user asked for (Write now and the notes it builds on, Write more now, Try again) starts even
+   * past the stop, because the user pressed for it (the user, 2026-11-28). The stop is still judged, so the
+   * notice for the other notes stays. Claude's own limit is an outage pause and holds these too.
+   */
+  private mayStart(job: Job, judged: Map<JobName, UsageStop | null>): boolean {
+    const name = this.jobNameOf(job);
+    if (this.o.usage === undefined) return true;
+    if (!judged.has(name)) judged.set(name, this.o.usage.stopNow(resolveSetting(this.o.db, name).model));
+    return judged.get(name) === null || (job.kind === "write" && job.row.asked);
+  }
+
+  /**
+   * Keeps what the screen shows of the usage stop in line with the jobs just judged: the jobs held back (for
+   * their cards) and the pause that tells the user why and until when. Work that was not judged this time
+   * (nothing of that job was waiting) keeps its earlier entry until its time passes. An outage's pause is never
+   * replaced; the stop is shown again once it is over.
+   */
+  private settleUsageStops(judged: ReadonlyMap<JobName, UsageStop | null>): void {
+    const usage = this.o.usage;
+    if (usage === undefined || judged.size === 0) return;
+    const now = this.clock().getTime();
+    const held = getUsageStopped(this.o.db);
+    const next: UsageStopped = {};
+    for (const [name, entry] of Object.entries(held)) if (!judged.has(name as JobName) && Date.parse(entry.until) > now) next[name] = entry;
+    for (const [name, stop] of judged) if (stop !== null) next[name] = { until: stop.until, text: usage.describe(stop, "librarian") };
+    if (JSON.stringify(next) !== JSON.stringify(held)) {
+      setUsageStopped(this.o.db, next);
+      this.changed();
+    }
+    const longest = Object.values(next).sort((a, b) => Date.parse(b.until) - Date.parse(a.until))[0];
+    const pause = getPause(this.o.db);
+    if (pause !== null && pause.why !== "usage_stop") return;
+    if (longest === undefined) {
+      if (pause !== null) {
+        setPause(this.o.db, null);
+        this.changed();
+      }
+      return;
+    }
+    if (pause !== null && pause.until === longest.until && pause.text === longest.text) return;
+    setPause(this.o.db, { until: longest.until, why: "usage_stop", text: longest.text });
+    if (pause === null) logEvent(this.o.db, "librarian_paused", { why: "usage_stop", until: longest.until }, this.clock);
+    this.changed();
+  }
+
+  private armWake(): void {
+    this.wake?.cancel();
+    this.wake = null;
+    const pause = getPause(this.o.db);
+    if (pause === null || pause.until === null || this.stopped) return;
+    const wait = Math.max(1000, Date.parse(pause.until) - this.clock().getTime());
+    this.wake = (this.o.schedule ?? defaultSchedule)(() => this.kick(), wait);
+  }
+
+  /** The pieces of work that could start now, most urgent first: plans, then notes in teaching order. Nothing is marked as running. */
+  private *candidates(): Generator<Job> {
+    if (this.runningPlans.size + this.runningMore.size + this.runningRefines.size < 2) {
+      for (const plan of planRows(this.o.db)) if (plan.status === "queued" && !this.runningPlans.has(plan.subject)) yield { kind: "plan", subject: plan.subject };
+      // A refine of a plan that waits for its yes: the user is looking at that plan.
+      for (const refine of refineRows(this.o.db)) if (refine.status === "queued" && refine.target !== "new" && !this.runningRefines.has(refine.id)) yield { kind: "refine", id: refine.id };
+      // Pages added later are planned once the course's own plan has had its yes, so the planner can be told what the course has.
+      for (const more of moreRows(this.o.db)) {
+        if (more.status === "queued" && !this.runningMore.has(more.id) && planRow(this.o.db, more.subject)?.status === "approved") yield { kind: "more", id: more.id, subject: more.subject };
+      }
+    }
+    if (this.runningWrites.size >= this.concurrency) return;
+    // Notes the user asked for ("Write now") go first, the latest ask first; the rest follow teaching order.
+    const writes: ConceptRow[] = [];
+    // A note another course holds and has not written yet is waited for, also by a course that only reuses it.
+    const pending = pendingNotes(conceptRows(this.o.db));
+    for (const plan of planRows(this.o.db)) {
+      if (plan.status !== "approved") continue;
+      const rows = conceptRows(this.o.db, plan.subject);
+      const byKey = new Map(rows.map((r) => [r.key, r]));
+      const forward = plan.plan?.forwardLinks ?? [];
+      for (const row of rows) {
+        if (row.status !== "queued" || this.runningWrites.has(`${row.subject}/${row.key}`)) continue;
+        // A key with no row is a note the Library already has, or a concept the user dropped.
+        if (waitingFor(row, forward, byKey, pending).length === 0) writes.push(row);
+      }
+    }
+    // The sort keeps the order of equal numbers, so notes nobody asked for stay in teaching order.
+    for (const row of writes.sort((a, b) => b.urgent - a.urgent)) yield { kind: "write", row };
+  }
+
+  /** The next piece of work that may start now and that `allow` accepts, marked as running; undefined when there is none. */
+  private nextJob(allow: (job: Job) => boolean = () => true): Job | undefined {
+    for (const job of this.candidates()) {
+      if (!allow(job)) continue;
+      if (job.kind === "plan") this.runningPlans.add(job.subject);
+      else if (job.kind === "more") this.runningMore.add(job.id);
+      else if (job.kind === "refine") this.runningRefines.add(job.id);
+      else this.runningWrites.add(`${job.row.subject}/${job.row.key}`);
+      return job;
+    }
+    return undefined;
+  }
+
+  private async run(job: Job): Promise<void> {
+    try {
+      if (job.kind === "plan") await this.runPlan(job.subject);
+      else if (job.kind === "more") await this.runMore(job.id);
+      else if (job.kind === "refine") await this.runRefine(job.id);
+      else await this.runWrite(job.row);
+    } catch (e) {
+      // A bug or a full disk: the work is marked failed with the reason, and the Librarian goes on.
+      // After stop() the app is closing and the database may already be shut; the work is picked up at the next start.
+      const reason = e instanceof Error ? e.message : String(e);
+      try {
+        if (job.kind === "plan") updatePlan(this.o.db, job.subject, { status: "failed", note: `Planning stopped by a program error: ${reason}` });
+        else if (job.kind === "more") updateMore(this.o.db, job.id, { status: "failed", note: `Planning stopped by a program error: ${reason}` });
+        else if (job.kind === "refine") updateRefine(this.o.db, job.id, { status: "failed", note: `The refine stopped by a program error: ${reason}`, finishedAt: this.clock() });
+        else setConceptState(this.o.db, job.row.subject, job.row.key, { status: "failed", problem: `Writing stopped by a program error: ${reason}` }, this.clock());
+        logEvent(this.o.db, "librarian_error", { job: job.kind, reason }, this.clock);
+      } catch (inner) {
+        if (!this.stopped) throw inner;
+      }
+    } finally {
+      if (job.kind === "plan") this.runningPlans.delete(job.subject);
+      else if (job.kind === "more") this.runningMore.delete(job.id);
+      else if (job.kind === "refine") this.runningRefines.delete(job.id);
+      else this.runningWrites.delete(`${job.row.subject}/${job.row.key}`);
+      if (!this.stopped) this.changed();
+    }
+  }
+
+  private callDeps(): CallDeps {
+    return { ...this.o.call, db: this.o.db, clock: this.clock, ...(this.o.usage === undefined ? {} : { usage: this.o.usage }) };
+  }
+
+  // ---- Failures ----------------------------------------------------------------------
+
+  /** Records a pause for an outage, and says whether the call was one. */
+  private pauseFor(outage: Outage): void {
+    const now = this.clock().getTime();
+    const resetAt = outage.resetsAt === undefined ? null : Date.parse(outage.resetsAt);
+    const until = outage.why === "usage_limit" ? (resetAt !== null && resetAt > now ? resetAt : now + UNKNOWN_RESET_WAIT_MS) : now + OUTAGE_WAIT_MS;
+    const known = outage.why !== "usage_limit" || (resetAt !== null && resetAt > now);
+    const text =
+      outage.why === "usage_limit"
+        ? `${describeOutage(outage)} Writing ${known ? "continues by itself after that" : `tries again at ${new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}.`
+        : `${describeOutage(outage)} The app will try again at ${new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`;
+    const existing = getPause(this.o.db);
+    // Several calls in flight can hit the same limit; the latest reset time wins.
+    // The app's own usage stop does not count here: an outage pauses every job, which the stop does not.
+    if (existing !== null && existing.why !== "usage_stop" && existing.until !== null && Date.parse(existing.until) >= until) return;
+    setPause(this.o.db, { until: new Date(until).toISOString(), why: outage.why, text });
+    logEvent(this.o.db, "librarian_paused", { why: outage.why, until: new Date(until).toISOString() }, this.clock);
+  }
+
+  /**
+   * What a failed note-writing call means: an outage pauses everything and the note waits; a passing
+   * failure ("error") is started once more; any other failure (a refused answer, a timeout) is shown.
+   */
+  private failure(result: Extract<CallResult<unknown>, { ok: false }>, starts: number): { kind: Failure; text: string } {
+    if (result.outage !== undefined) {
+      this.pauseFor(result.outage);
+      return { kind: "paused", text: describeOutage(result.outage) };
+    }
+    const text = plainReason(result.outcome, result.reason);
+    return { kind: starts < AUTOMATIC_STARTS && result.outcome === "error" ? "retry" : "failed", text };
+  }
+
+  /**
+   * What a failed plan, plan for new pages or refine tells the user. It is never started again by
+   * itself, so an outage (which still pauses the notes) shows its plain text and when to press `button`.
+   */
+  private longJobFailure(result: Extract<CallResult<unknown>, { ok: false }>, button: string): string {
+    const { outage } = result;
+    if (outage === undefined) {
+      const reason = plainReason(result.outcome, result.reason);
+      // A plan the app could not repair is not lost: the planner's last answer is in the study record.
+      return result.outcome === "refused_shape" ? `${reason} The planner's answer is kept in your study record (model call number ${result.callId}).` : reason;
+    }
+    this.pauseFor(outage);
+    const when = outage.why === "usage_limit" ? (outage.resetsAt === undefined ? "later" : "after the reset time above") : "once that is fixed";
+    return `${describeOutage(outage)} It was not started again by itself. Press ${button} ${when}.`;
+  }
+
+  // ---- Planning ----------------------------------------------------------------------
+
+  private async runPlan(subject: string): Promise<void> {
+    const learner = learnerContext(this.o.db);
+    if (learner === null) throw new Error("the first run is not done");
+    const subjectInfo = learner.subjects.find((s) => s.code === subject);
+    if (subjectInfo === undefined) throw new Error(`no subject ${subject}`);
+    const goals = this.goalsOf(learner);
+    const own = this.ownPages(subject);
+    const imported = subjectInfo.mode === "course";
+    // Gap files only fill gaps and a syllabus only lists topics, so an imported course needs course material of its own to be made from.
+    if (imported && !own.some((p) => !p.forGaps && p.facts !== true)) {
+      updatePlan(this.o.db, subject, { status: "failed", note: "This course is made from your pages, and it has none to teach from yet. Give it files on its Materials, then press Plan again." });
+      return;
+    }
+    updatePlan(this.o.db, subject, { status: "planning", note: null });
+    // The planner reads every file the subject has, so none waits for a refine any more. A gap file stays gap material.
+    clearRefineFiles(this.o.db, subject);
+    this.changed();
+    const index = libraryIndex(this.o.db, this.o.notes);
+    const readNote = readNoteTool(this.o.db, this.o.notes);
+    // The planner reads every file anyway, so it also says what each file nobody has sorted is used for; no call is made for that alone.
+    const rows = materialRows(this.o.db, subject);
+    const sortFiles = own.filter((p) => isUnsorted(rows.get(p.id) ?? null)).map((p) => p.id);
+    const result = imported
+      ? await runImportedPlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, goals, index, pages: own, size: importedSize(this.o.planSize), sortFiles })
+      : await runPlanner(
+          { call: this.callDeps(), sources: this.o.sources, readNote, ...(this.o.page === undefined ? {} : { page: this.o.page }) },
+          { learner, subject: subjectInfo, goals, index, size: planSize(this.o.planSize), ownPages: own, sortFiles },
+        );
+    if (result.ok) {
+      // The files this plan read are the ones given to it; a file that comes later is for a refine, or (an imported course) a plan of its own.
+      const pages = own.map((p) => p.id);
+      savePlanReady(this.o.db, subject, { plan: result.value, callId: result.callId, pages, repairs: result.repairs, at: this.clock() });
+      this.o.onPlanReady?.(subject, result.value);
+      logEvent(this.o.db, "course_plan_ready", { subject, concepts: conceptsOf(result.value).length, additions: (result.value.additions ?? []).length, repaired: result.repairs?.problems.length ?? 0 }, this.clock);
+      return;
+    }
+    updatePlan(this.o.db, subject, { status: "failed", note: `The course plan did not work out. ${this.longJobFailure(result, "Plan again")}` });
+  }
+
+  /** Plans the concepts that pages added to an imported course bring, given what the course already has. */
+  private async runMore(id: number): Promise<void> {
+    const row = moreRows(this.o.db).find((m) => m.id === id);
+    if (row === undefined) return;
+    const { subject } = row;
+    const learner = learnerContext(this.o.db);
+    if (learner === null) throw new Error("the first run is not done");
+    const subjectInfo = learner.subjects.find((s) => s.code === subject);
+    if (subjectInfo === undefined) throw new Error(`no subject ${subject}`);
+    // A page the course's own plan has read since (it was planned again) is not new any more.
+    const read = new Set(planRow(this.o.db, subject)?.pages ?? []);
+    const own = this.ownPages(subject);
+    const pages = own.filter((p) => row.pages.includes(p.id) && !read.has(p.id));
+    // A plan for later concepts comes from new pages, from the user's words in a refine, or from both.
+    if (pages.length === 0 && row.text.trim() === "") {
+      updateMore(this.o.db, id, { status: "dismissed" });
+      return;
+    }
+    updateMore(this.o.db, id, { status: "planning", note: null });
+    this.changed();
+    const imported = subjectInfo.mode === "course";
+    const index = libraryIndex(this.o.db, this.o.notes);
+    const readNote = readNoteTool(this.o.db, this.o.notes);
+    const otherPages = own.filter((p) => !pages.some((q) => q.id === p.id));
+    const goals = this.goalsOf(learner);
+    const soFar = this.courseSoFar(subject);
+    const result = imported
+      ? await runMorePlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, goals, index, pages, size: importedSize(this.o.planSize), soFar, text: row.text, otherPages })
+      : await runTaughtMore(
+          { call: this.callDeps(), sources: this.o.sources, readNote, ...(this.o.page === undefined ? {} : { page: this.o.page }) },
+          { learner, subject: subjectInfo, goals, index, text: row.text, newPages: pages, otherPages, soFar, maxConcepts: planSize(this.o.planSize).max, ...(this.o.planSize === undefined ? {} : { tiny: true }) },
+        );
+    if (result.ok) {
+      // A page that came while the planner was reading is planned in the same round: planned again over all of them.
+      // Only an imported course reacts to pages given later; a Taught course keeps them as sources.
+      const meanwhile = imported ? this.unplannedPages(subject).filter((p) => !row.pages.includes(p)) : [];
+      if (meanwhile.length > 0) {
+        updateMore(this.o.db, id, { status: "queued", pages: [...row.pages, ...meanwhile] });
+        return;
+      }
+      // Nothing new means no concept, no addition and (as each unsure passage names a concept) nothing to ask.
+      const nothing = conceptsOf(result.value).length === 0 && (result.value.additions ?? []).length === 0;
+      updateMore(this.o.db, id, { status: nothing ? "nothing" : "ready", plan: result.value, callId: result.callId, plannedAt: this.clock(), note: null, repairs: repairsOrNull(result.repairs) });
+      logEvent(this.o.db, "course_more_ready", { subject, concepts: conceptsOf(result.value).length, additions: (result.value.additions ?? []).length, repaired: result.repairs?.problems.length ?? 0 }, this.clock);
+      return;
+    }
+    const plain = row.text.trim() === "";
+    updateMore(this.o.db, id, { status: "failed", note: `${plain ? "The new pages" : "Your refine"} could not be planned. ${this.longJobFailure(result, "Plan again")} ${plain ? "They stay as sources." : row.pages.length === 0 ? "Nothing was added to the course." : "Your files stay as sources."}` });
+  }
+
+  /** The plan a refine works on, if it still waits for its yes: the course's own plan, or the open plan for later concepts. */
+  private refineTarget(refine: RefineRow): { plan: CoursePlan; edits: PlanEdits; pages: string[] } | null {
+    const row = refine.target === "plan" ? planRow(this.o.db, refine.subject) : moreRows(this.o.db, refine.subject).find((m) => m.id === refine.moreId);
+    return row === null || row === undefined || row.status !== "ready" || row.plan === null ? null : { plan: row.plan, edits: row.edits, pages: row.pages };
+  }
+
+  /**
+   * Works the user's input into a plan that waits for its yes. The plan the user sees stays as it
+   * is until the refined one replaces it; then their earlier edits are carried to the concepts that
+   * remain, and what the refine added, changed and dropped is found by code and kept for the page.
+   */
+  private async runRefine(id: number): Promise<void> {
+    const refine = refineRow(this.o.db, id);
+    if (refine === null || refine.status !== "queued") return;
+    const { subject } = refine;
+    const learner = learnerContext(this.o.db);
+    if (learner === null) throw new Error("the first run is not done");
+    const subjectInfo = learner.subjects.find((s) => s.code === subject);
+    if (subjectInfo === undefined) throw new Error(`no subject ${subject}`);
+    const target = this.refineTarget(refine);
+    if (target === null) {
+      updateRefine(this.o.db, id, { status: "failed", note: "The plan changed before the refine could start, so nothing was changed. Your files stay as sources.", finishedAt: this.clock() });
+      return;
+    }
+    updateRefine(this.o.db, id, { status: "running", note: null });
+    this.changed();
+    const own = this.ownPages(subject);
+    const newPages = own.filter((p) => refine.sources.includes(p.id));
+    const imported = subjectInfo.mode === "course";
+    const size = imported ? importedSize(this.o.planSize) : planSize(this.o.planSize);
+    const result = await runRefinePlanner(
+      { call: this.callDeps(), sources: this.o.sources, readNote: readNoteTool(this.o.db, this.o.notes), ...(this.o.page === undefined ? {} : { page: this.o.page }) },
+      {
+        learner,
+        subject: subjectInfo,
+        goals: this.goalsOf(learner),
+        index: libraryIndex(this.o.db, this.o.notes),
+        text: refine.text,
+        newPages,
+        otherPages: own.filter((p) => !refine.sources.includes(p.id)),
+        current: { plan: target.plan, edits: target.edits },
+        ...(refine.target === "more" ? { soFar: this.courseSoFar(subject) } : {}),
+        maxConcepts: conceptsOf(target.plan).length + size.max,
+        ...(this.o.planSize === undefined ? {} : { tiny: true }),
+      },
+    );
+    if (result.ok) {
+      // The user may have changed edits while the planner worked: they are carried from the plan as it is now.
+      const now = this.refineTarget(refine);
+      if (now === null) {
+        updateRefine(this.o.db, id, { status: "failed", note: "The plan changed while the refine ran, so nothing was changed. Your files stay as sources.", finishedAt: this.clock() });
+        return;
+      }
+      const plan = mergedPlan(now.plan, result.value.plan);
+      const edits = carriedEdits(now.edits, plan, result.value.putBack);
+      const marks = refineMarks({ plan: now.plan, edits: now.edits }, plan, result.value.whatChanged);
+      const pages = [...new Set([...now.pages, ...refine.sources])];
+      const repairs = repairsOrNull(result.repairs);
+      if (refine.target === "plan") updatePlan(this.o.db, subject, { plan, edits, marks, pages, repairs });
+      else updateMore(this.o.db, refine.moreId as number, { plan, edits, marks, pages, repairs });
+      updateRefine(this.o.db, id, { status: "done", summary: result.value.whatChanged, callId: result.callId, finishedAt: this.clock() });
+      logEvent(this.o.db, "course_refine_done", { subject, refine: id, added: marks.added.length, changed: marks.changed.length, dropped: marks.dropped.length, repaired: result.repairs?.problems.length ?? 0 }, this.clock);
+      return;
+    }
+    updateRefine(this.o.db, id, { status: "failed", note: `The refine did not work out. ${this.longJobFailure(result, "Try again")} The plan is as it was, and your files stay as sources.`, finishedAt: this.clock() });
+  }
+
+  /** What an imported course has so far, so that a plan for new pages plans nothing twice, and what the user left out. */
+  private courseSoFar(subject: string): CourseSoFar {
+    const rows = conceptRows(this.o.db, subject);
+    const leftOut: string[] = [];
+    const collect = (plan: CoursePlan | null, edits: PlanEdits): void => {
+      if (plan === null) return;
+      for (const c of conceptsOf(plan)) if (edits.dropped.includes(c.key)) leftOut.push(c.title);
+      for (const a of plan.additions ?? []) if (!edits.added.includes(a.key)) leftOut.push(a.title);
+    };
+    const main = planRow(this.o.db, subject);
+    if (main !== null) collect(main.plan, main.edits);
+    for (const more of moreRows(this.o.db, subject)) if (more.status === "approved") collect(more.plan, more.edits);
+    for (const r of rows) if (r.status === "dropped") leftOut.push(r.title);
+    return {
+      concepts: rows.filter((r) => r.status !== "dropped").map((r) => ({ key: r.key, title: r.title, idea: r.entry.idea })),
+      leftOut,
+    };
+  }
+
+  /** All the learner's goals, in their order: every subject serves all of them. */
+  private goalsOf(learner: LearnerContext): PromptGoal[] {
+    return learner.goals.map((g) => ({ name: g.name, description: g.description, dueDate: g.dueDate, kind: g.kind, covers: g.covers }));
+  }
+
+  // ---- Writing -----------------------------------------------------------------------
+
+  private async runWrite(row: ConceptRow): Promise<void> {
+    const { db } = this.o;
+    const starts = row.attempts + 1;
+    setConceptState(db, row.subject, row.key, { status: "writing", attempts: starts, problem: null }, this.clock());
+    this.changed();
+
+    const plan = planRow(db, row.subject)?.plan;
+    if (plan === null || plan === undefined) throw new Error("the plan is missing");
+    const { input, ctx } = this.gather(row, plan);
+    const deps = { call: this.callDeps(), sources: this.o.sources, ...(this.o.page === undefined ? {} : { page: this.o.page }) };
+
+    // A general note made by a split (SN-8) may be written already: the trim of the older note failed, or the app closed
+    // after the note was committed. Then only the trim is left.
+    const olderId = row.entry.splitFrom ?? null;
+    const resuming = olderId !== null && this.o.notes.read(row.noteId) !== null;
+    if (!resuming) {
+      // One writer call. Code checks its output inside the call, and the call layer sends a refusal back to
+      // the writer once, so a result here has passed every check.
+      const written = await runWriter(deps, input, ctx);
+      if (!written.ok) {
+        this.settleFailure(row, this.failure(written, starts));
+        return;
+      }
+      const made = resultOf(written.value, ctx, written.author, written.callId);
+      const result = await this.o.notes.write({
+        draft: made.draft,
+        by: modelWriter(made.author),
+        what: `Add the note on ${row.title}`,
+        why: olderId === null ? `Written for the ${ctx.subjectName} course you approved, from your saved sources and the web.` : `Split out of the note ${olderId}, as a general note, for the ${ctx.subjectName} course you approved.`,
+        claims: made.claims,
+      });
+      logEvent(db, "note_committed", { id: row.noteId, commit: result.commit, claims: made.claims.claims.length }, this.clock);
+      this.o.onNoteCommitted?.(row.noteId);
+    }
+    if (olderId !== null) {
+      const trouble = await this.finishSplit(row, olderId, deps, starts);
+      if (trouble !== null) {
+        this.settleFailure(row, trouble);
+        return;
+      }
+    }
+    setConceptState(db, row.subject, row.key, { status: "done", problem: null }, this.clock());
+    // A note of a section studied before starts as known the moment it is written.
+    // A note of a course learned in class starts the moment it is written too: the class teaches it, not a lesson.
+    const started = startIfStudied(db, row.subject, row.key, this.clock) ?? startIfInClass(db, row.subject, row.key, this.clock);
+    if (started !== null) this.o.onConceptsStarted?.([started]);
+  }
+
+  /**
+   * What a failed writing call means for the note's row. An outage puts the note back in the queue without counting the start;
+   * the first ordinary failure puts it back for one more try; the second shows it as failed ("Try again" and "Drop" then apply).
+   */
+  private settleFailure(row: ConceptRow, f: { kind: Failure; text: string }): void {
+    const { db } = this.o;
+    if (f.kind === "paused") setConceptState(db, row.subject, row.key, { status: "queued", attempts: row.attempts }, this.clock());
+    else if (f.kind === "retry") setConceptState(db, row.subject, row.key, { status: "queued" }, this.clock());
+    else setConceptState(db, row.subject, row.key, { status: "failed", problem: f.text }, this.clock());
+  }
+
+  /**
+   * The rest of a split (SN-8), after the general note is written: if the older note was started, the general note starts too, on
+   * the day of the split (Learn does not teach it; Review asks about it soon); then the older note is trimmed to what the general
+   * note does not say and gains the general note as a prerequisite, committed with the note's history kept. Returns what went
+   * wrong, or null. It does nothing for a trim that is already done, so it is safe to run again.
+   */
+  private async finishSplit(row: ConceptRow, olderId: string, deps: WriterDeps, starts: number): Promise<{ kind: Failure; text: string } | null> {
+    const { db, notes } = this.o;
+    const older = notes.read(olderId);
+    const general = notes.read(row.noteId);
+    if (older === null || general === null) return null;
+    if (startedNoteIds(db).has(olderId)) {
+      const at = this.clock();
+      db.prepare("INSERT OR IGNORE INTO concept_starts (note_id, started_at, study_day, how, lesson_id) VALUES (?, ?, ?, 'split', NULL)").run(row.noteId, timestamp(at), studyDayOf(at));
+    }
+    if (older.prerequisites.includes(row.noteId)) return null;
+    const input = { older, olderClaims: notes.claimsOf(olderId), general };
+    const learnerCodes = new Set<string>([...(learnerContext(db)?.subjects.map((s) => s.code) ?? []), ...notes.list().map((n) => n.id.slice(0, n.id.indexOf("-")))]);
+    const ctx = trimContext(input, { notes, sources: this.o.sources, subjectCodes: learnerCodes, subjectCode: row.subject });
+    const trimmed = await runTrim(deps, input, ctx);
+    if (!trimmed.ok) return this.failure(trimmed, starts);
+    const made = resultOf(trimmed.value, ctx, trimmed.author, trimmed.callId);
+    const result = await notes.write({
+      draft: made.draft,
+      by: modelWriter(made.author),
+      what: `Trim the note on ${older.title} to what the general note ${general.id} does not say`,
+      why: `The general idea now has its own note, ${general.id} "${general.title}", so this note keeps only what is specific to the ${older.subject} course and builds on it.`,
+      meaningChanged: true,
+      claims: made.claims,
+    });
+    logEvent(db, "note_split_trimmed", { older: olderId, general: general.id, commit: result.commit }, this.clock);
+    this.o.onNoteCommitted?.(olderId);
+    return null;
+  }
+
+  /** What the writer is given, and what code checks its note against. */
+  private gather(row: ConceptRow, plan: CoursePlan): { input: WriterInput; ctx: WriterCheckContext } {
+    const { db, notes, sources } = this.o;
+    const learner = learnerContext(db);
+    if (learner === null) throw new Error("the first run is not done");
+    const rows = conceptRows(db, row.subject);
+    const byKey = new Map(rows.map((r) => [r.key, r]));
+    const concepts = new Map(conceptsOf(plan).map((c) => [c.key, c]));
+    const entry: PlanConcept = row.entry;
+
+    /** A plan reference as a note that exists: a written concept, or a note the Library had. */
+    const noteFor = (ref: string): { id: string; title: string; body: string } | null => {
+      const dep = byKey.get(ref);
+      const id = dep !== undefined ? (dep.status === "done" || dep.status === "existing" ? dep.noteId : null) : ref;
+      const note = id === null ? null : notes.read(id);
+      return note === null ? null : { id: note.id, title: note.title, body: stripAnchors(note.body) };
+    };
+
+    const prerequisites = entry.prerequisites.flatMap((ref) => {
+      const n = noteFor(ref);
+      return n === null ? [] : [{ id: n.id, title: n.title, summary: firstParagraph(n.body) }];
+    });
+    const parent = entry.kindOf === null ? null : noteFor(entry.kindOf);
+    const forward = plan.forwardLinks;
+    const passages = entry.passages.flatMap((p) => {
+      const record = sources.record(p.source);
+      const text = sources.text(p.source);
+      if (record === null || text === null) return [];
+      // Best effort: the passage's first words are the planner's, and may not be in the text word for word.
+      // Then the writer gets them as given, with the source's name, and looks the passage up itself.
+      const at = locateQuote(text, p.startsWith);
+      return [{ source: p.source, short: record.short, about: p.about, text: at === null ? p.startsWith : text.slice(at.start, at.start + PASSAGE_CHARS) }];
+    });
+    // What the yes pages decided about the user's own passages: left out for every note, or material for this one.
+    const note = (c: { source: string; startsWith: string; about: string }): PassageNote => ({ source: c.source, short: sources.record(c.source)?.short ?? c.source, startsWith: c.startsWith, about: c.about });
+    const choices = passageChoices(db, row.subject);
+    const all = notes.list();
+    const olderId = entry.splitFrom ?? null;
+    const older = olderId === null ? null : notes.read(olderId);
+    const subjectName = learner.subjects.find((s) => s.code === row.subject)?.name ?? row.subject;
+    const input: WriterInput = {
+      learner,
+      goals: this.goalsOf(learner),
+      subjectName,
+      noteId: row.noteId,
+      title: row.title,
+      idea: entry.idea,
+      terms: entry.terms,
+      kind: entry.kind,
+      keyInsight: entry.keyInsight ?? null,
+      depth: row.depth,
+      depthReason: row.depthReason,
+      prerequisites,
+      kindOf: parent === null ? null : { id: parent.id, title: parent.title },
+      passages,
+      setsUp: forward.filter((f) => f.earlier === row.key && byKey.has(f.later) && byKey.get(f.later)?.status !== "dropped").map((f) => ({ laterTitle: concepts.get(f.later)?.title ?? f.later, detail: f.detail })),
+      buildsOn: forward.flatMap((f) => {
+        if (f.later !== row.key) return [];
+        const n = noteFor(f.earlier);
+        return n === null ? [] : [{ earlierId: n.id, earlierTitle: n.title, detail: f.detail, text: n.body }];
+      }),
+      linkable: all.filter((n) => n.id !== row.noteId).map((n) => ({ id: n.id, title: n.title })),
+      origin: typeof (entry as Partial<PlanAddition>).reason === "string" ? "recommended" : learner.subjects.find((s) => s.code === row.subject)?.mode === "course" ? "pages" : "plan",
+      // A gap file is first place only for a concept whose planned passages come from it (the concepts it added).
+      ownPages: ownPagesOf(sources, row.subject, gapFileIds(db, row.subject), readableBy(db, row.subject, "writer")).map((p) => (p.forGaps && entry.passages.some((q) => q.source === p.id) ? { ...p, forGaps: false } : p)),
+      leftOut: choices.filter((c) => c.verdict === "left_out").map(note),
+      chosen: choices.filter((c) => c.verdict === "material" && c.conceptKey === row.key).map(note),
+      splitFrom:
+        older === null
+          ? null
+          : {
+              id: older.id,
+              title: older.title,
+              course: older.subject,
+              text: stripAnchors(older.body),
+              quotes: (notes.claimsOf(older.id)?.claims ?? []).flatMap((c) => (c.basis.kind === "quote" ? [{ source: c.basis.source, short: sources.record(c.basis.source)?.short ?? c.basis.source, quote: c.basis.quote }] : [])),
+            },
+    };
+    const codes = new Set<string>([...learner.subjects.map((s) => s.code), ...all.map((n) => n.id.slice(0, n.id.indexOf("-")))]);
+    // What the note being written again, or the note it is split from, already cites stays citable: taking a use away from a file
+    // stops new work from it and leaves the notes that rest on it as they are.
+    const mayWrite = readableBy(db, row.subject, "writer");
+    const cited = new Set([row.noteId, ...(older === null ? [] : [older.id])].flatMap((id) => (notes.claimsOf(id)?.claims ?? []).flatMap((c) => (c.basis.kind === "quote" ? [c.basis.source] : []))));
+    const ctx: WriterCheckContext = {
+      noteId: row.noteId,
+      notes,
+      sources,
+      mayCite: (source) => mayWrite(source) || cited.has(source.id),
+      plannedPrerequisites: prerequisites.map((p) => p.id),
+      subjectCodes: codes,
+      subjectName,
+      title: row.title,
+      subjectCode: row.subject,
+    };
+    return { input, ctx };
+  }
+}
+
+const stripAnchors = (body: string): string => body.replace(CLAIM_ANCHOR, "");
+
+/** The first paragraph of a note's text (before any bold label), shortened. */
+function firstParagraph(body: string): string {
+  const para = body.split(/\n\s*\n/)[0] ?? "";
+  return para.replace(/\s+/g, " ").trim().slice(0, 400);
+}
+
+/** A failed call, in plain words for the progress view. */
+function plainReason(outcome: string, reason: string): string {
+  switch (outcome) {
+    case "refused_shape":
+      return `The model's answer did not pass the app's checks, even after a rewrite (${reason.replace(/^the output was refused twice: /, "")}).`;
+    case "timeout":
+      return "It took too long and was stopped.";
+    default:
+      return `The model call failed (${reason}).`;
+  }
+}

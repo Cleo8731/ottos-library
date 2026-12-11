@@ -1,0 +1,137 @@
+// The ladders of a course's Practice, section by section, read-only: each entry with its way of practising and its rungs, and
+// each section with the buttons that plan its ladders. A concept added after the plan shows the way the app proposed for it, with
+// a menu that changes it. Shown in the Practice settings window and on the course's Practice page once the Practice plan has had its yes.
+import { Fold } from "../Fold.tsx";
+import { RowState, type RowTone } from "../TableParts.tsx";
+import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
+import { RUNG_KIND_LABEL, type EntryLadderView, type SectionLaddersView, type SubjectPracticeView } from "../../shared/practice.ts";
+
+/** A section's state, said in a tag after its name. A section whose ladders are planned has none: that is the usual state. */
+const STATE: Partial<Record<SectionLaddersView["status"], { text: string; tone: RowTone }>> = {
+  not_planned: { text: "Not planned yet", tone: "wait" },
+  waiting: { text: "Waiting", tone: "wait" },
+  planning: { text: "Planning", tone: "changed" },
+  failed: { text: "Did not work out", tone: "bad" },
+};
+
+/** `inWindow`: the ladders are a card of the Practice settings window, with a card's heading. */
+export function PracticeLadders({ practice, inWindow = false }: { practice: SubjectPracticeView; inWindow?: boolean }) {
+  if (practice.sections.length === 0) return null;
+  return (
+    <section className={inWindow ? "practice-ladders settings-window-section" : "practice-ladders"} aria-label="The ladders">
+      {inWindow ? (
+        <h3>The ladders</h3>
+      ) : (
+        <p className="setup-ask">
+          <span className="field-label">The ladders</span>
+        </p>
+      )}
+      <div className="ladder-list">
+        {practice.sections.map((s) => (
+          <SectionLadders key={s.section} practice={practice} section={s} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function SectionLadders({ practice, section }: { practice: SubjectPracticeView; section: SectionLaddersView }) {
+  const { subject } = practice;
+  const busy = section.status === "planning";
+  const missing = section.entries.some((e) => e.rungs === null);
+  const planMissing = useWork(`ladders-missing/${practice.subject}/${section.section}`);
+  const planAll = useWork(`ladders-all/${practice.subject}/${section.section}`);
+  const planFailure = planMissing.error ?? planAll.error;
+  const state = STATE[section.status];
+  return (
+    <Fold
+      id={`practice/${subject}/ladders/${section.section}`}
+      group={`practice/${subject}/ladders`}
+      heading="h4"
+      className="ladder-section"
+      title={
+        <>
+          {section.section}
+          <span className="count">({section.entries.length})</span>
+          {state !== undefined && <RowState tone={state.tone}>{state.text}</RowState>}
+        </>
+      }
+    >
+      {section.note !== null && <p className={section.status === "failed" ? "problem" : "muted"}>{section.note}</p>}
+      {section.status === "waiting" && section.note === null && <p className="muted">These ladders are planned in the background, when you start this section.</p>}
+      <div className="button-row">
+        {/* Plan it now plans only the entries that have no ladder; Plan this section again plans every entry of the section again. */}
+        {missing && (
+          <WorkButton className="quiet small" working={busy || planMissing.working} workingLabel="Planning…" failed={planMissing.error !== null} doneLabel="Started" disabled={planAll.working} onClick={() => void planMissing.run(() => window.otto.planPracticeSection(subject, section.section, "missing"))}>
+            Plan it now
+          </WorkButton>
+        )}
+        {(!missing || section.entries.some((e) => e.rungs !== null)) && (
+          <WorkButton className="quiet small" working={(busy && !missing) || planAll.working} workingLabel="Planning…" failed={planAll.error !== null} doneLabel="Started" disabled={busy || planMissing.working} onClick={() => void planAll.run(() => window.otto.planPracticeSection(subject, section.section, "all"))}>
+            Plan this section again
+          </WorkButton>
+        )}
+      </div>
+      {planFailure !== null && <WorkError>{planFailure}</WorkError>}
+      <ul>
+        {section.entries.map((e) => (
+          <EntryLadder key={e.key} practice={practice} entry={e} />
+        ))}
+      </ul>
+    </Fold>
+  );
+}
+
+function EntryLadder({ practice, entry }: { practice: SubjectPracticeView; entry: EntryLadderView }) {
+  const { subject } = practice;
+  return (
+    <li className="ladder-entry">
+      <p className="ladder-entry-name">
+        {entry.title}
+        {entry.kind === "capstone" && <span className="chip">capstone</span>}
+        {entry.rungs === null && <RowState tone="wait">Not planned yet</RowState>}
+      </p>
+      <p className="ladder-recipe muted">{entry.recipeText}</p>
+      {entry.recipeProposed && (
+        <div className="refined" role="status">
+          <p>You added this concept after the plan, so the app proposed how to practise it.</p>
+          <label className="depth">
+            <span className="visually-hidden">How {entry.title} is practised</span>
+            <select value="" onChange={(e) => void window.otto.setEntryRecipe(subject, entry.key, e.target.value)}>
+              <option value="" disabled>
+                Change how it is practised…
+              </option>
+              {practice.presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="quiet small" onClick={() => void window.otto.dismissRecipeNotice(subject, entry.key)}>
+            Keep it
+          </button>
+        </div>
+      )}
+      {/* A rung is one line of a small table: its number, its kind, then what it asks. */}
+      {entry.rungs !== null && (
+        <ol className="ladder-rungs">
+          {entry.rungs.map((r) => (
+            <li key={r.number}>
+              <span className="ladder-rung-number">
+                <span className="visually-hidden">Rung </span>
+                {r.number}
+              </span>
+              <span className="ladder-rung-kind">{RUNG_KIND_LABEL[r.kind]}</span>
+              <ul>
+                {r.items.map((item, i) => (
+                  <li key={i}>{item}</li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ol>
+      )}
+    </li>
+  );
+}

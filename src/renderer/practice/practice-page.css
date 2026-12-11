@@ -1,0 +1,500 @@
+/* The Practice page (PD-22): three lists side by side, two tiers each, rows the user picks from. Tokens come from styles.css. */
+
+/* The title at the left, the page's controls at the right, and on the lists the schedule cards between them (schedule.css), with no band
+   behind any of them. A card is a little taller than the title, so it grows downward and moves the
+   lists, never the title (the user, 2026-12-08). The title and the card start at the row's top; Filter is in the row's middle (below). */
+.practice-head {
+  --head-line: 36px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: var(--s5);
+  margin: 0 0 var(--s4);
+}
+
+.practice-page .panel .practice-head .mode-title {
+  grid-area: 1 / 1;
+  min-height: var(--head-line);
+  margin: 0;
+}
+
+/* Filter is level with the middle of the schedule card, as the card's arrows are, so the three read as one line of controls. */
+.practice-head-tools {
+  display: flex;
+  grid-area: 1 / 3;
+  align-self: center;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+
+/* Filter: a button and the small panel it opens under itself, right-aligned with the button. */
+.practice-filter {
+  position: relative;
+}
+
+.practice-filter-button,
+.practice-filter-button[data-changed="true"] {
+  border-color: var(--blue-edge);
+  color: var(--blue);
+}
+
+/* While only some subjects are shown, the button carries a dot, so a narrowed page is never forgotten. */
+.practice-filter-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+
+.practice-filter-panel {
+  position: absolute;
+  z-index: 11;
+  top: calc(100% + var(--s2));
+  right: 0;
+  display: grid;
+  gap: var(--s2);
+  min-width: 220px;
+  margin: 0;
+  padding: var(--s3);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+}
+
+.practice-filter-panel legend {
+  float: left;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+.practice-filter-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-2);
+  cursor: pointer;
+}
+
+.practice-filter-note {
+  margin: var(--s1) 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.practice-list {
+  margin: 0 0 34px;
+}
+
+.practice-list-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--edge);
+  font: var(--w-title) var(--fs-5) / 1.25 var(--serif);
+}
+
+/* A count after a heading: interface text, also where the heading is drawn in the title face. */
+.practice-count {
+  font: 400 var(--fs-3) / 1 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- The columns ---- */
+
+/* The columns' box measures its own width (not the window's), so the three columns stack when the page's panel is narrow. */
+.practice-columns-box {
+  margin: 0 0 var(--s7);
+  container-type: inline-size;
+}
+
+/* Each column is as tall as what it holds: a short list does not stretch to its neighbour's length. */
+.practice-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s6) var(--s5);
+}
+
+@container (min-width: 864px) {
+  .practice-columns {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Each list is its heading, then a card holding its groups. The heading stands above the card, larger than the goal titles inside it. */
+.practice-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+/* The column: a sunk tray holding the groups, parted by space alone. The tray takes the quiet sunk fill so the skill
+   cards in it (raised, --pop) stand out from it instead of white sitting on white, or tan on tan in Reading Room. */
+.practice-column-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--s5);
+  padding: var(--s3);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-bar);
+  background: var(--sunk);
+}
+
+/* A line saying a column has nothing to show: plain words on the column's tray, not a card, since it is not an item (the
+   same as Home's .home-empty). A grey card on the grey tray would be one fill on itself. */
+.practice-empty {
+  margin: 0;
+  padding: var(--s1) var(--s1) 0;
+  font-size: var(--fs-2);
+}
+
+/* A column's heading with its count, the largest words in the lists. It is as specific as the panels' heading rule (.panel h2) plus one class. */
+.practice-page .panel h2.practice-column-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0 var(--s1);
+  font: 600 var(--fs-5) / 1.25 var(--sans);
+}
+
+/* A group of entries (one goal's, or the rest) is a title with its entries under it, each entry a card of its own. A group has
+   no box and no line: inside a column's card, a third layer of boxes would crowd the words against the edges, and the space
+   between groups parts them. */
+.practice-tier {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+/* All mastered skills lists its entries in one tinted well, the entries as cards inside it. */
+.practice-well {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+}
+
+/* A goal's title: "For Test 2" at the left, its day at the right. It is smaller than the column's heading and larger than an
+   entry's name, so the three read in that order. */
+.practice-page .panel h3.practice-goal {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0 var(--s1);
+  color: var(--ink-soft);
+  font: var(--sub-heading);
+}
+
+.practice-goal-date {
+  flex: none;
+  color: var(--ink-2);
+  font: 500 var(--fs-1) / 1.3 var(--sans);
+}
+
+.practice-page .panel h3.practice-goal.practice-rest {
+  color: var(--ink-2);
+}
+
+.practice-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each entry is a card of its own inside its group's well. */
+.practice-row-line {
+  position: relative;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--pop);
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+.practice-row-line:has(.practice-row-open:is(:hover, :focus-visible):not(:disabled)) {
+  border-color: var(--blue-edge);
+}
+
+.practice-row-line:has(.practice-row-open:active:not(:disabled)) {
+  background: var(--hover);
+}
+
+/* The whole row is one button: its title and the bar and time at the right, the subject under it, and a chevron at the far right. A row that cannot start is the same shape without being a button. */
+.practice-row-open,
+.practice-row-body {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--s2) var(--s2) var(--s2) var(--s3);
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+.practice-row-open {
+  cursor: pointer;
+}
+
+.practice-row-open:disabled {
+  color: var(--ink-2);
+  cursor: default;
+}
+
+.practice-row-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* Line one: the title and its tags, across the row's whole width (they wrap). */
+.practice-row-title {
+  display: flex;
+  gap: var(--s2);
+}
+
+.practice-row-heading {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+
+.practice-row-name {
+  min-width: 0;
+  font: var(--card-name);
+  overflow-wrap: anywhere;
+}
+
+/* Line two: the subject, small and grey, cut short with an ellipsis when long; the rung bar and the time at its right. */
+.practice-row-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  line-height: 1.3;
+}
+
+.practice-row-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.practice-row-gauge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+}
+
+/* Wide enough for "~45 min", right-aligned, so the bars of a column end at one line whether a row has a time or not. */
+.practice-row-time {
+  min-width: 3.9em;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A row that cannot start: the warning tag and its button on line two, wrapping when the column is narrow. */
+.practice-row-meta.practice-row-fix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding-top: var(--s1);
+  overflow: visible;
+  white-space: normal;
+}
+
+.practice-row-fix .work-error {
+  margin: 0;
+}
+
+/* Shown when the row is pointed at or has the keyboard's focus; its place is kept so the row does not shift. */
+.practice-row-chevron {
+  flex: none;
+  color: var(--ink-2);
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease);
+}
+
+.practice-row-open:is(:hover, :focus-visible) .practice-row-chevron {
+  opacity: 1;
+}
+
+/* The ladder: a bar of segments, one for each rung, the rungs reached in the accent. It has no words; its label is for a screen reader. */
+.ladder {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ladder i {
+  width: 10px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hair-strong);
+}
+
+.ladder i.on {
+  background: var(--ladder-on, var(--blue));
+}
+
+/* A capstone stands apart from the skills by its tag. */
+.practice-row.capstone .chip {
+  border-color: var(--hair-strong);
+  background: var(--well);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* A column's foot ("All mastered skills" under Due, "Waiting to join New" under New): a link at the bottom right corner of the
+   column's card, with its count and a chevron. The columns are as tall as the tallest, so the foot is pushed to the card's lower
+   edge. Its words are underlined only under the pointer, in both themes. */
+.practice-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+
+.practice-foot-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 0 var(--s1);
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: 500 var(--fs-2) / 1.4 var(--sans);
+  cursor: pointer;
+}
+
+.practice-foot-words {
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--dur) var(--ease);
+}
+
+.practice-foot-link:hover .practice-foot-words {
+  text-decoration-color: currentColor;
+}
+
+.practice-foot-count {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.practice-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+}
+
+/* The row whose item is being opened (and written, when it was not yet): a small spinner and words beside its title. */
+.practice-row-opening {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  font-weight: 400;
+}
+
+.practice-problem {
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent);
+  border-radius: var(--r-control);
+  background: var(--bad-wash);
+}
+
+.practice-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 16px;
+  padding: 10px 16px;
+  border: 1px solid var(--blue-edge);
+  border-radius: var(--r-control);
+  background: var(--blue-wash);
+}
+
+.practice-notice p {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+/* Work the usage stop holds: the warning amber, with a pause icon, so it does not read as something left for the user to continue. */
+.practice-notice.paused {
+  border-color: var(--warn-edge);
+  background: var(--warn-wash);
+}
+
+.practice-notice-icon {
+  flex: none;
+  color: var(--warn);
+}
+
+.practice-holder h2 {
+  margin: 4px 0 0;
+  font: var(--w-title) var(--fs-6) / 1.15 var(--serif);
+}
+
+.practice-statement {
+  margin: 18px 0;
+  padding: 16px 20px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-bar);
+  background: var(--well);
+}
+
+
+/* Waiting to join New: each section names its course at the right, as a goal names its date. */
+
+.practice-waiting-subject {
+  flex: none;
+  color: var(--ink-2);
+  font: 500 var(--fs-1) / 1.3 var(--sans);
+}
+
+.practice-waiting-row .practice-row-body > button {
+  flex: none;
+}

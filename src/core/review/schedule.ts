@@ -1,0 +1,243 @@
+// The schedule: for each started concept that is scheduled, its memory state, its target, the due day the
+// record holds and today's recall (RD-1 to RD-12). The plan (plan.ts) and the writing queue read it.
+//
+// A concept's due day is stored on the lesson's start or the answer that last moved it, spread included
+// (RD-12), so it never wobbles when another concept is answered and moves θ. It is worked out again, and
+// stored again, only when what it was worked out for changes: the concept's target (a priority change, a
+// skip, a goal lifting it or its day passing), the goals' days, or whether the concept has a practice skill.
+import { systemClock, type Clock } from "../clock.ts";
+import type { StudyDb } from "../db.ts";
+import type { Depth } from "../../shared/courses.ts";
+import type { Priority } from "../../shared/review.ts";
+import { highestDepth } from "../librarian/lenses.ts";
+import { planRanks } from "../teach/order.ts";
+import { dayNumber, dayString } from "./days.ts";
+import { currentFit } from "./fit.ts";
+import { goalsCovering, readGoals, readStudyTime, readSubjects, limitFor, type GoalSetting, type SubjectSetting } from "./inputs.ts";
+import { loadHistories, memoryOf, moverOf, saveDue, type ConceptHistory, type StoredDue } from "./history.ts";
+import { dueDay, recallOn, type ConceptMemory, type ForgettingFit } from "./memory.ts";
+import { baseTarget, beforeGoalDay, chooseDueDay, chooseFirstReviewDay, effectiveTarget, firstReviewWindow, skipOffsets, type FirstReviewWindow } from "./targets.ts";
+import { loadTimingFit, subjectAverageMinutes, type TimingFit } from "./timing.ts";
+
+/** What the course plans say about a started concept. A note several courses hold has one record: Review's merged view of its lenses (SN-9). */
+export interface ConceptInfo {
+  noteId: string;
+  title: string;
+  /** The code of the course that stands for the note: the first that places it; while the note is scheduled, the one that sets its target. */
+  subject: string;
+  /** The codes of every course that holds the note (rows not dropped), the earliest place first; the note's id prefix when no plan holds it. */
+  subjects: string[];
+  /** The plan's key for the note in each course that holds it, by course code; a goal that covers only part of a course ticks concepts by this key (PD-41). */
+  keys: Record<string, string>;
+  /** The highest depth any of those courses gives the note (Reference, Recognize, Understand, then Apply). */
+  depth: Depth;
+  /** Its place in teaching order, the tie-break inside a subject's share (planRanks). */
+  teachingRank: number;
+}
+
+/**
+ * The started concepts with their courses and depth. A note held by several courses has one record: every course that holds
+ * it (rows not dropped; a note every course dropped keeps its dropped rows), and the highest depth among them (SN-9). A concept
+ * with no plan entry takes its subject from its id's prefix and Understand as its depth.
+ */
+export function loadConceptInfos(db: StudyDb): Map<string, ConceptInfo> {
+  const ranks = planRanks(db);
+  const rows = db
+    .prepare(
+      `SELECT cs.note_id AS note_id, pc.subject_code AS subject, pc.key AS key, pc.depth AS depth, pc.title AS title, pc.status AS status
+       FROM concept_starts cs LEFT JOIN plan_concepts pc ON pc.note_id = cs.note_id
+       LEFT JOIN subjects s ON s.code = pc.subject_code
+       ORDER BY cs.note_id, pc.position, s.position`,
+    )
+    .all() as { note_id: string; subject: string | null; key: string | null; depth: Depth | null; title: string | null; status: string | null }[];
+  const byNote = new Map<string, typeof rows>();
+  for (const r of rows) byNote.set(r.note_id, [...(byNote.get(r.note_id) ?? []), r]);
+  return new Map(
+    [...byNote].map(([noteId, all]) => {
+      const held = all.filter((r) => r.subject !== null);
+      const live = held.filter((r) => r.status !== "dropped");
+      const used = live.length > 0 ? live : held;
+      const prefix = noteId.replace(/-\d+$/, "");
+      const subjects = [...new Set(used.map((r) => r.subject as string))];
+      const info: ConceptInfo = {
+        noteId,
+        title: used[0]?.title ?? noteId,
+        subject: subjects[0] ?? prefix,
+        subjects: subjects.length > 0 ? subjects : [prefix],
+        keys: Object.fromEntries(used.flatMap((r) => (r.subject === null || r.key === null ? [] : [[r.subject, r.key] as const]))),
+        depth: highestDepth(used.flatMap((r) => (r.depth === null ? [] : [r.depth]))) ?? "Understand",
+        teachingRank: ranks.get(noteId) ?? Number.POSITIVE_INFINITY,
+      };
+      return [noteId, info];
+    }),
+  );
+}
+
+/** Everything the schedule reads, loaded once for a pass. */
+export interface ScheduleContext {
+  db: StudyDb;
+  clock: Clock;
+  /** The study day the schedule is read for, and its day number. */
+  today: string;
+  todayNumber: number;
+  subjects: Map<string, SubjectSetting>;
+  goals: GoalSetting[];
+  /** Minutes for each weekday; null while the user has set none. */
+  studyTime: number[] | null;
+  concepts: Map<string, ConceptInfo>;
+  histories: Map<string, ConceptHistory>;
+  /** The skip offset of each concept that has one. */
+  offsets: Map<string, number>;
+  /** The concepts that have a practice skill; a first review before a goal's day goes first to the ones that have none. */
+  skills: Set<string>;
+  /** θ as it stands now: the morning's, moved by today's answers (RD-5). */
+  fit: ForgettingFit;
+  timing: TimingFit;
+}
+
+export function loadScheduleContext(db: StudyDb, today: string, clock: Clock = systemClock): ScheduleContext {
+  const histories = loadHistories(db);
+  return {
+    db,
+    clock,
+    today,
+    todayNumber: dayNumber(today),
+    subjects: new Map(readSubjects(db).map((s) => [s.code, s])),
+    goals: readGoals(db),
+    studyTime: readStudyTime(db),
+    concepts: loadConceptInfos(db),
+    histories,
+    offsets: skipOffsets(db),
+    skills: new Set((db.prepare("SELECT DISTINCT note_id FROM practice_entries WHERE kind = 'skill' AND note_id IS NOT NULL").all() as { note_id: string }[]).map((r) => r.note_id)),
+    fit: currentFit(db, today, histories, clock),
+    timing: loadTimingFit(db),
+  };
+}
+
+/** A scheduled concept as of the context's day. */
+export interface ConceptSchedule extends ConceptInfo {
+  priority: Priority;
+  memory: ConceptMemory;
+  /** The target before the skip offset: the subject's, lifted by a dated goal that covers the concept. */
+  baseTarget: number;
+  /** A put-first goal that covers the concept is running (RD-16, PD-41): its review is packed in the first part of a full day. */
+  putFirst: boolean;
+  skipOffset: number;
+  /** The effective target (RD-11). */
+  target: number;
+  /** The due day the record holds, "YYYY-MM-DD", and how far the spread moved it. */
+  dueDay: string;
+  dueSpread: number;
+  /** Today's recall (RD-1). */
+  recall: number;
+  /** The last answer was a miss: a relearning review. */
+  relearn: boolean;
+}
+
+/**
+ * What a due day is worked out for: the target, the active goals' days, and whether the concept has a practice skill (which decides
+ * how early a first review before a goal's day goes). A different basis later means it is worked out again.
+ */
+const basisOf = (target: number, goalDates: readonly string[], skill: boolean): string => `${target.toFixed(4)}|${[...goalDates].sort().join(",")}|${skill ? "skill" : "no skill"}`;
+
+interface Pending {
+  info: ConceptInfo;
+  priority: Priority;
+  history: ConceptHistory;
+  memory: ConceptMemory;
+  base: number;
+  offset: number;
+  target: number;
+  goalDates: string[];
+  putFirst: boolean;
+  basis: string;
+  stored: StoredDue | null;
+}
+
+/**
+ * The schedule of every started concept that is scheduled: not in an Off subject, not at the Reference depth, in
+ * a subject the user has. A due day that is missing or was worked out for another basis is worked out now, in
+ * teaching order, and kept; the others are used as they are.
+ */
+export function schedulesOf(ctx: ScheduleContext): Map<string, ConceptSchedule> {
+  const pendings: Pending[] = [];
+  for (const history of ctx.histories.values()) {
+    const found = ctx.concepts.get(history.noteId);
+    if (found === undefined || found.depth === "Reference") continue;
+    // A note several courses hold is held to the strictest of them (SN-9, RD-54): the highest base target, which each course's
+    // priority and dated goals give. The course that sets it stands for the note (its priority gives the note's weight), and the goals
+    // of every course that holds the note keep its due day before their days.
+    const held = found.subjects.flatMap((code) => {
+      const course = ctx.subjects.get(code);
+      if (course === undefined) return [];
+      // Only the goals that cover this concept lift it, and only they keep its due day before their day (PD-41).
+      const goals = goalsCovering(ctx.goals, code, found.keys[code] === undefined ? null : [found.keys[code]], ctx.today);
+      const base = baseTarget(course.priority, goals);
+      return base === null ? [] : [{ course, goals, base }];
+    });
+    const strictest = held.reduce<(typeof held)[number] | undefined>((best, h) => (best === undefined || h.base > best.base || (h.base === best.base && !best.goals.some((g) => g.putFirst) && h.goals.some((g) => g.putFirst)) ? h : best), undefined);
+    if (strictest === undefined) continue;
+    const { course: subject, base } = strictest;
+    const goals = [...new Map(held.flatMap((h) => h.goals).map((g) => [g.id, g] as const)).values()];
+    const info: ConceptInfo = { ...found, subject: subject.code };
+    const offset = ctx.offsets.get(history.noteId) ?? 0;
+    const target = effectiveTarget(base, offset);
+    const goalDates = goals.map((g) => g.dueDate as string);
+    pendings.push({ info, priority: subject.priority, history, memory: memoryOf(history), base, offset, target, goalDates, putFirst: goals.some((g) => g.putFirst), basis: basisOf(target, goalDates, ctx.skills.has(history.noteId)), stored: moverOf(history).due });
+  }
+  pendings.sort((a, b) => a.info.teachingRank - b.info.teachingRank || (a.info.noteId < b.info.noteId ? -1 : 1));
+
+  // The minutes already held on each day by the reviews due then (the fresh ones first).
+  const held = new Map<number, number>();
+  const minutesOf = (p: Pending): number => subjectAverageMinutes(ctx.timing, p.info.subject);
+  const hold = (p: Pending, day: number): void => void held.set(day, (held.get(day) ?? 0) + minutesOf(p));
+  const isFresh = (p: Pending): boolean => p.stored !== null && p.stored.basis === p.basis;
+  for (const p of pendings) if (isFresh(p)) hold(p, dayNumber((p.stored as StoredDue).day));
+
+  const result = new Map<string, ConceptSchedule>();
+  const due = new Map<string, StoredDue>();
+  for (const p of pendings) if (isFresh(p)) due.set(p.info.noteId, p.stored as StoredDue);
+
+  // The due days to work out. The first reviews that must come before a goal's day are placed first, those of concepts with no
+  // practice skill ahead of the others (Practice already works on a concept with a skill before the goal), so they take the earliest
+  // days with room; the rest are spread around what those hold. The sort is stable, so each group keeps teaching order.
+  const load = { held: (day: number) => held.get(day) ?? 0, limit: (day: number) => limitFor(ctx.studyTime, dayString(day)) };
+  const work = pendings
+    .filter((p) => !isFresh(p))
+    .map((p) => {
+      const goalDays = p.goalDates.map(dayNumber);
+      const adjusted = beforeGoalDay(dueDay(p.memory, p.target, ctx.fit.theta), p.memory.moved, goalDays);
+      const window = firstReviewWindow({ due: adjusted.due, moved: p.memory.moved, today: ctx.todayNumber, goalDays, reviewed: p.history.answers.length > 0 });
+      return { p, goalDays, adjusted, window };
+    });
+  const group = (w: { p: Pending; window: FirstReviewWindow | null }): number => (w.window === null ? 2 : ctx.skills.has(w.p.info.noteId) ? 1 : 0);
+  work.sort((a, b) => group(a) - group(b));
+  for (const { p, goalDays, adjusted, window } of work) {
+    const choice =
+      window !== null
+        ? chooseFirstReviewDay({ window, due: adjusted.due, minutes: minutesOf(p), load })
+        : chooseDueDay({ due: adjusted.due, moved: p.memory.moved, minutes: minutesOf(p), ceiling: adjusted.ceiling, goalDays, load });
+    hold(p, choice.day);
+    const stored: StoredDue = { day: dayString(choice.day), spread: choice.spread, basis: p.basis };
+    saveDue(ctx.db, moverOf(p.history).mover, stored);
+    due.set(p.info.noteId, stored);
+  }
+
+  for (const p of pendings) {
+    const stored = due.get(p.info.noteId) as StoredDue;
+    result.set(p.info.noteId, {
+      ...p.info,
+      priority: p.priority,
+      memory: p.memory,
+      baseTarget: p.base,
+      putFirst: p.putFirst,
+      skipOffset: p.offset,
+      target: p.target,
+      dueDay: stored.day,
+      dueSpread: stored.spread,
+      recall: recallOn(p.memory, ctx.todayNumber, ctx.fit.theta),
+      relearn: p.memory.relearn,
+    });
+  }
+  return result;
+}

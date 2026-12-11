@@ -1,0 +1,116 @@
+[
+ {
+  "name": "blank-home",
+  "about": "Home when only the first run is done: one goal, one subject with no plan, and no Review, Practice or lessons yet",
+  "wait": 2500,
+  "scrollAll": true
+ },
+ {
+  "name": "blank-library-empty",
+  "about": "The Library with no course and no notes: one sentence and Add a course on the courses' side, and the graph's own sentence on the other",
+  "js": "await go('Library')",
+  "wait": 2500
+ },
+ {
+  "name": "blank-library-search-nothing",
+  "about": "The Library's search with a word that matches nothing: the empty result line, and the Filters button",
+  "js": "typeInto('.search-input','zebra'); await sleep(1200)",
+  "wait": 800
+ },
+ {
+  "name": "blank-library-filters",
+  "about": "The Library's Filters panel opened: written, not written yet, or both",
+  "js": "findBtn('Filters').click(); await sleep(500)",
+  "wait": 700
+ },
+ {
+  "name": "blank-learn-empty",
+  "about": "Learn with nothing to learn yet",
+  "js": "await go('Learn')",
+  "wait": 1500
+ },
+ {
+  "name": "blank-review-minutes-needed",
+  "about": "Review before the minutes are set: Daily review time, with its empty box and Start Review (not ready until a number is typed)",
+  "js": "await go('Review')",
+  "wait": 1500,
+  "expect": [
+   "Daily review time",
+   "Daily review time",
+   "Start Review"
+  ]
+ },
+ {
+  "name": "blank-review-dots",
+  "about": "The side bar with the keyboard on Review's three dots: the dots show at the right of Review (they show the same way on hover), the way into Review's settings",
+  "js": "document.querySelector('.sidebar .nav-settings[aria-label=\"Review settings\"]').focus(); await sleep(300)",
+  "wait": 600
+ },
+ {
+  "name": "blank-review-settings-open",
+  "about": "Review's three dots pressed: the Review settings window centred over the dimmed app, with its X, and the one Daily review time box (empty), with a question mark at its name that says what the minutes count",
+  "js": "await openPageSettings('Review')",
+  "wait": 800,
+  "expect": [
+   "Daily review time"
+  ]
+ },
+ {
+  "name": "blank-review-nothing-due",
+  "about": "The minutes typed and Start Review pressed with no notes yet: one centred sentence, Nothing is due for review today, and nothing else: no button, no second Review heading and no Goals link",
+  "js": "await closePageSettings(); await go('Review'); fill('#review-minutes-first', '20'); await sleep(300); await press('Start Review', 1500)",
+  "wait": 1200,
+  "expect": [
+   "Nothing is due for review today"
+  ]
+ },
+ {
+  "name": "blank-goals-tab",
+  "about": "The Goals page: the one goal opened (its kind and date), and the subject with its priority",
+  "js": "await go('Goals'); document.querySelector('.goal-item .goal-chevron').click(); await sleep(700)",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "What kind of goal is this"
+  ]
+ },
+ {
+  "name": "blank-practice-empty",
+  "about": "Practice before any course has had its yes",
+  "js": "await go('Practice')",
+  "wait": 1500
+ },
+ {
+  "name": "blank-explore",
+  "about": "Explore, which is not built yet (a placeholder page)",
+  "js": "await go('Explore')",
+  "wait": 1000
+ },
+ {
+  "name": "blank-settings-models",
+  "about": "Settings, its LLM tab: the model and effort for each job, the switch for the line that names the model that wrote a text, Codex and Claude usage",
+  "js": "await go('Settings')",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "blank-settings-models-jobs-open",
+  "about": "Settings, Models and options with every group of jobs opened: each job has a model menu, an effort menu and a button back to its default",
+  "js": "scrollPage(0); for (const b of document.querySelectorAll('.fold-button')) { if (b.getAttribute('aria-expanded')!=='true') { b.click(); await sleep(150); } } await sleep(600)",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "blank-theme-switched",
+  "about": "The Theme place: the other theme chosen with the round button; the whole window wears it at once, with no restart",
+  "js": "await go('Theme'); document.querySelector('[data-theme-option] input:not(:checked)').click(); await sleep(600)",
+  "wait": 800,
+  "expect": "Theme"
+ },
+ {
+  "name": "blank-theme-back",
+  "about": "The Theme place: the first theme chosen again, so the rest of the tour is in the look it started in",
+  "js": "document.querySelector('[data-theme-option] input:not(:checked)').click(); await sleep(600)",
+  "wait": 800
+ }
+]

@@ -1,0 +1,93 @@
+/* The sign-in to Claude, on Home's banner and in Settings > LLM (SignInControls.tsx). */
+
+/* Idle: the button, and under or beside it how the last try ended. */
+.sign-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+
+/* On Home's banner the button sits at the right end of the banner's sentence, as a banner's answers do, and how the last try
+   ended takes a line of its own under both. */
+.goal-banner .sign-in:not(.sign-in-waiting) {
+  display: contents;
+}
+
+.sign-in-banner .goal-banner-question {
+  flex: 1 1 0;
+  min-width: 50%;
+}
+
+.goal-banner .sign-in-notice {
+  flex: 1 0 100%;
+}
+
+.sign-in-notice {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+.sign-in-notice.problem {
+  color: var(--bad);
+}
+
+/* Waiting for the browser: the line on what to do, then one row with the code box, Send code and Cancel. On the banner it
+   takes a line of its own under the banner's sentence. */
+.sign-in.sign-in-waiting {
+  display: grid;
+  gap: var(--s2);
+}
+
+.goal-banner .sign-in-waiting {
+  flex: 1 0 100%;
+}
+
+.sign-in-status {
+  margin: 0;
+  font-size: var(--fs-2);
+}
+
+.sign-in-status .link-button {
+  margin-left: var(--s1);
+}
+
+/* The code box and its buttons stand the same height. */
+.sign-in-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--s2);
+  margin: 0;
+}
+
+.sign-in-code label {
+  align-self: center;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+.sign-in-code input {
+  flex: 0 1 300px;
+  min-width: 180px;
+  padding: 5px 10px;
+}
+
+/* Cancel ends the row on the right, away from Send code. */
+.sign-in-cancel {
+  margin-left: auto;
+}
+
+/* Settings: the status line, then the sign-in's button and, while it waits, its link, code box and Cancel. */
+.sign-in-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-top: var(--s3);
+}
+
+.sign-in-settings .sign-in-waiting {
+  flex: 1 0 100%;
+}

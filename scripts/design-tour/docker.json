@@ -1,0 +1,48 @@
+[
+ {
+  "name": "docker-code-box-starting",
+  "about": "A code item (Binary search) opened while Docker Desktop is stopped: the app starts it, and the code box says so itself in a plain line with a spinner, right above Run; the corner notice steps aside on this page so the words are not said twice",
+  "js": "await go('Practice'); await waitFor('.practice-row'); await openRow('Binary search'); await waitForText('Starting Docker Desktop', 8000)",
+  "wait": 800,
+  "expect": [
+   "Starting Docker Desktop so your code can run"
+  ]
+ },
+ {
+  "name": "docker-notice-elsewhere",
+  "about": "Back on the Practice lists while the start goes on (the fake Docker answers 9 seconds after it is opened): the notice in the window's bottom right corner says Docker Desktop is starting, on whatever page is open",
+  "js": "await backToLists(); await waitForText('which the app needs to run code', 4000)",
+  "wait": 400,
+  "expect": [
+   "Starting Docker Desktop",
+   "which the app needs to run code"
+  ]
+ },
+ {
+  "name": "docker-started",
+  "about": "The start ended: the corner notice says Docker Desktop is running for a few seconds",
+  "js": "await waitForText('Docker Desktop is running', 20000)",
+  "wait": 400,
+  "expect": [
+   "Docker Desktop is running."
+  ]
+ },
+ {
+  "name": "docker-code-box-after",
+  "about": "Binary search opened again after the start: the code box no longer waits for Docker, and Run can be pressed",
+  "js": "await openRow('Binary search'); await sleep(1500)",
+  "wait": 600,
+  "expect": [
+   "Run"
+  ]
+ },
+ {
+  "name": "docker-settings-running",
+  "about": "Settings > Checking code after the start: Docker Desktop is running, with no Start or Install button",
+  "js": "await go('Settings'); await press('Checking code', 1500)",
+  "wait": 600,
+  "expect": [
+   "Docker Desktop is running"
+  ]
+ }
+]

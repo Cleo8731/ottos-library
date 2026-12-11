@@ -1,0 +1,60 @@
+/* ---- The Theme place: one box for each theme and each size, chosen with a round button ---- */
+
+/* The choices of one group sit in one row of equal boxes (two themes, three sizes), at every size and window width the app
+   allows, so the sizes never wrap onto a second row. */
+.theme-choices {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* Each choice is a white card in its section's tray, as everywhere in the app. */
+.theme-choice {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  /* The boxes in a row share the tallest one's height; the name and its line stay at the top instead of spreading out. */
+  align-content: start;
+  gap: var(--s1) var(--s3);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--pop);
+  cursor: pointer;
+  transition:
+    border-color var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
+}
+
+.theme-choice:hover {
+  border-color: var(--blue-edge);
+}
+
+.theme-choice:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.theme-choice:has(input:checked) {
+  border-color: var(--blue);
+  background: var(--blue-wash);
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+
+.theme-choice input {
+  grid-row: 1 / span 2;
+  margin-top: 3px;
+}
+
+.theme-choice-name {
+  font-weight: 600;
+}
+
+.theme-choice-blurb {
+  grid-column: 2;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}

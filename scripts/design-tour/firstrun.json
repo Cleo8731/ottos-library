@@ -1,0 +1,103 @@
+[
+ {
+  "name": "firstrun-empty",
+  "about": "The first run, as a brand-new study folder opens it: Welcome, the line for opening a study record saved on another computer, About you, one empty goal row, no subject yet, and the disabled yes button with its reason",
+  "wait": 2500,
+  "scrollAll": true,
+  "expect": [
+   "Welcome to Otto's Library",
+   "Open a saved record",
+   "Add at least one course"
+  ]
+ },
+ {
+  "name": "firstrun-about-and-goal-typed",
+  "about": "About you and the first goal filled in: its name, a description that says what it covers and what was studied before, the Exam kind (which opens the date) and a date",
+  "js": "fill('#about-me','I am a nurse with a biology degree. I have never programmed, and I last did maths at school.'); fill('#first-goal-1-name','Certification exam'); fill('#first-goal-1-description','The exam covers the whole syllabus; I passed the first module last year.'); tick('Exam'); await sleep(300); fill('#first-goal-1-date','2027-02-15'); await sleep(500)",
+  "wait": 800
+ },
+ {
+  "name": "firstrun-second-goal",
+  "about": "A second goal row added with Add a goal, showing the move up, move down and remove buttons",
+  "js": "await press('Add a goal', 500); fill('#first-goal-2-name','Understand how databases work'); toMiddle(document.querySelector('#first-goal-2-name')); await sleep(300)",
+  "wait": 800
+ },
+ {
+  "name": "firstrun-add-subject-no-name",
+  "about": "Add this subject pressed with no name: the problem line under the form",
+  "js": "scrollPage('end'); await press('Add this course', 500)",
+  "wait": 800,
+  "expect": [
+   "Type the course's name first"
+  ]
+ },
+ {
+  "name": "firstrun-add-subject-imported-chosen",
+  "about": "The three kinds of course in the Add a subject form (Taught, Taught from your material, Learned in class), Learned in class chosen, with a name typed",
+  "js": "tick('Learned in class'); fill('#subject-name','Anatomy'); await sleep(400)",
+  "wait": 800
+ },
+ {
+  "name": "firstrun-subject-imported-needs-pages",
+  "about": "A course learned in class added: its card shows its kind, asks for pages (a drop area), asks which goals it serves, and the yes button explains that it needs a page first",
+  "js": "await press('Add this course', 900); scrollPage('end')",
+  "wait": 1000,
+  "scrollAll": true,
+  "expect": [
+   "at least one page"
+  ]
+ },
+ {
+  "name": "firstrun-subject-imported-files-added",
+  "about": "Four sample files given to the course learned in class: each file is listed with its state (taken, or not taken with a reason)",
+  "js": "await sleep(100)",
+  "setFiles": {
+   "selector": "input[type=file]",
+   "files": [
+    "{{FILES}}/sorting-lecture.md",
+    "{{FILES}}/week-3-notes.txt",
+    "{{FILES}}/reading.html",
+    "{{FILES}}/slides.docx"
+   ]
+  },
+  "wait": 3500,
+  "scrollAll": true
+ },
+ {
+  "name": "firstrun-subject-taught-added",
+  "about": "A taught subject added as well: its goal tick boxes, and the fold 'Add files of your own (optional)'",
+  "js": "scrollPage('end'); await press('Add a course', 500); fill('#subject-name','Biology'); await press('Add this course', 900); scrollPage('end')",
+  "wait": 1000,
+  "scrollAll": true
+ },
+ {
+  "name": "firstrun-files-fold-open",
+  "about": "The taught subject's optional files fold opened: its explanation and the drop area",
+  "js": "const f=[...document.querySelectorAll('details.subject-pages')].find((d)=>d.textContent.includes('optional')); toMiddle(f); if(!f.open) f.querySelector('summary').click(); await sleep(500)",
+  "wait": 800
+ },
+ {
+  "name": "firstrun-goal-ticked",
+  "about": "A goal ticked for a subject (Which goals does this serve?), and the yes button now ready",
+  "js": "for (const l of document.querySelectorAll('.subject-goal-list .goal-tick')) { const i=l.querySelector('input'); if(!i.checked) i.click(); } await sleep(500); scrollPage('end')",
+  "wait": 1000,
+  "expect": [
+   "Yes, plan my courses"
+  ]
+ },
+ {
+  "name": "firstrun-after-yes-error",
+  "about": "After the yes with model calls off, in the Library: each course's line in the list is washed red, since its planning stopped; the course's own page says so in a banner",
+  "js": "await press('Yes, plan my courses', 5000); await go('Library'); await waitForText('Add a course', 12000)",
+  "wait": 3000
+ },
+ {
+  "name": "firstrun-after-yes-error-home",
+  "about": "Home after the yes with model calls off: a banner for each course whose plan stopped, with Open",
+  "js": "await go('Home')",
+  "wait": 1500,
+  "expect": [
+   "planning stopped"
+  ]
+ }
+]

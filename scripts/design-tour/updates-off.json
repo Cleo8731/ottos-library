@@ -1,0 +1,45 @@
+[
+ {
+  "name": "updates-off-icon",
+  "about": "Automatic updates off: the app opens at once on Home, and the look found version 0.2.0, so the Update button shows in the title strip, at the left of the window's own three buttons, with nothing downloaded",
+  "js": "await waitFor(() => document.querySelector('.update-button') || null, 15000)",
+  "wait": 600,
+  "expect": ["Otto's", "Library"]
+ },
+ {
+  "name": "updates-off-settings",
+  "about": "Settings > Installation: Update automatically unticked, the line saying version 0.2.0 is out, Check now (which only looks) and Update now",
+  "js": "await go('Settings'); await press('Installation', 700)",
+  "wait": 400,
+  "expect": ["Update automatically", "Version 0.2.0 is out", "Check now", "Update now"]
+ },
+ {
+  "name": "updates-off-checked",
+  "about": "Check now pressed: it looks again and downloads nothing; the line still says version 0.2.0 is out",
+  "js": "await press('Check now', 1500)",
+  "wait": 300,
+  "same": true,
+  "expect": ["Version 0.2.0 is out", "Check now"]
+ },
+ {
+  "name": "updates-off-window",
+  "about": "The Update button pressed: the window says Update now downloads the update, takes a backup and closes the app, all in one step",
+  "js": "document.querySelector('.update-button').click(); await sleep(700)",
+  "wait": 300,
+  "expect": ["Update to version 0.2.0", "Update now downloads it", "Not now", "Update now"]
+ },
+ {
+  "name": "updates-off-downloading",
+  "about": "Update now pressed: the download runs in the window with its bar and percent, then the backup and the install follow by themselves",
+  "js": "await press('Update now', 2500)",
+  "wait": 200,
+  "expect": ["Downloading version 0.2.0"]
+ },
+ {
+  "name": "updates-off-installing",
+  "about": "The download done: the backup is taken, then the app would close and install (the fake installs nothing, so the window stays here)",
+  "js": "await waitFor(() => (document.body.innerText.includes('Taking a backup') ? true : null), 20000)",
+  "wait": 200,
+  "expect": ["Taking a backup"]
+ }
+]

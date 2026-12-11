@@ -1,0 +1,77 @@
+[
+ {
+  "name": "setup-git-screen",
+  "about": "The setup screen the app opens on when the computer has no git: what git is for, Install Git (Windows may ask for permission) and the link to install it by hand; no Check again, since the screen looks for git by itself",
+  "wait": 2500,
+  "expect": ["Install Git", "gitforwindows.org", "goes on by itself"]
+ },
+ {
+  "name": "setup-git-working",
+  "about": "Install Git pressed: its button shows it is working (the fake installer waits 6 seconds, then fails)",
+  "js": "await press('Install Git', 400)",
+  "wait": 1500,
+  "expect": ["Installing Git"]
+ },
+ {
+  "name": "setup-git-failed",
+  "about": "The install failed: winget's last line in plain words under the button, with the link still there",
+  "js": "await waitForText('Installer failed with exit code', 15000)",
+  "wait": 600,
+  "expect": ["Installer failed with exit code: 1603", "gitforwindows.org"]
+ },
+ {
+  "name": "setup-home-signed-out",
+  "about": "The second Install Git press works (the fake installer succeeds); the app starts in place and Home opens with the card that says Claude is not signed in, why it matters, and the Sign in to Claude button",
+  "js": "await press('Install Git', 400)",
+  "wait": 14000,
+  "expect": ["signed in. Lessons, questions", "Sign in to Claude"]
+ },
+ {
+  "name": "setup-settings-signed-out",
+  "about": "Settings, LLM tab: the Claude sign-in section with the status line, and the Sign in to Claude button",
+  "js": "await go('Settings'); toMiddle(heading('Claude sign-in'))",
+  "wait": 1200,
+  "expect": ["Claude sign-in", "Sign in to Claude"]
+ },
+ {
+  "name": "setup-signin-waiting",
+  "about": "Sign in to Claude pressed on Home: the card shows the browser opened, the link to the sign-in page, the code box and Cancel (the fake sign-in waits 6 seconds, then fails)",
+  "js": "await go('Home'); await press('Sign in to Claude', 400)",
+  "wait": 1500,
+  "expect": ["Sign in on claude.ai in your browser", "Shown a code?", "Cancel"]
+ },
+ {
+  "name": "setup-signin-code-typed",
+  "about": "A code typed into the code box, with Send code ready",
+  "js": "typeInto('#sign-in-code', 'abc123-example-code#state')",
+  "wait": 500,
+  "expect": ["Send code"]
+ },
+ {
+  "name": "setup-signin-failed",
+  "about": "The sign-in failed: the card shows what Claude's program said and the button to try again",
+  "js": "await waitForText('t work', 15000)",
+  "wait": 600,
+  "expect": ["work. Claude said", "Sign in to Claude"]
+ },
+ {
+  "name": "setup-signin-cancelled",
+  "about": "Cancel pressed while waiting: the card says the sign-in was stopped",
+  "js": "await press('Sign in to Claude', 400); await sleep(700); await press('Cancel', 900)",
+  "wait": 800,
+  "expect": ["Sign-in cancelled"]
+ },
+ {
+  "name": "setup-home-signed-in",
+  "about": "The sign-in worked (the fake sign-in succeeds on its third try): the card is gone from Home",
+  "js": "await press('Sign in to Claude', 400); await waitFor(() => !document.body.innerText.includes('Lessons, questions and practice problems'), 20000)",
+  "wait": 1200
+ },
+ {
+  "name": "setup-settings-signed-in",
+  "about": "Settings, LLM tab, after the sign-in: the section says Claude is signed in with the subscription and has no sign-in button",
+  "js": "await go('Settings'); toMiddle(heading('Claude sign-in'))",
+  "wait": 1200,
+  "expect": ["Claude is signed in with your claude.ai subscription"]
+ }
+]

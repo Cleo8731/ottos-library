@@ -1,0 +1,145 @@
+/* A course's Timetable (TimetablePage.tsx): banners for what waits, a row of tabs, and one box that holds the chosen table. The
+   tabs, the box and the table are the plan page's (plan-yes.css), the banners are Home's (goals.css); what is here is only the
+   page's own. Tokens come from styles.css. */
+
+/* ---- What waits for the user, over the tabs ---- */
+
+.timetable-asks {
+  margin-bottom: var(--s3);
+}
+
+/* A count after a banner's question, as after a tab's name. */
+.timetable-asks .plan-count {
+  margin-left: var(--s2);
+}
+
+.timetable-asks :is(select, input[type="date"]) {
+  min-height: 28px;
+  padding: 0 var(--s2);
+  font-size: var(--fs-1);
+}
+
+/* ---- The tables ---- */
+
+/* No row has a chevron, so a name starts at the cell's edge. A class's topics are in two groups, whose names have one: there the
+   plan page's indents hold. */
+.timetable-table:not(.grouped) :is(.plan-col-name, .plan-name) {
+  padding-left: var(--s3);
+}
+
+/* How many notes a topic starts: a number, read down its column. */
+.timetable-table :is(.tt-col-notes, .tt-notes) {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The names take the room the other columns leave. A day is one line, and so are a row's buttons. */
+.timetable-table :is(.tt-col-when, .tt-when) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+/* A row with no day shows the file's own words, which may be long. */
+.timetable-table .tt-when.tt-quiet {
+  white-space: normal;
+}
+
+.timetable-table :is(.tt-col-menu, .tt-menu) {
+  width: 1%;
+  padding-right: var(--s2);
+  padding-left: var(--s2);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* An exam's name and its goal's are short; what it covers is a line of the file, and gets the room they leave. */
+.timetable-table.is-exams .plan-col-name {
+  width: 24%;
+}
+
+.timetable-table .tt-goal {
+  width: 22%;
+  overflow-wrap: anywhere;
+}
+
+/* The file's own words, not a day the app uses, and a cell that says there is none. */
+.timetable-table .tt-quiet {
+  color: var(--ink-2);
+}
+
+/* What an exam covers takes two lines at most; the whole of it is the cell's tooltip. */
+.tt-two-lines {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* A row being typed, and the last row, which adds: a field fills its cell. */
+.timetable-table :is(.tt-edit-row, .tt-add-row) input[type="text"] {
+  width: 100%;
+  padding: 3px var(--s2);
+  border-radius: var(--r-small);
+}
+
+.timetable-table :is(.tt-edit-row, .tt-add-row) input[type="date"] {
+  padding: 2px var(--s2);
+  border-radius: var(--r-small);
+}
+
+.timetable-table .tt-buttons > button + button {
+  margin-left: var(--s2);
+}
+
+/* A shown row's buttons: "Start now", where the row has it, and the three dots, on one line at the cell's right. */
+.timetable-table .tt-row-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  vertical-align: middle;
+}
+
+.timetable-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+/* ---- Under the box: the files it was read from, and what is true of the whole timetable ---- */
+
+.timetable-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) 0 var(--s6);
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.timetable-foot p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.timetable-week-one,
+.timetable-foot .timetable-shift {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.timetable-week-one input[type="date"] {
+  padding: 2px var(--s2);
+  font-size: var(--fs-1);
+}
+
+.timetable-foot-actions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+}

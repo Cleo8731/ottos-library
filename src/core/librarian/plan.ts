@@ -1,0 +1,532 @@
+// The course plan's output shape (M28) and the checks code runs on it. The checks sit in
+// the shape's extra check, so a plan that fails goes back to the planner inside the same
+// call, once (R23), before anything reads it.
+import * as z from "zod/v4";
+import { defineShape } from "../calls/output-shape.ts";
+import { plannedFilesField } from "../materials/sort.ts";
+import type { SourceStore } from "../sources/store.ts";
+import { DEPTHS, type CoursePlan, type PlanAddition, type PlanConcept, type PlanEdits } from "../../shared/courses.ts";
+import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
+
+const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * The most concepts a plan may have, for a Taught course, an imported one and a refine alike: only a
+ * guard against a runaway answer, never a target. The size of a course is whatever the learner's goal,
+ * its date and what they know call for (a Taught course), or whatever their pages hold (an imported
+ * one), and the learner drops what they do not want on the yes page. The largest real case measured: 202
+ * concepts from 42 pages (2026-11-26). A plan over the guard is not thrown away: it is kept whole and shown, with a line
+ * saying so (repair.ts).
+ */
+export const MAX_CONCEPTS = 1000;
+
+/**
+ * Guards against a runaway answer, never sizes for a plan (the user, 2026-11-30: the same
+ * treatment as lessons, so none can read as a target). These shapes carry no maximum length or
+ * count, so the planner is told no size; `planRunawayProblems` alone checks these, and the planner
+ * meets one only when its answer is already broken. Each sits far above the largest real case in
+ * the two plans of a real study record measured on 2026-11-30 (the larger had 202 concepts from 42
+ * pages):
+ * - Any one piece of text: 6,000 characters (the longest, a summary, was 1,251).
+ * - Key terms of one concept: 20 (the most was 6; a written note's, 7).
+ * - References: 50 (the most was 6), for a plan and a refine's new ones alike.
+ * - Padding passages: 200 (the most was 14).
+ * - Recommended additions: 100 (the most was 4).
+ * The unsure passages and a concept's passages have no guard (the user, 2026-11-27).
+ */
+export const PLAN_TEXT_GUARD = 6000;
+export const TERMS_GUARD = 20;
+export const REFERENCES_GUARD = 50;
+export const PADDING_GUARD = 200;
+export const ADDITIONS_GUARD = 100;
+
+/** The list fields with a runaway guard on their count, by field name. */
+const COUNT_GUARDS: Readonly<Record<string, number>> = {
+  terms: TERMS_GUARD,
+  references: REFERENCES_GUARD,
+  newReferences: REFERENCES_GUARD,
+  padding: PADDING_GUARD,
+  additions: ADDITIONS_GUARD,
+};
+
+/** The runaway guards above, anywhere in a planner's answer (a plan, or a refine's own fields): one plain sentence each. */
+export function planRunawayProblems(value: unknown, path = ""): string[] {
+  const problems: string[] = [];
+  const walk = (v: unknown, at: string, field: string): void => {
+    if (typeof v === "string") {
+      if (v.length > PLAN_TEXT_GUARD) problems.push(`${at}: ${v.length} characters is far longer than any one piece of a plan needs (more than ${PLAN_TEXT_GUARD}); the answer looks broken.`);
+    } else if (Array.isArray(v)) {
+      const guard = COUNT_GUARDS[field];
+      if (guard !== undefined && v.length > guard) problems.push(`${at}: ${v.length} entries is far more than any plan needs (more than ${guard}); the answer looks broken.`);
+      v.forEach((x, i) => walk(x, `${at}.${i}`, field));
+    } else if (v !== null && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) walk(x, at === "" ? k : `${at}.${k}`, k);
+    }
+  };
+  walk(value, path, "");
+  return problems;
+}
+
+const passageSchema = (sourceHint: string) =>
+  z.object({
+    source: z.string().describe(sourceHint),
+    startsWith: z.string().min(8).describe("The passage's first 6 to 12 words, copied from the saved text (search_sources and read_source show it), so the writer can find the passage."),
+    about: z.string().min(3).describe("What this passage gives the note, in a few words."),
+  });
+
+/**
+ * What a concept's whyHere line is, as the planners are asked for it. The backfill of older plans (backfill-why-here.ts)
+ * asks for it in the same words, so a backfilled line matches what a planner writes today.
+ */
+export const WHY_HERE_DESCRIPTION = `One sentence, to the learner, on why this idea matters in this course, as "you" ("You need it to read effect sizes in the papers this course uses."). Write it for every concept, including one that reuses a note: the note itself is general, and this line is where the course's own reason lives.`;
+export const whyHereSchema = z.string().min(8).describe(WHY_HERE_DESCRIPTION);
+
+/** A concept of a plan. `sourceHint` says which saved sources a passage may name. */
+const conceptSchemaFor = (sourceHint: string, passagesRule: string) =>
+  z.object({
+    key: z.string().regex(KEY, "a key is lowercase words joined by dashes, such as past-tense, cell-division or two-pointers").describe("The plan's own short name for the concept, such as past-tense, cell-division or two-pointers."),
+    title: z.string().min(2).describe("The note's title, as a learner would search for it."),
+    idea: z.string().min(10).describe("One sentence: the single idea the note holds. Notes are small, one idea each."),
+    terms: z.array(z.string().min(1)).min(1).describe("Key terms; the first is the main one, used everywhere."),
+    kind: z.enum(["idea", "pattern"]).describe('"pattern" for a repeatable problem-solving or design pattern that has a key insight; "idea" for everything else.'),
+    keyInsight: z.string().optional().describe("For a pattern: the key insight, the one thing that makes the pattern work, in two sentences at most."),
+    depth: z.enum(DEPTHS).describe("The suggested depth: Recognize (say what it is and tell it from look-alikes), Understand (explain how and why), Apply (use it on unseen problems). Reference only for what is only looked up."),
+    depthReason: z.string().min(8).describe("Why this depth, in one sentence, from the goal and what the learner already knows."),
+    prerequisites: z.array(z.string()).describe("Concepts to study before this one: plan keys, or ids of notes the Library already has. Only real dependencies."),
+    kindOf: z.string().nullable().describe("The parent idea this is a kind of (a plan key or an existing note id), or null."),
+    existingNote: z.string().nullable().describe("The id of a note the Library already has for this same concept (nothing will be written), or null. Name it for a reused note too: the note is then part of this course, with its own depth and reason."),
+    // No cap on a concept's passages (the user, 2026-11-27; the most in a real plan was 6).
+    passages: z.array(passageSchema(sourceHint)).describe(passagesRule),
+    whyHere: whyHereSchema,
+    splitFrom: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "Only for a general concept that the Library already holds mixed into an older note, which is written for another course's specifics: the id of that older note. The app then writes this concept as a new general note and trims the older note to what is only about its own course. Null or left out otherwise.",
+      ),
+  });
+
+export const conceptSchema = conceptSchemaFor("The id of a source you saved with save_page, for example web-03.", "The saved passages the note should be written from. Required unless existingNote or splitFrom is set (a split concept is written from the older note and its sources).");
+
+/**
+ * The learner's own files, sifted (sifting.ts): what the planner judged padding, and what it was unsure about.
+ * The padding has a runaway guard (`PADDING_GUARD`); the unsure passages have no limit (the user, 2026-11-27).
+ */
+const siftingSchemas = (pageHint: string) => ({
+  padding: z
+    .array(
+      z.object({
+        source: z.string().describe(pageHint),
+        startsWith: z.string().min(8).describe("The passage's first 6 to 12 words, copied from the file's text, so the writer can find it."),
+        about: z.string().min(3).describe("What kind of padding it is, in a few words (for example: course promotion, author bio, anecdote)."),
+      }),
+    )
+    .optional()
+    .describe("Passages of the learner's files that are clearly padding for this learner: promotion, credentials and bios, anecdotes, examples only there for the writing. The learner is not asked about these. Empty if none."),
+  unsure: z
+    .array(
+      z.object({
+        key: z.string().regex(KEY, "a key is lowercase words joined by dashes").describe("A short name for the passage, such as intro-story."),
+        source: z.string().describe(pageHint),
+        startsWith: z.string().min(8).describe("The passage's first 6 to 12 words, copied from the file's text."),
+        summary: z.string().min(10).describe("A short quote or a summary of the passage, so the learner can see what it is."),
+        reason: z.string().min(10).describe('One sentence to the learner, in plain words, saying why you cannot tell if it is worth teaching them ("This story may be decoration, or it may show the idea at work.").'),
+        concept: z.string().describe("The key of the concept in your plan whose note this passage would go into if the learner says yes. A passage that fits no concept of the plan is not worth asking about: leave it out."),
+      }),
+    )
+    .optional()
+    .describe("Passages you cannot tell are material or padding for this learner. Only passages you are really unsure about. The learner ticks the ones to teach. Empty if none."),
+});
+
+const ownFileSifting = siftingSchemas("The id of one of the learner's own files, for example yours-02.");
+
+/**
+ * The planner's "Studied before" mark on a section (M27): its reason to the user, or null. The yes page shows it as a tick the user can
+ * change; a ticked section's concepts start as known when their notes are written (studied.ts).
+ */
+export const studiedBeforeField = z
+  .string()
+  .min(10)
+  .nullable()
+  .optional()
+  .describe(
+    'Give this for every section. Whether the learner has studied this section before, judged from their own words (what they say about themselves, and the names and descriptions of their goals): one sentence to them, as "you", saying why you think so ("Your goal says the final tests only Part 4, so you studied Parts 1 to 3 for the earlier exams."), or null when nothing they said shows it.',
+  );
+
+export const planSchema = z.object({
+  summary: z.string().min(20).describe("What the course covers, how many concepts it has and why that is a sensible size for the learner's goal and date."),
+  references: z.array(z.object({ title: z.string().min(2), url: z.string().min(8) })).min(1).describe("The tables of contents and syllabi you used as references."),
+  sections: z
+    .array(z.object({ title: z.string().min(2), concepts: z.array(conceptSchema).min(1), studiedBefore: studiedBeforeField }))
+    .min(1)
+    .describe("The sections in teaching order, each with its concepts in teaching order."),
+  forwardLinks: z
+    .array(z.object({ earlier: z.string(), later: z.string(), detail: z.string().min(8) }))
+    .describe('Each place where an earlier concept should deliberately set up a detail a later one needs: the earlier concept\'s key, the later concept\'s key, and the exact detail, example or notation. Empty if none.'),
+  // Only when the learner gave this subject files of their own.
+  padding: ownFileSifting.padding,
+  unsure: ownFileSifting.unsure,
+  files: plannedFilesField,
+});
+
+// ---- The plan of an imported course (M27) --------------------------------------------------
+
+/** A concept the user's pages teach: it names the pages it comes from. */
+const pageConceptSchema = conceptSchemaFor(
+  "The id of one of the user's pages that the planner was given, for example yours-02. Name only those.",
+  "Where in the user's pages this concept is taught: at least one passage, so the writer can write it from the pages first. Required unless existingNote or splitFrom is set.",
+);
+
+/** A concept the pages need but never teach (a recommended addition): written from the web if the user ticks it. */
+const additionSchema = conceptSchema.omit({ passages: true, existingNote: true, splitFrom: true }).extend({
+  reason: z
+    .string()
+    .min(10)
+    .describe('One sentence to the user, in plain words, saying why their course needs it ("Your pages use the quadratic formula in every example but never explain it."). Address them as "you"; never write "the learner".'),
+});
+
+const pageSections = (min: number) =>
+  z
+    .array(z.object({ title: z.string().min(2), concepts: z.array(pageConceptSchema).min(1), studiedBefore: studiedBeforeField }))
+    .min(min)
+    .describe("The concepts the user's pages teach, in sections, in teaching order: what builds on what, following the pages' own order where that works.");
+
+const pageSifting = siftingSchemas("The id of one of the user's pages that the planner was given, for example yours-02. Name only those.");
+
+const additionsField = z
+  .array(additionSchema)
+  .describe(
+    "Recommended additions: whole concepts the pages assume or clearly need but never teach (a missing prerequisite, for example). Only major gaps; a term or a detail that the pages use without explaining is not an addition. Usually none or a few. Empty if none.",
+  );
+
+/** The plan of an imported course: the concepts the pages teach, the recommended additions, and any forward links. */
+export const importedPlanSchema = z.object({
+  summary: z.string().min(20).describe("What the user's pages teach and how many concepts that makes, in plain words to the user."),
+  sections: pageSections(1),
+  forwardLinks: planSchema.shape.forwardLinks,
+  additions: additionsField,
+  ...pageSifting,
+  files: plannedFilesField,
+});
+
+/** The plan for the concepts that pages added later bring. It may be empty: the pages may bring nothing new. */
+export const moreConceptsSchema = z.object({
+  summary: z.string().min(10).describe("What the new pages bring that the course does not have yet, in plain words to the user; or that they bring nothing new."),
+  sections: pageSections(0),
+  additions: additionsField,
+  ...pageSifting,
+});
+
+/** The plan for the concepts a refine adds to a planned (Taught) course: written from saved pages, so a concept names saved sources. It may be empty. */
+export const taughtMoreSchema = z.object({
+  summary: z.string().min(10).describe("What the new concepts are and why the learner's input called for them, in plain words to the learner; or that the input brings nothing the course lacks."),
+  sections: z
+    .array(z.object({ title: z.string().min(2), concepts: z.array(conceptSchema).min(1), studiedBefore: studiedBeforeField }))
+    .describe("The new concepts, in sections in teaching order. Empty when the input brings nothing new."),
+  padding: ownFileSifting.padding,
+  unsure: ownFileSifting.unsure,
+});
+
+interface ImportedOutput {
+  summary: string;
+  sections: CoursePlan["sections"];
+  forwardLinks?: CoursePlan["forwardLinks"];
+  additions: Omit<PlanAddition, "passages" | "existingNote" | "splitFrom">[];
+  padding?: CoursePlan["padding"];
+  unsure?: CoursePlan["unsure"];
+  files?: CoursePlan["files"];
+}
+
+/** The stored plan from an imported planner's answer: no web references, and additions with no passages. */
+export function importedPlanOf(out: ImportedOutput): CoursePlan {
+  return {
+    summary: out.summary,
+    references: [],
+    sections: out.sections,
+    forwardLinks: out.forwardLinks ?? [],
+    additions: out.additions.map((a) => ({ ...a, passages: [], existingNote: null, splitFrom: null })),
+    padding: out.padding ?? [],
+    unsure: out.unsure ?? [],
+    ...(out.files === undefined ? {} : { files: out.files }),
+  };
+}
+
+/** One note of the Library as a planner is told about it: enough to tell it from a look-alike, and to read it in full with `read_note`. */
+export interface LibraryIndexEntry {
+  id: string;
+  title: string;
+  terms: string[];
+  /** The note's main statement (its first paragraph); for a note not written yet, the plan's one-sentence idea. Empty when not known. */
+  statement?: string;
+  /** False for a concept of an approved plan whose note is not written yet. A note is written unless this says otherwise. */
+  written?: boolean;
+  /** The codes of the courses that have a row for the note, of any status (a course has one row for a note), so a course is not given a note it already has. */
+  courses?: string[];
+}
+
+/** The parts of a plan's check context that come from the Library's index: the same for every planner. */
+export function libraryChecks(index: readonly LibraryIndexEntry[], subject: string): Pick<PlanCheckContext, "existing" | "existingTerms" | "unwritten" | "ownNotes"> {
+  return {
+    existing: new Map(index.map((n) => [n.id, n.title])),
+    existingTerms: new Map(index.map((n) => [n.id, n.terms[0] ?? ""])),
+    unwritten: new Set(index.filter((n) => n.written === false).map((n) => n.id)),
+    ownNotes: new Set(index.filter((n) => n.courses?.includes(subject) === true).map((n) => n.id)),
+  };
+}
+
+export interface PlanCheckContext {
+  subject: string;
+  /** The notes the Library already has: id to title. */
+  existing: ReadonlyMap<string, string>;
+  /** The main term of each of those notes, by id; without it only titles are compared. */
+  existingTerms?: ReadonlyMap<string, string>;
+  /** The ids of the notes that are concepts of an approved plan, not written yet: they may be reused, never split. */
+  unwritten?: ReadonlySet<string>;
+  /** The ids of the notes this subject already holds in its own plans: it never reuses one again. */
+  ownNotes?: ReadonlySet<string>;
+  sources: SourceStore;
+  /** The fewest and most concepts the plan may have (not counting recommended additions). */
+  size: { min: number; max: number };
+  /** An imported course: the ids of the user's pages; every concept's passages must name these and no other source. Absent for a planned course. */
+  pages?: ReadonlySet<string>;
+  /** Concepts the subject already has, plan key to title: not planned again, but a prerequisite may name them. */
+  taken?: ReadonlyMap<string, string>;
+}
+
+/** Every concept of a plan in teaching order. */
+export function conceptsOf(plan: Pick<CoursePlan, "sections">): PlanConcept[] {
+  return plan.sections.flatMap((s) => s.concepts);
+}
+
+/** The first cycle among the prerequisites of plan concepts, as keys in order, or null. */
+export function prerequisiteLoop(concepts: readonly Pick<PlanConcept, "key" | "prerequisites">[]): string[] | null {
+  const byKey = new Map(concepts.map((c) => [c.key, c]));
+  const state = new Map<string, "visiting" | "done">();
+  const path: string[] = [];
+  const visit = (key: string): string[] | null => {
+    if (state.get(key) === "done") return null;
+    if (state.get(key) === "visiting") return [...path.slice(path.indexOf(key)), key];
+    state.set(key, "visiting");
+    path.push(key);
+    for (const next of byKey.get(key)?.prerequisites ?? []) {
+      if (!byKey.has(next)) continue;
+      const loop = visit(next);
+      if (loop !== null) return loop;
+    }
+    path.pop();
+    state.set(key, "done");
+    return null;
+  };
+  for (const c of concepts) {
+    const loop = visit(c.key);
+    if (loop !== null) return loop;
+  }
+  return null;
+}
+
+const normName = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
+
+/** The Library's notes by the names a concept can match them by: each note's title and main term, lower-cased. */
+export function libraryNames(ctx: PlanCheckContext): Map<string, string[]> {
+  const byName = new Map<string, string[]>();
+  const add = (name: string, id: string): void => {
+    if (name === "") return;
+    const ids = byName.get(name) ?? [];
+    if (!ids.includes(id)) byName.set(name, [...ids, id]);
+  };
+  for (const [id, title] of ctx.existing) {
+    add(normName(title), id);
+    add(normName(ctx.existingTerms?.get(id) ?? ""), id);
+  }
+  return byName;
+}
+
+/**
+ * The Library notes whose title or main term is the concept's title or main term, ignoring case, and that the
+ * concept does not name (as a prerequisite, as the idea it is a kind of, or in `splitFrom`): the notes it may be
+ * a copy of (SN-7). Empty when the concept names every such note.
+ */
+export function unnamedLookAlikes(c: PlanConcept, library: ReadonlyMap<string, string[]>): string[] {
+  const named = new Set<string>([...c.prerequisites, ...(c.kindOf === null ? [] : [c.kindOf]), ...((c.splitFrom ?? null) === null ? [] : [c.splitFrom as string])]);
+  const matches = new Set<string>();
+  for (const name of [normName(c.title), normName(c.terms[0] ?? "")]) for (const id of library.get(name) ?? []) matches.add(id);
+  return [...matches].filter((id) => !named.has(id));
+}
+
+/** The planner-facing message of the code check on the three moves (SN-7), in plain words. */
+function movesProblems(c: PlanConcept, here: string, library: ReadonlyMap<string, string[]>, ctx: PlanCheckContext): string[] {
+  return unnamedLookAlikes(c, library).map(
+    (id) =>
+      `${here} looks like the Library's note ${id} ("${ctx.existing.get(id) ?? id}"): its title or main term is the same. Pick one of three moves. Reuse it: set existingNote to "${id}" if that note already holds what this course needs. Specialize it: keep this concept only for the facts that are new in this course, give it its own title and main term, and name "${id}" under prerequisites. Split it: set splitFrom to "${id}" if that note mixes the general idea with the specifics of the course it was written for, and this concept is the general idea.`,
+  );
+}
+
+/**
+ * Everything wrong with a plan, one plain sentence each; empty when the plan passes.
+ * A passage is only a pointer for the writer, who can search the saved sources itself, and
+ * its first words are not checked against the saved text (M33). With `lenient` (the
+ * planner's rewrite) a passage whose source was never saved is not a problem either: code
+ * drops it afterwards (`withoutLostPassages`) instead of failing the whole plan.
+ */
+export function planProblems(plan: CoursePlan, ctx: PlanCheckContext, lenient = false): string[] {
+  const problems: string[] = [];
+  const concepts = conceptsOf(plan);
+  const additions = plan.additions ?? [];
+  const everything: PlanConcept[] = [...concepts, ...additions];
+  const keys = new Set<string>();
+  for (const c of everything) {
+    if (keys.has(c.key)) problems.push(`The key "${c.key}" is used for two concepts; each concept needs its own key.`);
+    if (ctx.taken?.has(c.key) === true) problems.push(`The key "${c.key}" is already used by a concept the course has ("${ctx.taken.get(c.key)}"); give a new concept its own key.`);
+    keys.add(c.key);
+  }
+  if (concepts.length < ctx.size.min || concepts.length > ctx.size.max) {
+    problems.push(`The plan has ${concepts.length} concepts; it must have between ${ctx.size.min} and ${ctx.size.max}.`);
+  }
+  problems.push(...planRunawayProblems(plan));
+
+  const library = libraryNames(ctx);
+  const takenTitles = new Map([...(ctx.taken ?? [])].map(([key, title]) => [title.trim().toLowerCase(), title]));
+  const known = (ref: string): boolean => keys.has(ref) || ctx.existing.has(ref) || ctx.taken?.has(ref) === true;
+  everything.forEach((c) => {
+    const here = `Concept "${c.key}"`;
+    const planned = takenTitles.get(c.title.trim().toLowerCase());
+    if (planned !== undefined) problems.push(`${here} has the title of "${planned}", which the course already has; plan only what is new.`);
+    for (const p of c.prerequisites) {
+      if (p === c.key) problems.push(`${here} lists itself as a prerequisite.`);
+      else if (!known(p)) problems.push(`${here} has the prerequisite "${p}", which is neither a concept in the plan nor a note in the Library.`);
+    }
+    if (new Set(c.prerequisites).size !== c.prerequisites.length) problems.push(`${here} lists a prerequisite twice.`);
+    if (c.kindOf !== null && (c.kindOf === c.key || !known(c.kindOf))) problems.push(`${here} is a kind of "${c.kindOf}", which is not another concept in the plan or a note in the Library.`);
+    if (c.existingNote !== null && !ctx.existing.has(c.existingNote)) problems.push(`${here} names the existing note "${c.existingNote}", which the Library does not have.`);
+    if (c.existingNote !== null && ctx.ownNotes?.has(c.existingNote) === true) problems.push(`${here} names the existing note "${c.existingNote}", which this course already holds; name that note under prerequisites instead.`);
+    if (c.existingNote === null) {
+      problems.push(...movesProblems(c, here, library, ctx));
+      const split = (c.splitFrom ?? null) !== null;
+      if (split && !ctx.existing.has(c.splitFrom as string)) problems.push(`${here} is split from the note "${c.splitFrom}", which the Library does not have.`);
+      else if (split && ctx.unwritten?.has(c.splitFrom as string) === true) problems.push(`${here} is split from the note "${c.splitFrom}", which is not written yet; only a written note can be split. Reuse it or specialize it instead.`);
+      if (c.passages.length === 0 && !split && !lenient && ctx.pages === undefined) problems.push(`${here} names no saved passage to write from; save a page and name a passage, or set existingNote.`);
+      if (ctx.pages !== undefined && !split && concepts.includes(c) && c.passages.length === 0) problems.push(`${here} names no passage of your pages; a concept in this course comes from the pages, so name where they teach it.`);
+    } else if ((c.splitFrom ?? null) !== null) {
+      problems.push(`${here} names an existing note and is also split from a note; a concept does one or the other.`);
+    }
+    if (c.kind === "pattern" && (c.keyInsight ?? "").trim().length < 20) problems.push(`${here} is a pattern, so it needs a key insight of a sentence or two.`);
+    for (const p of lenient && ctx.pages === undefined ? [] : c.passages) {
+      if (ctx.pages !== undefined) {
+        if (!ctx.pages.has(p.source)) problems.push(`${here} names the source "${p.source}", which is not one of your pages; name only these: ${[...ctx.pages].join(", ")}.`);
+        continue;
+      }
+      const record = ctx.sources.record(p.source);
+      const text = record === null ? null : ctx.sources.text(p.source);
+      if (record === null || text === null) {
+        problems.push(`${here} names the source "${p.source}", which has not been saved; use only ids that save_page gave you.`);
+      }
+    }
+  });
+  for (const a of additions) {
+    if (a.existingNote !== null || a.passages.length > 0) problems.push(`The recommended addition "${a.key}" must have no existing note and no passages.`);
+  }
+
+  const splitNotes = new Set<string>();
+  for (const c of everything) {
+    if ((c.splitFrom ?? null) === null) continue;
+    if (additions.includes(c as PlanAddition)) problems.push(`The recommended addition "${c.key}" cannot be split from a note.`);
+    if (splitNotes.has(c.splitFrom as string)) problems.push(`Two concepts are split from the note "${c.splitFrom}"; split a note into one general concept only.`);
+    splitNotes.add(c.splitFrom as string);
+  }
+
+  const loop = prerequisiteLoop(everything);
+  if (loop !== null) problems.push(`The prerequisites form a loop: ${loop.join(" -> ")}. A concept cannot need something that needs it.`);
+
+  const position = new Map(concepts.map((c, i) => [c.key, i]));
+  const seenLinks = new Set<string>();
+  for (const f of plan.forwardLinks) {
+    const a = position.get(f.earlier);
+    const b = position.get(f.later);
+    if (a === undefined || b === undefined) problems.push(`The forward link from "${f.earlier}" to "${f.later}" names a concept that is not in the plan.`);
+    else if (a >= b) problems.push(`The forward link from "${f.earlier}" to "${f.later}" must go from an earlier concept to a later one.`);
+    const id = `${f.earlier}>${f.later}`;
+    if (seenLinks.has(id)) problems.push(`The forward link from "${f.earlier}" to "${f.later}" is listed twice.`);
+    seenLinks.add(id);
+  }
+
+  problems.push(...siftingProblems(plan, ctx, new Set(concepts.map((c) => c.key))));
+
+  for (const id of ctx.existing.keys()) if (!NOTE_ID_PATTERN.test(id)) problems.push(`The Library note id "${id}" is malformed.`);
+  return problems;
+}
+
+/** What is wrong with the plan's padding and unsure passages: each must name one of the user's own files, and an unsure one a concept of this plan. */
+function siftingProblems(plan: CoursePlan, ctx: PlanCheckContext, conceptKeys: ReadonlySet<string>): string[] {
+  const problems: string[] = [];
+  const isOwnFile = (id: string): boolean => (ctx.pages !== undefined ? ctx.pages.has(id) : ctx.sources.record(id)?.kind === "yours");
+  const hint = ctx.pages !== undefined ? `name only these: ${[...ctx.pages].join(", ")}` : "name only files the learner gave";
+  for (const p of plan.padding ?? []) {
+    if (!isOwnFile(p.source)) problems.push(`The padding passage "${p.startsWith}" names the source "${p.source}", which is not one of the learner's files; ${hint}.`);
+  }
+  const seen = new Set<string>();
+  for (const u of plan.unsure ?? []) {
+    if (seen.has(u.key)) problems.push(`The key "${u.key}" is used for two unsure passages; give each its own key.`);
+    seen.add(u.key);
+    if (!isOwnFile(u.source)) problems.push(`The unsure passage "${u.key}" names the source "${u.source}", which is not one of the learner's files; ${hint}.`);
+    if (!conceptKeys.has(u.concept)) problems.push(`The unsure passage "${u.key}" names the concept "${u.concept}", which is not a concept of this plan. Name a concept of the plan, or leave the passage out.`);
+  }
+  return problems;
+}
+
+/** The plan without the passages whose source was never saved. */
+export function withoutLostPassages(plan: CoursePlan, sources: SourceStore): CoursePlan {
+  const saved = (p: { source: string }): boolean => sources.text(p.source) !== null;
+  return { ...plan, sections: plan.sections.map((s) => ({ ...s, concepts: s.concepts.map((c) => ({ ...c, passages: c.passages.filter(saved) })) })) };
+}
+
+/** The planner's output shape, with the checks for one subject's call (made new for each call). */
+export function planShape(ctx: PlanCheckContext) {
+  let tries = 0;
+  return defineShape({
+    name: "give_course_plan",
+    description: "Give the finished course plan: its sections in teaching order, each concept with its depth, prerequisites and passages, and the forward links.",
+    schema: planSchema,
+    // The first try is held to every rule; the rewrite after it is lenient about passages.
+    extraChecks: (plan) => planProblems(plan as CoursePlan, ctx, ++tries > 1),
+  });
+}
+
+/**
+ * The concepts to write for a plan once the user has said yes, in teaching order: the plan's
+ * own concepts that were not dropped, and the recommended additions the user ticked. A ticked
+ * addition is placed just before the first concept that needs it (after any ticked addition it
+ * needs itself); one that nothing needs comes last. An addition left unticked is not written,
+ * and the concepts that listed it as a prerequisite go on without it.
+ *
+ * A split concept (`splitFrom`) whose tick box was unticked, or that was dropped, is not written: the
+ * split is not made (SN-8). What named it as a prerequisite or as its parent idea names the older note
+ * instead, so the plan goes on as a reuse of that note (Move B).
+ */
+export function conceptsToWrite(plan: CoursePlan, edits: Pick<PlanEdits, "dropped" | "added" | "unsplit">): PlanConcept[] {
+  const dropped = new Set(edits.dropped);
+  const unsplit = new Set(edits.unsplit ?? []);
+  const ticked = new Map((plan.additions ?? []).filter((a) => edits.added.includes(a.key)).map((a): [string, PlanConcept] => [a.key, a]));
+  const order: PlanConcept[] = [];
+  const placed = new Set<string>();
+  const place = (c: PlanConcept): void => {
+    if (placed.has(c.key)) return;
+    placed.add(c.key);
+    for (const ref of c.kindOf === null ? c.prerequisites : [...c.prerequisites, c.kindOf]) {
+      const addition = ticked.get(ref);
+      if (addition !== undefined) place(addition);
+    }
+    order.push(c);
+  };
+  for (const c of conceptsOf(plan)) if (!dropped.has(c.key)) place(c);
+  for (const a of ticked.values()) place(a);
+
+  // A split that is not made points what named it at the older note.
+  const olderNote = new Map<string, string>();
+  for (const c of conceptsOf(plan)) if ((c.splitFrom ?? null) !== null && (unsplit.has(c.key) || dropped.has(c.key))) olderNote.set(c.key, c.splitFrom as string);
+  if (olderNote.size === 0) return order;
+  const repoint = (refs: readonly string[]): string[] => [...new Set(refs.map((r) => olderNote.get(r) ?? r))];
+  return order
+    .filter((c) => !olderNote.has(c.key))
+    .map((c) => (c.prerequisites.some((p) => olderNote.has(p)) || (c.kindOf !== null && olderNote.has(c.kindOf)) ? { ...c, prerequisites: repoint(c.prerequisites), kindOf: c.kindOf === null ? null : (olderNote.get(c.kindOf) ?? c.kindOf) } : c));
+}

@@ -1,0 +1,55 @@
+[
+ {
+  "name": "practice-item-code-box",
+  "about": "A practice item in the code box (Binary search, Python): the problem, the example tests, the data file, the code typed so far, Run just above the code box and Submit in the bar at the top",
+  "js": "await go('Practice'); await sleep(1500); await openRow('Binary search')",
+  "wait": 2000,
+  "scrollAll": true,
+  "expect": [
+   "Submit"
+  ]
+ },
+ {
+  "name": "practice-item-code-box-run-result",
+  "about": "After Run: the example tests run in a sealed Docker box; a one-line summary sits under the editor with the full result under it, scrolled into view",
+  "js": "scrollPage(0); toMiddle(findBtn('Run')); findBtn('Run').click(); await waitFor('.codebox-status.good, .codebox-status.bad', 90000); await sleep(800)",
+  "wait": 1500,
+  "scrollAll": "here",
+  "expect": [
+   "example tests passed"
+  ]
+ },
+ {
+  "name": "practice-item-code-box-run-failing",
+  "about": "After Run with code that is wrong: failing tests with the expected and actual values",
+  "js": "fill('#item-answer','def search(nums, target):\\n    return -1\\n'); await sleep(300); findBtn('Run').click(); await sleep(3000); await waitFor(()=>document.querySelector('.codebox-status.bad'), 90000); await sleep(500)",
+  "wait": 1500,
+  "scrollAll": "here",
+  "expect": [
+   "example tests passed"
+  ]
+ },
+ {
+  "name": "practice-item-code-box-run-error",
+  "about": "After Run with code that does not compile or run: the error text",
+  "js": "fill('#item-answer','def search(nums, target)\\n    return -1\\n'); await sleep(300); findBtn('Run').click(); await sleep(3000); await waitFor(()=>document.querySelector('.codebox-status.bad'), 90000); await sleep(500)",
+  "wait": 1500,
+  "scrollAll": "here",
+  "expect": [
+   "Could not run:"
+  ]
+ },
+ {
+  "name": "practice-item-code-box-submit-failing",
+  "about": "Submit with code that fails the tests: the result says not yet, with no model call",
+  "js": "fill('#item-answer','def search(nums, target):\\n    return -1\\n'); await sleep(300); await press('Submit', 3000); await waitFor('.item-verdict', 90000); await sleep(800)",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "practice-item-microphone-key-missing",
+  "about": "The microphone button pressed in an answer box when this copy has no Deepgram key: the message under the box says the key is missing (the idle button is the Speak button under every box)",
+  "js": "await go('Practice'); await sleep(800); await backToLists().catch(()=>{}); scrollPage('end'); await sleep(200); await openRow('Cache'); const b=[...document.querySelectorAll('.mic-button')][0]; toMiddle(b); b.click(); await sleep(2500)",
+  "wait": 1000
+ }
+]

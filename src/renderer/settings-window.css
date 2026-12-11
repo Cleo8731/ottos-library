@@ -1,0 +1,238 @@
+/* A page's own settings window (SettingsWindow.tsx): in the middle of the app's whole window, title strip included, with
+   the app dimmed behind it. Tokens come from styles.css, so the window takes each look's surface, lines and shadow. */
+
+.settings-window {
+  /* A share of the app window, so it grows and shrinks with it: 60% of the width and 80% of the height, but never
+     narrower than 560 px or shorter than 480 px while the window has room for that, and never past its edges. */
+  width: min(max(60vw, 560px), calc(100vw - 2 * var(--s7)));
+  max-width: none;
+  height: min(max(80vh, 480px), calc(100vh - 2 * var(--s7)));
+  max-height: none;
+  /* The browser pins a modal dialog to all four edges of the window, so auto margins share the room left over evenly. */
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+  color: var(--ink);
+  box-shadow: var(--pop-shadow);
+}
+
+.settings-window:focus {
+  outline: none;
+}
+
+.settings-window[open] {
+  display: flex;
+  flex-direction: column;
+  animation: settings-window-in 160ms var(--ease);
+}
+
+.settings-window::backdrop {
+  background: rgb(20 24 32 / 0.5);
+  animation: settings-backdrop-in 160ms var(--ease);
+}
+
+@keyframes settings-window-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+}
+
+@keyframes settings-backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The window's buttons inside the dialog (WindowButtons.tsx) stand at the window's top right corner, not the dialog's.
+   While the dialog moves into place it is what they are placed against, so they wait, unseen, until it is still. */
+.settings-window .window-buttons {
+  animation: window-buttons-wait 0s 180ms backwards;
+}
+
+@keyframes window-buttons-wait {
+  from {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-window[open],
+  .settings-window::backdrop {
+    animation: none;
+  }
+}
+
+/* The title at the left, the X at the right, a hairline under both. */
+.settings-window-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: var(--s4) var(--s4) var(--s4) var(--s6);
+  border-bottom: 1px solid var(--edge);
+}
+
+/* Written with the window's own class to win over a page's rule for its headings: a window opened from inside a page
+   (Home's "Why", a Practice item's Skip) has the same title as one the side bar opens. */
+dialog.settings-window .settings-window-head h2 {
+  margin: 0;
+  font: var(--sub-heading);
+  color: var(--ink);
+}
+
+.settings-window-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.settings-window-close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* The settings themselves scroll inside the window; the title and the X stay put. The body is a tinted tray and each part
+   of the settings a white card in it, the same order of layers as the pages (.tray and .tray-card in styles.css). */
+.settings-window-body {
+  flex: 1;
+  min-height: 0;
+  padding: var(--s4);
+  overflow-y: auto;
+  background: var(--sunk);
+}
+
+/* A part of a page's settings: a card with its heading, and a small action (Reset) at the right of the heading. */
+.settings-window-section {
+  padding: var(--s4) var(--s5) var(--s5);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--pop);
+}
+
+.settings-window-section + .settings-window-section {
+  margin-top: var(--s2);
+}
+
+.settings-window-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s4);
+  margin: 0 0 var(--s2);
+}
+
+.settings-window-section-head h3,
+.settings-window-section > h3 {
+  margin: 0 0 var(--s2);
+  font: 600 var(--fs-3) / 1.3 var(--sans);
+}
+
+.settings-window-section-head h3 {
+  margin: 0;
+}
+
+/* The course a settings window shows (the Library's Courses tab, Practice): a drop-down over the window's cards, or the
+   course's name alone when there is one course. */
+.course-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin: 0 0 var(--s4);
+  font-weight: 600;
+}
+
+.course-pick select {
+  min-width: 240px;
+}
+
+.course-pick-one {
+  margin: 0 0 var(--s4);
+  font: 600 var(--fs-4) / 1.3 var(--sans);
+}
+
+/* ---- The side bar's way in: three dots at the right of a place that has settings, shown on hover ---- */
+
+.nav-entry {
+  position: relative;
+}
+
+.nav-settings {
+  /* The gap between the dots' square and the row's edge, the same above, below and at the right. */
+  --inset: 5px;
+  position: absolute;
+  top: var(--inset);
+  right: var(--inset);
+  bottom: var(--inset);
+  display: grid;
+  place-items: center;
+  /* A square as tall as the row less the two gaps (26 px in Glass Workbench, 30 px in Reading Room). */
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  /* The row's corner less the gap, kept round enough to match the row's. */
+  border-radius: max(4px, calc(var(--r-control) - 2px));
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
+}
+
+.nav-entry:hover .nav-settings,
+.nav-entry:focus-within .nav-settings {
+  opacity: 1;
+}
+
+/* The dots under the pointer lay the row's own hover shade over it a second time: the same hue one step deeper, so they
+   read as a button within the lit row (darker in a light look, brighter in a dark one). */
+.nav-settings:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* Reading Room's rows are tinted with their mode's colour, so the dots are too. */
+:root[data-theme="reading-room"] .nav-settings:hover {
+  background: color-mix(in srgb, var(--m, var(--ink-2)) 12%, transparent);
+}
+
+/* The keyboard ring is drawn inside the dots, so it never touches the place's name beside them. */
+.nav-settings:focus-visible {
+  opacity: 1;
+  outline-offset: -2px;
+}
+
+/* A wide window: as wide as a page's settings and as tall as what it holds, for one thing to read (Home's "Why"). A
+   page's settings keep one height instead, so the window does not jump from tab to tab or course to course. */
+.settings-window.wide {
+  /* fit-content, not auto: a modal dialog is pinned to all four edges, so auto would stretch it to the full height. */
+  height: fit-content;
+  max-height: min(max(80vh, 480px), calc(100vh - 2 * var(--s7)));
+}
+
+/* A small window: a short choice or form (a Practice item's Skip and Report). As wide as the form needs and as tall as its
+   content, on the window's own plain surface rather than a tray of cards. */
+.settings-window.small {
+  width: min(520px, calc(100vw - 2 * var(--s7)));
+  /* fit-content, not auto: a modal dialog is pinned to all four edges, so auto would stretch it to the full height. */
+  height: fit-content;
+  max-height: calc(100vh - 2 * var(--s7));
+}
+
+.settings-window.small .settings-window-body {
+  padding: var(--s5) var(--s6) var(--s6);
+  background: var(--pop);
+}

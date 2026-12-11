@@ -1,0 +1,445 @@
+[
+ {
+  "name": "courses-home-banners",
+  "about": "Home with a thin banner for each course that waits on the user (a plan ready for the yes, a plan that stopped, checking tools or a Practice plan to say yes to, new concepts), each with an Open button; the offers (Set up Practice) have none",
+  "wait": 3000,
+  "expect": [
+   "Please confirm the course plan"
+  ]
+ },
+ {
+  "name": "courses-home-banner-open",
+  "about": "Open pressed on Home's first banner (Coding, Please confirm the course plan): the Library opens on that course's plan, across the whole page; the way back is the title strip's Back button",
+  "js": "await press('Open', 1500)",
+  "wait": 1500,
+  "expect": [
+   "Yes, start this course"
+  ]
+ },
+ {
+  "name": "courses-home-closed",
+  "about": "The Library's own page, after the way back from the plan and from the course: the title as large and as far in as every other page's, with Courses / Graph and the search on its line; on the left the list of courses, one line each (its colour, its name, its count of written notes in brackets, and an arrow at the end), a line washed blue for a course with an ask and red for one where something went wrong; the graph on the right; each side has half of the page, with the line between them and its grip; the key closed at the graph's foot",
+  "js": "await backToLibrary(); await closeCourse('Coding'); await sleep(1500)",
+  "wait": 3000,
+  "expect": [
+   "Add a course",
+   "Courses"
+  ]
+ },
+ {
+  "name": "courses-only-courses",
+  "about": "The graph closed with the Graph button of the tool bar: the courses fill the width, held to a readable column in the middle",
+  "js": "await press('Graph', 700)",
+  "wait": 900
+ },
+ {
+  "name": "courses-only-graph",
+  "about": "The courses closed and the graph shown again: the graph fills the width",
+  "js": "await press('Graph', 500); await press('Courses', 900)",
+  "wait": 1500
+ },
+ {
+  "name": "courses-divider-dragged",
+  "about": "Both sides again, with the line between them being dragged to the right: the line and its grip are in the accent colour, and the courses' side is wider",
+  "js": "await press('Courses', 900); const d=document.querySelector('.lib-divider'); const r=d.getBoundingClientRect(); const y=r.top+r.height/2; pointerAt('pointerdown', r.left, y, d); for (let i=1;i<=6;i++){ pointerAt('pointermove', r.left+i*30, y); await sleep(60); } window.__dividerAt={x:r.left+180,y}; await sleep(300)",
+  "hover": "document.querySelector('.lib-divider')",
+  "wait": 700
+ },
+ {
+  "name": "courses-divider-dropped",
+  "about": "The line let go: the courses' side keeps its new width (about 180 pixels wider than half of the page), and the graph has kept its middle; with the pointer moved off the line, the line is drawn at rest",
+  "js": "await dropAt(window.__dividerAt); const w=document.querySelector('.lib-courses').offsetWidth; const half=Math.round(document.querySelector('.lib-split').offsetWidth/2); if (w < half + 150) throw new Error('the courses side did not widen: '+w+' (half is '+half+')')",
+  "hover": "document.querySelector('.lib-bar h1')",
+  "wait": 900
+ },
+ {
+  "name": "courses-divider-narrowest",
+  "about": "The line dragged far to the left with a real mouse (pressed, moved in steps, let go): the courses' side stops at its narrowest, 300 pixels. The names keep their room there, and the notice's button stands under its words",
+  "js": "window.__before=document.querySelector('.lib-courses').offsetWidth",
+  "draw": {
+   "selector": ".lib-divider",
+   "box": "(e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: 100, height: r.height }; }",
+   "strokes": [[[0, 0.3], [-0.6, 0.3], [-1.6, 0.3], [-2.8, 0.3], [-4.0, 0.3], [-5.2, 0.3], [-6.4, 0.3]]]
+  },
+  "wait": 900
+ },
+ {
+  "name": "courses-divider-keys",
+  "about": "The keyboard on the line: its focus shows the line in the accent colour, and the right arrow pressed four times with Shift has widened the courses' side by 256 pixels",
+  "js": "const w0=document.querySelector('.lib-courses').offsetWidth; if (w0 !== 300) throw new Error('the real mouse did not bring the courses side to 300: '+w0+' (before: '+window.__before+')'); const d=document.querySelector('.lib-divider'); d.focus(); for (let i=0;i<4;i++){ d.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',shiftKey:true,bubbles:true})); await sleep(80); } const w=document.querySelector('.lib-courses').offsetWidth; if (w !== 556) throw new Error('the arrow keys did not move the line: '+w)",
+  "wait": 700
+ },
+ {
+  "name": "courses-divider-reset",
+  "about": "A double-click on the line puts it back in the middle, where it starts: each side has half of the page, so the page looks as it did before the line was moved",
+  "js": "document.querySelector('.lib-divider').dispatchEvent(new MouseEvent('dblclick',{bubbles:true})); document.activeElement.blur(); await sleep(600); const w=document.querySelector('.lib-courses').offsetWidth; const half=document.querySelector('.lib-split').offsetWidth/2; if (Math.abs(w - half) > 2) throw new Error('the line did not go back to the middle: '+w+' (half is '+half+')')",
+  "same": true,
+  "wait": 900
+ },
+ {
+  "name": "courses-plan-yes-coding",
+  "about": "A course plan waiting for its yes (Coding), opened by the banner on the course's page: across the whole Library, with the way back. The title names the page and, lighter, the course. The Refine summary is a blue banner with a button that puts it away. Under it the tabs Proposal, References and Refine; one box holds the chosen tab. The proposal is a table with a line between rows and columns: Section / Concept (with the chevron that collapses every section), Depth, Studied before? and Drop?; a changed concept has the blue tag Changed after its name and a dropped one the red tag Dropped; no row is filled with a colour. The table's last row is All sections. The box has no scroll bar of its own: the whole page scrolls, and the Yes button's row stays at the bottom",
+  "js": "await openCourse('Coding'); await openWaiting('Coding', 'course plan'); await sleep(500)",
+  "wait": 1000,
+  "same": true,
+  "scrollAll": true,
+  "expect": [
+   "Yes, start this course",
+   "Section / Concept",
+   "Refine summary"
+  ]
+ },
+ {
+  "name": "courses-plan-yes-scrolled",
+  "about": "The page scrolled to its end: the tabs, the table's head and the section the rows belong to stay at the top where the page is long enough to reach them, and the Yes button's row stays at the bottom",
+  "js": "await planScrolledToEnd()",
+  "wait": 600
+ },
+ {
+  "name": "courses-plan-yes-collapsed",
+  "about": "The chevron in the head pressed: every section is collapsed, and the section that hides a changed concept takes its colour",
+  "js": "scrollPage(0); document.querySelector('.plan-all-chev').click(); await sleep(700); if (document.querySelector('.plan-item-row')) throw new Error('a concept still shows')",
+  "wait": 800
+ },
+ {
+  "name": "courses-plan-yes-dropped",
+  "about": "The sections expanded again and a concept dropped by its Drop? box: its name carries a red Dropped tag and is quieter, its depth and its Studied before? box are gone, its section counts one fewer and the section's own Drop? box shows a dash",
+  "js": "document.querySelector('.plan-all-chev').click(); await sleep(500); const b=document.querySelector('.plan-item-row:not(.is-dropped) input[aria-label^=Drop]'); toMiddle(b); b.click(); await sleep(700)",
+  "wait": 800
+ },
+ {
+  "name": "courses-plan-yes-part-ticked",
+  "about": "One concept of the section the planner ticked is unticked: the section's Studied before? box shows a dash",
+  "js": "const b=document.querySelector('.plan-item-row input[aria-label^=Studied]:checked'); toMiddle(b); b.click(); await sleep(700)",
+  "wait": 800
+ },
+ {
+  "name": "courses-plan-yes-all-studied",
+  "about": "The box of the last row, All sections, pressed under Studied before?: every concept's box is ticked",
+  "js": "document.querySelector('.plan-all-row input[aria-label^=Studied]').click(); await sleep(700); scrollPage(0)",
+  "wait": 800
+ },
+ {
+  "name": "courses-plan-yes-section-dropped",
+  "about": "The ticks cleared by the same box, then a whole section dropped by its own Drop? box: its row and every concept in it have the tag Dropped, and its count is (0)",
+  "js": "document.querySelector('.plan-all-row input[aria-label^=Studied]').click(); await sleep(500); const b=[...document.querySelectorAll('.plan-section-row input[aria-label^=Drop]')].pop(); toMiddle(b); b.click(); await sleep(700)",
+  "wait": 800
+ },
+ {
+  "name": "courses-plan-yes-depth-tip",
+  "about": "The section put back, and the question mark beside Depth at the keyboard's focus: the four depths, explained once for the whole column",
+  "js": "const b=[...document.querySelectorAll('.plan-section-row input[aria-label^=Drop]')].pop(); b.click(); await sleep(500); scrollPage(0); const t=document.querySelector('.plan-col-depth .help-tip-button'); t.focus(); await sleep(500)",
+  "wait": 800
+ },
+ {
+  "name": "courses-plan-yes-name-note",
+  "about": "A concept's name at the keyboard's focus (the pointer resting on it shows the same): its one-line description in a note beside it, with nothing nested under the row",
+  "js": "document.activeElement.blur(); document.querySelectorAll('.plan-item-row .hover-note-name')[1].focus(); await sleep(500); if (!document.querySelector('.hover-note')) throw new Error('no note beside the name')",
+  "wait": 600
+ },
+ {
+  "name": "courses-plan-yes-references",
+  "about": "The References tab: the syllabi and contents pages the plan was modelled on, each a link with its site",
+  "js": "document.activeElement.blur(); await planTab('References')",
+  "wait": 800,
+  "expect": [
+   "Site"
+  ]
+ },
+ {
+  "name": "courses-refine-typed",
+  "about": "The Refine tab with words typed and the Refine button ready",
+  "js": "await planTab('Refine'); fill('textarea[id^=refine-text-cd]','Go deeper on binary search and leave out heaps.'); await sleep(400)",
+  "wait": 800
+ },
+ {
+  "name": "courses-refine-error",
+  "about": "After Refine with model calls off, so the refine keeps waiting: the Refine tab says the proposal stays as it was until the refine is done, its button and the Yes button show that they wait, and the tab's name carries a spinner",
+  "js": "document.querySelector('.plan-panel .refine-foot button').click(); await sleep(3500)",
+  "wait": 1000
+ },
+ {
+  "name": "courses-refine-running-mark",
+  "about": "The Proposal tab while that refine runs: the Refine tab's name still carries the spinner, so the user sees the work from another tab",
+  "js": "await planTab('Proposal'); if (!document.querySelector('.plan-tab .spinner')) throw new Error('the Refine tab has no mark')",
+  "wait": 800
+ },
+ {
+  "name": "courses-plan-repaired",
+  "about": "A plan the app had to repair (System design): the rows the app touched have the amber tag Repaired, and a Repairs tab counts what the app changed",
+  "js": "await dismissRefine(); await backToLibrary(); await closeCourse('Coding'); await openCourse('System design'); await openWaiting('System design', 'course plan'); await sleep(400)",
+  "wait": 1000,
+  "scrollAll": true,
+  "expect": [
+   "Repairs",
+   "Repaired"
+  ]
+ },
+ {
+  "name": "courses-plan-repairs-tab",
+  "about": "The Repairs tab: one line for each thing the app changed to make the plan sound",
+  "js": "await planTab('Repairs')",
+  "wait": 800
+ },
+ {
+  "name": "courses-planning-stopped-row",
+  "about": "A course whose planning stopped (Data science), on its own page on the left: the way back to the courses, its name, and one red banner, Planning stopped, with its mark and Open",
+  "js": "await backToLibrary(); await closeCourse('System design'); await openCourse('Data science')",
+  "wait": 1000,
+  "expect": [
+   "Planning stopped"
+  ]
+ },
+ {
+  "name": "courses-planning-stopped",
+  "about": "The page of the plan that stopped (Data science): the reason and Plan again",
+  "js": "await openWaiting('Data science', 'Planning stopped')",
+  "wait": 1000,
+  "expect": [
+   "Plan again"
+  ]
+ },
+ {
+  "name": "courses-plan-again-error",
+  "about": "Plan again on a plan that stopped (Data science) with model calls off: the course goes back to waiting to be planned, and the page says when the app will try again",
+  "js": "await press('Plan again', 3500)",
+  "wait": 1000
+ },
+ {
+  "name": "courses-writing-progress",
+  "about": "A course that is having its notes written (History), on its own page on the left: the way back, its name with its count of written notes in brackets and its three dots, how many notes are not written yet, then a banner for each thing that waits (blue for the checking tools and a library to confirm, red for a note that could not be written with See why, a plain box for the offer Set up Practice); then its sections, each with its count in brackets after its name, and the graph moved to the course",
+  "js": "await backToLibrary(); await closeCourse('Data science'); await openCourse('History')",
+  "wait": 1800
+ },
+ {
+  "name": "courses-section-open",
+  "about": "History's second and third sections opened: the notes one step inside their section, each with its dot (a ring for a note not written yet); only a note being written now and a note that could not be written say so at the right, the rest as a tooltip; the graph has moved to the section opened last",
+  "js": "await openSection('History', 'Windows and hashing'); await openSection('History', 'Trees')",
+  "wait": 1500
+ },
+ {
+  "name": "courses-note-marked",
+  "about": "A note of the section pressed once: its row is marked and shows the two small buttons (open, and open in a window of its own); in the graph its dot is ringed and named",
+  "js": "await pressNote('Hash map'); await sleep(600)",
+  "wait": 1200
+ },
+ {
+  "name": "courses-menu",
+  "about": "History's three dots pressed: Course settings and Refine the plan",
+  "js": "libCourse('History').querySelector('.lib-dots').click(); await sleep(400)",
+  "wait": 600,
+  "expect": [
+   "Course settings",
+   "Refine the plan"
+  ]
+ },
+ {
+  "name": "courses-settings",
+  "about": "Course settings chosen: the Library settings window on its Courses tab, History picked in the drop-down; the sections studied before, Writing notes (the count, the bar, Write more now, the note that failed with Try again and Drop this concept), Checking code answers and Practice",
+  "js": "findBtn('Course settings', libCourse('History')).click(); await sleep(900)",
+  "wait": 1000,
+  "scrollAll": true,
+  "expect": [
+   "Writing notes",
+   "Write more now"
+  ]
+ },
+ {
+  "name": "courses-settings-graph-tab",
+  "about": "The window's Graph tab: Moving layout first, then the layout's sliders and the display's switches",
+  "js": "findBtn('Graph', document.querySelector('dialog.settings-window[open]')).click(); await sleep(500)",
+  "wait": 700,
+  "expect": [
+   "Moving layout"
+  ]
+ },
+ {
+  "name": "courses-tools-pick",
+  "about": "The checking tools' page (History), opened by its banner on the course's page: a pick waiting for the yes with languages, libraries to tick, a name the registry did not have, the size, Download and Not now, and a library a writer asked for",
+  "js": "findBtn('Courses', document.querySelector('dialog.settings-window[open]')).click(); await sleep(300); await closePageSettings(); await openWaiting('History', 'checking tools'); await sleep(500)",
+  "wait": 800,
+  "scrollAll": true
+ },
+ {
+  "name": "courses-refine-page",
+  "about": "Refine the plan chosen from History's three dots: a page of its own with the Refine area open (words, files), which after the yes can only add concepts",
+  "js": "await backToLibrary(); await courseMenu('History', 'Refine the plan')",
+  "wait": 900,
+  "expect": [
+   "Refine the plan"
+  ]
+ },
+ {
+  "name": "courses-written-ahead",
+  "about": "A course resting with the rest of its notes not written yet (Biology), on its own page: how many notes are not written yet, what waits, and its sections",
+  "js": "await backToLibrary(); await closeCourse('History'); await openCourse('Biology')",
+  "wait": 1500
+ },
+ {
+  "name": "courses-studied-before",
+  "about": "Biology's course settings: Studied before with a question mark, Scaling out ticked, the other section not ticked, each with its number of concepts in brackets",
+  "js": "await courseMenu('Biology', 'Course settings'); toMiddle(heading('Studied before'))",
+  "wait": 800,
+  "expect": [
+   "Studied before"
+  ]
+ },
+ {
+  "name": "courses-studied-before-unticked",
+  "about": "The user unticks Scaling out in the course's settings: its notes are no longer counted as known",
+  "js": "document.querySelector('dialog.settings-window[open] .studied-row input').click(); await sleep(1200); toMiddle(heading('Studied before'))",
+  "wait": 800
+ },
+ {
+  "name": "courses-all-written",
+  "about": "A course whose notes are all written (Maths), on its own page: the offer Set up Practice as a plain box, then its sections with every note written",
+  "js": "await closePageSettings(); await closeCourse('Biology'); await openCourse('Maths')",
+  "wait": 1500
+ },
+ {
+  "name": "courses-queued-failed",
+  "about": "A subject queued for planning (Physics) once the app tried it with calls off, on its own page: the red banner Planning stopped, with Open",
+  "js": "await closeCourse('Maths'); await openCourse('Physics')",
+  "wait": 1500
+ },
+ {
+  "name": "courses-imported-more",
+  "about": "An imported course (Chemistry) with a plan for concepts that new pages brought, waiting for its yes, opened by the banner on the course's page: the title New concepts and the course, and the tabs Proposal, Additions, Splits, Unsure passages and Refine, each with the number of its rows",
+  "js": "await closeCourse('Physics'); await openCourse('Chemistry'); await openWaiting('Chemistry', 'new concepts'); await sleep(500)",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "Additions",
+   "Splits",
+   "Unsure passages"
+  ]
+ },
+ {
+  "name": "courses-imported-more-additions",
+  "about": "The Additions tab: each idea the pages need but never teach, with why the course needs it and its Add? box; a ticked one shows its depth",
+  "js": "await planTab('Additions')",
+  "wait": 800,
+  "expect": [
+   "Why the course needs it"
+  ]
+ },
+ {
+  "name": "courses-imported-more-splits",
+  "about": "The Splits tab: each note to split, the course that holds it, the general note it would give, and its Split? box",
+  "js": "await planTab('Splits')",
+  "wait": 800,
+  "expect": [
+   "New general note"
+  ]
+ },
+ {
+  "name": "courses-imported-more-unsure",
+  "about": "The Unsure passages tab: each passage with why the app is unsure, its file, the note it would go into, and its Teach? box",
+  "js": "await planTab('Unsure passages')",
+  "wait": 800,
+  "expect": [
+   "Why the app is unsure"
+  ]
+ },
+ {
+  "name": "courses-kind",
+  "about": "Chemistry's course settings (made from the user's pages, taught by the app): Who teaches this course, with The app, with lessons chosen and Your class the other choice",
+  "js": "await backToLibrary(); await courseMenu('Chemistry', 'Course settings'); scrollPage(0)",
+  "wait": 800,
+  "expect": [
+   "Who teaches this course",
+   "The app, with lessons"
+  ]
+ },
+ {
+  "name": "courses-kind-class",
+  "about": "Your class chosen for Chemistry: its written notes start at once, and its writing line says every note is written now",
+  "js": "document.querySelectorAll('dialog.settings-window[open] .kind-choice input')[0].click(); await sleep(1500)",
+  "wait": 900,
+  "scrollAll": true
+ },
+ {
+  "name": "courses-add-subject-open",
+  "about": "Add a course pressed at the top of the courses' side: the form on a page of its own, with the name box and the three kinds of course (Taught, Taught from your material, Learned in class)",
+  "js": "await closePageSettings(); await closeCourse('Chemistry'); await press('Add a course', 800)",
+  "wait": 800,
+  "expect": [
+   "Add a course"
+  ]
+ },
+ {
+  "name": "courses-add-subject-empty-name",
+  "about": "Add this subject pressed with no name: the problem line",
+  "js": "await press('Add this course', 500)",
+  "wait": 500
+ },
+ {
+  "name": "courses-add-subject-taught",
+  "about": "A taught subject added to the form: its card, the goals it can serve (tick boxes and New goal) and the files fold",
+  "js": "fill('#subject-name','Astronomy'); await press('Add this course', 800)",
+  "wait": 800
+ },
+ {
+  "name": "courses-add-subject-new-goal",
+  "about": "A New goal form opened inside the new subject's card (words, date, level, put first)",
+  "js": "await press('New goal', 600); toMiddle(document.querySelector('.subject-new-goal'))",
+  "wait": 800
+ },
+ {
+  "name": "courses-add-subject-kept",
+  "about": "The form left for Home and opened again from the Library: what was filled in is still there",
+  "js": "fill('.subject-new-goal input[type=text]','Pass the astronomy exam'); await sleep(300); await go('Home'); await go('Library'); await sleep(600); if (!document.querySelector('.add-course')) throw new Error('the form was not kept open'); toMiddle(document.querySelector('.subject-new-goal'))",
+  "wait": 800,
+  "expect": [
+   "Astronomy"
+  ]
+ },
+ {
+  "name": "courses-add-subject-submitted",
+  "about": "After the yes on a new subject with calls off: the Library shows its two sides again, with the new course's line at the end of the list of courses, washed red once its planning has stopped",
+  "js": "await press('Yes, plan this course', 3500); document.querySelector('.lib-tree-scroll').scrollTo(0, 99999)",
+  "wait": 1500,
+  "expect": [
+   "Astronomy"
+  ]
+ },
+ {
+  "name": "courses-library-search-shown",
+  "about": "A search for a concept not written yet (Tree traversal), its result chosen once: the list stays open with the result marked; the left shows History's page with the note's section open and its row marked, and the graph has brought its ringed dot into view",
+  "js": "typeInto('.search-input','Tree traversal'); await searchFilter('Not written yet'); searchHit().querySelector('.search-hit').click(); await sleep(1500)",
+  "wait": 1500
+ },
+ {
+  "name": "courses-library-shell-failed",
+  "about": "The same result chosen again: the concept whose note could not be written (History, Tree traversal) opens across the page: the failure, its reason, Try again and Drop this concept",
+  "js": "searchHit().querySelector('.search-hit').click(); await sleep(1500)",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "Drop this concept"
+  ]
+ },
+ {
+  "name": "courses-library-shell-queued",
+  "about": "A concept waiting its turn to be written, opened from a search made while a note is open: the result opens at once",
+  "js": "typeInto('.search-input','Binary search tree'); await searchFilter('Not written yet'); const h=document.querySelector('.search-hit'); if(h){ h.click(); await sleep(1500); } if ([...document.querySelectorAll('label')].filter(shown).some((l)=>l.textContent.includes('Written notes'))) { findBtn('Filters').click(); await sleep(300); }",
+  "wait": 1500,
+  "scrollAll": true
+ },
+ {
+  "name": "courses-library-graph",
+  "about": "The Library's two sides again, with notes written, queued, failed and not released (shells with pale rings) in the graph, and the note that was open marked on both sides",
+  "js": "await backToLibrary()",
+  "wait": 3000
+ },
+ {
+  "name": "courses-library-key-open",
+  "about": "The key opened at the graph's foot: eight short names in two columns (each name's longer words are its tooltip)",
+  "js": "document.querySelector('.graph-key-toggle').click(); await sleep(500); if(!document.querySelector('.graph-key.is-open')) throw new Error('the key did not open')",
+  "wait": 800,
+  "expect": [
+   "Prerequisite",
+   "Recall today"
+  ]
+ }
+]

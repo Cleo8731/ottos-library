@@ -1,0 +1,86 @@
+// The sign-in to Claude, as Home's card and Settings both show it: the Sign in to Claude button; while the program waits for the browser,
+// a line saying so, the sign-in page's address (for a browser that did not open), a box for the code the page may show, and Cancel; and
+// what the last try ended with. The container below holds the view from the main process (src/core/calls/sign-in-service.ts).
+import { useEffect, useState, type FormEvent, type ReactElement } from "react";
+import type { SignInView } from "../../shared/sign-in.ts";
+import { WorkButton } from "../WorkButton.tsx";
+import "./sign-in.css";
+
+/** The view as the main process last sent it; null until the first answer. */
+export function useSignIn(): SignInView | null {
+  const [view, setView] = useState<SignInView | null>(null);
+  useEffect(() => {
+    let live = true;
+    void window.otto.getSignIn().then((v) => {
+      if (live) setView(v);
+    });
+    const stop = window.otto.onSignInChanged(setView);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, []);
+  return view;
+}
+
+interface Props {
+  view: SignInView;
+  onStart: () => void;
+  onSendCode: (code: string) => void;
+  onCancel: () => void;
+}
+
+/** The buttons and lines of one sign-in, in whichever step it is at. */
+export function SignInControls({ view, onStart, onSendCode, onCancel }: Props): ReactElement {
+  const [code, setCode] = useState("");
+  if (view.run === "waiting") {
+    const send = (event: FormEvent): void => {
+      event.preventDefault();
+      if (code.trim() === "") return;
+      onSendCode(code);
+      setCode("");
+    };
+    return (
+      <div className="sign-in sign-in-waiting">
+        <p role="status" className="sign-in-status">
+          Sign in on claude.ai in your browser. This updates by itself when you're done.
+          {view.url !== null && (
+            <>
+              {" "}
+              <a className="link-button" href={view.url} target="_blank" rel="noreferrer">
+                Browser didn't open?
+              </a>
+            </>
+          )}
+        </p>
+        <form className="sign-in-code" onSubmit={send}>
+          <label htmlFor="sign-in-code">Shown a code?</label>
+          <input id="sign-in-code" type="text" value={code} placeholder="Paste it here" autoComplete="off" spellCheck={false} onChange={(e) => setCode(e.target.value)} />
+          <button type="submit" className="quiet" disabled={code.trim() === ""}>
+            Send code
+          </button>
+          <button type="button" className="quiet sign-in-cancel" onClick={onCancel}>
+            Cancel
+          </button>
+        </form>
+      </div>
+    );
+  }
+  return (
+    <div className="sign-in">
+      <WorkButton className="primary" working={view.run === "finishing"} workingLabel="Checking the sign-in…" tick={false} onClick={onStart}>
+        Sign in to Claude
+      </WorkButton>
+      {view.notice !== null && (
+        <p className={view.notice.ok ? "sign-in-notice" : "sign-in-notice problem"} role="status">
+          {view.notice.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The controls wired to the main process, for a screen that only needs the view's own buttons. */
+export function ConnectedSignInControls({ view }: { view: SignInView }): ReactElement {
+  return <SignInControls view={view} onStart={() => void window.otto.startSignIn()} onSendCode={(c) => void window.otto.sendSignInCode(c)} onCancel={() => void window.otto.cancelSignIn()} />;
+}

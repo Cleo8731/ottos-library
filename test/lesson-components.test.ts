@@ -1,0 +1,375 @@
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import React, { createElement, type ComponentType } from "react";
+import { buildLesson } from "../src/core/teach/lesson-shape.ts";
+import { questionsOf, type Answers, type Citation, type Lesson, type LessonBlock, type Question } from "../src/shared/lesson.ts";
+import { SOURCE_TEXT, goodLesson, noteContext } from "./helpers/lesson-fixtures.ts";
+import { buildCiteIndex, citesOf, type CiteIndex } from "../src/renderer/learn/citations.ts";
+import { startRenderer, type Renderer } from "./helpers/render.ts";
+
+// The lesson the Teacher might write, built the way the app builds it.
+const cd05 = noteContext("cd-05", "Binary search");
+const lesson: Lesson = buildLesson(goodLesson(), { concept: cd05, notes: new Map([["cd-05", cd05]]), readSource: () => SOURCE_TEXT });
+const [pickQ, selectQ, orderQ] = questionsOf(lesson) as [Question, Question, Question];
+const index: CiteIndex = buildCiteIndex(lesson);
+
+let r: Renderer;
+// Loaded through the same Vite server as the components, so the byline choice a test sets is the one they read.
+let readingStore: { saveShowByline: (shown: boolean) => void };
+// The components, loaded through Vite so the TSX compiles as it does in the app.
+let Question: ComponentType<Record<string, unknown>>;
+let LessonBody: ComponentType<Record<string, unknown>>;
+let LessonHeader: ComponentType<Record<string, unknown>>;
+let Reveal: ComponentType<Record<string, unknown>>;
+let Example: ComponentType<Record<string, unknown>>;
+let Excerpt: ComponentType<Record<string, unknown>>;
+let HeadingView: ComponentType<Record<string, unknown>>;
+let TextView: ComponentType<Record<string, unknown>>;
+let CiteMarks: ComponentType<Record<string, unknown>>;
+let LessonSources: ComponentType<Record<string, unknown>>;
+let Markdown: ComponentType<Record<string, unknown>>;
+
+before(async () => {
+  r = await startRenderer();
+  readingStore = await r.load<typeof readingStore>("src/renderer/reading-store.ts");
+  Question = (await r.load<{ QuestionBlockView: typeof Question }>("src/renderer/learn/QuestionBlock.tsx")).QuestionBlockView;
+  const page = await r.load<{ LessonBody: typeof LessonBody; LessonHeader: typeof LessonHeader }>("src/renderer/learn/LessonPage.tsx");
+  LessonBody = page.LessonBody;
+  LessonHeader = page.LessonHeader;
+  const blocks = await r.load<{ RevealBlockView: typeof Reveal; ExampleBlockView: typeof Example; ExcerptBlockView: typeof Excerpt; HeadingBlockView: typeof HeadingView; TextBlockView: typeof TextView }>("src/renderer/learn/blocks.tsx");
+  Reveal = blocks.RevealBlockView;
+  Example = blocks.ExampleBlockView;
+  Excerpt = blocks.ExcerptBlockView;
+  HeadingView = blocks.HeadingBlockView;
+  TextView = blocks.TextBlockView;
+  const cites = await r.load<{ CiteMarks: typeof CiteMarks; LessonSources: typeof LessonSources }>("src/renderer/learn/Cites.tsx");
+  CiteMarks = cites.CiteMarks;
+  LessonSources = cites.LessonSources;
+  Markdown = (await r.load<{ LessonMarkdown: typeof Markdown }>("src/renderer/learn/LessonMarkdown.tsx")).LessonMarkdown;
+});
+after(async () => {
+  await r.close();
+});
+
+const render = (component: ComponentType<Record<string, unknown>>, props: Record<string, unknown>): string => r.html(createElement(component, props));
+const noop = (): void => undefined;
+const block = <K extends LessonBlock["kind"]>(kind: K): Extract<LessonBlock, { kind: K }> => lesson.blocks.find((b) => b.kind === kind) as Extract<LessonBlock, { kind: K }>;
+
+const optionId = (right: boolean): string => (pickQ.body as Extract<Question["body"], { format: "pick" }>).options.find((o) => o.right === right)?.id as string;
+
+test("text carries maths and code, drawn the way a note's text is", () => {
+  const html = render(Markdown, { text: "Take $n = 8$ items.\n\n```python\nlo, hi = 0, 7\n```" });
+  assert.match(html, /class="katex"/);
+  assert.match(html, /<pre><code class="hljs language-python">/);
+});
+
+test("text draws a Markdown table with its head and rows", () => {
+  const html = render(Markdown, { text: "| Case | Steps |\n| --- | --- |\n| Sorted | 10 |\n| Unsorted | 1024 |" });
+  assert.match(html, /<table>/);
+  assert.match(html, /<th[^>]*>Case<\/th>/);
+  assert.match(html, /<td[^>]*>Unsorted<\/td>/);
+});
+
+test("a section heading draws as a heading, and a plain text block has no label", () => {
+  assert.match(render(HeadingView, { block: { kind: "heading", text: "Why halving works" } }), /<h2 class="lesson-heading">Why halving works<\/h2>/);
+  const plain = render(TextView, { block: { kind: "text", text: "Plain words.", source: { type: "beyond" } }, index });
+  assert.match(plain, /class="lesson-block text-block"/);
+  assert.doesNotMatch(plain, /role-label/);
+});
+
+test("each role has its own label and its own class, and the label comes before the text", () => {
+  const labels = { key: "Key idea", definition: "Definition", tip: "Tip", mistake: "Common mistake", recap: "Recap" };
+  for (const [role, label] of Object.entries(labels)) {
+    const html = render(TextView, { block: { kind: "text", text: "Body words.", role, source: { type: "beyond" } }, index });
+    assert.match(html, new RegExp(`role-block role-${role}"`));
+    assert.match(html, new RegExp(`<p class="role-label">(?:<svg[^>]*>.*?</svg>)?<span class="role-name">${label}</span></p>`));
+    assert.ok(html.indexOf(label) < html.indexOf("Body "));
+  }
+});
+
+test("a role's box may carry a short title after its label, and a block with no role never shows one", () => {
+  const titled = render(TextView, { block: { kind: "text", text: "Body words.", role: "mistake", title: "Sorting after searching", source: { type: "beyond" } }, index });
+  assert.match(titled, /<p class="role-label">(?:<svg[^>]*>.*?<\/svg>)?<span class="role-name">Common mistake<\/span><span class="role-sep">·<\/span><span class="role-title">Sorting after searching<\/span><\/p>/);
+  const plain = render(TextView, { block: { kind: "text", text: "Body words.", title: "Ignored", source: { type: "beyond" } }, index });
+  assert.doesNotMatch(plain, /Ignored/);
+});
+
+test("a level 2 heading is a sub-heading, and an old heading with no level is a part heading", () => {
+  assert.match(render(HeadingView, { block: { kind: "heading", text: "Case 2: the list is empty", level: 2 } }), /<h3 class="lesson-subheading">Case 2: the list is empty<\/h3>/);
+  assert.match(render(HeadingView, { block: { kind: "heading", text: "A part", level: 1 } }), /<h2 class="lesson-heading">A part<\/h2>/);
+  const page = render(LessonBody, { lesson: { ...lesson, blocks: [{ kind: "heading", text: "Part" }, { kind: "heading", text: "Sub", level: 2 }, ...lesson.blocks] }, answers: {}, onAnswer: noop });
+  assert.match(page, /class="lesson-slot heading-slot"/);
+  assert.match(page, /class="lesson-slot subheading-slot"/);
+});
+
+test("a defined term is drawn as a term, and plain bold stays plain bold", () => {
+  const html = render(Markdown, { text: "A ==brute force== search tries **every** candidate. Code `a == b == c` and a == b == c stay as they are." });
+  assert.match(html, /<span class="term">brute force<\/span>/);
+  assert.match(html, /<strong>every<\/strong>/);
+  assert.match(html, /<code>a == b == c<\/code>/);
+  assert.match(html, /and a == b == c stay/);
+  assert.doesNotMatch(render(Markdown, { text: "Maths $x==y==z$ and a fence\n\n```\nx==y==z\n```" }), /class="term"/);
+});
+
+test("the citation numbers end the last sentence on one line with its last word, and a table's go on the sentence that leads into it", () => {
+  const marks = React.createElement("b", { className: "mark" }, "[1]");
+  const keep = (inner: string) => `<span class="cite-keep">${inner}<b class="mark">[1]</b></span>`;
+  assert.ok(render(Markdown, { text: "First.\n\nLast words.", after: marks }).endsWith(`<p>Last ${keep("words.")}</p></div>`));
+  assert.ok(render(Markdown, { text: "- one\n- two", after: marks }).includes(`<li>${keep("two")}</li>`));
+  // The last thing is a formula: it is kept whole with the numbers.
+  assert.match(render(Markdown, { text: "Cost is $n$", after: marks }), /Cost is <span class="cite-keep"><span class="katex">[\s\S]*<\/span><b class="mark">\[1\]<\/b><\/span><\/p>/);
+  // A table: the numbers go on the line before it, not on a line of their own.
+  const table = render(Markdown, { text: "Two ways:\n\n| a |\n| --- |\n| b |", after: marks });
+  assert.ok(table.includes(`<p>Two ${keep("ways:")}</p>`));
+  assert.ok(table.endsWith("</table></div>"));
+  // A table with nothing before it still has its numbers on a line of their own.
+  assert.ok(render(Markdown, { text: "| a |\n| --- |\n| b |", after: marks }).endsWith(`</table>\n<p><b class="mark">[1]</b></p></div>`));
+});
+
+test("the lesson page shows a lesson with headings and roles, and an old lesson without them", () => {
+  const structured: Lesson = {
+    ...lesson,
+    blocks: [{ kind: "heading", text: "The idea" }, { kind: "text", text: "Halve it.", role: "key", source: { type: "beyond" } }, ...lesson.blocks.slice(0, 3)],
+  };
+  const html = render(LessonBody, { lesson: structured, answers: {}, onAnswer: noop });
+  assert.match(html, /heading-slot/);
+  assert.match(html, /<h2 class="lesson-heading">The idea<\/h2>/);
+  assert.match(html, /role-key/);
+  const old = render(LessonBody, { lesson, answers: {}, onAnswer: noop });
+  assert.doesNotMatch(old, /lesson-heading|role-key|role-definition/);
+});
+
+test("a question waiting for an answer shows its choices, Check and \"I don't know\", and no feedback", () => {
+  const html = render(Question, { question: pickQ, response: undefined, onAnswer: noop, index });
+  assert.match(html, /What must be true of the array/);
+  assert.equal((html.match(/type="radio"/g) ?? []).length, 3);
+  assert.match(html, /Check/);
+  assert.match(html, /I don&#x27;t know/);
+  assert.doesNotMatch(html, /Not quite|Right\./);
+  // A question that is waiting does not say which option is the key.
+  assert.doesNotMatch(html, /The answer/);
+});
+
+test("a pick that was not checked yet is the app's to keep: the lesson opened again shows it, under the question's name", async () => {
+  const store = await r.load<{ setLasting: (key: string, next: unknown, initial: unknown) => void; forgetLasting: (key: string) => void }>("src/renderer/lasting.ts");
+  store.setLasting("lesson/7/" + pickQ.id, optionId(false), null);
+  const kept = render(Question, { question: pickQ, response: undefined, onAnswer: noop, index, name: "lesson/7/" + pickQ.id });
+  assert.equal((kept.match(/checked=""/g) ?? []).length, 1, "the option picked before is still picked");
+  assert.doesNotMatch(kept, /question-after/, "and nothing is graded until Check");
+  const other = render(Question, { question: pickQ, response: undefined, onAnswer: noop, index, name: "lesson/8/" + pickQ.id });
+  assert.doesNotMatch(other, /checked=""/, "the same question in another lesson starts with nothing picked");
+  store.forgetLasting("lesson/7/" + pickQ.id);
+});
+
+test("a right pick shows the option's feedback at once, with the answer's source one click away", () => {
+  const html = render(Question, { question: pickQ, response: { kind: "pick", choice: optionId(true) }, onAnswer: noop, index });
+  assert.match(html, /Right\./);
+  assert.match(html, /the order is what lets you throw half away/);
+  assert.match(html, /Answer from .*\[1\]/);
+});
+
+test("a wrong pick refutes the choice, names the answer, and marks both; the explanation waits for \"I don't know\"", () => {
+  const html = render(Question, { question: pickQ, response: { kind: "pick", choice: optionId(false) }, onAnswer: noop, index });
+  assert.match(html, /Not quite\./);
+  assert.match(html, /The answer: /);
+  assert.match(html, /Your choice/);
+  assert.match(html, /choice-flag">The answer</);
+  assert.doesNotMatch(html, /must be sorted, because the middle item/);
+  const idk = render(Question, { question: pickQ, response: { kind: "idk" }, onAnswer: noop, index });
+  assert.match(idk, /No problem\. Here is the answer\./);
+  assert.match(idk, /The array must be sorted, because the middle item/);
+});
+
+test("choose all that apply shows each item's why, marking what was right, missed or wrong", () => {
+  const items = (selectQ.body as Extract<Question["body"], { format: "select_all" }>).items;
+  const wrong = items.find((i) => !i.in) as (typeof items)[number];
+  const html = render(Question, { question: selectQ, response: { kind: "select_all", chosen: [wrong.id] }, onAnswer: noop, index });
+  assert.match(html, /Not quite\./);
+  assert.match(html, /Wrong: it does not belong/);
+  assert.match(html, /Missed: it belongs/);
+  assert.match(html, /No: half is thrown away without being visited/);
+  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 3);
+});
+
+test("put in order shows the steps with arrows while waiting, and the right order after a miss", () => {
+  const waiting = render(Question, { question: orderQ, response: undefined, onAnswer: noop, index });
+  assert.match(waiting, /Move step 1 down/);
+  const body = orderQ.body as Extract<Question["body"], { format: "order" }>;
+  const missed = render(Question, { question: orderQ, response: { kind: "order", order: [...body.key].reverse() }, onAnswer: noop, index });
+  assert.match(missed, /Look first, compare, then throw away/);
+  assert.match(missed, /The right order:/);
+  assert.doesNotMatch(missed, /Move step 1/);
+  const right = render(Question, { question: orderQ, response: { kind: "order", order: body.key }, onAnswer: noop, index });
+  assert.match(right, /Right\./);
+  assert.doesNotMatch(right, /The right order:/);
+});
+
+test("the page stops at the first unanswered question; the rest appears once it is answered", () => {
+  const none = render(LessonBody, { lesson, answers: {}, onAnswer: noop });
+  assert.match(none, /What must be true of the array/);
+  assert.doesNotMatch(none, /Which of these are true of each step/);
+  assert.doesNotMatch(none, /From the source/);
+  // The reveal and the example before the first question are on the page.
+  assert.match(none, /Predict first/);
+  assert.match(none, /Example/);
+
+  const first: Answers = { q1: { kind: "pick", choice: optionId(true) } };
+  const afterFirst = render(LessonBody, { lesson, answers: first, onAnswer: noop });
+  assert.match(afterFirst, /From the source/);
+  assert.match(afterFirst, /Which of these are true of each step/);
+  assert.doesNotMatch(afterFirst, /Put the steps of one round in order/);
+
+  const all: Answers = { ...first, q2: { kind: "idk" }, q3: { kind: "idk" } };
+  assert.match(render(LessonBody, { lesson, answers: all, onAnswer: noop }), /Put the steps of one round in order/);
+});
+
+test("a reveal keeps its answer back until it is asked for", () => {
+  const reveal = block("reveal");
+  const closed = render(Reveal, { block: reveal, index });
+  assert.match(closed, /Show the answer/);
+  assert.doesNotMatch(closed, /About 10/);
+  const open = render(Reveal, { block: reveal, index, startRevealed: true });
+  assert.match(open, /About 10/);
+  // The answer rests on a claim the note worked out itself, so it shows [calc].
+  assert.match(open, /\[calc\]/);
+});
+
+test("a worked example shows its steps in order, each with its citation number", () => {
+  const html = render(Example, { block: block("example"), index });
+  assert.match(html, /<p class="role-label">(?:<svg[^>]*>.*?<\/svg>)?<span class="role-name">Example<\/span><span class="role-sep">·<\/span><span class="role-title">Finding 7 in a sorted row<\/span><\/p>/);
+  assert.ok(html.indexOf("Look at the middle item") < html.indexOf("Each step halves the"));
+  assert.equal((html.match(/class="cite-button"/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /step-title/);
+});
+
+test("steps with titles are drawn as sections, \"Step 2: Solve it by hand\"", () => {
+  const titled = { kind: "example" as const, title: "Two Sum", steps: [{ title: "Solve it by hand", text: "Check every pair.", source: { type: "beyond" as const } }, { text: "Then use a map.", source: { type: "beyond" as const } }] };
+  const html = render(Example, { block: titled, index });
+  assert.match(html, /<h3 class="step-title">Step 1: Solve it by hand<\/h3>/);
+  assert.doesNotMatch(html, /Step 2/);
+  assert.doesNotMatch(html, /<ol>/);
+  assert.ok(html.indexOf("Check every") < html.indexOf("Then use a"));
+});
+
+test("an untitled step before titled ones gets no number, so the titles count from Step 1", () => {
+  const beyond = { type: "beyond" as const };
+  const mixed = { kind: "example" as const, title: "Count distinct", steps: [{ text: "The code.", source: beyond }, { title: "Trace it", text: "Add 4.", source: beyond }, { title: "Count it", text: "Three.", source: beyond }] };
+  const html = render(Example, { block: mixed, index });
+  assert.match(html, /Step 1: Trace it/);
+  assert.match(html, /Step 2: Count it/);
+  assert.doesNotMatch(html, /Step 3/);
+  assert.equal((html.match(/class="step-title"/g) ?? []).length, 2, "the untitled step has no title line");
+});
+
+test("a source excerpt is the quoted words, in italic, with the source's number in its label", () => {
+  const html = render(Excerpt, { claim: { note: "cd-05", claim: "c2" }, index });
+  assert.match(html, /<p class="quote-label">From the source <span class="cites"><sup class="cite-ref"><button[^>]*>\[1\]<\/button><\/sup><\/span><\/p>/);
+  assert.match(html, /<p class="lesson-quote">Each step halves the range\.<\/p>/);
+  // A claim that is not among the lesson's citations shows nothing.
+  assert.equal(render(Excerpt, { claim: { note: "cd-05", claim: "c9" }, index }), "");
+});
+
+const marks = (source: Parameters<typeof citesOf>[0], over: Record<string, unknown> = {}): string => render(CiteMarks, { cites: citesOf(source, index), ...over });
+
+test("a claim's number opens a pop-up with the source's name and the passage; [calc] and [?] have pop-ups too", () => {
+  const note = marks({ type: "note", refs: [{ note: "cd-05", claim: "c1" }] });
+  assert.match(note, /<button[^>]*aria-label="\[1\] web-01"[^>]*>\[1\]<\/button>/);
+  assert.doesNotMatch(note, /class="passage"|role="tooltip"/, "the pop-up shows only on hover or focus");
+  const open = marks({ type: "note", refs: [{ note: "cd-05", claim: "c1" }] }, { startOpen: true });
+  assert.match(open, /role="tooltip"/);
+  assert.match(open, /<b class="cite-pop-title">\[1\] web-01<\/b>/);
+  assert.match(open, /<mark>Binary search finds a value in a sorted array\.<\/mark>/);
+  const computed = marks({ type: "computed", how: "2 + 2 = 4" }, { startOpen: true });
+  assert.match(computed, />\[calc\]<\/button>/);
+  assert.match(computed, /Worked out in this lesson/);
+  assert.match(computed, /2 \+ 2 = 4/);
+  const beyond = marks({ type: "beyond" }, { startOpen: true });
+  assert.match(beyond, />\[\?\]<\/button>/);
+  assert.match(beyond, /From the Teacher&#x27;s own knowledge, not from your notes/);
+});
+
+test("a note cited by its own words is a numbered source named by the note's title", () => {
+  const withNote: Lesson = { ...lesson, noteTitles: { "cd-05": "Binary search" }, blocks: [...lesson.blocks, { kind: "text", text: "The note's own explanation.", source: { type: "note-text", note: "cd-05" } }] };
+  const withIndex = buildCiteIndex(withNote);
+  const html = r.html(createElement(CiteMarks, { cites: citesOf({ type: "note-text", note: "cd-05" }, withIndex), startOpen: true }));
+  assert.match(html, />\[2\]<\/button>/, "web-01 is [1], the note is [2]");
+  assert.match(html, /<b class="cite-pop-title">\[2\] Your note: Binary search<\/b>/);
+  assert.deepEqual(withIndex.sources.map((s) => [s.n, s.title]), [[1, "web-01"], [2, "Your note: Binary search"]]);
+  const list = r.html(createElement(LessonSources, { index: withIndex }));
+  assert.match(list, /<li>Your note: Binary search, the note&#x27;s own words<\/li>/);
+});
+
+test("claims of one source show their number once, and its pop-up holds every passage", () => {
+  const source = { type: "note" as const, refs: [{ note: "cd-05", claim: "c1" }, { note: "cd-05", claim: "c2" }] };
+  const closed = marks(source);
+  assert.equal((closed.match(/<button/g) ?? []).length, 1);
+  const open = marks(source, { startOpen: true });
+  assert.equal((open.match(/class="passage"/g) ?? []).length, 2);
+});
+
+test("the numbers go by the first appearance of each source over the whole lesson, so a source keeps its number", () => {
+  const two = (claim: string, note: string) => ({ kind: "text" as const, text: "x", source: { type: "note" as const, refs: [{ note, claim }] } });
+  const cd01 = noteContext("cd-01", "Array");
+  const both: Lesson = buildLesson(
+    goodLesson({ blocks: [{ kind: "text", text: "Arrays.", source: { type: "note", refs: [{ note: "cd-01", claim: "c1" }] } }, ...goodLesson().blocks] }),
+    { concept: cd05, notes: new Map([["cd-05", cd05], ["cd-01", cd01]]), readSource: () => SOURCE_TEXT },
+  );
+  const i = buildCiteIndex(both);
+  // Both notes quote the one saved source web-01, so it is one source with one number.
+  assert.equal(i.sources.length, 1);
+  assert.equal(citesOf(two("c1", "cd-05").source, i)[0]?.label, "1");
+  assert.equal(citesOf(two("c1", "cd-01").source, i)[0]?.label, "1");
+});
+
+test("a citation the lesson did not keep still shows a plain mark, not a broken one", () => {
+  const html = marks({ type: "note", refs: [{ note: "cd-77", claim: "c1" }] }, { startOpen: true });
+  assert.match(html, />\[cd-77 c1\]<\/button>/);
+  assert.match(html, /Source not kept/);
+});
+
+test("a question that is answered ends with \"Answer from [1]\", and it is labelled with its place", () => {
+  const html = render(Question, { question: pickQ, response: { kind: "pick", choice: optionId(true) }, onAnswer: noop, index, number: 1, total: 3 });
+  assert.match(html, /<p class="role-label">(?:<svg[^>]*>.*?<\/svg>)?<span class="role-name">Question 1 of 3<\/span><\/p>/);
+  assert.match(html, /<p class="answer-from">Answer from <span class="cites"><span class="cite-ref in-line"><button[^>]*>\[1\]<\/button>/);
+});
+
+test("the Sources list numbers each source once, and there is none when the lesson cites nothing numbered", () => {
+  const html = r.html(createElement(LessonSources, { index }));
+  assert.match(html, /<h2 class="lesson-sources-title">Sources<\/h2>/);
+  assert.equal((html.match(/<li>/g) ?? []).length, 1);
+  assert.equal(r.html(createElement(LessonSources, { index: buildCiteIndex({ ...lesson, blocks: [{ kind: "text", text: "x", source: { type: "beyond" } }], citations: {} }) })), "");
+  // It ends the lesson: it shows once every block is on the page, and not before.
+  assert.doesNotMatch(render(LessonBody, { lesson, answers: {}, onAnswer: noop }), /lesson-sources/);
+  const all: Answers = { q1: { kind: "idk" }, q2: { kind: "idk" }, q3: { kind: "idk" } };
+  assert.match(render(LessonBody, { lesson, answers: all, onAnswer: noop }), /lesson-sources/);
+});
+
+test("the lesson's head names the win and, when there is one, the goal line", () => {
+  const byline = { by: "model", model: "claude-opus-5-5", at: "2026-12-02T10:00:00.000Z" };
+  const plain = render(LessonHeader, { lesson, byline });
+  assert.match(plain, /You will be able to say how binary search narrows a sorted array/);
+  assert.doesNotMatch(plain, /For your goal/);
+  const withGoal = render(LessonHeader, { lesson: { ...lesson, goalLine: "It is asked in interviews." }, byline });
+  assert.match(withGoal, /For your goal: It is asked in interviews\./);
+});
+
+test("the lesson's head shows no byline until the user turns it on in Settings", () => {
+  const named = render(LessonHeader, { lesson, byline: { by: "model", model: "claude-opus-5-5", at: "2026-12-02T10:00:00.000Z" } });
+  assert.match(named, /<h1>Binary search<\/h1>/);
+  assert.doesNotMatch(named, /byline|Written/);
+});
+
+test("with the byline on, the lesson's head says which model wrote it under the title, and names no model when none was recorded", () => {
+  readingStore.saveShowByline(true);
+  try {
+    const named = render(LessonHeader, { lesson, byline: { by: "model", model: "claude-opus-5-5", at: "2026-12-02T10:00:00.000Z" } });
+    assert.match(named, /<h1>Binary search<\/h1><p class="byline">Written by Opus 5\.5 · [^<]*2026<\/p>/);
+    const dayOnly = render(LessonHeader, { lesson, byline: { by: "unknown", at: "2026-12-02T10:00:00.000Z" } });
+    assert.match(dayOnly, /<p class="byline">Written on [^<]*2026<\/p>/);
+    assert.doesNotMatch(dayOnly, /Opus|Written by/);
+    const none = render(LessonHeader, { lesson, byline: { by: "unknown", at: null } });
+    assert.doesNotMatch(none, /byline|Written/);
+  } finally {
+    readingStore.saveShowByline(false);
+  }
+});

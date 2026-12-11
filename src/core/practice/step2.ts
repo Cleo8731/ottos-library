@@ -1,0 +1,186 @@
+// The Practice planner, step 2 (PD-44): one smaller call for one section. It plans the ladder of each of the section's
+// entries, rung by rung: each rung's item is a bank problem, an outside problem (by name and address) or a problem the app writes
+// (with what it should be like), with the insight it needs and the item it varies. For a concept a refine of the course added, which
+// step 1 never saw, it also proposes the recipe. The same job as step 1.
+import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
+import { openCodeTool, withCodeRules } from "../containers/code-tool.ts";
+import type { LearnerContext, LearnerSubject } from "../learner.ts";
+import { goalLines } from "../librarian/sifting.ts";
+import { studyDayOf } from "../study-day.ts";
+import type { PageDeps } from "../sources/page.ts";
+import { CHECK_LABEL, WORKSPACE_LABEL, type Allowed, type Recipe, type RungSpec } from "../../shared/practice.ts";
+import { readPageTool } from "./page-tool.ts";
+import { PageReads, step2Shape } from "./shapes.ts";
+import { fromText, type FileSourceRow } from "./files-store.ts";
+import { hostOf, normalizeUrl, type BankRow, type CourseConcept, type EntryRow, type SourceRow } from "./store.ts";
+
+export interface Step2Input {
+  learner: LearnerContext;
+  subject: LearnerSubject;
+  section: string;
+  /** The section's entries, in teaching order; an entry with no recipe gets one proposed. */
+  entries: readonly EntryRow[];
+  /** The concepts of the section, and the prerequisites they name, for the notes on each skill. */
+  concepts: readonly CourseConcept[];
+  /** All of the subject's concepts, to name a prerequisite. */
+  allConcepts: readonly CourseConcept[];
+  /** The bank's problems (broken ones included, marked) and the subject's ticked sources. */
+  bank: readonly BankRow[];
+  /** The subject's practice files, which name where a problem of the bank came from. */
+  files: readonly FileSourceRow[];
+  sources: readonly SourceRow[];
+  allowed: Allowed;
+  words: string;
+  /** The problems and links marked broken (PD-24): never picked. */
+  broken: { problems: { key: string; title: string; url: string | null; reason: string }[]; links: { url: string; reason: string }[] };
+}
+
+export interface Step2Deps {
+  call: CallDeps;
+  page?: PageDeps;
+}
+
+/** One plain sentence for a recipe, as the screens say it: where the user works, and how the work is checked. */
+export function recipeText(recipe: Recipe): string {
+  const where = recipe.workspaces.map((w) => WORKSPACE_LABEL[w]).join(" or ");
+  const how = recipe.checks.map((c) => CHECK_LABEL[c]).join(", and ");
+  const code = recipe.codeLanguage === null ? "" : ` (${recipe.codeLanguage})`;
+  const sentence = `${where}${code}${recipe.microphone ? ", with the microphone" : ""}; ${how}.`;
+  return `${sentence[0]?.toUpperCase() ?? ""}${sentence.slice(1)}`;
+}
+
+/** Where the work of a recipe is done, in a few words, for a menu. */
+const WHERE_SHORT: Record<Recipe["workspaces"][number], string> = {
+  text_box: "In the app, typed",
+  code_box: "In the app, code",
+  paper: "On paper, with a photo",
+  outside_site: "On an outside site",
+};
+
+/** How a recipe's work is checked, in a few words, for a menu. */
+const CHECK_SHORT: Record<Recipe["checks"][number], string> = {
+  answer_key: "an answer key",
+  tests: "tests",
+  outside_verdict: "the site's verdict",
+  judge: "key points",
+  ticks: "your own ticks",
+};
+
+/**
+ * A recipe in a few words, short enough for a menu's line: "On leetcode.com; checked by the site's verdict and key points". An
+ * outside site is named by its address, since which site it is matters to the user.
+ */
+export function recipeShort(recipe: Recipe): string {
+  const hosts = [...new Set(recipe.sources.flatMap((s) => hostOf(s) ?? []))];
+  const where = recipe.workspaces.map((w) => {
+    if (w === "outside_site" && hosts.length > 0) return `On ${hosts.join(", ")}`;
+    if (w === "code_box" && recipe.codeLanguage !== null) return `${WHERE_SHORT[w]} (${recipe.codeLanguage})`;
+    return WHERE_SHORT[w];
+  });
+  const first = where[0] ?? WHERE_SHORT.text_box;
+  const places = [first, ...where.slice(1).map((w) => `${w[0]?.toLowerCase() ?? ""}${w.slice(1)}`)].join(" or ");
+  const checks = recipe.checks.map((c) => CHECK_SHORT[c]);
+  const checked = checks.length <= 1 ? (checks[0] ?? "") : `${checks.slice(0, -1).join(", ")} and ${checks.at(-1)}`;
+  return `${places}${recipe.microphone ? ", with the microphone" : ""}${checked === "" ? "" : `; checked by ${checked}`}`;
+}
+
+export const SECTION_SYSTEM = `You are the practice planner of a personal study app. You plan the ladders of one section of one subject, after another call has chosen each skill's recipe.
+
+A ladder is an entry's problems in order, rung by rung. The rungs go from plain to hard, and you decide how many rungs the entry needs, of which kinds, and how many items a rung holds:
+- plain: the skill shown plainly; the problem says what it is about.
+- varied: the same idea in a new setting or with new numbers.
+- harder: more steps, an edge case and, when the subject has such limits (code or numbers), a tighter time or space limit.
+- disguised: the skill is not named and the problem does not look like the plain one.
+- mixed: the skill together with earlier skills, unnamed.
+Rungs are levels of one skill. A skill needs only the rungs it really has; a small skill may have two, a large one six. Passing the top rung masters the skill.
+
+Each item names where its problem comes from:
+- "bank": a problem of the problem bank (give its key). The bank's problems are ordered by your own sense of difficulty, not the source's order. A problem of the learner's own files is served as itself, word for word, with its figure when it has one; give it the rung its difficulty and skills fit. When its file has no solution for it, the app writes the reference and marks it as its own. A problem that needs a figure the app could not keep cannot be served as itself: use it only as a model for written problems.
+- "outside": a problem on an outside site that is not in the bank, by its name and web address. Use read_page and WebSearch to find real ones. Name only a problem you saw. If the app cannot read a site, you may still name a problem on it from what a search shows.
+- "written": the app writes the problem later. Say what it should be like: its setting, its size, what it asks. It may be modelled on a bank problem (give the key in modelledOn): a new problem with new numbers, a new setting or the question turned around, which is how the learner's own problems also serve the rungs after the plain one. It may instead vary an earlier item of this ladder (give its place as "rung.item", counting from 1).
+Each item also names the insight it needs: what the learner must notice or know.
+
+Each item says where the learner works (its workspace) and how the work is checked (its checks). Both must come from the entry's recipe. A problem on an outside site is done on that site (outside_site). A problem the app writes is never done on an outside site.
+
+A capstone (marked "a capstone" below) is one whole piece of work that needs several skills together, such as an essay, a proof, a program or a design. It is never a bank problem or done on an outside site: every item is "written" by the app, a whole problem of its own, done in the app's text box or on paper. Its rungs go from a small whole problem to a larger one with harder requirements and more trade-offs, and its first rung is already a whole problem, not a single skill shown plainly. A piece of work done on paper (a design, a proof, a translation) may use the check "ticks" (the learner does it, then ticks the reference answer's key points) beside "judge", where the entry's recipe allows both.
+
+For an entry whose recipe is marked "not set yet" (a concept the course gained later), also propose its recipe, from the same building blocks and within what the learner allows. For every other entry, leave "recipe" null.
+
+Never use a problem or a link that is marked broken. There is no limit on rungs or items. Write in plain words. Give the answer by calling the output tool.`;
+
+/** The prompt for one section. */
+export function step2Prompt(input: Step2Input): string {
+  const { learner, subject, section, entries, allowed } = input;
+  const lines: string[] = [];
+  lines.push(`Plan the ladders of the section "${section}" of ${subject.name} (subject code ${subject.code}).`, "");
+  lines.push("The learner, in their own words (About me):");
+  lines.push(learner.aboutMe.trim() === "" ? "(They wrote nothing.)" : learner.aboutMe.trim());
+  lines.push("", ...goalLines(learner.goals, studyDayOf(new Date())), "");
+  lines.push("What the learner allows:");
+  lines.push(`- outside sites: ${allowed.outsideSites ? "yes" : "no"}; code box: ${allowed.codeBox ? `yes (${allowed.languages.join(", ")})` : "no"}; paper: ${allowed.paper ? "yes" : "no"}; microphone: ${allowed.microphone ? "yes" : "no"}`);
+  if (input.words.trim() !== "") lines.push(`- how they want to practise: ${input.words.trim()}`);
+  lines.push("", "The entries of this section, in teaching order:");
+  const byKey = new Map(input.allConcepts.map((c) => [c.key, c]));
+  for (const e of entries) {
+    lines.push(`- ${e.key}: ${e.title} (${e.kind === "capstone" ? "a capstone" : "a skill"})`);
+    lines.push(`    recipe: ${e.recipe === null ? "not set yet (propose one)" : `workspaces ${e.recipe.workspaces.join(", ")}; checks ${e.recipe.checks.join(", ")}${e.recipe.codeLanguage === null ? "" : `; code language ${e.recipe.codeLanguage}`}${e.recipe.sources.length === 0 ? "" : `; sources ${e.recipe.sources.join(", ")}`}. Reason: ${e.recipe.reason}`}`);
+    if (e.kind === "skill") {
+      const c = byKey.get(e.conceptKey ?? "");
+      if (c !== undefined) {
+        lines.push(`    the idea: ${c.entry.idea}`);
+        if (c.entry.keyInsight !== undefined && c.entry.keyInsight.trim() !== "") lines.push(`    key insight: ${c.entry.keyInsight.trim()}`);
+        if (c.entry.prerequisites.length > 0) lines.push(`    builds on: ${c.entry.prerequisites.map((p) => byKey.get(p)?.title ?? p).join(", ")}`);
+      }
+    } else {
+      lines.push(`    it needs these skills: ${e.needs.map((k) => byKey.get(k)?.title ?? k).join(", ")}`);
+    }
+    lines.push(e.phase === "new" ? "    results so far: none yet" : `    results so far: ${e.phase}, on rung ${e.rung}`);
+  }
+  lines.push("", "The sources the learner has ticked:");
+  const sources = input.sources.filter((s) => s.ticked);
+  lines.push(sources.length === 0 ? "(None.)" : sources.map((s) => `- ${s.url} (${s.title}): ${s.offers}${s.checksAnswers === true ? " It checks answers itself." : ""} The app ${s.canRead === "yes" ? "can" : s.canRead === "no" ? "cannot" : "may not be able to"} read its pages.`).join("\n"));
+  lines.push("", "The problem bank (use a problem by its key):");
+  const bank = input.bank.filter((b) => b.brokenReason === null);
+  lines.push(bank.length === 0 ? "(Empty.)" : bank.map((b) => bankLine(b, input.files)).join("\n"));
+  lines.push("", "Problems and links marked broken (never use these):");
+  const broken = input.broken;
+  lines.push(
+    broken.problems.length === 0 && broken.links.length === 0
+      ? "(None.)"
+      : [...broken.problems.map((p) => `- ${p.key} ${p.title}${p.url === null ? "" : ` (${p.url})`}: ${p.reason}`), ...broken.links.map((l) => `- ${l.url}: ${l.reason}`)].join("\n"),
+  );
+  return lines.join("\n");
+}
+
+/** One problem of the bank as the section call reads it: where it came from, and what the app has of it. */
+function bankLine(b: BankRow, files: readonly FileSourceRow[]): string {
+  const base = `- ${b.key}: ${b.title}, difficulty ${b.difficulty ?? "not guessed"} of 5, uses ${b.skills.join(", ") || "no listed concept"}. ${b.summary}`;
+  if (b.origin !== "file") return `${base} (${b.url ?? "no address"})`;
+  const figure = b.needsFigure ? (b.figureFile === null ? "; it needs a figure that is not kept, so use it only as a model" : "; its figure is kept") : "";
+  return `${base} (from the learner's file ${fromText(files, b) ?? "unknown"}; ${b.solution === null ? "the file has no solution for it" : "the file has its own solution"}${figure})`;
+}
+
+export interface Step2Answer {
+  entries: { entry: string; recipe: Recipe | null; rungs: { kind: RungSpec["kind"]; items: RungSpec["items"] }[] }[];
+}
+
+/** Runs step 2 for one section. A failed call comes back as it is; only this section is lost. */
+export async function runStep2(deps: Step2Deps, input: Step2Input): Promise<CallResult<Step2Answer>> {
+  const reads = new PageReads();
+  const code = await openCodeTool({ db: deps.call.db, ...(deps.call.clock === undefined ? {} : { clock: deps.call.clock }), ...(deps.call.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, input.subject.code, "practice_planner");
+  const result = await runModelCall(deps.call, {
+    job: "practice_planner",
+    system: withCodeRules(SECTION_SYSTEM, code),
+    prompt: step2Prompt(input),
+    shape: step2Shape({
+      entries: input.entries.map((e) => ({ key: e.key, recipe: e.recipe })),
+      bank: new Map(input.bank.map((b) => [b.key, { broken: b.brokenReason !== null, figureMissing: b.origin === "file" && b.needsFigure && b.figureFile === null }])),
+      brokenUrls: new Set([...input.broken.problems.flatMap((p) => (p.url === null ? [] : (normalizeUrl(p.url) ?? []))), ...input.broken.links.flatMap((l) => normalizeUrl(l.url) ?? [])]),
+      allowed: input.allowed,
+      sourceUrls: new Set(input.sources.flatMap((s) => normalizeUrl(s.url) ?? [])),
+    }),
+    webSearch: true,
+    tools: [readPageTool(reads, deps.page), ...(code?.tools ?? [])],
+  });
+  return result as CallResult<Step2Answer>;
+}

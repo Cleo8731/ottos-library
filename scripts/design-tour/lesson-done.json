@@ -1,0 +1,35 @@
+[
+ {
+  "name": "lesson-done-list",
+  "about": "Learn's list when the open lesson has every question answered: it is still under 'Unfinished lessons', with its Continue button",
+  "js": "await go('Learn'); await waitFor('.learn-row')",
+  "wait": 2500,
+  "scrollAll": true
+ },
+ {
+  "name": "lesson-done-page",
+  "about": "A lesson with every question answered, from its top; the last shot of the page shows its foot, with the recap and the Finish button",
+  "js": "await press('Continue', 2500)",
+  "wait": 1500,
+  "scrollAll": true,
+  "expect": [
+   "Finish"
+  ]
+ },
+ {
+  "name": "lesson-done-started",
+  "about": "After Finish: the concept is started, with Next and Done",
+  "js": "await press('Finish the lesson', 2500)",
+  "wait": 1500,
+  "expect": [
+   "started"
+  ]
+ },
+ {
+  "name": "lesson-done-next-error",
+  "about": "Next with model calls off: the next lesson cannot be written, so the list comes back with the problem",
+  "js": "const n=[...document.querySelectorAll('button')].filter(shown).find((x)=>x.textContent.trim().startsWith('Next:')); if(n){ n.click(); await sleep(4500);} else { await press('Done', 1500); }",
+  "wait": 1500,
+  "scrollAll": true
+ }
+]

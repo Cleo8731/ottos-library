@@ -1,0 +1,22 @@
+/* The backup line and the failed-backup notice on Home. */
+.backup-line {
+  margin: 24px 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.backup-notice {
+  margin: 24px 0 0;
+  padding: 14px 18px;
+  border: 1px solid var(--warn-edge);
+  border-radius: var(--r-bar);
+  background: var(--warn-wash);
+}
+
+.backup-notice p {
+  margin: 0;
+}
+
+.backup-notice-title {
+  font-weight: 600;
+}

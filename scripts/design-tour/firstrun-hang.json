@@ -1,0 +1,8 @@
+[
+ {"name":"firstrun-hang-filled","about":"The first run filled in with one goal and two taught subjects, ready for the yes","js":"fill('#about-me','A sample learner for screenshots.'); fill('#first-goal-1-name','Certification exam'); fill('#subject-name','Biology'); await press('Add this course', 700); await press('Add a course', 500); fill('#subject-name','Chemistry'); await press('Add this course', 900); scrollPage('end')","wait":1000,"scrollAll":true,"expect":["Yes, plan my courses"]},
+ {"name":"firstrun-hang-after-yes","about":"After the yes while the course planner is still working, in the Library: the list of courses, each line with a turning mark at its end while the app plans the course","js":"await press('Yes, plan my courses', 4000); await go('Library'); await waitForText('Add a course', 12000)","wait":3000},
+ {"name":"firstrun-hang-planning-open","about":"A course's page opened from the list while it is being planned: under its name the line that says the app is planning it","js":"await openCourse('Biology'); await sleep(400)","wait":800},
+ {"name":"firstrun-hang-library","about":"The Library while the courses are being planned, back on the list of courses: no notes in the graph yet","js":"await closeCourse('Biology')","wait":2500},
+ {"name":"firstrun-hang-learn","about":"Learn while the courses are being planned","js":"await go('Learn')","wait":1500},
+ {"name":"firstrun-hang-practice","about":"Practice while the courses are being planned","js":"await go('Practice')","wait":1500}
+]

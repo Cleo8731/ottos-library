@@ -1,0 +1,108 @@
+# Otto's Library
+
+A Windows desktop study app for one person: you name a subject and your goals, and it plans the course, writes the notes and lessons with Claude, and schedules your reviews and practice from a model of memory.
+
+You give it a subject, such as "System design", and any course material you already have: HTML, Markdown, text, PDF, Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) files, or a zip or folder of them. The app plans the course as a list of concepts and shows the plan for your yes. It then writes a note for each concept, with numbered sources, and a lesson with questions. From your answers it works out each day which concepts to review and which problems to practise. You spend your study time recalling and solving, instead of making flashcards and choosing problems yourself.
+
+Windows 11 (x64) · needs Git and a claude.ai plan that includes Claude Code · one person, one computer · v0.9.1, experimental
+
+[Install](#install) · [Build it from source](#build-it-from-source) · [Your data](#your-data) · [Limits](#limits) · [Report a problem](#report-a-problem)
+
+**The Library: your courses, beside a graph of their notes shaded by course section.** The notes shown are made-up examples.
+
+![The Library page: three courses, Coding, System design and Data science, each with the number of its written notes in brackets, beside a graph of the notes of all three](docs/images/library-graph.png)
+
+**A lesson in Learn: an outline on the left, the lesson in the middle, and its progress on the right.**
+
+![A lesson on binary search, with a definition box, a key idea box and source numbers after the sentences](docs/images/lesson.png)
+
+## What it does
+- **Library:** your courses beside a graph of their notes. A course opens to its sections and notes, and to what waits for your yes. A course's **Materials** page lists the files you gave it, with what the app uses each one for (to teach from, to fill gaps, for its problems or their solutions, or for facts about the course); you can change a file's uses there. A course's **Timetable** page lists the topics your class teaches and its exams, read from the syllabus or schedule you gave; you can correct any row, and each exam is offered as a goal with its date and what it covers. In a course learned in class, a topic's notes start once your class has covered the topic: **Covered through here** says where the class really is, and **Start now** starts a topic sooner. A file dropped anywhere on the window is given to a course. Every note is a point in the graph, linked to the notes it needs and leads to. A note pressed in the list is marked in the graph, and a note pressed in the graph is marked in the list. A note opens across the page or in a window of its own, and keyword search shows where a note sits. A number after a sentence names the source that backs it. A sentence with no number is the note writer's own words.
+- **Learn:** lessons that follow the course plan, two written ahead, with questions inside the lesson. A course learned in class has none written ahead: your class teaches it, and you press Write lesson on a concept when you want one. A section you mark as studied before gets no lessons: its concepts go straight to Review and Practice.
+- **Review:** short quizzes on the concepts that are due, in pick-an-answer formats (one answer, select all, match, order). After the quiz you mark what was unclear, and a conversation or a short re-teach follows. Due days come from FSRS, a model of how fast you forget each concept.
+- **Practice:** problems for each skill, from easy to hard, one step at a time. A skill's problems start once you finish its lesson, or, in a course learned in class, once its note is written (with your class's timetable: once the class has covered the skill's topic). You answer in the app, or on an outside site such as LeetCode and then report back. In the app, code goes in a code box, and a written answer can be typed, written by hand on the app's pad, or uploaded as photos, screenshots or files (PDF, Excel, PowerPoint, CSV or text) of work done elsewhere; the judge reads a workbook's formulas as well as its numbers. A judge reads your answer and decides whether you move up. For a goal with a date, a practice schedule sets out which skills to practise on which days, and up to which step. Each schedule has a card in the Practice page's title row, with a bar for today's practice; the arrows beside the cards pick the schedule shown on the lists, and its next skill glows in the schedule's colour.
+- **Goals:** each goal has a kind (Exam, Interview or Other) and an optional date. A goal with a date gets more reviews as the date gets closer.
+
+## Install
+1. Open the [latest release](https://github.com/Cleo8731/ottos-library/releases/latest) and download `OttosLibrary-Setup-0.9.1.exe` from its **Assets**.
+2. Open the downloaded file. Windows SmartScreen shows **Windows protected your PC**, because the installer is not code-signed. Select **More info**, then **Run anyway**.
+3. The installer asks no questions. When it finishes, the app opens on its first run (below).
+
+The installer installs the app for your Windows user only, with no administrator prompt. It adds a Start menu shortcut and a desktop shortcut.
+
+The app looks for a newer version when it opens and every 15 minutes while it is open; a look downloads nothing. With **Update automatically** on (**Settings > Installation**, on at first), it takes a backup and installs a newer version when it opens; it never installs one while you study. A newer version found while the app is open shows an **Update** button at the top right of the window, whose **Update now** downloads, backs up and installs it. Versions before 0.1.8 cannot update themselves, so install 0.1.8 by hand.
+
+## Build it from source
+You need Windows 11 (x64), Node.js 24 or newer, and Git.
+
+```powershell
+git clone https://github.com/Cleo8731/ottos-library.git
+```
+
+```powershell
+cd ottos-library
+```
+
+```powershell
+npm install
+```
+
+```powershell
+npm run dist
+```
+
+`npm run dist` writes the installer to `dist\OttosLibrary-Setup-0.9.1.exe` and an unpacked copy of the app to `dist\win-unpacked`. It publishes nothing.
+
+## The first run
+1. The app checks for Git. If Git is missing, it shows **Install Git**, which installs Git for Windows through `winget`, Windows' own package manager.
+2. You write a few lines about yourself, your goals if you have any, how many minutes a day you can give Review if you want to set that now, and your first course.
+3. For each course you choose how it is made:
+   - **Taught:** the app plans and teaches it, from the web and any files you give it.
+   - **Taught from your material:** the course is made from pages you gathered, such as a book, and the app teaches it with lessons.
+   - **Learned in class:** the course is made from your class's pages, such as lecture slides, and your class teaches it. There are no lessons unless you ask, and each idea goes to Review and Practice as soon as its note is written.
+4. The app plans the course and shows the plan for your yes. The plan's **Practice** tab sets how the course is practised, or switches Practice off. Notes and lessons are written after the yes, and the Practice plan comes back for a yes of its own.
+
+The first run also asks for your default provider: **Claude**, **ChatGPT** or **Gemini**. Every job starts on that provider's models, and **Models by job** lets you choose the model of one job.
+
+If Claude is not signed in, the first run and Home show a banner with **Sign in to Claude**. It opens claude.ai in your browser.
+
+## Your data
+- **Study folder:** `%USERPROFILE%\Otto's Library`. It holds your notes as Markdown files in a Git repository, your sources, and a SQLite database of your answers and schedule.
+- **Backups:** `%USERPROFILE%\Otto's Library Backups`. The app keeps every backup from the last 2 days, then one a day for 30 days, then one a month.
+- **Settings for this computer:** `%APPDATA%\ottos-library`. A Deepgram key is stored encrypted by Windows.
+- **Moving your record:** **Settings > Study record** saves the whole study record as one zip, and opens such a zip on another computer.
+- **Uninstalling** keeps the study folder, the backups and the settings.
+
+What leaves your computer:
+- **Anthropic (Claude):** your notes, material and answers, sent through Claude Code on your own claude.ai sign-in, so that Claude can write and judge. Claude may search the web.
+- **OpenAI (Codex):** the same kind of content, only for jobs set to a ChatGPT model under **Settings > LLM**, sent through the Codex command-line tool on your ChatGPT sign-in.
+- **Google (Antigravity):** the same kind of content, only for jobs set to a Gemini model, sent through the Antigravity command-line tool (`agy`) on your Google sign-in.
+- **Deepgram:** your voice, only while you use the microphone.
+- **Docker Hub:** a download of a checking container, only after you say yes to it.
+- **GitHub:** a look at this repository's latest release, when the app opens and every 15 minutes, and the download of a newer installer. Nothing of yours is sent.
+
+## Limits
+- Tested on Windows 11 (x64) only. There is no macOS or Linux build.
+- The installer is not code-signed, so Windows SmartScreen warns before it runs. Signing needs a paid certificate.
+- The model work counts against the usage limits of your Claude, ChatGPT or Google plan. The app starts no work of its own on a plan past 90% of its 5-hour window or 97% of a weekly window. What you press still runs, and **Resume now** lets the held work go on until the window resets.
+- A job set to a ChatGPT model needs the Codex command-line tool, signed in with `codex login`. A job set to a Gemini model needs the Antigravity command-line tool, signed in with `agy login`. The app installs neither.
+- Running code in Practice needs Docker Desktop. **Settings > Checking code** can install it through `winget`, and the app starts it when it is needed. Without it, **Run** and **Submit** in the code box are off.
+- The microphone needs your own Deepgram key, entered under **Settings > Microphone**.
+- Explore, shown in the side bar, is not built yet.
+- Each computer keeps its own study record. Nothing syncs between computers.
+
+## Report a problem
+Open an issue at https://github.com/Cleo8731/ottos-library/issues. Leave your notes out of a report: they may hold your own material.
+
+To test a change, run the type check and the tests. No CI runs them.
+
+```powershell
+npm run typecheck
+```
+
+```powershell
+npm test
+```
+
+## License
+This repository has no license yet. Until one is added, the usual copyright rules apply: you may read the code, but not copy or reuse it.

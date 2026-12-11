@@ -1,0 +1,4 @@
+[
+ {"name":"conversation-other-second-turn","about":"Review's conversation on its second turn after the first was answered through Other: the first turn is folded into the thread and a written answer is asked for","js":"await go('Review'); await waitForText('Talking it through')","wait":1500,"scrollAll":true,"expect":["Talking it through","Question"]},
+ {"name":"conversation-other-written-typed","about":"The second turn's written answer typed, with the Send button ready","js":"scrollPage('end'); fill('textarea.turn-written','The log comes from how many times I can halve 1,000 items before one is left.'); await sleep(400)"}
+]

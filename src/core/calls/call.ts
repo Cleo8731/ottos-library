@@ -1,0 +1,147 @@
+// The model-call layer: one call to a model, by the provider the job's setting names.
+//
+// - The model and effort for a call come from the job's choice in Settings, else from the
+//   job table (R12); the model's id says whether Claude (claude-call.ts, the Agent SDK on
+//   the user's subscription, R10), Codex (codex-call.ts, the Codex command-line tool on
+//   the user's ChatGPT sign-in) or Gemini (gemini-call.ts, Google's Antigravity command-line
+//   tool on the user's Google sign-in) runs it.
+// - Every provider runs in the app's own clean setup (R11), gives its answer in one fixed
+//   shape that code checks before anything uses it (R23), take one rewrite after a bad
+//   shape, and report a usage limit or a sign-in problem the same way.
+// - Every call is saved to the model_calls table, whatever its outcome and provider (R43).
+import type * as z from "zod/v4";
+import type { StudyDb } from "../db.ts";
+import { systemClock, timestamp } from "../clock.ts";
+import { studyDayOf } from "../study-day.ts";
+import { authorTag } from "./author.ts";
+import { runClaude } from "./claude-call.ts";
+import type { CallDeps, CallOutcome, CallRequest, CallResult } from "./call-types.ts";
+import { runCodex } from "./codex-call.ts";
+import { runGemini } from "./gemini-call.ts";
+import { callsHang, callsSwitchedOff, NO_CALLS_MESSAGE } from "./no-calls.ts";
+import { resolveSetting } from "./settings.ts";
+import type { Outage } from "./outage.ts";
+import { ZERO_USAGE, type Usage } from "./usage.ts";
+
+export * from "./call-types.ts";
+
+export async function runModelCall<S extends z.ZodObject>(deps: CallDeps, req: CallRequest<S>): Promise<CallResult<z.infer<S>>> {
+  const clock = deps.clock ?? systemClock;
+  const setting = resolveSetting(deps.db, req.job);
+  const startedAt = clock();
+  // OTTO_NO_CALLS=1, or a job OTTO_CALLS_ONLY leaves out: the call fails at once as an outage, before the plan-usage reading, the SDK or
+  // Codex is touched.
+  if (callsSwitchedOff(process.env, req.job)) {
+    // OTTO_NO_CALLS=hang: the call is never answered, so the screen that waits for it stays in its loading state (for screenshots).
+    if (callsHang()) await new Promise<never>(() => {});
+    const outage: Outage = { why: "unreachable", detail: NO_CALLS_MESSAGE, provider: setting.provider, switchedOff: true };
+    const callId = saveCall(deps.db, {
+      job: req.job,
+      model: setting.model,
+      effort: setting.effort,
+      provider: setting.provider,
+      startedAt,
+      endedAt: clock(),
+      input: JSON.stringify({ system: req.system, prompt: req.prompt }),
+      output: null,
+      usage: ZERO_USAGE,
+      models: [],
+      attempts: 0,
+      outcome: "unreachable",
+      error: NO_CALLS_MESSAGE,
+    });
+    return { ok: false, outcome: "unreachable", reason: NO_CALLS_MESSAGE, outage, callId, toolUses: {} };
+  }
+  // A Claude call has its plan-usage reading taken at its start and its end (plan-usage.ts), for what a call costs; the other plans' costs are not measured.
+  const mark = setting.provider === "claude" ? deps.usage?.callStarted() : undefined;
+  let ran: Awaited<ReturnType<typeof runClaude<S>>>;
+  try {
+    ran = setting.provider === "codex" ? await runCodex(deps, req, setting) : setting.provider === "gemini" ? await runGemini(deps, req, setting) : await runClaude(deps, req, setting);
+  } catch (e) {
+    if (mark !== undefined) await deps.usage?.callEnded(mark, null, req.job);
+    throw e;
+  }
+  const endedAt = clock();
+
+  const output = ran.lastInput !== undefined ? JSON.stringify(ran.lastInput) : ran.texts.length > 0 ? ran.texts.join("\n") : null;
+  const callId = saveCall(deps.db, {
+    job: req.job,
+    model: setting.model,
+    effort: setting.effort,
+    provider: setting.provider,
+    startedAt,
+    endedAt,
+    input: JSON.stringify({ system: ran.system, prompt: req.prompt, ...(req.attachments === undefined ? {} : { attachments: req.attachments.map((a) => a.label) }) }),
+    output,
+    usage: ran.usage,
+    models: ran.models,
+    attempts: ran.tries,
+    outcome: ran.outcome,
+    error: ran.outcome === "ok" ? null : ran.reason,
+  });
+
+  // Only a call whose model wrote something took usage; one that failed at once (a sign-in problem) has nothing to measure.
+  if (mark !== undefined) await deps.usage?.callEnded(mark, ran.usage.output > 0 ? callId : null, req.job);
+
+  if (ran.outcome === "ok" && ran.accepted !== undefined) {
+    return { ok: true, value: ran.accepted.value, author: authorTag(setting, () => endedAt), callId, toolUses: ran.toolUses };
+  }
+  const kept = ran.outcome === "refused_shape" ? ran.refused : undefined;
+  return {
+    ok: false,
+    outcome: ran.outcome as Exclude<CallOutcome, "ok">,
+    reason: ran.reason,
+    ...(ran.outage === undefined ? {} : { outage: ran.outage }),
+    callId,
+    toolUses: ran.toolUses,
+    ...(kept === undefined ? {} : { refused: kept }),
+  };
+}
+
+interface CallRow {
+  job: string;
+  model: string;
+  effort: string;
+  provider: string;
+  startedAt: Date;
+  endedAt: Date;
+  input: string;
+  output: string | null;
+  usage: Usage;
+  models: string[];
+  attempts: number;
+  outcome: CallOutcome;
+  error: string | null;
+}
+
+/** Saves one model_calls row and returns its id. */
+function saveCall(db: StudyDb, r: CallRow): number {
+  const saved = db
+    .prepare(
+      `INSERT INTO model_calls
+         (job, model, effort, provider, started_at, ended_at, study_day, input, output,
+          input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+          models_used, attempts, outcome, error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      r.job,
+      r.model,
+      r.effort,
+      r.provider,
+      timestamp(r.startedAt),
+      timestamp(r.endedAt),
+      studyDayOf(r.startedAt),
+      r.input,
+      r.output,
+      r.usage.input,
+      r.usage.output,
+      r.usage.cacheRead,
+      r.usage.cacheWrite,
+      r.models.join(","),
+      r.attempts,
+      r.outcome,
+      r.error,
+    );
+  return Number(saved.lastInsertRowid);
+}

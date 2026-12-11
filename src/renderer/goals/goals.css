@@ -1,0 +1,850 @@
+/* The Goals page, the "Has a date" fields, Home's banners (after a goal's date, and for a course that needs you), and the goal ticks of a subject
+   being added. Tokens come from styles.css. */
+
+/* Each section is the shared tray look (.tray-section, .tray and .tray-card in styles.css). */
+
+/* The title, with "Saved." (or a refused change's reason) at its right. */
+.goals-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s5);
+}
+
+.goals-screen .goals-status {
+  min-height: 0;
+  margin: 0;
+  text-align: right;
+}
+
+.goals-none {
+  margin: 0;
+  padding: 0 var(--s1);
+}
+
+.goals-notice {
+  margin: 0 0 14px;
+  padding: 10px 16px;
+  border: 1px solid var(--warn-edge);
+  border-radius: var(--r-bar);
+  background: var(--warn-wash);
+}
+
+/* ---- The goals ---- */
+
+/* One goal: a card in the goals' tray that opens and closes. Only one goal is open at a time. */
+.goal-item {
+  position: relative;
+  padding: var(--s2) var(--s3);
+}
+
+/* The header: the grip, the chevron, the goal's name, and the kind and date at the right. */
+.goal-head {
+  display: grid;
+  grid-template-columns: 24px 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 var(--s2);
+}
+
+.goal-chevron {
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+}
+
+.goal-chevron:hover {
+  background: var(--hover);
+}
+
+/* A goal's name is a card's name, as a subject's is in the tray below. */
+.panel .goal-heading {
+  min-width: 0;
+  margin: 0;
+  font: var(--card-name);
+  letter-spacing: 0;
+}
+
+/* The name, and the box that replaces it while it is renamed, take the same room, so nothing moves when one becomes the other.
+   A thin outline on hover says it can be edited (a double-click). */
+.goal-title {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: -3px -7px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-small);
+  color: var(--ink);
+  font: inherit;
+  letter-spacing: inherit;
+  overflow-wrap: anywhere;
+}
+
+.goal-title-text {
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease);
+}
+
+/* On an open goal a click on the name does not close it, so the pointer says the name is text to edit instead. */
+.goal-item.is-open .goal-title-text {
+  cursor: text;
+}
+
+.goal-title-text:hover {
+  border-color: var(--hair-strong);
+}
+
+.goal-title-input {
+  width: calc(100% + 14px);
+  border-color: var(--blue-edge);
+  background: var(--pop);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--blue-wash);
+}
+
+.goal-meta {
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+  white-space: nowrap;
+}
+
+/* The body starts under the name, so the fields line up with the title they belong to. */
+.goal-item > .goal-body {
+  padding: var(--s3) 0 var(--s2) calc(24px + 26px + 2 * var(--s2));
+}
+
+.goal-body[hidden] {
+  display: none;
+}
+
+.goal-item.is-dragging,
+.subject-row.is-dragging {
+  opacity: 0.45;
+}
+
+/* Where a dragged row would land: a blue line above or below the row it is over. */
+.goal-item.drop-before::before,
+.goal-item.drop-after::after,
+.subject-row.drop-before::before,
+.subject-row.drop-after::after {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--blue);
+  content: "";
+}
+
+.drop-before::before {
+  top: -1px;
+}
+
+.drop-after::after {
+  bottom: -1px;
+}
+
+/* Between two cards of a tray the line sits in the gap between them, not on a card's edge. */
+.tray .drop-before::before {
+  top: calc(var(--s2) / -2 - 2px);
+}
+
+.tray .drop-after::after {
+  bottom: calc(var(--s2) / -2 - 2px);
+}
+
+.grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-small);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: grab;
+}
+
+.grip:hover:not(:disabled) {
+  background: var(--blue-wash);
+  color: var(--ink);
+}
+
+.grip:active:not(:disabled) {
+  cursor: grabbing;
+}
+
+.grip:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.goal-body {
+  min-width: 0;
+}
+
+.goal-body textarea,
+.goal-new textarea {
+  width: 100%;
+  padding: 10px 14px;
+  resize: vertical;
+}
+
+.goal-problem {
+  margin: 4px 0 0;
+  color: var(--bad);
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+.goal-passed {
+  margin: 12px 0 0;
+  color: var(--warn);
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+/* Done and Remove close the open goal's body, in one row. */
+.goal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s5);
+}
+
+.goal-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.add-goal-button {
+  align-self: flex-start;
+  margin-top: var(--s2);
+}
+
+.goal-new {
+  margin-top: var(--s2);
+  padding: 20px 20px 22px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-bar);
+  background: var(--well);
+}
+
+/* A new goal's name: the box takes the form's width, as the description under it does, and its words have the size the goal's
+   name will have in the list. */
+.goal-new .goal-name-input {
+  width: 100%;
+  margin-bottom: var(--s2);
+  padding: 10px 14px;
+  font: var(--card-name);
+}
+
+.goal-new-actions {
+  gap: 8px 12px;
+  margin-top: 18px;
+}
+
+/* The subjects a goal serves: one tick for each. */
+.goal-serves,
+.goal-levels,
+.goal-kinds,
+.goal-scope {
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.goal-serves legend,
+.goal-levels legend,
+.goal-kinds legend,
+.goal-scope legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+/* A question with its "?": the two stand on one line, the mark centred on the words. */
+.goal-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.goal-serves-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+
+.goal-tick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.goal-tick input {
+  flex: none;
+  margin: 0;
+}
+
+/* A ticked section the course plan no longer has: the same warm box as the page's notices. */
+.scope-missing {
+  margin: 8px 0;
+  padding: 8px 14px;
+  border: 1px solid var(--warn-edge);
+  border-radius: var(--r-bar);
+  background: var(--warn-wash);
+  text-wrap: pretty;
+}
+
+.goal-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-1);
+  font-weight: 400;
+}
+
+/* ---- "Has a date" ---- */
+
+.goal-dating {
+  margin-top: 14px;
+}
+
+.goal-has-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.goal-has-date input[type="date"],
+.goal-new input[type="date"] {
+  padding: 6px 12px;
+}
+
+.goal-level-choice,
+.goal-kind-choice {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* The three levels are answers to one question, set out like the choices in a question. */
+.goal-level {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+  cursor: pointer;
+}
+
+.goal-level:hover {
+  border-color: var(--blue-edge);
+}
+
+.goal-level:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.goal-level.chosen {
+  border-color: var(--blue-edge);
+  background: var(--blue-wash);
+}
+
+.goal-level input {
+  margin: 4px 0 0;
+}
+
+.goal-level b {
+  display: block;
+}
+
+.goal-level .muted {
+  display: block;
+  font-size: var(--fs-2);
+}
+
+.goal-first {
+  margin-top: 14px;
+}
+
+/* ---- A goal's kind and what it covers (PD-40, PD-41) ---- */
+
+.goal-covers {
+  display: grid;
+  gap: 4px;
+}
+
+.goal-scope-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+
+.scope-count {
+  margin: 8px 0 4px;
+}
+
+/* The course plan's sections as tick boxes: a section opens to its concepts. */
+.scope-tree,
+.scope-concepts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scope-tree {
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--well);
+}
+
+.scope-section {
+  border-bottom: 1px solid var(--hair);
+}
+
+.scope-section:last-child {
+  border-bottom: 0;
+}
+
+.scope-section-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 4px;
+}
+
+.scope-section-tick {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.scope-section-count {
+  flex: none;
+  font-size: var(--fs-2);
+}
+
+.scope-open {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-small);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.scope-open:hover {
+  background: var(--blue-wash);
+  color: var(--ink);
+}
+
+.scope-concepts {
+  display: grid;
+  gap: 2px;
+  padding: 0 10px 8px 42px;
+}
+
+/* What Describe it ticked, above the ticks it filled: held until the user uses it or throws it away. */
+.scope-proposal {
+  margin: 10px 0 4px;
+  padding: 10px 16px;
+  border: 1px solid var(--blue-edge);
+  border-radius: var(--r-bar);
+  background: var(--blue-wash);
+}
+
+.scope-proposal p {
+  margin: 0 0 6px;
+}
+
+.scope-proposal-actions,
+.scope-describe-actions {
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+
+.scope-describe-open {
+  margin-top: 10px;
+}
+
+.scope-describe {
+  margin-top: 12px;
+}
+
+.scope-describe label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.scope-describe textarea {
+  width: 100%;
+  padding: 10px 14px;
+  resize: vertical;
+}
+
+/* The topic sheet: its name with a question mark, and under it a menu of the course's files, as the box above has its label over it. */
+.scope-describe-file {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.scope-describe-file label {
+  margin-bottom: 0;
+}
+
+/* The menu is no wider than a file's name needs; a very long name is cut short in the closed menu and whole in the open one. */
+.scope-describe-file select {
+  max-width: min(100%, 420px);
+  padding: 6px 12px;
+}
+
+.scope-describe .problem {
+  margin: 8px 0 0;
+  color: var(--bad);
+  font-weight: 600;
+}
+
+/* ---- Past goals ---- */
+
+.past-goals {
+  margin-top: var(--s2);
+}
+
+.panel .past-goals .fold-heading {
+  margin: 0;
+  font: var(--sub-heading);
+}
+
+.past-goals .fold-row {
+  padding-block: 10px;
+}
+
+/* The past goals: a tray of cards under their fold, each with Bring back at its right. */
+.past-list {
+  margin-top: var(--s1);
+}
+
+.past-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.past-text {
+  margin: 0;
+}
+
+.past-meta {
+  margin: 2px 0 0;
+  font-size: var(--fs-2);
+}
+
+/* ---- Subjects ---- */
+
+/* The ranked list's tray: the priority groups are parted by space alone, as Practice's goal groups are. */
+.subject-tray {
+  gap: var(--s5);
+}
+
+.subject-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.subject-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One subject: a card with its grip, its name and its priority. */
+.subject-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.subject-name {
+  font: var(--card-name);
+}
+
+.subject-priority {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.subject-priority label {
+  padding: 0;
+}
+
+.subject-priority select {
+  min-width: 140px;
+  padding: 6px 12px;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.subject-priority select:hover {
+  border-color: var(--blue-edge);
+}
+
+/* ---- Home's banner the day after a goal's date (RD-55) ----
+   A quiet notice of one line: the question, then its answers. When the line is too short the answers drop under the
+   question, still at the right. The steps after an answer (a new date, the subjects' priorities) use the same strip. */
+
+.goal-banners {
+  display: grid;
+  gap: var(--s2);
+  margin: 0 0 var(--s4);
+}
+
+/* Home shows the goal banners and the course banners as two stacks; they sit as one list. */
+.goal-banners:has(+ .goal-banners) {
+  margin-bottom: var(--s2);
+}
+
+/* A banner is coloured by its kind, so it never reads as one of the page's ordinary white boxes: blue when something waits on
+   the user (a course's yes page, a retired goal's priorities), red when a goal's date has passed or something of a course
+   went wrong (a plan that stopped, a note that could not be written). */
+.goal-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) var(--s2) var(--s2) var(--s3);
+  border: 1px solid var(--blue-edge);
+  border-radius: var(--r-control);
+  background: var(--blue-wash);
+}
+
+.goal-banner:is(.is-expired, .is-trouble) {
+  border-color: var(--bad-edge);
+  background: var(--bad-wash);
+}
+
+/* The warning mark before the words of a banner for something that went wrong, on Home and on a course's page alike. */
+.banner-mark {
+  margin-right: var(--s1);
+  color: var(--bad);
+  vertical-align: -2px;
+}
+
+.goal-banner p {
+  margin: 0;
+}
+
+.goal-banner-question {
+  font-size: var(--fs-2);
+  font-weight: 500;
+}
+
+/* A course's banner (Home): the course's name, heavier than what waits and closed by a colon, in the line's own colour. */
+.banner-name {
+  font-weight: 700;
+}
+
+.goal-banner-actions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+
+.goal-banner .quiet {
+  min-height: 28px;
+  padding: 0 var(--s3);
+  font-size: var(--fs-1);
+}
+
+/* The X at a banner's end: a square icon button as tall as the banner's other buttons, with no box until hovered. */
+.banner-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.banner-close:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.banner-close:disabled {
+  cursor: not-allowed;
+}
+
+.goal-banner-date label {
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+.goal-banner-date input[type="date"] {
+  padding: 2px var(--s2);
+  font-size: var(--fs-1);
+}
+
+.goal-banner-subjects {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.goal-banner-subjects li {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-1);
+}
+
+.goal-banner-subjects select {
+  min-width: 120px;
+  padding: 2px var(--s3);
+  font-size: var(--fs-1);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.goal-banner-note {
+  flex-basis: 100%;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.goal-banner .problem {
+  flex-basis: 100%;
+  color: var(--bad);
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+/* ---- The goals a subject serves, on a subject being added (RD-53) ---- */
+
+.subject-goals {
+  margin-top: 14px;
+}
+
+.subject-goals h4 {
+  margin: 0 0 2px;
+  font: var(--label-weight) var(--label-size) / 1.3 var(--label-family);
+  font-variant: var(--label-variant);
+  letter-spacing: var(--label-tracking);
+}
+
+.subject-goals .hint {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+.subject-goal-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+
+.subject-goal-list .goal-tick {
+  align-items: flex-start;
+}
+
+.subject-goal-list .goal-tick input {
+  margin-top: 4px;
+}
+
+.subject-new-goal {
+  margin: 10px 0 0;
+  padding: 16px 16px 18px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--well);
+}
+
+.subject-new-goal h5 {
+  margin: 0 0 8px;
+  font: 700 var(--fs-3) / 1.3 var(--sans);
+}
+
+.subject-new-goal textarea {
+  width: 100%;
+  padding: 10px 14px;
+  resize: vertical;
+}
+
+.subject-new-goal-actions {
+  margin-top: 12px;
+}
+
+.subject-goals > .quiet {
+  margin-top: 10px;
+}
+
+/* ---- Skip line on a note page (RD-57) ---- */
+
+.skip-line {
+  display: flex;
+  font-family: var(--sans);
+  font-size: var(--fs-3);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  max-width: var(--read-measure);
+  margin: 0 0 24px;
+  padding: 12px 16px;
+  border: 1px solid var(--warn-edge);
+  border-radius: var(--r-bar);
+  background: var(--warn-wash);
+}
+
+.skip-line p {
+  margin: 0;
+  flex: 1 1 280px;
+}

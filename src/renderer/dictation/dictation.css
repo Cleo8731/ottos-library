@@ -1,0 +1,69 @@
+/* The microphone beside a box (src/renderer/dictation/useMicrophone.tsx). Tokens come from styles.css. */
+
+/* The row is interface text wherever it stands, also under a box inside reading text. */
+.mic-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 6px 0 0;
+  font-family: var(--sans);
+}
+
+.mic-button.listening {
+  border-color: color-mix(in srgb, var(--bad) 55%, transparent);
+  background: var(--bad-wash);
+  color: var(--bad);
+}
+
+.mic-button.listening:hover:not(:disabled) {
+  border-color: var(--bad);
+  background: var(--bad-wash);
+}
+
+/* The level meter has a fixed width, so nothing beside it shifts while it moves. */
+.mic-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  width: 128px;
+  height: 18px;
+}
+
+.mic-bar {
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: 999px;
+  background: var(--blue);
+  opacity: 0.7;
+}
+
+.mic-hint {
+  font-size: var(--fs-1);
+}
+
+.mic-problem {
+  flex: 1 1 100%;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent);
+  border-radius: var(--r-control);
+  background: var(--bad-wash);
+  font-size: var(--fs-2);
+}
+
+.mic-spin {
+  animation: mic-spin 0.9s linear infinite;
+}
+
+@keyframes mic-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mic-spin {
+    animation: none;
+  }
+}

@@ -1,0 +1,362 @@
+/* A course's Practice: its part on the course's page and in its settings (PracticeCard.tsx), the settings a Practice plan is made
+   from (PracticeSetup.tsx), the Practice plan's yes page (PracticeYes.tsx) and the ladders (PracticeLadders.tsx). Tokens come
+   from styles.css; the tables are a plan's (plan-yes.css). */
+
+/* ---- The course's Practice part ---- */
+
+.practice {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+}
+
+.practice > h4 {
+  margin: 0 0 4px;
+  font: var(--label-weight) var(--label-size) / 1.3 var(--label-family);
+  font-variant: var(--label-variant);
+  letter-spacing: var(--label-tracking);
+}
+
+.practice p {
+  margin: 6px 0 0;
+}
+
+.practice .problem {
+  color: var(--bad);
+}
+
+/* In the Practice settings window the part is a card of its own (PracticeCard.tsx): no line parts it from anything over
+   it, and its first line starts the card. */
+.settings-window-section > .practice {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.settings-window-section > .practice > :first-child {
+  margin-top: 0;
+}
+
+/* A line that says how Practice stands with the button that answers it, on one row. */
+.practice-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-top: var(--s2);
+}
+
+.practice .practice-state p {
+  margin: 0;
+}
+
+/* The settings start one step under the line that says how Practice stands; the button that sends them ends them. */
+.practice > .setup {
+  margin-top: var(--s4);
+}
+
+.practice .practice-send {
+  margin-top: var(--s4);
+}
+
+/* ---- The settings: a form of labelled parts ---- */
+
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.setup-part {
+  min-width: 0;
+}
+
+/* A part's name with its count, its "?" and a small button of its own, on one line. */
+.setup .setup-ask {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 28px;
+  margin: 0 0 var(--s1);
+}
+
+.setup-ask .field-label {
+  font-weight: 600;
+}
+
+.setup-ask > button {
+  margin-left: var(--s2);
+}
+
+/* The ways to practise: a row of tick boxes, each with its name and its "?". */
+.setup-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-ways li {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.setup-way {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  cursor: pointer;
+}
+
+/* A line under a control that says what stands in its way. */
+.setup .setup-note,
+.plan-form > .setup-note {
+  margin: var(--s2) 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+.plan-form > .setup-note:first-child {
+  margin: 0 0 var(--s4);
+}
+
+/* The plain line of a part that holds nothing. */
+.setup .setup-none,
+.plan-form > .setup-none {
+  margin: 0;
+}
+
+.setup-words textarea {
+  display: block;
+  width: 100%;
+  padding: 10px 14px;
+  resize: vertical;
+}
+
+/* A table that is one part of a form, not the whole of its box: it has an edge of its own, and its head moves with the page. */
+.setup-table {
+  overflow: clip;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+}
+
+.setup-table .plan-table thead th {
+  position: static;
+}
+
+.setup-table .plan-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+/* No row of these tables has a chevron, so a name starts at the cell's edge, in line with the box under it. */
+.setup-table .plan-table :is(.plan-col-name, .plan-name) {
+  padding-left: var(--s3);
+}
+
+.setup-links .plan-col-name {
+  width: 44%;
+}
+
+.setup-links input {
+  width: 100%;
+  padding: 3px var(--s2);
+  border-radius: var(--r-small);
+}
+
+/* The button that takes a link away: a small cross at the end of its row. */
+.setup-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.setup-remove:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* ---- The Practice tab of a course plan's yes page: the switch, then the settings ---- */
+
+.setup-switch {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.practice-choice > .setup-switch + * {
+  margin-top: var(--s4);
+}
+
+/* ---- The Practice plan's yes page ---- */
+
+/* A note about the whole plan, above the tabs. */
+.practice-yes > :is(.practice-yes-note, .problem) {
+  margin: 0 0 var(--s3);
+}
+
+.practice-yes > .problem {
+  color: var(--bad);
+}
+
+/* A skill's way is a menu as wide as its column, so the ways line up down the table. */
+.practice-skills .practice-col-way {
+  width: 54%;
+}
+
+.practice-skills .practice-way select {
+  width: 100%;
+}
+
+/* A short fact about a site: as wide as its head. A site's name keeps the room of a short name on one line. */
+.practice-sites :is(.practice-col-fact, .practice-fact) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.practice-sites .plan-col-name {
+  width: 24%;
+}
+
+.practice-files .plan-col-name {
+  width: 38%;
+}
+
+.practice-files .practice-col-where {
+  width: 18%;
+}
+
+.practice-capstones .plan-col-name {
+  width: 30%;
+}
+
+/* A file that holds no problem to expand has no chevron; its name starts where the others' do. */
+.practice-file-name {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding-left: calc(16px + var(--s2));
+}
+
+/* Where a file's read stands, with the button that reads it again. */
+.practice-file-state > * + * {
+  margin-left: var(--s3);
+}
+
+/* What the bar's buttons wait for, at the bar's left end. */
+.practice-yes .plan-foot > .gate {
+  margin: 0 auto 0 0;
+  color: var(--ink-2);
+}
+
+/* ---- The ladders ---- */
+
+.practice-ladders {
+  margin-top: var(--s5);
+}
+
+/* The sections are a list that expands one of them in its place: a line parts each from the next, and the list ends in one. */
+.ladder-list {
+  border-bottom: 1px solid var(--hair);
+}
+
+.ladder-section > .fold-heading {
+  margin: 0;
+  border-top: 1px solid var(--hair);
+}
+
+.ladder-section .fold-row {
+  width: 100%;
+  margin: 0;
+  padding: var(--s2);
+}
+
+/* A section's name, then how many skills it holds, then its state when that is not the usual one. The name has the size and
+   weight of the label over the list ("The ladders"), never more. */
+.ladder-section .fold-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+  font: 600 var(--fs-2) / 1.3 var(--sans);
+  overflow-wrap: anywhere;
+}
+
+/* What a section holds starts under its name, past the arrow. */
+.ladder-section > .fold-body {
+  padding: var(--s1) var(--s2) var(--s3) calc(var(--s2) + 26px);
+}
+
+.ladder-section > .fold-body > p {
+  margin: 0 0 var(--s2);
+}
+
+.ladder-section ul,
+.ladder-rungs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ladder-entry {
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--hair);
+}
+
+.ladder-entry:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.ladder-entry p {
+  margin: 0;
+}
+
+.ladder-entry-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+  font-weight: 600;
+}
+
+.ladder-recipe {
+  font-size: var(--fs-2);
+}
+
+/* A ladder's rungs, one line each: the number, the kind, then what the rung asks, each in its own column.
+   The kind's column is as wide as the longest kind ("Disguised") in every ladder, so what the rungs ask
+   starts at one line down a whole section, whichever kinds a ladder has. */
+.ladder-rungs {
+  display: grid;
+  grid-template-columns: auto minmax(5em, auto) minmax(0, 1fr);
+  gap: var(--s1) var(--s3);
+  margin-top: var(--s2);
+  font-size: var(--fs-2);
+}
+
+.ladder-rungs > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+}
+
+.ladder-rung-number {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ladder-rungs ul {
+  color: var(--ink-2);
+}

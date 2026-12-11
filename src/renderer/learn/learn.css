@@ -1,0 +1,1069 @@
+/* The Learn mode: a list of concepts, then a lesson as one page to scroll. Tokens come from styles.css. */
+
+.learn {
+  --right: var(--good);
+  --right-soft: var(--good-wash);
+  --miss: var(--bad);
+  --miss-soft: var(--bad-wash);
+}
+
+.learn-muted {
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+.learn-problem,
+.lesson-problem {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--miss) 55%, transparent);
+  border-radius: var(--r-control);
+  background: var(--miss-soft);
+  /* A notice is the app's own words, also where it stands in a lesson's reading column. */
+  font-family: var(--sans);
+  font-size: var(--fs-3);
+  line-height: var(--lh-ui);
+}
+
+/* ---- The list ---- */
+
+.learn .label-block {
+  margin: 36px 0 4px;
+}
+
+.learn-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The concepts ready to learn: one card for each subject (the shared .tray-card fold in styles.css), its concepts rows
+   inside it parted by hairlines. A lesson already started is a card of its own in its tray. */
+/* Learn's two lists as tabs (Ready to learn, Studied before): the app's row of tabs (settings.css), with the "?" that explains
+   the lists right after the last tab, on the row's own line. */
+.learn-tabs-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  border-bottom: 1px solid var(--edge);
+}
+
+.learn-tabs-row .settings-tabs {
+  margin: 0;
+  border-bottom: 0;
+}
+
+.learn-tabs-row .settings-tab {
+  margin-bottom: -1px;
+}
+
+.learn-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.learn-tab-lead {
+  margin: var(--s1) 0 0;
+  padding: 0 var(--s1);
+  text-wrap: pretty;
+}
+
+.learn .learn-group .fold-heading {
+  margin: 0;
+  font: var(--sub-heading);
+}
+
+.learn-group.tray-card > .fold-body {
+  padding-block: 0;
+}
+
+.learn-row {
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 4px;
+}
+
+/* A course's name, its count and its tag stand on one line, the tag a step after the count. */
+.learn-group .fold-title,
+.learn-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+}
+
+.learn-row.tray-card {
+  padding: var(--s3) var(--s4) var(--s3) var(--s2);
+}
+
+.learn-group .learn-row {
+  border-bottom: 1px solid var(--hair);
+}
+
+.learn-group .learn-row:last-child {
+  border-bottom: 0;
+}
+
+/* A failed Write lesson or Start: its words and Try again under the row, from the title's column to the end. */
+.learn-row .work-error {
+  grid-column: 2 / -1;
+  margin: 0;
+}
+
+.learn-row.waits .learn-row-title {
+  color: var(--ink-2);
+}
+
+.learn-position {
+  color: var(--ink-2);
+  font: 400 var(--fs-4) / 1 var(--serif);
+  text-align: center;
+}
+
+.learn-row-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.learn-row-meta {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+/* A lesson the app is writing by itself: a turning mark and the words, where the row's button will stand. */
+.learn-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+  white-space: nowrap;
+}
+
+/* ---- Waiting for a lesson, and the end of one ---- */
+
+.learn-writing h1,
+.learn-done h1 {
+  margin-bottom: 14px;
+}
+
+.learn-done h1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.learn-writing .label {
+  margin-bottom: 12px;
+  color: var(--ink-2);
+}
+
+.learn-spinner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+
+.spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--hair);
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: learn-spin 0.9s linear infinite;
+}
+
+@keyframes learn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 3s;
+  }
+}
+
+.learn-done-actions {
+  margin-top: 18px;
+}
+
+/* ---- The lesson page ---- */
+
+.lesson-page {
+  padding: 0;
+}
+
+/* Buttons in the lesson are interface, so they stay in the interface font whatever reading font is chosen. */
+.lesson-layout .lesson-button {
+  font-family: var(--sans);
+}
+
+/* Three columns: a left margin, the reading column, a right margin. The page's reading font and
+   size are set here, so the column's width in `ch` is measured in the type it holds. */
+.lesson-layout {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--read-measure)) minmax(0, 1fr);
+  min-height: 100%;
+  font-family: var(--read-font);
+  font-size: var(--read-size);
+}
+
+/* Too narrow for the margins: one column, with the margins' contents in a slim row at its top. */
+.lesson-layout.folded {
+  grid-template-columns: minmax(0, calc(var(--read-measure) + 56px));
+  justify-content: center;
+}
+
+/* An invisible box as wide as the reading measure; the page reads its width to know when the margins fit. */
+.lesson-probe {
+  position: absolute;
+  width: var(--read-measure);
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* A margin stays in view while the lesson scrolls past. */
+.lesson-margin {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  max-height: calc(100vh - 2 * var(--gap));
+  padding: 40px 28px 24px 16px;
+  overflow-y: auto;
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+  line-height: var(--lh-ui);
+}
+
+.lesson-margin-left {
+  justify-self: end;
+  width: min(100%, 17rem);
+}
+
+.lesson-margin-right {
+  justify-self: start;
+  width: min(100%, 13rem);
+  padding-inline: 28px 16px;
+}
+
+/* Each margin's heading stands level with the lesson's first line. */
+.lesson-margin .label-block {
+  margin: 0 0 10px;
+}
+
+.lesson-outline {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lesson-outline-item {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+/* A part's heading is a main entry; what follows it is listed under it, set in a little. */
+.lesson-outline-item.heading {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.lesson-outline li.level-1 .lesson-outline-item {
+  margin-left: 12px;
+  width: calc(100% - 12px);
+}
+
+.lesson-outline-item.recap {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.lesson-outline-item:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* Where the reader is: a tinted row in the accent. */
+.lesson-outline-item[aria-current="location"] {
+  background: var(--blue-wash);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.lesson-outline-empty {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.lesson-progress {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+  line-height: var(--lh-ui);
+}
+
+.lesson-meter {
+  display: block;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  background: var(--hair);
+  border-radius: 2px;
+}
+
+.lesson-meter span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--blue);
+  transition: width var(--dur-slow) var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lesson-meter span,
+  .lesson-outline-item {
+    transition: none;
+  }
+}
+
+.lesson-column {
+  min-width: 0;
+  padding: 44px 0 96px;
+  line-height: var(--lh-read);
+}
+
+/* With no margins beside it, the column keeps some air at its sides. */
+.folded .lesson-column {
+  padding-inline: 28px;
+}
+
+/* The margins' contents when there is no room beside the column. */
+.lesson-fold {
+  margin-bottom: 28px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hair);
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+  line-height: var(--lh-ui);
+}
+
+
+.lesson-fold-outline {
+  margin-top: 8px;
+}
+
+.lesson-fold-outline summary {
+  color: var(--ink-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lesson-fold-outline .lesson-outline {
+  margin-top: 6px;
+}
+
+/* A landmark lands a little below the top edge when the outline scrolls to it. */
+.lesson-slot,
+.lesson-finish {
+  scroll-margin-top: 24px;
+}
+
+.lesson-head {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--edge);
+}
+
+.panel .lesson-head h1,
+.panel .lesson-head h2 {
+  margin: 0 0 var(--s2);
+  font-family: var(--read-font);
+  font-size: var(--read-title-em);
+  line-height: var(--lh-title);
+}
+
+.lesson-subject {
+  margin-bottom: 18px;
+  font-size: 1em;
+}
+
+.lesson-win {
+  margin: 0 0 8px;
+}
+
+.lesson-goal {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: var(--fs-3);
+  line-height: var(--lh-ui);
+}
+
+.lesson-body {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  margin-top: 28px;
+}
+
+
+/* A section heading opens a part of the lesson: room above it, and close to what it opens. */
+.heading-slot {
+  margin-top: 22px;
+  margin-bottom: -12px;
+}
+
+.lesson-body > .heading-slot:first-child {
+  margin-top: 0;
+}
+
+.panel .lesson-column h2.lesson-heading {
+  margin: 0;
+  font: 600 var(--read-head-em) / 1.3 var(--read-font);
+  text-wrap: balance;
+}
+
+/* A sub-heading sits inside a part: smaller than a part's heading, and close to what it opens. */
+.subheading-slot {
+  margin-bottom: -16px;
+}
+
+.panel .lesson-column h3.lesson-subheading {
+  margin: 0;
+  font: 600 1em / 1.3 var(--read-font);
+  text-wrap: balance;
+}
+
+/* ---- Boxes ----
+   Colour means one thing per kind of block (tokens in styles.css): amber keeps (key idea, recap),
+   violet names a new term (definition), teal does (tip), terracotta avoids (common mistake), blue
+   is the learner's turn (predict first, questions), and grey is a worked example. Every box has a
+   tinted fill, a thin outline in its own colour, an icon and a word, so colour is never the only
+   cue. Plain explanation has none of these. The sentences inside stay in full-strength ink. */
+
+.role-block {
+  --box-ink: var(--ink);
+  --box-edge: var(--edge);
+  --box-wash: var(--well);
+  padding: 0.75em 1.05em 0.6em;
+  border: 1px solid var(--box-edge);
+  border-radius: var(--r-bar);
+  background: var(--box-wash);
+}
+
+.role-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 var(--s2);
+  color: var(--box-ink);
+  font: 600 var(--fs-2) / 1.2 var(--sans);
+}
+
+.role-icon {
+  flex: none;
+}
+
+/* A box's title follows its label: the reading font, a little under the reading size, so it follows the reader's choices. */
+.role-title {
+  font: 600 var(--read-size) / 1.2 var(--read-font);
+}
+
+.role-sep {
+  opacity: 0.6;
+}
+
+/* Keep this: the idea to remember, and the closing summary. */
+.role-key,
+.role-recap {
+  --box-ink: var(--keep-ink);
+  --box-edge: var(--keep-edge);
+  --box-wash: var(--keep-wash);
+}
+
+/* A new term. */
+.role-definition {
+  --box-ink: var(--term-ink);
+  --box-edge: var(--term-edge);
+  --box-wash: var(--term-wash);
+}
+
+/* Do this. */
+.role-tip {
+  --box-ink: var(--do-ink);
+  --box-edge: var(--do-edge);
+  --box-wash: var(--do-wash);
+}
+
+/* Avoid this. */
+.role-mistake {
+  --box-ink: var(--avoid-ink);
+  --box-edge: var(--avoid-edge);
+  --box-wash: var(--avoid-wash);
+}
+
+/* A worked example: a neutral tint. */
+.role-example {
+  --box-ink: var(--ex-ink);
+  --box-edge: var(--ex-edge);
+  --box-wash: var(--ex-wash);
+}
+
+/* Your turn: a prediction and a question. */
+.role-predict,
+.role-question {
+  --box-ink: var(--yours-ink);
+  --box-edge: var(--yours-edge);
+  --box-wash: var(--yours-wash);
+}
+
+.role-block .lesson-prose ul,
+.role-block .lesson-prose ol {
+  margin-bottom: 0;
+}
+
+.lesson-prose strong {
+  font-weight: 700;
+}
+
+/* A new term, at the place it is defined: bold, in the term colour, on a pale tint with a line under it.
+   It is not a button, so it has no frame; a term that wraps keeps its padding on both lines. */
+.lesson-prose .term {
+  padding: 0.06em 0.2em;
+  border-bottom: 2px solid color-mix(in srgb, var(--term-ink) 45%, transparent);
+  background: var(--term-mark);
+  color: var(--term-ink);
+  font-weight: 600;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.lesson-prose p {
+  margin: 0 0 0.7em;
+}
+
+.lesson-prose > :last-child {
+  margin-bottom: 0;
+}
+
+.lesson-prose.inline {
+  display: inline;
+}
+
+.lesson-prose.inline p {
+  display: inline;
+  margin: 0;
+}
+
+.lesson-prose ul,
+.lesson-prose ol {
+  margin: 0 0 0.7em;
+  padding-left: 1.4em;
+}
+
+/* A table compares items on the same traits: a heavier line under the head, hairlines between rows.
+   A wide one scrolls on its own (Wide content, styles.css). */
+.lesson-prose table {
+  margin: 0 0 0.9em;
+  border-collapse: collapse;
+  line-height: 1.45;
+}
+
+.lesson-prose th,
+.lesson-prose td {
+  padding: 6px 14px 6px 0;
+  border-bottom: 1px solid var(--hair);
+  text-align: left;
+  vertical-align: top;
+}
+
+.lesson-prose th {
+  border-bottom: 2px solid var(--ink-2);
+  font-weight: 700;
+}
+
+.lesson-prose tr:last-child td {
+  border-bottom: 0;
+}
+
+.lesson-prose code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--code-bg);
+  font-family: var(--mono);
+  font-size: 0.82em;
+}
+
+.lesson-prose pre {
+  margin: 0 0 0.9em;
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--well);
+  line-height: 1.5;
+}
+
+.lesson-prose pre code {
+  padding: 0;
+  background: transparent;
+  font-size: 0.88em;
+}
+
+.lesson-prose .katex-display {
+  margin: 0.9em 0;
+}
+
+/* ---- Where a line comes from ----
+   Citation numbers ([1], [2]) follow the text they back; their look is shared with the Library's
+   note reader (.cite-ref in styles.css). Hovering one, or moving the focus to it, shows its source
+   in a pop-up. Everything in the pop-up is in ink. */
+
+.cite-ref {
+  margin-left: 1px;
+}
+
+.cite-pop {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  z-index: 20;
+  width: min(26em, 80vw);
+  padding-bottom: 0.5em;
+  color: var(--ink);
+  font: 400 var(--fs-1) / 1.45 var(--sans);
+  letter-spacing: 0;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+  transform: translateX(-50%);
+}
+
+.cite-pop.below {
+  top: 100%;
+  bottom: auto;
+  padding: 0.5em 0 0;
+}
+
+.cite-pop-box {
+  display: block;
+  padding: 0.7em 0.9em;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+}
+
+.cite-pop-title {
+  display: block;
+  margin-bottom: 0.25em;
+}
+
+.cite-pop-text {
+  display: block;
+}
+
+.cite-pop-title + .passage,
+.cite-pop-title + .cite-pop-text {
+  margin-top: 0;
+}
+
+.passage {
+  display: block;
+  margin-top: 0.5em;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.passage-quote {
+  display: block;
+  margin-bottom: 6px;
+  white-space: pre-line;
+}
+
+.passage mark {
+  padding: 0 2px;
+  background: transparent;
+  box-shadow: inset 0 -0.45em 0 var(--blue-wash);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.passage-meta,
+.passage-detail {
+  display: block;
+}
+
+/* "Answer from [2]" under a question that has been answered. */
+.answer-from {
+  margin: 10px 0 0;
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+}
+
+/* The numbered Sources list ends the lesson. */
+.lesson-sources {
+  margin-top: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+  line-height: 1.5;
+}
+
+.panel .lesson-column h2.lesson-sources-title {
+  margin: 0 0 6px;
+  font: 600 var(--read-size) / 1.3 var(--read-font);
+}
+
+.lesson-sources ol {
+  margin: 0;
+  padding-left: 1.6em;
+}
+
+/* ---- Blocks ---- */
+
+/* A worked example: a numbered list, or titled steps ("Step 2: Solve it by hand"). */
+.example-block ol {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  margin: 0;
+  padding-left: 1.4em;
+}
+
+.example-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+}
+
+.panel .lesson-column h3.step-title {
+  margin: 0.9em 0 0.3em;
+  font: 600 1em / 1.3 var(--read-font);
+}
+
+.example-step:first-child h3.step-title {
+  margin-top: 0.2em;
+}
+
+.reveal-answer {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--blue-edge);
+}
+
+/* A source's own words: ink, italic, with a hairline rule down the left. */
+.excerpt-block {
+  padding: 0.2em 0 0.2em 1em;
+  border-left: 3px solid var(--edge);
+}
+
+/* "From the source": the label a study box has (.role-label), in each theme's own look. */
+.quote-label {
+  margin: 0 0 0.3em;
+  font: 600 var(--fs-2) / 1.2 var(--sans);
+}
+
+.quote-label .cite-ref {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.lesson-quote {
+  margin: 0;
+  font-style: italic;
+}
+
+/* ---- Questions ---- */
+
+/* A question is a "your turn" box (.role-question). Once answered it keeps that box: only the answer rows and the
+   verdict line take the right or wrong colour, so a right answer is never mistaken for a tip. */
+.question-block {
+  padding-bottom: 0.9em;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  font-family: var(--sans);
+  font-size: 1em;
+  line-height: var(--lh-ui);
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+.choice input {
+  margin-top: 5px;
+}
+
+.choice-text {
+  flex: 1;
+}
+
+/* The key chip sits at the end of the row, level with the first line of the option. */
+.choice .key-chip {
+  margin-top: 2px;
+}
+
+.choice-flag {
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.choice.key .choice-flag {
+  color: var(--right);
+}
+
+.choice.wrong .choice-flag {
+  color: var(--miss);
+}
+
+.choice:hover:not(:has(input:disabled)) {
+  border-color: var(--blue-edge);
+}
+
+.choice:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.choice.chosen {
+  border-color: var(--blue);
+  box-shadow: inset 0 0 0 1px var(--blue);
+  background: var(--blue-wash);
+}
+
+.choice:has(input:disabled) {
+  cursor: default;
+}
+
+.choice.key {
+  border-color: var(--good-edge);
+  background: var(--good-wash);
+}
+
+.choice.wrong {
+  border-color: var(--bad-edge);
+  background: var(--bad-wash);
+}
+
+/* A hint under a box is small text, wherever the box stands (a lesson, Review's quiz, the first run). */
+.hint {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.question-actions {
+  margin-top: 4px;
+}
+
+.question-after {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+}
+
+.verdict {
+  margin: 0 0 8px;
+  font-family: var(--sans);
+  font-size: 1em;
+  font-weight: 600;
+}
+
+.question-block.right .verdict {
+  color: var(--right);
+}
+
+.question-block.missed .verdict {
+  color: var(--miss);
+}
+
+.the-answer {
+  margin: 8px 0 6px;
+  font-weight: 700;
+}
+
+.explanation {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: var(--r-control);
+  background: var(--well);
+}
+
+.item-whys {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item-whys li.off .item-mark {
+  color: var(--miss);
+}
+
+.item-whys li.ok .item-mark {
+  color: var(--right);
+}
+
+.item-mark {
+  font-weight: 600;
+}
+
+.order-list {
+  /* The steps measure their places from the list, for dragging. */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.order-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+}
+
+.order-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* While the steps can be moved, a step is taken hold of anywhere on its row and dragged to its place (OrderList.tsx). */
+.order-list.movable .order-item {
+  cursor: grab;
+  user-select: none;
+  transition:
+    border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.order-list.movable .order-item:hover {
+  border-color: var(--blue-edge);
+}
+
+/* The step in the hand: lifted above the others, with the accent edge. The whole list shows the closed hand. */
+.order-list.movable .order-item.dragged {
+  position: relative;
+  z-index: 1;
+  border-color: var(--blue);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+}
+
+.order-list.dragging,
+.order-list.dragging .order-item {
+  cursor: grabbing;
+}
+
+/* Six dots at the start of a step: the usual sign that a row can be dragged. */
+.order-grip {
+  flex: none;
+  fill: var(--ink-2);
+  opacity: 0.55;
+  transition: opacity var(--dur) var(--ease);
+}
+
+.order-item:hover .order-grip,
+.order-item.dragged .order-grip {
+  opacity: 1;
+}
+
+.order-number {
+  width: 22px;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  text-align: center;
+}
+
+.order-text {
+  flex: 1;
+}
+
+.order-moves {
+  display: flex;
+  gap: 4px;
+}
+
+.right-order ol {
+  margin: 0;
+  padding-left: 24px;
+}
+
+/* ---- The end of the lesson ----
+   The page's own words and its button, so interface text. */
+
+.lesson-finish {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid var(--edge);
+  font-family: var(--sans);
+  font-size: var(--fs-3);
+  line-height: var(--lh-ui);
+}
+
+.lesson-finish p {
+  margin: 0;
+}
+
+.lesson-wait {
+  margin: 22px 0 0;
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+}

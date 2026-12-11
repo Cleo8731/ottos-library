@@ -1,0 +1,4 @@
+[
+ {"name":"review-writing-hang-home","about":"Home on a Review day whose questions are not written yet, while the question writer is working","wait":3000,"scrollAll":true},
+ {"name":"review-writing-hang-screen","about":"Review while its questions are being written: Getting your questions ready, Writing question 1 of 6","js":"await go('Review')","wait":2500,"expect":["Getting your questions ready"]}
+]

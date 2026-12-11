@@ -1,0 +1,31 @@
+{
+  "models": [
+    { "id": "claude-opus-5-5", "effort": "high" },
+    { "id": "claude-sonnet-5-5", "effort": "high" }
+  ],
+  "concepts": [
+    {
+      "note": "cd-05",
+      "history": [
+        {
+          "day": "2026-11-20",
+          "format": "pick",
+          "kind": "say what it is",
+          "grade": "wrong",
+          "stem": "What must be true of the array before binary search can be used on it?",
+          "key": "It is sorted.",
+          "options": [
+            { "text": "It is sorted.", "right": true },
+            { "text": "It has no repeated items.", "right": false, "lure": "misconception", "error": "Thinking repeats break the halving, when only the order matters." },
+            { "text": "Its length is a power of two.", "right": false, "lure": "dropped_condition", "error": "Taking the neat cases in the examples for a requirement." }
+          ],
+          "given": "It has no repeated items."
+        }
+      ],
+      "assessment": { "date": "2026-11-21", "text": "The user mixes up what makes the halving possible (the order) with what makes it fast (the halving itself)." }
+    },
+    {
+      "note": "cd-02"
+    }
+  ]
+}

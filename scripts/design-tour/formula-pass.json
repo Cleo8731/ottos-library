@@ -1,0 +1,16 @@
+[
+ {
+  "name": "formula-pass-offer",
+  "about": "The Library with three notes whose maths is plain text: the card above the graph asks before rewriting it as formulas, says what stays, the backup and the calls it makes, with Not now and Rewrite the maths",
+  "js": "await go('Library'); await waitFor(() => document.querySelector('.formula-card') || null, 15000)",
+  "wait": 1500,
+  "expect": ["3 notes show their maths as plain text", "Not now", "Rewrite the maths"]
+ },
+ {
+  "name": "formula-pass-running",
+  "about": "Rewrite the maths pressed: the backup is taken, then the bar shows how many notes are done (the calls are left waiting, so it stays at 0 of 3)",
+  "js": "await press('Rewrite the maths', 300); await waitFor(() => (document.querySelector('.formula-card')?.textContent ?? '').includes('Writing the maths') || null, 20000)",
+  "wait": 600,
+  "expect": ["Writing the maths as formulas: 0 of 3 notes done."]
+ }
+]

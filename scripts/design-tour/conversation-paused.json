@@ -1,0 +1,4 @@
+[
+ {"name":"conversation-paused-saved","about":"Review's conversation saved and not running: Your conversation is saved, with Continue the conversation and Teach me now","js":"await go('Review'); await waitForText('Talking it through')","wait":1500,"scrollAll":true,"expect":["Continue the conversation"]},
+ {"name":"conversation-paused-continue-error","about":"After Continue the conversation with model calls off: the error, Try again, Teach me now and Leave it for now","js":"await press('Continue the conversation', 3000)","wait":1500}
+]

@@ -1,0 +1,2531 @@
+/*
+ * The app's look. There are two themes, chosen in the Theme place and set as the `data-theme`
+ * attribute on the page's root (theme-store.ts):
+ *   - "workbench", Glass Workbench: a pale cool field, one light glass panel, plain sans-serif headings,
+ *     one ultramarine accent (mock-up D, docs/mockups/d-glass-workbench.*).
+ *   - "reading-room", Reading Room: flat warm paper, Newsreader titles, thin lines, one bottle-green accent
+ *     and a colour for each of the five modes (mock-up B2, docs/mockups/b2-reading-room-colour.*).
+ * Every screen's stylesheet takes its colours, sizes and type from the tokens here, so one set of
+ * component CSS serves both themes. Rules that only one theme needs sit under its attribute.
+ *
+ * Both themes are light for now. Windows' dark setting is ignored on purpose (color-scheme is light and no media
+ * rule asks for the dark colour scheme): dark versions will be made later from the adjusted light ones.
+ */
+
+/* Computer Modern ("CM Serif"): KaTeX's own font files. KaTeX draws every formula in this face; the app sets problem text in it (--task-font). */
+@font-face {
+  font-family: "CM Serif";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/KaTeX_Main-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "CM Serif";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/KaTeX_Main-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "CM Serif";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/KaTeX_Main-Italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "CM Serif";
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/KaTeX_Main-BoldItalic.woff2") format("woff2");
+}
+
+/* ======================================================================================================
+   What both themes share: the type families, the spacing scale and the motion.
+   ====================================================================================================== */
+:root {
+  color-scheme: light;
+
+  --sans: "Source Sans 3 Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+  --lh-ui: 1.45;
+
+  /* Two text roles that many pages draw, each written once so no page drifts from it (docs/design-rules.md, section 2). Both
+     are the interface face in every look: only a page's title and a section's heading take a look's title face.
+     A sub-heading names a group inside a section, or a fold. A card's name is the name of one card or row among others. */
+  --sub-heading: 600 var(--fs-4) / 1.3 var(--sans);
+  --card-name: 600 var(--fs-3) / 1.3 var(--sans);
+
+  /* The one spacing scale: related things sit 4 to 12 apart, separate groups 24 to 48. */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --s8: 64px;
+  /* The one height of every button with words (.primary, .quiet), so buttons side by side always line up; .quiet.small is 28 px. */
+  --control-h: 34px;
+
+  /* The window's frame. A look never sets a size or a space (design rules, section 3): these are the same in both, so a
+     page that fits in one look fits in the other. */
+  --title-bar-h: 36px; /* the title strip at the top of the window; size-store.ts sets it against the page zoom */
+  --window-close: #c42b1c; /* the close button under the mouse: the red Windows itself uses, the same in every look */
+  --sidebar-w-open: 160px;
+  --sidebar-w-closed: 62px; /* the side bar collapsed to its icons: a row is then its icon's box with its own margins */
+  --sidebar-w: var(--sidebar-w-open); /* the side bar as it stands now (sidebar-store.ts sets data-sidebar on the root) */
+  --side-icon-x: 31px; /* from the side bar's left edge to the middle of its column of icons, the same collapsed or not */
+  --frame-button: calc(var(--title-bar-h) * 28 / 36); /* a button of the title strip's left end */
+  --brand-face: "Newsreader Variable", "Iowan Old Style", "Palatino Linotype", Georgia, serif; /* the app's name, in every look */
+  --bar-h: 52px; /* a page's own bar, such as the head of a note's own window */
+  --page-pad-x: calc(var(--s6) + var(--s2)); /* how far a page's title and its text stand from the panel's left and right edges */
+
+  /* Motion: 150 to 250 ms, one easing (fast start, soft stop), never bouncy. Every animation and transition is
+     switched off under prefers-reduced-motion (the rule at the foot of this file). */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur: 150ms;
+  --dur-slow: 200ms;
+
+  /* The reading text of a lesson and of a note, and the headings inside the reading column. The font and the
+     size are always the theme's own (--theme-read-font and --theme-read-size, below); the page zoom of the
+     user's size choice (Theme) scales them. The width is the size's own, set on the root by size-store.ts before
+     the first paint; it is in characters so a line holds as many whatever the size. */
+  --read-font: var(--theme-read-font);
+  --read-size: var(--theme-read-size);
+  --read-measure: 70ch;
+
+  /* Problem text, a question or problem to answer, is set in Computer Modern ("CM Serif", above) in both themes: the face every
+     formula is drawn in, so a formula matches the words around it, and a face apart from the reading text of a lesson or a note
+     ("Problem text", below). It has no accented letters, euro sign or fractions such as ½; those come from Times New Roman.
+     Its small letters are shorter than the interface sans-serif's (0.431 of the font size against 0.478, measured 2026-12-08), so
+     it is drawn --task-scale times larger. Each theme's three sizes are how big the text looks: the sans-serif's size for the same look. */
+  --task-font: "CM Serif", "Times New Roman", serif;
+  --task-scale: 1.109;
+}
+
+/* ======================================================================================================
+   Glass Workbench (the default)
+   ====================================================================================================== */
+:root,
+:root[data-theme="workbench"] {
+  /* ---- Type ---- */
+  --serif: var(--sans); /* titles are the interface sans-serif in this theme: one weight, the normal ink */
+  --theme-read-font: "IBM Plex Serif", Georgia, "Times New Roman", serif;
+  --theme-read-size: 17px;
+  /* One scale: 1 captions; 2 and 3 controls, lists and interface text; 4 reading text and Home's queue titles;
+     5 lesson section headings and the Review question; 6 page titles. */
+  --fs-1: 0.8125rem;
+  --fs-2: 0.9375rem;
+  --fs-3: 0.9375rem;
+  --fs-4: 1.0625rem;
+  --fs-5: 1.25rem;
+  --fs-6: 1.75rem;
+  --fs-7: 1.75rem;
+  --lh-read: 1.72;
+  --w-title: 600;
+  --lh-title: 1.2;
+  /* Problem text, as big as it looks (drawn --task-scale larger): Review's question 18 px, its answers 15 px, a Practice statement 14 px. */
+  --question-size: 1.125rem;
+  --answer-size: 0.9375rem;
+  --problem-size: 0.875rem;
+  /* The sizes of a lesson's and a note's own title and headings, in em of the reading size, so they follow the reader's font and size choices. */
+  --read-title-em: 1.65em;
+  --read-head-em: 1.2em;
+  --title-tracking: -0.01em;
+  /* The label style: a section heading, such as "Sources". */
+  --label-family: var(--sans);
+  --label-size: var(--fs-2);
+  --label-weight: 600;
+  --label-variant: normal;
+  --label-tracking: 0;
+
+  /* ---- Shape ---- */
+  --r-panel: 18px; /* the main panel */
+  --r-bar: 12px; /* boxes, menus, pop-ups */
+  --r-control: 8px; /* buttons, inputs, choices, rows */
+  --r-small: 6px; /* small marks: keys, number boxes, tags */
+  --gap: 12px; /* the space around the panel, which floats on the field: the one space a look sets, since it is the look's surface */
+  --title-strip-bg: transparent; /* the strip itself: the field shows through */
+
+  /* ---- Colour: the field, the glass panel and its edges ---- */
+  --field: #edf0f3;
+  --blob-1: rgb(176 194 228 / 0.8);
+  --blob-2: rgb(190 212 198 / 0.85);
+  --blob-3: rgb(228 214 192 / 0.8);
+  --panel-bg: rgb(255 255 255 / 0.62);
+  --panel-blur: blur(22px) saturate(1.3);
+  --panel-edge: rgb(255 255 255 / 0.9);
+  --panel-shine: rgb(255 255 255 / 0.95);
+  --panel-shadow: 0 14px 40px rgb(40 60 90 / 0.12), 0 2px 6px rgb(40 60 90 / 0.06);
+  --side-bg: transparent;
+  --side-edge: transparent;
+  --pop-shadow: 0 16px 40px rgb(30 45 75 / 0.2), 0 3px 8px rgb(30 45 75 / 0.08);
+  --box-shadow: 0 1px 2px rgb(20 30 50 / 0.05);
+
+  /* ---- Colour: ink, lines and surfaces ---- */
+  --ink: #15191e;
+  --ink-soft: #3d4550; /* secondary text */
+  --ink-2: #565e69; /* captions, instructions and dates only: never a lesson or note sentence; 4.5 to 1 or better on the glass over its darkest colour patch, on a sunk fill, a tint and a pressed button */
+  /* Lines: one dark ink, thinned, so a line stands out by the same amount on the glass, on a box and on a tint. Three
+     strengths by what the line is for, each with the least contrast against its surface that test/lines.test.ts holds it
+     to (design rules, section 4): between like rows 1.3 to 1, the edge of a part or a box 1.6 to 1, the edge of a
+     control 1.85 to 1. */
+  --hair: rgb(24 32 48 / 0.14); /* between like rows of one list or table */
+  --edge: rgb(24 32 48 / 0.24); /* between two parts of a page, and the outline of a box */
+  --hair-strong: rgb(24 32 48 / 0.3); /* the edge of a control: what the user presses, types in or drops a file on */
+  --well: rgb(255 255 255 / 0.78); /* a box's fill, and a button's */
+  --pop: #ffffff; /* pop-ups, menus: readable over anything */
+  --sunk: rgb(24 32 48 / 0.045); /* quiet fills, code */
+  --hover: rgb(24 32 48 / 0.06);
+  --press: rgb(24 32 48 / 0.1);
+  --code-bg: rgb(24 32 48 / 0.05);
+
+  /* ---- Colour: the one accent. The main action and the selected place. ---- */
+  --blue: #2b4ba0;
+  --blue-press: #223c85;
+  --on-blue: #ffffff;
+  --blue-wash: rgb(43 75 160 / 0.09);
+  --blue-edge: rgb(43 75 160 / 0.34);
+  --link: #25449a;
+  --focus: #2b4ba0;
+  --link-line: none;
+  --link-line-color: transparent;
+  --accent-lift: 0 3px 10px rgb(43 75 160 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.16);
+
+  /* ---- Colour: states. Right is green and wrong is red, each with an icon and words too. ---- */
+  --good: #12653a;
+  --good-wash: #e6f4ea;
+  --good-edge: #a6d3b4;
+
+  /* ---- Colour: a practice schedule's colour where no schedule sets its own: the ocean blue, apart from the main colour's indigo.
+     Each schedule sets one of six (practice/schedule.css). The glow is a brighter sky blue, since a glow of the darker text colour
+     reads as a grey shadow. ---- */
+  --sched: #0369a1;
+  --sched-wash: rgb(3 105 161 / 0.08);
+  --sched-edge: rgb(3 105 161 / 0.32);
+  --sched-glow: #38bdf8;
+  --bad: #a8231b;
+  --bad-wash: #fbeaea;
+  --bad-edge: #efb7b4;
+  --warn: #7a4f0d;
+  --warn-wash: #fbf3df;
+  --warn-edge: #ecd79a;
+
+  /* ---- Colour: a table row's state, said in a tag after the row's name (.tag, below; design rules, section 0.5). Each
+     colour is the one its state has by custom: green for new, blue for changed. The other states share a tag's tones:
+     amber for "look at this", red for taken out or failed, grey for there already, with nothing to choose. ---- */
+  --state-new: var(--good);
+  --state-changed: var(--blue);
+
+  /* ---- Colour: the lesson's boxes. Each means one thing and also has an icon and a word. A "wash" is the
+     box's fill, an "edge" its thin outline, an "ink" its label and any coloured text. ---- */
+  --keep-ink: #7a4f0d; /* amber: keep this (key idea, recap) */
+  --keep-wash: #fbf3df;
+  --keep-edge: #ecd79a;
+  --term-ink: #6b3fb0; /* violet: a new term (definition, the term mark) */
+  --term-wash: #f3eefa;
+  --term-edge: #d6c8ee;
+  --do-ink: #0e6258; /* teal: do this (tip) */
+  --do-wash: #e8f5f2;
+  --do-edge: #b0dbd2;
+  --avoid-ink: #9a3f1a; /* terracotta: avoid this (common mistake) */
+  --avoid-wash: #faeee8;
+  --avoid-edge: #eec7b6;
+  --ex-ink: #3d4550; /* grey: a worked example */
+  --ex-wash: rgb(24 32 48 / 0.04);
+  --ex-edge: var(--edge);
+  --yours-ink: #25449a; /* blue: your turn (predict first, questions) */
+  --yours-wash: rgb(43 75 160 / 0.06);
+  --yours-edge: rgb(43 75 160 / 0.26);
+  --term-mark: #f3eefa;
+  --cite-bg: rgb(24 32 48 / 0.07);
+  --cite-ink: var(--ink);
+  --mark: rgb(230 190 70 / 0.35);
+  --tok-kw: #7a2ea8;
+  --tok-num: #0e6258;
+
+  /* The four modes of study carry no colour in this theme: colouring them would add a colour that means nothing new. */
+  --m-review: var(--ink-soft);
+  --m-practice: var(--ink-soft);
+  --m-learn: var(--ink-soft);
+  --m-explore: var(--ink-soft);
+
+  /* The Library's graph (hex, because the canvas reads them): dots by how well a note is remembered, and the lines. */
+  --graph-never: #8a929b;
+  --graph-due: #c98a25;
+  --graph-recall-low: #c0644a;
+  --graph-recall-high: #2a7a72;
+  --graph-prerequisite: #6f7882;
+  --graph-argument: #6b3fb0;
+  --graph-kind-of: #9a8147;
+  --graph-label: #3d4550;
+  --graph-ring: #f4f7f9;
+  /* A note not written yet: a pale outline with the page showing through, much lighter than any written note's dot. */
+  --graph-shell: #b4bcc5;
+  /* The regions of the graph: twelve colours, one for each course in the order the courses were made (the first course takes the first colour, and so on, starting again after the twelfth). Cool and clear on the glass panel. Neighbouring colours are unlike in hue, so neighbouring courses are easy to tell apart; a course's sections are shades of its own colour (hex, the canvas reads them). */
+  --graph-region-0: #4f7fd8;
+  --graph-region-1: #d9822b;
+  --graph-region-2: #6aa84f;
+  --graph-region-3: #b455c9;
+  --graph-region-4: #c9a227;
+  --graph-region-5: #d4506b;
+  --graph-region-6: #2f9e8f;
+  --graph-region-7: #8a6ad8;
+  --graph-region-8: #d46a3a;
+  --graph-region-9: #3d9ac2;
+  --graph-region-10: #a0508a;
+  --graph-region-11: #7a8f3a;
+}
+
+/* ======================================================================================================
+   Reading Room
+   ====================================================================================================== */
+:root[data-theme="reading-room"] {
+  /* ---- Type: Newsreader sets titles and reading, Source Sans 3 the interface ---- */
+  --serif: "Newsreader Variable", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --theme-read-font: "Newsreader Variable", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --theme-read-size: 19px;
+  /* Seven steps: 1 captions and labels; 2 controls and lists; 3 interface text; 4 reading text; 5 section headings;
+     6 screen titles; 7 a lesson's or note's title. */
+  --fs-1: 0.8125rem;
+  --fs-2: 0.9375rem;
+  --fs-3: 1.0625rem;
+  --fs-4: 1.1875rem;
+  --fs-5: 1.5rem;
+  --fs-6: 2rem;
+  --fs-7: 2.75rem;
+  --lh-read: 1.62;
+  --w-title: 500;
+  --lh-title: 1.08;
+  /* Problem text, as big as it looks (drawn --task-scale larger): Review's question 19 px, its answers 17 px, a Practice statement 15 px. */
+  --question-size: 1.1875rem;
+  --answer-size: 1.0625rem;
+  --problem-size: 0.9375rem;
+  --read-title-em: 2.3em;
+  --read-head-em: 1.27em;
+  --title-tracking: -0.01em;
+  --label-family: var(--sans);
+  --label-size: var(--fs-1);
+  --label-weight: 600;
+  --label-variant: normal;
+  --label-tracking: 0.02em;
+
+  /* ---- Shape: three sizes only. The page is flat, so the panel has no corner. ---- */
+  --r-panel: 0;
+  --r-bar: 6px;
+  --r-control: 6px;
+  --r-small: 4px;
+  --gap: 0;
+
+  /* ---- Colour: warm paper in three steps. The canvas is the room around the page, the paper is the page,
+     and the raised paper is a box, a field or a pop-up. ---- */
+  --canvas: #eeeae0;
+  --paper: #f8f5ee;
+  --raised: #fdfbf7;
+  --field: var(--paper);
+  --blob-1: transparent;
+  --blob-2: transparent;
+  --blob-3: transparent;
+  --panel-bg: var(--paper);
+  --panel-blur: none;
+  --panel-edge: transparent;
+  --panel-shine: transparent;
+  --panel-shadow: none;
+  --side-bg: var(--canvas);
+  --side-edge: var(--edge); /* the line between the room and the page: down the side bar and along the title strip */
+  --title-strip-bg: var(--canvas); /* the strip is part of the room around the page, like the side bar */
+  --pop-shadow: 0 6px 20px rgb(33 28 23 / 0.1), 0 1px 3px rgb(33 28 23 / 0.06);
+  --box-shadow: none;
+
+  --ink: #211c17;
+  --ink-soft: #211c17; /* only captions are lighter than the ink */
+  --ink-2: #5a5148; /* captions and small details only: never a lesson or note sentence */
+  /* Lines: a brown ink, thinned, in the three strengths of Glass Workbench (the same contrast on canvas, paper and raised paper). */
+  --hair: rgb(70 52 24 / 0.16);
+  --edge: rgb(70 52 24 / 0.27);
+  --hair-strong: rgb(70 52 24 / 0.34);
+  --well: var(--raised);
+  --pop: var(--raised);
+  --sunk: #f0ece2;
+  --hover: #f0ece2;
+  --press: #ddd6c8;
+  --code-bg: var(--sunk);
+
+  /* ---- Colour: the one accent, bottle green: the main button and the selected place, nothing else ---- */
+  --blue: #1f4d3c;
+  --blue-press: #17392d;
+  --on-blue: #f8f5ee;
+  --blue-wash: rgb(31 77 60 / 0.08);
+  --blue-edge: #8a8173;
+  --link: #211c17;
+  --focus: #1f4d3c;
+  --link-line: underline;
+  --link-line-color: #bdb4a2;
+  --accent-lift: none;
+
+  --good: #1b5f6b;
+  --good-wash: color-mix(in srgb, #1b5f6b 12%, var(--paper));
+  --good-edge: color-mix(in srgb, #1b5f6b 45%, var(--paper));
+
+  /* ---- Colour: a practice schedule's colour where no schedule sets its own: the steel blue, apart from the bottle green and the
+     deep teal. Each schedule sets one of six (practice/schedule.css). The glow is a lighter blue, since a glow of the text colour
+     reads as a grey shadow. ---- */
+  --sched: #2a5d8f;
+  --sched-wash: color-mix(in srgb, #2a5d8f 12%, var(--paper));
+  --sched-edge: color-mix(in srgb, #2a5d8f 45%, var(--paper));
+  --sched-glow: #5b9fd8;
+  --bad: #9a3f24;
+  --bad-wash: color-mix(in srgb, #9a3f24 12%, var(--paper));
+  --bad-edge: color-mix(in srgb, #9a3f24 45%, var(--paper));
+  --warn: #7a5200;
+  --warn-wash: color-mix(in srgb, #7a5200 12%, var(--paper));
+  --warn-edge: color-mix(in srgb, #7a5200 45%, var(--paper));
+
+  /* ---- Colour: a table row's state, in its tag: leaf green for new, slate blue for changed, each dark enough to be read
+     as small words on its own tint. This look's accent is a green and its "good" a teal, so neither can stand for them. ---- */
+  --state-new: #3f6f30;
+  --state-changed: #2a5c91;
+
+  /* ---- Colour: the lesson's boxes. A tint is the box's colour mixed into the surface it sits on: 12%. ---- */
+  --keep-ink: #7a5200; /* ochre: keep this (key idea, recap) */
+  --keep-wash: color-mix(in srgb, #7a5200 12%, var(--raised));
+  --keep-edge: color-mix(in srgb, #7a5200 55%, var(--paper));
+  --term-ink: #6a3e7f; /* plum: a new term, a definition */
+  --term-wash: color-mix(in srgb, #6a3e7f 12%, var(--raised));
+  --term-edge: color-mix(in srgb, #6a3e7f 55%, var(--paper));
+  --do-ink: #1b5f6b; /* deep teal: do this (tip) */
+  --do-wash: color-mix(in srgb, #1b5f6b 12%, var(--raised));
+  --do-edge: color-mix(in srgb, #1b5f6b 55%, var(--paper));
+  --avoid-ink: #9a3f24; /* brick: avoid this (common mistake) */
+  --avoid-wash: color-mix(in srgb, #9a3f24 12%, var(--raised));
+  --avoid-edge: color-mix(in srgb, #9a3f24 55%, var(--paper));
+  --ex-ink: #5a5148; /* an example: a dashed box with no fill */
+  --ex-wash: transparent;
+  --ex-edge: #5a5148;
+  --yours-ink: #211c17; /* ink itself: your turn (predict first, questions) */
+  --yours-wash: var(--raised);
+  --yours-edge: color-mix(in srgb, #211c17 72%, var(--paper));
+  --term-mark: color-mix(in srgb, #6a3e7f 12%, transparent);
+  --cite-bg: color-mix(in srgb, #38567f 11%, transparent);
+  --cite-ink: #38567f; /* slate blue: a source number */
+  --note-link: #38567f; /* the same slate blue: a link from one note to another, and the rule over a note's Connections */
+  --mark: color-mix(in srgb, #38567f 14%, var(--paper));
+  --tok-kw: #211c17;
+  --tok-num: #211c17;
+
+  /* The four modes of study name WHERE you are (side bar tile, Home row, the mark beside a title); they are never a button.
+     Home, the Library and the other pages have no colour of their own: their marks are grey. */
+  --m-review: #56691a; /* moss */
+  --m-practice: #9e3a68; /* rose */
+  --m-learn: #5645a6; /* violet */
+  --m-explore: #8c5a32; /* sienna */
+  --tint: 12%;
+  --tint-2: 16%;
+
+  --graph-never: #8a8173;
+  --graph-due: #b07a1a;
+  --graph-recall-low: #9a3f24;
+  --graph-recall-high: #1b5f6b;
+  --graph-prerequisite: #7a7064;
+  --graph-argument: #6a3e7f;
+  --graph-kind-of: #8c6a2a;
+  --graph-label: #211c17;
+  --graph-ring: #f8f5ee;
+  --graph-shell: #bdb4a2;
+  /* The regions of the graph: twelve colours, one for each course in the order the courses were made (the first course takes the first colour, and so on, starting again after the twelfth). Muted and warm, to sit on paper. Neighbouring colours are unlike in hue, so neighbouring courses are easy to tell apart; a course's sections are shades of its own colour (hex, the canvas reads them). */
+  --graph-region-0: #38567f;
+  --graph-region-1: #9a3f24;
+  --graph-region-2: #3d7a4a;
+  --graph-region-3: #6a3e7f;
+  --graph-region-4: #a8730f;
+  --graph-region-5: #1b6f6b;
+  --graph-region-6: #9e3a68;
+  --graph-region-7: #5645a6;
+  --graph-region-8: #56691a;
+  --graph-region-9: #b0602a;
+  --graph-region-10: #2f7f9c;
+  --graph-region-11: #8a7b1f;
+}
+
+/* ======================================================================================================
+   The base
+   ====================================================================================================== */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  position: relative;
+  min-width: 1000px;
+  background: var(--field);
+  color: var(--ink);
+  caret-color: var(--blue);
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+  line-height: var(--lh-ui);
+  font-variant-numeric: tabular-nums; /* every digit the same width, so counts and times do not wobble */
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* The soft colour behind the glass: three out-of-focus patches, fixed so the panel slides over them. Reading Room has none. */
+body::before {
+  position: fixed;
+  z-index: 0;
+  inset: 0;
+  background:
+    radial-gradient(48vw 56vh at 3% 92%, var(--blob-1), transparent 72%),
+    radial-gradient(46vw 52vh at 64% -5%, var(--blob-2), transparent 72%),
+    radial-gradient(34vw 40vh at 90% 104%, var(--blob-3), transparent 72%);
+  content: "";
+  pointer-events: none;
+}
+
+#root {
+  position: relative;
+  z-index: 1;
+}
+
+::selection {
+  background: var(--blue-edge);
+  color: inherit;
+}
+
+/* Keyboard focus is always visible: every control shows a 2-pixel outline in the theme's accent colour (--focus), with a
+   2-pixel gap. `:focus-visible` is the browser's own test for keyboard focus, so a mouse press shows no outline.
+   A control that is drawn some other way carries the same outline on its visible part (a card with `:has(input:focus-visible)`),
+   and a control that sits flush against a box that clips (overflow) draws it inward (a negative offset). */
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* A slim scrollbar with no arrow buttons, drawn by the rules below. The standard `scrollbar-width` and `scrollbar-color`
+   must stay unset: when either is set, Chromium ignores these rules and draws its own thin bar, whose arrows stick out
+   past the panel's rounded corners. */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 8px;
+  background: var(--hair-strong);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-2);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Every bar stops short of the ends of its box by the largest corner radius a scrolling box has (the panel's in Glass
+   Workbench, a box's in Reading Room, whose panel is square), so the thumb starts below a rounded corner's curve and
+   never runs into it. */
+::-webkit-scrollbar-track:vertical {
+  margin-block: max(var(--r-panel), var(--r-bar));
+}
+
+::-webkit-scrollbar-track:horizontal {
+  margin-inline: max(var(--r-panel), var(--r-bar));
+}
+
+/* ---- The panel ---- */
+
+/* The main panel: light glass in Glass Workbench, flat paper in Reading Room. The side bar overrides it below. */
+.glass {
+  background: var(--panel-bg);
+  backdrop-filter: var(--panel-blur);
+  border: 1px solid var(--panel-edge);
+  box-shadow:
+    inset 0 1px 0 var(--panel-shine),
+    var(--panel-shadow);
+}
+
+/* ---- The title strip: the top of the window, drawn by the page ---- */
+
+/* Windows' own title bar is hidden (src/main/index.ts), so the window is moved by this strip. It lies under the app (#root,
+   later on the page at the same level), so the side bar, which runs up to the window's top, draws over it. In Glass
+   Workbench it is see-through, so the field runs on to the top; in Reading Room it is the canvas around the page. The
+   window's own three buttons stand over its right end; nothing else the user clicks may sit in it. */
+.title-strip {
+  position: fixed;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--title-bar-h);
+  background: var(--title-strip-bg);
+  app-region: drag;
+}
+
+/* The window's minimise, maximise and close buttons (WindowButtons.tsx), at the strip's right end and over every page, as
+   Windows' own would be. Each is as wide and as tall as Windows draws them (46 by 36 screen pixels) at every zoom, with a
+   mark of 10 pixels. They are not part of the strip that drags the window. Under the mouse a button is shaded with the
+   ink, which shows on the glass and on Reading Room's canvas alike; close turns Windows' red. */
+.window-buttons {
+  position: fixed;
+  z-index: 70;
+  top: 0;
+  right: 0;
+  display: flex;
+  height: var(--title-bar-h);
+  app-region: no-drag;
+}
+
+.window-button {
+  display: grid;
+  place-items: center;
+  width: calc(var(--title-bar-h) * 46 / 36);
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: default;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.window-button svg {
+  width: calc(var(--title-bar-h) * 10 / 36);
+  height: calc(var(--title-bar-h) * 10 / 36);
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+
+.window-button:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.window-button:active {
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+.window-button.is-close:hover {
+  background: var(--window-close);
+  color: #fff;
+}
+
+.window-button.is-close:active {
+  background: color-mix(in srgb, var(--window-close) 80%, transparent);
+  color: #fff;
+}
+
+/* ---- The frame: side bar on the left, a column of toolbar and panel on the right ---- */
+
+/* The side bar runs from the window's top edge, under the title strip; the page column starts below the strip. Collapsed,
+   the side bar is its column of icons, and the page column takes the room. */
+:root[data-sidebar="collapsed"] {
+  --sidebar-w: var(--sidebar-w-closed);
+}
+
+.app {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  gap: var(--gap);
+  height: 100%;
+  padding: 0 var(--gap) var(--gap);
+  transition: grid-template-columns var(--dur) var(--ease);
+}
+
+/* A window over the app (a dialog, SettingsWindow.tsx) is not part of the page column: it is placed against the whole
+   window and keeps its own margins, which centre it. */
+.app > :not(.sidebar, .frame-buttons, dialog) {
+  margin-top: var(--title-bar-h);
+}
+
+/* The frame's own three buttons (FrameButtons.tsx), at the left end of the title strip and in line with the window's three at
+   its right end: collapse or expand the side bar, back, forward. The first stands over the column of the side bar's icons,
+   and stays there whether the side bar is collapsed or not; the other two follow it. Like the window's buttons they keep
+   their size on the screen at every zoom, and are not part of the strip that drags the window. */
+.frame-buttons {
+  position: fixed;
+  z-index: 70;
+  top: 0;
+  /* The space around the panel may be a bare 0 (Reading Room), which a sum cannot take: it is the offset, and the rest a margin. */
+  left: var(--gap);
+  margin-left: calc(var(--side-icon-x) - var(--frame-button) / 2);
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  height: var(--title-bar-h);
+  app-region: no-drag;
+}
+
+.frame-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--frame-button);
+  height: var(--frame-button);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.frame-button svg {
+  width: calc(var(--frame-button) * 18 / 28);
+  height: calc(var(--frame-button) * 18 / 28);
+  stroke-width: 1.75;
+}
+
+.frame-button:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+
+.frame-button:active {
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+/* No place to go back or forward to: the arrow is still drawn, quietly, so the three buttons never move. */
+.frame-button:disabled {
+  background: transparent;
+  color: color-mix(in srgb, var(--ink-2) 45%, transparent);
+  cursor: default;
+}
+
+/* The side bar is narrow, to leave the page its width: small margins at its sides, the name on two lines. The name starts
+   as far under the title strip as a page's title does, so the two stand on one line across the window, and it has the
+   same room under it as over it (.nav-group:first-of-type, below). */
+.sidebar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: calc(var(--title-bar-h) + var(--s6)) var(--s2) var(--s4);
+  overflow: hidden;
+}
+
+/* The line under the title strip, across the side bar's column: it meets the line over the page (.screen, below), so the
+   strip is parted from everything under it by one line from the window's left edge to its right. */
+.sidebar::before {
+  content: "";
+  position: absolute;
+  top: var(--title-bar-h);
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--side-edge);
+}
+
+/* The side bar sits straight on the field in Glass Workbench, and on the canvas beside the page in Reading Room: it has no glass
+   of its own, and the page draws the line between the two (.screen, below). */
+.sidebar.glass {
+  border: 0;
+  background: var(--side-bg);
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+/* The app's name, on two lines, in the same face in every look (the user, 2026-12-10); collapsed, the name gives way to
+   the app's mark, in the column of the icons. The row is as tall as the name either way, so the places below never move. */
+.brand {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--s3);
+  white-space: nowrap;
+  font: 500 22px / 1 var(--brand-face);
+  letter-spacing: -0.005em;
+}
+
+.brand-name {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The mark is the logo's own drawing (build/logo-mark.png, drawn by `npm run logo`), used as a mask so it takes the look's ink. */
+.brand-mark {
+  display: none;
+  width: 28px;
+  height: 28px;
+  background: var(--ink);
+  mask: url("./logo-mark.png") center / contain no-repeat;
+}
+
+:root[data-sidebar="collapsed"] .brand {
+  justify-content: center;
+  padding: 0;
+}
+
+:root[data-sidebar="collapsed"] .brand-name {
+  display: none;
+}
+
+:root[data-sidebar="collapsed"] .brand-mark {
+  display: block;
+}
+
+/* Collapsed, a place is its icon alone: its name is the button's tooltip (App.tsx), and the dots that open a page's
+   settings wait for the side bar to be expanded. */
+:root[data-sidebar="collapsed"] .nav-label,
+:root[data-sidebar="collapsed"] .nav-settings {
+  display: none;
+}
+
+:root[data-sidebar="collapsed"] .nav-item {
+  padding: 0 var(--s2);
+}
+
+/* The side bar's three groups of places: Home and the Library at the top, the four modes in the middle, and Goals, the
+   Inbox, Theme and Settings at the foot. */
+.sidebar .nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sidebar .nav-group:first-of-type {
+  margin-top: var(--s6);
+}
+
+/* The modes stand halfway between the Library and Goals at any height of the window: the two auto margins share the room
+   that is left. Their rows are a little further apart than the plain rows, because a mode's tile (Reading Room) nearly
+   fills its row and would look crowded at the plain rows' spacing. The padding keeps the group clear of its neighbours in
+   a short window. */
+.sidebar .nav-modes {
+  gap: var(--s2);
+  margin-block: auto;
+  padding-block: var(--s4);
+}
+
+.nav-item {
+  --m: var(--ink-soft);
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--s3) 0 var(--s2);
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+:is(.nav-item, .nav-settings)[data-mode="review"] {
+  --m: var(--m-review);
+}
+
+:is(.nav-item, .nav-settings)[data-mode="practice"] {
+  --m: var(--m-practice);
+}
+
+:is(.nav-item, .nav-settings)[data-mode="learn"] {
+  --m: var(--m-learn);
+}
+
+:is(.nav-item, .nav-settings)[data-mode="explore"] {
+  --m: var(--m-explore);
+}
+
+
+/* A place's settings dots take its mode colour too (settings-window.css), so their shade matches the row's. */
+
+/* An icon's own box, the same size in both looks: in Reading Room it is a soft tile of the mode's colour; in Glass
+   Workbench it is empty room around the icon. */
+.nav-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--ink-2);
+}
+
+/* A place lights up while the pointer is anywhere on its row, its settings dots included (the :where keeps this rule
+   below the selected place's, so the selected place keeps its own colour). */
+.nav-item:hover,
+:where(.nav-entry:hover) > .nav-item {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.nav-item:active {
+  background: var(--press);
+}
+
+.nav-item[aria-current="page"] {
+  background: var(--blue-wash);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.nav-item[aria-current="page"] .nav-icon {
+  color: inherit;
+}
+
+/* ---- Screens ---- */
+
+/* The page's column. Its top edge is the line under the title strip, which the side bar carries on to the window's left
+   edge (.sidebar::before); its left edge is the line beside the side bar, which drops from that one. Reading Room draws
+   both; in Glass Workbench they are see-through, since the panel floats. */
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
+  min-height: 0;
+  border-top: 1px solid var(--side-edge);
+}
+
+.sidebar ~ .screen {
+  border-left: 1px solid var(--side-edge);
+}
+
+/* A bar of controls at the top of a panel (the Library's search and way back). It is part of the page, on the page's own
+   surface, with the line of a part under it. */
+.toolbar {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s4);
+  min-height: var(--bar-h);
+  padding: 0 var(--s4);
+  border-bottom: 1px solid var(--edge);
+}
+
+.panel .toolbar h1 {
+  margin: 0;
+  font: var(--w-title) var(--fs-5) / 1.2 var(--serif);
+  letter-spacing: var(--title-tracking);
+}
+
+.toolbar .spacer {
+  margin-left: auto;
+}
+
+/* The panel scrolls the page; the window itself never scrolls. It is positioned so that it holds what is placed absolutely inside
+   it, such as a visually hidden file input: placed against the window instead, such an element would sit at its spot far down the
+   page and make the window scroll too, with a second scroll bar. Glass Workbench's blur already holds them; Reading Room has none. */
+.panel {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-radius: var(--r-panel);
+  animation: panel-in 180ms var(--ease);
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.panel-pad {
+  /* The space at the page's left and right: one value, so every page's edges line up. */
+  --panel-pad-x: var(--page-pad-x);
+  /* The space under the page's last line; a bottom bar (see .bottom-bar) reaches down through it to the panel's edge. */
+  --panel-pad-b: var(--s7);
+  padding: var(--s6) var(--panel-pad-x) var(--panel-pad-b);
+}
+
+.panel h1 {
+  margin: 0 0 var(--s5);
+  font: var(--w-title) var(--fs-6) / 1.15 var(--serif);
+  letter-spacing: var(--title-tracking);
+  text-wrap: balance;
+}
+
+/* ---- Type roles ---- */
+
+/* A section heading or small label, such as "Sources". */
+.label {
+  margin: 0;
+  font: var(--label-weight) var(--label-size) / 1.3 var(--label-family);
+  font-variant: var(--label-variant);
+  letter-spacing: var(--label-tracking);
+}
+
+/* A block that starts with a label gets a thin rule above it. */
+.label-block {
+  padding-top: var(--s3);
+  border-top: 1px solid var(--edge);
+}
+
+/* Reading text: the Teacher's words, a lesson, a note. It is drawn in the reader's font and size (Theme) with the looser line a long
+   read needs. Everything else on a page is interface text. */
+.reading {
+  font-family: var(--read-font);
+  font-size: var(--read-size);
+  line-height: var(--lh-read);
+}
+
+.muted {
+  color: var(--ink-2);
+}
+
+/* "Written by Opus 5.5 · 2 Dec 2026": the small caption under the title of a text a model wrote. */
+.byline {
+  margin: 0 0 var(--s3);
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+  line-height: var(--lh-ui);
+}
+
+/* Section headings in a panel. Settings' headings are left out: they carry their own space above (settings.css). */
+.panel h2:not(.label, .settings-heading) {
+  margin: 0 0 var(--s3);
+  font: var(--w-title) var(--fs-5) / 1.25 var(--serif);
+}
+
+/* What a page says when it has nothing to show or nothing left to do (PageMessage.tsx): a short message centred under the
+   page's title, with room above it. Its sentence is in the look's title face at a plain weight, the lines under it are
+   quieter, and its buttons sit centred below. Every page says it this way. */
+.page-message {
+  max-width: 560px;
+  margin: var(--s8) auto var(--s6);
+  text-align: center;
+}
+
+.page-message p {
+  margin: 0 0 var(--s2);
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.page-message .page-message-title {
+  margin-bottom: var(--s3);
+  font: var(--w-title) var(--fs-5) / 1.3 var(--serif);
+  color: var(--ink);
+}
+
+.page-message .button-row {
+  justify-content: center;
+  margin-top: var(--s5);
+}
+
+/* ---- The place to give files (FileDrop.tsx) ---- */
+
+/* One box, standing alone: its dashed outline (.drop-edge) is its only edge, and its surface is the page's own. An icon and
+   one line stand in its middle. It turns to the blue wash while files are over it. */
+.file-drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s5) var(--s4);
+  border-radius: var(--r-bar);
+  text-align: center;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.file-drop.ready {
+  background: var(--blue-wash);
+}
+
+/* The dashed outline (DropEdge.tsx), in the strength of a control's edge, since the user acts on this box. The line is 1.5 px
+   with dashes of 7 px and gaps of 5: long enough to be seen as dashes at a glance. It lies half its width inside the box. */
+.drop-edge {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.drop-edge rect {
+  x: 0.75px;
+  y: 0.75px;
+  width: calc(100% - 1.5px);
+  height: calc(100% - 1.5px);
+  rx: var(--r-bar);
+  fill: none;
+  stroke: var(--hair-strong);
+  stroke-width: 1.5px;
+  stroke-dasharray: 7 5;
+  transition: stroke var(--dur) var(--ease);
+}
+
+.file-drop.ready .drop-edge rect {
+  stroke: var(--blue);
+}
+
+.file-drop-icon {
+  color: var(--ink-2);
+}
+
+.file-drop.ready .file-drop-icon {
+  color: var(--link);
+}
+
+/* The one line, with Browse as a link in it and the "?" after it. */
+.file-drop .file-drop-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 var(--s1);
+  margin: 0;
+  color: var(--ink);
+}
+
+.file-drop-words .link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+}
+
+/* ---- Buttons ---- */
+
+/* Every button lays its icon and words in one centred row, so an icon sits level with the text beside it. */
+.primary,
+.quiet,
+.lesson-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+}
+
+/* A line that folds open: a chevron that turns, then the words (a <summary> with this class). */
+.fold-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  list-style: none;
+  cursor: pointer;
+}
+
+.fold-summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold-chevron {
+  flex: none;
+  color: var(--ink-2);
+  transition: transform var(--dur) var(--ease);
+}
+
+details[open] > .fold-summary > .fold-chevron,
+.fold-button[aria-expanded="true"] > .fold-chevron {
+  transform: rotate(90deg);
+}
+
+/* A layer of a long list that opens and closes (src/renderer/Fold.tsx): a real button with a chevron.
+   Hover tints it and the chevron darkens; keyboard focus uses the shared outline. */
+.fold-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-small);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.fold-button:hover {
+  background: var(--hover);
+}
+
+.fold-button:active {
+  background: var(--press);
+}
+
+.fold-button:hover > .fold-chevron {
+  color: var(--ink);
+}
+
+/* A whole header row: the chevron, the title, what stands at the right, and a quieter line under the title. */
+.fold-button.fold-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: center;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 6px 8px;
+}
+
+.fold-row > .fold-chevron {
+  grid-row: 1;
+}
+
+.fold-row .fold-title {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.fold-row .fold-meta {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  color: var(--ink-2);
+  font: 400 var(--fs-2) / var(--lh-ui) var(--sans);
+  font-variant: normal;
+  letter-spacing: normal;
+}
+
+.fold-row .fold-note {
+  grid-column: 2 / 4;
+  grid-row: 2;
+  color: var(--ink-2);
+  font: 400 var(--fs-2) / var(--lh-ui) var(--sans);
+  font-variant: normal;
+  letter-spacing: normal;
+}
+
+/* How many things a name stands for: a number in brackets right after the name, quieter than it and in its size (the one form
+   of a count on every page; docs/design-rules.md, section 0.5). */
+.count {
+  color: var(--ink-2);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+/* A button that holds only the chevron, beside a row's own controls. */
+.fold-button.fold-chevron-only {
+  flex: none;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+
+.fold-body[hidden] {
+  display: none;
+}
+
+/* ---- Trays and cards ----
+   One order of layers everywhere (design-vision section 6): a section is its heading, then a tinted tray, and the things
+   in the tray are white cards. Practice's columns and Home's boxes have their own copies of the same look. */
+
+/* A section: its heading above its tray. */
+.tray-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+  margin: 0 0 var(--s6);
+}
+
+/* The section's heading, the largest words in the section, set in a little so it lines up with the cards' text. */
+.panel .tray-section > .tray-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0 var(--s1);
+  font: var(--w-title) var(--fs-5) / 1.25 var(--serif);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.tray {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--s3);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-bar);
+  background: var(--sunk);
+  list-style: none;
+}
+
+/* A title inside a tray that names the group of cards under it (High, Medium, Low): no box of its own. */
+.panel .tray-group-title {
+  margin: var(--s2) 0 0;
+  padding: 0 var(--s1);
+  color: var(--ink-soft);
+  font: var(--sub-heading);
+}
+
+.panel .tray-group-title:first-child {
+  margin-top: 0;
+}
+
+.tray-card {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--pop);
+}
+
+/* A card that holds a plain row of words and controls. */
+.tray-card.tray-row {
+  padding: var(--s2) var(--s3);
+}
+
+/* A card that is a fold (src/renderer/Fold.tsx): the header fills the card edge to edge, so its hover tint drops the fold
+   row's usual 8 px bleed and takes the card's inner corners: all four while closed, the top two while open. */
+.fold.tray-card > .fold-heading {
+  margin: 0;
+}
+
+.fold.tray-card > .fold-heading .fold-row {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: var(--s3) var(--s4);
+  border-radius: calc(var(--r-control) - 1px);
+}
+
+.fold.tray-card.is-open > .fold-heading .fold-row {
+  border-bottom: 1px solid var(--hair);
+  border-radius: calc(var(--r-control) - 1px) calc(var(--r-control) - 1px) 0 0;
+}
+
+.fold.tray-card > .fold-body {
+  padding: var(--s3) var(--s4) var(--s4);
+}
+
+/* The main button: one on a screen is clearly the thing to press. It has hover, pressed (1 px down) and disabled forms.
+   It is the same height and text size as the other buttons (--control-h), so a row that mixes them lines up; only its
+   colour and weight make it the main one. */
+.primary,
+.lesson-button.primary {
+  min-height: var(--control-h);
+  padding: 0 var(--s4);
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  background: var(--blue);
+  box-shadow: var(--accent-lift);
+  color: var(--on-blue);
+  font: inherit;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease),
+    transform 80ms var(--ease);
+}
+
+.primary:hover:not(:disabled),
+.lesson-button.primary:hover:not(:disabled) {
+  background: var(--blue-press);
+}
+
+.primary:active:not(:disabled),
+.lesson-button.primary:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+/* A button that cannot be pressed now is flat and plainly grey, never faded to nothing. */
+.primary:disabled,
+.lesson-button.primary:disabled {
+  border-color: var(--hair);
+  background: var(--sunk);
+  box-shadow: none;
+  color: var(--ink-2);
+  cursor: not-allowed;
+}
+
+/* The button that deletes something for good: the main button's shape in the "bad" red, so it never reads as the
+   usual next step. Used only behind a window that has already asked (Settings > Study record's Reset). */
+.danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-height: var(--control-h);
+  padding: 0 var(--s4);
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  background: var(--bad);
+  color: var(--on-blue);
+  font: inherit;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    transform 80ms var(--ease);
+}
+
+.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bad) 86%, black);
+}
+
+.danger:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.danger:disabled {
+  border-color: var(--hair);
+  background: var(--sunk);
+  color: var(--ink-2);
+  cursor: not-allowed;
+}
+
+/* A quiet button that opens a deleting step: its hover turns red instead of blue. */
+.quiet.danger-quiet {
+  color: var(--bad);
+}
+
+.quiet.danger-quiet:hover:not(:disabled) {
+  border-color: var(--bad-edge);
+  background: var(--bad-wash);
+}
+
+.quiet.danger-quiet:disabled {
+  color: var(--ink-2);
+}
+
+/* The other buttons: an outlined box (Reading Room: just an outline). */
+.quiet,
+.lesson-button {
+  min-height: var(--control-h);
+  padding: 0 var(--s4);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-2);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    transform 80ms var(--ease);
+}
+
+.quiet:hover:not(:disabled),
+.lesson-button:hover:not(:disabled) {
+  border-color: var(--blue-edge);
+  background: var(--blue-wash);
+}
+
+.quiet:active:not(:disabled),
+.lesson-button:active:not(:disabled) {
+  background: var(--press);
+  transform: translateY(1px);
+}
+
+.quiet:disabled,
+.lesson-button:disabled {
+  border-color: var(--hair);
+  background: var(--sunk);
+  color: var(--ink-2);
+  cursor: not-allowed;
+}
+
+.quiet.small {
+  min-height: 28px;
+  padding: 0 var(--s3);
+  font-size: var(--fs-1);
+}
+
+/* A button with no box at all: text that is still a button. */
+.lesson-button.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-soft);
+}
+
+.lesson-button.quiet:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.lesson-button.icon {
+  padding: 0 var(--s3);
+}
+
+/* The main step row at the end of a page, a form or a step: the one forward button (Submit, Continue, Send, Next item, Yes)
+   sits at the right end, the actions that step aside (Skip, I don't know, Cancel) to its left, in that order in the page.
+   Whatever must stay at the left end (the way back, or a plain note about the buttons) carries .row-start and takes the
+   free space. Every other row of buttons (inside a card, a notice, a panel) is a .button-row. */
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2) 10px;
+}
+
+.action-row > .row-start {
+  margin-right: auto;
+}
+
+/* Any other row of buttons: left-aligned, in the order the actions are read, the first one the one that is likely wanted. */
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) 10px;
+}
+
+/* The bar at the bottom of a long page (BottomBar.tsx): a step's main row that stays in view at the bottom of the panel
+   while the page above it is longer than the window. It is an .action-row, so the forward button sits at its right. On a
+   short page it stays where it is in the page, so the page looks as it would without it.
+   Its background is the panel's own, drawn again here (the glass over the page's colour, or the paper) and opaque, so
+   what scrolls under the bar is hidden; --bar-tint puts a box's own fill on top where the bar sits inside a box.
+   The pieces of the panel's background are fixed to the window, as the page's colour behind the glass is. */
+:root {
+  /* The height of the fade above a stuck bar. Delete this one line, or set it to 0px, to turn the fade off. */
+  --bar-fade: 40px;
+}
+
+:is(.bottom-bar, .top-bar) {
+  --bar-tint: transparent;
+  --bar-bg:
+    linear-gradient(var(--bar-tint), var(--bar-tint)), linear-gradient(var(--panel-bg), var(--panel-bg)), radial-gradient(48vw 56vh at 3% 92%, var(--blob-1), transparent 72%),
+    radial-gradient(46vw 52vh at 64% -5%, var(--blob-2), transparent 72%), radial-gradient(34vw 40vh at 90% 104%, var(--blob-3), transparent 72%), var(--field);
+}
+
+/* A bar that stays at the top of a page that scrolls under it (the tabs of a course's plan). Its background is the bottom bar's:
+   the panel's own, drawn again and opaque. */
+.top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--bar-bg);
+  background-attachment: fixed;
+}
+
+.bottom-bar {
+  position: sticky;
+  bottom: calc(-1 * var(--panel-pad-b, 0px));
+  z-index: 3;
+  container-type: scroll-state;
+  box-sizing: border-box;
+  min-height: var(--bar-h, 0);
+  border-top: 1px solid var(--edge);
+  background: var(--bar-bg);
+  background-attachment: fixed;
+}
+
+/* A bar with nothing in it (a Practice item whose step has no main row) takes no room. */
+.bottom-bar:empty {
+  display: none;
+}
+
+/* Where the bar's buttons wrap, the bar grows rather than cut them. */
+.bottom-bar.action-row {
+  align-content: center;
+}
+
+/* The fade: while the bar is stuck (content is under it), the text above it fades into the bar's background instead of
+   ending at a hard edge. It is the bar's own background under a mask that goes from solid at the bar to clear above, so it
+   matches the panel in both themes. It lies over the content and takes no clicks. */
+.bottom-bar::before {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 1px);
+  left: 0;
+  height: var(--bar-fade, 0px);
+  background: var(--bar-bg);
+  background-attachment: fixed;
+  content: "";
+  mask-image: linear-gradient(to top, #000, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@container scroll-state(stuck: bottom) {
+  .bottom-bar::before {
+    opacity: 1;
+  }
+}
+
+/* A key that Tab moves to is never left under a stuck bar. */
+.panel:has(.bottom-bar) {
+  scroll-padding-bottom: 88px;
+}
+
+/* A failed press's words take a line of their own, under the buttons. */
+.button-row > .work-error {
+  flex: 1 1 100%;
+}
+
+/* In the bottom bar a failed press's words take the line under the buttons, ending at the right, under the forward button. */
+.bottom-bar > .work-error {
+  flex: 1 1 100%;
+  justify-content: flex-end;
+  margin-top: 0;
+}
+
+/* The answer keys (M5): a quiet 13-pixel chip beside an option or inside a button. */
+.key-chip {
+  display: inline-block;
+  flex: none;
+  min-width: 1.5em;
+  padding: 1px 4px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-small);
+  color: var(--ink-2);
+  font: 500 var(--fs-1) / 1.3 var(--sans);
+  text-align: center;
+}
+
+/* Inside a button the chip takes the button's own text colour, so it reads on a filled button too. */
+.primary .key-chip,
+.quiet .key-chip,
+.lesson-button .key-chip {
+  border-color: color-mix(in srgb, currentColor 40%, transparent);
+  color: inherit;
+}
+
+/* ---- Form controls ---- */
+
+input[type="search"],
+input[type="text"],
+input[type="password"],
+input[type="url"],
+input[type="date"],
+input[type="number"],
+textarea,
+select {
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+  color: var(--ink);
+  font: inherit;
+  transition:
+    border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+input[type="search"]:hover,
+input[type="text"]:hover,
+input[type="password"]:hover,
+input[type="url"]:hover,
+input[type="date"]:hover,
+input[type="number"]:hover,
+textarea:hover,
+select:hover {
+  border-color: var(--blue-edge);
+}
+
+input[type="search"]:focus,
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="url"]:focus,
+input[type="date"]:focus,
+input[type="number"]:focus,
+textarea:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-wash);
+}
+
+input:disabled,
+textarea:disabled,
+select:disabled {
+  background: var(--sunk);
+  color: var(--ink-2);
+  cursor: not-allowed;
+}
+
+/* The words in an empty box that say what goes in it: light and at the normal weight, so they never read as text already typed (the
+   user, 2026-12-08), whatever weight the box's label has. */
+::placeholder {
+  color: color-mix(in srgb, var(--ink-2) 58%, transparent);
+  font-weight: 400;
+  opacity: 1;
+}
+
+/* Tick boxes and round choices: drawn here, so they look the same in every browser and carry the accent. */
+input[type="radio"],
+input[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1.5px solid var(--ink-2);
+  border-radius: 5px;
+  background: var(--well);
+  vertical-align: -3px;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+input[type="radio"] {
+  border-radius: 50%;
+}
+
+/* A choice drawn as a card (a quiz option, a goal's kind or level, a theme) shows the keyboard outline on the whole card
+   instead of on its small round or square mark. */
+:is(.choice, .goal-level, .theme-choice) > input:is([type="radio"], [type="checkbox"]):focus-visible {
+  outline: none;
+}
+
+input[type="checkbox"]::after {
+  width: 9px;
+  height: 5px;
+  border-bottom: 2px solid var(--on-blue);
+  border-left: 2px solid var(--on-blue);
+  content: "";
+  transform: translateY(-1px) rotate(-45deg) scale(0);
+  transition: transform 120ms var(--ease);
+}
+
+input[type="radio"]::after {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--on-blue);
+  content: "";
+  transform: scale(0);
+  transition: transform 120ms var(--ease);
+}
+
+input[type="checkbox"]:checked,
+input[type="radio"]:checked {
+  border-color: var(--blue);
+  background: var(--blue);
+}
+
+input[type="checkbox"]:checked::after {
+  transform: translateY(-1px) rotate(-45deg) scale(1);
+}
+
+/* A dash: some of what the box stands for is ticked, some is not (TickBox.tsx). */
+input[type="checkbox"]:indeterminate {
+  border-color: var(--blue);
+  background: var(--blue);
+}
+
+input[type="checkbox"]:indeterminate::after {
+  width: 9px;
+  height: 0;
+  border-left: 0;
+  transform: none;
+}
+
+input[type="radio"]:checked::after {
+  transform: scale(1);
+}
+
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled {
+  border-color: var(--hair-strong);
+  background: var(--sunk);
+  cursor: not-allowed;
+}
+
+input[type="checkbox"]:disabled:checked,
+input[type="radio"]:disabled:checked {
+  background: var(--ink-2);
+}
+
+/* Read by screen readers, not shown. It sits in the top corner of the box that holds it: left at its own spot, it could lie past
+   the bottom of a scrolling box that does not hold it (a Practice item's report, a settings window) and make that box or the window
+   scroll further. Nothing with this class takes focus, so its place on screen does not matter. */
+.visually-hidden {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- Text links ----
+   A link or a button that looks like one: the accent colour (Reading Room: ink) in the medium weight. Glass Workbench
+   underlines it on hover; Reading Room always draws a thin line under it. */
+:is(.settings-default, .practice-link, .link-button, .note-link, .item-problem a, .item-result a, .practice-holder a, .settings-tabpanel a, .first-run-card a) {
+  color: var(--link);
+  font-weight: 500;
+  text-decoration: var(--link-line);
+  text-decoration-color: var(--link-line-color);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: text-decoration-color var(--dur) var(--ease);
+}
+
+:is(.settings-default, .practice-link, .link-button, .note-link, .item-problem a, .item-result a, .practice-holder a, .settings-tabpanel a, .first-run-card a):hover:not(:disabled) {
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+}
+
+/* ---- Tags and status labels ---- */
+
+/* A small outlined tag, such as "pattern" or a note's subject. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 22px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-small);
+  background: var(--sunk);
+  color: var(--ink-soft);
+  font-size: var(--fs-1);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* A status tag: a colour and a word together, with an icon where one helps, so colour is never the only clue. The tone
+   says which: ok (done, safe, right), bad (failed, wrong, disputed, dropped), due (asks for you: today, or for a look),
+   wait (nothing for you to do: being written, or there already), new and changed (a table row the plan added or altered). */
+.tag {
+  --c: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 22px;
+  padding: 0 var(--s2);
+  border: 1px solid color-mix(in srgb, var(--c) 38%, transparent);
+  border-radius: var(--r-small);
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+  color: var(--c);
+  font-size: var(--fs-1);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.tag svg {
+  flex: none;
+}
+
+.tag[data-tone="ok"] {
+  --c: var(--good);
+}
+
+.tag[data-tone="bad"] {
+  --c: var(--bad);
+}
+
+.tag[data-tone="due"] {
+  --c: var(--warn);
+}
+
+.tag[data-tone="wait"] {
+  --c: var(--ink-2);
+}
+
+.tag[data-tone="new"] {
+  --c: var(--state-new);
+}
+
+.tag[data-tone="changed"] {
+  --c: var(--state-changed);
+}
+
+/* A turning mark for work being done. It stops under reduced motion. */
+.spin {
+  animation: spin 1.4s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---- A button that starts a model's work (WorkButton.tsx) ----
+   Only the face that shows (at rest, working or done) is in the button, so each face takes its own width. While it works it is the
+   flat grey of a button that cannot be pressed, with a 14 px spinner and what is happening in words. */
+.work-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  white-space: nowrap;
+}
+
+.work-button[data-state="working"]:disabled {
+  cursor: progress;
+}
+
+.work-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--hair-strong);
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+.work-tick {
+  flex: none;
+}
+
+/* Under reduced motion the spinner does not turn: it stays as a still mark. */
+@media (prefers-reduced-motion: reduce) {
+  .work-spinner {
+    animation: none;
+  }
+}
+
+/* A failed press: the error on one line directly under its button, with Try again beside it. */
+.work-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin: var(--s2) 0 0;
+  color: var(--bad);
+  font-size: var(--fs-2);
+  font-weight: 500;
+}
+
+/* Resume now (ResumeNow.tsx) at the end of a notice: the button, with a failure's line under it, as one piece that does not shrink. */
+.resume-now {
+  display: inline-flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+/* A quiet tick for something that is finished or written. */
+.done-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--good);
+}
+
+/* ---- Problem text ----
+   Review's question (live and on the answers screen), its answers, and a Practice problem's statement share one face, Computer
+   Modern (--task-font), so a task reads apart from the teaching around it, which stays in the reading font. An answer's own words
+   are part of the problem and take its face; the controls around them (the round buttons, the number keys, labels such as "Your
+   choice", the hint line, the buttons) stay in the interface type. Computer Modern has a regular and a bold weight only. The sizes differ:
+   - Review's question is short, so it leads its answers by a size step.
+   - A Practice problem is long, its layout (examples, lists, tables, code) carries meaning, and it shares the page with the
+     work, so its statement is well under Review's question. */
+.quiz .question-block .role-label + .lesson-prose,
+.review-screen .question-block .role-label + .lesson-prose {
+  font-family: var(--task-font);
+  font-size: calc(var(--question-size) * var(--task-scale));
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+/* The box of answers keeps the interface size for its labels and hint; the words of each answer are drawn at the answer size. */
+.quiz .choices,
+.review-screen .question-block .choices {
+  font-size: var(--answer-size);
+}
+
+:is(.quiz, .review-screen .question-block) :is(.choice-text, .order-text, .match-text, .match-left, .match-right) {
+  font-family: var(--task-font);
+  font-size: calc(1em * var(--task-scale));
+}
+
+.practice-statement .lesson-prose {
+  font-family: var(--task-font);
+  font-size: calc(var(--problem-size) * var(--task-scale));
+  font-weight: 400;
+  line-height: 1.55;
+}
+
+/* A heading inside a statement ("Example 1", "Constraints") is one small step above its text, not a page heading. */
+.practice-statement .lesson-prose :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1em 0 0.35em;
+  font-size: 1.05em;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+/* The punctuation kept with a formula (math-ties.ts) takes the problem's face, not the reading font. */
+:is(.quiz, .review-screen) .question-block .role-label + .lesson-prose .math-tail,
+.practice-statement .math-tail {
+  font-family: var(--task-font);
+}
+
+/* ---- Wide content in lessons and notes ----
+   A formula, a table, a code block or a picture keeps its own size: nothing in it is split or shrunk
+   to fit. One wider than the reading column scrolls sideways on its own, with its own scroll bar,
+   and the page never does. The one thing broken to fit is a single word longer than a whole line
+   (a long link or name), as a last resort; it does not narrow a table's columns. */
+.lesson-prose,
+.prose {
+  overflow-wrap: break-word;
+}
+
+:is(.lesson-prose, .prose) :is(table, pre, .katex-display) {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* The punctuation after a formula, moved into the formula's last box so no line break parts them (math-ties.ts). It sits inside
+   KaTeX's maths type, which is 1.21 times the text's size, so it is set back to the reading font at the text's size. */
+.math-tail {
+  font-family: var(--read-font);
+  font-size: calc(1em / 1.21);
+}
+
+/* A table drawn as a block is what lets it scroll; its rows and cells still lay out as a table. */
+:is(.lesson-prose, .prose) table {
+  display: block;
+}
+
+:is(.lesson-prose, .prose) :is(img, video) {
+  max-width: 100%;
+  height: auto;
+}
+
+/* The last word of a text and its citation numbers, kept on one line so a number never starts a line. */
+.cite-keep {
+  white-space: nowrap;
+}
+
+/* ---- Citation numbers: the reading cue ----
+   A small number after the text a source backs: the Library's superscript (a note's source number,
+   .claim-ref) and a lesson's [1], [2], [calc] and [?] (.cite-ref) look the same. The number is a button; the
+   note reader opens a claim panel on a press and a lesson shows a pop-up on hover or focus. A sentence with no
+   number is the writer's own; a disputed claim carries a visible mark (.disputed-mark, in the reader). */
+.cite-ref,
+.claim-ref {
+  position: relative;
+  font-family: var(--sans);
+  font-size: var(--fs-1);
+  font-weight: 700;
+  line-height: 0;
+  vertical-align: super;
+}
+
+.cite-ref button,
+.claim-ref button {
+  /* The line's height is 0 here, so a button would be only its 2 pixels of padding tall and its focus outline a flat bar.
+     A line height of 1 gives it the height of the number; the negative margins take that height back out of the text line,
+     so the text lines do not move. */
+  margin-block: -0.5em;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--cite-bg);
+  color: var(--cite-ink);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.cite-ref button:hover,
+.cite-ref button:focus-visible,
+.claim-ref button:hover,
+.claim-ref button[aria-pressed="true"] {
+  /* The number's own colour at 16%, so the number keeps 4.5 to 1 contrast or better on it in both themes. */
+  background: color-mix(in srgb, var(--cite-ink) 16%, transparent);
+}
+
+/* Printed in the line, not raised: "Answer from [2]". */
+.cite-ref.in-line {
+  font-size: 1em;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+
+/* ---- Motion off ----
+   Under Windows' "reduce motion" nothing animates and nothing eases. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.001ms !important;
+    transition-delay: 0s !important;
+  }
+}
+
+/* ---- The mode mark (ModeMark.tsx) ----
+   A mode's icon on a tile of the mode's colour, beside a screen's title and on Home's rows. Glass Workbench gives the
+   modes no colour, so it hides the tile; Reading Room shows it (theme-reading-room.css). */
+.mode-tile {
+  display: none;
+  --m: var(--ink-soft);
+}
+
+/* A page's title (PageTitle): the tile and the name, each centred on one line. The title is as tall as a line of its text,
+   whatever stands in it, so a page starts at the same height in a look that draws no tile. */
+.mode-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 1.15em;
+}
+
+/* The name's box runs from the top of a capital letter to the baseline: centred, the tile's middle is the letters' middle.
+   A line's own box is taller under the letters than over them, which would leave the tile hanging low. */
+.mode-title-words {
+  text-box: trim-both cap alphabetic;
+}
+
+.mode-tile[data-mode="review"] {
+  --m: var(--m-review);
+}
+
+.mode-tile[data-mode="practice"] {
+  --m: var(--m-practice);
+}
+
+.mode-tile[data-mode="learn"] {
+  --m: var(--m-learn);
+}
+
+.mode-tile[data-mode="explore"] {
+  --m: var(--m-explore);
+}
+
+
+/* ---- Docker Desktop being started (DockerStart.tsx) ----
+   A small card in the window's bottom right corner, over whatever page is open: a spinner and one sentence while Docker Desktop starts,
+   or why it did not start, in the warning colours, with a close button. */
+.docker-notice {
+  position: fixed;
+  z-index: 60;
+  right: var(--s5);
+  bottom: var(--s5);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  max-width: 380px;
+  padding: 12px 14px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  font-size: var(--fs-2);
+}
+
+.docker-notice p {
+  margin: 0;
+}
+
+.docker-notice .work-spinner {
+  margin-top: 3px;
+}
+
+.docker-notice-failed {
+  border-color: var(--warn-edge);
+  background: var(--warn-wash);
+  color: var(--warn);
+}
+
+.docker-notice-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin: -3px -4px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.docker-notice-close:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+/* The small "?" beside a control whose look does not show everything it can do (HelpTip.tsx). The icon is as light as a
+   caption; its tip floats over the page beside it, on hover and on keyboard focus, and pushes nothing. */
+.help-tip {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+/* A heading, a label or a line that ends with a question mark: the two stand in one row. */
+.with-tip {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.help-tip-button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-2);
+  opacity: 0.7;
+  cursor: help;
+  transition: opacity var(--dur) var(--ease);
+}
+
+.help-tip-button:hover,
+.help-tip-button:focus-visible {
+  opacity: 1;
+}
+
+.help-tip-text {
+  position: absolute;
+  z-index: 30;
+  width: max-content;
+  max-width: min(21em, 70vw);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  color: var(--ink);
+  font: 400 var(--fs-1) / 1.45 var(--sans);
+  letter-spacing: 0;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity var(--dur) var(--ease),
+    visibility var(--dur);
+}
+
+.help-tip:hover .help-tip-text,
+.help-tip-button:focus-visible + .help-tip-text {
+  visibility: visible;
+  opacity: 1;
+}
+
+.help-tip[data-place^="below"] .help-tip-text {
+  top: calc(100% + var(--s1));
+}
+
+.help-tip[data-place^="above"] .help-tip-text {
+  bottom: calc(100% + var(--s1));
+}
+
+.help-tip[data-place$="start"] .help-tip-text {
+  left: 0;
+}
+
+.help-tip[data-place$="end"] .help-tip-text {
+  right: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .help-tip-button,
+  .help-tip-text {
+    transition: none;
+  }
+}
+
+/* Words placed against the window by the part itself (HoverNote.tsx), so a box that clips or a bar that stays in view never cuts
+   them off: the short description of a name, shown while the pointer rests on it, and the tip of a "?" in a table's head. They look
+   like a "?" tip. */
+.hover-note-name {
+  border-radius: var(--r-small);
+  cursor: default;
+}
+
+.hover-note {
+  position: fixed;
+  z-index: 60;
+  width: max-content;
+  max-width: min(360px, 70vw);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  color: var(--ink);
+  font: 400 var(--fs-1) / 1.45 var(--sans);
+  letter-spacing: 0;
+  white-space: normal;
+  pointer-events: none;
+}
+
+/* The lines of a tip that explains the values of a column, one value to a line. */
+.hover-note .tip-line {
+  display: block;
+}
+
+.hover-note .tip-line + .tip-line {
+  margin-top: var(--s1);
+}
+
+/* ---- A study task's page and its head (TaskHead.tsx) ----
+   A conversation, and the re-teach while it is written: one column as wide as a line of reading text, in the middle of the panel
+   as a lesson's column is, under one head. The column takes the reading font only so that its width is measured in that font's
+   characters (--read-measure); each part inside sets its own face. */
+.task-page {
+  max-width: var(--read-measure);
+  margin-inline: auto;
+  font-family: var(--read-font);
+  font-size: var(--read-size);
+}
+
+.task-head {
+  margin-bottom: var(--s6);
+}
+
+/* The line that says where the user is: the way back, the mode's mark, what they are doing; the page's tools at the right end. */
+.task-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-height: var(--control-h);
+  margin-bottom: var(--s3);
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+  line-height: var(--lh-ui);
+}
+
+.task-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+  margin: 0;
+}
+
+.task-activity {
+  font-weight: 600;
+}
+
+.task-detail {
+  color: var(--ink-2);
+}
+
+.task-detail::before {
+  margin-right: var(--s2);
+  content: "·";
+}
+
+.task-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+
+.panel h1.task-title {
+  margin: 0 0 var(--s3);
+}
+
+.task-lead {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: var(--fs-3);
+  line-height: var(--lh-ui);
+  text-wrap: pretty;
+}
+
+/* A task that is being got ready, or waits for a press: a few lines of interface text under the head. */
+.task-wait {
+  font-family: var(--sans);
+  font-size: var(--fs-3);
+  line-height: var(--lh-ui);
+}
+
+.task-wait p {
+  margin: 0 0 var(--s2);
+}
+
+.task-wait .review-actions {
+  margin-top: var(--s4);
+}
+
+/* ---- The model menu (ModelMenu.tsx) ----
+   The model a job runs on, named on a quiet button; the panel it opens under itself changes the model and its effort. The button is
+   small text, since it stands beside something larger: a page's title, or the button that starts a conversation. */
+.model-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.model-menu-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 28px;
+  padding: 0 var(--s2);
+  border: 0;
+  border-radius: var(--r-control);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-1);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+
+.model-menu-button:hover,
+.model-menu-button[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.model-menu-name {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.model-menu-panel {
+  position: absolute;
+  z-index: 11;
+  top: calc(100% + var(--s1));
+  right: 0;
+  display: grid;
+  gap: var(--s3);
+  min-width: 240px;
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+  line-height: var(--lh-ui);
+  text-align: left;
+  /* Three providers' models are a long list: the menu stays inside the window and scrolls in itself. */
+  max-height: 70vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.model-menu[data-align="left"] .model-menu-panel {
+  right: auto;
+  left: 0;
+}
+
+.model-menu[data-drop="up"] .model-menu-panel {
+  top: auto;
+  bottom: calc(100% + var(--s1));
+}
+
+.model-menu-panel fieldset {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.model-menu-panel legend {
+  margin-bottom: var(--s1);
+  padding: 0;
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+.model-menu-provider {
+  display: grid;
+  gap: 2px;
+}
+
+.model-menu-provider + .model-menu-provider {
+  margin-top: var(--s2);
+}
+
+.model-menu-provider > p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.model-menu-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 26px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* The efforts stand in two columns, so their round buttons line up. */
+.model-menu-efforts {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  gap: 0 var(--s4);
+}
+
+.model-menu-note,
+.model-menu-problem {
+  max-width: 34ch;
+  margin: 0;
+  font-size: var(--fs-1);
+}
+
+.model-menu-note {
+  padding-top: var(--s2);
+  border-top: 1px solid var(--hair);
+  color: var(--ink-2);
+}
+
+.model-menu-problem {
+  color: var(--bad);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .model-menu-button {
+    transition: none;
+  }
+}

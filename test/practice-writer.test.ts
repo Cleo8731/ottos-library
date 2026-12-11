@@ -1,0 +1,586 @@
+// Practice, milestone 3 slice 1 step 1b (PD-17 to PD-19, PD-33, PD-44): the item writer (its triggers, its checks, its basis, its failures and
+// the usage stop), and the fix to the planner (Plan it now plans only what has no ladder; a ladder planned again keeps the entry's place).
+// Every model call is a fake.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { PlanUsage } from "../src/core/calls/plan-usage.ts";
+import { CodeRuns } from "../src/core/containers/code-tool.ts";
+import { itemsOfEntry, waitingItem, writeFailures } from "../src/core/practice/items.ts";
+import { allowedBases, checkItemOutput, readabilityOf, type ItemCheckContext, type ItemOutput } from "../src/core/practice/item-writer.ts";
+import { practicePage } from "../src/core/practice/lists.ts";
+import { PageReads } from "../src/core/practice/shapes.ts";
+import { recordResult, tooEasy } from "../src/core/practice/rules.ts";
+import { entriesOf, entryByKey, patchEntry, rungsOf, sectionRun } from "../src/core/practice/store.ts";
+import { itemScreen } from "../src/core/practice/item-screen.ts";
+import { openDbFile } from "../src/core/db.ts";
+import { MIGRATIONS } from "../src/core/migrations.ts";
+import { tempStudyDir } from "./helpers/temp.ts";
+import { answersWithCode } from "../src/shared/practice-lists.ts";
+import { LIST, capstone, goodItem, goodStep1, goodStep2, practiceRig, recipe, startConcept, writtenRig, approvePlan, type Answer, type PracticeRig } from "./helpers/practice-fixture.ts";
+
+const deps = (r: PracticeRig) => ({ db: r.f.study.db, clock: () => r.f.now.value });
+const db = (r: PracticeRig) => r.f.study.db;
+const entry = (r: PracticeRig, key: string) => entryByKey(db(r), "cd", key)!;
+const itemCalls = (r: PracticeRig): string[] => r.calls.filter((c) => c.startsWith("item:"));
+
+// ---- When items are written ------------------------------------------------------------------------------------------
+
+test("a started skill's first item is written when its ladder lands, with its writer, basis, spec and what the writer was given; an unstarted skill gets none", async () => {
+  const r = await practiceRig({}, { writer: true });
+  try {
+    await approvePlan(r);
+    startConcept(r, "cd-03");
+    r.planner.conceptStarted("cd-03");
+    await r.planner.idle();
+    await r.writer.idle();
+    assert.deepEqual(r.calls, ["step1", "step2:Patterns", "item:Two pointers:1"], "only the started skill's section is planned, and only its item written");
+    assert.equal(itemsOfEntry(db(r), entry(r, "binary-search").id).length, 0, "an entry that has not joined New has no item");
+    const [item] = itemsOfEntry(db(r), entry(r, "two-pointers").id);
+    assert.deepEqual([item?.state, item?.rung, item?.slot, item?.kind, item?.layer, item?.basis, item?.referenceBy, item?.spare], ["written", 1, 1, "ladder", "skill", "key_points", "app", false]);
+    assert.deepEqual([item?.author?.model, item?.author?.effort], ["claude-opus-5-5", "high"], "its writer (R14)");
+    assert.equal(item?.spec.insight, "Notice that the input is sorted.", "it keeps the spec the rung gave");
+    assert.deepEqual(item?.content.keyPoints.length, 3);
+    assert.equal(item?.content.minutes, 10);
+    const input = item?.input as { entry: { title: string; rungCount: number }; concept: { id: string }; spec: { origin: string } };
+    assert.deepEqual([input.entry.title, input.entry.rungCount, input.concept.id, input.spec.origin], ["Two pointers", 2, "cd-03", "written"]);
+    assert.equal((db(r).prepare("SELECT COUNT(*) AS n FROM model_calls WHERE job = 'practice_writer'").get() as { n: number }).n, 1);
+    // The second skill is started later: its ladder and its first item follow.
+    startConcept(r, "cd-02");
+    r.planner.conceptStarted("cd-02");
+    await r.planner.idle();
+    await r.writer.idle();
+    assert.equal(waitingItem(db(r), entry(r, "binary-search").id)?.rung, 1);
+    assert.equal(itemCalls(r).length, 1, "Binary search's first item is an outside problem the app cannot read: no call");
+  } finally {
+    r.dispose();
+  }
+});
+
+test("an outside problem the app cannot read is its name and link, with no call: the user pastes the statement", async () => {
+  const r = await writtenRig();
+  try {
+    const item = waitingItem(db(r), entry(r, "binary-search").id)!;
+    assert.deepEqual([item.content.name, item.content.url, item.content.statement, item.content.minutes, item.basis, item.author, item.callId], ["Plain binary-search", "https://leetcode.example/problems/binary-search", null, null, "none", null, null]);
+    assert.equal(itemCalls(r).includes("item:Binary search:1"), false);
+    assert.equal(readabilityOf(db(r), entry(r, "binary-search"), { spec: item.spec, kind: "ladder" }).kind, "unreadable");
+    assert.equal(readabilityOf(db(r), entry(r, "two-pointers"), { spec: waitingItem(db(r), entry(r, "two-pointers").id)!.spec, kind: "ladder" }).kind, "written");
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a finished item's successor is written when the user leaves the result screen; Too easy writes the next rung's at once; a miss writes a variant", async () => {
+  const r = await writtenRig();
+  try {
+    const key = "two-pointers";
+    recordResult(deps(r), { itemId: waitingItem(db(r), entry(r, key).id)!.id, outcome: "pass" });
+    assert.equal(waitingItem(db(r), entry(r, key).id), null, "nothing is written before the result screen is left");
+    r.writer.afterResult(entry(r, key).id);
+    await r.writer.idle();
+    assert.equal(waitingItem(db(r), entry(r, key).id)?.rung, 2);
+    assert.deepEqual(itemCalls(r), ["item:Two pointers:1", "item:Two pointers:2"]);
+    tooEasy(deps(r), entry(r, "binary-search").id);
+    r.writer.enqueue([entry(r, "binary-search").id]);
+    await r.writer.idle();
+    assert.equal(waitingItem(db(r), entry(r, "binary-search").id)?.rung, 2);
+    assert.equal(itemCalls(r).includes("item:Binary search:2"), true);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("the next item of a mastered entry is written too, so every entry on a list is ready", async () => {
+  const r = await writtenRig();
+  try {
+    const key = "two-pointers";
+    tooEasy(deps(r), entry(r, key).id);
+    tooEasy(deps(r), entry(r, key).id);
+    assert.equal(entry(r, key).phase, "mastered");
+    r.writer.rescan();
+    await r.writer.idle();
+    const next = waitingItem(db(r), entry(r, key).id)!;
+    assert.equal(next.rung, 2, "an upkeep item is on the top rung");
+    // Rung 1's item was kept as a spare; rung 2's was never written, so the upkeep item is that rung's own first item.
+    assert.deepEqual(itemsOfEntry(db(r), entry(r, key).id).map((i) => [i.rung, i.spare, i.kind]), [[1, true, "ladder"], [2, false, "ladder"]]);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a capstone is written when it opens: its item is given the notes of the skills it needs", async () => {
+  const r = await practiceRig({ step1: () => goodStep1({ capstones: [capstone()], noCapstones: null }) }, { writer: true });
+  try {
+    await approvePlan(r);
+    for (const note of ["cd-02", "cd-03"]) {
+      startConcept(r, note);
+      r.planner.conceptStarted(note);
+    }
+    await r.planner.idle();
+    await r.writer.idle();
+    assert.equal(itemCalls(r).includes("item:Whole searches:1"), false, "a capstone ahead of its skills is not written");
+    tooEasy(deps(r), entry(r, "binary-search").id);
+    tooEasy(deps(r), entry(r, "binary-search").id);
+    tooEasy(deps(r), entry(r, "two-pointers").id);
+    tooEasy(deps(r), entry(r, "two-pointers").id);
+    r.writer.rescan();
+    await r.writer.idle();
+    assert.equal(itemCalls(r).includes("item:Whole searches:1"), true);
+    const item = waitingItem(db(r), entry(r, "whole-searches").id)!;
+    assert.equal(item.layer, "capstone");
+    const prompt = r.model.seen.find((s) => s.prompt.includes('the capstone "Whole searches"'))!.prompt;
+    assert.match(prompt, /A SKILL THE CAPSTONE NEEDS: .*\[note cd-02\]/);
+    assert.match(prompt, /A SKILL THE CAPSTONE NEEDS: .*\[note cd-03\]/);
+  } finally {
+    r.dispose();
+  }
+});
+
+// ---- The writer's answer and its checks ----------------------------------------------------------------------------------
+
+test("a bad answer goes back to the writer once inside the same call; one refused twice fails and shows on the row, and the user's press writes it", async () => {
+  let mode: "bad" | "good" = "bad";
+  const r = await writtenRig({ item: (_t, _n) => (mode === "bad" ? goodItem({ keyPoints: ["only one point"] }) : goodItem()) });
+  try {
+    // writtenRig started the concepts with the writer's bad answers: both tries were refused.
+    const key = "two-pointers";
+    assert.equal(waitingItem(db(r), entry(r, key).id), null);
+    assert.equal((db(r).prepare("SELECT attempts FROM model_calls WHERE job = 'practice_writer'").get() as { attempts: number }).attempts, 2, "asked again once, inside the call");
+    assert.deepEqual([...writeFailures(db(r)).values()].map((f) => [f.outcome, f.message.includes("at least two key points")]), [["refused_shape", true]]);
+    const row = practicePage(deps(r), { sort: "best", subjects: null }).fresh.tier2.find((x) => x.key === key)!;
+    assert.equal(row.state, "write_failed");
+    // The same day the queue does not try again by itself; the user's press does, and clears the failure.
+    r.writer.rescan();
+    await r.writer.idle();
+    assert.equal(itemCalls(r).length, 1, "the queue does not start the same entry again by itself the same day");
+    mode = "good";
+    const opened = await r.writer.openItem(entry(r, key).id);
+    assert.equal(opened.ok, true);
+    assert.equal(writeFailures(db(r)).size, 0);
+    assert.equal(waitingItem(db(r), entry(r, key).id)?.state, "served", "opening an item serves it");
+  } finally {
+    r.dispose();
+  }
+});
+
+test("an answer refused once and then fixed is kept, and a usage limit stops the queue and says why", async () => {
+  const r = await writtenRig({ item: (_t, n) => (n === 1 ? goodItem({ answerKey: ["4"] }) : goodItem()) });
+  try {
+    const item = waitingItem(db(r), entry(r, "two-pointers").id)!;
+    assert.equal(item.content.answerKey, null, "the answer key of a check the item does not have was refused, and the second answer kept");
+    assert.equal((db(r).prepare("SELECT attempts FROM model_calls WHERE job = 'practice_writer'").get() as { attempts: number }).attempts, 2);
+  } finally {
+    r.dispose();
+  }
+  const limited = await writtenRig({ item: () => "limit" });
+  try {
+    const failure = [...writeFailures(db(limited)).values()][0];
+    assert.ok(failure !== undefined, "a failure is recorded");
+    assert.equal(waitingItem(db(limited), entry(limited, "two-pointers").id), null);
+  } finally {
+    limited.dispose();
+  }
+});
+
+const ctx = (over: Partial<ItemCheckContext> = {}): ItemCheckContext => ({
+  spec: { origin: "written", bank: null, name: null, url: null, like: "A problem about the idea.", insight: "Notice the order.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] },
+  readFrom: null,
+  hasSourceSolution: false,
+  codeLanguage: null,
+  reads: new PageReads(),
+  runs: undefined,
+  ...over,
+});
+const out = (over: Answer = {}): ItemOutput => goodItem(over) as unknown as ItemOutput;
+const problemsOf = (o: ItemOutput, c: ItemCheckContext): string => checkItemOutput(o, c).join(" | ");
+
+test("the item's checks: its key rests on what its checks allow, a clean run backs a worked-out value, and an outside page is read in the call", () => {
+  assert.equal(problemsOf(out(), ctx()), "");
+  // An answer-key check needs a key and a basis for it; the writer's own answer is allowed and is shown as not checked.
+  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
+  assert.match(problemsOf(out(), keyed), /answerKey: the item's checks include answer_key/);
+  assert.match(problemsOf(out({ answerKey: ["4"] }), keyed), /basis: "key_points" does not fit/);
+  assert.equal(problemsOf(out({ answerKey: ["4"], basis: "writer_answer" }), keyed), "");
+  // A worked-out value needs a clean run in this call.
+  assert.match(problemsOf(out({ answerKey: ["4"], basis: "code_run" }), keyed), /you did not run any code in this call/);
+  const runs = new CodeRuns();
+  runs.attempted = 2;
+  assert.match(problemsOf(out({ answerKey: ["4"], basis: "code_run" }), { ...keyed, runs }), /none of the code you ran/);
+  runs.succeeded = 1;
+  assert.equal(problemsOf(out({ answerKey: ["4"], basis: "code_run" }), { ...keyed, runs }), "");
+  // The source's own solution only when the problem came with one.
+  assert.match(problemsOf(out({ basis: "source_solution" }), ctx()), /does not fit/);
+  assert.equal(problemsOf(out({ basis: "source_solution" }), ctx({ hasSourceSolution: true })), "");
+  assert.deepEqual(allowedBases(["tests"], false), ["tests_passed"]);
+  assert.deepEqual(allowedBases(["outside_verdict", "judge"], false), ["outside_site"]);
+  // A judged item has two key points at least, with no two the same.
+  assert.match(problemsOf(out({ keyPoints: ["One."] }), ctx()), /at least two key points/);
+  assert.match(problemsOf(out({ keyPoints: ["One.", "one."] }), ctx()), /two key points are the same/);
+  assert.match(problemsOf(out({ statement: "Too short." }), ctx()), /too short/);
+  // The code box needs its parts and costs; no other item has any.
+  const boxed = ctx({ spec: { ...ctx().spec, workspace: "code_box", checks: ["tests"] }, codeLanguage: "python" });
+  assert.match(problemsOf(out({ basis: "tests_passed" }), boxed), /give its code parts/);
+  const parts = { language: "python", testProgram: "print('PASS one')", exampleTests: ["one"], hiddenTests: [], dataFiles: [] };
+  assert.match(problemsOf(out({ basis: "tests_passed", code: parts, costs: { time: "O(n)", space: "O(1)" } }), boxed), /no code run|did not run any code/);
+  assert.match(problemsOf(out({ code: parts }), ctx()), /code must be null/);
+  // An outside problem's page must have been read in this call.
+  const outside = ctx({ readFrom: "https://docs.example/list/p1" });
+  assert.match(problemsOf(out(), outside), /Read its page with read_page/);
+  const reads = new PageReads();
+  reads.note("https://docs.example/list/p1", true);
+  assert.equal(problemsOf(out(), { ...outside, reads }), "");
+});
+
+test("a bank problem the app can read is written from its page; with no solution of its own the reference is the app's, marked so (P-9)", async () => {
+  const bankProblem = { key: "list-1", source: LIST, title: "Search a list", url: `${LIST}/p1`, summary: "Find a number in a sorted list.", skills: ["binary-search"], difficulty: 2, needsFigure: false };
+  const bankItem = { origin: "bank", bank: "list-1", name: null, url: null, like: null, insight: "Notice that the list is sorted.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] };
+  const behaviour = {
+    step1: () => goodStep1({ bank: [bankProblem] }),
+    step2: (_s: string, _n: number, prompt: string) => {
+      const entries = [...prompt.matchAll(/^- ([a-z0-9-]+): .* \((?:a skill|a capstone)\)$/gm)].map((m) => m[1] as string);
+      return goodStep2(entries, { "binary-search": { rungs: [{ kind: "plain", items: [bankItem] }, { kind: "varied", items: [{ ...bankItem, origin: "written", bank: null, like: "The same idea on names.", varies: "1.1", modelledOn: "list-1" }] }] } });
+    },
+  };
+  // The writer never reads the page: its answer is refused (code checks that the page was read), and the item is not written.
+  const lazy = await practiceRig({ ...behaviour, itemReads: [] }, { writer: true });
+  try {
+    await approvePlan(lazy);
+    startConcept(lazy, "cd-02");
+    lazy.planner.conceptStarted("cd-02");
+    await lazy.planner.idle();
+    await lazy.writer.idle();
+    assert.equal(waitingItem(db(lazy), entry(lazy, "binary-search").id), null);
+    assert.match([...writeFailures(db(lazy)).values()][0]?.message ?? "", /read_page|never write an outside problem from memory/);
+  } finally {
+    lazy.dispose();
+  }
+  const r = await practiceRig({ ...behaviour, itemReads: [`${LIST}/p1`] }, { writer: true });
+  try {
+    await approvePlan(r);
+    startConcept(r, "cd-02");
+    r.planner.conceptStarted("cd-02");
+    await r.planner.idle();
+    await r.writer.idle();
+    const item = waitingItem(db(r), entry(r, "binary-search").id)!;
+    assert.deepEqual([item.spec.origin, item.referenceBy, item.basis, item.content.url, item.callId !== null], ["bank", "app", "key_points", `${LIST}/p1`, true]);
+    assert.match(r.model.seen.at(-1)!.prompt, /It has no solution of its own: write the reference yourself/);
+    assert.match(r.model.seen.at(-1)!.prompt, /Read the problem's page with read_page/);
+  } finally {
+    r.dispose();
+  }
+  // With the source's own solution, the item's reference is the source's.
+  const solved = await practiceRig({ ...behaviour, itemReads: [`${LIST}/p1`], item: () => goodItem({ basis: "source_solution" }) }, { writer: true });
+  try {
+    await approvePlan(solved);
+    db(solved).prepare("UPDATE practice_bank SET solution = 'Halve the range each step.', solution_by = 'source' WHERE key = 'list-1'").run();
+    startConcept(solved, "cd-02");
+    solved.planner.conceptStarted("cd-02");
+    await solved.planner.idle();
+    await solved.writer.idle();
+    const item = waitingItem(db(solved), entry(solved, "binary-search").id)!;
+    assert.deepEqual([item.basis, item.referenceBy], ["source_solution", "source"]);
+  } finally {
+    solved.dispose();
+  }
+});
+
+test("a bank problem two skills' ladders both name is given as itself once: the second skill gets a new problem modelled on it", async () => {
+  const bankProblem = { key: "list-1", source: LIST, title: "Search a list", url: `${LIST}/p1`, summary: "Find a number in a sorted list.", skills: ["binary-search", "two-pointers"], difficulty: 2, needsFigure: false };
+  const bankItem = { origin: "bank", bank: "list-1", name: null, url: null, like: null, insight: "Notice that the list is sorted.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] };
+  const ladder = { rungs: [{ kind: "plain", items: [bankItem] }, { kind: "varied", items: [{ ...bankItem, origin: "written", bank: null, like: "The same idea on names.", varies: "1.1", modelledOn: "list-1" }] }] };
+  const r = await practiceRig(
+    {
+      step1: () => goodStep1({ bank: [bankProblem] }),
+      step2: (_s: string, _n: number, prompt: string) => goodStep2([...prompt.matchAll(/^- ([a-z0-9-]+): .* \((?:a skill|a capstone)\)$/gm)].map((m) => m[1] as string), { "binary-search": ladder, "two-pointers": ladder }),
+      itemReads: [`${LIST}/p1`],
+    },
+    { writer: true },
+  );
+  try {
+    await approvePlan(r);
+    startConcept(r, "cd-02");
+    r.planner.conceptStarted("cd-02");
+    await r.planner.idle();
+    await r.writer.idle();
+    const first = waitingItem(db(r), entry(r, "binary-search").id)!;
+    assert.deepEqual([first.spec.origin, first.spec.bank, first.content.url], ["bank", "list-1", `${LIST}/p1`], "the first skill written gets the problem as itself");
+    startConcept(r, "cd-03");
+    r.planner.conceptStarted("cd-03");
+    await r.planner.idle();
+    await r.writer.idle();
+    const second = waitingItem(db(r), entry(r, "two-pointers").id)!;
+    assert.deepEqual([second.spec.origin, second.spec.bank, second.spec.modelledOn, second.spec.workspace, second.spec.checks, second.content.url], ["written", null, "list-1", "text_box", ["judge"], null]);
+    const prompt = r.model.seen.at(-1)!.prompt;
+    assert.match(prompt, /It is modelled on the bank problem list-1/);
+    assert.doesNotMatch(prompt, /served as itself/);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("migration 37 takes back a bank problem written as itself for a second skill and not begun; the one the user began stays", () => {
+  const folder = tempStudyDir();
+  try {
+    const path = `${folder.dir}/old.db`;
+    const old = openDbFile(path, MIGRATIONS.filter((m) => m.version <= 36));
+    const at = "2026-12-01T00:00:00Z";
+    for (const [id, subject, key] of [
+      [1, "bf", "tvm-timeline"],
+      [2, "bf", "multiple-cash-flows"],
+      [3, "la", "vectors"],
+    ] as const) {
+      old.prepare("INSERT INTO practice_entries (id, kind, subject_code, key, title, created_at) VALUES (?, 'skill', ?, ?, ?, ?)").run(id, subject, key, key, at);
+    }
+    const spec = (bank: string) => JSON.stringify({ origin: "bank", bank });
+    const add = (id: number, entryId: number, bank: string, state: string) =>
+      old.prepare("INSERT INTO practice_items (id, entry_id, rung, slot, spec, content, basis, state, written_at, study_day) VALUES (?, ?, 1, 1, ?, '{}', 'key_points', ?, ?, '2026-12-01')").run(id, entryId, spec(bank), state, at);
+    add(1, 1, "susan", "served"); // the first one written keeps it
+    add(2, 2, "susan", "written"); // the repeat, not begun: taken back
+    add(3, 3, "susan", "written"); // another subject's bank: a different problem
+    add(4, 1, "thomas", "written"); // not begun, while the other skill's copy is begun: taken back
+    add(5, 2, "thomas", "started");
+    old.close();
+    const db = openDbFile(path, MIGRATIONS);
+    const states = (db.prepare("SELECT id, state FROM practice_items ORDER BY id").all() as { id: number; state: string }[]).map((r) => [r.id, r.state]);
+    assert.deepEqual(states, [
+      [1, "served"],
+      [2, "withdrawn"],
+      [3, "written"],
+      [4, "withdrawn"],
+      [5, "started"],
+    ]);
+    db.close();
+  } finally {
+    folder.remove();
+  }
+});
+
+// ---- Whether an outside item's answer is code ----------------------------------------------------------------------------------
+
+test("an item done on an outside site says whether its answer is code; any other item says nothing", () => {
+  const outside = ctx({ spec: { ...ctx().spec, workspace: "outside_site", checks: ["outside_verdict", "judge"], origin: "outside", url: "https://docs.example/list/p1", name: "P1" } });
+  assert.match(problemsOf(out({ basis: "outside_site" }), outside), /codeAnswer: this item is done on an outside site/);
+  assert.equal(problemsOf(out({ basis: "outside_site", codeAnswer: true }), outside), "");
+  assert.equal(problemsOf(out({ basis: "outside_site", codeAnswer: false }), outside), "");
+  assert.match(problemsOf(out({ codeAnswer: true }), ctx()), /codeAnswer must be null/);
+});
+
+/** A rig whose Binary search items are outside problems on the docs list, which the app can read; the writer gives `answer`. */
+async function readableOutsideRig(answer: Answer, planned: Answer = {}) {
+  const outsideItem = { origin: "outside", bank: null, name: "Search a list", url: `${LIST}/p1`, like: null, insight: "Notice that the list is sorted.", varies: null, modelledOn: null, workspace: "outside_site", checks: ["outside_verdict", "judge"], ...planned };
+  const r = await practiceRig(
+    {
+      step1: () => goodStep1({ recipes: [{ concept: "binary-search", recipe: recipe({ workspaces: ["outside_site"], checks: ["outside_verdict", "judge"], sources: [LIST] }) }, { concept: "two-pointers", recipe: recipe() }] }),
+      step2: (_s, _n, prompt) => {
+        const entries = [...prompt.matchAll(/^- ([a-z0-9-]+): .* \((?:a skill|a capstone)\)$/gm)].map((m) => m[1] as string);
+        return goodStep2(entries, { "binary-search": { rungs: [{ kind: "plain", items: [outsideItem] }, { kind: "varied", items: [{ ...outsideItem, varies: "1.1" }] }] } });
+      },
+      itemReads: [`${LIST}/p1`],
+      item: () => goodItem({ basis: "outside_site", ...answer }),
+    },
+    { writer: true },
+  );
+  await approvePlan(r);
+  startConcept(r, "cd-02");
+  r.planner.conceptStarted("cd-02");
+  await r.planner.idle();
+  await r.writer.idle();
+  return r;
+}
+
+test("the writer decides for each outside item whether its answer is code, and the item and its screen keep it; a writer that does not say is sent back", async () => {
+  const words = await readableOutsideRig({ codeAnswer: false });
+  try {
+    const item = waitingItem(db(words), entry(words, "binary-search").id)!;
+    assert.deepEqual([item.content.workspace, item.content.codeAnswer, answersWithCode(item.content)], ["outside_site", false, false]);
+    assert.equal(itemScreen(db(words), entry(words, "binary-search"), item).codeAnswer, false);
+  } finally {
+    words.dispose();
+  }
+  const code = await readableOutsideRig({ codeAnswer: true });
+  try {
+    const item = waitingItem(db(code), entry(code, "binary-search").id)!;
+    assert.deepEqual([item.content.codeAnswer, itemScreen(db(code), entry(code, "binary-search"), item).codeAnswer], [true, true]);
+  } finally {
+    code.dispose();
+  }
+  const silent = await readableOutsideRig({ codeAnswer: null });
+  try {
+    assert.equal(waitingItem(db(silent), entry(silent, "binary-search").id), null);
+    assert.match([...writeFailures(db(silent)).values()][0]?.message ?? "", /codeAnswer/);
+  } finally {
+    silent.dispose();
+  }
+});
+
+test("an outside problem the app cannot read keeps the planner's word on whether its answer is code; an item that does not say counts as code", async () => {
+  const said = await writtenRig({
+    step2: (_s, _n, prompt) => {
+      const entries = [...prompt.matchAll(/^- ([a-z0-9-]+): .* \((?:a skill|a capstone)\)$/gm)].map((m) => m[1] as string);
+      const first = (goodStep2(entries) as { entries: { entry: string; rungs: { items: Answer[] }[] }[] }).entries.find((e) => e.entry === "binary-search");
+      return goodStep2(entries, first === undefined ? {} : { "binary-search": { rungs: [{ kind: "plain", items: [{ ...first.rungs[0]!.items[0]!, codeAnswer: false }] }, first.rungs[1]!] } });
+    },
+  });
+  try {
+    const item = waitingItem(db(said), entry(said, "binary-search").id)!;
+    assert.deepEqual([item.content.statement, item.content.codeAnswer], [null, false]);
+    assert.equal(itemScreen(db(said), entry(said, "binary-search"), item).codeAnswer, false);
+  } finally {
+    said.dispose();
+  }
+  const silent = await writtenRig();
+  try {
+    const item = waitingItem(db(silent), entry(silent, "binary-search").id)!;
+    assert.equal(item.content.codeAnswer, undefined);
+    assert.equal(answersWithCode(item.content), true, "an item saved before the field asks for code, as it always did");
+    assert.equal(itemScreen(db(silent), entry(silent, "binary-search"), item).codeAnswer, true);
+  } finally {
+    silent.dispose();
+  }
+});
+
+// ---- The usage stop ----------------------------------------------------------------------------------------------------------
+
+test("the usage stop holds the background writing; opening a row runs past it, and the writing goes on by itself when the window resets", async () => {
+  const state = { five: 95 };
+  let wakes = 0;
+  const r = await practiceRig(
+    {},
+    {
+      writer: true,
+      usage: (f) =>
+        new PlanUsage({
+          db: f.study.db,
+          clock: () => f.now.value,
+          reader: async () => ({ rate_limits_available: true, rate_limits: { five_hour: { utilization: state.five, resets_at: "2026-11-25T00:30:00.000Z" }, seven_day: { utilization: 10, resets_at: "2099-11-29T08:00:00.000Z" } } }),
+        }),
+      schedule: () => {
+        wakes += 1;
+        return { cancel: () => undefined };
+      },
+    },
+  );
+  try {
+    // Set up and the section's ladders follow the user's presses, so they run past the stop; the items are background work.
+    r.planner.setUp("cd");
+    await r.planner.idle();
+    r.planner.approve("cd");
+    for (const note of ["cd-02", "cd-03"]) startConcept(r, note);
+    r.planner.planSection("cd", "Basics", "missing");
+    r.planner.planSection("cd", "Patterns", "missing");
+    await r.planner.idle();
+    await r.writer.idle();
+    assert.deepEqual(itemCalls(r), [], "no item is written at 95%");
+    assert.equal(r.writer.status().held?.until, "2026-11-25T00:30:00.000Z");
+    assert.match(r.writer.status().held?.text ?? "", /Your Claude usage is at 95%/);
+    assert.ok(wakes >= 1, "a wake is set for the reset time");
+    const rows = practicePage({ ...deps(r), writer: r.writer }, { sort: "best", subjects: null });
+    assert.equal(rows.held?.items, rows.fresh.tier2.length, "the notice counts every row the stop holds");
+    assert.equal(rows.fresh.tier2.every((x) => x.state === "paused"), true, "an item the stop holds shows as paused, not as being written");
+    // Opening an entry asks for its item at once, past the stop (the page opens only written rows; this is the writer's own path).
+    const opened = await r.writer.openItem(entry(r, "two-pointers").id);
+    assert.equal(opened.ok, true);
+    assert.deepEqual(itemCalls(r), ["item:Two pointers:1"]);
+    // The window resets: the held entry (an outside problem with no call to make) is written by the queue by itself.
+    state.five = 20;
+    r.f.now.value = new Date("2026-11-25T01:00:00.000Z");
+    r.writer.usageSettingsChanged();
+    await r.writer.idle();
+    assert.equal(waitingItem(db(r), entry(r, "binary-search").id) !== null, true);
+    assert.equal(r.writer.status().held, null);
+  } finally {
+    r.dispose();
+  }
+});
+
+// ---- The planner: Plan it now and Plan this section again ------------------------------------------------------------------
+
+/** The entries a section call was asked for, read from its prompt. */
+const askedFor = (prompt: string): string[] => [...prompt.matchAll(/^- ([a-z0-9-]+): .* \((?:a skill|a capstone)\)$/gm)].map((m) => m[1] as string);
+
+test("Plan it now plans only the section's entries that have no ladder; Plan this section again plans every entry of the section again", async () => {
+  const r = await practiceRig({ step1: () => goodStep1({ capstones: [capstone()], noCapstones: null }) }, { writer: true });
+  try {
+    await approvePlan(r);
+    for (const note of ["cd-02", "cd-03"]) {
+      startConcept(r, note);
+      r.planner.conceptStarted(note);
+    }
+    await r.planner.idle();
+    const calls = (): string[][] => r.model.seen.filter((s) => s.prompt.includes('the section "Patterns"')).map((s) => askedFor(s.prompt));
+    assert.deepEqual(calls(), [["two-pointers", "whole-searches"]]);
+    // One entry loses its ladder; Plan it now asks only for it.
+    db(r).prepare("DELETE FROM practice_rungs WHERE entry_id = ?").run(entry(r, "whole-searches").id);
+    r.planner.planSection("cd", "Patterns", "missing");
+    await r.planner.idle();
+    assert.deepEqual(calls().at(-1), ["whole-searches"]);
+    assert.equal(rungsOf(db(r), entry(r, "two-pointers").id).length, 2, "the other entry's ladder is left as it was");
+    const before = rungsOf(db(r), entry(r, "two-pointers").id)[0]!.callId;
+    // Plan this section again asks for both.
+    r.planner.planSection("cd", "Patterns", "all");
+    await r.planner.idle();
+    assert.deepEqual(calls().at(-1), ["two-pointers", "whole-searches"]);
+    assert.notEqual(rungsOf(db(r), entry(r, "two-pointers").id)[0]!.callId, before);
+    assert.equal(sectionRun(db(r), "cd", "Patterns")?.status, "planned");
+    await r.writer.idle();
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a ladder planned again keeps the entry's phase and rung number (inside the new ladder) and writes its waiting item again from the new rung", async () => {
+  let rungsGiven = 2;
+  const r = await practiceRig(
+    {
+      step2: (_s, _n, prompt) => {
+        const entries = askedFor(prompt);
+        const base = goodStep2(entries) as { entries: { rungs: unknown[] }[] };
+        for (const e of base.entries) e.rungs = e.rungs.slice(0, rungsGiven);
+        return base as unknown as Answer;
+      },
+    },
+    { writer: true },
+  );
+  try {
+    rungsGiven = 2;
+    await approvePlan(r);
+    for (const note of ["cd-02", "cd-03"]) {
+      startConcept(r, note);
+      r.planner.conceptStarted(note);
+    }
+    await r.planner.idle();
+    await r.writer.idle();
+    // Two pointers climbs to rung 2 and has its next item waiting (not started). Binary search is mastered.
+    recordResult(deps(r), { itemId: waitingItem(db(r), entry(r, "two-pointers").id)!.id, outcome: "pass" });
+    r.writer.afterResult(entry(r, "two-pointers").id);
+    await r.writer.idle();
+    const old = waitingItem(db(r), entry(r, "two-pointers").id)!;
+    assert.equal(old.rung, 2);
+    tooEasy(deps(r), entry(r, "binary-search").id);
+    tooEasy(deps(r), entry(r, "binary-search").id);
+    assert.equal(entry(r, "binary-search").phase, "mastered");
+    // The section's ladders are planned again, now with one rung each.
+    rungsGiven = 1;
+    r.planner.planSection("cd", "Patterns", "all");
+    r.planner.planSection("cd", "Basics", "all");
+    await r.planner.idle();
+    await r.writer.idle();
+    const two = entry(r, "two-pointers");
+    assert.deepEqual([two.phase, two.rung], ["climbing", 1], "its phase is kept, its rung number clamped to the new ladder's length");
+    assert.equal(itemsOfEntry(db(r), two.id).find((i) => i.id === old.id)?.state, "withdrawn", "the waiting item that was not started is withdrawn");
+    const fresh = waitingItem(db(r), two.id)!;
+    assert.notEqual(fresh.id, old.id);
+    assert.equal(fresh.rung, 1, "and written again from the new rung");
+    const bs = entry(r, "binary-search");
+    assert.deepEqual([bs.phase, bs.rung], ["mastered", 1]);
+    // A started item stays the entry's next item (PD-24).
+    db(r).prepare("UPDATE practice_items SET state = 'started' WHERE id = ?").run(fresh.id);
+    r.planner.planSection("cd", "Patterns", "all");
+    await r.planner.idle();
+    await r.writer.idle();
+    assert.equal(waitingItem(db(r), two.id)?.id, fresh.id);
+    void patchEntry;
+    void entriesOf;
+  } finally {
+    r.dispose();
+  }
+});

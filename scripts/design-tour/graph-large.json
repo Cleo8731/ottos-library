@@ -1,0 +1,80 @@
+[
+ {
+  "name": "library-graph-regions",
+  "about": "The Library's graph of about 300 notes in three courses at the opening zoom: each section shaded and named, its course's name large and faint behind, shells as pale rings",
+  "js": "await go('Library'); await sleep(2500)",
+  "wait": 1500,
+  "expect": [
+   "Courses"
+  ]
+ },
+ {
+  "name": "library-graph-zoomed-out",
+  "about": "The graph zoomed out two steps: the course names are what is left to read, with the sections as soft patches",
+  "js": "const out=document.querySelector('button[aria-label=\"Zoom out\"]'); for (let i=0;i<2;i++){ out.click(); await sleep(500) }",
+  "wait": 1200
+ },
+ {
+  "name": "library-graph-zoomed-in",
+  "about": "The graph fitted again and zoomed in four steps: the sections' names have given way to the notes' titles",
+  "js": "await press('Fit', 1400); const zin=document.querySelector('button[aria-label=\"Zoom in\"]'); for (let i=0;i<4;i++){ zin.click(); await sleep(500) }",
+  "wait": 1200
+ },
+ {
+  "name": "library-graph-region-fitted",
+  "about": "After a real mouse click on the section name Graphs (sent through the debugging connection to where the name is drawn): the view has glided to fit that section",
+  "js": "document.documentElement.dataset.graphNames='on'; await press('Fit', 1500)",
+  "click": "(() => { const c=document.querySelector('.graph-canvas'); const names=JSON.parse(c.dataset.regionNames||'[]'); const n=names.find((x)=>x.kind==='section' && x.key==='cd/Graphs'); if(!n) return null; const r=c.getBoundingClientRect(); return { x: r.left+(n.minX+n.maxX)/2, y: r.top+(n.minY+n.maxY)/2 }; })()",
+  "wait": 1800
+ },
+ {
+  "name": "library-graph-settings-panel",
+  "about": "The Library settings window (the three dots beside Library in the side bar) over the dimmed page, on its Graph tab: Reset, Moving layout, the layout's sliders (push apart, link length and pull, section and course pull, section spacing, pull to the middle, friction) and the display settings",
+  "js": "await press('Fit', 1400); await openGraphSettings(); await sleep(300)",
+  "wait": 900,
+  "expect": [
+   "Library settings",
+   "Section pull"
+  ]
+ },
+ {
+  "name": "library-graph-shading-off",
+  "about": "The shading switched off in the Library settings window, then the window closed with its X: the graph shows only the dots, the lines and the names",
+  "js": "const sw=[...document.querySelectorAll('.gs-switch')].find((b)=>b.textContent.includes('Shade')); sw.click(); await sleep(300); await closePageSettings(); await sleep(600)",
+  "wait": 900
+ },
+ {
+  "name": "library-graph-section-pull-off",
+  "about": "With shading back on and the section pull and section spacing set to nothing: nothing gathers the sections, so the courses mix (Reset in the window puts it back)",
+  "js": "await openGraphSettings(); const sw=[...document.querySelectorAll('.gs-switch')].find((b)=>b.textContent.includes('Shade')); sw.click(); const set=(label,value)=>{ const el=document.querySelector('input[aria-label=\"'+label+'\"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,String(value)); el.dispatchEvent(new Event('input',{bubbles:true})); }; set('Section pull',0); set('Course pull',0); set('Section spacing',0); await sleep(300); await closePageSettings(); await sleep(4200)",
+  "wait": 1500
+ },
+ {
+  "name": "library-graph-reset",
+  "about": "After Reset in the Library settings window, then the window closed: the settings and the regions are back as they started",
+  "js": "await openGraphSettings(); await press('Reset', 300); await closePageSettings(); await sleep(4200)",
+  "wait": 1500
+ },
+ {
+  "name": "library-outline-section",
+  "about": "With Coding's page on the left (the press on Graphs in the graph showed it), its section Hashing opened there: the section's notes are listed one step inside it, and the graph has glided to that section",
+  "js": "await press('Fit', 1400); await openCourse('Coding'); await openSection('Coding', 'Hashing'); await sleep(900)",
+  "wait": 1500,
+  "expect": [
+   "Hashing"
+  ]
+ },
+ {
+  "name": "library-outline-note-marked",
+  "about": "A note of the section pressed once: its row is marked and carries the two small buttons, and its dot in the graph is ringed with its title shown",
+  "js": "libCourse('Coding').querySelectorAll('.lib-notes .lib-note-row .tree-row-button')[2].click(); await sleep(1500)",
+  "wait": 1200
+ },
+ {
+  "name": "library-outline-graph-press",
+  "about": "After a real mouse click on the section name Trees in the graph: the graph has glided to that section, and on the left the same section is open and in view",
+  "js": "document.documentElement.dataset.graphNames='on'; await press('Fit', 1500)",
+  "click": "(() => { const c=document.querySelector('.graph-canvas'); const names=JSON.parse(c.dataset.regionNames||'[]'); const n=names.find((x)=>x.kind==='section' && x.key==='cd/Trees'); if(!n) return null; const r=c.getBoundingClientRect(); return { x: r.left+(n.minX+n.maxX)/2, y: r.top+(n.minY+n.maxY)/2 }; })()",
+  "wait": 1800
+ }
+]

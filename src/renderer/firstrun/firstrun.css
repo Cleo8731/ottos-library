@@ -1,0 +1,244 @@
+/* The first-run screen: one glass card on the field, with the same colours as the rest of the app. The screen fills the
+   window under the title strip and scrolls there, so a long card never passes over the strip and the scroll bar starts
+   under the window's own buttons. The card starts 40px from the window's top at every zoom. */
+.first-run {
+  position: absolute;
+  inset: var(--title-bar-h) 0 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: calc(40px - var(--title-bar-h)) 24px 40px;
+  overflow: auto;
+}
+
+.first-run-card {
+  width: 100%;
+  max-width: 760px;
+  padding: 40px 44px 44px;
+  border-radius: var(--r-panel);
+}
+
+.first-run-card h1 {
+  margin: 0 0 10px;
+  font: var(--w-title) var(--fs-6) / 1.15 var(--serif);
+}
+
+.first-run-card .lead {
+  margin: 0 0 20px;
+  color: var(--ink-2);
+}
+
+.first-run-card .field-label {
+  display: block;
+  margin: 20px 0 4px;
+  font: var(--label-weight) var(--label-size) / 1.3 var(--label-family);
+  font-variant: var(--label-variant);
+  letter-spacing: var(--label-tracking);
+}
+
+.first-run-card .hint {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+.first-run-card textarea,
+.first-run-card input[type="date"] {
+  width: 100%;
+  padding: 10px 14px;
+  resize: vertical;
+}
+
+.first-run-card input[type="date"] {
+  width: auto;
+}
+
+/* One of the three things the page asks (about you, your goals, your subjects): its name is a sub-heading, over the labels of
+   the fields in it, and a rule parts it from the part before. */
+.first-run-card .first-part {
+  margin-top: var(--s5);
+}
+
+.first-run-card .first-part ~ .first-part {
+  margin-top: var(--s6);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--edge);
+}
+
+.first-run-card .first-part h2 {
+  margin: 0 0 var(--s2);
+  font: var(--sub-heading);
+}
+
+/* The way to the models' table stands under the provider's choice and what that provider needs. */
+.first-run-card .first-models {
+  margin-top: var(--s3);
+}
+
+/* The first label under a part's name sits close under it. */
+.first-run-card .first-part .subject-add > .field-label:first-child {
+  margin-top: 0;
+}
+
+.first-run-card .first-part p {
+  margin: 0 0 8px;
+}
+
+.first-run-card .first-part ul {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+
+.first-run-card .problem {
+  margin: 18px 0 0;
+  color: var(--bad);
+  font-weight: 600;
+}
+
+/* The yes button, and beside it (while it cannot be pressed) why. */
+.first-run-foot {
+  gap: 8px 16px;
+  margin-top: 24px;
+}
+
+.first-run-foot .gate {
+  flex: 1 1 240px;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+  text-wrap: balance;
+}
+
+/* ---- The goals list ---- */
+
+.first-run-card .goal-list {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each goal is a card with the Goals page's fields (goals.css sets out the kinds, the date and the levels). */
+.first-run-card .goal-row {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-bar);
+  background: var(--well);
+}
+
+.first-run-card .goal-row-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.first-run-card .goal-name-input {
+  width: 100%;
+  padding: 8px 12px;
+  font-weight: 600;
+}
+
+.first-run-card .goal-row .goal-kinds,
+.first-run-card .goal-row .goal-dating {
+  margin: 0;
+}
+
+.first-run-card .goal-tools {
+  display: flex;
+  gap: 4px;
+}
+
+.first-run-card .goal-tools .quiet {
+  padding: 4px 8px;
+}
+
+.first-run-card .add-goal {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The screen the app opens on when the computer has no Git (GitSetupScreen.tsx): the same card, in the middle of the window,
+   with the two buttons, a small line on what Install Git does, and the way to install it by hand under a rule. */
+.git-setup {
+  align-items: center;
+}
+
+.git-setup .lead {
+  margin-bottom: 24px;
+}
+
+.first-run-card .git-setup-how {
+  margin: 12px 0 0;
+}
+
+.git-setup-own {
+  margin: 28px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--edge);
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+/* Opening a saved study record instead of filling in the form: a quiet band under the opening words, so the form stays the main path. */
+.welcome-import {
+  margin: 0 0 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+.welcome-import-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.welcome-import-row p {
+  flex: 1;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+.welcome-import-row strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.welcome-import-row button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.welcome-import-confirm {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--edge);
+}
+
+.welcome-import-confirm p {
+  margin: 0 0 10px;
+}
+
+.welcome-import-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.welcome-import-note,
+.welcome-import-problem {
+  margin: 10px 0 0;
+  font-size: var(--fs-2);
+}
+
+.welcome-import-problem {
+  color: var(--bad);
+}

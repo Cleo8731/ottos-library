@@ -1,0 +1,135 @@
+// Working an entry out again from its record (PD-28): when a contest changes how an attempt counts, the entry's rung, phase, two-pass state and
+// FSRS state are worked out again from its attempts, its words (Too easy, I know this, Back to rung N) and the ladder steps its conversations
+// applied, in the order they happened, as Review's state is rebuilt when "The key is wrong" takes an answer out (RD-36).
+//
+// The steps follow the rules in rules.ts one for one (a pass climbs, a miss sets the two-pass rule, a pass after hints waits for the user's
+// choice, a mastered entry's first counting result of a day moves its FSRS state), so working out an entry that nothing was contested on gives the
+// state it already has: a test holds the two together. An entry whose record was made before the miss set the two-pass rule (slices 1 and 2) would
+// be worked out by the newer rule.
+import type { StudyDb } from "../db.ts";
+import { studiedStartRung } from "../librarian/studied.ts";
+import { dayNumber } from "../review/days.ts";
+import { afterRating, startMemory, type ConceptMemory, type Rating } from "../review/memory.ts";
+import { conversationsOfEntry } from "./conversation-records.ts";
+import { attemptsOf, wordsOf, type AttemptRow, type CountedAs, type WordRow } from "./items.ts";
+import { topRung } from "./ladder.ts";
+import { twoPassAfterMiss } from "./rules.ts";
+import { entryById, rungsOf, type EntryRow, type TwoPass } from "./store.ts";
+import { memoryFromClimb } from "./upkeep.ts";
+
+/** The parts of an entry that its attempts and the user's words decide. */
+export interface EntryState {
+  phase: EntryRow["phase"];
+  rung: number;
+  twoPass: TwoPass | null;
+  memory: ConceptMemory | null;
+  masteredDay: string | null;
+  backToRung: number | null;
+  backAt: string | null;
+}
+
+export interface Replayed extends EntryState {
+  /** Where the entry stood after each attempt (and the choice made on it), by attempt id. */
+  after: Map<number, { rung: number; phase: EntryRow["phase"] }>;
+}
+
+const RATING: Partial<Record<CountedAs, Rating>> = { pass: "good", assisted: "hard", miss: "again" };
+
+type Event =
+  | { at: string; order: 0; id: number; kind: "attempt"; attempt: AttemptRow }
+  | { at: string; order: 1; id: number; kind: "step"; decision: string; rung: number | null; missedRung: number }
+  | { at: string; order: 2; id: number; kind: "word"; word: WordRow };
+
+/** The entry as it was before anything happened to it. */
+export const freshState = (): EntryState => ({ phase: "new", rung: 1, twoPass: null, memory: null, masteredDay: null, backToRung: null, backAt: null });
+
+/**
+ * Where an entry's record starts: on rung 1 in New, or, for a skill studied before whose concept was started (with no lesson) before its first
+ * result, on its middle rung in In progress (startStudiedEntry).
+ */
+function startState(db: StudyDb, entry: EntryRow, top: number, attempts: readonly AttemptRow[]): EntryState {
+  const fresh = freshState();
+  if (entry.kind !== "skill" || entry.noteId === null || studiedStartRung(top) <= 1) return fresh;
+  const start = db.prepare("SELECT started_at FROM concept_starts WHERE note_id = ? AND how = 'studied'").get(entry.noteId) as { started_at: string } | undefined;
+  const first = attempts.map((a) => a.finishedAt).sort()[0];
+  if (start === undefined || (first !== undefined && first < start.started_at)) return fresh;
+  return { ...fresh, phase: "climbing", rung: studiedStartRung(top) };
+}
+
+/** The state of an entry after its record, worked out from the start. `top` is the ladder's top rung. */
+export function replayEntry(db: StudyDb, entryId: number): Replayed | null {
+  const entry = entryById(db, entryId);
+  if (entry === null) return null;
+  const top = topRung(rungsOf(db, entryId));
+  const attempts = attemptsOf(db, entryId);
+  const missedRungOf = new Map(attempts.map((a) => [a.id, a.rung]));
+  const events: Event[] = [
+    ...attempts.map((a): Event => ({ at: a.finishedAt, order: 0, id: a.id, kind: "attempt", attempt: a })),
+    ...wordsOf(db, entryId).map((w): Event => ({ at: w.at, order: 2, id: w.id, kind: "word", word: w })),
+    ...conversationsOfEntry(db, entryId)
+      .filter((c) => c.appliedAt !== null && c.step !== null)
+      .map((c): Event => ({ at: c.appliedAt as string, order: 1, id: c.id, kind: "step", decision: (c.step as NonNullable<typeof c.step>).decision, rung: (c.step as NonNullable<typeof c.step>).rung, missedRung: missedRungOf.get(c.attemptId) ?? 1 })),
+  ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.order - b.order || a.id - b.id));
+
+  let s = startState(db, entry, top, attempts);
+  /** The days of the climb's clean passes since the entry was last sent back down, for the FSRS state at mastery. */
+  const clean: { day: string; at: string }[] = [];
+  const after = new Map<number, { rung: number; phase: EntryRow["phase"] }>();
+
+  const master = (rung: number, day: string): void => {
+    const days = clean.filter((c) => s.backAt === null || c.at > s.backAt).map((c) => c.day);
+    s = { ...s, phase: "mastered", rung, memory: memoryFromClimb(days, day, s.memory), masteredDay: day, twoPass: null };
+  };
+  const advance = (day: string): void => {
+    if (top === 0 || s.rung >= top) return master(Math.max(top, s.rung), day);
+    const done = s.twoPass !== null && s.rung + 1 > s.twoPass.upTo;
+    s = { ...s, rung: s.rung + 1, phase: "climbing", twoPass: done ? null : s.twoPass };
+  };
+  const passRung = (day: string): void => {
+    const two = s.twoPass;
+    if (two !== null && s.rung <= two.upTo) {
+      const key = String(s.rung);
+      const passes = (two.passes[key] ?? 0) + 1;
+      if (passes < 2) {
+        s = { ...s, twoPass: { upTo: two.upTo, passes: { ...two.passes, [key]: passes } } };
+        return;
+      }
+    }
+    advance(day);
+  };
+
+  for (const e of events) {
+    if (e.kind === "attempt") {
+      const a = e.attempt;
+      const counted = a.countedAs;
+      if (s.phase === "mastered") {
+        // Upkeep: only the first counting result of a study day moves the FSRS state (M26.1).
+        const rating = RATING[counted] ?? null;
+        const memory = s.memory ?? startMemory(dayNumber(s.masteredDay ?? a.studyDay));
+        if (rating !== null && dayNumber(a.studyDay) > memory.moved) s = { ...s, memory: afterRating(memory, dayNumber(a.studyDay), rating) };
+      } else {
+        if (s.phase === "new" && (counted === "pass" || counted === "assisted" || counted === "miss")) s = { ...s, phase: "climbing" };
+        if (counted === "miss") s = { ...s, twoPass: twoPassAfterMiss(s, s.rung) };
+        if (counted === "pass") {
+          clean.push({ day: a.studyDay, at: a.finishedAt });
+          passRung(a.studyDay);
+        }
+        // A pass after hints waits for the user's choice; "up" moves the entry one rung, only while it is still on the rung it was tried on.
+        if (counted === "assisted" && a.choice === "up" && s.phase === "climbing" && s.rung === a.rung) advance(a.studyDay);
+      }
+      after.set(a.id, { rung: s.rung, phase: s.phase });
+    } else if (e.kind === "word") {
+      const w = e.word;
+      if (w.kind === "too_easy" && s.phase !== "mastered") advance(w.studyDay);
+      else if (w.kind === "know_this" && w.undoneAt === null && s.phase === "mastered") s = { ...s, memory: afterRating(s.memory ?? startMemory(dayNumber(s.masteredDay ?? w.studyDay)), dayNumber(w.studyDay), "good") };
+      else if (w.kind === "back_to_rung" && s.phase === "mastered" && top > 0) {
+        const to = Math.min(Math.max(1, w.rung ?? 1), top);
+        s = { ...s, phase: "climbing", rung: to, twoPass: { upTo: top, passes: {} }, backToRung: to, backAt: w.at };
+      }
+    } else if (e.decision === "step_down" && s.phase !== "mastered" && e.rung !== null && e.rung < s.rung) {
+      const to = Math.max(1, e.rung);
+      s = { ...s, phase: "climbing", rung: to, twoPass: twoPassAfterMiss({ twoPass: s.twoPass, rung: to }, Math.max(e.missedRung, s.twoPass?.upTo ?? 0)) };
+    }
+  }
+  return { ...s, after };
+}

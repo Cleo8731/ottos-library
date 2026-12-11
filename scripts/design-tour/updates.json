@@ -1,0 +1,43 @@
+[
+ {
+  "name": "updates-start-screen",
+  "about": "The app opens on the update screen: a newer version (0.2.0) was found at the start with automatic updates on; its download runs with a bar and a percent, the release's notes below, and Open without updating",
+  "wait": 2500,
+  "expect": ["Updating to version 0.2.0", "Downloading version 0.2.0", "What's new", "Open without updating"]
+ },
+ {
+  "name": "updates-home-no-icon",
+  "about": "Open without updating pressed: the app opens on Home; the download goes on unseen, so the title strip shows no Update button yet",
+  "js": "await press('Open without updating', 300); await waitFor(() => document.querySelector('.sidebar') || null, 15000)",
+  "wait": 800,
+  "expect": ["Otto's", "Library"]
+ },
+ {
+  "name": "updates-icon",
+  "about": "The download is done: the Update button in the title strip, at the left of the window's own three buttons (its tooltip says version 0.2.0 is ready to install)",
+  "js": "await waitFor(() => document.querySelector('.update-button') || null, 40000)",
+  "wait": 600,
+  "expect": ["Otto's"]
+ },
+ {
+  "name": "updates-window",
+  "about": "The Update button pressed: the window that asks first, with the installed version, what is new, what Update now does, that the update installs at the next start if the user waits, and Not now or Update now",
+  "js": "document.querySelector('.update-button').click(); await sleep(700)",
+  "wait": 400,
+  "expect": ["Update to version 0.2.0", "You have version", "Not now", "Update now"]
+ },
+ {
+  "name": "updates-settings",
+  "about": "Not now, then Settings > Installation: the installed version, Update automatically (ticked) with what it does, where the update stands, Check now and Update now",
+  "js": "await press('Not now', 500); await go('Settings'); await press('Installation', 700)",
+  "wait": 400,
+  "expect": ["Update automatically", "downloaded and ready to install", "Check now", "Update now"]
+ },
+ {
+  "name": "updates-installing",
+  "about": "Update now pressed in its window: the backup is taken, then the app would close and install (the fake installs nothing, so the window stays here)",
+  "js": "await press('Update now', 700); await press('Update now', 300)",
+  "wait": 300,
+  "expect": ["Taking a backup"]
+ }
+]

@@ -1,0 +1,203 @@
+// What the window shows of Practice (PD-36): each course's Practice stage on its card, the yes page, the settings panel and the
+// ladders, section by section. Everything is read from the saved state.
+import type { StudyDb } from "../db.ts";
+import { getFind } from "../containers/finder-state.ts";
+import { learnerContext } from "../learner.ts";
+import { planRow } from "../librarian/state.ts";
+import {
+  WORKSPACE_LABEL,
+  type CapstoneYesView,
+  type EntryLadderView,
+  type ItemSpec,
+  type PracticeFileView,
+  type PracticeStage,
+  type PracticeView,
+  type PracticeYesView,
+  type SectionLaddersView,
+  type SectionStatus,
+  type SkillYesView,
+  type SourceView,
+  type SubjectPracticeView,
+} from "../../shared/practice.ts";
+import { bankOfFile, fileSourcesOf, unfinishedFiles, whereInFile } from "./files-store.ts";
+import { presetOf, presetRecipes, PLANNED } from "./presets.ts";
+import { recipeFor, tickedUrls } from "./planner.ts";
+import { recipeShort, recipeText } from "./step2.ts";
+import {
+  allowedFor,
+  applyConcepts,
+  bankOf,
+  courseConcepts,
+  entriesOf,
+  getPlan,
+  getSettings,
+  hostOf,
+  normalizeUrl,
+  practiceWanted,
+  rungsOf,
+  sectionRun,
+  sourcesOf,
+  type BankRow,
+  type PracticePlanRow,
+} from "./store.ts";
+
+/** What the view needs to know of a running planner: which subjects' plans are being refined now. */
+export interface PlannerState {
+  refining(subject: string): boolean;
+}
+
+/** One plain sentence for an item of a rung. */
+export function itemText(item: ItemSpec, bank: ReadonlyMap<string, BankRow>): string {
+  const what =
+    item.origin === "bank"
+      ? `${bank.get(item.bank ?? "")?.title ?? item.bank ?? "A problem of the bank"} (a problem of the bank)`
+      : item.origin === "outside"
+        ? `${item.name ?? "An outside problem"} on ${hostOf(item.url ?? "") ?? "an outside site"}`
+        : `Written by the app: ${(item.like ?? "").trimEnd().replace(/\.+$/, "")}`;
+  return `${what}. ${WORKSPACE_LABEL[item.workspace][0]?.toUpperCase()}${WORKSPACE_LABEL[item.workspace].slice(1)}. It needs this insight: ${item.insight}`;
+}
+
+function yesView(db: StudyDb, subject: string, plan: PracticePlanRow): PracticeYesView | null {
+  const answer = plan.plan;
+  if (answer === null) return null;
+  const { allowed, ready } = allowedFor(db, subject);
+  const ticked = tickedUrls(answer, plan.edits);
+  const keep = answer.sources.filter((s) => ticked.has(normalizeUrl(s.url) ?? s.url));
+  const presets = presetRecipes(allowed, keep);
+  const concepts = new Map(applyConcepts(db, subject).map((c) => [c.key, c]));
+  const skills: SkillYesView[] = [];
+  for (const c of concepts.values()) {
+    const recipe = recipeFor(answer, plan.edits, c.key);
+    if (recipe === null) continue;
+    const edited = plan.edits.recipes[c.key] !== undefined;
+    // The planner's own recipe, as it would be used now: without the sites the user unticked.
+    const own = recipeFor(answer, { ...plan.edits, recipes: {} }, c.key) ?? recipe;
+    skills.push({ key: c.key, title: c.title, section: c.section, recipe, recipeText: recipeText(recipe), planned: recipeShort(own), presetId: edited ? presetOf(recipe, presets) : PLANNED, edited });
+  }
+  const sources: SourceView[] = answer.sources.map((s) => ({ ...s, ticked: ticked.has(normalizeUrl(s.url) ?? s.url) }));
+  const capstones: CapstoneYesView[] = answer.capstones.map((c) => ({
+    key: c.key,
+    title: c.title,
+    needs: c.needs.map((k) => concepts.get(k)?.title ?? k),
+    recipeText: recipeText(c.recipe),
+    way: recipeShort(c.recipe),
+    why: c.why,
+    dropped: plan.edits.capstonesDropped.includes(c.key),
+  }));
+  const needsTools = [...skills.map((s) => s.recipe), ...answer.capstones.map((c) => c.recipe)].some((r) => r.workspaces.includes("code_box") && r.codeLanguage !== null && !ready.includes(r.codeLanguage));
+  return {
+    paragraph: answer.paragraph,
+    sources,
+    skills,
+    capstones,
+    noCapstones: answer.noCapstones,
+    presets: presets.map((p) => ({ id: p.id, label: p.label })),
+    toolsNote: needsTools ? "Some skills use the code box, and its checking tools are not downloaded yet. Download them in the course's settings (the three dots beside the course in the Library) for the code box to work." : null,
+  };
+}
+
+function laddersView(db: StudyDb, subject: string): SectionLaddersView[] {
+  const bank = new Map(bankOf(db, subject).map((b) => [b.key, b]));
+  const bySection = new Map<string, { position: number; entries: EntryLadderView[]; lacking: number }>();
+  for (const e of entriesOf(db, subject)) {
+    if (e.kind === "rehearsal") continue;
+    const rungs = rungsOf(db, e.id);
+    const section = e.section ?? "";
+    const group = bySection.get(section) ?? { position: e.position, entries: [], lacking: 0 };
+    group.entries.push({
+      key: e.key,
+      title: e.title,
+      kind: e.kind,
+      recipeText: e.recipe === null ? "Its way of practising is not set yet." : recipeText(e.recipe),
+      recipeProposed: e.recipeNotice,
+      rungs: rungs.length === 0 ? null : rungs.map((r) => ({ number: r.number, kind: r.kind, items: r.items.map((i) => itemText(i, bank)) })),
+    });
+    if (rungs.length === 0) group.lacking += 1;
+    bySection.set(section, group);
+  }
+  return [...bySection.entries()]
+    .sort((a, b) => a[1].position - b[1].position)
+    .map(([section, g]): SectionLaddersView => {
+      const run = sectionRun(db, subject, section);
+      const status: SectionStatus = run !== null && run.status !== "planned" ? run.status : g.lacking === 0 ? "planned" : "not_planned";
+      return { section, status, note: run === null || run.status === "planned" ? null : run.note, entries: g.entries };
+    });
+}
+
+/** A subject's practice files with the problems read from each (PD-14), for the settings and the yes page. */
+function filesView(db: StudyDb, subject: string, plan: PracticePlanRow | null): PracticeFileView[] {
+  const files = fileSourcesOf(db, subject);
+  if (files.length === 0) return [];
+  const titles = new Map(courseConcepts(db, subject).map((c) => [c.key, c.title]));
+  return files.map((f) => ({
+    id: f.id,
+    name: f.fileName,
+    title: f.title,
+    status: f.status,
+    note: f.note,
+    offers: f.offers,
+    ticked: f.ticked,
+    problems: bankOfFile(db, subject, f.id).map((b) => ({
+      key: b.key,
+      title: b.title,
+      where: whereInFile(b.fileRef),
+      skills: b.skills.map((k) => titles.get(k) ?? k),
+      difficulty: b.difficulty,
+      hasSolution: b.solution !== null,
+      needsFigure: b.needsFigure,
+      figureKept: b.figureFile !== null,
+    })),
+    // The plan read the bank when it started, so a file read after that is not in it.
+    afterPlan: plan !== null && plan.status !== "none" && f.readAt !== null && f.readAt > plan.startedAt,
+  }));
+}
+
+/** Every subject's Practice, for the Library's courses and their settings. */
+export function practiceView(db: StudyDb, planner?: PlannerState): PracticeView {
+  const learner = learnerContext(db);
+  const reading = new Set(unfinishedFiles(db).map((f) => f.subject));
+  const subjects = (learner?.subjects ?? []).map((s): SubjectPracticeView => {
+    const course = planRow(db, s.code);
+    const plan = getPlan(db, s.code);
+    const settings = getSettings(db, s.code);
+    const { allowed } = allowedFor(db, s.code);
+    const links = sourcesOf(db, s.code).filter((x) => x.origin === "user");
+    const refining = planner?.refining(s.code) === true;
+    const wanted = practiceWanted(db, s.code);
+    const approved = course?.status === "approved";
+    let stage: PracticeStage;
+    if (!approved) stage = "idle";
+    else if (plan === null) {
+      if (applyConcepts(db, s.code).length === 0) stage = "none";
+      else if (!wanted) stage = "off";
+      // Practice is planned after the tool finder, and after the course's files that hold problems are read.
+      else if (getFind(db, s.code)?.status === "finding" || reading.has(s.code)) stage = "waiting";
+      else stage = "offer";
+    } else stage = plan.status;
+    // The plan read the settings when it started, so a change made later (even while it was being made) is not in it.
+    const changed = plan !== null && plan.status !== "none" && settings.updatedAt !== null && settings.updatedAt > plan.startedAt;
+    return {
+      subject: s.code,
+      stage,
+      note: plan?.note ?? null,
+      settings: {
+        on: wanted,
+        outsideSites: settings.outsideSites,
+        codeBox: settings.codeBox,
+        paper: settings.paper,
+        microphone: settings.microphone,
+        words: settings.words,
+        links: links.map((l) => ({ id: l.id, url: l.url, line: l.line, canRead: l.canRead ?? "unknown" })),
+        // Before the course's yes nobody has looked for checking tools, so nothing is wrong with the code box yet.
+        codeBoxProblem: approved && settings.codeBox && allowed.languages.length === 0 ? "This course has no checking container yet, so the code box cannot be used. Checking code answers, in the course's settings, can add one." : null,
+        changed,
+      },
+      presets: presetRecipes(allowed, sourcesOf(db, s.code).filter((x) => x.ticked)).map((p) => ({ id: p.id, label: p.label })),
+      yes: plan !== null && plan.status === "ready" ? yesView(db, s.code, plan) : null,
+      sections: stage === "approved" || (plan !== null && entriesOf(db, s.code).length > 0) ? laddersView(db, s.code) : [],
+      refining,
+      files: filesView(db, s.code, plan),
+    };
+  });
+  return { subjects };
+}

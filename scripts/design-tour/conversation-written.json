@@ -1,0 +1,4 @@
+[
+ {"name":"conversation-written-second-turn","about":"Review's conversation on its second turn after a first answer with the user's thinking: a written answer is asked for","js":"await go('Review'); await waitForText('Talking it through')","wait":1500,"scrollAll":true,"expect":["Talking it through","Question"]},
+ {"name":"conversation-written-idk","about":"After I don't know on the second turn with model calls off: the error and its buttons","js":"scrollPage('end'); await press(\"I don't know\", 3000)","wait":1500}
+]

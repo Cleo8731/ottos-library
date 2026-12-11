@@ -1,0 +1,187 @@
+// The list of places behind the title strip's Back and Forward buttons (src/renderer/nav.ts), and the side bar's collapse
+// (src/renderer/sidebar-store.ts). The list is tried the way the app drives it: a press is counted (noteGesture), then the side
+// bar opens a page (openView) or a page says where it is (reportAt).
+import { afterEach, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { goBack, goForward, navPlaces, navState, noteGesture, openView, placeIsOver, reportAt, resetNav, wantedPlace } from "../src/renderer/nav.ts";
+import { loadSidebar, setSidebarCollapsed } from "../src/renderer/sidebar-store.ts";
+import type { View } from "../src/shared/api.ts";
+
+/** One press on a side bar entry. */
+function press(view: View): void {
+  noteGesture();
+  openView(view);
+}
+
+/** One press inside a page that leads to another place of it. */
+function inPage(view: View, at: string): void {
+  noteGesture();
+  reportAt(view, at);
+}
+
+/** The places kept, as "view" or "view:at", with the one shown in brackets. */
+function list(): string[] {
+  const { entries, index } = navPlaces();
+  return entries.map((p, i) => {
+    const words = p.at === "" ? p.view : `${p.view}:${p.at}`;
+    return i === index ? `[${words}]` : words;
+  });
+}
+
+beforeEach(resetNav);
+
+test("the app opens on Home with nowhere to go back or forward to", () => {
+  assert.deepEqual(navState(), { view: "home", canBack: false, canForward: false });
+  assert.deepEqual(list(), ["[home]"]);
+});
+
+test("each press on a side bar entry adds a place, and Back and Forward move through them", () => {
+  press("library");
+  press("practice");
+  assert.deepEqual(list(), ["home", "library", "[practice]"]);
+  assert.deepEqual(navState(), { view: "practice", canBack: true, canForward: false });
+  noteGesture();
+  goBack();
+  assert.deepEqual(navState(), { view: "library", canBack: true, canForward: true });
+  assert.deepEqual(wantedPlace(), { view: "library", at: "", ticket: 1 }, "the page is asked to show the place");
+  noteGesture();
+  goBack();
+  assert.deepEqual(navState(), { view: "home", canBack: false, canForward: true });
+  goBack();
+  assert.deepEqual(list(), ["[home]", "library", "practice"], "Back at the first place does nothing");
+  noteGesture();
+  goForward();
+  noteGesture();
+  goForward();
+  goForward();
+  assert.deepEqual(list(), ["home", "library", "[practice]"], "Forward at the last place does nothing");
+});
+
+test("a place inside a page is a step of its own", () => {
+  press("library");
+  inPage("library", "course:cd");
+  inPage("library", "materials:cd");
+  assert.deepEqual(list(), ["home", "library", "library:course:cd", "[library:materials:cd]"]);
+  noteGesture();
+  goBack();
+  assert.deepEqual(wantedPlace(), { view: "library", at: "course:cd", ticket: 1 });
+  assert.deepEqual(navState(), { view: "library", canBack: true, canForward: true });
+});
+
+test("the pages one press passes through are not places: Home's Start opens Learn and then the lesson, and Back leads to Home", () => {
+  noteGesture();
+  openView("learn");
+  reportAt("learn", "");
+  reportAt("learn", "lesson:7");
+  assert.deepEqual(list(), ["home", "[learn:lesson:7]"]);
+  noteGesture();
+  goBack();
+  assert.equal(navState().view, "home");
+});
+
+test("going somewhere new after Back drops the places that were ahead", () => {
+  press("library");
+  press("learn");
+  noteGesture();
+  goBack();
+  press("practice");
+  assert.deepEqual(list(), ["home", "library", "[practice]"]);
+  assert.equal(navState().canForward, false);
+  assert.equal(wantedPlace(), null, "nothing is asked of a page the user went to by themself");
+});
+
+test("a place that is over gives its entry to the place the user goes to next", () => {
+  press("learn");
+  inPage("learn", "lesson:7");
+  placeIsOver();
+  inPage("learn", "");
+  assert.deepEqual(list(), ["home", "[learn]"], "the finished lesson is gone, and no step leads from the list to the list");
+  // Said again as false, a place is kept: a problem's result that the user leaves and comes back to.
+  inPage("learn", "lesson:8");
+  placeIsOver();
+  placeIsOver(false);
+  press("home");
+  assert.deepEqual(list(), ["home", "learn", "learn:lesson:8", "[home]"]);
+});
+
+test("a place that can no longer be shown gives its entry to what the page shows instead", () => {
+  press("practice");
+  inPage("practice", "item:7");
+  press("home");
+  noteGesture();
+  goBack();
+  assert.deepEqual(wantedPlace(), { view: "practice", at: "item:7", ticket: 1 });
+  // The page could not open the problem and shows its lists.
+  reportAt("practice", "", true);
+  assert.deepEqual(list(), ["home", "[practice]", "home"]);
+  assert.deepEqual(navState(), { view: "practice", canBack: true, canForward: true });
+});
+
+test("a side bar entry opens its page where it last was, and a press on the entry of the page shown leads to its first screen", () => {
+  press("library");
+  inPage("library", "course:cd");
+  press("home");
+  press("library");
+  assert.deepEqual(list(), ["home", "library", "library:course:cd", "home", "[library:course:cd]"]);
+  assert.equal(wantedPlace(), null);
+  press("library");
+  assert.deepEqual(list(), ["home", "library", "library:course:cd", "home", "library:course:cd", "[library]"]);
+  assert.deepEqual(wantedPlace(), { view: "library", at: "", ticket: 1 }, "the page is asked for its first screen");
+  press("library");
+  assert.equal(navPlaces().entries.length, 6, "a press on the entry of a page at its first screen changes nothing");
+});
+
+test("a page that is not shown does not move the list", () => {
+  press("library");
+  reportAt("practice", "item:3");
+  assert.deepEqual(list(), ["home", "[library]"]);
+});
+
+// ---- The side bar's collapse ---------------------------------------------------------------------------
+
+// The store only needs a window with a local storage and a document with a root element; these stand in for them.
+const g = globalThis as unknown as { window?: unknown; document?: unknown };
+let stored: Map<string, string>;
+let root: { dataset: Record<string, string> };
+
+beforeEach(() => {
+  stored = new Map();
+  root = { dataset: {} };
+  g.window = { localStorage: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v) } };
+  g.document = { documentElement: root };
+});
+afterEach(() => {
+  delete g.window;
+  delete g.document;
+});
+
+test("the side bar starts expanded, and collapsing it is set on the page's root and remembered for the next start", () => {
+  loadSidebar();
+  assert.equal(root.dataset["sidebar"], "open");
+  setSidebarCollapsed(true);
+  assert.equal(root.dataset["sidebar"], "collapsed");
+  assert.equal(stored.get("otto.sidebar"), "collapsed");
+  root.dataset = {};
+  loadSidebar();
+  assert.equal(root.dataset["sidebar"], "collapsed", "the next start draws it collapsed before anything else");
+  setSidebarCollapsed(false);
+  assert.equal(root.dataset["sidebar"], "open");
+  assert.equal(stored.get("otto.sidebar"), "open");
+});
+
+test("a storage that refuses does not stop the collapse: it lasts for this window only", () => {
+  g.window = {
+    localStorage: {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+    },
+  };
+  loadSidebar();
+  assert.equal(root.dataset["sidebar"], "open");
+  setSidebarCollapsed(true);
+  assert.equal(root.dataset["sidebar"], "collapsed");
+});

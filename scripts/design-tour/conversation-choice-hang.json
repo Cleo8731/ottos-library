@@ -1,0 +1,4 @@
+[
+ {"name":"conversation-hang-open","about":"The conversation's first turn while calls are left waiting (the turn was written before, so it shows as usual)","js":"await go('Review'); await waitForText('Talking it through')","wait":1500},
+ {"name":"conversation-hang-reply-sent","about":"After Send with the model never answering: the thread shows the reply and 'Thinking about what to say next'","js":"document.querySelectorAll('.turn.open input[type=radio]')[0].click(); await sleep(300); await press('Send', 2500)","wait":1000,"scrollAll":true}
+]
