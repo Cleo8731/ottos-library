@@ -2,7 +2,8 @@
 // "New goal" with the same fields as the Goals page, saved only when the subject is. At the first run only
 // the goals typed above are offered, and there is no "New goal": the goal box is right there.
 import { Plus, X } from "lucide-react";
-import type { GoalFields } from "../../shared/goals.ts";
+import { GOAL_TICK_ABOUT, type GoalFields } from "../../shared/goals.ts";
+import { HelpTip } from "../HelpTip.tsx";
 import { GoalDating } from "../goals/GoalDating.tsx";
 import "../goals/goals.css";
 
@@ -38,7 +39,10 @@ export function SubjectGoalPicker({ code, picker }: { code: string; picker: Goal
   const changeDraft = (index: number, change: Partial<GoalFields>): void => setDrafts(drafts.map((d, i) => (i === index ? { ...d, ...change } : d)));
   return (
     <div className="subject-goals">
-      <h4>Which goals does this serve?</h4>
+      <h4 className="with-tip">
+        Which goals does this serve?
+        <HelpTip label="About: a course's goals" tip={GOAL_TICK_ABOUT} />
+      </h4>
       {picker.choices.length > 0 && (
         <div className="subject-goal-list">
           {picker.choices.map((g) => (

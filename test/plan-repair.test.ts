@@ -86,7 +86,9 @@ test("a Taught course has no size range: the guard is 1,000, the prompt asks for
   };
   const prompt = plannerPrompt(input);
   assert.match(prompt, /there is no fixed number of concepts/i);
-  assert.match(prompt, /goals, their dates and what they already know/);
+  // No goal makes a course smaller: not its date, and not how well the learner wants to know the subject.
+  assert.match(prompt, /Plan every idea a full course on this subject teaches, whatever the goals' dates and however well the learner wants to know it/);
+  assert.doesNotMatch(prompt, /smaller course|near date/);
   assert.match(prompt, /drops what they do not want/);
   assert.doesNotMatch(prompt, /between \d+ and \d+|aiming for|SMALL TEST RUN/);
   assert.match(plannerPrompt({ ...input, size: devPlanSize("3")! }), /SMALL TEST RUN\. Plan between 2 and 3 concepts/);

@@ -29,7 +29,8 @@ import { TabsBox, type TabSpec } from "../TabsBox.tsx";
 import { TickBox } from "../TickBox.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { ICON } from "../icons.tsx";
-import { DEPTHS, type AdditionView, type ConceptMark, type ConceptView, type Depth, type PlanPart, type PlanPartView, type SectionView, type SplitView, type UnsureView } from "../../shared/courses.ts";
+import { DEPTHS, LESSON_MINUTES, lessonPace, type AdditionView, type ConceptMark, type ConceptView, type Depth, type GoalDate, type PlanPart, type PlanPartView, type SectionView, type SplitView, type UnsureView } from "../../shared/courses.ts";
+import { formatDay } from "../goals/format-day.ts";
 import { PracticeChoice } from "../practice/PracticeChoice.tsx";
 import { useSubjectPractice } from "../practice/usePractice.ts";
 import { RefineArea } from "./RefineArea.tsx";
@@ -42,6 +43,8 @@ interface Props {
   part?: PlanPart;
   /** How many notes the app keeps written ahead of the user, for the tip beside the yes button; null when every note is written at once (a course learned in class). */
   keepAhead: number | null;
+  /** The nearest dated goal ticked for the course, for the pace line beside the yes button; null when there is none. */
+  goalDate?: GoalDate | null;
 }
 
 /** The key under which the app keeps one thing of this plan's page for as long as it runs: the tab shown, a collapsed section, a banner put away. */
@@ -99,7 +102,7 @@ const droppedClass = (state: State | null): string => (state === "dropped" ? " i
 
 type TabId = "proposal" | "additions" | "splits" | "unsure" | "repairs" | "references" | "practice" | "refine";
 
-export function PlanYes({ subject, plan, part = "course", keepAhead }: Props) {
+export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = null }: Props) {
   const [sending, setSending] = useState(false);
   const planAgain = useWork(`plan-again/${subject}/${part}`);
   const concepts = plan.sections.flatMap((s) => s.concepts);
@@ -107,6 +110,8 @@ export function PlanYes({ subject, plan, part = "course", keepAhead }: Props) {
   const unticked = concepts.filter((c) => !c.dropped && c.split !== null && !c.split.ticked).length;
   // What the yes writes: the concepts kept that the Library does not have yet, less the splits the user unticked, and the additions ticked.
   const kept = concepts.filter((c) => !c.dropped && c.existingNote === null).length - unticked + ticked;
+  // The lessons the plan asks for: a concept ticked "Studied before" starts as known, and a note the Library has is not taught again.
+  const lessons = concepts.filter((c) => !c.dropped && !c.studied && c.existingNote === null).length - unticked + ticked;
   const refining = plan.refine.stage === "refining";
   // Practice is made of the concepts at Apply depth, and is planned after the yes unless the user switches it off here.
   const practice = useSubjectPractice(subject);
@@ -166,6 +171,7 @@ export function PlanYes({ subject, plan, part = "course", keepAhead }: Props) {
       <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Parts of the plan" />
       <div className="plan-end bottom-bar" data-design-rules>
         <footer className="plan-foot action-row">
+          {goalDate !== null && lessons > 0 && <Pace lessons={lessons} goal={goalDate} />}
           <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} disabled={refining} onClick={() => void planAgain.run(() => window.otto.planAgain(subject, part))}>
             Plan again
           </WorkButton>
@@ -187,6 +193,28 @@ export function PlanYes({ subject, plan, part = "course", keepAhead }: Props) {
         {planAgain.error !== null && <WorkError onRetry={() => void planAgain.run(() => window.otto.planAgain(subject, part))}>{planAgain.error}</WorkError>}
       </div>
     </div>
+  );
+}
+
+/**
+ * The pace the course's nearest goal asks for, at the start of the yes button's row: how many lessons stand before the goal's day and
+ * how many a day (or a week) that is. It is a fact the yes turns on, so it stays in view with the button, and it follows the boxes
+ * the user ticks. The plan is never cut to fit a date (the user, 2026-12-12): the user reads the pace and drops what they choose.
+ */
+function Pace({ lessons, goal }: { lessons: number; goal: GoalDate }) {
+  const pace = lessonPace(lessons, goal.days);
+  const minutes = pace.count * LESSON_MINUTES;
+  // Under an hour and a half in minutes; past that in hours, to the nearest half.
+  const time = minutes < 90 ? `${minutes} minutes` : `${Math.round(minutes / 30) / 2} hours`;
+  return (
+    <p className="plan-pace row-start">
+      {lessons === 1 ? "1 lesson" : `${lessons} lessons`} before {formatDay(goal.dueDate)}: {pace.count} a {pace.per}, about {time}
+      <HelpTip
+        place="above-start"
+        label="About: the pace"
+        tip={`The goal "${goal.name}" is on ${formatDay(goal.dueDate)}, ${goal.days === 1 ? "1 day" : `${goal.days} days`} from today. A lesson is counted at about ${LESSON_MINUTES} minutes. A concept ticked Studied before needs no lesson.`}
+      />
+    </p>
   );
 }
 

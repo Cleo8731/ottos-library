@@ -5,7 +5,7 @@ import { GripVertical, Plus, X } from "lucide-react";
 import { useState } from "react";
 import { PRIORITIES, priorityLabel, type Priority } from "../../shared/review.ts";
 import { ALL_OF_IT, type SubjectScope } from "../../shared/goal-scope.ts";
-import { KIND_PRESETS, type GoalChange, type GoalFields, type GoalKind, type GoalView, type GoalsPage, type NewGoalInput, type PastGoalView, type SubjectView } from "../../shared/goals.ts";
+import { GOAL_TICK_ABOUT, KIND_PRESETS, type GoalChange, type GoalFields, type GoalKind, type GoalView, type GoalsPage, type NewGoalInput, type PastGoalView, type SubjectView } from "../../shared/goals.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { Fold, FoldButton, openOnly, useGroupedFold } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
@@ -73,7 +73,7 @@ function GoalsSection({ page, showTargets, actions }: Props) {
     <section className="goals-section tray-section" aria-label="Your goals">
       <h2 className="tray-head">
         Your goals
-        <HelpTip label="About: the order of your goals" tip="Home shows your goals in this order. The first goal wins when a course plan has to choose." />
+        <HelpTip label="About: the order of your goals" tip="Home shows your goals in this order. The first goal wins when a course plan has to choose. A course's plan is written from each goal's name and description." />
       </h2>
       {page.goals.length === 0 && !adding && <p className="muted goals-none">No goals. Each course is scheduled by its priority alone.</p>}
       {/* The goals are cards in one tray; Add a goal and Past goals stand under it. */}
@@ -111,7 +111,12 @@ function Serves({ idBase, subjects, ticked, onChange, dated }: { idBase: string;
   if (subjects.length === 0) return <p className="muted goal-hint">Add a course first, in the Library, then tick it here.</p>;
   return (
     <fieldset className="goal-serves">
-      <legend>Which courses does this serve?</legend>
+      <legend>
+        <span className="goal-legend">
+          Which courses does this serve?
+          <HelpTip label="About: a goal's courses" tip={GOAL_TICK_ABOUT} />
+        </span>
+      </legend>
       <div className="goal-serves-list">
         {subjects.map((s) => (
           <label key={s.code} className="goal-tick">

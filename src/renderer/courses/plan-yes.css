@@ -413,6 +413,15 @@
   border-top: 0;
 }
 
+/* The pace the course's goal asks for, at the start of the buttons' row. */
+.plan-pace {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-block: 0;
+  color: var(--ink-2);
+}
+
 .plan-all-row .plan-count {
   margin-left: var(--s2);
 }

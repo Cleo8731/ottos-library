@@ -92,7 +92,7 @@ function PlanPage({ course }: { course: SubjectCourse }) {
   if (course.stage === "ready") {
     return (
       <>
-        <PlanYes subject={course.code} plan={course} keepAhead={course.keepAhead} />
+        <PlanYes subject={course.code} plan={course} keepAhead={course.keepAhead} goalDate={course.goalDate} />
         {course.more !== null && <MorePages course={course} more={course.more} underPlan />}
       </>
     );

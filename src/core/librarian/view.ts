@@ -10,6 +10,7 @@ import type {
   CoursePlan,
   CoursesView,
   CourseStage,
+  GoalDate,
   MoreCourse,
   MoreStage,
   PlanConcept,
@@ -33,6 +34,8 @@ import { materialRows, readableBy, usesInForce } from "../materials/uses.ts";
 import { materialNeeds } from "../materials/view.ts";
 import { NO_MATERIAL_NEEDS } from "../../shared/materials.ts";
 import { studyDayOf } from "../study-day.ts";
+import { dayNumber } from "../review/days.ts";
+import { readGoals, type GoalSetting } from "../review/inputs.ts";
 import { timetableNeeds } from "../timetable/view.ts";
 import { ownPageIds } from "../sources/own-pages.ts";
 import { conceptsOf } from "./plan.ts";
@@ -169,6 +172,15 @@ function planPartView(
 }
 
 /** A course's sections after its yes, each with whether its concepts count as studied before (studied.ts). */
+/** The nearest goal with a date ahead that is ticked for the course; a goal whose day is today leaves no day to study in. */
+function nearestGoalDate(goals: readonly GoalSetting[], subject: string, today: string): GoalDate | null {
+  const dated = goals.filter((g) => !g.done && g.dueDate !== null && g.dueDate > today && g.subjects.includes(subject));
+  const nearest = dated.sort((a, b) => (a.dueDate as string).localeCompare(b.dueDate as string))[0];
+  if (nearest === undefined) return null;
+  const dueDate = nearest.dueDate as string;
+  return { name: nearest.name, dueDate, days: dayNumber(dueDate) - dayNumber(today) };
+}
+
 function studiedSectionsView(db: StudyDb, subject: string): StudiedSectionView[] {
   const studied = studiedConceptKeys(db, subject);
   return courseSections(db, subject).map((s) => {
@@ -281,6 +293,7 @@ export function coursesView(db: StudyDb, sources?: SourceStore, _notes?: NoteSto
   const pending = pendingNotes(all);
   const started = startedNoteIds(db);
   const today = studyDayOf(new Date());
+  const goals = readGoals(db);
   const subjects: SubjectCourse[] = planRows(db).map((plan) => {
     const rows = all.filter((r) => r.subject === plan.subject);
     const forward = plan.plan?.forwardLinks ?? [];
@@ -301,6 +314,7 @@ export function coursesView(db: StudyDb, sources?: SourceStore, _notes?: NoteSto
       ahead: plan.status === "approved" ? aheadCount(rows, started) : 0,
       studiedSections: plan.status === "approved" ? studiedSectionsView(db, plan.subject) : [],
       keepAhead: info.get(plan.subject)?.in_class === 1 ? null : NOTES_AHEAD,
+      goalDate: info.get(plan.subject)?.in_class === 1 ? null : nearestGoalDate(goals, plan.subject, today),
       refine: refineView(db, sources, plan.subject, "course"),
       more: more === null ? null : moreView(db, more, sources, new Map(rows.map((r) => [r.key, r.title]))),
       materials: sources === undefined ? NO_MATERIAL_NEEDS : materialNeeds(db, sources, plan.subject, sorting),

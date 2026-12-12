@@ -20,6 +20,7 @@ import { conceptRows } from "../librarian/state.ts";
 import { goalCovers, readGoals, type GoalSetting } from "../review/inputs.ts";
 import { updateGoal } from "../review/goals.ts";
 import { studyDayOf } from "../study-day.ts";
+import { LESSON_MINUTES } from "../../shared/courses.ts";
 import { KIND_PRESETS } from "../../shared/goals.ts";
 import {
   SCHEDULE_COLORS,
@@ -47,9 +48,9 @@ import { allEntries, rungsOf, sectionRun, type EntryRow } from "./store.ts";
 
 /**
  * The minutes a lesson is counted at when the plan has no estimate for it (a concept that needed no lesson when the plan was made, such
- * as one whose studied-before mark was taken off since). Provisional, not measured: no lesson's length has been timed in the app yet.
+ * as one whose studied-before mark was taken off since): the app's one figure for a lesson (shared/courses.ts).
  */
-export const LESSON_MINUTES_FALLBACK = 15;
+export const LESSON_MINUTES_FALLBACK = LESSON_MINUTES;
 
 export interface SchedulesDeps {
   db: StudyDb;

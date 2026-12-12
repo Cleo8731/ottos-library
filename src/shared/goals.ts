@@ -224,3 +224,7 @@ export const GOALS_CHANNELS = {
   getConceptSkip: "otto:get-concept-skip",
   backToNormal: "otto:back-to-normal",
 } as const;
+
+/** What ticking a goal for a course does, for the "?" beside the ticks on every page that has them. */
+export const GOAL_TICK_ABOUT =
+  "The app plans a course for the goals ticked for it, and reads your other goals only as background. A ticked goal with a date also brings that course's reviews up to the goal's level by the date.";

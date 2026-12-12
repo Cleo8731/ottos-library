@@ -337,6 +337,25 @@ export interface RefineView {
   addsOnly: boolean;
 }
 
+/** A goal's date as a course's yes page reads it: the goal's name, its day and how many days are left before it. */
+export interface GoalDate {
+  name: string;
+  dueDate: string;
+  days: number;
+}
+
+/** The minutes one lesson is counted at. Provisional, not measured: no lesson's length has been timed in the app yet. */
+export const LESSON_MINUTES = 15;
+
+/**
+ * The pace a date asks for: how many lessons a day it takes to have every lesson before the date, or how many a week when that
+ * is under one a day. It is rounded up, since a pace rounded down would not get there.
+ */
+export function lessonPace(lessons: number, days: number): { count: number; per: "day" | "week" } {
+  const perDay = lessons / Math.max(1, days);
+  return perDay >= 1 ? { count: Math.ceil(perDay), per: "day" } : { count: Math.min(lessons, Math.ceil(perDay * 7)), per: "week" };
+}
+
 /** What a plan's yes page shows: the course's own, or the plan for pages added later. */
 export interface PlanPartView {
   /** The plan's summary line. */
@@ -386,6 +405,11 @@ export interface SubjectCourse extends PlanPartView {
   ahead: number;
   /** How many notes the app keeps written ahead of the user in this course (the Librarian's NOTES_AHEAD); null when every note is written at once (a course learned in class). */
   keepAhead: number | null;
+  /**
+   * The nearest goal with a date ahead that is ticked for this course, with the days from today to the day before it, for the
+   * pace line beside the yes button; null when there is none, or the course is learned in class and needs no lessons.
+   */
+  goalDate: GoalDate | null;
   /** The plan for pages added later, while one is open; null otherwise. */
   more: MoreCourse | null;
   /** The course's sections with their "Studied before" marks, once the plan has its yes; empty before. */

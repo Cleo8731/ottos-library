@@ -43,7 +43,7 @@ export function goalsForCourse(goals: readonly LearnerGoal[], subject: string): 
 }
 
 /** What a planner is told when some goals are marked for its course and some are not. */
-const FOR_THIS_COURSE_RULE = `The goals marked "for this course" are the ones the learner tied to this course: plan for them. The other goals are for other courses: use them only as background, where they plainly bear on this course.`;
+const FOR_THIS_COURSE_RULE = `The goals marked "for this course" are the ones the learner tied to this course: plan for them. The other goals are not tied to this course: use them only as background, where they plainly bear on this course.`;
 
 /** The learner's goals as prompt lines, in their order. A course with no goal tied to it reads them all as before, with no mark. */
 export function goalLines(goals: readonly PromptGoal[], today: string): string[] {

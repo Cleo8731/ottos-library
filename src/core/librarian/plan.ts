@@ -12,9 +12,9 @@ const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
  * The most concepts a plan may have, for a Taught course, an imported one and a refine alike: only a
- * guard against a runaway answer, never a target. The size of a course is whatever the learner's goal,
- * its date and what they know call for (a Taught course), or whatever their pages hold (an imported
- * one), and the learner drops what they do not want on the yes page. The largest real case measured: 202
+ * guard against a runaway answer, never a target. The size of a course is the whole subject it is named
+ * for (a Taught course), or whatever their pages hold (an imported one); no goal makes it smaller, and
+ * the learner drops what they do not want on the yes page. The largest real case measured: 202
  * concepts from 42 pages (2026-11-26). A plan over the guard is not thrown away: it is kept whole and shown, with a line
  * saying so (repair.ts).
  */
@@ -155,7 +155,7 @@ export const studiedBeforeField = z
   );
 
 export const planSchema = z.object({
-  summary: z.string().min(20).describe("What the course covers, how many concepts it has and why that is a sensible size for the learner's goal and date."),
+  summary: z.string().min(20).describe("What the course covers and how many concepts it has, in plain words to the learner."),
   references: z.array(z.object({ title: z.string().min(2), url: z.string().min(8) })).min(1).describe("The tables of contents and syllabi you used as references."),
   sections: z
     .array(z.object({ title: z.string().min(2), concepts: z.array(conceptSchema).min(1), studiedBefore: studiedBeforeField }))
