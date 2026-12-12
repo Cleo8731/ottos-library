@@ -81,10 +81,10 @@ export const JOBS = {
   probe: { model: "claude-opus-5-5", effort: "high" },
   reteach: { model: "claude-opus-5-5", effort: "high" },
   // Describe it (PD-41, P-18, PD-32): reads what a test covers against a course plan and ticks sections and concepts, for the user to check.
-  // Haiku 5.5 at medium effort by default (the user, 2026-12-01); a short read of a few
+  // Haiku 5.5 at high effort by default (the user, 2026-12-11); a short read of a few
   // lines or one topic sheet against a plan, whose ticks the user checks before saving, and code checks every tick against the plan.
   // The call layer's default time limit: no Describe it has been timed with a real model yet.
-  goal_scope: { model: "claude-haiku-5-5", effort: "medium" },
+  goal_scope: { model: "claude-haiku-5-5", effort: "high" },
   // Only the opt-in smoke script (npm run smoke:claude) uses this one: a tiny, cheap call.
   smoke_test: { model: "claude-haiku-5-5", effort: "low" },
 } as const satisfies Record<string, JobSetting>;

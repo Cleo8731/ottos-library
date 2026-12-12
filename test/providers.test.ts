@@ -46,7 +46,7 @@ test("each of Claude's models has a stand-in on the other providers: the newest 
   assert.deepEqual(on("goal_scope"), ["claude-haiku-5-5", "gpt-6.1-terra", "gemini-4-hydrogen"]);
   // The effort and the time limit are the job's own.
   assert.deepEqual(defaultSetting("course_planner", "gemini"), { model: "gemini-4-neon", effort: "high", timeoutMs: 7_200_000 });
-  assert.deepEqual(defaultSetting("goal_scope", "codex"), { model: "gpt-6.1-terra", effort: "medium" });
+  assert.deepEqual(defaultSetting("goal_scope", "codex"), { model: "gpt-6.1-terra", effort: "high" });
   // A level the stand-in does not offer becomes the highest one below it.
   const neon = GEMINI_MODELS_KNOWN.find((m) => m.id === "gemini-4-neon");
   assert.ok(neon !== undefined);

@@ -432,7 +432,7 @@ const good = (over: Partial<ScopeReadAnswer> = {}): Record<string, unknown> => (
 test("Describe it ticks sections and concepts of the plan from the user's words, saves nothing, and runs on Haiku 5.5 by default", async () => {
   const { s, model } = describing(() => good());
   try {
-    assert.deepEqual([JOBS.goal_scope.model, JOBS.goal_scope.effort], ["claude-haiku-5-5", "medium"]);
+    assert.deepEqual([JOBS.goal_scope.model, JOBS.goal_scope.effort], ["claude-haiku-5-5", "high"]);
     const before = s.db.prepare("SELECT COUNT(*) AS n FROM goal_subjects").get() as { n: number };
     const result = await describeScope({ db: s.db, clock: clock(), call: { query: model } }, { subject: "cd", text: "chapters 9 to 14, no IS-LM, and the money supply", file: null });
     assert.ok(result.ok);

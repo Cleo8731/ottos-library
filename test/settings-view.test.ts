@@ -77,9 +77,9 @@ test("the jobs are the rows of one table, in view under the group names Library,
   assert.deepEqual(names("Learn"), ["Lesson writing"]);
   assert.deepEqual(names("Review"), ["Review question writing", "Probing conversation", "Re-teaching", "Reading a goal&#x27;s scope"]);
   assert.deepEqual(names("Practice"), ["Practice planning", "Reading problems from files", "Practice item writing", "Practice hints", "Practice judging", "Practice schedules"]);
-  // Reading a goal's scope (Describe it) starts on Haiku 5.5 at medium effort (the user, 2026-12-01).
+  // Reading a goal's scope (Describe it) starts on Haiku 5.5 at high effort (the user, 2026-12-11).
   assert.match(html, /<select id="model-goal_scope"[^>]*>[\s\S]*?<option value="claude-haiku-5-5" selected="">Haiku 5\.5<\/option>/);
-  assert.match(html, /<select id="effort-goal_scope"[^>]*>[\s\S]*?<option value="medium" selected="">Medium<\/option>/);
+  assert.match(html, /<select id="effort-goal_scope"[^>]*>[\s\S]*?<option value="high" selected="">High<\/option>/);
   // The other three Review jobs start on Opus 5.5 at high effort.
   for (const job of ["review_writer", "probe", "reteach"]) {
     assert.match(html, new RegExp(String.raw`<select id="model-${job}"[^>]*>[\s\S]*?<option value="claude-opus-5-5" selected="">Opus 5.5</option>`));
