@@ -35,7 +35,7 @@ import { libraryIndex, readNoteTool } from "./library-index.ts";
 import { conceptsOf, conceptsToWrite } from "./plan.ts";
 import { runPlanner, planSize, type PlanSize } from "./planner.ts";
 import { carriedEdits, mergedPlan, refineMarks, runRefine as runRefinePlanner, runTaughtMore } from "./refine.ts";
-import { choicesOf, type PassageNote, type PromptGoal } from "./sifting.ts";
+import { choicesOf, goalsForCourse, type PassageNote, type PromptGoal } from "./sifting.ts";
 import { courseSections } from "./sections.ts";
 import { markConceptStudied, markStudied, startIfStudied, studiedConceptKeys, studiedMarks } from "./studied.ts";
 import { setInClass, startIfInClass, type ClassEffect } from "./in-class.ts";
@@ -1060,7 +1060,7 @@ export class Librarian {
     if (learner === null) throw new Error("the first run is not done");
     const subjectInfo = learner.subjects.find((s) => s.code === subject);
     if (subjectInfo === undefined) throw new Error(`no subject ${subject}`);
-    const goals = this.goalsOf(learner);
+    const goals = this.goalsOf(learner, subject);
     const own = this.ownPages(subject);
     const imported = subjectInfo.mode === "course";
     // Gap files only fill gaps and a syllabus only lists topics, so an imported course needs course material of its own to be made from.
@@ -1118,7 +1118,7 @@ export class Librarian {
     const index = libraryIndex(this.o.db, this.o.notes);
     const readNote = readNoteTool(this.o.db, this.o.notes);
     const otherPages = own.filter((p) => !pages.some((q) => q.id === p.id));
-    const goals = this.goalsOf(learner);
+    const goals = this.goalsOf(learner, subject);
     const soFar = this.courseSoFar(subject);
     const result = imported
       ? await runMorePlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, goals, index, pages, size: importedSize(this.o.planSize), soFar, text: row.text, otherPages })
@@ -1179,7 +1179,7 @@ export class Librarian {
       {
         learner,
         subject: subjectInfo,
-        goals: this.goalsOf(learner),
+        goals: this.goalsOf(learner, subject),
         index: libraryIndex(this.o.db, this.o.notes),
         text: refine.text,
         newPages,
@@ -1230,9 +1230,9 @@ export class Librarian {
     };
   }
 
-  /** All the learner's goals, in their order: every subject serves all of them. */
-  private goalsOf(learner: LearnerContext): PromptGoal[] {
-    return learner.goals.map((g) => ({ name: g.name, description: g.description, dueDate: g.dueDate, kind: g.kind, covers: g.covers }));
+  /** All the learner's goals, in their order, each marked when the user tied it to this subject (`goalsForCourse`). */
+  private goalsOf(learner: LearnerContext, subject: string): PromptGoal[] {
+    return goalsForCourse(learner.goals, subject);
   }
 
   // ---- Writing -----------------------------------------------------------------------
@@ -1373,7 +1373,7 @@ export class Librarian {
     const subjectName = learner.subjects.find((s) => s.code === row.subject)?.name ?? row.subject;
     const input: WriterInput = {
       learner,
-      goals: this.goalsOf(learner),
+      goals: this.goalsOf(learner, row.subject),
       subjectName,
       noteId: row.noteId,
       title: row.title,

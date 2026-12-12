@@ -45,7 +45,7 @@ export type { LibraryIndexEntry };
 export interface PlannerInput {
   learner: LearnerContext;
   subject: LearnerSubject;
-  /** All the learner's goals, in their order. */
+  /** All the learner's goals, in their order, each marked when the user tied it to this subject (`goalsForCourse`). */
   goals: PromptGoal[];
   index: LibraryIndexEntry[];
   size: PlanSize;
@@ -82,7 +82,7 @@ How you plan:
 - The learner reads the summary and each depth reason on the page where they say yes, so write them to the learner in plain words, as "you" ("You already read French daily, so..."), not as "the learner".
 - Where an earlier concept should deliberately set up a detail, example or notation that a later concept needs, list it as a forward link, in the words both notes will use.
 - Size the course from the learner's goals, their dates and what they already know. Plan the ideas the goals need and that the learner does not know yet; a goal with a near date, or one that uses few ideas, calls for a smaller course than a goal of knowing the whole subject. There is no fixed number of concepts.
-- Serve all the learner's goals: put first what the goals need most directly, and where goals compete, the first goal wins.
+- Serve the learner's goals, first the ones marked for this course when some are: put first what they need most directly, and where goals compete, the first goal wins.
 
 ${STUDIED_RULE}
 

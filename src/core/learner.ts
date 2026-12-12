@@ -23,6 +23,8 @@ export interface LearnerGoal {
   kind: GoalKind;
   /** In words, what part of a subject the goal covers when it covers only part (PD-41); null when it covers all of each subject it serves. */
   covers: string | null;
+  /** The codes of the subjects the user tied it to (its course ticks, RD-53); a planner of one of them marks it (`goalsForCourse`). */
+  subjects: string[];
 }
 
 export interface LearnerSubject {
@@ -45,10 +47,14 @@ export function learnerContext(db: StudyDb): LearnerContext | null {
   if (learner === undefined) return null;
   const goals = db.prepare("SELECT id, name, description, due_date, kind FROM goals WHERE done_at IS NULL ORDER BY position").all() as { id: number; name: string; description: string; due_date: string | null; kind: GoalKind }[];
   const covers = coverageWords(db);
+  const tied = new Map<number, string[]>();
+  for (const l of db.prepare("SELECT goal_id, subject_code FROM goal_subjects ORDER BY subject_code").all() as { goal_id: number; subject_code: string }[]) {
+    tied.set(l.goal_id, [...(tied.get(l.goal_id) ?? []), l.subject_code]);
+  }
   const subjects = db.prepare("SELECT code, name, mode FROM subjects ORDER BY position").all() as { code: string; name: string; mode: SubjectMode }[];
   return {
     aboutMe: learner.about_me,
-    goals: goals.map((g) => ({ id: g.id, name: g.name, description: g.description, dueDate: g.due_date, kind: g.kind, covers: covers.get(g.id) ?? null })),
+    goals: goals.map((g) => ({ id: g.id, name: g.name, description: g.description, dueDate: g.due_date, kind: g.kind, covers: covers.get(g.id) ?? null, subjects: tied.get(g.id) ?? [] })),
     subjects: subjects.map((s) => ({ code: s.code, name: s.name, mode: s.mode })),
   };
 }

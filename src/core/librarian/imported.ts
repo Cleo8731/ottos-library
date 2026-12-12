@@ -45,7 +45,7 @@ export interface CourseSoFar {
 export interface ImportedInput {
   learner: LearnerContext;
   subject: LearnerSubject;
-  /** All the learner's goals, in their order. */
+  /** All the learner's goals, in their order, each marked when the user tied it to this subject (`goalsForCourse`). */
   goals: PromptGoal[];
   index: LibraryIndexEntry[];
   /** The pages this plan reads. */

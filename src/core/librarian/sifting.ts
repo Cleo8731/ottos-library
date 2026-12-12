@@ -11,6 +11,7 @@
 // Code does not check that a passage's first words are in the file; the model is trusted.
 import type { CoursePlan, PlanEdits } from "../../shared/courses.ts";
 import { goalDetailParts, goalWords, type GoalKind } from "../../shared/goals.ts";
+import type { LearnerGoal } from "../learner.ts";
 
 /** The planner's rules for sifting; shared by the planners that read the learner's files. */
 export const SIFTING_RULES = `Sifting the learner's files. A file can hold padding beside the material. Read each file through (read_source), not only the parts a search finds, so that you can judge its passages. Judge every passage against what this learner wants to learn: their goals, their About me and the subject.
@@ -29,16 +30,31 @@ export interface PromptGoal {
   dueDate: string | null;
   kind?: GoalKind | undefined;
   covers?: string | null | undefined;
+  /** For a planner of one course: true when the user tied the goal to that course (`goalsForCourse`). */
+  forThisCourse?: boolean | undefined;
 }
 
-/** The learner's goals as prompt lines, in their order. */
+/**
+ * The goals as a planner of one course reads them: all of them, in their order, each marked when the user tied it to that course
+ * (the user, 2026-12-12). A planner reads every goal, so a goal for another course can still inform this one as background.
+ */
+export function goalsForCourse(goals: readonly LearnerGoal[], subject: string): PromptGoal[] {
+  return goals.map((g) => ({ name: g.name, description: g.description, dueDate: g.dueDate, kind: g.kind, covers: g.covers, forThisCourse: g.subjects.includes(subject) }));
+}
+
+/** What a planner is told when some goals are marked for its course and some are not. */
+const FOR_THIS_COURSE_RULE = `The goals marked "for this course" are the ones the learner tied to this course: plan for them. The other goals are for other courses: use them only as background, where they plainly bear on this course.`;
+
+/** The learner's goals as prompt lines, in their order. A course with no goal tied to it reads them all as before, with no mark. */
 export function goalLines(goals: readonly PromptGoal[], today: string): string[] {
   if (goals.length === 0) return ["Their goals: (none written)"];
   const lines = goals.map((g, i) => {
-    const notes = [...(g.dueDate === null ? [] : [`their date: ${g.dueDate}`]), ...goalDetailParts(g)];
+    const notes = [...(g.forThisCourse === true ? ["for this course"] : []), ...(g.dueDate === null ? [] : [`their date: ${g.dueDate}`]), ...goalDetailParts(g)];
     return `${i + 1}. ${goalWords(g)}${notes.length === 0 ? "" : ` (${notes.join("; ")})`}`;
   });
-  return [goals.length === 1 ? "Their goal:" : "Their goals, in their order (the first wins when two things compete):", ...lines, `(Today is ${today}.)`];
+  const marked = goals.filter((g) => g.forThisCourse === true).length;
+  const rule = marked > 0 && marked < goals.length ? [FOR_THIS_COURSE_RULE] : [];
+  return [goals.length === 1 ? "Their goal:" : "Their goals, in their order (the first wins when two things compete):", ...lines, `(Today is ${today}.)`, ...rule];
 }
 
 export interface PassageChoice {

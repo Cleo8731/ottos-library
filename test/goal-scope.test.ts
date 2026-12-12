@@ -17,7 +17,7 @@ import { coverageWords } from "../src/core/review/scope.ts";
 import { scopeReadProblems, scopeOfAnswer, type ScopeReadAnswer } from "../src/core/review/scope-reader.ts";
 import { addDays } from "../src/core/review/days.ts";
 import { learnerContext } from "../src/core/learner.ts";
-import { goalLines } from "../src/core/librarian/sifting.ts";
+import { goalLines, goalsForCourse } from "../src/core/librarian/sifting.ts";
 import { lessonLearner } from "../src/core/teach/learner-context.ts";
 import { JOBS } from "../src/core/calls/jobs.ts";
 import { entryTarget, loadTargetContext } from "../src/core/practice/targets.ts";
@@ -369,6 +369,35 @@ test("the writers are given each goal's kind, and what part of a subject it cove
     assert.match(lines.join("\n"), /2\. Read for fun$/m, "an Other goal that covers all is written as it was");
     assert.match(lessonLearner(s.db).goal, /^Test 2 \(by 2026-12-20; kind: exam; covers only part of CD: /);
     assert.match(lessonLearner(s.db).goal, /\nRead for fun$/);
+  } finally {
+    s.dispose();
+  }
+});
+
+test("a planner of one course reads every goal, and the goals tied to that course are marked for it", () => {
+  const s = tempStudy();
+  try {
+    s.db.prepare("INSERT INTO learner (id, about_me, created_at) VALUES (1, 'me', '2026-11-01T00:00:00Z')").run();
+    courseOf(s.db, "cd", { Searching: [1] });
+    courseOf(s.db, "la", { Vectors: [1] });
+    courseOf(s.db, "fr", { Verbs: [1] });
+    addGoalCore(s.db, { name: "Interviews", description: "Explain and apply it", dueDate: null, level: "strong", putFirst: false, kind: "interview", subjects: ["cd"] }, clock());
+    addGoalCore(s.db, { name: "Matrices", description: "", dueDate: "2027-01-11", level: "strong", putFirst: false, subjects: ["la", "cd"] }, clock());
+    const goals = learnerContext(s.db)?.goals ?? [];
+    assert.deepEqual(goals.map((g) => g.subjects), [["cd"], ["cd", "la"]]);
+
+    const forLa = goalLines(goalsForCourse(goals, "la"), TODAY);
+    assert.equal(forLa[1], "1. Interviews: Explain and apply it (kind: interview)", "a goal for another course is still read, unmarked");
+    assert.equal(forLa[2], "2. Matrices (for this course; their date: 2027-01-11)");
+    assert.match(forLa.at(-1) ?? "", /^The goals marked "for this course" are the ones the learner tied to this course: plan for them\./);
+
+    const forCd = goalLines(goalsForCourse(goals, "cd"), TODAY);
+    assert.deepEqual(forCd.slice(1, 3), ["1. Interviews: Explain and apply it (for this course; kind: interview)", "2. Matrices (for this course; their date: 2027-01-11)"]);
+    assert.ok(!forCd.some((l) => l.startsWith("The goals marked")), "every goal is tied to it, so there is nothing to tell apart");
+
+    const forFr = goalLines(goalsForCourse(goals, "fr"), TODAY);
+    assert.deepEqual(forFr, goalLines(goals.map((g) => ({ ...g, forThisCourse: false })), TODAY));
+    assert.ok(!forFr.some((l) => l.includes("for this course")), "a course with no goal tied to it reads them all as before");
   } finally {
     s.dispose();
   }

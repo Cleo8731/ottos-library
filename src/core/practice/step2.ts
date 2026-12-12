@@ -6,7 +6,7 @@
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import { openCodeTool, withCodeRules } from "../containers/code-tool.ts";
 import type { LearnerContext, LearnerSubject } from "../learner.ts";
-import { goalLines } from "../librarian/sifting.ts";
+import { goalLines, goalsForCourse } from "../librarian/sifting.ts";
 import { studyDayOf } from "../study-day.ts";
 import type { PageDeps } from "../sources/page.ts";
 import { CHECK_LABEL, WORKSPACE_LABEL, type Allowed, type Recipe, type RungSpec } from "../../shared/practice.ts";
@@ -120,7 +120,7 @@ export function step2Prompt(input: Step2Input): string {
   lines.push(`Plan the ladders of the section "${section}" of ${subject.name} (subject code ${subject.code}).`, "");
   lines.push("The learner, in their own words (About me):");
   lines.push(learner.aboutMe.trim() === "" ? "(They wrote nothing.)" : learner.aboutMe.trim());
-  lines.push("", ...goalLines(learner.goals, studyDayOf(new Date())), "");
+  lines.push("", ...goalLines(goalsForCourse(learner.goals, subject.code), studyDayOf(new Date())), "");
   lines.push("What the learner allows:");
   lines.push(`- outside sites: ${allowed.outsideSites ? "yes" : "no"}; code box: ${allowed.codeBox ? `yes (${allowed.languages.join(", ")})` : "no"}; paper: ${allowed.paper ? "yes" : "no"}; microphone: ${allowed.microphone ? "yes" : "no"}`);
   if (input.words.trim() !== "") lines.push(`- how they want to practise: ${input.words.trim()}`);
