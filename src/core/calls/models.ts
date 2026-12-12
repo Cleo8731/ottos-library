@@ -2,7 +2,7 @@
 // SDK, OpenAI's models through the Codex command-line tool, or Google's through the Antigravity
 // command-line tool (`agy`). A model's id tells the provider: Claude's ids start with "claude-",
 // Gemini's with "gemini-", and every other id is a Codex model.
-import { providerOfModel, type ProviderName } from "../../shared/settings.ts";
+import { nameFromModelId, providerOfModel, type ProviderName } from "../../shared/settings.ts";
 
 /** The levels of thinking effort a model may offer; each model supports some of them. */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
@@ -22,8 +22,11 @@ export interface ModelChoice {
 
 const CLAUDE_EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
-/** Claude's models for the Settings screen (their effort levels are the ones the Agent SDK reports). */
-export const CLAUDE_MODELS: readonly ModelChoice[] = [
+/**
+ * Claude's current models when this was written, with the effort levels the Agent SDK reports for them. The app asks the Agent SDK
+ * for the list the user's sign-in offers (`parseClaudeModels`) and uses this one only until it has answered once.
+ */
+export const CLAUDE_MODELS_KNOWN: readonly ModelChoice[] = [
   { id: "claude-fable-5-2", label: "Fable 5.2", provider: "claude", efforts: CLAUDE_EFFORTS },
   { id: "claude-opus-5-5", label: "Opus 5.5", provider: "claude", efforts: CLAUDE_EFFORTS },
   { id: "claude-sonnet-5-5", label: "Sonnet 5.5", provider: "claude", efforts: CLAUDE_EFFORTS },
@@ -66,7 +69,65 @@ export const GEMINI_MODELS_KNOWN: readonly ModelChoice[] = [
 ];
 
 /** Every model the app knows without asking a tool. */
-export const MODELS_KNOWN: readonly ModelChoice[] = [...CLAUDE_MODELS, ...CODEX_MODELS_KNOWN, ...GEMINI_MODELS_KNOWN];
+export const MODELS_KNOWN: readonly ModelChoice[] = [...CLAUDE_MODELS_KNOWN, ...CODEX_MODELS_KNOWN, ...GEMINI_MODELS_KNOWN];
+
+/** Each provider's list as the app knows it without asking: what it shows until the provider has said what the sign-in offers. */
+export const KNOWN_BY_PROVIDER: Readonly<Record<Provider, readonly ModelChoice[]>> = { claude: CLAUDE_MODELS_KNOWN, codex: CODEX_MODELS_KNOWN, gemini: GEMINI_MODELS_KNOWN };
+
+/** Claude's families, strongest first: the order Claude's models are listed in. */
+const CLAUDE_FAMILIES = ["fable", "opus", "sonnet", "haiku"] as const;
+
+/**
+ * The models the Agent SDK lists for the sign-in (`supportedModels()`), one entry for each model. Some rows are names for another row's
+ * model ("default" and "opus" both stand for Opus 5.5); each is counted once, by the model it stands for, under the model's own name.
+ * A model with no effort levels (the SDK listed Haiku 4.5 so on 2026-12-11) is left out, because every job runs at an effort. The list
+ * is ordered by family, strongest first, and newest first within a family. Returns an empty list for anything that is not that list.
+ */
+export function parseClaudeModels(rows: unknown): ModelChoice[] {
+  if (!Array.isArray(rows)) return [];
+  const byId = new Map<string, ModelChoice>();
+  for (const row of rows as Record<string, unknown>[]) {
+    if (row === null || typeof row !== "object") continue;
+    const id = typeof row["resolvedModel"] === "string" ? row["resolvedModel"] : row["value"];
+    if (!isModelId(id) || !id.startsWith("claude-")) continue;
+    const efforts = Array.isArray(row["supportedEffortLevels"]) ? EFFORTS.filter((e) => (row["supportedEffortLevels"] as unknown[]).includes(e)) : [];
+    if (efforts.length === 0) continue;
+    // The "default" row's name is "Default (recommended)": the model's own name comes from the row that names it.
+    const shown = typeof row["displayName"] === "string" ? row["displayName"].trim() : "";
+    const label = shown !== "" && !/^default\b/i.test(shown) ? shown : undefined;
+    const kept = byId.get(id);
+    if (kept === undefined) byId.set(id, { id, label: label ?? nameFromModelId(id) ?? id, provider: "claude", efforts });
+    else if (label !== undefined && kept.label !== label) byId.set(id, { ...kept, label });
+  }
+  const family = (id: string): number => {
+    const at = CLAUDE_FAMILIES.findIndex((f) => familyOf(id) === f);
+    return at < 0 ? CLAUDE_FAMILIES.length : at;
+  };
+  return [...byId.values()].sort((a, b) => family(a.id) - family(b.id) || compareVersions(versionOf(b.id), versionOf(a.id)));
+}
+
+/** A model id's numbers in order: "gpt-6.2-astra" is [6, 2], "claude-opus-5-5" is [5, 5], "gemini-4-neon" is [4]. */
+function versionOf(id: string): number[] {
+  return id.split(/[-.]/).filter((part) => /^\d+$/.test(part)).map(Number);
+}
+
+/** Below zero when version a is older than b, zero when they are the same, above zero when a is newer. */
+function compareVersions(a: readonly number[], b: readonly number[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/**
+ * A model id's family word: the one word in it besides the maker's ("opus" in "claude-opus-5-5", "astra" in "gpt-6.2-astra").
+ * Undefined for an id with more words than that ("gpt-6.2-sol-mini"), which belongs to no family.
+ */
+function familyOf(id: string): string | undefined {
+  const words = id.split("-").filter((part) => !/^\d+(?:\.\d+)*$/.test(part));
+  return words.length === 2 ? words[1] : undefined;
+}
 
 export const providerOf = providerOfModel;
 
@@ -95,27 +156,22 @@ export function parseAgyModels(text: string): ModelChoice[] {
 }
 
 /**
- * The newest model of a family in a list: of the ids that end in the family's word ("astra", "neon"), the one with the highest
- * version number ("gpt-6.2-astra" before "gpt-6-astra"). Undefined when the list holds none.
+ * The newest model of a family in a list: of the ids whose family word is the family's ("astra", "neon", "opus"), the one with the
+ * highest version number ("gpt-6.2-astra" before "gpt-6-astra", "claude-opus-5-5" before "claude-opus-4-8"). Undefined when the list
+ * holds none.
  */
 export function latestModel(list: readonly ModelChoice[], family: string): ModelChoice | undefined {
-  const version = (id: string): number[] => (/-(\d+(?:\.\d+)*)-/.exec(id)?.[1] ?? "0").split(".").map(Number);
   let best: ModelChoice | undefined;
   for (const m of list) {
-    if (!m.id.endsWith(`-${family}`)) continue;
-    if (best === undefined) {
-      best = m;
-      continue;
-    }
-    const a = version(m.id);
-    const b = version(best.id);
-    for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      if ((a[i] ?? 0) === (b[i] ?? 0)) continue;
-      if ((a[i] ?? 0) > (b[i] ?? 0)) best = m;
-      break;
-    }
+    if (familyOf(m.id) !== family) continue;
+    if (best === undefined || compareVersions(versionOf(m.id), versionOf(best.id)) > 0) best = m;
   }
   return best;
+}
+
+/** The family a Claude model id belongs to ("opus" for "claude-opus-5-5"), or undefined for an id that is not one of Claude's. */
+export function claudeFamilyOf(id: string): string | undefined {
+  return id.startsWith("claude-") ? familyOf(id) : undefined;
 }
 
 /** The effort a model runs at when asked for `effort`: that level when the model offers it, else the highest level it offers below it. */

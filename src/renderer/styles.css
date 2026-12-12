@@ -2444,10 +2444,27 @@ input[type="radio"]:disabled:checked {
   font-size: var(--fs-2);
   line-height: var(--lh-ui);
   text-align: left;
-  /* Three providers' models are a long list: the menu stays inside the window and scrolls in itself. */
-  max-height: 70vh;
-  overflow-y: auto;
+  /* Two columns: the models, and beside them the effort and the note, which stay in view while the models scroll. The panel is as
+     wide as the two, not as the button it hangs from. */
+  width: max-content;
+  grid-template-columns: max-content max-content;
+  align-items: start;
+  column-gap: var(--s5);
+}
+
+/* Every model each sign-in offers is a long list: it stays inside the window and scrolls in itself, under its heading. */
+.model-menu-list {
+  display: grid;
+  gap: 2px;
+  max-height: min(60vh, 520px);
+  overflow: hidden auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.model-menu-side {
+  display: grid;
+  gap: var(--s3);
 }
 
 .model-menu[data-align="left"] .model-menu-panel {

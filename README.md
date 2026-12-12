@@ -4,7 +4,7 @@ A Windows desktop study app for one person: you name a subject and your goals, a
 
 You give it a subject, such as "System design", and any course material you already have: HTML, Markdown, text, PDF, Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) files, or a zip or folder of them. The app plans the course as a list of concepts and shows the plan for your yes. It then writes a note for each concept, with numbered sources, and a lesson with questions. From your answers it works out each day which concepts to review and which problems to practise. You spend your study time recalling and solving, instead of making flashcards and choosing problems yourself.
 
-Windows 11 (x64) · needs Git and a claude.ai plan that includes Claude Code · one person, one computer · v0.9.2, experimental
+Windows 11 (x64) · needs Git and a claude.ai plan that includes Claude Code · one person, one computer · v0.10.0, experimental
 
 [Install](#install) · [Build it from source](#build-it-from-source) · [Your data](#your-data) · [Limits](#limits) · [Report a problem](#report-a-problem)
 
@@ -24,7 +24,7 @@ Windows 11 (x64) · needs Git and a claude.ai plan that includes Claude Code · 
 - **Goals:** each goal has a kind (Exam, Interview or Other) and an optional date. A goal with a date gets more reviews as the date gets closer.
 
 ## Install
-1. Open the [latest release](https://github.com/Cleo8731/ottos-library/releases/latest) and download `OttosLibrary-Setup-0.9.2.exe` from its **Assets**.
+1. Open the [latest release](https://github.com/Cleo8731/ottos-library/releases/latest) and download `OttosLibrary-Setup-0.10.0.exe` from its **Assets**.
 2. Open the downloaded file. Windows SmartScreen shows **Windows protected your PC**, because the installer is not code-signed. Select **More info**, then **Run anyway**.
 3. The installer asks no questions. When it finishes, the app opens on its first run (below).
 
@@ -51,7 +51,7 @@ npm install
 npm run dist
 ```
 
-`npm run dist` writes the installer to `dist\OttosLibrary-Setup-0.9.2.exe` and an unpacked copy of the app to `dist\win-unpacked`. It publishes nothing.
+`npm run dist` writes the installer to `dist\OttosLibrary-Setup-0.10.0.exe` and an unpacked copy of the app to `dist\win-unpacked`. It publishes nothing.
 
 ## The first run
 1. The app checks for Git. If Git is missing, it shows **Install Git**, which installs Git for Windows through `winget`, Windows' own package manager.

@@ -10,7 +10,7 @@ import type { ProcessExit, ProcessHandle, ProcessStarter } from "../core/process
 import type { SignInStatus } from "../core/calls/sign-in.ts";
 import type { FindGitResult } from "../core/git-program.ts";
 import type { UsageReader } from "../core/calls/usage-reader.ts";
-import { CODEX_MODELS_KNOWN, GEMINI_MODELS_KNOWN, type ModelChoice } from "../core/calls/models.ts";
+import { CODEX_MODELS_KNOWN, GEMINI_MODELS_KNOWN, parseClaudeModels, type ModelChoice } from "../core/calls/models.ts";
 import type { ToolStatus } from "../core/calls/tool-process.ts";
 import type { ToolProvider } from "../shared/settings.ts";
 import { shotsMode } from "./shots-mode.ts";
@@ -31,6 +31,8 @@ export const FAKE_USAGE_ENV = "OTTO_FAKE_USAGE";
  * A tool the list leaves out is asked for real.
  */
 export const FAKE_TOOLS_ENV = "OTTO_FAKE_TOOLS";
+/** "1": Claude's models are the list the Agent SDK gave on 2026-12-11 (FAKE_CLAUDE_ROWS), instead of asking Claude Code. */
+export const FAKE_CLAUDE_MODELS_ENV = "OTTO_FAKE_CLAUDE_MODELS";
 /** How long a fake installer or sign-in waits before it ends, in milliseconds. */
 export const FAKE_WAIT_ENV = "OTTO_FAKE_WAIT_MS";
 /** A wait long enough to photograph the working state (a shot takes about a second), short enough for a tour. */
@@ -46,8 +48,29 @@ export interface Fakes {
   usage: number | null;
   /** What each tool says about itself; a tool not named is asked for real. */
   tools: Partial<Record<ToolProvider, FakeTool>>;
+  /** Claude's models as a fixed list; null asks Claude Code. */
+  claudeModels: (() => Promise<ModelChoice[]>) | null;
   waitMs: number;
 }
+
+const EFFORTS_5 = ["low", "medium", "high", "xhigh", "max"];
+/** The rows the Agent SDK's `supportedModels()` gave on 2026-12-11, cut to the fields the app reads. */
+const FAKE_CLAUDE_ROWS = [
+  { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", supportedEffortLevels: EFFORTS_5 },
+  { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportedEffortLevels: EFFORTS_5 },
+  { value: "fable", resolvedModel: "claude-fable-5-2", displayName: "Fable 5.2", supportedEffortLevels: EFFORTS_5 },
+  { value: "sonnet", resolvedModel: "claude-sonnet-5-5", displayName: "Sonnet 5.5", supportedEffortLevels: EFFORTS_5 },
+  { value: "haiku", resolvedModel: "claude-haiku-5-5", displayName: "Haiku 5.5", supportedEffortLevels: EFFORTS_5 },
+  { value: "claude-fable-5-1", resolvedModel: "claude-fable-5-1", displayName: "Fable 5.1", supportedEffortLevels: EFFORTS_5 },
+  { value: "claude-haiku-4-5-20251001", resolvedModel: "claude-haiku-4-5-20251001", displayName: "Haiku 4.5" },
+  { value: "claude-sonnet-5", resolvedModel: "claude-sonnet-5", displayName: "Sonnet 5", supportedEffortLevels: EFFORTS_5 },
+  { value: "claude-opus-5", resolvedModel: "claude-opus-5", displayName: "Opus 5", supportedEffortLevels: EFFORTS_5 },
+  { value: "claude-fable-5", resolvedModel: "claude-fable-5", displayName: "Fable 5", supportedEffortLevels: EFFORTS_5 },
+  { value: "claude-opus-4-8", resolvedModel: "claude-opus-4-8", displayName: "Opus 4.8", supportedEffortLevels: EFFORTS_5 },
+  { value: "claude-opus-4-7", resolvedModel: "claude-opus-4-7", displayName: "Opus 4.7", supportedEffortLevels: EFFORTS_5 },
+  { value: "claude-opus-4-6", resolvedModel: "claude-opus-4-6", displayName: "Opus 4.6", supportedEffortLevels: ["low", "medium", "high", "max"] },
+  { value: "claude-sonnet-4-6", resolvedModel: "claude-sonnet-4-6", displayName: "Sonnet 4.6", supportedEffortLevels: ["low", "medium", "high", "max"] },
+];
 
 /** A tool's stand-in for Settings and the welcome page: whether it can run, and the models it offers. */
 export interface FakeTool {
@@ -81,6 +104,7 @@ export function fakeSwitches(env: Env, packaged: boolean): Fakes {
     scheduler: allowed && env[FAKE_SCHEDULER_ENV] === "1",
     usage: allowed && env[FAKE_USAGE_ENV] !== undefined && env[FAKE_USAGE_ENV] !== "" && Number.isFinite(used) ? used : null,
     tools: allowed ? fakeTools(env[FAKE_TOOLS_ENV]) : {},
+    claudeModels: allowed && env[FAKE_CLAUDE_MODELS_ENV] === "1" ? () => Promise.resolve(parseClaudeModels(FAKE_CLAUDE_ROWS)) : null,
     waitMs: Number.isFinite(waited) && waited >= 0 && env[FAKE_WAIT_ENV] !== undefined && env[FAKE_WAIT_ENV] !== "" ? waited : DEFAULT_FAKE_WAIT_MS,
   };
 }

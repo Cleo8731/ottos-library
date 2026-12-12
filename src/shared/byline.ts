@@ -3,6 +3,7 @@
 // the app recorded when the text was written; the window turns it into the line with `bylineText`.
 // The line never names a model the app did not record: with no record, it shows only the day, or nothing.
 import type { NoteAuthor } from "./notes.ts";
+import { nameFromModelId } from "./settings.ts";
 
 /** The names Settings > Models shows for the models the app lists (src/core/calls/models.ts keeps the same names; a test compares them). */
 export const MODEL_NAMES: Readonly<Record<string, string>> = {
@@ -22,9 +23,12 @@ export const MODEL_NAMES: Readonly<Record<string, string>> = {
   "gpt-5.6-luna": "GPT-5.6-Luna",
 };
 
-/** The name for a model id. A model the app does not list keeps its id, which is what was recorded. */
+/**
+ * The name for a model id. A model the app does not list is named from its id where its maker's ids follow one pattern ("Opus 4.8"
+ * for "claude-opus-4-8"), since the menus offer every model a sign-in offers; any other keeps its id, which is what was recorded.
+ */
 export function modelName(id: string): string {
-  return MODEL_NAMES[id] ?? id;
+  return MODEL_NAMES[id] ?? nameFromModelId(id) ?? id;
 }
 
 /** Who wrote a text, as far as the app recorded it. */

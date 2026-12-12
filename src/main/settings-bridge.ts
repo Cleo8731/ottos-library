@@ -3,15 +3,19 @@
 // choice when it starts, so a change here applies from the next call.
 import { ipcMain } from "electron";
 import type { StudyDb } from "../core/db.ts";
+import { sdkClaudeModels, type ClaudeModelsReader } from "../core/calls/claude-models.ts";
 import { realCodexBackend, type CodexBackend } from "../core/calls/codex-backend.ts";
 import { realGeminiBackend, type GeminiBackend } from "../core/calls/gemini-backend.ts";
-import { CLAUDE_MODELS, CODEX_MODELS_KNOWN, GEMINI_MODELS_KNOWN, MODELS_KNOWN, type ModelChoice } from "../core/calls/models.ts";
+import { MODELS_KNOWN, type ModelChoice } from "../core/calls/models.ts";
+import { NO_CALLS_MESSAGE } from "../core/calls/no-calls.ts";
+import { allOffered, keepOffered, offeredModels } from "../core/calls/offered.ts";
 import { UsageLimitRefused, type PlanUsage } from "../core/calls/plan-usage.ts";
 import { defaultProvider, resetSetting, saveSetting, setDefaultProvider, SettingRefused, settingsView } from "../core/calls/settings.ts";
 import { usageState } from "../core/calls/usage-view.ts";
 import { logEvent } from "../core/events.ts";
 import { advancedOptions, isLessonsAhead, setClassLessonsAhead, setLessonsAhead, setShowRetentionTargets } from "../core/options.ts";
 import {
+  nameFromModelId,
   providerOfModel,
   SETTINGS_CHANNELS as CH,
   type AdvancedOptions,
@@ -26,55 +30,106 @@ import {
 
 const option = (m: ModelChoice): ModelOption => ({ id: m.id, label: m.label, provider: m.provider, efforts: [...m.efforts] });
 
-/** How long what a tool said about itself is kept before it is asked again. */
+/** How long what a provider said about itself is kept before it is asked again. */
 const TOOL_INFO_TTL_MS = 30_000;
 
-/** The two tools as the bridge needs them: whether each can run, and the models its sign-in offers. */
-export interface ToolBackends {
+/** The name for a model a job is set to: from the app's own lists, else read from its id ("Opus 4.8"), else the id. */
+const nameOf = (id: string): string => MODELS_KNOWN.find((m) => m.id === id)?.label ?? nameFromModelId(id) ?? id;
+
+/** The providers as the bridge needs them: whether each tool can run, and the models each sign-in offers. */
+export interface ModelBackends {
+  claude: ClaudeModelsReader;
   codex: Pick<CodexBackend, "status" | "models">;
   gemini: Pick<GeminiBackend, "status" | "models">;
+}
+
+export interface SettingsBridge {
+  /**
+   * Asks Claude, and the default provider when it is another, which models the sign-in offers, and keeps the answers (offered.ts),
+   * so that each job's default is the newest model of its family. Run once as the app starts; it never rejects.
+   */
+  readModelLists(): Promise<void>;
 }
 
 /**
  * `onUsageStopChanged` runs when the usage stop may hold less than before (new percents, or Resume now), so that each background writer
  * held by it judges again at once.
  */
-export function registerSettingsBridge(db: StudyDb, backends: ToolBackends = { codex: realCodexBackend(), gemini: realGeminiBackend() }, usage?: PlanUsage, onUsageStopChanged?: () => void): void {
-  // The models each tool's sign-in offers, once the tool has said; until then the app's own list.
-  const toolModels: Record<ToolProvider, readonly ModelChoice[]> = { codex: CODEX_MODELS_KNOWN, gemini: GEMINI_MODELS_KNOWN };
-  /** True once the tool itself has said what it offers. */
-  const said: Record<ToolProvider, boolean> = { codex: false, gemini: false };
+export function registerSettingsBridge(
+  db: StudyDb,
+  backends: ModelBackends = { claude: sdkClaudeModels(), codex: realCodexBackend(), gemini: realGeminiBackend() },
+  usage?: PlanUsage,
+  onUsageStopChanged?: () => void,
+): SettingsBridge {
   const cached: Partial<Record<ToolProvider, { at: number; state: ToolInfo["state"] }>> = {};
 
-  const offered = (): ModelChoice[] => [...CLAUDE_MODELS, ...toolModels.codex, ...toolModels.gemini];
+  const offered = (): ModelChoice[] => {
+    const lists = allOffered(db);
+    return [...lists.claude.models, ...lists.codex.models, ...lists.gemini.models];
+  };
   const state = (): SettingsState => {
     const jobs = settingsView(db);
-    const have = new Set(offered().map((m) => m.id));
-    const lacking = MODELS_KNOWN.filter((m) => !have.has(m.id) && jobs.some((j) => j.model === m.id));
-    return { jobs, models: offered().map(option), notOffered: lacking.map(option), defaultProvider: defaultProvider(db) };
+    const models = offered();
+    const have = new Set(models.map((m) => m.id));
+    // A model a job is set to and no list offers keeps its name, so the job's row can say what it is on.
+    const lacking = [...new Set(jobs.map((j) => j.model))].filter((id) => !have.has(id));
+    const notOffered = lacking.map((id): ModelOption => {
+      const known = MODELS_KNOWN.find((m) => m.id === id);
+      return known !== undefined ? option(known) : { id, label: nameOf(id), provider: providerOfModel(id), efforts: ["low", "medium", "high", "xhigh", "max"] };
+    });
+    return { jobs, models: models.map(option), notOffered, defaultProvider: defaultProvider(db) };
+  };
+
+  // Claude is asked through the Agent SDK, which starts Claude Code for a moment; one ask at a time, and an answer is kept for half a minute.
+  let claudeAskedAt: number | undefined;
+  let claudeAsking: Promise<void> | undefined;
+  const readClaude = (fresh: boolean): Promise<void> => {
+    if (claudeAsking !== undefined) return claudeAsking;
+    if (!fresh && claudeAskedAt !== undefined && Date.now() - claudeAskedAt < TOOL_INFO_TTL_MS) return Promise.resolve();
+    claudeAsking = backends
+      .claude()
+      .then(
+        (models) => keepOffered(db, "claude", models),
+        (e: unknown) => {
+          // A copy of the app with model calls off never asks; that is not a failure worth a line in the log.
+          const why = e instanceof Error ? e.message : String(e);
+          if (why !== NO_CALLS_MESSAGE) logEvent(db, "claude_models_read_failed", { error: why });
+        },
+      )
+      .finally(() => {
+        claudeAskedAt = Date.now();
+        claudeAsking = undefined;
+      });
+    return claudeAsking;
+  };
+
+  /** Asks a tool whether it can run and which models it offers, unless it was asked less than half a minute ago; keeps what it offers. */
+  const askTool = async (tool: ToolProvider, fresh: boolean): Promise<void> => {
+    const kept = cached[tool];
+    if (!fresh && kept !== undefined && Date.now() - kept.at < TOOL_INFO_TTL_MS) return;
+    const [status, models] = await Promise.all([backends[tool].status(), backends[tool].models()]);
+    keepOffered(db, tool, models);
+    cached[tool] = { at: Date.now(), state: status.ok ? "ready" : status.notInstalled ? "not_installed" : "signed_out" };
   };
 
   ipcMain.handle(CH.getSettings, (): SettingsState => state());
 
+  ipcMain.handle(CH.readClaudeModels, async (_event, fresh: unknown): Promise<SettingsState> => {
+    await readClaude(fresh === true);
+    return state();
+  });
+
   ipcMain.handle(CH.getToolInfo, async (_event, provider: unknown, fresh: unknown): Promise<ToolInfo> => {
     const tool: ToolProvider = provider === "gemini" ? "gemini" : "codex";
-    const kept = cached[tool];
-    if (fresh === true || kept === undefined || Date.now() - kept.at >= TOOL_INFO_TTL_MS) {
-      const [status, models] = await Promise.all([backends[tool].status(), backends[tool].models()]);
-      if (models.length > 0) {
-        toolModels[tool] = models;
-        said[tool] = true;
-      }
-      cached[tool] = { at: Date.now(), state: status.ok ? "ready" : status.notInstalled ? "not_installed" : "signed_out" };
-    }
+    await askTool(tool, fresh === true);
     // The models that jobs are set to and this sign-in does not offer, each named once. They are read on every ask, since a choice may have changed.
-    const have = new Set(toolModels[tool].map((m) => m.id));
-    const lacking = said[tool] ? [...new Set(settingsView(db).map((j) => j.model))].filter((id) => providerOfModel(id) === tool && !have.has(id)) : [];
-    const known = tool === "codex" ? CODEX_MODELS_KNOWN : GEMINI_MODELS_KNOWN;
+    const list = offeredModels(db, tool);
+    const have = new Set(list.models.map((m) => m.id));
+    const lacking = list.fromSignIn ? [...new Set(settingsView(db).map((j) => j.model))].filter((id) => providerOfModel(id) === tool && !have.has(id)) : [];
     return {
       state: cached[tool]?.state ?? "checking",
-      models: toolModels[tool].map(option),
-      notOffered: lacking.map((id) => known.find((m) => m.id === id)?.label ?? id),
+      models: list.models.map(option),
+      notOffered: lacking.map(nameOf),
     };
   });
 
@@ -120,7 +175,18 @@ export function registerSettingsBridge(db: StudyDb, backends: ToolBackends = { c
     return setShowRetentionTargets(db, on);
   });
 
-  if (usage === undefined) return;
+  const bridge: SettingsBridge = {
+    async readModelLists() {
+      const provider = defaultProvider(db);
+      try {
+        await Promise.all([readClaude(false), provider === "claude" ? Promise.resolve() : askTool(provider, false)]);
+      } catch (e) {
+        logEvent(db, "model_lists_read_failed", { error: e instanceof Error ? e.message : String(e) });
+      }
+    },
+  };
+
+  if (usage === undefined) return bridge;
   // The usage stop (plan-usage.ts). Opening Settings reads the usage again when the newest reading is old; no prompt is sent.
   ipcMain.handle(CH.getUsage, async (): Promise<UsageState> => {
     await usage.ensureFresh();
@@ -153,4 +219,5 @@ export function registerSettingsBridge(db: StudyDb, backends: ToolBackends = { c
     onUsageStopChanged?.();
     return { ok: true };
   });
+  return bridge;
 }

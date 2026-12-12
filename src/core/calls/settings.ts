@@ -1,12 +1,14 @@
 // The model and effort chosen for each job (R12, Settings), kept in the study record. Every
 // call reads its job's choice when it starts, so a change takes effect on the next call. A
 // job with no saved choice runs on its default from the job table (jobs.ts), on the user's
-// default provider: Claude until they choose another.
+// default provider (Claude until they choose another), among the models that provider's
+// sign-in offers (offered.ts).
 import type { StudyDb } from "../db.ts";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
-import { defaultSetting, groupOfJob, JOB_INFO, limitOf, SETTINGS_JOBS, type JobName, type SettingsJob } from "./jobs.ts";
+import { defaultSetting, groupOfJob, JOB_INFO, limitOf, SETTINGS_JOBS, type JobName, type JobSetting, type SettingsJob } from "./jobs.ts";
 import { isProviderName, type JobGroupId, type JobLimit } from "../../shared/settings.ts";
 import { EFFORTS, findModel, isEffort, isModelId, MODELS_KNOWN, providerOf, type Effort, type ModelChoice, type Provider } from "./models.ts";
+import { offeredModels } from "./offered.ts";
 
 /** What a call runs on: the model, how hard it thinks, and the provider that runs it. */
 export interface ResolvedSetting {
@@ -47,9 +49,10 @@ export function setDefaultProvider(db: StudyDb, provider: unknown): void {
   try {
     db.prepare("INSERT INTO app_options (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value").run(DEFAULT_PROVIDER_OPTION, provider);
     const rows = db.prepare("SELECT job, model, effort FROM model_settings").all() as { job: string; model: string; effort: string }[];
+    const offered = offeredModels(db, provider).models;
     for (const row of rows) {
       const keep = providerOf(row.model) === provider && (SETTINGS_JOBS as readonly string[]).includes(row.job);
-      const base = keep ? defaultSetting(row.job as JobName, provider) : undefined;
+      const base = keep ? defaultSetting(row.job as JobName, provider, offered) : undefined;
       // A kept choice that is the new default is no choice.
       if (!keep || (base?.model === row.model && base.effort === row.effort)) db.prepare("DELETE FROM model_settings WHERE job = ?").run(row.job);
     }
@@ -60,9 +63,14 @@ export function setDefaultProvider(db: StudyDb, provider: unknown): void {
   }
 }
 
+/** The job's default now: on the default provider, among the models its sign-in offers (offered.ts). */
+function currentDefault(db: StudyDb, job: JobName, provider: Provider = defaultProvider(db)): JobSetting {
+  return defaultSetting(job, provider, offeredModels(db, provider).models);
+}
+
 /** The model and effort a call for this job runs on now. */
 export function resolveSetting(db: StudyDb, job: JobName): ResolvedSetting {
-  const base = defaultSetting(job, defaultProvider(db));
+  const base = currentDefault(db, job);
   const chosen = savedChoice(db, job) ?? { model: base.model, effort: base.effort };
   return { ...chosen, provider: providerOf(chosen.model), ...(base.timeoutMs === undefined ? {} : { timeoutMs: base.timeoutMs }) };
 }
@@ -88,7 +96,7 @@ export function settingsView(db: StudyDb): JobChoiceView[] {
   const provider = defaultProvider(db);
   return SETTINGS_JOBS.map((job) => {
     const now = resolveSetting(db, job);
-    const base = defaultSetting(job, provider);
+    const base = currentDefault(db, job, provider);
     return { job, ...JOB_INFO[job], group: groupOfJob(job), model: now.model, effort: now.effort, defaultModel: base.model, defaultEffort: base.effort, limit: limitOf(job, now.provider) };
   });
 }
@@ -107,7 +115,7 @@ export function saveSetting(db: StudyDb, job: unknown, model: unknown, effort: u
   const known = findModel(offered, model);
   if (known !== undefined && !known.efforts.includes(effort)) throw new SettingRefused(`${model} does not offer the effort "${effort}".`);
   if (providerOf(model) === "claude" && effort === "ultra") throw new SettingRefused("Claude's models do not offer the effort \"ultra\".");
-  const base = defaultSetting(job as JobName, defaultProvider(db));
+  const base = currentDefault(db, job as JobName);
   if (model === base.model && effort === base.effort) {
     resetSetting(db, job);
     return;

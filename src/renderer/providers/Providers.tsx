@@ -123,10 +123,15 @@ function listOf(names: readonly string[]): string {
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
-/** Asks both tools what they can do. `again` asks them afresh; `recount` only has what they lack for the jobs counted again. The model lists are read again once a tool has answered, since it may offer other models than the app's own list. */
+/**
+ * Asks both tools what they can do, and Claude which models the sign-in offers. `again` asks them afresh; `recount` only has what they
+ * lack for the jobs counted again. The model lists are read again once each has answered, since it may offer other models than the
+ * app's own list.
+ */
 export function useTools(): { tools: ToolInfos; again: () => void; recount: () => void } {
   const [tools, setTools] = useState<ToolInfos>({ codex: null, gemini: null });
   const ask = useCallback((fresh: boolean) => {
+    void window.otto.readClaudeModels(fresh).then(takeModelSettings);
     for (const tool of TOOLS) {
       void window.otto.getToolInfo(tool, fresh).then((info) => {
         setTools((now) => ({ ...now, [tool]: info }));

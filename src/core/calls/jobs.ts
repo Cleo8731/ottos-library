@@ -7,7 +7,7 @@
 // it)"). It never borrows another job's setting. A second call of the same kind of task shares its job: a refine is course
 // planning, a trimmed note is note writing, a contested verdict is judging.
 import { PROVIDER_LABEL, type JobGroupId, type JobLimit, type ProviderName } from "../../shared/settings.ts";
-import { CODEX_MODELS_KNOWN, effortOn, GEMINI_MODELS_KNOWN, latestModel, type Effort, type ModelChoice } from "./models.ts";
+import { claudeFamilyOf, effortOn, KNOWN_BY_PROVIDER, latestModel, type Effort, type ModelChoice } from "./models.ts";
 
 export interface JobSetting {
   /** The model id the call runs on. */
@@ -164,25 +164,29 @@ export function groupOfJob(job: SettingsJob): JobGroupId {
 }
 
 /**
- * The model of another provider that stands in for each of Claude's (the user, 2026-12-10). "Latest" is the newest
- * model of that family in the app's own lists (models.ts), so a newer one becomes the default when it is added there.
+ * The family of each provider's models that stands in for each of Claude's families (the user, 2026-12-10). Claude's own
+ * family stands in for itself.
  */
-const STAND_IN: Record<Exclude<ProviderName, "claude">, { list: readonly ModelChoice[]; family: Record<string, string> }> = {
-  codex: { list: CODEX_MODELS_KNOWN, family: { fable: "astra", opus: "sol", sonnet: "terra", haiku: "terra" } },
-  gemini: { list: GEMINI_MODELS_KNOWN, family: { fable: "neon", opus: "neon", sonnet: "hydrogen", haiku: "hydrogen" } },
+const FAMILY_ON: Record<ProviderName, Record<string, string>> = {
+  claude: { fable: "fable", opus: "opus", sonnet: "sonnet", haiku: "haiku" },
+  codex: { fable: "astra", opus: "sol", sonnet: "terra", haiku: "terra" },
+  gemini: { fable: "neon", opus: "neon", sonnet: "hydrogen", haiku: "hydrogen" },
 };
 
 /**
  * The model and effort a job runs on when the user has chosen none for it. Every job's own default is a Claude model (the
- * table above). With another default provider, the job runs on that provider's stand-in for its Claude model, at the same
- * effort where the stand-in offers it and at the highest lower one where it does not. The time limit is the job's own.
+ * table above). The job runs on the newest model of the matching family that the provider offers (the user, 2026-12-11):
+ * `offered` is what the provider's sign-in offers as it last said (offered.ts), and the app's own list for it until it has
+ * said. So a newer model of the family becomes the default once the sign-in offers it. With another default provider the
+ * family is that provider's stand-in for the Claude one. The effort is the job's own where the model offers it and the
+ * highest lower one where it does not; the time limit is the job's own. A provider that offers no model of the family
+ * leaves the job on its own default.
  */
-export function defaultSetting(job: JobName, provider: ProviderName = "claude"): JobSetting {
+export function defaultSetting(job: JobName, provider: ProviderName = "claude", offered: readonly ModelChoice[] = KNOWN_BY_PROVIDER[provider]): JobSetting {
   const own: JobSetting = JOBS[job];
-  if (provider === "claude") return own;
-  const table = STAND_IN[provider];
-  const tier = Object.keys(table.family).find((word) => own.model.includes(word));
-  const model = tier === undefined ? undefined : latestModel(table.list, table.family[tier] as string);
+  const family = claudeFamilyOf(own.model);
+  const word = family === undefined ? undefined : FAMILY_ON[provider][family];
+  const model = word === undefined ? undefined : latestModel(offered, word);
   if (model === undefined) return own;
   return { model: model.id, effort: effortOn(model, own.effort), ...(own.timeoutMs === undefined ? {} : { timeoutMs: own.timeoutMs }) };
 }

@@ -2,7 +2,7 @@
 // and an item whose writer was never recorded (it never names a model it does not know).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLAUDE_MODELS, CODEX_MODELS_KNOWN } from "../src/core/calls/models.ts";
+import { CLAUDE_MODELS_KNOWN, CODEX_MODELS_KNOWN } from "../src/core/calls/models.ts";
 import { referenceByline } from "../src/core/practice/items.ts";
 import { MODEL_NAMES, bylineFromJson, bylineText, modelByline, modelName, noteByline } from "../src/shared/byline.ts";
 
@@ -14,8 +14,8 @@ test("a model's text names the model as Settings > Models does, with the day", (
 });
 
 test("every model Settings lists has the same name here", () => {
-  for (const m of [...CLAUDE_MODELS, ...CODEX_MODELS_KNOWN]) assert.equal(MODEL_NAMES[m.id], m.label, m.id);
-  assert.equal(Object.keys(MODEL_NAMES).length, CLAUDE_MODELS.length + CODEX_MODELS_KNOWN.length, "no name for a model Settings does not list");
+  for (const m of [...CLAUDE_MODELS_KNOWN, ...CODEX_MODELS_KNOWN]) assert.equal(MODEL_NAMES[m.id], m.label, m.id);
+  assert.equal(Object.keys(MODEL_NAMES).length, CLAUDE_MODELS_KNOWN.length + CODEX_MODELS_KNOWN.length, "no name for a model Settings does not list");
 });
 
 test("a model the app does not list keeps the id that was recorded, and is never given another name", () => {

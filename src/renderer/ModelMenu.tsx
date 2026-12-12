@@ -35,7 +35,17 @@ export function ModelMenu({ job, lead, note, align = "right", drop = "down" }: P
   const [tools, setTools] = useState<Partial<Record<ToolProvider, ToolInfo>>>({});
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const id = useId();
+
+  // The model the job is on is in view when the panel opens, wherever it stands in the list. Only the list scrolls, never the page.
+  useEffect(() => {
+    const scroller = list.current;
+    const row = scroller?.querySelector("input:checked")?.closest("label");
+    if (!open || scroller == null || !(row instanceof HTMLElement)) return;
+    const top = row.offsetTop - scroller.offsetTop;
+    if (top + row.offsetHeight > scroller.clientHeight) scroller.scrollTop = top - (scroller.clientHeight - row.offsetHeight) / 2;
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -50,9 +60,12 @@ export function ModelMenu({ job, lead, note, align = "right", drop = "down" }: P
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
-    // A tool says which models this sign-in offers only when asked, and asking starts the tool, so both are asked when the panel
-    // opens; the list is read again once each has answered.
+    // Each provider says which models this sign-in offers only when asked, and asking starts its tool, so all three are asked when the
+    // panel opens; the list is read again once each has answered.
     let current = true;
+    void window.otto.readClaudeModels().then((state) => {
+      if (current) takeModelSettings(state);
+    });
     for (const tool of ["codex", "gemini"] as const) {
       void window.otto.getToolInfo(tool).then((info) => {
         if (!current) return;
@@ -96,56 +109,61 @@ export function ModelMenu({ job, lead, note, align = "right", drop = "down" }: P
           role="group"
           aria-label={`${setting.label}: model and effort`}
         >
-          <fieldset>
+          {/* Every model each sign-in offers is a long list: it scrolls in its own column, so the effort beside it stays in view. */}
+          <fieldset className="model-menu-models">
             <legend>Model</legend>
-            {/* A saved model the lists no longer offer stays in the list, so the menu says what the job is really on. */}
-            {!offered && (
-              <label className="model-menu-choice">
-                <input type="radio" name={`${id}-model`} checked readOnly />
-                {name} (not offered)
-              </label>
-            )}
-            {PROVIDERS.map((p) => {
-              const list = models.filter((m) => m.provider === p);
-              if (list.length === 0) return null;
-              return (
-                <div key={p} className="model-menu-provider">
-                  <p>{PROVIDER_LABEL[p]}</p>
-                  {list.map((m) => (
-                    <label key={m.id} className="model-menu-choice">
-                      <input type="radio" name={`${id}-model`} checked={m.id === setting.model} onChange={() => void change(m.id, effortAfterModelChange(setting.effort, m.efforts))} />
-                      {m.label}
-                    </label>
-                  ))}
-                </div>
-              );
-            })}
-          </fieldset>
-          <fieldset>
-            <legend>Effort</legend>
-            <div className="model-menu-efforts">
-              {effortsFor(setting, models).map((level) => (
-                <label key={level} className="model-menu-choice">
-                  <input type="radio" name={`${id}-effort`} checked={level === setting.effort} onChange={() => void change(setting.model, level)} />
-                  {EFFORT_LABEL[level]}
+            <div className="model-menu-list" ref={list}>
+              {/* A saved model the lists no longer offer stays in the list, so the menu says what the job is really on. */}
+              {!offered && (
+                <label className="model-menu-choice">
+                  <input type="radio" name={`${id}-model`} checked readOnly />
+                  {name} (not offered)
                 </label>
-              ))}
+              )}
+              {PROVIDERS.map((p) => {
+                const shown = models.filter((m) => m.provider === p);
+                if (shown.length === 0) return null;
+                return (
+                  <div key={p} className="model-menu-provider">
+                    <p>{PROVIDER_LABEL[p]}</p>
+                    {shown.map((m) => (
+                      <label key={m.id} className="model-menu-choice">
+                        <input type="radio" name={`${id}-model`} checked={m.id === setting.model} onChange={() => void change(m.id, effortAfterModelChange(setting.effort, m.efforts))} />
+                        {m.label}
+                      </label>
+                    ))}
+                  </div>
+                );
+              })}
             </div>
           </fieldset>
-          {down !== undefined && (
-            <p className="model-menu-problem" role="alert">
-              {down}
+          <div className="model-menu-side">
+            <fieldset>
+              <legend>Effort</legend>
+              <div className="model-menu-efforts">
+                {effortsFor(setting, models).map((level) => (
+                  <label key={level} className="model-menu-choice">
+                    <input type="radio" name={`${id}-effort`} checked={level === setting.effort} onChange={() => void change(setting.model, level)} />
+                    {EFFORT_LABEL[level]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {down !== undefined && (
+              <p className="model-menu-problem" role="alert">
+                {down}
+              </p>
+            )}
+            {problem !== null && (
+              <p className="model-menu-problem" role="alert">
+                {problem}
+              </p>
+            )}
+            <p className="model-menu-note">
+              {note}
+              {setting.limit !== null && <> {setting.limit.about}</>}
             </p>
-          )}
-          {problem !== null && (
-            <p className="model-menu-problem" role="alert">
-              {problem}
-            </p>
-          )}
-          <p className="model-menu-note">
-            {note}
-            {setting.limit !== null && <> {setting.limit.about}</>}
-          </p>
+          </div>
         </div>
       )}
     </div>

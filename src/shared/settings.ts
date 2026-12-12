@@ -37,6 +37,21 @@ export const isProviderName = (v: unknown): v is ProviderName => typeof v === "s
 /** Which provider runs a model: Claude's ids start with "claude-", Gemini's with "gemini-", and every other id is a Codex model. */
 export const providerOfModel = (id: string): ProviderName => (id.startsWith("claude-") ? "claude" : id.startsWith("gemini-") ? "gemini" : "codex");
 
+/**
+ * The name a model's maker gives it, read from its id, for the two makers whose ids follow one pattern: "claude-opus-4-8" is
+ * "Opus 4.8", "claude-sonnet-5" is "Sonnet 5", "claude-haiku-4-5-20251001" is "Haiku 4.5" (the date at the end is the release,
+ * not part of the name), and "gemini-4-neon" is "Gemini 4 Neon". Undefined for any other id: ChatGPT's names do not follow their
+ * ids one way ("GPT-6.1 Terra", "GPT-6.2-Sol").
+ */
+export function nameFromModelId(id: string): string | undefined {
+  const word = (w: string): string => `${w.charAt(0).toUpperCase()}${w.slice(1)}`;
+  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  if (claude !== null) return `${word(claude[1] as string)} ${claude[2]}${claude[3] === undefined ? "" : `.${claude[3]}`}`;
+  const gemini = /^gemini-(\d+(?:\.\d+)*)-([a-z]+)$/.exec(id);
+  if (gemini !== null) return `Gemini ${gemini[1]} ${word(gemini[2] as string)}`;
+  return undefined;
+}
+
 /** A model the user can pick for a job. */
 export interface ModelOption {
   id: string;
@@ -98,7 +113,7 @@ export interface ToolInfo {
 
 export interface SettingsState {
   jobs: JobSettingView[];
-  /** Claude's models, and the other providers' models known so far. */
+  /** Each provider's models: what its sign-in offers as it last said, and the app's own list until it has said. */
   models: ModelOption[];
   /** The models a job is set to that its provider's sign-in does not offer: known to the app, so the job's row can name them. */
   notOffered: ModelOption[];
@@ -172,6 +187,11 @@ export interface SettingsApi {
    */
   getToolInfo(provider: ToolProvider, fresh?: boolean): Promise<ToolInfo>;
   /**
+   * Asks Claude which models the sign-in offers, keeps the answer, and gives the settings with it: the list, and each job's default as
+   * the newest model of its family. No prompt is sent. Like `getToolInfo` it takes a moment, and an answer is kept for half a minute.
+   */
+  readClaudeModels(fresh?: boolean): Promise<SettingsState>;
+  /**
    * Sets the provider every job runs on by default. A job the user set to a model of another provider goes back to its default;
    * a job they set to one of this provider's models keeps it.
    */
@@ -204,6 +224,7 @@ export interface SettingsApi {
 export const SETTINGS_CHANNELS = {
   getSettings: "otto:get-settings",
   getToolInfo: "otto:get-tool-info",
+  readClaudeModels: "otto:read-claude-models",
   setDefaultProvider: "otto:set-default-provider",
   saveJobSetting: "otto:save-job-setting",
   resetJobSetting: "otto:reset-job-setting",

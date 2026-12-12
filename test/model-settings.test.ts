@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { JOBS, JOB_INFO, SETTINGS_JOBS, groupOfJob } from "../src/core/calls/jobs.ts";
 import { DB_FILE_NAME, openDbFile } from "../src/core/db.ts";
 import { MIGRATIONS } from "../src/core/migrations.ts";
-import { CLAUDE_MODELS, CODEX_MODELS_KNOWN, parseCodexCatalog, providerOf } from "../src/core/calls/models.ts";
+import { CLAUDE_MODELS_KNOWN, CODEX_MODELS_KNOWN, parseCodexCatalog, providerOf } from "../src/core/calls/models.ts";
 import { resetSetting, resolveSetting, saveSetting, SettingRefused, settingsView } from "../src/core/calls/settings.ts";
 import { codexPageReader, pageReaderFor } from "../src/core/sources/scan.ts";
 import { renderPages } from "../src/core/sources/render-pages.ts";
@@ -69,7 +69,7 @@ test("a choice that cannot work is refused with one plain sentence", () => {
 });
 
 test("the models: Claude's four, Codex's from its catalogue, and each one's own effort levels", () => {
-  assert.deepEqual(CLAUDE_MODELS.map((m) => m.label), ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"]);
+  assert.deepEqual(CLAUDE_MODELS_KNOWN.map((m) => m.label), ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"]);
   assert.ok(CODEX_MODELS_KNOWN.some((m) => m.id === "gpt-6.1-terra"));
   assert.equal(providerOf("claude-opus-5-5"), "claude");
   assert.equal(providerOf("gpt-6.1-terra"), "codex");

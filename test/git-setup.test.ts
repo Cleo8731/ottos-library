@@ -70,11 +70,14 @@ test("the screen's own look restarts the app when git is there, says so when it 
 
 test("the fake switches are honoured only for a project run or a screenshot run", () => {
   const env = { OTTO_FAKE_NO_GIT: "1", OTTO_FAKE_SIGNED_OUT: "1", OTTO_FAKE_WAIT_MS: "250" };
-  assert.deepEqual(fakeSwitches(env, false), { noGit: true, signedOut: true, noDocker: false, dockerStopped: false, scheduler: false, usage: null, tools: {}, waitMs: 250 });
-  assert.deepEqual(fakeSwitches(env, true), { noGit: false, signedOut: false, noDocker: false, dockerStopped: false, scheduler: false, usage: null, tools: {}, waitMs: 250 });
+  assert.deepEqual(fakeSwitches(env, false), { noGit: true, signedOut: true, noDocker: false, dockerStopped: false, scheduler: false, usage: null, tools: {}, claudeModels: null, waitMs: 250 });
+  assert.deepEqual(fakeSwitches(env, true), { noGit: false, signedOut: false, noDocker: false, dockerStopped: false, scheduler: false, usage: null, tools: {}, claudeModels: null, waitMs: 250 });
   assert.equal(fakeSwitches({ ...env, OTTO_SHOTS: "1" }, true).noGit, true);
-  assert.deepEqual(fakeSwitches({}, false), { noGit: false, signedOut: false, noDocker: false, dockerStopped: false, scheduler: false, usage: null, tools: {}, waitMs: 4000 });
+  assert.deepEqual(fakeSwitches({}, false), { noGit: false, signedOut: false, noDocker: false, dockerStopped: false, scheduler: false, usage: null, tools: {}, claudeModels: null, waitMs: 4000 });
   assert.equal(fakeSwitches({ OTTO_FAKE_WAIT_MS: "soon" }, false).waitMs, 4000);
+  // Claude's fixed model list too: an installed app always asks Claude.
+  assert.notEqual(fakeSwitches({ OTTO_FAKE_CLAUDE_MODELS: "1" }, false).claudeModels, null);
+  assert.equal(fakeSwitches({ OTTO_FAKE_CLAUDE_MODELS: "1" }, true).claudeModels, null);
 });
 
 test("the fake installer fails the first time and works the second, and git stays missing until it has worked", async () => {

@@ -2,7 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createElement, type ComponentType } from "react";
-import { CLAUDE_MODELS, CODEX_MODELS_KNOWN, GEMINI_MODELS_KNOWN } from "../src/core/calls/models.ts";
+import { CLAUDE_MODELS_KNOWN, CODEX_MODELS_KNOWN, GEMINI_MODELS_KNOWN } from "../src/core/calls/models.ts";
 import type { EffortLevel } from "../src/shared/settings.ts";
 import { defaultProvider, saveSetting, setDefaultProvider, settingsView } from "../src/core/calls/settings.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
@@ -24,7 +24,7 @@ after(async () => {
   await r.close();
 });
 
-const models = [...CLAUDE_MODELS, ...CODEX_MODELS_KNOWN, ...GEMINI_MODELS_KNOWN].map((m) => ({ id: m.id, label: m.label, provider: m.provider, efforts: [...m.efforts] }));
+const models = [...CLAUDE_MODELS_KNOWN, ...CODEX_MODELS_KNOWN, ...GEMINI_MODELS_KNOWN].map((m) => ({ id: m.id, label: m.label, provider: m.provider, efforts: [...m.efforts] }));
 
 function screen(setup: (db: Parameters<typeof saveSetting>[0]) => void, props: Record<string, unknown> = {}): string {
   const study = tempStudy();

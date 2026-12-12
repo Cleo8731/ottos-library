@@ -31,6 +31,7 @@ import { registerSignInBridge } from "./sign-in-bridge.ts";
 import { fakeGit, fakeSignIn, fakeSwitches, fakeUsageReader, refusingStarter, type Fakes } from "./fakes.ts";
 import { registerReviewBridge, type ReviewBridge } from "./review-bridge.ts";
 import { registerSettingsBridge } from "./settings-bridge.ts";
+import { sdkClaudeModels } from "../core/calls/claude-models.ts";
 import { realCodexBackend } from "../core/calls/codex-backend.ts";
 import { realGeminiBackend } from "../core/calls/gemini-backend.ts";
 import { registerStudyRecordBridge } from "./study-record-bridge.ts";
@@ -305,12 +306,15 @@ async function startApp(fakes: Fakes): Promise<void> {
   );
   review = registerReviewBridge(db, studyDirPath(), questions, () => lessons.list(), notes, usage, codeChecking);
   // New usage percents, or Resume now: every background writer the usage stop holds judges again at once.
-  registerSettingsBridge(db, { codex: fakes.tools.codex ?? realCodexBackend(), gemini: fakes.tools.gemini ?? realGeminiBackend() }, usage, () => {
+  const settings = registerSettingsBridge(db, { claude: fakes.claudeModels ?? sdkClaudeModels(), codex: fakes.tools.codex ?? realCodexBackend(), gemini: fakes.tools.gemini ?? realGeminiBackend() }, usage, () => {
     librarian?.usageSettingsChanged();
     practice.usageSettingsChanged();
     questions?.usageSettingsChanged();
     lessons.prepareAhead().catch((e: unknown) => logEvent(studyDb, "lesson_write_ahead_failed", { error: e instanceof Error ? e.message : String(e) }));
   });
+  // The models each sign-in offers are asked once as the app opens, in the background, so a newer model of a job's family becomes its
+  // default without the user opening a menu.
+  void settings.readModelLists();
   // Export and import of the whole study record; an import closes the work with shutDown before it swaps the study folder.
   registerStudyRecordBridge(db, { studyDir: studyDirPath(), stopEverything: shutDown });
   registerGoalsBridge(db, usage, sources);

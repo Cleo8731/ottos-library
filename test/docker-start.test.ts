@@ -188,10 +188,10 @@ test("Settings' words for a missing and a stopped Docker Desktop", () => {
 
 test("the Docker fake switches are honoured only for a project run or a screenshot run", () => {
   const env = { OTTO_FAKE_NO_DOCKER: "1", OTTO_FAKE_DOCKER_STOPPED: "1", OTTO_FAKE_WAIT_MS: "50" };
-  assert.deepEqual(fakeSwitches(env, false), { noGit: false, signedOut: false, noDocker: true, dockerStopped: true, scheduler: false, usage: null, tools: {}, waitMs: 50 });
-  assert.deepEqual(fakeSwitches(env, true), { noGit: false, signedOut: false, noDocker: false, dockerStopped: false, scheduler: false, usage: null, tools: {}, waitMs: 50 });
+  assert.deepEqual(fakeSwitches(env, false), { noGit: false, signedOut: false, noDocker: true, dockerStopped: true, scheduler: false, usage: null, tools: {}, claudeModels: null, waitMs: 50 });
+  assert.deepEqual(fakeSwitches(env, true), { noGit: false, signedOut: false, noDocker: false, dockerStopped: false, scheduler: false, usage: null, tools: {}, claudeModels: null, waitMs: 50 });
   assert.equal(fakeSwitches({ ...env, OTTO_SHOTS: "1" }, true).dockerStopped, true);
-  assert.deepEqual(fakeSwitches({}, false), { noGit: false, signedOut: false, noDocker: false, dockerStopped: false, scheduler: false, usage: null, tools: {}, waitMs: 4000 });
+  assert.deepEqual(fakeSwitches({}, false), { noGit: false, signedOut: false, noDocker: false, dockerStopped: false, scheduler: false, usage: null, tools: {}, claudeModels: null, waitMs: 4000 });
 });
 
 test("the fake missing Docker stays missing until its fake installer works the second time, which needs a restart; then looks reach the real Docker", async () => {
