@@ -101,8 +101,9 @@ export function ModelsByJobView({ state, saved, problem, onChange, onReset, head
           </div>
         </div>
       )}
-      {/* One table: "Model" and "Effort" are said once, at its head, and every job is in view under its group's name. */}
-      <div className="settings-models">
+      {/* One table: "Model" and "Effort" are said once, at its head, and every job is in view under its group's name. Without a
+          heading it stands alone in a window (the welcome page's), where the box scrolls inside its own frame. */}
+      <div className={heading ? "settings-models" : "settings-models window-scroll"}>
         <table className="plan-table grouped">
           <thead>
             <tr>

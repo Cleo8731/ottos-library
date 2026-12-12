@@ -275,8 +275,8 @@
   font-size: var(--fs-2);
 }
 
-/* "Why": the day's plan with its numbers, a card in a window of its own over the app (ReviewCard.tsx). The window scrolls
-   a long plan, and the table's head stays at its top. */
+/* "Why": the day's plan with its numbers, a card in a window of its own over the app (ReviewCard.tsx). The card scrolls a
+   long plan inside its own frame (settings-window.css, .window-scroll), and the table's head stays at the frame's top. */
 .why-plan {
   padding: 14px 16px;
   border: 1px solid var(--edge);
@@ -289,9 +289,11 @@
   margin: 0 0 10px;
 }
 
+/* Each cell draws its own lines (separate, not collapsed), so the head's line moves with the head while rows slide under it. */
 .why-plan table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
 }
 
 .why-plan th,
@@ -304,8 +306,9 @@
 
 .why-plan thead th {
   position: sticky;
-  /* The window's tray has a margin of this size over the card; the head stops at the tray's very top. */
-  top: calc(-1 * var(--s4));
+  /* Up into the card's own padding, so the head stops at the top of the card's frame and no row shows above it. */
+  top: -14px;
+  border-bottom-color: var(--hair-strong);
   background: var(--pop);
   color: var(--ink-2);
   font-weight: 600;

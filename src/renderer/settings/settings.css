@@ -117,10 +117,10 @@
   overflow: clip;
 }
 
-/* In a window over the app (the welcome page's "Models by job") the head stays right under the window's title: it goes up
-   into the room the window's body keeps around its parts, which is smaller than a page's. */
+/* In a window over the app (the welcome page's "Models by job") the box is what scrolls (settings-window.css,
+   .window-scroll), so the head stays at the very top of the box's own frame. */
 .settings-window-body .settings-models {
-  --plan-bar-h: calc(-1 * var(--s4));
+  --plan-bar-h: 1px;
 }
 
 .settings-models tbody:last-child tr:last-child > * {

@@ -113,6 +113,23 @@ dialog.settings-window .settings-window-head h2 {
   background: var(--sunk);
 }
 
+/* A window that shows one long box (the welcome page's Models by job, Home's Why): the box keeps the tray's margin on every
+   side, and its rows scroll inside its own frame. The table's head stays at the top of the frame, and nothing scrolls
+   through the margin above it (the user, 2026-12-11). Anything after the box, such as what the last change did, stays in
+   view under it. */
+.settings-window-body:has(> .window-scroll) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.settings-window-body > .window-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
 /* A part of a page's settings: a card with its heading, and a small action (Reset) at the right of the heading. */
 .settings-window-section {
   padding: var(--s4) var(--s5) var(--s5);

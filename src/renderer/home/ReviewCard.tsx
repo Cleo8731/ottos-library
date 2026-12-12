@@ -153,7 +153,7 @@ function resultOf(t: PlanCandidate): string {
 export function WhyPlan({ plan }: { plan: DayPlan }): ReactElement {
   const rows = [...plan.trace].sort((a, b) => (a.place ?? 9999) - (b.place ?? 9999) || a.dueDay.localeCompare(b.dueDay));
   return (
-    <div className="why-plan">
+    <div className="why-plan window-scroll">
       <p>
         The day's limit is {plan.limitMinutes} minutes. {plan.heldMinutes} are already held by questions shown today, so the plan had {plan.roomMinutes} to fill. {plan.order.length}{" "}
         {plan.order.length === 1 ? "review is" : "reviews are"} asked and {plan.leftOut.length} left out by the limit.
