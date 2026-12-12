@@ -40,6 +40,7 @@ export function practiceApi(ipc: IpcRenderer): PracticeApi & PracticeListsApi & 
     planPracticeSection: (subject, section, scope) => ipc.invoke(CH.planPracticeSection, subject, section, scope),
     dismissRecipeNotice: (subject, entry) => ipc.invoke(CH.dismissRecipeNotice, subject, entry),
     setEntryRecipe: (subject, entry, preset) => ipc.invoke(CH.setEntryRecipe, subject, entry, preset),
+    setEntryStart: (subject, entry, rung) => ipc.invoke(CH.setEntryStart, subject, entry, rung),
     savePracticeStatement: (itemId, text) => ipc.invoke(ICH.savePracticeStatement, itemId, text),
     savePracticeWork: (itemId, patch) => ipc.invoke(ICH.savePracticeWork, itemId, patch),
     addPracticeImage: (itemId, name, bytes) => ipc.invoke(ICH.addPracticeImage, itemId, name, bytes),

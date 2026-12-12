@@ -9,7 +9,7 @@
 //   stays "waiting" and starts by itself when the window resets).
 // - "Plan this section again" and "Plan it now" follow the user's press and run past the stop.
 // A failed call shows with its button and is never started again by itself. An app closed during a call shows it as stopped.
-import { startStudiedEntry } from "../librarian/studied.ts";
+import { studiedConceptKeys } from "../librarian/studied.ts";
 import type { CallDeps } from "../calls/call.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
@@ -27,6 +27,8 @@ import { fileIndexOf, fileSourcesOf, setFileTicked, usableBank } from "./files-s
 import { presetRecipes, PLANNED } from "./presets.ts";
 import { recipeProblems, sourceUrlSet } from "./shapes.ts";
 import { runStep1 } from "./step1.ts";
+import { topRung } from "./ladder.ts";
+import { isStudied, placeEntry, suggestedStart, untouched } from "./start.ts";
 import { runStep2, type Step2Answer } from "./step2.ts";
 import {
   addLink,
@@ -58,7 +60,9 @@ import {
   saveWords,
   sectionRun,
   sectionRuns,
+  setChosenStart,
   setEntryRecipe,
+  setPlannedStart,
   setPracticeWanted,
   sourcesOf,
   startPlan,
@@ -650,6 +654,7 @@ export class PracticePlanner {
           subject: info,
           section,
           entries,
+          studied: studiedConceptKeys(db, subject),
           concepts: concepts.filter((c) => c.section === section),
           allConcepts: concepts,
           bank: usableBank(db, subject),
@@ -709,8 +714,9 @@ export class PracticePlanner {
         replaceRungs(db, entry.id, rungs, callId, this.clock);
         if (entry.phase !== "new" && entry.rung > rungs.length) patchEntry(db, entry.id, { rung: rungs.length });
         withdrawUnstarted(db, entry.id, "its ladder was planned again");
-        // A skill of a section the user studied before starts partway up its new ladder (M27).
-        startStudiedEntry(db, entry.id);
+        // An untouched entry takes the start suggested for its new ladder; one with results keeps the start its record began from (replay.ts).
+        if (untouched(db, entry)) setPlannedStart(db, entry.id, planned.start.rung, planned.start.rung > 1 ? planned.start.reason.trim() : null);
+        placeEntry(db, entry.id);
         laid.push(entry.id);
       }
       db.exec("COMMIT");
@@ -719,6 +725,24 @@ export class PracticePlanner {
       throw e;
     }
     return laid;
+  }
+
+  /**
+   * The rung the user chose for an untouched entry to start on; null, or the suggested rung itself, goes back to the suggestion. Returns
+   * the entry's id when it was saved, so its first item can be written again; null when the entry cannot take a start any more.
+   */
+  setEntryStart(subject: string, key: string, rung: number | null): number | null {
+    const db = this.o.db;
+    const entry = entryByKey(db, subject, key);
+    if (entry === null || entry.kind === "rehearsal" || !untouched(db, entry)) return null;
+    const top = topRung(rungsOf(db, entry.id));
+    if (top < 2 || (rung !== null && (!Number.isInteger(rung) || rung < 1 || rung > top))) return null;
+    const suggested = suggestedStart(entry, top, isStudied(db, entry));
+    setChosenStart(db, entry.id, rung === null || rung === suggested ? null : rung);
+    placeEntry(db, entry.id);
+    logEvent(db, "practice_start_chosen", { subject, entry: key, rung: rung ?? suggested, suggested }, this.clock);
+    this.changed();
+    return entry.id;
   }
 
   /** The user has looked at a proposed recipe (or changed it): the notice goes. */

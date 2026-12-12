@@ -1,10 +1,12 @@
-// The ladders of a course's Practice, section by section, read-only: each entry with its way of practising and its rungs, and
-// each section with the buttons that plan its ladders. A concept added after the plan shows the way the app proposed for it, with
-// a menu that changes it. Shown in the Practice settings window and on the course's Practice page once the Practice plan has had its yes.
+// The ladders of a course's Practice, section by section: each entry with its way of practising and its rungs, and each section with
+// the buttons that plan its ladders. A concept added after the plan shows the way the app proposed for it, with a menu that changes it.
+// An entry not yet tried shows the rung it starts on, with a menu that changes it. Shown in the Practice settings window and on the
+// course's Practice page once the Practice plan has had its yes.
 import { Fold } from "../Fold.tsx";
+import { HelpTip } from "../HelpTip.tsx";
 import { RowState, type RowTone } from "../TableParts.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
-import { RUNG_KIND_LABEL, type EntryLadderView, type SectionLaddersView, type SubjectPracticeView } from "../../shared/practice.ts";
+import { RUNG_KIND_LABEL, type EntryLadderView, type EntryStartView, type RungView, type SectionLaddersView, type SubjectPracticeView } from "../../shared/practice.ts";
 
 /** A section's state, said in a tag after its name. A section whose ladders are planned has none: that is the usual state. */
 const STATE: Partial<Record<SectionLaddersView["status"], { text: string; tone: RowTone }>> = {
@@ -113,6 +115,7 @@ function EntryLadder({ practice, entry }: { practice: SubjectPracticeView; entry
           </button>
         </div>
       )}
+      {entry.start !== null && entry.rungs !== null && <EntryStart subject={subject} entry={entry} start={entry.start} rungs={entry.rungs} />}
       {/* A rung is one line of a small table: its number, its kind, then what it asks. */}
       {entry.rungs !== null && (
         <ol className="ladder-rungs">
@@ -133,5 +136,33 @@ function EntryLadder({ practice, entry }: { practice: SubjectPracticeView; entry
         </ol>
       )}
     </li>
+  );
+}
+
+/**
+ * The rung an entry starts on, as a menu of its rungs. The app's reason for a start above rung 1 is behind the "?". A start the user
+ * changed has the tag and the way back to the app's suggestion, as a changed model has in Settings.
+ */
+function EntryStart({ subject, entry, start, rungs }: { subject: string; entry: EntryLadderView; start: EntryStartView; rungs: readonly RungView[] }) {
+  const id = `start-${subject}-${entry.key}`;
+  const changed = start.rung !== start.suggested;
+  return (
+    <p className="ladder-start">
+      <label htmlFor={id}>Starts on</label>
+      <select id={id} value={start.rung} onChange={(e) => void window.otto.setEntryStart(subject, entry.key, Number(e.target.value))}>
+        {rungs.map((r) => (
+          <option key={r.number} value={r.number}>
+            Rung {r.number}, {RUNG_KIND_LABEL[r.kind]}
+          </option>
+        ))}
+      </select>
+      {start.reason !== "" && <HelpTip label={`Why ${entry.title} starts on rung ${start.suggested}`} tip={start.reason} />}
+      {changed && <RowState tone="changed">Changed</RowState>}
+      {changed && (
+        <button type="button" className="link-button" title={`Back to rung ${start.suggested}`} onClick={() => void window.otto.setEntryStart(subject, entry.key, null)}>
+          Default
+        </button>
+      )}
+    </p>
   );
 }

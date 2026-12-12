@@ -8,6 +8,7 @@ import {
   WORKSPACE_LABEL,
   type CapstoneYesView,
   type EntryLadderView,
+  type EntryStartView,
   type ItemSpec,
   type PracticeFileView,
   type PracticeStage,
@@ -22,6 +23,7 @@ import {
 import { bankOfFile, fileSourcesOf, unfinishedFiles, whereInFile } from "./files-store.ts";
 import { presetOf, presetRecipes, PLANNED } from "./presets.ts";
 import { recipeFor, tickedUrls } from "./planner.ts";
+import { effectiveStart, isStudied, suggestedStart, untouched } from "./start.ts";
 import { recipeShort, recipeText } from "./step2.ts";
 import {
   allowedFor,
@@ -38,6 +40,7 @@ import {
   sectionRun,
   sourcesOf,
   type BankRow,
+  type EntryRow,
   type PracticePlanRow,
 } from "./store.ts";
 
@@ -96,6 +99,19 @@ function yesView(db: StudyDb, subject: string, plan: PracticePlanRow): PracticeY
   };
 }
 
+/**
+ * Where an entry starts, while the user can still choose it: an untouched entry whose ladder has a rung to skip. A skill studied before
+ * that the planner gave no reason for (one planned before starts were suggested) says the mark is why.
+ */
+function startView(db: StudyDb, entry: EntryRow, top: number): EntryStartView | null {
+  if (top < 2 || entry.kind === "rehearsal" || !untouched(db, entry)) return null;
+  const studied = isStudied(db, entry);
+  const suggested = suggestedStart(entry, top, studied);
+  const planned = entry.startReason?.trim() ?? "";
+  const reason = suggested === 1 ? "" : planned !== "" && (entry.startPlanned ?? 1) >= suggested ? planned : studied ? "You marked it as studied before, so it starts partway up." : planned;
+  return { rung: effectiveStart(entry, top, studied), suggested, reason };
+}
+
 function laddersView(db: StudyDb, subject: string): SectionLaddersView[] {
   const bank = new Map(bankOf(db, subject).map((b) => [b.key, b]));
   const bySection = new Map<string, { position: number; entries: EntryLadderView[]; lacking: number }>();
@@ -111,6 +127,7 @@ function laddersView(db: StudyDb, subject: string): SectionLaddersView[] {
       recipeText: e.recipe === null ? "Its way of practising is not set yet." : recipeText(e.recipe),
       recipeProposed: e.recipeNotice,
       rungs: rungs.length === 0 ? null : rungs.map((r) => ({ number: r.number, kind: r.kind, items: r.items.map((i) => itemText(i, bank)) })),
+      start: startView(db, e, rungs.length),
     });
     if (rungs.length === 0) group.lacking += 1;
     bySection.set(section, group);

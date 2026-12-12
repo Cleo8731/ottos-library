@@ -84,6 +84,7 @@ export function goodStep2(entries: string[], over: Record<string, Answer> = {}):
           items: [{ origin: "written", bank: null, name: null, url: null, like: "The same idea on a list of names instead of numbers.", insight: "The order, not the type, is what matters.", varies: "1.1", modelledOn: null, workspace: "text_box", checks: ["judge"] }],
         },
       ],
+      start: { rung: 1, reason: "" },
       ...(over[entry] ?? {}),
     })),
   };

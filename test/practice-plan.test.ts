@@ -503,7 +503,7 @@ const ctx2 = (over: Partial<Step2Context> = {}): Step2Context => ({
 });
 type Item = Record<string, unknown>;
 const item = (over: Item = {}): Item => ({ origin: "written", bank: null, name: null, url: null, like: "A problem in a new setting.", insight: "Notice the sorted order.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"], ...over });
-const ladder = (...rungs: Item[][]) => ({ entries: [{ entry: "binary-search", recipe: null, rungs: rungs.map((items) => ({ kind: "plain" as const, items })) }] }) as unknown as Parameters<typeof step2Problems>[0];
+const ladder = (...rungs: Item[][]) => ({ entries: [{ entry: "binary-search", recipe: null, rungs: rungs.map((items) => ({ kind: "plain" as const, items })), start: { rung: 1, reason: "" } }] }) as unknown as Parameters<typeof step2Problems>[0];
 
 test("step 2's checks: a ladder uses only what its recipe allows, real and unbroken problems, and earlier items to vary", () => {
   assert.deepEqual(step2Problems(ladder([item()], [item({ varies: "1.1" })]), ctx2()), []);
@@ -520,11 +520,11 @@ test("step 2's checks: a ladder uses only what its recipe allows, real and unbro
   has(step2Problems(ladder([item({ varies: "3.1" })]), ctx2()), /earlier item/);
   has(step2Problems(ladder([item({ modelledOn: "ghost" })]), ctx2()), /modelledOn "ghost"/);
   has(step2Problems({ entries: [] }, ctx2()), /"binary-search" has no ladder/);
-  has(step2Problems({ entries: [{ entry: "ghost", recipe: null, rungs: [{ kind: "plain", items: [item() as never] }] }] }, ctx2()), /not an entry of this section/);
+  has(step2Problems({ entries: [{ entry: "ghost", recipe: null, rungs: [{ kind: "plain", items: [item() as never] }], start: { rung: 1, reason: "" } }] }, ctx2()), /not an entry of this section/);
   // An entry with no recipe gets one proposed, and the proposal is checked like any recipe.
   const bare = ctx2({ entries: [{ key: "memoization", recipe: null }] });
-  has(step2Problems({ entries: [{ entry: "memoization", recipe: null, rungs: [{ kind: "plain", items: [item() as never] }] }] }, bare), /recipe is not set yet/);
-  has(step2Problems({ entries: [{ entry: "memoization", recipe: recipe({ workspaces: ["code_box"], checks: ["tests"], codeLanguage: "python" }) as unknown as Recipe, rungs: [{ kind: "plain", items: [item() as never] }] }] }, bare), /code box is not allowed/);
+  has(step2Problems({ entries: [{ entry: "memoization", recipe: null, rungs: [{ kind: "plain", items: [item() as never] }], start: { rung: 1, reason: "" } }] }, bare), /recipe is not set yet/);
+  has(step2Problems({ entries: [{ entry: "memoization", recipe: recipe({ workspaces: ["code_box"], checks: ["tests"], codeLanguage: "python" }) as unknown as Recipe, rungs: [{ kind: "plain", items: [item() as never] }], start: { rung: 1, reason: "" } }] }, bare), /code box is not allowed/);
   has(step2Problems(ladder([item()]), ctx2({ entries: [{ key: "binary-search", recipe: null }] })), /recipe is not set yet/);
 });
 

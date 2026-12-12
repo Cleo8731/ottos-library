@@ -1,0 +1,69 @@
+// Where a Practice entry starts on its ladder (the user, 2026-12-12). The ladders are built from the skill alone, rung 1 always being
+// the skill shown plainly; the ladder planner then suggests the rung each entry starts on, from About you and the sections studied before,
+// with a reason. The user can choose another rung until the entry is touched (a result, a word such as Too easy, or an item begun).
+//
+// A skill studied before starts at least on its middle rung unless the user chose otherwise (M27), and it is under way, so it is in In
+// progress, not New. Any other entry stays in New until it joins, on its starting rung. An entry planned before starts were suggested has
+// no suggestion, and starts as it did: on rung 1, or on the middle rung when studied before.
+import type { StudyDb } from "../db.ts";
+import { withdrawUnstarted } from "./items.ts";
+import { topRung } from "./ladder.ts";
+import { entryById, patchEntry, rungsOf, type EntryRow } from "./store.ts";
+
+/** The rung a skill studied before starts on at the least: the middle rung, so the plain first rungs are skipped. */
+export const studiedStartRung = (top: number): number => Math.max(1, Math.ceil(top / 2));
+
+type StartFields = Pick<EntryRow, "startPlanned" | "startChosen">;
+
+const within = (rung: number, top: number): number => Math.min(Math.max(rung, 1), top);
+
+/** The rung the entry starts on while the user keeps the suggestion: the planner's rung, raised to the middle rung for a skill studied before. */
+export function suggestedStart(entry: StartFields, top: number, studied: boolean): number {
+  if (top <= 0) return 1;
+  const planned = within(entry.startPlanned ?? 1, top);
+  return studied ? Math.max(planned, studiedStartRung(top)) : planned;
+}
+
+/** The rung the entry starts on: the user's choice where they made one, else the suggestion. */
+export function effectiveStart(entry: StartFields, top: number, studied: boolean): number {
+  if (top <= 0) return 1;
+  return entry.startChosen === null ? suggestedStart(entry, top, studied) : within(entry.startChosen, top);
+}
+
+/** True when the entry is a skill whose concept was started by a "studied before" mark. */
+export function isStudied(db: StudyDb, entry: Pick<EntryRow, "kind" | "noteId">): boolean {
+  if (entry.kind !== "skill" || entry.noteId === null) return false;
+  return db.prepare("SELECT 1 FROM concept_starts WHERE note_id = ? AND how = 'studied'").get(entry.noteId) !== undefined;
+}
+
+/**
+ * True while only its start has placed the entry: it is not mastered, and it has no result, no word of the user's that stands (Too easy,
+ * I know this, Back to rung N) and no item the user has begun.
+ */
+export function untouched(db: StudyDb, entry: Pick<EntryRow, "id" | "phase">): boolean {
+  if (entry.phase === "mastered") return false;
+  if (db.prepare("SELECT 1 FROM practice_attempts WHERE entry_id = ? LIMIT 1").get(entry.id) !== undefined) return false;
+  if (db.prepare("SELECT 1 FROM practice_word WHERE entry_id = ? AND undone_at IS NULL LIMIT 1").get(entry.id) !== undefined) return false;
+  return db.prepare("SELECT 1 FROM practice_items WHERE entry_id = ? AND state = 'started' LIMIT 1").get(entry.id) === undefined;
+}
+
+/**
+ * Puts an untouched entry on its starting rung, in New, or in In progress for a skill studied before. Its waiting item, written for the
+ * rung it was on, is withdrawn so the writer writes it again. Returns true when the entry moved. An entry with no ladder, or one the user
+ * has touched, stays where it is.
+ */
+export function placeEntry(db: StudyDb, entryId: number): boolean {
+  const entry = entryById(db, entryId);
+  if (entry === null || entry.kind === "rehearsal" || !untouched(db, entry)) return false;
+  const top = topRung(rungsOf(db, entryId));
+  if (top === 0) return false;
+  const studied = isStudied(db, entry);
+  const rung = effectiveStart(entry, top, studied);
+  const phase: EntryRow["phase"] = studied && rung > 1 ? "climbing" : "new";
+  if (rung === entry.rung && phase === entry.phase) return false;
+  patchEntry(db, entryId, { rung, phase });
+  // A skill that leaves In progress for New joins New again on its own (syncNew), as one does after a mark is taken back.
+  if (phase === "new" && entry.phase !== "new") db.prepare("UPDATE practice_entries SET joined_new_day = NULL WHERE id = ?").run(entryId);
+  if (rung !== entry.rung) withdrawUnstarted(db, entryId, "its starting rung changed");
+  return true;
+}

@@ -448,7 +448,7 @@ test("a section's ladders see the bank with where each problem is from, leave ou
       allowed: { outsideSites: true, codeBox: false, paper: true, microphone: true, languages: [] },
       sourceUrls: new Set<string>(),
     };
-    const answer = (item: Answer) => ({ entries: [{ entry: "x", recipe: null, rungs: [{ kind: "plain" as const, items: [{ ...bankItem, bank: "exam-q3", ...item } as never] }] }] });
+    const answer = (item: Answer) => ({ entries: [{ entry: "x", recipe: null, rungs: [{ kind: "plain" as const, items: [{ ...bankItem, bank: "exam-q3", ...item } as never] }], start: { rung: 1, reason: "" } }] });
     assert.match(step2Problems(answer({}), ctx).join(" | "), /needs a figure the app could not keep/);
     assert.equal(step2Problems(answer({ origin: "written", bank: null, like: "A new problem about counting comparisons in a tree.", modelledOn: "exam-q3" }), ctx).join(" | "), "");
   } finally {

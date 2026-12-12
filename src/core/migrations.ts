@@ -1523,4 +1523,16 @@ export const MIGRATIONS: readonly Migration[] = [
       INSERT OR IGNORE INTO model_settings (job, model, effort, updated_at) SELECT 'formula_writer', model, effort, updated_at FROM model_settings WHERE job = 'note_writer';
     `,
   },
+  {
+    version: 45,
+    name: "Where a Practice entry starts on its ladder",
+    sql: `
+      -- The ladder planner suggests the rung each entry starts on, from About you and the sections studied before, with a reason
+      -- (the user, 2026-12-12). The user can choose another rung until the entry has its first result. An entry planned before
+      -- this has none of the three, and starts as it did: on rung 1, or on the middle rung when its section was studied before.
+      ALTER TABLE practice_entries ADD COLUMN start_planned INTEGER;
+      ALTER TABLE practice_entries ADD COLUMN start_reason TEXT;
+      ALTER TABLE practice_entries ADD COLUMN start_chosen INTEGER;
+    `,
+  },
 ];

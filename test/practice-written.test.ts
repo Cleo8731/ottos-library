@@ -341,7 +341,7 @@ test("a ladder item with the check ticks must be done on paper", () => {
   const item = (workspace: string) => ({ origin: "written", bank: null, name: null, url: null, like: "A whole design for a service.", insight: "Choose the right parts.", varies: null, modelledOn: null, workspace, checks: ["judge", "ticks"] });
   const rec = recipe({ workspaces: ["text_box", "paper"], checks: ["judge", "ticks"] }) as never;
   const ctx = { entries: [{ key: "whole", recipe: rec }], bank: new Map(), brokenUrls: new Set<string>(), allowed: { outsideSites: true, codeBox: false, paper: true, microphone: false, languages: [] }, sourceUrls: new Set<string>() };
-  const answer = (workspace: string) => ({ entries: [{ entry: "whole", recipe: null, rungs: [{ kind: "plain" as const, items: [item(workspace) as never] }] }] });
+  const answer = (workspace: string) => ({ entries: [{ entry: "whole", recipe: null, rungs: [{ kind: "plain" as const, items: [item(workspace) as never] }], start: { rung: 1, reason: "" } }] });
   assert.deepEqual(step2Problems(answer("paper"), ctx), []);
   assert.match(step2Problems(answer("text_box"), ctx)[0] ?? "", /"ticks" needs the workspace paper/);
 });

@@ -1,7 +1,8 @@
 // The Practice planner, step 2 (PD-44): one smaller call for one section. It plans the ladder of each of the section's
 // entries, rung by rung: each rung's item is a bank problem, an outside problem (by name and address) or a problem the app writes
-// (with what it should be like), with the insight it needs and the item it varies. For a concept a refine of the course added, which
-// step 1 never saw, it also proposes the recipe. The same job as step 1.
+// (with what it should be like), with the insight it needs and the item it varies. The ladder is the same for any learner; the rung this
+// learner starts on is suggested beside it, from About you and the studied-before marks (start.ts). For a concept a refine of the course
+// added, which step 1 never saw, it also proposes the recipe. The same job as step 1.
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import { openCodeTool, withCodeRules } from "../containers/code-tool.ts";
 import type { LearnerContext, LearnerSubject } from "../learner.ts";
@@ -20,6 +21,8 @@ export interface Step2Input {
   section: string;
   /** The section's entries, in teaching order; an entry with no recipe gets one proposed. */
   entries: readonly EntryRow[];
+  /** The keys of the subject's concepts that count as studied before (a section's mark, or a concept's own tick). */
+  studied: ReadonlySet<string>;
   /** The concepts of the section, and the prerequisites they name, for the notes on each skill. */
   concepts: readonly CourseConcept[];
   /** All of the subject's concepts, to name a prerequisite. */
@@ -104,6 +107,8 @@ Each item says where the learner works (its workspace) and how the work is check
 
 A capstone (marked "a capstone" below) is one whole piece of work that needs several skills together, such as an essay, a proof, a program or a design. It is never a bank problem or done on an outside site: every item is "written" by the app, a whole problem of its own, done in the app's text box or on paper. Its rungs go from a small whole problem to a larger one with harder requirements and more trade-offs, and its first rung is already a whole problem, not a single skill shown plainly. A piece of work done on paper (a design, a proof, a translation) may use the check "ticks" (the learner does it, then ticks the reference answer's key points) beside "judge", where the entry's recipe allows both.
 
+Build each ladder from the skill alone, the same for any learner: rung 1 is always the skill at its plainest. Then choose the rung this learner starts on (start), from About me and from whether the entry's concept is marked studied before. Start on rung 1 unless About me or the mark plainly shows the learner can already do the lower rungs: a start too high costs the learner misses and a stricter climb, while a start too low costs them only a press of "Too easy". A concept marked studied before starts at least on its middle rung (rung 2 of 3 or 4, rung 3 of 5 or 6); start it higher only when About me shows more. For a start above rung 1, give the reason in one plain sentence to the learner, as "you" ("You took a data structures course, so you can skip the plain hash map problems."); for rung 1, leave the reason empty. The learner sees the start and its reason, and can choose another rung. A start is used only while the learner has no results on the entry.
+
 For an entry whose recipe is marked "not set yet" (a concept the course gained later), also propose its recipe, from the same building blocks and within what the learner allows. For every other entry, leave "recipe" null.
 
 Never use a problem or a link that is marked broken. There is no limit on rungs or items. Write in plain words. Give the answer by calling the output tool.`;
@@ -131,6 +136,7 @@ export function step2Prompt(input: Step2Input): string {
         if (c.entry.keyInsight !== undefined && c.entry.keyInsight.trim() !== "") lines.push(`    key insight: ${c.entry.keyInsight.trim()}`);
         if (c.entry.prerequisites.length > 0) lines.push(`    builds on: ${c.entry.prerequisites.map((p) => byKey.get(p)?.title ?? p).join(", ")}`);
       }
+      if (e.conceptKey !== null && input.studied.has(e.conceptKey)) lines.push("    studied before: yes (the learner marked it)");
     } else {
       lines.push(`    it needs these skills: ${e.needs.map((k) => byKey.get(k)?.title ?? k).join(", ")}`);
     }
@@ -161,7 +167,7 @@ function bankLine(b: BankRow, files: readonly FileSourceRow[]): string {
 }
 
 export interface Step2Answer {
-  entries: { entry: string; recipe: Recipe | null; rungs: { kind: RungSpec["kind"]; items: RungSpec["items"] }[] }[];
+  entries: { entry: string; recipe: Recipe | null; rungs: { kind: RungSpec["kind"]; items: RungSpec["items"] }[]; start: { rung: number; reason: string } }[];
 }
 
 /** Runs step 2 for one section. A failed call comes back as it is; only this section is lost. */
@@ -173,7 +179,7 @@ export async function runStep2(deps: Step2Deps, input: Step2Input): Promise<Call
     system: withCodeRules(SECTION_SYSTEM, code),
     prompt: step2Prompt(input),
     shape: step2Shape({
-      entries: input.entries.map((e) => ({ key: e.key, recipe: e.recipe })),
+      entries: input.entries.map((e) => ({ key: e.key, recipe: e.recipe, studied: e.kind === "skill" && e.conceptKey !== null && input.studied.has(e.conceptKey) })),
       bank: new Map(input.bank.map((b) => [b.key, { broken: b.brokenReason !== null, figureMissing: b.origin === "file" && b.needsFigure && b.figureFile === null }])),
       brokenUrls: new Set([...input.broken.problems.flatMap((p) => (p.url === null ? [] : (normalizeUrl(p.url) ?? []))), ...input.broken.links.flatMap((l) => normalizeUrl(l.url) ?? [])]),
       allowed: input.allowed,

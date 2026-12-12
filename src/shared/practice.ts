@@ -308,6 +308,16 @@ export interface RungView {
   items: string[];
 }
 
+/** Where an entry starts on its ladder, while the user can still choose it (start.ts). */
+export interface EntryStartView {
+  /** The rung it starts on now. */
+  rung: number;
+  /** The rung the app suggests; the user chose another when the two differ. */
+  suggested: number;
+  /** Why the suggestion is above rung 1, to the user; empty when it is rung 1. */
+  reason: string;
+}
+
 export interface EntryLadderView {
   key: string;
   title: string;
@@ -317,6 +327,8 @@ export interface EntryLadderView {
   recipeProposed: boolean;
   /** Null when the ladder is not planned yet. */
   rungs: RungView[] | null;
+  /** Where it starts; null once the user has touched it (a result, Too easy, an item begun) or when its ladder has one rung or none. */
+  start: EntryStartView | null;
 }
 
 export type SectionStatus = "not_planned" | "waiting" | "planning" | "planned" | "failed";
@@ -392,6 +404,8 @@ export interface PracticeApi {
   dismissRecipeNotice(subject: string, entry: string): Promise<void>;
   /** Changes the recipe of an entry whose recipe the section call proposed. */
   setEntryRecipe(subject: string, entry: string, preset: string): Promise<void>;
+  /** The rung an untouched entry starts on; null goes back to the app's suggestion. */
+  setEntryStart(subject: string, entry: string, rung: number | null): Promise<void>;
 }
 
 export const PRACTICE_CHANNELS = {
@@ -414,4 +428,5 @@ export const PRACTICE_CHANNELS = {
   planPracticeSection: "otto:plan-practice-section",
   dismissRecipeNotice: "otto:dismiss-recipe-notice",
   setEntryRecipe: "otto:set-entry-recipe",
+  setEntryStart: "otto:set-entry-start",
 } as const;

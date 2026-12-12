@@ -7,13 +7,13 @@
 // state it already has: a test holds the two together. An entry whose record was made before the miss set the two-pass rule (slices 1 and 2) would
 // be worked out by the newer rule.
 import type { StudyDb } from "../db.ts";
-import { studiedStartRung } from "../librarian/studied.ts";
 import { dayNumber } from "../review/days.ts";
 import { afterRating, startMemory, type ConceptMemory, type Rating } from "../review/memory.ts";
 import { conversationsOfEntry } from "./conversation-records.ts";
 import { attemptsOf, wordsOf, type AttemptRow, type CountedAs, type WordRow } from "./items.ts";
 import { topRung } from "./ladder.ts";
 import { twoPassAfterMiss } from "./rules.ts";
+import { effectiveStart } from "./start.ts";
 import { entryById, rungsOf, type EntryRow, type TwoPass } from "./store.ts";
 import { memoryFromClimb } from "./upkeep.ts";
 
@@ -44,16 +44,18 @@ type Event =
 export const freshState = (): EntryState => ({ phase: "new", rung: 1, twoPass: null, memory: null, masteredDay: null, backToRung: null, backAt: null });
 
 /**
- * Where an entry's record starts: on rung 1 in New, or, for a skill studied before whose concept was started (with no lesson) before its first
- * result, on its middle rung in In progress (startStudiedEntry).
+ * Where an entry's record starts: on its starting rung in New, or, for a skill studied before whose concept was started (with no lesson)
+ * before its first result, on its starting rung in In progress when that is above rung 1 (placeEntry, start.ts).
  */
 function startState(db: StudyDb, entry: EntryRow, top: number, attempts: readonly AttemptRow[]): EntryState {
   const fresh = freshState();
-  if (entry.kind !== "skill" || entry.noteId === null || studiedStartRung(top) <= 1) return fresh;
-  const start = db.prepare("SELECT started_at FROM concept_starts WHERE note_id = ? AND how = 'studied'").get(entry.noteId) as { started_at: string } | undefined;
+  if (top === 0) return fresh;
+  const start =
+    entry.kind === "skill" && entry.noteId !== null ? (db.prepare("SELECT started_at FROM concept_starts WHERE note_id = ? AND how = 'studied'").get(entry.noteId) as { started_at: string } | undefined) : undefined;
   const first = attempts.map((a) => a.finishedAt).sort()[0];
-  if (start === undefined || (first !== undefined && first < start.started_at)) return fresh;
-  return { ...fresh, phase: "climbing", rung: studiedStartRung(top) };
+  const studied = start !== undefined && (first === undefined || first >= start.started_at);
+  const rung = effectiveStart(entry, top, studied);
+  return studied && rung > 1 ? { ...fresh, phase: "climbing", rung } : { ...fresh, rung };
 }
 
 /** The state of an entry after its record, worked out from the start. `top` is the ladder's top rung. */

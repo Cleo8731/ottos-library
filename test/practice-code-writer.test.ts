@@ -105,7 +105,7 @@ test("a recipe or an item with the code box needs the check tests; tests need th
   assert.equal(check(recipe({})), "");
   assert.equal(check(recipe({ checks: ["tests", "judge"] })), "");
   assert.match(check(recipe({ checks: ["judge"] })), /needs the check "tests"/);
-  const item = (over: Record<string, unknown>) => ({ entries: [{ entry: "memo", recipe: null, rungs: [{ kind: "plain" as const, items: [{ origin: "written", bank: null, name: null, url: null, like: "A function that adds numbers.", insight: "Notice the order of the pair.", varies: null, modelledOn: null, workspace: "code_box", checks: ["tests"], ...over } as never] }] }] });
+  const item = (over: Record<string, unknown>) => ({ entries: [{ entry: "memo", recipe: null, rungs: [{ kind: "plain" as const, items: [{ origin: "written", bank: null, name: null, url: null, like: "A function that adds numbers.", insight: "Notice the order of the pair.", varies: null, modelledOn: null, workspace: "code_box", checks: ["tests"], ...over } as never] }], start: { rung: 1, reason: "" } }] });
   const stepCtx = { entries: [{ key: "memo", recipe: recipe({ checks: ["tests", "judge"] }) }], bank: new Map(), brokenUrls: new Set<string>(), allowed, sourceUrls: new Set<string>() };
   assert.equal(step2Problems(item({}), stepCtx).join(" | "), "");
   assert.match(step2Problems(item({ checks: ["judge"] }), stepCtx).join(" | "), /checked by tests/);

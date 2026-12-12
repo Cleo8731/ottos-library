@@ -17,6 +17,7 @@ import {
   type RungSpec,
   type Workspace,
 } from "../../shared/practice.ts";
+import { studiedStartRung } from "./start.ts";
 import { hostOf, normalizeUrl } from "./store.ts";
 
 const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -267,14 +268,20 @@ export const step2Schema = z.object({
           .array(z.object({ kind: z.enum(RUNG_KINDS).describe("plain: the skill shown plainly; varied: a new setting or new numbers; harder: more steps, an edge case, a tighter limit; disguised: the skill is not named; mixed: the skill together with earlier skills, unnamed."), items: z.array(itemSchema).min(1) }))
           .min(1)
           .describe("The ladder, in order from the plainest rung to the hardest. You decide how many rungs, of which kinds, and how many items a rung holds."),
+        start: z
+          .object({
+            rung: z.number().int().min(1).describe("The rung the learner starts on, counted from 1 (the plainest)."),
+            reason: z.string().describe("For a start above rung 1: why, in one plain sentence to the learner as \"you\". For rung 1: empty."),
+          })
+          .describe("Where the learner starts on this ladder, judged from About me and the studied-before marks."),
       }),
     )
     .describe("One ladder for every entry of the section."),
 });
 
 export interface Step2Context {
-  /** The section's entries and each one's recipe; null when the call must propose it. */
-  entries: readonly { key: string; recipe: Recipe | null }[];
+  /** The section's entries and each one's recipe (null when the call must propose it); `studied` when its concept counts as studied before. */
+  entries: readonly { key: string; recipe: Recipe | null; studied?: boolean }[];
   /** The bank's problems by key: whether each is broken, and whether it needs a figure the app could not keep (it then cannot be served as itself). */
   bank: ReadonlyMap<string, { broken: boolean; figureMissing?: boolean }>;
   /** The broken problems' and links' addresses, as normalized addresses. */
@@ -288,6 +295,7 @@ interface AnswerEntry {
   entry: string;
   recipe: Recipe | null;
   rungs: { kind: RungSpec["kind"]; items: RungSpec["items"] }[];
+  start: { rung: number; reason: string };
 }
 
 /** Everything wrong with a step 2 answer, one plain sentence each; empty when it passes. */
@@ -314,6 +322,11 @@ export function step2Problems(answer: { entries: readonly AnswerEntry[] }, ctx: 
     } else if (e.recipe !== null) {
       problems.push(`${e.entry}: it already has a recipe; leave "recipe" null.`);
     }
+    // Where the learner starts: a rung of this ladder, with a reason above rung 1, and at least the middle rung for a concept studied before.
+    if (e.start.rung > e.rungs.length) problems.push(`${e.entry}: start rung ${e.start.rung} is not on its ladder of ${e.rungs.length} ${e.rungs.length === 1 ? "rung" : "rungs"}.`);
+    else if (e.start.rung > 1 && e.start.reason.trim().length < 10) problems.push(`${e.entry}: a start above rung 1 needs its reason, one sentence to the learner.`);
+    if (known.studied === true && e.start.rung < studiedStartRung(e.rungs.length))
+      problems.push(`${e.entry}: its concept is marked studied before, so it starts at least on its middle rung, rung ${studiedStartRung(e.rungs.length)}.`);
     if (recipe === null) continue;
     const usedBank = new Set<string>();
     e.rungs.forEach((rung, ri) => {

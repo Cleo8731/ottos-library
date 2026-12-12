@@ -360,3 +360,24 @@
 .ladder-rungs ul {
   color: var(--ink-2);
 }
+
+/* Where an entry starts: its name, the menu of its rungs, the "?" with the app's reason, and the tag and link of a changed start. */
+.ladder-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  margin-top: var(--s2) !important;
+  font-size: var(--fs-2);
+}
+
+.ladder-start label {
+  color: var(--ink-2);
+}
+
+.ladder-start .link-button {
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+}

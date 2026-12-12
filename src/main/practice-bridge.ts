@@ -250,6 +250,13 @@ export function registerPracticeBridge(
   ipcMain.handle(CH.setEntryRecipe, (_e, subject: unknown, entry: unknown, preset: unknown) => {
     if (isText(subject, 4) && isText(entry, 60) && isText(preset, 40)) planner.setEntryRecipe(subject, entry, preset);
   });
+  ipcMain.handle(CH.setEntryStart, (_e, subject: unknown, entry: unknown, rung: unknown) => {
+    if (!isText(subject, 4) || !isText(entry, 60) || (rung !== null && !(typeof rung === "number" && Number.isInteger(rung)))) return;
+    // A moved entry's waiting item was for its old rung: the writer writes it again from the new one.
+    const moved = planner.setEntryStart(subject, entry, rung as number | null);
+    if (moved !== null) writer.enqueue([moved]);
+    practiceChanged();
+  });
 
   // ---- The Practice page, its holder screen and Home's card (PD-22, PD-36) -----------------------------------
   ipcMain.handle(LCH.getPracticePage, (_e, options: unknown) => {

@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JOBS, JOB_INFO, SETTINGS_JOBS, groupOfJob } from "../src/core/calls/jobs.ts";
-import { markStudied, startStudiedEntry, studiedMarks, studiedStartRung } from "../src/core/librarian/studied.ts";
+import { markStudied, studiedMarks, studiedStartRung } from "../src/core/librarian/studied.ts";
+import { placeEntry } from "../src/core/practice/start.ts";
 import { scheduleProblems, type ScheduleAnswer, type SchedulerEntry } from "../src/core/practice/schedule-call.ts";
 import { capacityOf, fewestMinutes, fitDays, minutesDone, place, studyDaysBefore, topicsOf, unitsOf, wontFitLines, type FitEntry } from "../src/core/practice/schedule-fit.ts";
 import type { ScheduleTopic } from "../src/shared/practice-schedule.ts";
@@ -496,7 +497,7 @@ test("marking a section studied before starts its concepts with no lesson; the s
     assert.ok(search !== undefined);
     const two = rungsOf(db, search.id);
     replaceRungs(db, search.id, [...two, ...two.map((r) => ({ ...r, number: r.number + 2 }))], null, () => s.rig.f.now.value);
-    startStudiedEntry(db, search.id);
+    placeEntry(db, search.id);
     assert.deepEqual(skills().map((e) => [e.phase, e.rung, e.top]), [["climbing", 2, 4]]);
     const replayed = replayEntry(db, search.id);
     assert.deepEqual([replayed?.phase, replayed?.rung], ["climbing", 2], "working the record out again keeps the studied start");

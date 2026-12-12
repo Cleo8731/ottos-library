@@ -10,6 +10,7 @@
 // its concepts are cleared, so all of them follow the section again.
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
+import { placeEntry } from "../practice/start.ts";
 import { studyDayOf } from "../study-day.ts";
 import { courseSections } from "./sections.ts";
 import { conceptRows, type ConceptRow } from "./state.ts";
@@ -47,8 +48,7 @@ export function studiedConceptKeys(db: StudyDb, subject: string): Set<string> {
   return keys;
 }
 
-/** The rung a skill studied before starts its ladder on: the middle rung, so the plain first rungs are skipped. */
-export const studiedStartRung = (top: number): number => Math.max(1, Math.ceil(top / 2));
+export { studiedStartRung } from "../practice/start.ts";
 
 /** The note ids of the concepts started by a mark (no lesson). */
 export function studiedStarts(db: StudyDb): Set<string> {
@@ -64,10 +64,10 @@ function sectionRows(db: StudyDb, subject: string, section: string): ConceptRow[
 /** A concept's note is there to study: written by this course, or an existing note it reuses. */
 const isWritten = (row: ConceptRow): boolean => row.status === "done" || row.status === "existing";
 
-/** Starts a concept with no lesson, and moves its untouched skills partway up their ladders; true when it was not started before. */
+/** Starts a concept with no lesson, and moves its untouched skills partway up their ladders (placeEntry); true when it was not started before. */
 function startStudied(db: StudyDb, subject: string, noteId: string, at: Date): boolean {
   const fresh = Number(db.prepare("INSERT OR IGNORE INTO concept_starts (note_id, started_at, study_day, how, lesson_id) VALUES (?, ?, ?, 'studied', NULL)").run(noteId, timestamp(at), studyDayOf(at)).changes) > 0;
-  for (const r of db.prepare("SELECT id FROM practice_entries WHERE subject_code = ? AND note_id = ?").all(subject, noteId) as { id: number }[]) startStudiedEntry(db, r.id);
+  for (const r of db.prepare("SELECT id FROM practice_entries WHERE subject_code = ? AND note_id = ?").all(subject, noteId) as { id: number }[]) placeEntry(db, r.id);
   return fresh;
 }
 
@@ -91,32 +91,19 @@ export function workedOn(db: StudyDb, noteId: string): boolean {
 
 /**
  * Takes back a start made with no lesson (`how` 'studied' or 'class'), unless the user has worked on the concept since; true when it was
- * taken back. Its skills go back to the first rung and off the lists; one the user moved by a word (Too easy, I know this) stays where it is.
+ * taken back. Its skills go off the lists, back to their starting rungs (placeEntry); one the user moved by a word (Too easy, I know this)
+ * stays where it is.
  */
 export function takeBackStart(db: StudyDb, noteId: string, how: "studied" | "class"): boolean {
   if (workedOn(db, noteId)) return false;
   db.prepare("DELETE FROM concept_starts WHERE note_id = ? AND how = ?").run(noteId, how);
-  db.prepare(
-    "UPDATE practice_entries SET phase = 'new', rung = 1, joined_new_day = NULL WHERE note_id = ? AND phase <> 'mastered' AND NOT EXISTS (SELECT 1 FROM practice_word w WHERE w.entry_id = practice_entries.id AND w.undone_at IS NULL)",
-  ).run(noteId);
+  const moved = db
+    .prepare(
+      "UPDATE practice_entries SET phase = 'new', rung = 1, joined_new_day = NULL WHERE note_id = ? AND phase <> 'mastered' AND NOT EXISTS (SELECT 1 FROM practice_word w WHERE w.entry_id = practice_entries.id AND w.undone_at IS NULL) RETURNING id",
+    )
+    .all(noteId) as { id: number }[];
+  for (const r of moved) placeEntry(db, r.id);
   return true;
-}
-
-/**
- * Moves a skill studied before partway up its ladder, into In progress: only an entry that has a ladder and no result yet, that is not
- * mastered, and only up. The Practice planner calls this when it lays a ladder, so a skill whose ladder comes after the mark starts partway
- * up too. A ladder of one rung has no rung to skip: its skill stays in New.
- */
-export function startStudiedEntry(db: StudyDb, entryId: number): void {
-  const e = db.prepare("SELECT e.id, e.phase, e.rung, e.note_id FROM practice_entries e JOIN concept_starts s ON s.note_id = e.note_id AND s.how = 'studied' WHERE e.id = ? AND e.kind = 'skill'").get(entryId) as
-    | { id: number; phase: string; rung: number; note_id: string }
-    | undefined;
-  if (e === undefined || e.phase === "mastered") return;
-  if (db.prepare("SELECT 1 FROM practice_attempts WHERE entry_id = ? LIMIT 1").get(entryId) !== undefined) return;
-  const top = (db.prepare("SELECT MAX(number) AS top FROM practice_rungs WHERE entry_id = ?").get(entryId) as { top: number | null }).top ?? 0;
-  if (top === 0) return;
-  const rung = studiedStartRung(top);
-  if (rung > e.rung) db.prepare("UPDATE practice_entries SET rung = ?, phase = 'climbing' WHERE id = ?").run(rung, entryId);
 }
 
 export interface MarkEffect {

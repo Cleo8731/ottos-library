@@ -480,6 +480,11 @@ export interface EntryRow {
   /** The rung an entry sent back down the ladder went back to (PD-21), and when; null when it never was. */
   backToRung: number | null;
   backAt: string | null;
+  /** The rung the ladder planner suggested the entry starts on, and its reason to the user; null for an entry planned before starts were. */
+  startPlanned: number | null;
+  startReason: string | null;
+  /** The rung the user chose to start on instead; null when they kept the suggestion. */
+  startChosen: number | null;
 }
 
 interface RawEntry {
@@ -503,6 +508,9 @@ interface RawEntry {
   mastered_day: string | null;
   back_to_rung: number | null;
   back_at: string | null;
+  start_planned: number | null;
+  start_reason: string | null;
+  start_chosen: number | null;
 }
 
 const entryFromRaw = (r: RawEntry): EntryRow => ({
@@ -526,6 +534,9 @@ const entryFromRaw = (r: RawEntry): EntryRow => ({
   masteredDay: r.mastered_day,
   backToRung: r.back_to_rung,
   backAt: r.back_at,
+  startPlanned: r.start_planned ?? null,
+  startReason: r.start_reason ?? null,
+  startChosen: r.start_chosen ?? null,
 });
 
 /** A subject's entries in teaching order. */
@@ -631,6 +642,16 @@ export function replaceRungs(db: StudyDb, entryId: number, rungs: readonly RungS
 
 export function deleteRungs(db: StudyDb, entryId: number): void {
   db.prepare("DELETE FROM practice_rungs WHERE entry_id = ?").run(entryId);
+}
+
+/** Saves the start the ladder planner suggested for a new ladder; a start the user chose for the old ladder no longer fits, so it goes. */
+export function setPlannedStart(db: StudyDb, entryId: number, rung: number | null, reason: string | null): void {
+  db.prepare("UPDATE practice_entries SET start_planned = ?, start_reason = ?, start_chosen = NULL WHERE id = ?").run(rung, reason, entryId);
+}
+
+/** Saves the rung the user chose to start on; null goes back to the suggestion. */
+export function setChosenStart(db: StudyDb, entryId: number, rung: number | null): void {
+  db.prepare("UPDATE practice_entries SET start_chosen = ? WHERE id = ?").run(rung, entryId);
 }
 
 // ---- A section's ladders --------------------------------------------------------------------------------------------------
