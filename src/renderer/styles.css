@@ -223,6 +223,19 @@
   --state-new: var(--good);
   --state-changed: var(--blue);
 
+  /* ---- Colour: a note's figure (library/NoteFigure.tsx). A figure is a picture, so it cannot read these by itself: the
+     reader puts each in place of the colour the figure was compiled with. Plain values only, for that reason. Three
+     accents that can be told apart, each with a pale wash; the paper is the plate the figure stands on. ---- */
+  --figure-paper: #ffffff;
+  --figure-ink: #15191e;
+  --figure-muted: #565e69;
+  --figure-a: #2b4ba0;
+  --figure-b: #a8231b;
+  --figure-c: #12653a;
+  --figure-wash-a: #dfe4f1;
+  --figure-wash-b: #f2dedd;
+  --figure-wash-c: #dbe8e1;
+
   /* ---- Colour: the lesson's boxes. Each means one thing and also has an icon and a word. A "wash" is the
      box's fill, an "edge" its thin outline, an "ink" its label and any coloured text. ---- */
   --keep-ink: #7a4f0d; /* amber: keep this (key idea, recap) */
@@ -391,6 +404,19 @@
      as small words on its own tint. This look's accent is a green and its "good" a teal, so neither can stand for them. ---- */
   --state-new: #3f6f30;
   --state-changed: #2a5c91;
+
+  /* ---- Colour: a note's figure. The plate is the page's own paper, so a figure stands in the text with no box. This look's
+     accent is a green and its "good" a teal, too close to tell apart in a figure: its three accents are an ink blue, the
+     rust and a green. Each wash is its accent mixed 18% into the paper. ---- */
+  --figure-paper: #f8f5ee;
+  --figure-ink: #211c17;
+  --figure-muted: #5a5148;
+  --figure-a: #1d4f8c;
+  --figure-b: #9a3f24;
+  --figure-c: #1f6b45;
+  --figure-wash-a: #d1d7dc;
+  --figure-wash-b: #e7d4ca;
+  --figure-wash-c: #d1dcd0;
 
   /* ---- Colour: the lesson's boxes. A tint is the box's colour mixed into the surface it sits on: 12%. ---- */
   --keep-ink: #7a5200; /* ochre: keep this (key idea, recap) */

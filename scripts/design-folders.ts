@@ -60,7 +60,7 @@ export const DESIGN_FOLDERS: readonly DesignFolder[] = [
     name: "full",
     about: "Everything the seeds can share one folder for: three courses, sample notes and shells, a Review day, Practice at every stage, goals of each kind, practice files, the next lessons",
     calls: "1",
-    steps: [own("first-run-all"), seed("seed-dev"), seed("seed-review"), seed("seed-practice"), own("full-extras")],
+    steps: [own("first-run-all"), seed("seed-dev"), seed("seed-review"), seed("seed-practice"), own("full-extras"), own("figures")],
     micKey: true,
   },
   { name: "graph-large", about: "The Library's graph on a large library: about 300 notes in three courses and their plan sections, a few notes two courses share, some general notes, and a third of the notes not written yet", calls: "1", steps: [own("first-run-all"), own("graph-large")] },

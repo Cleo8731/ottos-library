@@ -33,6 +33,8 @@ export const FAKE_USAGE_ENV = "OTTO_FAKE_USAGE";
 export const FAKE_TOOLS_ENV = "OTTO_FAKE_TOOLS";
 /** "1": Claude's models are the list the Agent SDK gave on 2026-12-11 (FAKE_CLAUDE_ROWS), instead of asking Claude Code. */
 export const FAKE_CLAUDE_MODELS_ENV = "OTTO_FAKE_CLAUDE_MODELS";
+/** "missing" or "present": the drawing tools of figures read as that, with no question to Docker; a download of them only waits. */
+export const FAKE_FIGURE_TOOLS_ENV = "OTTO_FAKE_FIGURE_TOOLS";
 /** How long a fake installer or sign-in waits before it ends, in milliseconds. */
 export const FAKE_WAIT_ENV = "OTTO_FAKE_WAIT_MS";
 /** A wait long enough to photograph the working state (a shot takes about a second), short enough for a tour. */
@@ -50,6 +52,8 @@ export interface Fakes {
   tools: Partial<Record<ToolProvider, FakeTool>>;
   /** Claude's models as a fixed list; null asks Claude Code. */
   claudeModels: (() => Promise<ModelChoice[]>) | null;
+  /** The drawing tools of figures as a fixed answer; null asks Docker. */
+  figureTools: "missing" | "present" | null;
   waitMs: number;
 }
 
@@ -105,6 +109,7 @@ export function fakeSwitches(env: Env, packaged: boolean): Fakes {
     usage: allowed && env[FAKE_USAGE_ENV] !== undefined && env[FAKE_USAGE_ENV] !== "" && Number.isFinite(used) ? used : null,
     tools: allowed ? fakeTools(env[FAKE_TOOLS_ENV]) : {},
     claudeModels: allowed && env[FAKE_CLAUDE_MODELS_ENV] === "1" ? () => Promise.resolve(parseClaudeModels(FAKE_CLAUDE_ROWS)) : null,
+    figureTools: allowed && (env[FAKE_FIGURE_TOOLS_ENV] === "missing" || env[FAKE_FIGURE_TOOLS_ENV] === "present") ? env[FAKE_FIGURE_TOOLS_ENV] : null,
     waitMs: Number.isFinite(waited) && waited >= 0 && env[FAKE_WAIT_ENV] !== undefined && env[FAKE_WAIT_ENV] !== "" ? waited : DEFAULT_FAKE_WAIT_MS,
   };
 }

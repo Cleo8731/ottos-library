@@ -11,6 +11,8 @@ export interface OutputShape<S extends z.ZodObject = z.ZodObject> {
   schema: S;
   /** Rules beyond the schema; returns one plain sentence per problem, none when the output passes. */
   extraChecks?: (value: z.infer<S>) => string[];
+  /** Rules that take time to check (a figure is compiled); they run once the schema and `extraChecks` have passed. */
+  laterChecks?: (value: z.infer<S>) => Promise<string[]>;
   /** Told the problems each time an answer is refused, by the schema or by `extraChecks`, so a caller can keep them for its log. */
   onRefused?: (problems: string[]) => void;
 }
@@ -36,6 +38,16 @@ export function checkOutput<S extends z.ZodObject>(shape: OutputShape<S>, input:
   const problems = shape.extraChecks?.(parsed.data) ?? [];
   if (problems.length > 0) shape.onRefused?.(problems);
   return problems.length === 0 ? { ok: true, value: parsed.data } : { ok: false, problems, parsed: parsed.data };
+}
+
+/** The whole check of an answer inside a call: the schema and `extraChecks`, then the shape's `laterChecks`. */
+export async function checkAnswer<S extends z.ZodObject>(shape: OutputShape<S>, input: unknown): Promise<ShapeCheck<S>> {
+  const checked = checkOutput(shape, input);
+  if (!checked.ok || shape.laterChecks === undefined) return checked;
+  const problems = await shape.laterChecks(checked.value);
+  if (problems.length === 0) return checked;
+  shape.onRefused?.(problems);
+  return { ok: false, problems, parsed: checked.value };
 }
 
 /**

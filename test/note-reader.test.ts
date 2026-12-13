@@ -47,6 +47,28 @@ test("a disputed claim keeps its own look and a question mark", () => {
   assert.match(html, /<sup class="claim-ref tone-doubt"><button[^>]*>\?<\/button>/);
 });
 
+test("a figure's line is drawn as the figure in a note with sourced sentences too, and in one without", (t) => {
+  const body = "A fact.⟦c1⟧ The writer's words.\n\n![a ring of servers](figure:f1)\n\nMore words. Another fact.⟦c2⟧\n\n![what waits](figure:f2)";
+  const figures = [
+    { id: "f1", shows: "a ring of servers", state: "drawn", svg: "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='50pt' viewBox='0 0 100 50'></svg>" },
+    { id: "f2", shows: "what waits", state: "waiting" },
+  ];
+  const marks = [mark("c1", "(web: Docs)", "source", "web-01"), mark("c2", "(web: Docs)", "source", "web-01")];
+  // A drawn figure reads the look's colours from the page; this page has none, so the figure keeps its own.
+  const page = globalThis as Record<string, unknown>;
+  page["document"] = { documentElement: {} };
+  page["getComputedStyle"] = () => ({ getPropertyValue: () => "" });
+  t.after(() => {
+    delete page["document"];
+    delete page["getComputedStyle"];
+  });
+  for (const html of [render({ body, marks, sourceNumbers: new Map([["web-01", 1]]), figures }), render({ body: body.replace(/⟦c\d⟧/g, ""), figures })]) {
+    assert.match(html, /<figure class="note-figure"[^>]*><img[^>]*alt="a ring of servers"/, "the drawn figure is there");
+    assert.match(html, /This figure is not drawn yet\./, "the waiting figure says so");
+    assert.doesNotMatch(html, /<span class="own"><\/span>/, "no empty run stands where a figure goes");
+  }
+});
+
 test("a note with no claims is plain ink, with no runs", () => {
   const html = render({ body: "Just text with a **bold** word." });
   assert.doesNotMatch(html, /class="own"|class="claim/);

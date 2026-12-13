@@ -844,6 +844,34 @@
   color: var(--link);
 }
 
+/* A figure of a note: a picture on a plate of its own paper colour, centred in the text column. On the glass the plate is
+   white, so the figure's white label backgrounds do not show as patches; on paper the plate is the page itself. */
+.note-figure {
+  display: flex;
+  justify-content: center;
+  margin: 1.1em 0 1.2em;
+  padding: var(--s3);
+  border-radius: var(--r-control);
+  background: var(--figure-paper);
+}
+
+.note-figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+/* A figure that is not drawn: plain small words where it will stand. */
+.note-figure-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0 0 0.85em;
+  color: var(--ink-2);
+  font: 400 var(--fs-2) / var(--lh-ui) var(--sans);
+}
+
 .prose blockquote {
   margin: 0 0 0.85em;
   padding: 2px 0 2px 1.2em;
@@ -1115,6 +1143,39 @@
 }
 
 .formula-progress::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--blue);
+  transition: width var(--dur) var(--ease);
+}
+
+/* The drawing tools' banner (FiguresBanner.tsx): a banner like a course's, above the Library's two sides. Its bar runs under
+   its words while the tools download. */
+.figures-banner {
+  flex: none;
+  margin: var(--s3) var(--s4) 0;
+}
+
+.figures-banner .help-tip {
+  margin-left: var(--s1);
+  vertical-align: -2px;
+}
+
+.figures-progress {
+  flex: 1 1 100%;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--hair);
+  appearance: none;
+  overflow: hidden;
+}
+
+.figures-progress::-webkit-progress-bar {
+  background: var(--hair);
+}
+
+.figures-progress::-webkit-progress-value {
   border-radius: 3px;
   background: var(--blue);
   transition: width var(--dur) var(--ease);

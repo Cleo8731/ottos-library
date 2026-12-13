@@ -6,9 +6,11 @@
 // not by a colour.
 //
 // Bold text outside a claim stays in ink, so a label such as "Why it matters." keeps its
-// weight and colour. Paragraphs with no fence at all are the writer's own, too.
+// weight and colour. Paragraphs with no fence at all are the writer's own, too. A paragraph
+// that is only a figure's line is the figure, not a sentence, and gets no span.
 import type { Parent, Root } from "mdast";
 import { RUN_END, RUN_ID_END, RUN_START } from "../../shared/claim-marks.ts";
+import { FIGURE_ADDRESS } from "../../shared/figures.ts";
 
 /** A Markdown node, as loosely as this file needs to treat one. */
 interface AnyNode {
@@ -102,9 +104,16 @@ function runsOfParagraph(paragraph: AnyNode, options: RunOptions): void {
   paragraph.children = walk(paragraph.children ?? [], false);
 }
 
+/** Whether a paragraph holds one figure's line and nothing else. The reader draws such a paragraph as the figure (NoteMarkdown.tsx). */
+function isFigureLine(paragraph: AnyNode): boolean {
+  const parts = (paragraph.children ?? []).filter((c) => !(c.type === "text" && (c.value ?? "").replace(ANY_FENCE, "").trim() === ""));
+  return parts.length === 1 && parts[0]?.type === "image" && FIGURE_ADDRESS.test(parts[0].url ?? "");
+}
+
 function visit(node: AnyNode, options: RunOptions): void {
   if (node.type === "paragraph") {
-    runsOfParagraph(node, options);
+    if (isFigureLine(node)) stripFences(node);
+    else runsOfParagraph(node, options);
     return;
   }
   if (node.children === undefined) {

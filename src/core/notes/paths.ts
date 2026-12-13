@@ -34,6 +34,16 @@ export function claimsPath(studyDir: string, noteId: string): string {
   return join(notesDirPath(studyDir), `${noteId}.claims.json`);
 }
 
+/** A note's figures file: each figure's request and, once it is drawn, its TikZ. Beside the note and committed with it. */
+export function figuresPath(studyDir: string, noteId: string): string {
+  return join(notesDirPath(studyDir), `${noteId}.figures.json`);
+}
+
+/** A drawn figure of a note: an SVG document beside the note. */
+export function figureSvgPath(studyDir: string, noteId: string, figureId: string): string {
+  return join(notesDirPath(studyDir), `${noteId}.${figureId}.svg`);
+}
+
 /** A source id is a plain file name: letters, digits, dots, dashes and underscores. */
 const SOURCE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 

@@ -1,0 +1,531 @@
+// Figures in notes (src/shared/figures.ts): the note writer's requests and their checks, the figure's text and its compiled
+// drawing, the drawing tools, the files beside a note, and the service that draws what waits. The model, the compiler and Docker
+// are faked: no call reaches a provider and nothing is run or downloaded.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { JOBS, JOB_INFO, SETTINGS_JOBS } from "../src/core/calls/jobs.ts";
+import { DockerCli } from "../src/core/containers/docker.ts";
+import { sealedCompiler, TEX_RUN, type Compiled, type FigureCompiler } from "../src/core/figures/compile.ts";
+import { FIGURE_JOB, FIGURE_SYSTEM, figurePrompt } from "../src/core/figures/draw.ts";
+import { Figures, type DockerLook } from "../src/core/figures/figures.ts";
+import { cleanSvg, figurePicture } from "../src/core/figures/svg.ts";
+import { TEX_FAILED_LINE, figureDocument, figureText, figureTextProblems, texProblem } from "../src/core/figures/tex.ts";
+import { FIGURE_TOOLS, TOOLS_STARTING, figureToolsDockerfile, getFigureTools, toolsProgress } from "../src/core/figures/tools.ts";
+import { figureProblems, figuresOf, writerProblems, type WriterCheckContext, type WrittenNote } from "../src/core/librarian/writer.ts";
+import { figuresPath, figureSvgPath } from "../src/core/notes/paths.ts";
+import { NoteStore, modelWriter } from "../src/core/notes/store.ts";
+import { SourceStore } from "../src/core/sources/store.ts";
+import { teacherText } from "../src/shared/claims.ts";
+import { FIGURE_LOOK_COLOURS, figureMarks, inLookColours, withoutFigures, type FiguresFile, type FiguresView } from "../src/shared/figures.ts";
+import type { NoteDraft } from "../src/shared/notes.ts";
+import { FakeRunner } from "./helpers/fake-docker.ts";
+import { fakeQuery, resultOk, type ScriptContext } from "./helpers/fake-query.ts";
+import { PAGE_TEXT, goodNote } from "./helpers/librarian-fixture.ts";
+import { tempStudy, type TempStudy } from "./helpers/temp.ts";
+
+const MARK = "![The sorted list with its middle item marked](figure:f1)";
+
+/** A good note with one figure asked for, after its example. */
+function noteWithFigure(patch: { line?: string; figures?: WrittenNote["figures"]; inBody?: (body: string) => string } = {}): WrittenNote {
+  const base = goodNote() as unknown as WrittenNote;
+  const withMark = base.body.replace("\n\n**Traps.**", `\n\n${patch.line ?? MARK}\n\n**Traps.**`);
+  return {
+    ...base,
+    body: patch.inBody === undefined ? withMark : patch.inBody(withMark),
+    figures: "figures" in patch ? patch.figures : [{ id: "f1", notice: "The range that is kept is half of the one before.", claims: ["c1"], details: "8 items; the middle item is the 4th." }],
+  };
+}
+
+// ---- The note writer's requests
+
+test("a note's figure is a line of its own with one request; the checks name each way the two can disagree", () => {
+  assert.deepEqual(figureProblems(noteWithFigure()), []);
+  assert.deepEqual(figureProblems(goodNote() as unknown as WrittenNote), [], "a note with no figure passes");
+  assert.deepEqual(figureMarks(noteWithFigure().body).map((m) => [m.id, m.shows]), [["f1", "The sorted list with its middle item marked"]]);
+
+  const all = (n: WrittenNote): string => figureProblems(n).join("\n");
+  assert.match(all(noteWithFigure({ figures: undefined })), /line for the figure f1 but the figures list has no f1/);
+  assert.match(all({ ...(goodNote() as unknown as WrittenNote), figures: [{ id: "f2", notice: "Something to notice here.", claims: [], details: "" }] }), /figures list has f2 but the text has no line/);
+  assert.match(all(noteWithFigure({ line: `See ${MARK} here.` })), /f1 is not on a line of its own/);
+  assert.match(all(noteWithFigure({ inBody: (b) => b.replace(`\n\n${MARK}\n\n`, `\n${MARK}\n\n`) })), /f1 is not on a line of its own/, "a blank line stands before it");
+  assert.match(all(noteWithFigure({ line: "```\n" + MARK + "\n```" })), /inside code/);
+  assert.match(all(noteWithFigure({ line: "![A list](figure:f1)" })), /does not say what the figure shows/);
+  assert.match(all(noteWithFigure({ line: "![The sorted list, halved](figure:one)", figures: undefined })), /not written as !\[what the figure shows\]\(figure:f1\)/);
+  assert.match(all(noteWithFigure({ inBody: (b) => `${b}\n\n${MARK}` })), /f1 has two lines/);
+  assert.match(all(noteWithFigure({ figures: [{ id: "f1", notice: "The range that is kept is half.", claims: ["c9"], details: "" }] })), /names the claim c9, which is not a claim of this note/);
+});
+
+test("the writer's whole check takes a note with a figure, and the figures file is built from its marks", async () => {
+  const study = tempStudy();
+  try {
+    const notes = await NoteStore.open(study.dir, study.db);
+    const sources = new SourceStore(study.dir);
+    sources.add({ text: PAGE_TEXT, original: new Uint8Array(), originalExtension: "html", url: "https://docs.example/search", title: "Search docs", short: "Search docs", subject: "cd", contentType: "text/html" });
+    const ctx: WriterCheckContext = { noteId: "cd-03", notes, sources, plannedPrerequisites: [], subjectCodes: new Set(["cd"]), subjectName: "Coding", title: "Test note" };
+    assert.deepEqual(writerProblems(noteWithFigure(), ctx), []);
+    assert.match(writerProblems(noteWithFigure({ figures: undefined }), ctx).join("\n"), /figures list has no f1/);
+
+    assert.deepEqual(figuresOf(noteWithFigure()), {
+      figures: [{ id: "f1", shows: "The sorted list with its middle item marked", notice: "The range that is kept is half of the one before.", claims: ["c1"], details: "8 items; the middle item is the 4th." }],
+    });
+    assert.equal(figuresOf(goodNote() as unknown as WrittenNote), null);
+  } finally {
+    study.dispose();
+  }
+});
+
+test("a reader that cannot show a drawing gets the note's text without the figure's line", () => {
+  const body = noteWithFigure().body;
+  const plain = withoutFigures(body);
+  assert.ok(!plain.includes("figure:") && !plain.includes("middle item marked"));
+  assert.ok(plain.includes("**Traps.**") && plain.includes("three halvings leave one item."), "the text around it stays");
+  assert.ok(!teacherText(body, []).includes("figure:"), "the lesson's and the question's writers never see the mark");
+});
+
+// ---- The figure's text and its drawing
+
+const TIKZ = String.raw`\begin{tikzpicture}
+  \draw[flow] (0,0) -- (2,0);
+\end{tikzpicture}`;
+
+test("a figure's text is one picture of drawing commands; a command that reads, writes or loads is refused", () => {
+  assert.deepEqual(figureTextProblems(TIKZ), []);
+  assert.equal(figureText(`${TIKZ}\nHere is the figure.`), TIKZ, "words after the picture's end are cut");
+  assert.ok(figureDocument(TIKZ).startsWith("\\documentclass") && figureDocument(TIKZ).trimEnd().endsWith("\\end{document}"));
+
+  const all = (t: string): string => figureTextProblems(t).join("\n");
+  assert.match(all("Here it is: " + TIKZ), /starts with \\begin\{tikzpicture\}/);
+  assert.match(all(TIKZ.replace("\\draw", "\\input{secrets}\\draw")), /The command \\input is not allowed/);
+  assert.match(all(TIKZ.replace("\\draw", "\\immediate\\write18{ls}\\draw")), /is not allowed in a figure/);
+  assert.match(all(TIKZ.replace("\\draw", "\\usepackage{x}\\draw")), /\\usepackage is not allowed/);
+  assert.match(all(TIKZ.replace("\\draw[flow]", "\\addplot table {data.csv};\\draw")), /never read from a file/);
+  assert.match(all(TIKZ.replace("[flow]", "[remember picture]")), /remember picture/);
+  assert.match(all(`${TIKZ.replace("\\end{tikzpicture}", "")}\\begin{tikzpicture}\\end{tikzpicture}`), /exactly one tikzpicture/);
+
+  assert.match(texProblem(`${TEX_FAILED_LINE}\n! Undefined control sequence.\nl.74   \\drew\n   [flow] (0,0)`), /did not compile with LaTeX\. ! Undefined control sequence\. \\drew/);
+});
+
+/** A compiled figure in the form the converter writes: outlines only, the paper white, one line in the first accent. */
+const SVG = `<?xml version='1.0' encoding='UTF-8'?>
+<!-- This file was generated by dvisvgm 3.6 -->
+<svg version='1.1' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='68.69pt' height='12pt' viewBox='-6 -6 68.69 12'>
+<defs><path id='g0-65' d='M1 1L2 2Z'/></defs>
+<g id='page1'><rect x='-6' y='-6' width='68.69' height='12' fill='#fff'/><path d='M0 0H56.69' stroke='#1f5fbf' fill='none' stroke-width='.8'/><use x='3' y='2' xlink:href='#g0-65' fill='#1f2328'/></g>
+</svg>`;
+
+test("a compiled figure is kept only as plain drawing parts, with its size read", () => {
+  const cleaned = cleanSvg(SVG);
+  assert.ok(cleaned.ok);
+  assert.equal(cleaned.widthPt, 68.69);
+  assert.equal(cleaned.heightPt, 12);
+  assert.ok(cleaned.svg.startsWith("<svg ") && !cleaned.svg.includes("<!--") && !cleaned.svg.includes("<?xml"));
+  assert.ok(cleaned.svg.includes("xlink:href='#g0-65'"));
+
+  const refused = (svg: string): string => {
+    const r = cleanSvg(svg);
+    return r.ok ? "kept" : r.problem;
+  };
+  assert.match(refused(SVG.replace("<defs>", "<script>alert(1)</script><defs>")), /a <script> element/);
+  assert.match(refused(SVG.replace("<g id='page1'>", "<g id='page1' onclick='x()'>")), /the attribute onclick/);
+  assert.match(refused(SVG.replace("xlink:href='#g0-65'", "xlink:href='https://example.com/x.svg#a'")), /outside the figure/);
+  assert.match(refused(SVG.replace("fill='none'", "fill='url(https://example.com/p)'")), /an address outside the figure/);
+  assert.match(refused(SVG.replace("<defs>", "<foreignObject><p>hi</p></foreignObject><defs>")), /a <foreignObject> element/);
+  assert.match(refused(SVG.replace("<defs>", "<image href='#a'/><defs>")), /a <image> element/);
+  assert.match(refused(SVG.replace("</g>", "words</g>")), /text outside its drawing elements/);
+  assert.match(refused(SVG.replace("<g id='page1'>", "<g id='page1' style='fill:red'>")), /the attribute style/);
+});
+
+test("a figure takes the colours of the look that is on; a colour of the figure writer's own stays", () => {
+  const cleaned = cleanSvg(SVG);
+  assert.ok(cleaned.ok);
+  const look = new Map(FIGURE_LOOK_COLOURS.map(([from, name]) => [from, `var-${name}`]));
+  const drawn = inLookColours(cleaned.svg.replace("stroke-width='.8'", "stroke-width='.8' opacity='1' clip-rule='nonzero'") + "<path fill='#123456'/><path stroke='black'/>", look);
+  assert.ok(drawn.includes("fill='var---figure-paper'") && drawn.includes("stroke='var---figure-a'") && drawn.includes("fill='var---figure-ink'"));
+  assert.ok(drawn.includes("fill='#123456'"), "a mixed colour is left as drawn");
+  assert.ok(drawn.includes("stroke='var---figure-ink'"), "black by name is ink");
+  assert.ok(drawn.includes("id='g0-65'"), "an id is never taken for a colour");
+});
+
+test("the figure writer's look gets the drawing as a picture on white", async () => {
+  const cleaned = cleanSvg(SVG);
+  assert.ok(cleaned.ok);
+  const picture = await figurePicture(cleaned.svg, cleaned.widthPt, cleaned.heightPt);
+  assert.equal(picture.mediaType, "image/png");
+  assert.deepEqual([...picture.data.slice(1, 4)], [0x50, 0x4e, 0x47]);
+});
+
+// ---- The compiler and the drawing tools
+
+test("a figure is compiled in the sealed container, and each way it can end is told apart", async () => {
+  const docker = (runner: FakeRunner): (() => Promise<DockerCli>) => () => Promise.resolve(new DockerCli(runner, "docker"));
+  const ok = new FakeRunner(() => ({ stdout: SVG }));
+  const compiled = await sealedCompiler(docker(ok)).compile(TIKZ);
+  assert.ok(compiled.ok && compiled.widthPt === 68.69);
+  const run = ok.calls[0];
+  assert.ok(run !== undefined);
+  const flag = (name: string): string | undefined => run.args[run.args.indexOf(name) + 1];
+  assert.equal(flag("--network"), "none");
+  assert.equal(flag("--pull"), "never", "compiling never downloads the tools");
+  assert.ok(run.args.includes(FIGURE_TOOLS.reference));
+  assert.ok(run.args.includes("openin_any=p") && run.args.includes("shell_escape=f"), "TeX may open no file above its folder and run no program");
+  assert.match(run.args.at(-1) ?? "", /^cat > \/work\/fig\.tex && latex -interaction=nonstopmode -halt-on-error -no-shell-escape fig\.tex/);
+  assert.equal(run.options.input, figureDocument(TIKZ), "the document goes in on standard input, never on the command line");
+  assert.equal(run.options.timeoutMs, TEX_RUN.timeLimitMs);
+
+  const failed = await sealedCompiler(docker(new FakeRunner(() => ({ exitCode: 3, stdout: `${TEX_FAILED_LINE}\n! Undefined control sequence.\nl.74 \\drew\n` })))).compile(TIKZ);
+  assert.ok(!failed.ok && failed.unavailable !== true);
+  assert.match(failed.problems[0] ?? "", /did not compile with LaTeX\. ! Undefined control sequence/);
+
+  const noTools = await sealedCompiler(docker(new FakeRunner(() => ({ exitCode: 125, stderr: "Unable to find image 'otto-figures:1' locally" })))).compile(TIKZ);
+  assert.ok(!noTools.ok && noTools.unavailable === true, "missing tools are not the figure's fault");
+  const noDocker = await sealedCompiler(() => Promise.resolve(null)).compile(TIKZ);
+  assert.ok(!noDocker.ok && noDocker.unavailable === true);
+
+  const slow = await sealedCompiler(docker(new FakeRunner(() => ({ timedOut: true, exitCode: null })))).compile(TIKZ);
+  assert.ok(!slow.ok && /did not finish compiling in 60 seconds/.test(slow.problems[0] ?? ""));
+  const unsafe = await sealedCompiler(docker(new FakeRunner(() => ({ stdout: SVG.replace("<defs>", "<script/><defs>") })))).compile(TIKZ);
+  assert.ok(!unsafe.ok && /a <script> element/.test(unsafe.problems[0] ?? ""));
+
+  const never = new FakeRunner();
+  const refused = await sealedCompiler(docker(never)).compile(TIKZ.replace("\\draw", "\\input{x}\\draw"));
+  assert.ok(!refused.ok && never.calls.length === 0, "a refused text is never run");
+});
+
+test("the drawing tools are one build from fixed text, and its lines are counted as packages", async () => {
+  const recipe = figureToolsDockerfile();
+  assert.match(recipe, /^FROM debian:trixie-slim\n/);
+  assert.match(recipe, /apt-get install -y --no-install-recommends texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-pictures lmodern dvisvgm/);
+
+  let built = false;
+  const runner = new FakeRunner((call) => {
+    if (call.args[0] === "image") return built ? { stdout: "590000000\n" } : { exitCode: 1, stderr: "No such image" };
+    if (call.args[0] === "build") {
+      built = true;
+      call.options.onLine?.("#5 2.0 0 upgraded, 3 newly installed, 0 to remove and 0 not upgraded.", "stderr");
+      return {};
+    }
+    return undefined;
+  });
+  const lines: string[] = [];
+  const result = await getFigureTools(new DockerCli(runner, "docker"), (p) => lines.push(p.line));
+  assert.deepEqual(result, { ok: true, alreadyThere: false });
+  const build = runner.calls.find((c) => c.args[0] === "build");
+  assert.deepEqual(build?.args, ["build", "--progress=plain", "--tag", "otto-figures:1", "-"]);
+  assert.equal(build?.options.input, recipe, "the recipe goes in on standard input, so no folder is sent to Docker");
+  assert.equal(lines.length, 1);
+  assert.deepEqual(await getFigureTools(new DockerCli(runner, "docker"), () => undefined), { ok: true, alreadyThere: true });
+  assert.equal(runner.calls.filter((c) => c.args[0] === "build").length, 1, "tools that are there are not built again");
+
+  let p = TOOLS_STARTING;
+  const feed = (line: string): void => void (p = toolsProgress(p, line));
+  feed("#5 0.9 Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]");
+  assert.deepEqual(p, TOOLS_STARTING, "the list of packages being refreshed moves nothing");
+  feed("#5 2.0 0 upgraded, 3 newly installed, 0 to remove and 0 not upgraded.");
+  feed("#5 2.1 Get:1 http://deb.debian.org/debian trixie/main amd64 lmodern all 2.005-1 [9,480 kB]");
+  feed("#5 2.2 Get:2 http://deb.debian.org/debian trixie/main amd64 dvisvgm amd64 3.4.4 [1,188 kB]");
+  assert.deepEqual(p, { phase: "downloading", downloaded: 2, installed: 0, total: 3 });
+  feed("#5 9.0 Unpacking lmodern (2.005-1) ...");
+  assert.deepEqual(p, { phase: "installing", downloaded: 3, installed: 0, total: 3 });
+  feed("#5 9.5 Setting up lmodern (2.005-1) ...");
+  assert.deepEqual(p, { phase: "installing", downloaded: 3, installed: 1, total: 3 });
+});
+
+test("figure drawing is a job of its own, with its own row in Settings", () => {
+  assert.equal(FIGURE_JOB, "figure_writer");
+  assert.deepEqual(JOBS.figure_writer, { model: "claude-fable-5-2", effort: "high", timeoutMs: 1_200_000 });
+  assert.ok(SETTINGS_JOBS.includes("figure_writer"));
+  assert.equal(JOB_INFO.figure_writer.label, "Figure drawing");
+});
+
+// ---- The files beside a note, and the service that draws
+
+const BODY = `Binary search halves a sorted range at each step.⟦c1⟧
+
+${MARK}
+
+**Example.** Eight items need three halvings.
+
+![The three halvings of eight items](figure:f2)
+`;
+
+const FIGURES: FiguresFile = {
+  figures: [
+    { id: "f1", shows: "The sorted list with its middle item marked", notice: "The kept half.", claims: ["c1"], details: "" },
+    { id: "f2", shows: "The three halvings of eight items", notice: "Each row is half of the row above.", claims: [], details: "8, 4, 2, 1" },
+  ],
+};
+
+const draft = (id: string, body = BODY): NoteDraft => ({ id, title: "Binary search", subject: "Coding", terms: ["binary search"], prerequisites: [], followsFrom: [], kindOf: null, sources: [], body });
+
+async function library(): Promise<{ s: TempStudy; notes: NoteStore }> {
+  const s = tempStudy();
+  const notes = await NoteStore.open(s.dir, s.db);
+  await notes.write({ draft: draft("cd-01"), by: modelWriter({ model: "test", effort: "none" }), what: "Add cd-01", why: "A test note.", claims: { claims: [{ id: "c1", basis: { kind: "computed", detail: "2^3 = 8" }, status: "cited" }] }, figures: FIGURES });
+  return { s, notes };
+}
+
+test("a note's figure requests are saved with it, and a drawing is saved beside it as one commit", async () => {
+  const { s, notes } = await library();
+  try {
+    assert.deepEqual(notes.figuresOf("cd-01"), FIGURES);
+    assert.deepEqual(notes.idsWithFigures(), ["cd-01"]);
+    assert.equal(notes.figureSvg("cd-01", "f1"), null);
+    assert.equal(notes.figuresOf("cd-02"), null);
+
+    await notes.saveFigure("cd-01", "f1", { tikz: TIKZ, by: "claude-fable-5-2", effort: "high", at: "2026-12-13T10:00:00.000Z" }, "<svg/>");
+    assert.equal(notes.figureSvg("cd-01", "f1"), "<svg/>");
+    assert.equal(readFileSync(figureSvgPath(s.dir, "cd-01", "f1"), "utf8"), "<svg/>");
+    const file = JSON.parse(readFileSync(figuresPath(s.dir, "cd-01"), "utf8")) as FiguresFile;
+    assert.equal(file.figures[0]?.drawn?.tikz, TIKZ);
+    assert.equal(file.figures[1]?.drawn, undefined);
+    await assert.rejects(notes.saveFigure("cd-01", "f9", { tikz: TIKZ, by: "m", effort: "high", at: "" }, "<svg/>"), /no figure f9/);
+
+    // A note written with no figure gets no figures file.
+    await notes.write({ draft: draft("cd-02", "Plain words only.⟦c1⟧"), by: modelWriter({ model: "test", effort: "none" }), what: "Add cd-02", why: "A test note." });
+    assert.ok(!existsSync(figuresPath(s.dir, "cd-02")));
+  } finally {
+    s.dispose();
+  }
+});
+
+/** A compiler that takes any figure but one that says BAD, and counts what it was given. */
+function fakeCompiler(): FigureCompiler & { seen: string[] } {
+  const seen: string[] = [];
+  const cleaned = cleanSvg(SVG);
+  assert.ok(cleaned.ok);
+  return {
+    seen,
+    compile: (tikz): Promise<Compiled> => {
+      seen.push(tikz);
+      return Promise.resolve(tikz.includes("BAD") ? { ok: false, problems: ["The figure did not compile with LaTeX. ! Undefined control sequence."] } : cleaned);
+    },
+  };
+}
+
+const picture = (label: string): string => TIKZ.replace("(2,0)", `(2,0) node {${label}}`);
+
+/**
+ * A fake figure writer. `draw(figure, n)` is its n-th drawing of a figure; `look(figure)` is what it says of its picture
+ * (true keeps it; a text is the mended figure).
+ */
+function model(draw: (figure: string, n: number) => string, look: (figure: string) => true | string = () => true) {
+  const counts = new Map<string, number>();
+  const looks: { figure: string; pictures: number }[] = [];
+  const query = fakeQuery(async (ctx: ScriptContext): Promise<SDKMessage[]> => {
+    const figure = /\(figure:(f\d+)\) of the text/.exec(ctx.prompt)?.[1] ?? "??";
+    if (ctx.prompt.includes("You drew this figure earlier")) {
+      looks.push({ figure, pictures: ctx.attachments.length });
+      const verdict = look(figure);
+      await ctx.callTool(verdict === true ? { keep: true, reason: "Nothing is wrong." } : { keep: false, reason: "A label was cut off.", tikz: verdict });
+      return [resultOk()];
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const n = (counts.get(figure) ?? 0) + 1;
+      counts.set(figure, n);
+      const reply = await ctx.callTool({ tikz: draw(figure, n) });
+      if (!reply.isError) break;
+    }
+    return [resultOk()];
+  });
+  return { query, counts, looks };
+}
+
+interface Rig {
+  figures: Figures;
+  views: FiguresView[];
+  saved: string[];
+  docker: { looks: number; starts: number; state: DockerLook["kind"]; tools: boolean; builds: number };
+  compiler: ReturnType<typeof fakeCompiler>;
+}
+
+function rig(s: TempStudy, notes: NoteStore, m: ReturnType<typeof model>, over: Partial<Rig["docker"]> = {}): Rig {
+  const docker = { looks: 0, starts: 0, state: "running" as DockerLook["kind"], tools: true, builds: 0, ...over };
+  const cli = new DockerCli(new FakeRunner(), "docker");
+  const look = (): DockerLook => ({ kind: docker.state, cli: docker.state === "running" ? cli : null });
+  const views: FiguresView[] = [];
+  const saved: string[] = [];
+  const compiler = fakeCompiler();
+  const figures = new Figures({
+    db: s.db,
+    notes,
+    call: { query: m.query, tempRoot: s.dir },
+    compiler,
+    docker: {
+      look: () => (docker.looks++, Promise.resolve(look())),
+      // Starting a stopped Docker works, as the app's starter does.
+      start: () => {
+        docker.starts++;
+        if (docker.state === "stopped") docker.state = "running";
+        return Promise.resolve(look());
+      },
+    },
+    toolsReference: FIGURE_TOOLS.reference,
+    toolsPresent: () => Promise.resolve(docker.tools),
+    getTools: (_cli, onProgress) => {
+      docker.builds++;
+      onProgress({ line: "#5 2.0 0 upgraded, 2 newly installed, 0 to remove and 0 not upgraded.", layersTotal: 0, layersDone: 0 });
+      docker.tools = true;
+      return Promise.resolve({ ok: true, alreadyThere: false });
+    },
+    onChange: (view) => views.push(view),
+    onFigureSaved: (id) => saved.push(id),
+    schedule: () => ({ cancel: () => undefined }),
+  });
+  return { figures, views, saved, docker, compiler };
+}
+
+test("figures that wait are drawn, looked at once, and saved beside their note", async () => {
+  const { s, notes } = await library();
+  try {
+    // The look mends f2 and keeps f1.
+    const m = model((figure) => picture(figure), (figure) => (figure === "f2" ? picture("f2 mended") : true));
+    const r = rig(s, notes, m);
+    assert.deepEqual(r.figures.noteFigures("cd-01").map((f) => f.state), ["waiting", "waiting"]);
+    r.figures.kick();
+    await r.figures.idle();
+
+    const drawn = r.figures.noteFigures("cd-01");
+    assert.deepEqual(drawn.map((f) => [f.id, f.state]), [["f1", "drawn"], ["f2", "drawn"]]);
+    assert.ok(drawn[0]?.svg?.startsWith("<svg "));
+    assert.deepEqual(r.saved, ["cd-01", "cd-01"]);
+    assert.deepEqual(r.figures.view(), { waiting: 0, need: null, getting: null, toolsProblem: null });
+    const file = notes.figuresOf("cd-01");
+    assert.equal(file?.figures[0]?.drawn?.tikz, picture("f1"));
+    assert.equal(file?.figures[1]?.drawn?.tikz, picture("f2 mended"), "the mended figure is the one kept");
+    assert.equal(file?.figures[0]?.drawn?.by, "claude-fable-5-2");
+    assert.deepEqual(m.looks.map((l) => l.pictures).sort(), [1, 1], "each look gets the figure's picture");
+    assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM figure_work").get()?.["n"], 0);
+
+    // The figure writer is given the note and the request, with the claim it rests on.
+    const prompt = m.query.seen.find((q) => q.prompt.includes("(figure:f1) of the text") && !q.prompt.includes("You drew"))?.prompt ?? "";
+    assert.ok(prompt.includes("Binary search halves a sorted range at each step.⟦c1⟧"));
+    assert.match(prompt, /What the learner should notice: The kept half\./);
+    assert.match(prompt, /- c1: Binary search halves a sorted range at each step\. \(worked out: 2\^3 = 8\)/);
+    assert.ok(String(m.query.seen[0]?.options.systemPrompt).startsWith(FIGURE_SYSTEM));
+
+    // Nothing waits, so another kick asks Docker nothing.
+    const looksBefore = r.docker.looks + r.docker.starts;
+    r.figures.kick();
+    await r.figures.idle();
+    assert.equal(r.docker.looks + r.docker.starts, looksBefore);
+  } finally {
+    s.dispose();
+  }
+});
+
+test("a drawing that does not compile goes back once; a second failure is kept with its reason until Draw again", async () => {
+  const { s, notes } = await library();
+  try {
+    // f1 compiles on its second try; f2 never does, until it is drawn again.
+    let mended = false;
+    const m = model((figure, n) => (figure === "f1" ? (n === 1 ? picture("BAD") : picture("f1")) : mended ? picture("f2") : picture("BAD")));
+    const r = rig(s, notes, m);
+    r.figures.kick();
+    await r.figures.idle();
+
+    const [f1, f2] = r.figures.noteFigures("cd-01");
+    assert.equal(f1?.state, "drawn");
+    assert.equal(m.counts.get("f1"), 2, "the compile's error went back inside the call");
+    assert.equal(f2?.state, "failed");
+    assert.match(f2?.problem ?? "", /did not compile, twice/);
+    assert.equal(r.figures.view().waiting, 0, "a failed figure does not wait: it is the user's to start again");
+    assert.equal(m.counts.get("f2"), 2);
+
+    // Another kick leaves a failed figure alone.
+    r.figures.kick();
+    await r.figures.idle();
+    assert.equal(m.counts.get("f2"), 2);
+
+    mended = true;
+    r.figures.drawAgain("cd-01", "f2");
+    await r.figures.idle();
+    assert.equal(r.figures.noteFigures("cd-01")[1]?.state, "drawn");
+  } finally {
+    s.dispose();
+  }
+});
+
+test("without the drawing tools nothing is drawn and the user is asked; the yes downloads them and drawing goes on", async () => {
+  const { s, notes } = await library();
+  try {
+    const m = model((figure) => picture(figure));
+    const r = rig(s, notes, m, { tools: false });
+    r.figures.kick();
+    await r.figures.idle();
+    assert.deepEqual(r.figures.view(), { waiting: 2, need: "tools", getting: null, toolsProblem: null });
+    assert.equal(m.query.seen.length, 0, "no call is made for a figure that cannot be compiled");
+    assert.equal(r.docker.starts, 0);
+
+    const after = await r.figures.getTools();
+    await r.figures.idle();
+    assert.equal(r.docker.builds, 1);
+    assert.equal(after.getting, null);
+    assert.ok(r.views.some((v) => v.getting?.total === 2), "the window is told how far the download has come");
+    assert.deepEqual(r.figures.noteFigures("cd-01").map((f) => f.state), ["drawn", "drawn"]);
+    assert.deepEqual(r.figures.view(), { waiting: 0, need: null, getting: null, toolsProblem: null });
+  } finally {
+    s.dispose();
+  }
+});
+
+test("a stopped Docker is started for a figure only once the tools have been seen in it", async () => {
+  const { s, notes } = await library();
+  try {
+    const m = model((figure) => picture(figure));
+    // Never seen: the app only looks, and asks for the tools; the yes to them is what starts Docker.
+    const first = rig(s, notes, m, { state: "stopped" });
+    first.figures.kick();
+    await first.figures.idle();
+    assert.equal(first.docker.starts, 0);
+    assert.equal(first.figures.view().need, "tools");
+
+    // Seen once (a run with Docker up): from then on a stopped Docker is started.
+    first.docker.state = "running";
+    first.figures.kick();
+    await first.figures.idle();
+    assert.deepEqual(first.figures.noteFigures("cd-01").map((f) => f.state), ["drawn", "drawn"]);
+
+    await notes.write({ draft: draft("cd-03"), by: modelWriter({ model: "test", effort: "none" }), what: "Add cd-03", why: "A test note.", figures: FIGURES });
+    const later = rig(s, notes, m, { state: "stopped" });
+    later.figures.kick();
+    await later.figures.idle();
+    assert.equal(later.docker.starts, 1);
+    assert.deepEqual(later.figures.noteFigures("cd-03").map((f) => f.state), ["drawn", "drawn"]);
+
+    // No Docker at all is said as that.
+    await notes.write({ draft: draft("cd-04"), by: modelWriter({ model: "test", effort: "none" }), what: "Add cd-04", why: "A test note.", figures: FIGURES });
+    const none = rig(s, notes, m, { state: "missing" });
+    none.figures.kick();
+    await none.figures.idle();
+    assert.equal(none.figures.view().need, "docker-missing");
+    assert.equal(none.figures.view().waiting, 2);
+  } finally {
+    s.dispose();
+  }
+});
+
+test("a figure whose line a later change took out of its note is not drawn", async () => {
+  const { s, notes } = await library();
+  try {
+    await notes.write({ draft: draft("cd-01", BODY.replace(`${MARK}\n\n`, "")), by: modelWriter({ model: "test", effort: "none" }), what: "Trim cd-01", why: "A test change.", meaningChanged: false });
+    const m = model((figure) => picture(figure));
+    const r = rig(s, notes, m);
+    r.figures.kick();
+    await r.figures.idle();
+    assert.deepEqual(r.figures.noteFigures("cd-01").map((f) => [f.id, f.state]), [["f1", "waiting"], ["f2", "drawn"]]);
+    assert.equal(m.counts.get("f1"), undefined);
+    assert.equal(r.figures.view().waiting, 0);
+  } finally {
+    s.dispose();
+  }
+});
+
+test("the figure writer's request names where the figure goes and leaves out a claim the note does not have", () => {
+  const prompt = figurePrompt({ title: "Binary search", text: BODY, claims: [{ id: "c1", basis: { kind: "quote", source: "web-01", quote: "halves  the\nrange" }, status: "cited" }] }, { ...(FIGURES.figures[0] as FiguresFile["figures"][number]), claims: ["c1", "c7"], details: "8 items" });
+  assert.match(prompt, /Where the figure goes: at the line !\[The sorted list with its middle item marked\]\(figure:f1\) of the text\./);
+  assert.match(prompt, /- c1: Binary search halves a sorted range at each step\. \(a source says: "halves the range"\)/);
+  assert.ok(!prompt.includes("c7"));
+  assert.match(prompt, /To use exactly: 8 items/);
+});

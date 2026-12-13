@@ -1,0 +1,102 @@
+// A compiled figure's SVG document: cleaned before it is kept, measured, and drawn to a picture for the figure writer's look.
+//
+// The cleaning is a strict allow-list. The document comes from a program run on TeX a model wrote, and the window shows it,
+// so nothing is kept but the drawing elements and attributes a figure is made of: no script, no style sheet, no link, no
+// outside address, no text. A document with anything else is refused, and the figure writer is told what to leave out.
+import { createCanvas, loadImage } from "@napi-rs/canvas";
+import type { ImageFile } from "../calls/call-types.ts";
+
+const ELEMENTS = new Set(["svg", "defs", "g", "path", "use", "symbol", "pattern", "clipPath", "mask", "rect", "circle", "ellipse", "line", "polyline", "polygon", "linearGradient", "radialGradient", "stop"]);
+
+const ATTRIBUTES = new Set([
+  "version", "xmlns", "xmlns:xlink", "width", "height", "viewBox", "id", "d", "transform", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "fx", "fy", "points",
+  "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",
+  "opacity", "clip-path", "clip-rule", "mask", "xlink:href", "href", "patternUnits", "patternTransform", "patternContentUnits", "gradientUnits", "gradientTransform", "spreadMethod",
+  "offset", "stop-color", "stop-opacity", "overflow", "preserveAspectRatio",
+]);
+
+/** Attributes that point at another part of the same document, and only there. */
+const LOCAL_LINKS = new Set(["xlink:href", "href"]);
+const NAMESPACES: Record<string, string> = { xmlns: "http://www.w3.org/2000/svg", "xmlns:xlink": "http://www.w3.org/1999/xlink" };
+
+const TAG = /^<(\/?)([A-Za-z][\w:-]*)((?:\s+[\w:-]+\s*=\s*(?:'[^'<]*'|"[^"<]*"))*)\s*(\/?)>/;
+const ATTRIBUTE = /([\w:-]+)\s*=\s*(?:'([^']*)'|"([^"]*)")/g;
+
+export type CleanSvg = { ok: true; svg: string; widthPt: number; heightPt: number } | { ok: false; problem: string };
+
+/** The document with nothing but allowed drawing parts, written again from its pieces; or why it is refused. */
+export function cleanSvg(raw: string): CleanSvg {
+  const refuse = (what: string): CleanSvg => ({ ok: false, problem: `The compiled figure holds ${what}, which the app does not keep. Draw the figure with plain TikZ drawing commands.` });
+  let rest = raw.replace(/^﻿/, "");
+  const out: string[] = [];
+  const open: string[] = [];
+  let size: { widthPt: number; heightPt: number } | null = null;
+  while (rest.length > 0) {
+    const space = /^\s+/.exec(rest);
+    if (space !== null) {
+      rest = rest.slice(space[0].length);
+      continue;
+    }
+    // The XML line and comments (the converter's own note) carry nothing of the drawing.
+    const skipped = /^<\?xml[^>]*\?>|^<!--[\s\S]*?-->/.exec(rest);
+    if (skipped !== null) {
+      rest = rest.slice(skipped[0].length);
+      continue;
+    }
+    const tag = TAG.exec(rest);
+    if (tag === null) return refuse(rest.startsWith("<") ? `a part the app cannot read ("${rest.slice(0, 30)}")` : "text outside its drawing elements");
+    rest = rest.slice(tag[0].length);
+    const [, closing, name, attributeText, selfClosing] = tag as unknown as [string, string, string, string, string];
+    if (!ELEMENTS.has(name)) return refuse(`a <${name}> element`);
+    if (closing === "/") {
+      if (open.pop() !== name) return refuse("elements that do not close in order");
+      out.push(`</${name}>`);
+      continue;
+    }
+    const attributes: string[] = [];
+    for (const a of attributeText.matchAll(ATTRIBUTE)) {
+      const key = a[1] as string;
+      const value = a[2] ?? a[3] ?? "";
+      if (!ATTRIBUTES.has(key)) return refuse(`the attribute ${key}`);
+      if (key in NAMESPACES && value !== NAMESPACES[key]) return refuse(`another kind of document (${key})`);
+      if (LOCAL_LINKS.has(key) && !/^#[\w.:-]+$/.test(value)) return refuse("a link to something outside the figure");
+      // A value may name another part of the figure, as url(#id), and nothing else by address.
+      if (/url\s*\(/i.test(value) && !/^url\(#[\w.:-]+\)$/.test(value.trim())) return refuse("an address outside the figure");
+      if (/[<>&"']|javascript:|data:/i.test(value)) return refuse(`a value the app cannot read (${key})`);
+      attributes.push(`${key}='${value}'`);
+    }
+    if (name === "svg" && open.length === 0 && size === null) {
+      const width = /(?:^|\s)width='([\d.]+)pt'/.exec(attributes.join(" "));
+      const height = /(?:^|\s)height='([\d.]+)pt'/.exec(attributes.join(" "));
+      if (width === null || height === null || !(Number(width[1]) > 0) || !(Number(height[1]) > 0)) return refuse("no size");
+      size = { widthPt: Number(width[1]), heightPt: Number(height[1]) };
+    } else if (open.length === 0) {
+      return refuse("more than one drawing");
+    }
+    out.push(`<${name}${attributes.length === 0 ? "" : ` ${attributes.join(" ")}`}${selfClosing === "/" ? "/" : ""}>`);
+    if (selfClosing !== "/") open.push(name);
+  }
+  if (size === null || open.length > 0) return refuse("a drawing that does not end");
+  return { ok: true, svg: out.join(""), ...size };
+}
+
+/** A printer's point in CSS pixels. */
+const PX_PER_PT = 96 / 72;
+
+/** A cleaned figure with its root's size set in pixels, `scale` times the size it has on the page. */
+export function sizedSvg(svg: string, widthPt: number, heightPt: number, scale: number): string {
+  const width = Math.max(1, Math.round(widthPt * PX_PER_PT * scale));
+  const height = Math.max(1, Math.round(heightPt * PX_PER_PT * scale));
+  return svg.replace(/^<svg([^>]*)>/, (_whole, attributes: string) => `<svg${attributes.replace(/\swidth='[^']*'/, ` width='${width}'`).replace(/\sheight='[^']*'/, ` height='${height}'`)}>`);
+}
+
+/** The figure as a picture a model can look at: on white, at one and a half times its size on the page, so small labels can be read. */
+export async function figurePicture(svg: string, widthPt: number, heightPt: number): Promise<ImageFile> {
+  const image = await loadImage(Buffer.from(sizedSvg(svg, widthPt, heightPt, 1.5)));
+  const canvas = createCanvas(image.width, image.height);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, image.width, image.height);
+  ctx.drawImage(image, 0, 0);
+  return { data: new Uint8Array(canvas.toBuffer("image/png")), mediaType: "image/png" };
+}

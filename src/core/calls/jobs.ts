@@ -65,6 +65,11 @@ export const JOBS = {
   // The formula pass (librarian/formula-pass.ts): rewrites the maths of a note written before notes had formulas, one call for
   // each note. It ran on the note writer's setting before it had its own, so it keeps that model, effort and time limit.
   formula_writer: { model: "claude-opus-5-5", effort: "high", timeoutMs: 720_000 },
+  // Figure drawing (figures/draw.ts): draws one figure in TikZ for a note that asks for it, then looks at its own picture once
+  // and may mend it. Fable 5.2 at high effort: of four models that each drew ten kinds of figure (2026-12-12) it was the most
+  // even, and the only one of the two Claude models with no figure that could mislead a learner. Twenty minutes for one call: the
+  // slowest drawing of that test took about 270 seconds, and an answer that does not compile is written once more inside the call.
+  figure_writer: { model: "claude-fable-5-2", effort: "high", timeoutMs: 1_200_000 },
   // Research helpers of the course planner (R12). No call runs them yet, because the planner
   // searches the web itself, so Settings does not list them.
   research_subagent: { model: "claude-sonnet-5-5", effort: "high" },
@@ -97,6 +102,7 @@ export const SETTINGS_JOBS = [
   "file_sorter",
   "timetable_reader",
   "note_writer",
+  "figure_writer",
   "formula_writer",
   "pdf_reader",
   "tool_finder",
@@ -120,6 +126,7 @@ const JOB_GROUP: Record<SettingsJob, JobGroupId> = {
   file_sorter: "library",
   timetable_reader: "library",
   note_writer: "library",
+  figure_writer: "library",
   formula_writer: "library",
   pdf_reader: "library",
   tool_finder: "library",
@@ -142,6 +149,7 @@ export const JOB_INFO: Record<SettingsJob, { label: string; blurb: string }> = {
   file_sorter: { label: "File sorting", blurb: "Says what each file you gave a course is, and what the app may use it for. You can correct any file on the course's Materials page." },
   timetable_reader: { label: "Timetable reading", blurb: "Reads a course's topics and exams, with their days, from its syllabus or class schedule." },
   note_writer: { label: "Note writing", blurb: "Writes each note of the Library from saved sources." },
+  figure_writer: { label: "Figure drawing", blurb: "Draws each figure a note's writer asks for, then looks at its own drawing once and mends it where it is wrong." },
   formula_writer: { label: "Formula rewriting", blurb: "Rewrites the maths of older notes, written as plain text, as formulas the reader draws. It runs only after you say yes on the Library's card." },
   teacher: { label: "Lesson writing", blurb: "Writes the lesson and its questions for a new concept." },
   pdf_reader: { label: "PDF reading", blurb: "Reads scanned pages and writes out their text and figures." },

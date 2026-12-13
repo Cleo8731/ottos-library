@@ -1,8 +1,9 @@
 // A note's text, drawn from Markdown: maths through KaTeX, code blocks with coloured
 // words, tables. Note ids in the text become links to those notes (M30.3): the id stays
-// in the file as `[osmosis](ab-08)` (a term link) or a bare `ab-08` (an id link).
+// in the file as `[osmosis](ab-08)` (a term link) or a bare `ab-08` (an id link). A figure's
+// line, `![what it shows](figure:f1)`, is drawn as the figure (NoteFigure.tsx).
 import type { ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -10,10 +11,12 @@ import remarkMath from "remark-math";
 import type { Parent, Root, RootContent } from "mdast";
 import { withClaimRuns } from "../../shared/claim-marks.ts";
 import type { ClaimMark } from "../../shared/courses.ts";
+import { FIGURE_ADDRESS, type FigureView } from "../../shared/figures.ts";
 import { isNoteId } from "../../shared/notes.ts";
 import { escapeMoneyDollars } from "../../shared/markdown-dollars.ts";
 import { mathTails, mathTies } from "../math-ties.ts";
 import { claimRuns } from "./claim-runs.ts";
+import { NoteFigure } from "./NoteFigure.tsx";
 import "katex/dist/katex.min.css";
 
 /** Where an id is found inside plain text. */
@@ -69,6 +72,18 @@ interface Props {
    * holds it, with no reading column around it and no paragraph margins. Maths, money and links are drawn as in the note.
    */
   inline?: boolean;
+  /** The note's figures as they stand. Without them (a piece of a note drawn elsewhere) a figure's line shows nothing. */
+  figures?: readonly FigureView[];
+  onDrawFigureAgain?: (figureId: string) => void;
+}
+
+/** The figure a paragraph holds, when the paragraph is nothing but one figure's line; null otherwise. */
+function onlyFigure(node: { children?: readonly unknown[] } | undefined): string | null {
+  const parts = (node?.children ?? []) as readonly { type: string; tagName?: string; value?: string; properties?: { src?: unknown } }[];
+  const real = parts.filter((c) => !(c.type === "text" && (c.value ?? "").trim() === ""));
+  const one = real.length === 1 ? real[0] : undefined;
+  if (one === undefined || one.type !== "element" || one.tagName !== "img" || typeof one.properties?.src !== "string") return null;
+  return FIGURE_ADDRESS.exec(one.properties.src)?.[1] ?? null;
 }
 
 /** The small superscript for a claim: its source's number, "=" for a computed one, "∴" for one reasoned from others, "?" for a disputed one. */
@@ -85,8 +100,13 @@ function refLabel(mark: ClaimMark, sourceNumbers: ReadonlyMap<string, number>): 
   }
 }
 
-export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumbers = new Map(), onClaim, activeClaim = null, inline = false }: Props) {
+export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumbers = new Map(), onClaim, activeClaim = null, inline = false, figures, onDrawFigureAgain }: Props) {
   const byId = new Map(marks.map((m) => [m.id, m]));
+  /** A figure's line as the figure; nothing where the note's figures were not given or the note's file does not list it. */
+  const figureOf = (figureId: string): ReactNode => {
+    const figure = figures?.find((f) => f.id === figureId);
+    return figure === undefined ? null : <NoteFigure figure={figure} onDrawAgain={(fid) => onDrawFigureAgain?.(fid)} />;
+  };
   // The claim fences go in first, since they are placed by positions in the note's own text; then each $ that is money gets its backslash.
   const text = escapeMoneyDollars(withClaimRuns(body, marks));
   // Claim runs (a sentence a source backs, told apart by its number; both kinds are in ink) exist only in a note that has claims.
@@ -95,9 +115,21 @@ export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumber
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkMath, linkNoteIds(known), ...runs, mathTies]}
       rehypePlugins={[[rehypeKatex, { throwOnError: false }], mathTails, [rehypeHighlight, { detect: false }]]}
+      // A figure's address is the app's own; every other address is checked as usual.
+      urlTransform={(url) => (FIGURE_ADDRESS.test(url) ? url : defaultUrlTransform(url))}
       components={{
-        // Inline, a paragraph is only its words, so the sentence runs on in the text that holds it.
-        ...(inline ? { p: ({ children }): ReactNode => <>{children}</> } : {}),
+        // A paragraph that is one figure's line is the figure, with no paragraph around it. Inline, a paragraph is only its
+        // words, so the sentence runs on in the text that holds it.
+        p: ({ node, children }): ReactNode => {
+          const figureId = onlyFigure(node);
+          if (figureId !== null) return figureOf(figureId);
+          return inline ? <>{children}</> : <p>{children}</p>;
+        },
+        img: ({ src, alt }): ReactNode => {
+          const figureId = typeof src === "string" ? FIGURE_ADDRESS.exec(src)?.[1] : undefined;
+          // A figure's line that shares its paragraph with words (the note writer's check refuses it) shows nothing.
+          return figureId !== undefined ? null : <img src={src} alt={alt ?? ""} />;
+        },
         a: ({ href, children }): ReactNode => {
           // A claim's anchor, drawn as a small superscript; a click shows the quoted passage.
           if (href !== undefined && href.startsWith("#claim-")) {

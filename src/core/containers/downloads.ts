@@ -18,7 +18,7 @@ export const PULL_IDLE_TIMEOUT_MS = 5 * 60_000;
 export const BUILD_IDLE_TIMEOUT_MS = 10 * 60_000;
 
 /** The most output kept of a pull or a build, for the error message. A guard; a build prints a few hundred lines. */
-const PROGRESS_OUTPUT_BYTES = 1024 * 1024;
+export const PROGRESS_OUTPUT_BYTES = 1024 * 1024;
 
 /** How long a quick look or a removal may take. Docker answered `docker version` in 0.22 s on 2026-11-30. */
 const QUICK_TIMEOUT_MS = 30_000;

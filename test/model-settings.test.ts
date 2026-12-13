@@ -147,7 +147,7 @@ test("file sorting, timetable reading, problem reading and the formula rewrite e
     assert.deepEqual(JOBS[job], JOBS[shared], `${job} starts on the setting it shared`);
   }
   // A group's rows are together, each new row after the job it shared.
-  assert.deepEqual(SETTINGS_JOBS.slice(0, 5), ["course_planner", "file_sorter", "timetable_reader", "note_writer", "formula_writer"]);
+  assert.deepEqual(SETTINGS_JOBS.slice(0, 6), ["course_planner", "file_sorter", "timetable_reader", "note_writer", "figure_writer", "formula_writer"]);
   assert.equal(SETTINGS_JOBS[SETTINGS_JOBS.indexOf("practice_planner") + 1], "problem_reader");
 });
 

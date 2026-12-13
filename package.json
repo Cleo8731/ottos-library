@@ -1,6 +1,6 @@
 {
   "name": "ottos-library",
-  "version": "0.16.2",
+  "version": "0.17.0",
   "private": true,
   "description": "Otto's Library: a personal study app",
   "type": "module",
@@ -21,6 +21,7 @@
     "look": "node scripts/look.ts",
     "postinstall": "node node_modules/electron/install.js",
     "smoke:websearch": "node scripts/smoke-websearch.ts",
+    "smoke:figures": "node scripts/smoke-figures.ts",
     "dev:course": "node scripts/dev-course.ts",
     "recover:plan": "node scripts/recover-plan.ts",
     "rewrite:lesson": "node scripts/rewrite-lesson.ts",

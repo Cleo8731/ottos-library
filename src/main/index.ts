@@ -15,6 +15,7 @@ import { studyDirPath } from "../core/study-folder.ts";
 import { NoteStore } from "../core/notes/store.ts";
 import { registerNotesBridge } from "./notes-bridge.ts";
 import { registerLibrarianBridge } from "./librarian-bridge.ts";
+import { registerFiguresBridge } from "./figures-bridge.ts";
 import { registerFormulaPassBridge } from "./formula-pass-bridge.ts";
 import { registerInboxBridge } from "./inbox-bridge.ts";
 import { registerMaterialsBridge } from "./materials-bridge.ts";
@@ -67,6 +68,8 @@ let review: ReviewBridge | undefined;
 let practiceStop: (() => void) | undefined;
 /** Lets the formula pass finish the calls under way and start no other, as the app closes. */
 let formulaPassStop: (() => void) | undefined;
+/** Lets the figures being drawn finish and starts no other, as the app closes. */
+let figuresStop: (() => void) | undefined;
 
 /** How long the setup screen shows "Restarting..." before the app restarts (the same wait as after replacing the study record). */
 const RESTART_AFTER_MS = 1500;
@@ -211,7 +214,21 @@ async function startApp(fakes: Fakes): Promise<void> {
   const usage = new PlanUsage({ db, ...(fakes.usage === null ? {} : { reader: fakeUsageReader(fakes.usage) }) });
   // Docker: the one runner, the starter that opens Docker Desktop when the app is about to use it, and the installer (Settings > Checking code).
   const studyDb = db;
-  const docker = createDockerSetup({ fakes, log: (kind, data) => void logEvent(studyDb, kind, data), onStartChange: broadcastDockerStart });
+  /** Draws the figures that wait; set once the figures' service is made, just below. */
+  let drawFigures: () => void = () => undefined;
+  const docker = createDockerSetup({
+    fakes,
+    log: (kind, data) => void logEvent(studyDb, kind, data),
+    onStartChange: (status) => {
+      broadcastDockerStart(status);
+      // Docker Desktop has started: figures that waited for it are drawn.
+      if (status.state === "started") drawFigures();
+    },
+  });
+  // The figures a note's writer asks for are drawn in the background: after each saved note, and at the app's start for what waits.
+  const figures = registerFiguresBridge(db, notes, usage, docker, fakes);
+  drawFigures = () => figures.kick();
+  figuresStop = () => void figures.stop();
   // The tool finder starts after a course's yes, in the background (RD-61).
   const finder = registerFinderBridge(db, docker, usage);
   // Whether a writer gets the code tool is decided at the start of each of its calls (RD-60). The quick looks one action makes in a row share a failed start.
@@ -238,6 +255,8 @@ async function startApp(fakes: Fakes): Promise<void> {
   // Practice is planned once the course's files that hold problems are read, so the plan sees their problems.
   const planPractice = (subject: string): void => void practice.files.whenIdle().then(() => practice.setUp(subject));
   librarian = registerLibrarianBridge(db, notes, sources, studyDirPath(), usage, {
+    // A note saved with figures asked for: they are drawn now.
+    onNoteCommitted: () => drawFigures(),
     // The course's first plan says what each of the user's files is used for.
     onPlanReady: (subject, plan) => materials?.planSorted(subject, plan),
     sorting: { sorting: (subject, id) => materials?.sorting(subject, id) ?? false, sortProblem: (subject) => materials?.sortProblem(subject) ?? null },
@@ -323,6 +342,7 @@ async function startApp(fakes: Fakes): Promise<void> {
   formulaPassStop = () => void formulaPass.stop();
   registerCheckingBridge(db, docker);
   registerSignIn(fakes);
+  drawFigures();
   // The microphone: a Deepgram token for the window, and the microphone for the app's own window only.
   registerDictationBridge(db, app.getAppPath(), ownPageUrl(), () => BrowserWindow.getAllWindows().map((w) => w.webContents));
   startBackups(db);
@@ -418,6 +438,7 @@ function shutDown(): void {
   librarian?.stop();
   practiceStop?.();
   formulaPassStop?.();
+  figuresStop?.();
   questions?.stop();
   logEvent(db, "app_quit");
   db.close();

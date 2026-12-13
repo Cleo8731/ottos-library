@@ -3,6 +3,7 @@
 // app opens and updated each time the store writes a note. No model is involved.
 import type { StudyDb } from "../db.ts";
 import { CLAIM_ANCHOR } from "../../shared/claims.ts";
+import { withoutFigures } from "../../shared/figures.ts";
 import { SNIPPET_CLOSE, SNIPPET_OPEN, type Note, type SearchHit } from "../../shared/notes.ts";
 
 /** How much each column counts in the ranking: a match in the title beats one in the terms, which beats the text. */
@@ -32,7 +33,7 @@ export function rebuildIndex(db: StudyDb, notes: readonly Note[]): void {
  * ties a sentence to its claim (`⟦c3⟧`) is left out.
  */
 function plainText(markdown: string): string {
-  return markdown
+  return withoutFigures(markdown)
     .replace(CLAIM_ANCHOR, "")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/[*`$#>]/g, "")

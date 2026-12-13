@@ -8,6 +8,11 @@
 // arithmetic is right, the prerequisites exist and form no loop, and the front matter reads
 // back. A claim keeps the quote the writer gave: code does not look for it in the saved text
 // (M33). No model checks the note after the writer.
+//
+// The writer may ask for figures (the user, 2026-12-13). It does not draw one: it puts a mark on a
+// line of its own where the figure goes and says what the figure must show; the figure writer
+// draws it after the note is saved (figures/figures.ts). Code checks that the marks and the
+// requests match one to one.
 import * as z from "zod/v4";
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import { defineShape } from "../calls/output-shape.ts";
@@ -20,6 +25,7 @@ import type { PageDeps } from "../sources/page.ts";
 import type { SourceStore } from "../sources/store.ts";
 import type { LearnerContext } from "../learner.ts";
 import { CLAIM_ANCHOR, claimSpans, type Claim, type ClaimsFile } from "../../shared/claims.ts";
+import { figureMarks, type FiguresFile } from "../../shared/figures.ts";
 import { NOTE_ID_PATTERN, noteIdsIn, type Note, type NoteDraft } from "../../shared/notes.ts";
 import { checkWorking } from "./arithmetic.ts";
 import { formulaProblems } from "./formula-checks.ts";
@@ -57,6 +63,17 @@ export const writtenNoteSchema = z.object({
     )
     .min(2)
     .describe("One entry for every anchor in the text: its id and what it rests on."),
+  figures: z
+    .array(
+      z.object({
+        id: z.string().regex(/^f\d+$/, "a figure id looks like f1"),
+        notice: z.string().min(10).describe("What the learner should notice in the figure, in a sentence or two."),
+        claims: z.array(z.string()).describe("The ids of this note's claims that the figure shows. Empty when it shows the example or an explanation of your own; then say which part in notice."),
+        details: z.string().describe("The note's names, values, equations, data and relations that the figure must use exactly, copied from the text. Empty when notice already holds them."),
+      }),
+    )
+    .optional()
+    .describe("Only when the text has a figure's line: one entry for each. Leave it out when the note has no figure."),
 });
 
 export type WrittenNote = z.infer<typeof writtenNoteSchema>;
@@ -66,6 +83,8 @@ export type WrittenNote = z.infer<typeof writtenNoteSchema>;
 // holds no maximum at all. Each is far above the largest real case, measured on the 93 notes
 // written for the user's two courses (2026-11-30): the longest body was 7,768 characters, the
 // longest quote 483, the most terms 7, the longest term 32.
+// A figure's notice and details share the text guard: the longest text of the ten requests of the
+// drawing test was 595 characters (2026-12-12).
 export const NOTE_BODY_GUARD = 30_000;
 export const NOTE_TEXT_GUARD = 6_000;
 export const NOTE_TERMS_GUARD = 20;
@@ -79,6 +98,10 @@ export function noteRunawayProblems(out: WrittenNote): string[] {
     ...out.terms.map((t, i): [string, string] => [`term ${i + 1}`, t]),
     ...out.followsFrom.map((f, i): [string, string] => [`argument ${i + 1}'s basis`, f.basis]),
     ...out.claims.flatMap((c): [string, string][] => (c.basis.kind === "quote" ? [[`claim ${c.id}'s quote`, c.basis.quote]] : c.basis.kind === "computed" ? [[`claim ${c.id}'s working`, c.basis.detail]] : [])),
+    ...(out.figures ?? []).flatMap((f): [string, string][] => [
+      [`figure ${f.id}'s notice`, f.notice],
+      [`figure ${f.id}'s details`, f.details],
+    ]),
   ];
   for (const [where, text] of texts) if (text.length > NOTE_TEXT_GUARD) problems.push(`The note's ${where} runs to ${text.length} characters, which looks like a runaway answer; give it again in its normal length.`);
   return problems;
@@ -165,6 +188,48 @@ export function buildClaims(out: Pick<WrittenNote, "body" | "claims">, sources: 
   return { claims, problems };
 }
 
+/** The least a figure's mark says of what the figure shows: a few words, so a screen reader has something to read. */
+const FIGURE_WORDS_MIN = 8;
+
+/** What is wrong with a note's figures: the marks in its text and the requests in its list must match, one to one. */
+export function figureProblems(out: Pick<WrittenNote, "body" | "claims" | "figures">): string[] {
+  const problems: string[] = [];
+  const marks = figureMarks(out.body);
+  const asked = out.figures ?? [];
+  const markIds = marks.map((m) => m.id);
+  const askedIds = asked.map((f) => f.id);
+  const bare = withoutCode(out.body);
+  // A mark the pattern does not read (a wrong id, a line break in its words) would be shown as a broken picture.
+  const starts = out.body.split("](figure:").length - 1;
+  if (starts > marks.length) problems.push("A figure's line is not written as ![what the figure shows](figure:f1), with an id such as f1 and its words on one line.");
+  for (const id of new Set(markIds.filter((id, i) => markIds.indexOf(id) !== i))) problems.push(`The figure ${id} has two lines in the text; each figure has one.`);
+  for (const id of new Set(askedIds.filter((id, i) => askedIds.indexOf(id) !== i))) problems.push(`The figure id ${id} is used twice in the figures list.`);
+  for (const id of new Set(markIds)) if (!askedIds.includes(id)) problems.push(`The text has a line for the figure ${id} but the figures list has no ${id}.`);
+  for (const id of new Set(askedIds)) if (!markIds.includes(id)) problems.push(`The figures list has ${id} but the text has no line ![what the figure shows](figure:${id}).`);
+  const lines = out.body.split("\n");
+  for (const m of marks) {
+    // The lines around the mark: a figure is a paragraph of its own, so the reader can draw it as a block.
+    const row = out.body.slice(0, m.at).split("\n").length - 1;
+    const alone = /^\s*!\[[^\]\n]*\]\(figure:f\d+\)\s*$/.test(m.line) && (lines[row - 1] ?? "").trim() === "" && (lines[row + 1] ?? "").trim() === "";
+    if (bare[m.at] === " ") problems.push(`The line of the figure ${m.id} is inside code; a figure's line stands between paragraphs of text.`);
+    else if (!alone) problems.push(`The figure ${m.id} is not on a line of its own; put ![...](figure:${m.id}) alone on its line, with a blank line before and after it.`);
+    if (m.shows.length < FIGURE_WORDS_MIN) problems.push(`The line of the figure ${m.id} does not say what the figure shows; write it in a few words between the square brackets.`);
+  }
+  const claimIds = new Set(out.claims.map((c) => c.id));
+  for (const f of asked) for (const c of f.claims) if (!claimIds.has(c)) problems.push(`The figure ${f.id} names the claim ${c}, which is not a claim of this note.`);
+  return problems;
+}
+
+/** The figures file of a written note: each request with the words of its mark; null when the note asks for no figure. */
+export function figuresOf(out: Pick<WrittenNote, "body" | "figures">): FiguresFile | null {
+  const asked = new Map((out.figures ?? []).map((f) => [f.id, f]));
+  const figures = figureMarks(out.body).flatMap((m) => {
+    const f = asked.get(m.id);
+    return f === undefined ? [] : [{ id: m.id, shows: m.shows, notice: f.notice.trim(), claims: [...new Set(f.claims)], details: f.details.trim() }];
+  });
+  return figures.length === 0 ? null : { figures };
+}
+
 /** Whether adding the note's prerequisites would make a loop: the first loop's ids, or null. */
 function prerequisiteLoop(id: string, prerequisites: string[], notes: readonly Note[]): string[] | null {
   const edges = new Map(notes.map((n) => [n.id, n.prerequisites]));
@@ -219,6 +284,7 @@ export function writerProblems(out: WrittenNote, ctx: WriterCheckContext): strin
   for (const a of anchors) if (bare[a.at] === " " && body[a.at] === "⟦") problems.push(`The anchor ⟦${a.id}⟧ is inside code; anchors go at the end of sentences of text.`);
   // Every formula draws, and holds no anchor or link (formula-checks.ts).
   problems.push(...formulaProblems(body));
+  problems.push(...figureProblems(out));
 
   const { claims, problems: claimProblems } = buildClaims(out, ctx.sources, ctx.mayCite);
   problems.push(...claimProblems);
@@ -270,6 +336,8 @@ export function writerShape(ctx: WriterCheckContext) {
 export interface WrittenResult {
   draft: NoteDraft;
   claims: ClaimsFile;
+  /** The figures the note asks for, to be drawn after it is saved; null when it asks for none. */
+  figures: FiguresFile | null;
   author: AuthorTag;
   callId: number;
 }
@@ -326,12 +394,14 @@ A general note. A note holds one idea in a general form, and more than one cours
 The note's shape (every note reads the same way). Write plain, exact words for a learner who is new to the idea:
 - A first paragraph: the main statement, with its scope (when it holds and when it does not).
 - **Why it matters.** One or two sentences on why the idea matters in general, for anyone who learns this subject. Never tie it to the learner's goals, to one course or to who the learner is. It has no anchor.
-- **Definition.** The definition. Then **Example.** a worked example, a general one unless the idea only exists in one field. Use the sources' own example where they have one. A made-up example is allowed; mark it "(made-up example)", use no real names, dates or figures, and give every number in it as a computed claim.
+- **Definition.** The definition. Then **Example.** a worked example, a general one unless the idea only exists in one field. Use the sources' own example where they have one. A made-up example is allowed; mark it "(made-up example)", use no real names, dates or statistics, and give every number in it as a computed claim.
 - For a pattern: **Key insight.** the one thing to notice that shows the pattern applies and why it works.
 - **Traps.** The common mistakes, a list, each as "Mistake. Correction: ...".
 - **Related.** One plain line of links to the notes it builds on or leads to, such as "Related: [first idea](ab-01), [second idea](ab-08)." It has no anchor, and its ids come only from the list of notes that exist. Make no claim about what another note says.
 - The note holds one idea, plus a code block or table if the idea needs one. If what you wrote covers more than that one idea, cut it down to the one idea the plan gave you, and leave out what a learner can do without. Small notes linked by prerequisites are better than one large note. Code goes in fenced blocks with the language named.
 - Maths is written in LaTeX between dollar signs, which the reader draws as formulas: $...$ inside a sentence, and $$...$$ on lines of their own for a formula shown by itself (several lines in one \\begin{aligned} block). This covers formulas, equations, symbols with subscripts and worked calculations, such as $E(R_j) = R_F + \\beta_j \\times [E(R_M) - R_F]$ or $3.5 + 1.25 \\times 4.5 = 9.125\\%$. Never put maths in a code block. Words inside a formula go in \\text{...}. Inside a formula, write a dollar sign as \\$, a thousands comma as {,} and a percent sign as \\%. Money in a sentence that is not part of a formula stays plain text with its dollar sign ($10,000). An anchor goes after the sentence's full stop, outside any formula.
+
+Figures. Figures are optional. Ask for a figure where it comes naturally in explaining the idea or its example, especially where someone learning the idea would expect to see one. Leave it out if it would only dress up the page. You do not draw a figure: a figure writer draws it afterwards, from your request and your note. Where a figure goes, write a line of its own, with a blank line before and after it: ![what the figure shows](figure:f1). The words between the square brackets say in a few words what the figure shows. Number the figures f1, f2 in order. For each figure's line, give one entry in figures: what the learner should notice in the figure (notice), which claims of the note it shows (claims) or which part of the example (say so in notice), and the note's own names and values that it must use exactly (details). The note must read whole without its figures: say in words everything the learner needs, and do not point to a figure in the sentences around it. A figure's line has no anchor.
 
 Explaining beyond the sources. A good note teaches: it may explain, connect ideas and give examples that go beyond what the sources say, in your own words, as a good teacher does. Add only what helps the learner understand or use this one idea; leave out asides and side topics. It must not be misleading or wrong in a way that would hurt the learner's understanding. A sentence with no anchor is your own addition, and it needs no mark.
 
@@ -460,5 +530,5 @@ export async function runWriter(deps: WriterDeps, input: WriterInput, ctx: Write
 /** The draft and claims file of a note that passed the writer's checks. */
 export function resultOf(out: WrittenNote, ctx: WriterCheckContext, author: AuthorTag, callId: number): WrittenResult {
   const { claims } = buildClaims(out, ctx.sources);
-  return { draft: draftOf(out, ctx, claims), claims: { claims }, author, callId };
+  return { draft: draftOf(out, ctx, claims), claims: { claims }, figures: figuresOf(out), author, callId };
 }

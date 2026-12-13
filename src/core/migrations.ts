@@ -1535,4 +1535,21 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE practice_entries ADD COLUMN start_chosen INTEGER;
     `,
   },
+  {
+    version: 46,
+    name: "Figures of notes: the drawing work that did not end in a drawing",
+    sql: `
+      -- A note's figures are in files beside the note: the requests, and each drawing once it is made (shared/figures.ts). A figure
+      -- with a request and no drawing waits to be drawn. This table keeps only what the files cannot say: how many times a figure
+      -- was started, and why it failed (problem), which holds it until the user's Draw again. A drawn figure has no row.
+      CREATE TABLE figure_work (
+        note_id TEXT NOT NULL,
+        figure_id TEXT NOT NULL,
+        starts INTEGER NOT NULL DEFAULT 0,
+        problem TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (note_id, figure_id)
+      );
+    `,
+  },
 ];

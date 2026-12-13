@@ -25,8 +25,9 @@ import {
 import { readClaims } from "../teach/claims-io.ts";
 import { parseNote, serializeNote } from "./format.ts";
 import type { ClaimsFile } from "../../shared/claims.ts";
+import { FIGURE_ID, type FigureDrawing, type FiguresFile } from "../../shared/figures.ts";
 import { ensureRepo, git } from "./git.ts";
-import { claimsPath, notePath, notesDirPath, sourcesDirPath } from "./paths.ts";
+import { claimsPath, figureSvgPath, figuresPath, notePath, notesDirPath, sourcesDirPath } from "./paths.ts";
 import { indexNote, rebuildIndex } from "./search.ts";
 
 /** Who makes a change: the user, or a model with the effort it ran at (R14). */
@@ -51,6 +52,8 @@ export interface WriteRequest {
   meaningChanged?: boolean;
   /** The note's claims and their checks, saved beside it in the same commit (the Librarian build fills these). */
   claims?: unknown;
+  /** The figures the note's writer asked for, saved beside it in the same commit; each is drawn afterwards (`saveFigure`). */
+  figures?: FiguresFile;
 }
 
 export interface WriteResult {
@@ -153,6 +156,52 @@ export class NoteStore {
     return NOTE_ID_PATTERN.test(id) ? readClaims(this.studyDir, id) : null;
   }
 
+  /** A note's figures file, or null when its writer asked for no figure. */
+  figuresOf(id: string): FiguresFile | null {
+    if (!NOTE_ID_PATTERN.test(id)) return null;
+    const path = figuresPath(this.studyDir, id);
+    if (!existsSync(path)) return null;
+    try {
+      const file = JSON.parse(readFileSync(path, "utf8")) as FiguresFile;
+      return Array.isArray(file.figures) ? file : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The ids of the notes that have a figures file, read from the file names alone. */
+  idsWithFigures(): string[] {
+    return readdirSync(this.dir)
+      .filter((f) => f.endsWith(".figures.json"))
+      .map((f) => f.slice(0, -".figures.json".length))
+      .filter((id) => NOTE_ID_PATTERN.test(id))
+      .sort();
+  }
+
+  /** A drawn figure's SVG document, or null when the figure is not drawn. */
+  figureSvg(id: string, figureId: string): string | null {
+    if (!NOTE_ID_PATTERN.test(id) || !FIGURE_ID.test(figureId)) return null;
+    const path = figureSvgPath(this.studyDir, id, figureId);
+    return existsSync(path) ? readFileSync(path, "utf8") : null;
+  }
+
+  /** Keeps a drawn figure: its SVG document beside the note and its TikZ in the note's figures file, as one commit. */
+  saveFigure(id: string, figureId: string, drawing: FigureDrawing, svg: string): Promise<void> {
+    const run = this.queue.then(async () => {
+      const file = this.figuresOf(id);
+      const figure = file?.figures.find((f) => f.id === figureId);
+      if (file === null || figure === undefined) throw new Error(`the note ${id} has no figure ${figureId}`);
+      figure.drawn = drawing;
+      const names = [`${id}.figures.json`, `${id}.${figureId}.svg`];
+      writeFileSync(join(this.dir, names[0] as string), `${JSON.stringify(file, null, 2)}\n`, "utf8");
+      writeFileSync(join(this.dir, names[1] as string), svg, "utf8");
+      await git(this.dir, ["add", "--", ...names]);
+      await git(this.dir, ["commit", "--quiet", `--author=${authorLine({ by: "model", model: drawing.by, effort: drawing.effort })}`, "-m", `Draw the figure ${figureId} of ${id}\n\nNote: ${id}\nShows: ${figure.shows.replace(/\s+/g, " ").trim()}\nBy: ${drawing.by}, ${drawing.effort} effort`]);
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
   /** Every note with its links (M34). */
   graph(): NoteGraph {
     return deriveGraph(this.list());
@@ -251,6 +300,9 @@ export class NoteStore {
     const writes = new Map<string, string>([[`${note.id}.md`, text]]);
     if (request.claims !== undefined) {
       writes.set(`${note.id}.claims.json`, `${JSON.stringify(request.claims, null, 2)}\n`);
+    }
+    if (request.figures !== undefined && request.figures.figures.length > 0) {
+      writes.set(`${note.id}.figures.json`, `${JSON.stringify(request.figures, null, 2)}\n`);
     }
     const counter = this.readCounter();
     const match = /^([a-z]+)-(\d+)$/.exec(note.id);

@@ -16,7 +16,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type * as z from "zod/v4";
 import { cleanEnv } from "./env.ts";
 import { withPackedClaude } from "./sign-in.ts";
-import { checkOutput, modelFacingFields } from "./output-shape.ts";
+import { checkAnswer, modelFacingFields } from "./output-shape.ts";
 import { partialStringField } from "./partial-json.ts";
 import { noteMessage, outageOf, type CallFacts, type Outage } from "./outage.ts";
 import type { ResolvedSetting } from "./settings.ts";
@@ -126,7 +126,7 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
         if (state.accepted !== undefined || state.refused) return toolReply("The answer is already settled. Stop.", "end");
         state.tries += 1;
         state.lastInput = input;
-        const checked = checkOutput(req.shape, input);
+        const checked = await checkAnswer(req.shape, input);
         if (checked.ok) {
           state.accepted = { value: checked.value };
           return toolReply("Accepted.", "end");

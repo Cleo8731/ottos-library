@@ -6,6 +6,8 @@ import { DEFAULT_FIVE_HOUR_STOP, DEFAULT_WEEKLY_STOP, type PlanUsage } from "./p
 /** The kinds of call whose cost Settings shows, in the order it shows them. */
 const COST_JOBS: { job: string; label: string; noun: [string, string] }[] = [
   { job: "note_writer", label: "A note", noun: ["note", "notes"] },
+  // A figure takes two calls of this job: the drawing, then the check of its picture.
+  { job: "figure_writer", label: "A figure's drawing or its check", noun: ["drawing or check", "drawings and checks"] },
   { job: "course_planner", label: "A course plan or refine", noun: ["course plan or refine", "course plans and refines"] },
   { job: "teacher", label: "A lesson", noun: ["lesson", "lessons"] },
 ];

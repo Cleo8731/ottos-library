@@ -20,6 +20,7 @@ import { PageTitle } from "../ModeMark.tsx";
 import { usePlace } from "../nav.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { loadPractice } from "../practice/usePractice.ts";
+import { FiguresBanner } from "./FiguresBanner.tsx";
 import { FormulaPassCard } from "./FormulaPassCard.tsx";
 import { dotColor, readPalette, type GraphPalette } from "./graph/colors.ts";
 import { GraphView, type GraphHandle } from "./GraphView.tsx";
@@ -31,6 +32,7 @@ import { NoteButtons, Outline } from "./Outline.tsx";
 import { buildOutline, chapterFoldOf, placeOf, rowId, type Outline as OutlineData } from "./outline.ts";
 import { SearchBox } from "./SearchBox.tsx";
 import "../courses/courses.css";
+import "../goals/goals.css";
 import "./library.css";
 
 interface Props {
@@ -307,6 +309,7 @@ export function LibraryScreen({ onCourseSettings }: Props) {
         ) : (
           <div className="library-body">
             <FormulaPassCard />
+            <FiguresBanner />
             <div
               ref={split}
               className="lib-split"

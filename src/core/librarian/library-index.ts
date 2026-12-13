@@ -8,12 +8,13 @@ import type { StudyDb } from "../db.ts";
 import { defineAppTool, type AppTool } from "../calls/app-tools.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { CLAIM_ANCHOR } from "../../shared/claims.ts";
+import { withoutFigures } from "../../shared/figures.ts";
 import { isNoteId, type Note } from "../../shared/notes.ts";
 import { conceptRows, type ConceptRow } from "./state.ts";
 import type { LibraryIndexEntry } from "./plan.ts";
 
-/** A note's text without the anchors of its claims, which only the claims file explains. */
-export const withoutAnchors = (body: string): string => body.replace(CLAIM_ANCHOR, "");
+/** A note's text without the anchors of its claims, which only the claims file explains, and without its figures' lines. */
+export const withoutAnchors = (body: string): string => withoutFigures(body.replace(CLAIM_ANCHOR, ""));
 
 /** The first paragraph of a note's text (its main statement), on one line. */
 export function mainStatement(body: string): string {

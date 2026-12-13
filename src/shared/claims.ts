@@ -19,6 +19,8 @@
 // Both the Librarian (which writes claims) and the Teacher (which reads only usable ones)
 // use this file, so its format is fixed here, in one place.
 
+import { withoutFigures } from "./figures.ts";
+
 /** Where a claim comes from. */
 export type ClaimBasis =
   /** A passage of a saved source, as the writer quoted it; code does not check it against the saved text. */
@@ -110,9 +112,12 @@ export function usableClaimIds(claims: readonly Claim[]): Set<string> {
  * A line left empty but for a list marker is dropped.
  *
  * With `keepAnchors`, each usable claim keeps its anchor, so the Teacher can name the claim
- * a lesson line draws on (a line cites a claim by its id).
+ * a lesson line draws on (a line cites a claim by its id). A figure's line is left out
+ * (`withoutFigures`).
  */
-export function teacherText(body: string, claims: readonly Claim[], keepAnchors = false): string {
+export function teacherText(noteBody: string, claims: readonly Claim[], keepAnchors = false): string {
+  // A figure's line is left out: the Teacher's page cannot show the drawing.
+  const body = withoutFigures(noteBody);
   const usable = usableClaimIds(claims);
   let out = "";
   let at = 0;

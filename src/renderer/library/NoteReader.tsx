@@ -2,6 +2,7 @@
 // small "why" detail that names who wrote it.
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import type { ClaimDetail, NoteClaimsView, NoteLensView, ShellView } from "../../shared/courses.ts";
+import type { FigureView } from "../../shared/figures.ts";
 import { modelName, noteByline } from "../../shared/byline.ts";
 import { incomingLinks, type GraphArgument, type Note, type NoteAuthor, type NoteGraph } from "../../shared/notes.ts";
 import { Byline } from "../Byline.tsx";
@@ -25,7 +26,7 @@ interface Props {
 }
 
 /** A written note with its claims, or a shell (a note not written yet), or neither when no note has this id. */
-type Loaded = { id: string; note: Note | null; claims: NoteClaimsView | null; shell: ShellView | null; lenses: NoteLensView[] };
+type Loaded = { id: string; note: Note | null; claims: NoteClaimsView | null; shell: ShellView | null; lenses: NoteLensView[]; figures: FigureView[] };
 
 export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -36,9 +37,9 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
   useEffect(() => {
     let current = true;
     setClaim(null);
-    void Promise.all([window.otto.getNote(id), window.otto.getNoteClaims(id), window.otto.getNoteLenses(id)]).then(async ([note, claims, lenses]) => {
+    void Promise.all([window.otto.getNote(id), window.otto.getNoteClaims(id), window.otto.getNoteLenses(id), window.otto.getNoteFigures(id)]).then(async ([note, claims, lenses, figures]) => {
       const shell = note === null ? await window.otto.getShell(id) : null;
-      if (current) setLoaded({ id, note, claims, shell, lenses });
+      if (current) setLoaded({ id, note, claims, shell, lenses, figures });
     });
     return () => {
       current = false;
@@ -55,6 +56,20 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
       stopNotes();
     };
   }, [isShell]);
+
+  // A figure is drawn after its note is saved, so its place in an open note fills in: each change to the figures is read again.
+  useEffect(() => {
+    let current = true;
+    const stop = window.otto.onFiguresChanged(() => {
+      void window.otto.getNoteFigures(id).then((figures) => {
+        if (current) setLoaded((was) => (was === null || was.id !== id ? was : { ...was, figures }));
+      });
+    });
+    return () => {
+      current = false;
+      stop();
+    };
+  }, [id]);
 
   const known = useMemo(() => new Set(graph.notes.map((n) => n.id)), [graph]);
   const titles = useMemo(() => new Map(graph.notes.map((n) => [n.id, n.title] as const)), [graph]);
@@ -140,6 +155,8 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
           marks={loaded.claims?.marks ?? []}
           sourceNumbers={sourceNumbers}
           activeClaim={claim?.id ?? null}
+          figures={loaded.figures}
+          onDrawFigureAgain={(figureId) => void window.otto.drawFigureAgain(note.id, figureId)}
           onClaim={(claimId) => {
             if (claim?.id === claimId) setClaim(null);
             else void window.otto.getClaimDetail(note.id, claimId).then(setClaim);

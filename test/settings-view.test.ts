@@ -53,11 +53,11 @@ test("the effort picker shows only the levels the model supports, and only a cha
   const html = screen((db) => saveSetting(db, "teacher", "gpt-6-luna", "max"));
   const effort = /<select id="effort-teacher"[\s\S]*?<\/select>/.exec(html)?.[0] ?? "";
   assert.deepEqual([...effort.matchAll(/<option value="(\w+)"/g)].map((m) => m[1]), ["low", "medium", "high", "xhigh", "max"], "GPT-6-Luna has no Ultra level");
-  // One row for each job, in the order the screen lists them (Library's seven, Learn, Review, Practice): only lesson writing is
+  // One row for each job, in the order the screen lists them (Library's eight, Learn, Review, Practice): only lesson writing is
   // off its default, so only its row has the tag and the way back.
   const rows = html.split('<tr class="plan-item-row">').slice(1);
-  assert.equal(rows.length, 18);
-  assert.deepEqual(rows.map((row) => /class="settings-default"/.test(row)), [false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false]);
+  assert.equal(rows.length, 19);
+  assert.deepEqual(rows.map((row) => /class="settings-default"/.test(row)), [false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false]);
   assert.deepEqual(rows.map((row) => />Changed</.test(row)), rows.map((row) => /class="settings-default"/.test(row)));
 
   assert.equal(effortAfterModelChange("ultra", ["low", "medium", "high"]), "high");
@@ -73,7 +73,7 @@ test("the jobs are the rows of one table, in view under the group names Library,
   const groups = html.split("<tbody>").slice(1);
   assert.deepEqual(groups.map((g) => /<tr class="plan-section-row">[\s\S]*?<span class="name">([^<]*)<\/span>/.exec(g)?.[1]), ["Library", "Learn", "Review", "Practice"]);
   const names = (title: string): string[] => [...(groups.find((g) => g.includes(`<span class="name">${title}</span>`)) ?? "").matchAll(/<span class="hover-note-name name"[^>]*>([^<]*)<\/span>/g)].map((m) => m[1] as string);
-  assert.deepEqual(names("Library"), ["Course planning", "File sorting", "Timetable reading", "Note writing", "Formula rewriting", "PDF reading", "Tool finder"]);
+  assert.deepEqual(names("Library"), ["Course planning", "File sorting", "Timetable reading", "Note writing", "Figure drawing", "Formula rewriting", "PDF reading", "Tool finder"]);
   assert.deepEqual(names("Learn"), ["Lesson writing"]);
   assert.deepEqual(names("Review"), ["Review question writing", "Probing conversation", "Re-teaching", "Reading a goal&#x27;s scope"]);
   assert.deepEqual(names("Practice"), ["Practice planning", "Reading problems from files", "Practice item writing", "Practice hints", "Practice judging", "Practice schedules"]);

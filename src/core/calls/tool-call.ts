@@ -18,7 +18,7 @@ import { renderPages } from "../sources/render-pages.ts";
 import { codexSchema } from "./codex-schema.ts";
 import { startToolServer, type ToolServer } from "./codex-tools.ts";
 import { DEFAULT_TIMEOUT_MS, MAX_TRIES, MCP_SERVER, type CallDeps, type CallOutcome, type CallRequest, type Ran, type ToolUses } from "./call-types.ts";
-import { checkOutput } from "./output-shape.ts";
+import { checkAnswer } from "./output-shape.ts";
 import type { Outage } from "./outage.ts";
 import type { ResolvedSetting } from "./settings.ts";
 import type { ToolStatus } from "./tool-process.ts";
@@ -213,7 +213,7 @@ export async function runToolCall<S extends z.ZodObject>(deps: CallDeps, req: Ca
       tries += 1;
       const parsed = parseAnswer(turn.answer);
       lastInput = parsed.ok ? parsed.value : turn.answer;
-      const checked = parsed.ok ? checkOutput(req.shape, schema.restore(parsed.value)) : { ok: false as const, problems: ["The answer was not one JSON object that matches the output schema."], parsed: undefined };
+      const checked = parsed.ok ? await checkAnswer(req.shape, schema.restore(parsed.value)) : { ok: false as const, problems: ["The answer was not one JSON object that matches the output schema."], parsed: undefined };
       if (!parsed.ok && !checked.ok) req.shape.onRefused?.(checked.problems);
       if (checked.ok) {
         accepted = { value: checked.value };

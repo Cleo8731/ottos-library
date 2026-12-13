@@ -62,7 +62,7 @@ const subjectGoalsOf = (v: unknown): SubjectGoals => {
 const partOf = (v: unknown): PlanPart => (v === "more" ? "more" : "course");
 
 /** What the rest of the app does when the Librarian reaches a point (see LibrarianOptions for each). */
-export type LibrarianHooks = Pick<LibrarianOptions, "onPlanReady" | "onCourseApproved" | "onConceptsAdded" | "onConceptsStarted"> & {
+export type LibrarianHooks = Pick<LibrarianOptions, "onPlanReady" | "onCourseApproved" | "onConceptsAdded" | "onConceptsStarted" | "onNoteCommitted"> & {
   /** Whether a course's files are being sorted now, and why the last sorting did not work out: for what each course's materials wait for. */
   sorting?: SortingNow;
 };
@@ -79,7 +79,10 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
     ...(usage === undefined ? {} : { usage }),
     ...hooks,
     onChange: coursesChanged,
-    onNoteCommitted: () => notesChanged(),
+    onNoteCommitted: (noteId) => {
+      notesChanged();
+      hooks.onNoteCommitted?.(noteId);
+    },
   });
 
   ipcMain.handle(CH.getSavedPages, (_event, codes: unknown) => {

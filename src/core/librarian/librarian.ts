@@ -27,6 +27,7 @@ import { factsOnlyIds, isUnsorted, materialRows, readableBy } from "../materials
 import { locateQuote } from "../sources/quote.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { CLAIM_ANCHOR } from "../../shared/claims.ts";
+import { withoutFigures } from "../../shared/figures.ts";
 import type { CoursePlan, Depth, PlanAddition, PlanConcept, PlanEdits, PlanPart } from "../../shared/courses.ts";
 import { DEPTHS } from "../../shared/courses.ts";
 import { nextShells, nextToAsk, pendingNotes, shellsToRelease, unwrittenNeededBy, waitingFor } from "./ahead.ts";
@@ -1282,8 +1283,9 @@ export class Librarian {
         what: `Add the note on ${row.title}`,
         why: olderId === null ? `Written for the ${ctx.subjectName} course you approved, from your saved sources and the web.` : `Split out of the note ${olderId}, as a general note, for the ${ctx.subjectName} course you approved.`,
         claims: made.claims,
+        ...(made.figures === null ? {} : { figures: made.figures }),
       });
-      logEvent(db, "note_committed", { id: row.noteId, commit: result.commit, claims: made.claims.claims.length }, this.clock);
+      logEvent(db, "note_committed", { id: row.noteId, commit: result.commit, claims: made.claims.claims.length, figures: made.figures?.figures.length ?? 0 }, this.clock);
       this.o.onNoteCommitted?.(row.noteId);
     }
     if (olderId !== null) {
@@ -1405,7 +1407,7 @@ export class Librarian {
       buildsOn: forward.flatMap((f) => {
         if (f.later !== row.key) return [];
         const n = noteFor(f.earlier);
-        return n === null ? [] : [{ earlierId: n.id, earlierTitle: n.title, detail: f.detail, text: n.body }];
+        return n === null ? [] : [{ earlierId: n.id, earlierTitle: n.title, detail: f.detail, text: withoutFigures(n.body) }];
       }),
       linkable: all.filter((n) => n.id !== row.noteId).map((n) => ({ id: n.id, title: n.title })),
       origin: typeof (entry as Partial<PlanAddition>).reason === "string" ? "recommended" : learner.subjects.find((s) => s.code === row.subject)?.mode === "course" ? "pages" : "plan",
@@ -1444,7 +1446,7 @@ export class Librarian {
   }
 }
 
-const stripAnchors = (body: string): string => body.replace(CLAIM_ANCHOR, "");
+const stripAnchors = (body: string): string => withoutFigures(body.replace(CLAIM_ANCHOR, ""));
 
 /** The first paragraph of a note's text (before any bold label), shortened. */
 function firstParagraph(body: string): string {

@@ -5,6 +5,7 @@ import { CHANNELS, type OttoApi } from "../shared/api.ts";
 import { checkingApi } from "./checking.ts";
 import { dictationApi } from "./dictation.ts";
 import { finderApi } from "./finder.ts";
+import { figuresApi } from "./figures.ts";
 import { formulaPassApi } from "./formula-pass.ts";
 import { gitSetupApi } from "./git-setup.ts";
 import { goalsApi } from "./goals.ts";
@@ -53,6 +54,7 @@ const api: OttoApi = {
   ...signInApi(ipcRenderer),
   ...updatesApi(ipcRenderer),
   ...formulaPassApi(ipcRenderer),
+  ...figuresApi(ipcRenderer),
   getLearnList: () => ipcRenderer.invoke(CHANNELS.getLearnList),
   prepareLessons: () => ipcRenderer.invoke(CHANNELS.prepareLessons),
   writeLesson: (noteId) => ipcRenderer.invoke(CHANNELS.writeLesson, noteId),

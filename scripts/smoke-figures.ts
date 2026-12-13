@@ -1,0 +1,162 @@
+// Opt-in checks of the figures of notes against this computer's real Docker. Nothing here runs by itself, it starts no Docker,
+// and only the part `draw` calls a model.
+//
+//   npm run smoke:figures -- tools
+//       puts the drawing tools into Docker, as the Library's banner does after the yes, and prints how far the download is.
+//   npm run smoke:figures -- compile <folder> [--keep <folder>]
+//       compiles every .tex file under the folder in the sealed container and prints what each gave. A file holds one figure's
+//       own text, from \begin{tikzpicture} to \end{tikzpicture}. `--keep` writes each cleaned drawing into that folder.
+//   OTTO_STUDY_DIR=<a throwaway study folder> npm run smoke:figures -- draw [--model <id>] [--effort <level>]
+//       draws every figure that waits in that study folder, with the real figure writer and the real container, and prints each
+//       figure's state and the calls it took. Write the notes first (`npm run dev:course`). `--model` and `--effort` choose the
+//       figure writer's model for the run; the choice stays in that study record, as a choice made in Settings does.
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { isEffort } from "../src/core/calls/models.ts";
+import { saveSetting } from "../src/core/calls/settings.ts";
+import { spawnRunner } from "../src/core/containers/command-runner.ts";
+import { dockerCliOf, findDocker, type DockerCli } from "../src/core/containers/docker.ts";
+import { openStudyDb } from "../src/core/db.ts";
+import { sealedCompiler } from "../src/core/figures/compile.ts";
+import { FIGURE_JOB } from "../src/core/figures/draw.ts";
+import { Figures } from "../src/core/figures/figures.ts";
+import { FIGURE_TOOLS, TOOLS_STARTING, figureToolsPresent, getFigureTools, toolsProgress } from "../src/core/figures/tools.ts";
+import { NoteStore } from "../src/core/notes/store.ts";
+import { STUDY_DIR_ENV, studyDirPath } from "../src/core/study-folder.ts";
+
+const args = process.argv.slice(2);
+const flag = (name: string): string | undefined => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const part = args[0];
+
+/** Docker's program when its engine is running. The checks start nothing, so a stopped Docker ends the run. */
+async function runningDocker(): Promise<DockerCli> {
+  const state = await findDocker(spawnRunner);
+  const cli = dockerCliOf(spawnRunner, state);
+  if (cli === null) {
+    console.error(state.kind === "missing" ? "Docker is not installed." : "Docker is not running. Start Docker Desktop first; this check starts nothing.");
+    process.exit(1);
+  }
+  return cli;
+}
+
+/** The same, with the drawing tools in Docker's store. */
+async function dockerWithTools(): Promise<DockerCli> {
+  const cli = await runningDocker();
+  if (!(await figureToolsPresent(cli))) {
+    console.error(`The drawing tools (${FIGURE_TOOLS.reference}) are not in Docker. Run the part "tools" first.`);
+    process.exit(1);
+  }
+  return cli;
+}
+
+async function tools(): Promise<number> {
+  const cli = await runningDocker();
+  const started = Date.now();
+  let progress = TOOLS_STARTING;
+  let shown = "";
+  const result = await getFigureTools(cli, (p) => {
+    // Debian's installer says what it will download and how much room that takes: the sizes the app tells the user come from here.
+    const said = /Need to get [^.]*archives\.|After this operation, [^.]*\./.exec(p.line);
+    if (said !== null) console.log(said[0]);
+    progress = toolsProgress(progress, p.line);
+    const count = progress.phase === "installing" ? progress.installed : progress.downloaded;
+    // One line for each tenth package, so a long download still shows that it moves.
+    const line = progress.total === null ? progress.phase : `${progress.phase}: ${count - (count % 10)} of ${progress.total} packages`;
+    if (line !== shown) console.log(line);
+    shown = line;
+  });
+  if (!result.ok) {
+    console.log(`FAILED: ${result.reason}`);
+    return 1;
+  }
+  const size = await cli.run(["image", "inspect", FIGURE_TOOLS.reference, "--format", "{{.Size}}"]);
+  const megabytes = Math.round(Number(size.stdout.trim()) / 1_000_000);
+  console.log(result.alreadyThere ? `The drawing tools were already in Docker: ${megabytes} MB.` : `The drawing tools are in Docker after ${Math.round((Date.now() - started) / 1000)} s: ${megabytes} MB.`);
+  return 0;
+}
+
+async function compileAll(folder: string, keep: string | undefined): Promise<number> {
+  const cli = await dockerWithTools();
+  const compiler = sealedCompiler(() => Promise.resolve(cli));
+  const files = readdirSync(folder, { recursive: true, encoding: "utf8" })
+    .filter((f) => f.endsWith(".tex"))
+    .sort();
+  if (keep !== undefined) mkdirSync(keep, { recursive: true });
+  let failed = 0;
+  let slowestMs = 0;
+  let largestBytes = 0;
+  for (const file of files) {
+    const started = Date.now();
+    const out = await compiler.compile(readFileSync(join(folder, file), "utf8"));
+    const ms = Date.now() - started;
+    slowestMs = Math.max(slowestMs, ms);
+    if (out.ok) {
+      largestBytes = Math.max(largestBytes, Buffer.byteLength(out.svg));
+      console.log(`ok      ${file}  ${ms} ms  ${out.widthPt.toFixed(0)} x ${out.heightPt.toFixed(0)} pt  ${Math.round(Buffer.byteLength(out.svg) / 1024)} KB`);
+      if (keep !== undefined) writeFileSync(join(keep, `${file.replace(/[\\/]/g, "-").replace(/\.tex$/, "")}.svg`), out.svg);
+    } else {
+      failed += 1;
+      console.log(`FAILED  ${file}  ${ms} ms\n        ${out.problems.join("\n        ")}`);
+    }
+  }
+  console.log(`\n${files.length - failed} of ${files.length} compiled. The slowest took ${slowestMs} ms; the largest drawing is ${Math.round(largestBytes / 1024)} KB.`);
+  return failed === 0 && files.length > 0 ? 0 : 1;
+}
+
+async function draw(): Promise<number> {
+  if ((process.env[STUDY_DIR_ENV] ?? "").trim() === "") {
+    console.error(`Set ${STUDY_DIR_ENV} to a throwaway study folder. This check never uses the default study folder.`);
+    return 1;
+  }
+  const cli = await dockerWithTools();
+  const db = openStudyDb();
+  const model = flag("--model");
+  const effort = flag("--effort") ?? "high";
+  if (!isEffort(effort)) throw new Error(`no such effort: ${effort}`);
+  if (model !== undefined) saveSetting(db, FIGURE_JOB, model, effort);
+  const notes = await NoteStore.open(studyDirPath(), db);
+  const started = Date.now();
+  const stamp = (): string => `[${String(Math.round((Date.now() - started) / 1000)).padStart(5)}s]`;
+  const look = () => Promise.resolve({ kind: "running" as const, cli });
+  const figures = new Figures({
+    db,
+    notes,
+    compiler: sealedCompiler(() => Promise.resolve(cli)),
+    docker: { look, start: look },
+    toolsReference: FIGURE_TOOLS.reference,
+    toolsPresent: figureToolsPresent,
+    getTools: () => Promise.resolve({ ok: false, reason: "This check downloads nothing." }),
+    onFigureSaved: (noteId) => console.log(stamp(), `a figure of ${noteId} was saved`),
+  });
+  const withFigures = notes.idsWithFigures();
+  const waiting = withFigures.flatMap((id) => figures.noteFigures(id)).filter((f) => f.state === "waiting").length;
+  console.log(`${waiting} figure(s) wait in ${withFigures.length} note(s).`);
+  figures.kick();
+  await figures.idle();
+  // An outage leaves a later try waiting; the check ends here and shows what stands.
+  await figures.stop();
+
+  let notDrawn = 0;
+  for (const noteId of notes.idsWithFigures()) {
+    for (const f of figures.noteFigures(noteId)) {
+      if (f.state !== "drawn") notDrawn += 1;
+      console.log(`${noteId} ${f.id}: ${f.state}${f.problem === undefined ? "" : ` (${f.problem})`}\n    ${f.shows}`);
+    }
+  }
+  console.log("\n== The figure writer's calls");
+  for (const row of db.prepare("SELECT id, model, effort, provider, outcome, attempts, input_tokens, output_tokens, started_at, ended_at, error FROM model_calls WHERE job = ? ORDER BY id").all(FIGURE_JOB)) {
+    console.log(JSON.stringify(row));
+  }
+  db.close();
+  return notDrawn === 0 ? 0 : 1;
+}
+
+let exitCode: number;
+if (part === "tools") exitCode = await tools();
+else if (part === "compile" && args[1] !== undefined) exitCode = await compileAll(args[1], flag("--keep"));
+else if (part === "draw") exitCode = await draw();
+else {
+  console.error('Name a part: "tools", "compile <folder>" or "draw". The head of this file says what each does.');
+  exitCode = 1;
+}
+process.exit(exitCode);

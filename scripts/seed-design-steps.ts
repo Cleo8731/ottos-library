@@ -1,7 +1,7 @@
 // The "own" steps of scripts/seed-design.ts: the states of a study folder that no seed script makes. Each runs in its own process with
 // OTTO_STUDY_DIR set to one dummy folder, calls off, and writes invented data straight into that folder's database. It refuses to run
 // without OTTO_STUDY_DIR, so it can never fill the user's real study folder.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openStudyDb } from "../src/core/db.ts";
 import { completeFirstRun, firstRunDone } from "../src/core/learner.ts";
@@ -12,15 +12,16 @@ import type { CoursePlan, Depth, PlanConcept, RefineMarks } from "../src/shared/
 import type { StudyDb } from "../src/core/db.ts";
 import { recordContainer } from "../src/core/containers/store.ts";
 import { recordRequest, saveFind, updateRequest } from "../src/core/containers/finder-state.ts";
-import { serializeNote } from "../src/core/notes/format.ts";
+import { parseNote, serializeNote } from "../src/core/notes/format.ts";
 import { ensureRepo, git } from "../src/core/notes/git.ts";
-import { claimsPath, notePath, notesDirPath } from "../src/core/notes/paths.ts";
+import { claimsPath, figureSvgPath, figuresPath, notePath, notesDirPath } from "../src/core/notes/paths.ts";
 import { SourceStore } from "../src/core/sources/store.ts";
 import { ensureMaterial, setCopyOf, setMaterial, setReplacedBy } from "../src/core/materials/uses.ts";
 import { askSolution, fileSourceById, insertFileSource, saveFileProblems, setFileStatus } from "../src/core/practice/files-store.ts";
 import type { MaterialUse } from "../src/shared/materials.ts";
 import { withdrawWaiting } from "../src/core/practice/items.ts";
 import { entryByKey, insertEntry, saveBankProblem, saveSource } from "../src/core/practice/store.ts";
+import type { FiguresFile } from "../src/shared/figures.ts";
 import type { Note } from "../src/shared/notes.ts";
 import { insertEntry as insertTimetableRow, setTimetable } from "../src/core/timetable/store.ts";
 import { factsFiles, filesKeyOf } from "../src/core/timetable/view.ts";
@@ -774,6 +775,43 @@ async function formulaNotes(): Promise<void> {
 }
 
 /**
+ * Figures in a sample note (the note on consistent hashing): one drawn, one not drawn yet and one that could not be drawn, so
+ * the note's reader shows each state. The drawing is a figure from the drawing test of 2026-12-12, on an invented example.
+ */
+async function figures(): Promise<void> {
+  const db = openDummy();
+  const studyDir = studyDirPath();
+  const id = "sd-03";
+  const note = parseNote(readFileSync(notePath(studyDir, id), "utf8"));
+  const example =
+    "**Example.** A ring has positions 0 to 359. Server S1 is at 40, S2 at 130, S3 at 220 and S4 at 310. Key k1 at 10 belongs to S1, k2 at 75 to S2, k3 at 140 and k4 at 200 to S3, and k5 at 250 to S4. Key k6 at 330 passes 359, starts again at 0 and reaches S1 at 40.";
+  const body = [
+    note.body.trim(),
+    example,
+    "![The ring with four servers and six keys, each key joined to the next server clockwise](figure:f1)",
+    "When S2 leaves, only the keys between S1 and S2 move, and they move to S3.",
+    "![The same ring after S2 has left](figure:f2)",
+    "A server with more room can take several places on the ring, so that it gets a larger share of the keys.",
+    "![A ring where one server holds three places](figure:f3)",
+  ].join("\n\n");
+  writeFileSync(notePath(studyDir, id), serializeNote({ ...note, body }), "utf8");
+  const file: FiguresFile = {
+    figures: [
+      { id: "f1", shows: "The ring with four servers and six keys, each key joined to the next server clockwise", notice: "Each key belongs to the next server clockwise. S3 holds two keys. k6 wraps past position 0 to S1.", claims: [], details: "S1 40, S2 130, S3 220, S4 310; k1 10, k2 75, k3 140, k4 200, k5 250, k6 330", drawn: { tikz: "\\begin{tikzpicture}\n\\end{tikzpicture}", by: "claude-fable-5-2", effort: "high", at: at(2) } },
+      { id: "f2", shows: "The same ring after S2 has left", notice: "Only k2 moves, to S3.", claims: [], details: "S1 40, S3 220, S4 310; k2 75" },
+      { id: "f3", shows: "A ring where one server holds three places", notice: "The server with three places gets about three times the keys.", claims: [], details: "" },
+    ],
+  };
+  writeFileSync(figuresPath(studyDir, id), `${JSON.stringify(file, null, 2)}\n`, "utf8");
+  writeFileSync(figureSvgPath(studyDir, id, "f1"), readFileSync(join(import.meta.dirname, "design-figure-ring.svg"), "utf8").trim(), "utf8");
+  db.prepare("INSERT OR REPLACE INTO figure_work (note_id, figure_id, starts, problem, updated_at) VALUES (?, 'f3', 2, ?, ?)").run(id, "The figure writer's drawing did not compile, twice.", at(1));
+  db.close();
+  const dir = notesDirPath(studyDir);
+  await git(dir, ["add", "--", "."]);
+  await git(dir, ["commit", "--quiet", "--author=claude-fable-5-2 <model@otto.local>", "-m", "Add figures to the sample note on consistent hashing\n\nWhy: a drawn, a waiting and a failed figure for the screenshots.\nBy: claude-fable-5-2"]);
+}
+
+/**
  * "Update automatically" turned off, saved where the app keeps it (updates.json in the app's settings folder, which a design run
  * points at the folder's own userdata): the app then opens at once, and an update found shows only the title strip's Update button.
  */
@@ -807,6 +845,7 @@ function scheduleArchived(): void {
 
 export const ownSteps: Record<string, () => void | Promise<void>> = {
   "formula-notes": formulaNotes,
+  figures,
   "updates-off": updatesOff,
   "schedule-archived": scheduleArchived,
   "zip-intake": zipIntake,

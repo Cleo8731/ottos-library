@@ -1,6 +1,7 @@
 // The bridge between the window and the main process. The main process owns all data
 // and all model calls; the window may ask only for what is listed here. Both sides import
 // these types, so a change to the bridge shows up as a type error on both.
+import type { FiguresApi } from "./figures.ts";
 import type { FormulaPassApi } from "./formula-pass.ts";
 import type { WindowAction } from "./title-bar.ts";
 import type { ShellView } from "./courses.ts";
@@ -50,7 +51,7 @@ export interface BackupStatus {
 }
 
 /** What the window can call, as `window.otto`. */
-export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, TimetableApi, SettingsApi, CheckingApi, FinderApi, PracticeApi, PracticeListsApi, PracticeItemApi, PracticeConversationApi, PracticeScheduleApi, GoalsApi, ReviewApi, DictationApi, StudyRecordApi, GitSetupApi, SignInApi, UpdatesApi, FormulaPassApi {
+export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, TimetableApi, SettingsApi, CheckingApi, FinderApi, PracticeApi, PracticeListsApi, PracticeItemApi, PracticeConversationApi, PracticeScheduleApi, GoalsApi, ReviewApi, DictationApi, StudyRecordApi, GitSetupApi, SignInApi, UpdatesApi, FormulaPassApi, FiguresApi {
   getAppInfo(): Promise<AppInfo>;
   /** Zooms the whole page (Electron's page zoom, as Ctrl and plus does): 1 is normal size. The Theme page's size choice calls it. */
   setPageZoom(factor: number): void;

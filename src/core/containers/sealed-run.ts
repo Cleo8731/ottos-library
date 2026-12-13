@@ -7,7 +7,7 @@
 // scratch space, /work, where programs may run; every other seal is the same for every language.
 import { randomBytes } from "node:crypto";
 import type { DockerCli } from "./docker.ts";
-import { PYTHON, SCRATCH_DIR, runCommand, usesScratch, type Language } from "./languages.ts";
+import { PYTHON, SCRATCH_DIR, runCommand, usesScratch, type RunKind } from "./languages.ts";
 import { isImageReference } from "./names.ts";
 
 // The limits below are guards against a broken run (an endless loop, a memory hog, a runaway print),
@@ -62,7 +62,7 @@ export interface SealedRunRequest {
   /** The code; it is sent on standard input. */
   code: string;
   /** The language the code is in, which decides how it is run, its scratch space and its time limit; Python by default. */
-  language?: Language;
+  language?: RunKind;
   /** Overrides the language's time limit. */
   timeoutMs?: number;
   /**
@@ -89,7 +89,7 @@ export interface SealedRunResult {
 }
 
 /** The arguments of `docker run` for one sealed run. Nothing here mounts anything, and nothing gives the container a network. */
-export function sealedRunArgs(name: string, image: string, language: Language = PYTHON, project?: { scope: string }): string[] {
+export function sealedRunArgs(name: string, image: string, language: RunKind = PYTHON, project?: { scope: string }): string[] {
   const scratch = project !== undefined || usesScratch(language);
   return [
     "run",

@@ -72,6 +72,12 @@ export interface Language {
   timeMeasured: boolean;
 }
 
+/**
+ * What the sealed run needs to know of what it runs: how the text on standard input is run, the environment, and the time
+ * guard. A language has these; so has a run that is not a language of the code tool (a figure's TeX, figures/compile.ts).
+ */
+export type RunKind = Pick<Language, "run" | "env" | "timeLimitMs">;
+
 /** The scratch space's path: the code of a "file" language is written here, compiled here and run from here. */
 export const SCRATCH_DIR = "/work";
 
@@ -340,12 +346,12 @@ export function requireLanguage(id: string): Language {
 export const LANGUAGE_IDS = LANGUAGES.map((l) => l.id) as [LanguageId, ...LanguageId[]];
 
 /** Whether the language runs from a file in the scratch space (and so is given the scratch space). */
-export function usesScratch(language: Language): boolean {
+export function usesScratch(language: Pick<Language, "run">): boolean {
   return language.run.how === "file";
 }
 
 /** The program and arguments that run the code that arrives on standard input. */
-export function runCommand(language: Language): string[] {
+export function runCommand(language: Pick<Language, "run">): string[] {
   if (language.run.how === "stdin") return [...language.run.command];
   // `cat` writes the code to its file and ends at the end of the input; then the fixed steps run. sh is in every image of the table.
   return ["sh", "-c", `cat > ${SCRATCH_DIR}/${language.run.file} && ${language.run.steps}`];
