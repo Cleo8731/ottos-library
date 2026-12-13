@@ -156,7 +156,7 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
           sourceNumbers={sourceNumbers}
           activeClaim={claim?.id ?? null}
           figures={loaded.figures}
-          onDrawFigureAgain={(figureId) => void window.otto.drawFigureAgain(note.id, figureId)}
+          noteId={note.id}
           onClaim={(claimId) => {
             if (claim?.id === claimId) setClaim(null);
             else void window.otto.getClaimDetail(note.id, claimId).then(setClaim);

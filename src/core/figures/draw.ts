@@ -4,6 +4,9 @@
 //
 // Its instructions are the ones a drawing test tried with four models on ten kinds of figure (2026-12-12), with the changes and
 // the nine guidelines on how a figure shows meaning that the user approved after it.
+//
+// The learner's own words reach it in two ways (the user, 2026-12-13): a course's words for all its figures, and what the
+// learner asked when having one figure drawn again. A figure drawn again starts from its earlier TikZ and picture.
 import * as z from "zod/v4";
 import type { AuthorTag } from "../calls/author.ts";
 import { runModelCall, type CallDeps } from "../calls/call.ts";
@@ -13,7 +16,7 @@ import type { Claim } from "../../shared/claims.ts";
 import { claimSpans } from "../../shared/claims.ts";
 import type { FigureRequest } from "../../shared/figures.ts";
 import type { Compiled, FigureCompiler } from "./compile.ts";
-import { figurePicture } from "./svg.ts";
+import { cleanSvg, figurePicture } from "./svg.ts";
 import { FIGURE_DRAWING_PACKAGES, FIGURE_MATHS_PACKAGES, FIGURE_PLOT_LIBRARIES, FIGURE_TIKZ_LIBRARIES, figureText } from "./tex.ts";
 
 /** The job whose model, effort and time limit the figure writer uses: its own, "Figure drawing" in Settings. */
@@ -24,6 +27,7 @@ export const FIGURE_SYSTEM = String.raw`You are the figure writer of a personal 
 What you are given
 - The text the figure belongs to. Your figure must agree with it: the same names, the same values, the same relations.
 - The request: where the figure goes, what it shows, what the learner should notice in it and, for a question, what must stay hidden.
+- Sometimes, what the learner asks: of every figure in the course, or of this figure when they have it drawn again. Do what the learner asks. It comes before the guidelines below on how a figure looks and before your own choice of how to draw. It does not come before the text: the figure still says only what the text says.
 
 What a good figure is
 - It shows what the request asks the learner to notice, and that is the first thing a reader sees in it.
@@ -60,14 +64,13 @@ What the app gives you (do not load or define these again)
 - Packages that draw: ${FIGURE_DRAWING_PACKAGES.join(", ")}. pgfplots is at compat 1.18, with its libraries ${FIGURE_PLOT_LIBRARIES.join(", ")}.
 - Packages for the maths in a label: amsmath, ${FIGURE_MATHS_PACKAGES.join(", ")}.
 - TikZ libraries: ${FIGURE_TIKZ_LIBRARIES.join(", ")}.
-- Every other TikZ library is installed too. When the figure needs one, load it with \usetikzlibrary on the first line inside the picture.
-- No other package is installed. What another package would draw, such as a molecule's structure, is drawn with nodes and lines.
+- More, when the figure needs it. Another TikZ or pgfplots library: a \usetikzlibrary or \usepgfplotslibrary line before the picture. Another LaTeX package: a \usepackage line before the picture. The app has any package of TeX Live, and fetches one that is not on this computer yet by itself, so name a package you know well. Plain TikZ is the first choice. Load a package when it draws a field's own notation clearly better than nodes and lines would, as printed textbooks of that field show it: for example chess pieces on a board (chessboard), a large molecule (chemfig), printed music (musixtex), units (siunitx). A figure is compiled with latex and no other engine, so a package that needs LuaTeX or XeTeX does not work.
 - Colours. Use these names and never a colour of your own, so that the app can change its look: ink (text and main lines), muted (secondary lines and notes), accentA, accentB and accentC (three colours to tell things apart), washA, washB and washC (their pale fills).
 - Styles. Use each style for its named purpose, and do not change its look: halo (a white background for a label), box (a part of a system), store (a data store), flow (an arrow that carries something), guide (a thin dashed helper line), note (small muted text), surface hatch (the hatched strip, about 3 mm deep, on the solid side of a wall, the ground or another physical surface), leader (the short line from a label to its thing; a pin's line takes this look by itself), measure (a measuring line with a head at each end) and measure label (its label), study key (a key; a chart's legend takes this look by itself; a key made by hand is a matrix of two columns, the mark and then its name), key label (a name in a key) and key swatch=<colour> (a short stroke of one colour, 6 mm long, for a key that explains a colour).
 
 What you return
-- tikz: one tikzpicture environment, from \begin{tikzpicture} to \end{tikzpicture}, and nothing before or after it. Put your macros inside it. A circuit is drawn inside a tikzpicture too: circuitikz's to[R] and the like work there.
-- No \documentclass, \usepackage, \input or \include, no reading or writing of files, and no "remember picture": the figure is compiled once.
+- tikz: first the lines that load more, when the figure needs any, each a \usepackage, \usetikzlibrary or \usepgfplotslibrary command with names and plain options. Then one tikzpicture environment, from \begin{tikzpicture} to \end{tikzpicture}, and nothing after it. Put your macros inside it. A circuit is drawn inside a tikzpicture too: circuitikz's to[R] and the like work there. What a loaded package draws with a command of its own (\chemfig, \chessboard) goes in a node of the tikzpicture. Where a loaded package draws the whole figure in an environment of its own (forest, tikzcd), that one environment stands in the tikzpicture's place.
+- No \documentclass, \input or \include, no reading or writing of files, and no "remember picture": the figure is compiled once.
 - If the request cannot be drawn truthfully from the text, still give your best figure, and say what is missing in problem.`;
 
 /** What the figure writer is given of the text a figure belongs to. */
@@ -87,8 +90,16 @@ function basisLine(claim: Claim): string {
   return `it follows from ${claim.basis.from.join(", ")}`;
 }
 
+/** What the learner asks of a figure, in their own words. */
+export interface LearnerAsks {
+  /** Of every figure in the course; "" when the course has none. */
+  course: string;
+  /** Of this figure, each time they had it drawn again, earliest first; the last is the newest. */
+  figure: readonly string[];
+}
+
 /** The request as the figure writer reads it: the text, then what is asked. */
-export function figurePrompt(ctx: FigureContext, request: FigureRequest): string {
+export function figurePrompt(ctx: FigureContext, request: FigureRequest, asks: LearnerAsks = { course: "", figure: [] }): string {
   const spans = new Map(claimSpans(ctx.text).map((s) => [s.id, ctx.text.slice(s.start, s.anchorStart).trim()]));
   const claims = request.claims.flatMap((id) => {
     const claim = ctx.claims.find((c) => c.id === id);
@@ -107,18 +118,20 @@ export function figurePrompt(ctx: FigureContext, request: FigureRequest): string
     ...(claims.length === 0 ? [] : ["- The claims of the text it rests on:", ...claims]),
     ...(request.details.trim() === "" ? [] : [`- To use exactly: ${request.details.trim()}`]),
     "- What must stay hidden: Nothing.",
+    ...(asks.course.trim() === "" ? [] : ["", "What the learner asks of every figure in this course:", "<learner>", asks.course.trim(), "</learner>"]),
+    ...(asks.figure.length === 0 ? [] : ["", `What the learner asked of this figure${asks.figure.length === 1 ? "" : ", earliest first (where two disagree, the later one holds)"}:`, ...asks.figure.map((a, i) => `<learner${asks.figure.length === 1 ? "" : ` n="${i + 1}"`}>\n${a.trim()}\n</learner>`)]),
   ].join("\n");
 }
 
 const drawSchema = z.object({
-  tikz: z.string().min(30).describe("The figure: one tikzpicture environment, from \\begin{tikzpicture} to \\end{tikzpicture}, and nothing before or after it."),
+  tikz: z.string().min(30).describe("The figure: the lines that load more, when it needs any, then one tikzpicture environment, from \\begin{tikzpicture} to \\end{tikzpicture}, and nothing after it."),
   problem: z.string().optional().describe("Only when the request cannot be drawn truthfully from the text: what is missing. Otherwise leave this out."),
 });
 
 const lookSchema = z.object({
   keep: z.boolean().describe("True when the picture is right as it is."),
   reason: z.string().describe("One or two sentences: what is wrong in the picture, or that nothing is."),
-  tikz: z.string().optional().describe("Only when keep is false: the corrected figure, whole, as one tikzpicture environment."),
+  tikz: z.string().optional().describe("Only when keep is false: the corrected figure, whole: the lines that load more, when it needs any, then one tikzpicture environment."),
 });
 
 export type DrawResult =
@@ -135,8 +148,18 @@ export interface DrawDeps {
   compiler: FigureCompiler;
 }
 
+/** What a figure is drawn with besides its request. */
+export interface DrawWith {
+  /** The learner's words for every figure of the course; "" when there are none. */
+  courseWords?: string;
+  /** What the learner asked of this figure before, earliest first. */
+  asks?: readonly string[];
+  /** Set when the learner has a drawn figure drawn again: the drawing in view, and the learner's words ("" when they gave none). */
+  again?: { tikz: string; svg: string; words: string };
+}
+
 /** Draws one figure: the draw call, then the look call. A drawing that compiled is kept even when the look call fails. */
-export async function drawFigure(deps: DrawDeps, ctx: FigureContext, request: FigureRequest): Promise<DrawResult> {
+export async function drawFigure(deps: DrawDeps, ctx: FigureContext, request: FigureRequest, drawWith: DrawWith = {}): Promise<DrawResult> {
   /** Each compiled answer, by its text, so the accepted one is not compiled twice. */
   const compiled = new Map<string, Compiled>();
   let unavailable: string | null = null;
@@ -162,12 +185,24 @@ export async function drawFigure(deps: DrawDeps, ctx: FigureContext, request: Fi
     return { ok: false, kind: "failed", text: result.outcome === "timeout" ? "Drawing it took too long, so it was stopped." : result.outcome === "refused_shape" ? "The figure writer's drawing did not compile, twice." : result.reason };
   };
 
-  const prompt = figurePrompt(ctx, request);
+  const { again } = drawWith;
+  const newWords = again?.words.trim() ?? "";
+  const prompt = figurePrompt(ctx, request, { course: drawWith.courseWords ?? "", figure: [...(drawWith.asks ?? []), ...(newWords === "" ? [] : [newWords])] });
+  // A figure drawn again starts from the drawing in view: the figure writer gets its TikZ and its picture.
+  const earlier = again === undefined ? null : cleanSvg(again.svg);
+  const earlierPicture = earlier !== null && earlier.ok ? await figurePicture(earlier.svg, earlier.widthPt, earlier.heightPt) : null;
+  const task =
+    again === undefined
+      ? "Draw the figure."
+      : `The learner has asked for this figure to be drawn again.${earlierPicture === null ? "" : " The picture attached is the figure as the learner sees it now."}\n\nIts TikZ now:\n${again.tikz}\n\n${
+          newWords === "" ? "The learner did not say what to change. Look for what is wrong, unclear or hard to read in the earlier figure, and draw the figure again, whole, better." : "Draw the figure again, whole, so that it does what the learner asked last. Keep what the learner did not ask to change."
+        }`;
   const drawn = await runModelCall(deps.call, {
     job: FIGURE_JOB,
     system: FIGURE_SYSTEM,
-    prompt: `${prompt}\n\nDraw the figure.`,
+    prompt: `${prompt}\n\n${task}`,
     shape: defineShape({ name: "give_figure", description: "Give the figure.", schema: drawSchema, laterChecks: (v) => compileProblems(v.tikz) }),
+    ...(earlierPicture === null ? {} : { attachments: [{ kind: "images" as const, images: [earlierPicture], label: "the earlier figure" }] }),
   });
   if (!drawn.ok) return failure(drawn);
   if (unavailable !== null) return { ok: false, kind: "unavailable", text: unavailable };
@@ -182,7 +217,7 @@ export async function drawFigure(deps: DrawDeps, ctx: FigureContext, request: Fi
   const looked = await runModelCall(deps.call, {
     job: FIGURE_JOB,
     system: FIGURE_SYSTEM,
-    prompt: `You drew this figure earlier. The picture attached is your figure as the learner will see it.\n\n${prompt}\n\nYour TikZ:\n${firstTikz}\n\nRead what the figure was asked to show. Look at the picture as the learner will see it. Check that each connection, direction, position, value and label says what the text says. Check that the picture leaves out everything that must stay hidden. Then check that the marks and words can be read, that nothing is cut off, that no line runs through a box or a label, and that it is clear what each label belongs to. If the picture is right, keep it. Otherwise give the corrected figure, whole.`,
+    prompt: `You drew this figure earlier. The picture attached is your figure as the learner will see it.\n\n${prompt}\n\nYour TikZ:\n${firstTikz}\n\nRead what the figure was asked to show. Look at the picture as the learner will see it. Check that each connection, direction, position, value and label says what the text says. Check that the picture leaves out everything that must stay hidden. Where the request has the learner's words, check each thing the learner asks against the picture itself, not against your TikZ: a setting that the TikZ names may have had no effect in the picture. Then check that the marks and words can be read, that nothing is cut off, that no line runs through a box or a label, and that it is clear what each label belongs to. If the picture is right, keep it. Otherwise give the corrected figure, whole.`,
     shape: defineShape({
       name: "give_verdict",
       description: "Say whether the picture is right, and give the corrected figure when it is not.",

@@ -449,7 +449,8 @@
 /* ---- Studied before (M27): the sections' ticks in a course's settings ---- */
 
 /* The heading with its "?" beside it. */
-.settings-window-section-head.studied-head {
+.settings-window-section-head.studied-head,
+.settings-window-section-head.figure-words-head {
   align-items: center;
   justify-content: flex-start;
   gap: var(--s1);
@@ -507,4 +508,13 @@
 .rename-course input {
   width: 100%;
   padding: 10px 14px;
+}
+
+/* The course's instructions for its figures (FigureWords.tsx): one text box as wide as its card. */
+.figure-words {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 14px;
+  resize: vertical;
 }

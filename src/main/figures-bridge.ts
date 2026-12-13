@@ -8,6 +8,7 @@ import { DockerCli, dockerCliOf, findDocker, type DockerState } from "../core/co
 import type { StudyDb } from "../core/db.ts";
 import { sealedCompiler } from "../core/figures/compile.ts";
 import { Figures, type DockerLook } from "../core/figures/figures.ts";
+import { MoreTools } from "../core/figures/more-tools.ts";
 import { FIGURE_TOOLS, figureToolsPresent, getFigureTools, type ToolsResult } from "../core/figures/tools.ts";
 import type { NoteStore } from "../core/notes/store.ts";
 import { NOTE_ID_PATTERN } from "../shared/notes.ts";
@@ -44,11 +45,16 @@ export function registerFiguresBridge(db: StudyDb, notes: NoteStore, usage: Plan
     return { ok: true, alreadyThere: false };
   };
 
-  const figures = new Figures({
+  const runningDocker = async (): Promise<DockerCli | null> => (faked ? null : dockerCliOf(runner, await findDocker(runner)));
+  // What a figure needs beyond the drawing tools is brought with no ask (the user, 2026-12-13). A copy of the app with its
+  // model calls switched off downloads nothing, as with the tools themselves.
+  const more = new MoreTools({ docker: runningDocker, onChange: () => figures.viewChanged() });
+  const figures: Figures = new Figures({
     db,
     notes,
     usage,
-    compiler: sealedCompiler(async () => (faked ? null : dockerCliOf(runner, await findDocker(runner)))),
+    compiler: sealedCompiler(runningDocker, (name) => (callsSwitchedOff() ? Promise.resolve({ ok: false, reason: "this copy of the app has its downloads switched off" }) : more.bring(name))),
+    moreGetting: () => more.getting,
     docker: faked ? { look: fakeLook, start: fakeLook } : { look: async () => lookOf(await findDocker(runner)), start: async (byUser) => lookOf(await starter.ensure(byUser ? {} : { reuseRecentFailure: true })) },
     toolsReference: FIGURE_TOOLS.reference,
     toolsPresent: (cli) => (faked ? Promise.resolve(fakeThere) : figureToolsPresent(cli)),
@@ -69,6 +75,18 @@ export function registerFiguresBridge(db: StudyDb, notes: NoteStore, usage: Plan
   ipcMain.handle(CH.drawAgain, (_e, noteId: unknown, figureId: unknown) => {
     const pair = ids(noteId, figureId);
     if (pair !== null) figures.drawAgain(pair[0], pair[1]);
+  });
+  ipcMain.handle(CH.redraw, (_e, noteId: unknown, figureId: unknown, words: unknown) => {
+    const pair = ids(noteId, figureId);
+    if (pair !== null) figures.redraw(pair[0], pair[1], typeof words === "string" ? words : "");
+  });
+  ipcMain.handle(CH.keep, (_e, noteId: unknown, figureId: unknown) => {
+    const pair = ids(noteId, figureId);
+    if (pair !== null) figures.keep(pair[0], pair[1]);
+  });
+  ipcMain.handle(CH.getWords, (_e, subject: unknown) => (typeof subject === "string" ? figures.courseWords(subject) : ""));
+  ipcMain.handle(CH.setWords, (_e, subject: unknown, words: unknown) => {
+    if (typeof subject === "string" && typeof words === "string") figures.setCourseWords(subject, words);
   });
   ipcMain.handle(CH.get, () => figures.view());
   ipcMain.handle(CH.getTools, () => figures.getTools());

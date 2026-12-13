@@ -1,6 +1,7 @@
 // The Library's banner for what the figures of notes need from the user (src/shared/figures.ts): a yes to the download of the
-// drawing tools, or Docker Desktop. It shows only while a figure waits and cannot be drawn. The download goes on in the main
-// process, so leaving the Library and coming back shows the same bar.
+// drawing tools, or Docker Desktop. It shows only while a figure waits and cannot be drawn, and while the app downloads more
+// for the tools because a figure asked for it. A download goes on in the main process, so leaving the Library and coming back
+// shows the same bar.
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactElement } from "react";
 import { FIGURE_TOOLS_DISK_MB, FIGURE_TOOLS_DOWNLOAD_MB, type FiguresView } from "../../shared/figures.ts";
@@ -21,7 +22,7 @@ export function FiguresBanner(): ReactElement | null {
     const total = getting.total === null ? null : getting.total * 2;
     return (
       <section className="goal-banner figures-banner" aria-label="Downloading the drawing tools" aria-busy="true">
-        <p className="goal-banner-question">{getting.phase === "installing" ? "Installing the drawing tools…" : "Downloading the drawing tools…"}</p>
+        <p className="goal-banner-question">{view.more ? "Downloading more drawing tools for a figure…" : getting.phase === "installing" ? "Installing the drawing tools…" : "Downloading the drawing tools…"}</p>
         {/* Each package is downloaded, then installed: the bar counts both. Before Docker has said how many there are, it only moves. */}
         {total === null ? <progress className="figures-progress" /> : <progress className="figures-progress" max={total} value={getting.downloaded + getting.installed} />}
       </section>

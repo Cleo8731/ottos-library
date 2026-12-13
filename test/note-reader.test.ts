@@ -75,8 +75,9 @@ test("a figure's line is drawn as the figure in a note with sourced sentences to
     delete page["document"];
     delete page["getComputedStyle"];
   });
-  for (const html of [render({ body, marks, sourceNumbers: new Map([["web-01", 1]]), figures }), render({ body: body.replace(/⟦c\d⟧/g, ""), figures })]) {
+  for (const html of [render({ body, marks, sourceNumbers: new Map([["web-01", 1]]), figures, noteId: "sd-03" }), render({ body: body.replace(/⟦c\d⟧/g, ""), figures, noteId: "sd-03" })]) {
     assert.match(html, /<figure class="note-figure"[^>]*><img[^>]*alt="a ring of servers"/, "the drawn figure is there");
+    assert.match(html, /<button[^>]*class="note-figure-ask"[^>]*title="Draw again"/, "with its button to have it drawn again");
     assert.match(html, /This figure is not drawn yet\./, "the waiting figure says so");
     assert.doesNotMatch(html, /<span class="own"><\/span>/, "no empty run stands where a figure goes");
   }

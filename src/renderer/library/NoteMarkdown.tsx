@@ -74,7 +74,8 @@ interface Props {
   inline?: boolean;
   /** The note's figures as they stand. Without them (a piece of a note drawn elsewhere) a figure's line shows nothing. */
   figures?: readonly FigureView[];
-  onDrawFigureAgain?: (figureId: string) => void;
+  /** The note the figures are of; a figure is drawn only when both are given. */
+  noteId?: string;
 }
 
 /** The figure a paragraph holds, when the paragraph is nothing but one figure's line; null otherwise. */
@@ -100,12 +101,12 @@ function refLabel(mark: ClaimMark, sourceNumbers: ReadonlyMap<string, number>): 
   }
 }
 
-export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumbers = new Map(), onClaim, activeClaim = null, inline = false, figures, onDrawFigureAgain }: Props) {
+export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumbers = new Map(), onClaim, activeClaim = null, inline = false, figures, noteId }: Props) {
   const byId = new Map(marks.map((m) => [m.id, m]));
   /** A figure's line as the figure; nothing where the note's figures were not given or the note's file does not list it. */
   const figureOf = (figureId: string): ReactNode => {
     const figure = figures?.find((f) => f.id === figureId);
-    return figure === undefined ? null : <NoteFigure figure={figure} onDrawAgain={(fid) => onDrawFigureAgain?.(fid)} />;
+    return figure === undefined || noteId === undefined ? null : <NoteFigure noteId={noteId} figure={figure} />;
   };
   // The claim fences go in first, since they are placed by positions in the note's own text; then each $ that is money gets its backslash.
   const text = escapeMoneyDollars(withClaimRuns(body, marks));

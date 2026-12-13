@@ -14,6 +14,8 @@
 //       draws every figure that waits in that study folder, with the real figure writer and the real container, and prints each
 //       figure's state and the calls it took. Write the notes first (`npm run dev:course`). `--model` and `--effort` choose the
 //       figure writer's model for the run; the choice stays in that study record, as a choice made in Settings does.
+//       `--again <note id>/<figure id> [--words <text>]` first asks for one drawn figure to be drawn again, with the learner's
+//       words; `--course-words <course code>=<text>` first sets a course's instructions for its figures.
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isEffort } from "../src/core/calls/models.ts";
@@ -132,6 +134,18 @@ async function draw(): Promise<number> {
     getTools: () => Promise.resolve({ ok: false, reason: "This check downloads nothing." }),
     onFigureSaved: (noteId) => console.log(stamp(), `a figure of ${noteId} was saved`),
   });
+  // The learner's two ways to shape a figure: a course's instructions, and one drawn figure drawn again with words.
+  const courseWords = flag("--course-words");
+  if (courseWords !== undefined) {
+    const cut = courseWords.indexOf("=");
+    figures.setCourseWords(courseWords.slice(0, cut), courseWords.slice(cut + 1));
+  }
+  const again = flag("--again");
+  if (again !== undefined) {
+    const [noteId = "", figureId = ""] = again.split("/");
+    figures.redraw(noteId, figureId, flag("--words") ?? "");
+    console.log(`${again} is drawn again.`);
+  }
   const withFigures = notes.idsWithFigures();
   const waiting = withFigures.flatMap((id) => figures.noteFigures(id)).filter((f) => f.state === "waiting").length;
   console.log(`${waiting} figure(s) wait in ${withFigures.length} note(s).`);
@@ -144,7 +158,7 @@ async function draw(): Promise<number> {
   for (const noteId of notes.idsWithFigures()) {
     for (const f of figures.noteFigures(noteId)) {
       if (f.state !== "drawn") notDrawn += 1;
-      console.log(`${noteId} ${f.id}: ${f.state}${f.problem === undefined ? "" : ` (${f.problem})`}\n    ${f.shows}`);
+      console.log(`${noteId} ${f.id}: ${f.state}${f.problem === undefined ? "" : ` (${f.problem})`}${f.again?.state === "failed" ? ` (not drawn again: ${f.again.problem})` : ""}\n    ${f.shows}`);
     }
   }
   console.log("\n== The figure writer's calls");

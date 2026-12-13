@@ -1,9 +1,11 @@
 // Compiling a figure: its TeX runs in a sealed container (containers/sealed-run.ts), which can reach nothing and holds nothing
 // of the user's, because a figure's text is code a model wrote. The container is the drawing tools (tools.ts). What comes out
-// is cleaned (svg.ts) before anything keeps it.
+// is cleaned (svg.ts) before anything keeps it. When TeX stops at a file the tools do not hold, the Debian package that
+// holds it is added to the tools and the figure is compiled again (more-tools.ts).
 import type { DockerCli } from "../containers/docker.ts";
 import { SCRATCH_DIR, type RunKind } from "../containers/languages.ts";
 import { runSealed } from "../containers/sealed-run.ts";
+import { debianPackageOf, missingFiles, type MoreResult } from "./more-tools.ts";
 import { cleanSvg } from "./svg.ts";
 import { FIGURE_FILE, FIGURE_STEPS, TEX_FAILED_LINE, figureDocument, figureTextProblems, texProblem } from "./tex.ts";
 import { FIGURE_TOOLS } from "./tools.ts";
@@ -25,13 +27,16 @@ export interface FigureCompiler {
 export const TEX_RUN: RunKind = {
   run: { how: "file", file: FIGURE_FILE, steps: FIGURE_STEPS },
   // TeX and the converter write their working files under the scratch space; TeX may open no file above its own folder and
-  // run no program.
-  env: { HOME: SCRATCH_DIR, TMPDIR: SCRATCH_DIR, TEXMFVAR: `${SCRATCH_DIR}/.texmf-var`, openin_any: "p", openout_any: "p", shell_escape: "f" },
+  // run no program. TeX breaks a line of its log at 79 letters unless told otherwise, which cuts a missing file's name in two.
+  env: { HOME: SCRATCH_DIR, TMPDIR: SCRATCH_DIR, TEXMFVAR: `${SCRATCH_DIR}/.texmf-var`, openin_any: "p", openout_any: "p", shell_escape: "f", max_print_line: "1000" },
   timeLimitMs: 60_000,
 };
 
-/** The compiler that runs in Docker. `docker` gives the program when Docker is running, null when it is not. */
-export function sealedCompiler(docker: () => Promise<DockerCli | null>): FigureCompiler {
+/**
+ * The compiler that runs in Docker. `docker` gives the program when Docker is running, null when it is not. `bring` has a
+ * Debian package added to the drawing tools (MoreTools.bring); without it a missing file is a plain compile error.
+ */
+export function sealedCompiler(docker: () => Promise<DockerCli | null>, bring?: (debianPackage: string) => Promise<MoreResult>): FigureCompiler {
   return {
     async compile(tikz) {
       const before = figureTextProblems(tikz);
@@ -44,6 +49,26 @@ export function sealedCompiler(docker: () => Promise<DockerCli | null>): FigureC
       // computer was busy, where each takes about a second (2026-12-13). A second run tells the two apart before the figure
       // writer is told to draw with less computation.
       if (run.timedOut) run = await once();
+      // TeX stops at the first file it cannot find, so a package that needs files of two Debian packages is met in two
+      // rounds. Each Debian package is brought at most once for a compile, which ends the rounds.
+      const brought = new Set<string>();
+      while (bring !== undefined && !run.timedOut && run.startError === null && run.stdout.includes(TEX_FAILED_LINE)) {
+        let wanted: string | null = null;
+        for (const file of missingFiles(run.stdout)) {
+          const holder = await debianPackageOf(file);
+          if (holder !== null && !brought.has(holder)) {
+            wanted = holder;
+            break;
+          }
+        }
+        if (wanted === null) break;
+        brought.add(wanted);
+        const got = await bring(wanted);
+        // The figure writer is told, so its next answer draws the figure with what is there.
+        if (!got.ok) return { ok: false, problems: [`The figure loads a package whose files are not on this computer, and they could not be downloaded now (${got.reason}). Draw the figure without that package.`] };
+        run = await once();
+        if (run.timedOut) run = await once();
+      }
       if (run.startError !== null) return { ok: false, problems: [`The drawing tools could not start: ${run.startError}`], unavailable: true };
       if (run.timedOut) return { ok: false, problems: [`The figure did not finish compiling in ${TEX_RUN.timeLimitMs / 1000} seconds. Draw it with less computation.`] };
       if (run.stdout.includes(TEX_FAILED_LINE)) return { ok: false, problems: [texProblem(run.stdout)] };

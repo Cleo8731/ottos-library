@@ -1,9 +1,18 @@
 // One figure of a note, at its place in the note's text (src/shared/figures.ts). A drawn figure is an SVG document, shown as a
 // picture so that nothing in it can reach the page, in the colours of the look that is on. A figure that is not drawn yet, or
 // that could not be drawn, is one quiet line in its place.
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+//
+// A drawn figure has one small button at its corner, seen when the pointer or the keyboard is on the figure. It opens a box for
+// words on what should change, and the figure is drawn again with them. The figure stays as it is until the new drawing is
+// there. The drawing goes on in the main process, and the words typed and not sent are kept above the page (lasting.ts), so
+// leaving the note and coming back shows the same thing.
+import { RefreshCw, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { FIGURE_LOOK_COLOURS, inLookColours, type FigureView } from "../../shared/figures.ts";
 import { HelpTip } from "../HelpTip.tsx";
+import { forgetLasting, useLasting } from "../lasting.ts";
+import { Popover } from "../materials/Popover.tsx";
+import "../materials/materials.css";
 
 /** The look's colour for each colour a figure is compiled with, read from the page; it follows a change of look. */
 function useFigureColours(): ReadonlyMap<string, string> {
@@ -30,12 +39,66 @@ function widthPt(svg: string): number | null {
 const TEX_TEXT_PT = 10;
 
 interface Props {
+  /** The note the figure is of. */
+  noteId: string;
   figure: FigureView;
-  onDrawAgain: (figureId: string) => void;
 }
 
-export function NoteFigure({ figure, onDrawAgain }: Props): ReactElement {
+/** The box that asks what should change in a figure. Its words are optional: with none, the figure is only drawn again. */
+function AskBox({ anchor, words, onWords, onSend, onClose }: { anchor: React.RefObject<HTMLButtonElement | null>; words: string; onWords: (words: string) => void; onSend: () => void; onClose: () => void }): ReactElement {
+  // The box is placed before it is seen (Popover.tsx), and a field that is not seen takes no focus: it is given at the next
+  // frame, when the box shows.
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const at = field.current;
+      if (at === null) return;
+      at.focus();
+      at.setSelectionRange(at.value.length, at.value.length);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return (
+    <Popover anchor={anchor} align="end" onClose={onClose} label="Draw this figure again" className="figure-ask">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSend();
+        }}
+      >
+        <textarea
+          ref={field}
+          rows={3}
+          aria-label="What should change"
+          placeholder="What should change (optional)"
+          value={words}
+          onChange={(e) => onWords(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter sends, as in a chat; Shift and Enter start a new line.
+            if (e.key !== "Enter" || e.shiftKey) return;
+            e.preventDefault();
+            onSend();
+          }}
+        />
+        <button type="submit" className="primary">
+          Draw again
+        </button>
+      </form>
+    </Popover>
+  );
+}
+
+export function NoteFigure({ noteId, figure }: Props): ReactElement {
   const colours = useFigureColours();
+  const askKey = `figure-ask/${noteId}/${figure.id}`;
+  const [words, setWords] = useLasting(askKey, "");
+  const [asking, setAsking] = useState(false);
+  const askButton = useRef<HTMLButtonElement>(null);
+  const send = (): void => {
+    setAsking(false);
+    forgetLasting(askKey);
+    void window.otto.redrawFigure(noteId, figure.id, words);
+  };
   const picture = useMemo(() => {
     if (figure.svg === undefined) return null;
     const width = widthPt(figure.svg);
@@ -43,10 +106,44 @@ export function NoteFigure({ figure, onDrawAgain }: Props): ReactElement {
   }, [figure.svg, colours]);
 
   if (figure.state === "drawn" && picture !== null) {
+    const { again } = figure;
     return (
-      <figure className="note-figure">
-        <img src={picture.src} alt={figure.shows} style={picture.width === null ? undefined : { width: `${(picture.width / TEX_TEXT_PT).toFixed(2)}em` }} />
-      </figure>
+      <>
+        {again?.state === "failed" && (
+          <p className="note-figure-line is-over" role="status">
+            This figure could not be drawn again.
+            <HelpTip tip={again.problem} label="Why this figure could not be drawn again" place="above-start" />
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                // The words that were sent come back into the box, to send again or to change.
+                if (words === "") setWords(again.words);
+                setAsking(true);
+              }}
+            >
+              Draw again
+            </button>
+            <button type="button" className="note-figure-dismiss" aria-label="Dismiss" title="Dismiss" onClick={() => void window.otto.keepFigure(noteId, figure.id)}>
+              <X size={15} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          </p>
+        )}
+        <figure className={`note-figure${asking ? " is-asking" : ""}`}>
+          <img src={picture.src} alt={figure.shows} style={picture.width === null ? undefined : { width: `${(picture.width / TEX_TEXT_PT).toFixed(2)}em` }} />
+          {again?.state === "drawing" ? (
+            <span className="note-figure-again" role="status">
+              <span className="spinner" aria-hidden="true" />
+              Drawing again…
+            </span>
+          ) : (
+            <button ref={askButton} type="button" className="note-figure-ask" aria-label="Draw this figure again" title="Draw again" aria-expanded={asking} onClick={() => setAsking((open) => !open)}>
+              <RefreshCw size={15} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          )}
+          {asking && <AskBox anchor={askButton} words={words} onWords={setWords} onSend={send} onClose={() => setAsking(false)} />}
+        </figure>
+      </>
     );
   }
   if (figure.state === "failed") {
@@ -54,7 +151,7 @@ export function NoteFigure({ figure, onDrawAgain }: Props): ReactElement {
       <p className="note-figure-line" role="status">
         This figure could not be drawn.
         <HelpTip tip={figure.problem ?? "No reason was given."} label="Why this figure could not be drawn" place="above-start" />
-        <button type="button" className="quiet" onClick={() => onDrawAgain(figure.id)}>
+        <button type="button" className="quiet" onClick={() => void window.otto.drawFigureAgain(noteId, figure.id)}>
           Draw again
         </button>
       </p>

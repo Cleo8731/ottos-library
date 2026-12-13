@@ -1552,4 +1552,21 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 47,
+    name: "Figures: drawing one again with the learner's words, and a course's words for all its figures",
+    sql: `
+      -- A drawn figure the learner asked to have drawn again has a row whose redo holds the learner's words ('' when none
+      -- were given). The drawing in view stays until the new one is saved; then the row goes. A row with redo NULL is a
+      -- figure that has no drawing yet, as before.
+      ALTER TABLE figure_work ADD COLUMN redo TEXT;
+
+      -- What the learner wants of every figure in a course, in their own words; the figure writer reads it with each request.
+      CREATE TABLE figure_words (
+        subject TEXT PRIMARY KEY,
+        words TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
 ];

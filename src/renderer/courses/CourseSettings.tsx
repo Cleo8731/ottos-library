@@ -1,6 +1,7 @@
 // The Courses tab of the Library settings window: one course's settings, with a drop-down that picks the course. A course has
 // settings once its plan has had its yes: who teaches it (a course made from the user's pages), the sections studied before, the
-// writing of its notes (Write more now, a note that could not be written) and the tools that check code answers. How the course
+// writing of its notes (Write more now, a note that could not be written), the user's own instructions for its figures and the
+// tools that check code answers. How the course
 // is practised is set in the Practice settings window (PracticeSettings.tsx). It reads the courses itself and again whenever
 // they change, so a change made here shows at once.
 import { useEffect, useState } from "react";
@@ -8,6 +9,7 @@ import type { CoursesView } from "../../shared/courses.ts";
 import type { ToolsView } from "../../shared/finder.ts";
 import { WRITING_STAGES } from "./course-needs.ts";
 import { CourseKind } from "./CourseKind.tsx";
+import { FigureWords } from "./FigureWords.tsx";
 import { Progress } from "./Progress.tsx";
 import { StudiedSections } from "./StudiedSections.tsx";
 import { ToolsCard } from "./ToolsCard.tsx";
@@ -63,6 +65,7 @@ export function CourseSettings({ course: picked, onPick }: Props) {
         <h3 id="writing-title">Writing notes</h3>
         <Progress course={course} pause={loaded.courses.pause} atOnce={loaded.courses.atOnce} />
       </section>
+      <FigureWords course={course.code} />
       {tools !== null && (
         <section className="settings-window-section" aria-label="Checking code answers">
           <ToolsCard tools={tools} docker={loaded.tools?.docker ?? null} />

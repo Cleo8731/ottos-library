@@ -1,6 +1,7 @@
 // The TeX side of a figure: the app's top part that every figure is compiled with, the checks made on a figure's text before
-// it is compiled, and the steps the sealed container runs. The figure writer writes only the tikzpicture; everything else is
-// fixed text here, so every model's figures share one set of packages, colours and styles.
+// it is compiled, and the steps the sealed container runs. The figure writer writes the picture and, when the figure needs
+// one, the lines that load another package or library; everything else is fixed text here, so every model's figures share one
+// set of colours and styles.
 //
 // The steps: LaTeX compiles the figure to a DVI file, and dvisvgm turns that into an SVG document whose letters are drawn as
 // outlines, so a figure looks the same on any computer. Tried on 2026-12-13 with forty figures that four models drew in a test:
@@ -18,17 +19,15 @@ export const FIGURE_COLOURS = {
   washC: "DDF1E4",
 } as const;
 
-// What every figure is compiled with. The figure writer cannot load a package (`figureTextProblems` refuses it), so the
-// packages here are all it has, and its instructions name exactly these lists (draw.ts). Each entry is here for a kind of
-// figure a course can need, and each is proved by a compile: `npm run smoke:figures -- probes` compiles a small figure for
-// every entry in the drawing tools' container. A package's file being in the container does not prove it works there,
-// because Debian keeps some packages' own needs in other packages: chemfig's file is there without the file simplekv that it
-// loads, and mathrsfs's without its font. Neither is in these lists.
+// What every figure is compiled with, and what the figure writer's instructions name as given (draw.ts). Each entry is here
+// for a kind of figure a course can need, and each is proved by a compile: `npm run smoke:figures -- probes` compiles a small
+// figure for every entry in the drawing tools' container.
 //
-// The container holds every TikZ library. The ones most figures use are loaded here; the figure writer may load another
-// inside its picture, where TeX accepts \usetikzlibrary. Left out of the lists on purpose: bending, which would change how
-// every arrow tip sits on a curve, and packages that draw in an environment of their own (tikz-cd, forest), because a
-// figure is one tikzpicture.
+// A figure may load more for itself, on lines before its picture (`figureParts`): another package, or a library these lists
+// leave out. A package's file being in the container does not mean the package works there, because Debian keeps some
+// packages' own needs in other Debian packages: chemfig's file is there without the file simplekv that it loads, and
+// mathrsfs's without its font. The compiler brings the Debian package that holds a missing file (more-tools.ts). Left out of
+// the lists on purpose: bending, which would change how every arrow tip sits on a curve.
 
 /** Packages for the maths in a label. mathtools brings amsmath. Together they hold what a note's own maths can. */
 export const FIGURE_MATHS_PACKAGES = ["mathtools", "amssymb", "bm", "cancel", "braket"] as const;
@@ -67,7 +66,7 @@ export const FIGURE_TIKZ_LIBRARIES = [
  * writes "extent", and TeX's error did not lead it to the other spelling (a real drawing, 2026-12-13: refused twice), so
  * both spellings work here.
  */
-export const FIGURE_TOP = String.raw`\documentclass[dvisvgm]{article}
+const TOP = String.raw`\documentclass[dvisvgm]{article}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{${FIGURE_MATHS_PACKAGES.join(",")}}
@@ -95,28 +94,67 @@ ${Object.entries(FIGURE_COLOURS)
   every node/.append style={execute at begin node={\hyphenpenalty 10000 \exhyphenpenalty 10000 }}
 }
 \pgfplotsset{compat=1.18, boxplot/box extent/.style={/pgfplots/boxplot/box extend={#1}}, boxplot/whisker extent/.style={/pgfplots/boxplot/whisker extend={#1}}, every axis/.append style={axis line style={ink}, tick label style={font=\small}, label style={font=\small}, legend style={font=\small, draw=none, /tikz/study key}, legend cell align=left}}
-\pagestyle{empty}
+`;
+
+/** What follows the top part and a figure's own loading lines, up to the figure. */
+const TOP_END = String.raw`\pagestyle{empty}
 \begin{document}
 \noindent
 `;
 
-const BEGIN = "\\begin{tikzpicture}";
-const END = "\\end{tikzpicture}";
+/** A line that loads a package (with plain options), a TikZ library or a pgfplots library: all a figure may have before its picture. */
+const LOADING = /\\(?:usepackage(?:\[[A-Za-z0-9=,.\- ]*\])?|usetikzlibrary|usepgfplotslibrary)\{[A-Za-z0-9.,\- ]+\}/g;
+const LOADING_START = /^\\use(?:package|tikzlibrary|pgfplotslibrary)(?![A-Za-z])/;
+
+/** A figure's text in its parts. */
+export interface FigureParts {
+  /** The lines before the picture, each loading packages or libraries; a line that does anything else is kept as written and refused by `figureTextProblems`. */
+  loading: string[];
+  /** The picture: from its \begin to the first end of the environment it begins with. */
+  picture: string;
+  /** The name of the environment the picture begins with; null when it begins with none. */
+  environment: string | null;
+}
 
 /**
- * A figure's text as it is checked and compiled: trimmed, and cut after the first end of the picture. One model's answers
- * ended with a few stray words after the figure (six of its ten first answers in the drawing test, 2026-12-12); with the cut
- * all six compiled.
+ * Splits a figure's text into its loading lines and its picture. The picture is cut after the first end of its environment: one
+ * model's answers ended with a few stray words after the figure (six of its ten first answers in the drawing test, 2026-12-12);
+ * with the cut all six compiled.
  */
+export function figureParts(tikz: string): FigureParts {
+  const lines = tikz.trim().split(/\r?\n/);
+  const loading: string[] = [];
+  let at = 0;
+  for (; at < lines.length; at++) {
+    // A TeX comment runs from an unescaped % to the line's end.
+    const line = (lines[at] as string).replace(/(?<!\\)%.*$/, "").trim();
+    if (line === "") continue;
+    if (!LOADING_START.test(line)) break;
+    loading.push(line);
+  }
+  const rest = lines.slice(at).join("\n").trim();
+  const environment = /^\\begin\{([A-Za-z*-]+)\}/.exec(rest)?.[1] ?? null;
+  if (environment === null) return { loading, picture: rest, environment };
+  const end = `\\end{${environment}}`;
+  const endAt = rest.indexOf(end);
+  return { loading, picture: endAt === -1 ? rest : rest.slice(0, endAt + end.length), environment };
+}
+
+/** A figure's text as it is checked, compiled and kept: its loading lines, then its picture, with nothing after the picture's end. */
 export function figureText(tikz: string): string {
-  const t = tikz.trim();
-  const end = t.indexOf(END);
-  return end === -1 ? t : t.slice(0, end + END.length);
+  const { loading, picture } = figureParts(tikz);
+  return [...loading, picture].join("\n");
+}
+
+/** The top part of a figure's document: the app's own, then the lines with which the figure loads more for itself. */
+export function figureTop(loading: readonly string[] = []): string {
+  return `${TOP}${loading.map((line) => `${line}\n`).join("")}${TOP_END}`;
 }
 
 /** The whole document of one figure. */
 export function figureDocument(tikz: string): string {
-  return `${FIGURE_TOP}${figureText(tikz)}\n\\end{document}\n`;
+  const { loading, picture } = figureParts(tikz);
+  return `${figureTop(loading)}${picture}\n\\end{document}\n`;
 }
 
 // A figure is drawing commands and nothing else. A command whose name holds one of these words reads or writes a file, loads
@@ -128,12 +166,17 @@ const DATA_FILE = /\b(table|file)\s*(\[[^\]]*\])?\s*\{\s*[^\s{}\\]*[A-Za-z:/.][^
 
 /** What is wrong with a figure's text before it is compiled, one plain sentence each; empty when it may be compiled. */
 export function figureTextProblems(tikz: string): string[] {
-  const t = figureText(tikz);
+  const { loading, picture: t, environment } = figureParts(tikz);
   const problems: string[] = [];
-  if (!t.startsWith(BEGIN) || !t.endsWith(END)) problems.push(`tikz must be one tikzpicture environment: it starts with ${BEGIN} and ends with ${END}, with nothing before it.`);
-  if (t.split(BEGIN).length !== 2) problems.push("tikz must hold exactly one tikzpicture environment.");
+  const notLoading = loading.find((line) => line.replace(LOADING, "").trim() !== "");
+  if (notLoading !== undefined) problems.push(`A line before the picture may only load packages or libraries by their names, with plain options: ${notLoading.slice(0, 120)}`);
+  if (environment === null || environment === "document" || !t.endsWith(`\\end{${environment}}`)) {
+    problems.push("tikz must be one environment: after any lines that load a package or a library, it starts with \\begin{tikzpicture} and ends with \\end{tikzpicture}, with no other words before or after. A loaded package's own environment may stand in the tikzpicture's place.");
+  } else if (t.split(`\\begin{${environment}}`).length !== 2) {
+    problems.push(`tikz must hold exactly one ${environment} environment.`);
+  }
   const bad = (t.match(/\\[A-Za-z@]+/g) ?? []).find((command) => FORBIDDEN.test(command));
-  if (bad !== undefined) problems.push(`The command ${bad} is not allowed in a figure.`);
+  if (bad !== undefined) problems.push(bad === "\\usepackage" ? "A \\usepackage line goes before the picture, never inside it." : `The command ${bad} is not allowed in a figure.`);
   if (DATA_FILE.test(t)) problems.push("Data must be written in the figure itself, never read from a file.");
   if (/remember picture/.test(t)) problems.push('"remember picture" is not allowed: the figure is compiled once.');
   return problems;

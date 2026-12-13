@@ -17,6 +17,34 @@ export const FIGURE_TOOLS = {
   packages: ["texlive-latex-base", "texlive-latex-recommended", "texlive-latex-extra", "texlive-pictures", "lmodern", "dvisvgm"],
 } as const;
 
+/**
+ * The Debian packages a figure may bring to the tools when it needs them (more-tools.ts), each with what it is for. Where two hold a file of the same name, the earlier one
+ * is brought, so the largest stands last. Debian's installer brings what each needs besides (texlive-science needs
+ * texlive-lang-greek).
+ */
+export const MORE_DEBIAN_PACKAGES = [
+  // Small files that many packages load: simplekv for chemfig, and other plain TeX macros.
+  "texlive-plain-generic",
+  // Common symbol fonts: script letters (rsfs), wasysym, marvosym.
+  "texlive-fonts-recommended",
+  // Science: units (siunitx), chemistry (mhchem, chemformula), physics notation, algorithms, more maths symbols.
+  "texlive-science",
+  // Games: chess boards and pieces, cards, dice, crosswords, sudoku.
+  "texlive-games",
+  // Printed music.
+  "texlive-music",
+  // Linguistics, critical editions, verse.
+  "texlive-humanities",
+  // Phonetic symbols.
+  "tipa",
+  // PSTricks, an older drawing system some packages are built on.
+  "texlive-pstricks",
+  // Publishers' and universities' document styles, which a few packages load pieces of.
+  "texlive-publishers",
+  // Every other font: the largest by far (610 MB to download, by Debian's list, 2026-12-13).
+  "texlive-fonts-extra",
+] as const;
+
 /** The recipe, fixed text. `--no-install-recommends` leaves out the packages' manuals, which are larger than the packages. */
 export function figureToolsDockerfile(): string {
   return [

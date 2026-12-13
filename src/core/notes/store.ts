@@ -185,13 +185,17 @@ export class NoteStore {
     return existsSync(path) ? readFileSync(path, "utf8") : null;
   }
 
-  /** Keeps a drawn figure: its SVG document beside the note and its TikZ in the note's figures file, as one commit. */
-  saveFigure(id: string, figureId: string, drawing: FigureDrawing, svg: string): Promise<void> {
+  /**
+   * Keeps a drawn figure: its SVG document beside the note and its TikZ in the note's figures file, as one commit. `asks`,
+   * when given, is everything the learner has asked of the figure, which the file then keeps.
+   */
+  saveFigure(id: string, figureId: string, drawing: FigureDrawing, svg: string, asks?: readonly string[]): Promise<void> {
     const run = this.queue.then(async () => {
       const file = this.figuresOf(id);
       const figure = file?.figures.find((f) => f.id === figureId);
       if (file === null || figure === undefined) throw new Error(`the note ${id} has no figure ${figureId}`);
       figure.drawn = drawing;
+      if (asks !== undefined && asks.length > 0) figure.asks = [...asks];
       const names = [`${id}.figures.json`, `${id}.${figureId}.svg`];
       writeFileSync(join(this.dir, names[0] as string), `${JSON.stringify(file, null, 2)}\n`, "utf8");
       writeFileSync(join(this.dir, names[1] as string), svg, "utf8");

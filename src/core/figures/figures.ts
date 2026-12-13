@@ -8,6 +8,10 @@
 // tools starts it. Eight figures are drawn at a time. Drawing is background work: the usage stop holds it, and an outage of the provider holds it until the
 // provider's own time or ten minutes. A drawing that fails in a passing way (a dropped connection) is started once more; any
 // other failure is kept with its reason, and the reader offers Draw again.
+//
+// A drawn figure can be drawn again at the learner's ask, with their words on what should change. It then waits like a figure
+// that has no drawing, and the drawing in view stays until the new one is saved. A course's own words for all its figures are
+// kept here too; the figure writer reads them with each request of that course's notes.
 import type { CallDeps } from "../calls/call.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
@@ -57,6 +61,8 @@ export interface FiguresDeps {
   toolsPresent: (cli: DockerCli) => Promise<boolean>;
   /** Downloads and puts together the drawing tools; called only after the user's yes. */
   getTools: (cli: DockerCli, onProgress: (p: Progress) => void) => Promise<ToolsResult>;
+  /** How far an addition to the tools has come that a figure asked for (MoreTools.getting); null when none is under way. */
+  moreGetting?: () => ToolsProgress | null;
   onChange?: (view: FiguresView) => void;
   /** Called after a figure's drawing was saved beside its note. */
   onFigureSaved?: (noteId: string) => void;
@@ -69,12 +75,19 @@ interface WorkRow {
   figure_id: string;
   starts: number;
   problem: string | null;
+  /** The learner's words when a drawn figure is to be drawn again ("" when they gave none); null for a figure with no drawing. */
+  redo: string | null;
 }
 
 interface Waiting {
   noteId: string;
   figure: NoteFigure;
+  /** Set for a drawn figure that is to be drawn again: the learner's words. */
+  redo: string | null;
 }
+
+/** The course a note is of, by the code its id starts with ("ab" of "ab-07"). */
+const subjectOf = (noteId: string): string => noteId.slice(0, noteId.indexOf("-"));
 
 export class Figures {
   private readonly deps: FiguresDeps;
@@ -101,7 +114,13 @@ export class Figures {
   // ---- What the window reads -------------------------------------------------------------
 
   view(): FiguresView {
-    return { waiting: this.waitingCount, need: this.need, getting: this.getting, toolsProblem: this.toolsProblem };
+    const more = this.getting === null ? (this.deps.moreGetting?.() ?? null) : null;
+    return { waiting: this.waitingCount, need: this.need, getting: this.getting ?? more, more: more !== null, toolsProblem: this.toolsProblem };
+  }
+
+  /** Tells the window that the view changed; an addition to the tools calls it as its download moves. */
+  viewChanged(): void {
+    this.changed();
   }
 
   /** A note's figures as its reader shows them, in the file's order. */
@@ -110,8 +129,13 @@ export class Figures {
     if (file === null) return [];
     return file.figures.map((figure) => {
       const svg = this.deps.notes.figureSvg(noteId, figure.id);
-      if (svg !== null) return { id: figure.id, shows: figure.shows, state: "drawn", svg };
-      const problem = this.work(noteId, figure.id)?.problem ?? null;
+      const work = this.work(noteId, figure.id);
+      if (svg !== null) {
+        const drawn: FigureView = { id: figure.id, shows: figure.shows, state: "drawn", svg };
+        if (work === null || work.redo === null) return drawn;
+        return { ...drawn, again: work.problem === null ? { state: "drawing" } : { state: "failed", problem: work.problem, words: work.redo } };
+      }
+      const problem = work?.problem ?? null;
       return problem === null ? { id: figure.id, shows: figure.shows, state: "waiting" } : { id: figure.id, shows: figure.shows, state: "failed", problem };
     });
   }
@@ -124,6 +148,35 @@ export class Figures {
     this.count();
     this.changed();
     this.kick();
+  }
+
+  /** Has a drawn figure drawn again (the reader's box on a figure). `words` say what should change; they may be empty. */
+  redraw(noteId: string, figureId: string, words: string): void {
+    if (this.deps.notes.figureSvg(noteId, figureId) === null) return this.drawAgain(noteId, figureId);
+    this.deps.db
+      .prepare("INSERT INTO figure_work (note_id, figure_id, starts, problem, redo, updated_at) VALUES (?, ?, 0, NULL, ?, ?) ON CONFLICT (note_id, figure_id) DO UPDATE SET starts = 0, problem = NULL, redo = excluded.redo, updated_at = excluded.updated_at")
+      .run(noteId, figureId, words.trim(), timestamp(this.clock()));
+    this.count();
+    this.changed();
+    this.kick();
+  }
+
+  /** Keeps the drawing in view after a new drawing of it failed: the failure is forgotten. A redraw that still waits is left alone. */
+  keep(noteId: string, figureId: string): void {
+    this.deps.db.prepare("DELETE FROM figure_work WHERE note_id = ? AND figure_id = ? AND redo IS NOT NULL AND problem IS NOT NULL").run(noteId, figureId);
+    this.changed();
+  }
+
+  /** The learner's words for every figure of a course; "" when there are none. */
+  courseWords(subject: string): string {
+    return (this.deps.db.prepare("SELECT words FROM figure_words WHERE subject = ?").get(subject) as { words: string } | undefined)?.words ?? "";
+  }
+
+  /** Sets a course's words for its figures. They hold for figures drawn from now on; a drawn figure stays as it is. */
+  setCourseWords(subject: string, words: string): void {
+    const text = words.trim();
+    if (text === "") this.deps.db.prepare("DELETE FROM figure_words WHERE subject = ?").run(subject);
+    else this.deps.db.prepare("INSERT INTO figure_words (subject, words, updated_at) VALUES (?, ?, ?) ON CONFLICT (subject) DO UPDATE SET words = excluded.words, updated_at = excluded.updated_at").run(subject, text, timestamp(this.clock()));
   }
 
   /** The user's press on Start Docker Desktop: starts it, then draws what waits. */
@@ -192,7 +245,7 @@ export class Figures {
   }
 
   private work(noteId: string, figureId: string): WorkRow | null {
-    return (this.deps.db.prepare("SELECT note_id, figure_id, starts, problem FROM figure_work WHERE note_id = ? AND figure_id = ?").get(noteId, figureId) as WorkRow | undefined) ?? null;
+    return (this.deps.db.prepare("SELECT note_id, figure_id, starts, problem, redo FROM figure_work WHERE note_id = ? AND figure_id = ?").get(noteId, figureId) as WorkRow | undefined) ?? null;
   }
 
   private setWork(noteId: string, figureId: string, starts: number, problem: string | null): void {
@@ -202,19 +255,24 @@ export class Figures {
   }
 
   /**
-   * The figures asked for and not drawn, in the notes' order: none that failed (those wait for Draw again), and none whose
-   * line a later change took out of its note's text.
+   * The figures to draw, in the notes' order: those asked for and not drawn, and those the learner asked to have drawn again.
+   * None that failed (those wait for Draw again), and none whose line a later change took out of its note's text.
    */
   private waiting(): Waiting[] {
-    const failed = new Set((this.deps.db.prepare("SELECT note_id, figure_id FROM figure_work WHERE problem IS NOT NULL").all() as Pick<WorkRow, "note_id" | "figure_id">[]).map((r) => `${r.note_id}/${r.figure_id}`));
+    const rows = this.deps.db.prepare("SELECT note_id, figure_id, problem, redo FROM figure_work WHERE problem IS NOT NULL OR redo IS NOT NULL").all() as Pick<WorkRow, "note_id" | "figure_id" | "problem" | "redo">[];
+    const failed = new Set(rows.filter((r) => r.problem !== null).map((r) => `${r.note_id}/${r.figure_id}`));
+    const redo = new Map(rows.filter((r) => r.problem === null && r.redo !== null).map((r) => [`${r.note_id}/${r.figure_id}`, r.redo as string]));
     const out: Waiting[] = [];
     for (const noteId of this.deps.notes.idsWithFigures()) {
       const note = this.deps.notes.read(noteId);
       if (note === null) continue;
       const marked = new Set(figureMarks(note.body).map((m) => m.id));
       for (const figure of this.deps.notes.figuresOf(noteId)?.figures ?? []) {
-        if (!marked.has(figure.id) || failed.has(`${noteId}/${figure.id}`) || this.deps.notes.figureSvg(noteId, figure.id) !== null) continue;
-        out.push({ noteId, figure });
+        const key = `${noteId}/${figure.id}`;
+        if (!marked.has(figure.id) || failed.has(key)) continue;
+        const again = redo.get(key);
+        if (again === undefined && this.deps.notes.figureSvg(noteId, figure.id) !== null) continue;
+        out.push({ noteId, figure, redo: again ?? null });
       }
     }
     return out;
@@ -329,15 +387,21 @@ export class Figures {
     const note = notes.read(noteId);
     if (note === null) return null;
     const starts = (this.work(noteId, figure.id)?.starts ?? 0) + 1;
+    // A figure drawn again starts from the drawing in view. Without that drawing it is drawn as a new one.
+    const inView = job.redo === null || figure.drawn === undefined ? null : notes.figureSvg(noteId, figure.id);
+    const again = inView === null || figure.drawn === undefined ? null : { tikz: figure.drawn.tikz, svg: inView, words: job.redo ?? "" };
+    const asks = figure.asks ?? [];
     const result = await drawFigure(
       { call: { ...this.deps.call, db, clock: this.clock, ...(usage === undefined ? {} : { usage }) }, compiler: this.deps.compiler },
       { title: note.title, text: note.body, claims: notes.claimsOf(noteId)?.claims ?? [] },
       figure,
+      { courseWords: this.courseWords(subjectOf(noteId)), asks, ...(again === null ? {} : { again }) },
     );
     if (result.ok) {
-      await notes.saveFigure(noteId, figure.id, { tikz: result.tikz, by: result.author.model, effort: result.author.effort, at: result.author.at }, result.svg);
+      const newAsk = again?.words.trim() ?? "";
+      await notes.saveFigure(noteId, figure.id, { tikz: result.tikz, by: result.author.model, effort: result.author.effort, at: result.author.at }, result.svg, newAsk === "" ? asks : [...asks, newAsk]);
       db.prepare("DELETE FROM figure_work WHERE note_id = ? AND figure_id = ?").run(noteId, figure.id);
-      logEvent(db, "figure_drawn", { note: noteId, figure: figure.id, mended: result.mended }, this.clock);
+      logEvent(db, "figure_drawn", { note: noteId, figure: figure.id, mended: result.mended, ...(again === null ? {} : { again: true }) }, this.clock);
       this.deps.onFigureSaved?.(noteId);
       return null;
     }

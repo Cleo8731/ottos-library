@@ -12,6 +12,10 @@
 //
 // Beside the note, in the notes folder and its git history: `<note id>.figures.json` (each figure's request and, once drawn, its
 // TikZ) and `<note id>.<figure id>.svg` (the drawing). What the window and the main process agree on is here; both import it.
+//
+// The learner has two ways to shape figures (the user, 2026-12-13). A course can hold the learner's own words for all its
+// figures, which the figure writer reads with each request. And any drawn figure can be drawn again on the spot, with words
+// that say what should change; the figure in view stays until the new one is drawn.
 
 /** A figure's mark in a note's text: `![what it shows](figure:f1)`. The first group is the words, the second the id. */
 export const FIGURE_MARK = /!\[([^\]\n]*)\]\(figure:(f\d+)\)/g;
@@ -46,6 +50,8 @@ export interface FigureDrawing {
 /** One figure of a note as its file keeps it: the request, and the drawing once there is one. */
 export interface NoteFigure extends FigureRequest {
   drawn?: FigureDrawing;
+  /** What the learner asked of this figure when having it drawn again, earliest first. A later drawing still follows each. */
+  asks?: string[];
 }
 
 /** `<note id>.figures.json`. */
@@ -117,6 +123,12 @@ export interface FigureView {
   svg?: string;
   /** Why it could not be drawn, in a plain sentence; only when failed. */
   problem?: string;
+  /**
+   * Only for a drawn figure the learner asked to have drawn again, until the new drawing takes its place. "drawing": it is
+   * being drawn or waits its turn. "failed": it could not be drawn again, with the reason and the learner's words, so they
+   * can be sent once more.
+   */
+  again?: { state: "drawing" } | { state: "failed"; problem: string; words: string };
 }
 
 /** What drawing waits on, when figures wait and none can be drawn. */
@@ -146,6 +158,8 @@ export interface FiguresView {
   need: FiguresNeed;
   /** The drawing tools are being downloaded and put together: how far that has come; null otherwise. */
   getting: ToolsProgress | null;
+  /** True when what is being downloaded is an addition to the tools that a figure asked for, not the tools themselves. */
+  more: boolean;
   /** Why the last download of the drawing tools stopped, in a plain sentence; null otherwise. */
   toolsProblem: string | null;
 }
@@ -162,6 +176,13 @@ export interface FiguresApi {
   getNoteFigures(noteId: string): Promise<FigureView[]>;
   /** Starts a failed figure over. */
   drawFigureAgain(noteId: string, figureId: string): Promise<void>;
+  /** Has a drawn figure drawn again; `words` say what should change, and may be empty. */
+  redrawFigure(noteId: string, figureId: string, words: string): Promise<void>;
+  /** Keeps the figure in view after a new drawing of it failed: the failure is no longer shown. */
+  keepFigure(noteId: string, figureId: string): Promise<void>;
+  /** The learner's words for every figure of a course ("" when there are none), by the course's code. */
+  getFigureWords(subject: string): Promise<string>;
+  setFigureWords(subject: string, words: string): Promise<void>;
   getFigures(): Promise<FiguresView>;
   /** The user's yes: downloads and puts together the drawing tools in Docker. */
   getFigureTools(): Promise<FiguresView>;
@@ -173,6 +194,10 @@ export interface FiguresApi {
 export const FIGURES_CHANNELS = {
   noteFigures: "otto:get-note-figures",
   drawAgain: "otto:draw-figure-again",
+  redraw: "otto:redraw-figure",
+  keep: "otto:keep-figure",
+  getWords: "otto:get-figure-words",
+  setWords: "otto:set-figure-words",
   get: "otto:get-figures",
   getTools: "otto:get-figure-tools",
   startDocker: "otto:start-docker-for-figures",

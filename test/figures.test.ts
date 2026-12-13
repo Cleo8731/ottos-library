@@ -11,8 +11,10 @@ import { sealedCompiler, TEX_RUN, type Compiled, type FigureCompiler } from "../
 import { FIGURE_JOB, FIGURE_SYSTEM, figurePrompt } from "../src/core/figures/draw.ts";
 import { Figures, type DockerLook } from "../src/core/figures/figures.ts";
 import { cleanSvg, figurePicture } from "../src/core/figures/svg.ts";
-import { TEX_FAILED_LINE, figureDocument, figureText, figureTextProblems, texProblem } from "../src/core/figures/tex.ts";
-import { FIGURE_TOOLS, TOOLS_STARTING, figureToolsDockerfile, getFigureTools, toolsProgress } from "../src/core/figures/tools.ts";
+import { DEBIAN_FILES, DEBIAN_FILES_RELEASE } from "../src/core/figures/debian-files.ts";
+import { MoreTools, addDebianPackage, debianPackageOf, debianPackagePresent, missingFiles, moreToolsDockerfile, type MoreResult } from "../src/core/figures/more-tools.ts";
+import { TEX_FAILED_LINE, figureDocument, figureParts, figureText, figureTextProblems, figureTop, texProblem } from "../src/core/figures/tex.ts";
+import { FIGURE_TOOLS, MORE_DEBIAN_PACKAGES, TOOLS_STARTING, figureToolsDockerfile, getFigureTools, toolsProgress } from "../src/core/figures/tools.ts";
 import { figureProblems, figuresOf, writerProblems, type WriterCheckContext, type WrittenNote } from "../src/core/librarian/writer.ts";
 import { figuresPath, figureSvgPath } from "../src/core/notes/paths.ts";
 import { NoteStore, modelWriter } from "../src/core/notes/store.ts";
@@ -100,12 +102,38 @@ test("a figure's text is one picture of drawing commands; a command that reads, 
   assert.match(all("Here it is: " + TIKZ), /starts with \\begin\{tikzpicture\}/);
   assert.match(all(TIKZ.replace("\\draw", "\\input{secrets}\\draw")), /The command \\input is not allowed/);
   assert.match(all(TIKZ.replace("\\draw", "\\immediate\\write18{ls}\\draw")), /is not allowed in a figure/);
-  assert.match(all(TIKZ.replace("\\draw", "\\usepackage{x}\\draw")), /\\usepackage is not allowed/);
+  assert.match(all(TIKZ.replace("\\draw", "\\usepackage{x}\\draw")), /\\usepackage line goes before the picture/);
   assert.match(all(TIKZ.replace("\\draw[flow]", "\\addplot table {data.csv};\\draw")), /never read from a file/);
   assert.match(all(TIKZ.replace("[flow]", "[remember picture]")), /remember picture/);
   assert.match(all(`${TIKZ.replace("\\end{tikzpicture}", "")}\\begin{tikzpicture}\\end{tikzpicture}`), /exactly one tikzpicture/);
 
   assert.match(texProblem(`${TEX_FAILED_LINE}\n! Undefined control sequence.\nl.74   \\drew\n   [flow] (0,0)`), /did not compile with LaTeX\. ! Undefined control sequence\. \\drew/);
+});
+
+test("a figure may load a package or a library on lines before its picture; a loaded package's environment may be the picture", () => {
+  const loading = ["\\usepackage[version=4]{mhchem}", "\\usetikzlibrary{mindmap, shadows} % for the map", "\\usepgfplotslibrary{ternary}"];
+  const withMore = `${loading.join("\n")}\n\n${TIKZ}`;
+  assert.deepEqual(figureTextProblems(withMore), []);
+  assert.deepEqual(figureParts(withMore), { loading: loading.map((l) => l.replace(" % for the map", "")), picture: TIKZ, environment: "tikzpicture" });
+  // The lines stand in the top part, before the document begins; the picture is the document's body.
+  const document = figureDocument(withMore);
+  assert.ok(document.indexOf("\\usepackage[version=4]{mhchem}") > document.indexOf("\\pgfplotsset{compat") && document.indexOf("\\usepgfplotslibrary{ternary}") < document.indexOf("\\pagestyle{empty}"));
+  assert.ok(document.endsWith(`\\noindent\n${TIKZ}\n\\end{document}\n`));
+  assert.equal(figureText(`${withMore}\nDone.`), `${loading.map((l) => l.replace(" % for the map", "")).join("\n")}\n${TIKZ}`);
+  // A figure with no such line is compiled as before.
+  assert.equal(figureDocument(TIKZ), `${figureTop()}${TIKZ}\n\\end{document}\n`);
+
+  const forest = "\\usepackage{forest}\n\\begin{forest}\n  [S [NP] [VP]]\n\\end{forest}";
+  assert.deepEqual(figureTextProblems(forest), []);
+  assert.equal(figureParts(`${forest} and more`).picture, "\\begin{forest}\n  [S [NP] [VP]]\n\\end{forest}");
+
+  const all = (t: string): string => figureTextProblems(t).join("\n");
+  assert.match(all(`\\usepackage{chessboard}\\def\\x{1}\n${TIKZ}`), /may only load packages or libraries/);
+  assert.match(all(`\\usepackage{../../etc/x}\n${TIKZ}`), /may only load packages or libraries/);
+  assert.match(all(`\\usepackage[a={\\input{x}}]{y}\n${TIKZ}`), /may only load packages or libraries/);
+  assert.match(all("\\usepackage{chemfig}\n\\chemfig{A-B}"), /must be one environment/);
+  assert.match(all(`\\begin{document}${TIKZ}\\end{document}`), /must be one environment/);
+  assert.match(all("\\usepackage{forest}\n\\begin{forest}\\begin{forest}[S]\\end{forest}"), /exactly one forest/);
 });
 
 /** A compiled figure in the form the converter writes: outlines only, the paper white, one line in the first accent. */
@@ -246,6 +274,125 @@ test("the drawing tools are one build from fixed text, and its lines are counted
   assert.deepEqual(p, { phase: "installing", downloaded: 3, installed: 1, total: 3 });
 });
 
+// ---- More for the drawing tools, when a figure needs it
+
+const MISSING_STY = `${TEX_FAILED_LINE}\n! LaTeX Error: File \`chessboard.sty' not found.\n\nType X to quit or <RETURN> to proceed,\n`;
+
+test("TeX's error names the file it could not find, and the app's table names the Debian package that holds it", async () => {
+  assert.deepEqual(missingFiles(MISSING_STY), ["chessboard.sty"]);
+  assert.deepEqual(missingFiles("! I can't find file `simplekv'."), ["simplekv.tex"]);
+  assert.deepEqual(missingFiles("! Font U/rsfs/m/n/10=rsfs10 at 10.0pt not loadable: Metric (TFM) file not found."), ["rsfs10.tfm"]);
+  assert.deepEqual(missingFiles("! Package tikz Error: I did not find the tikz library 'x'. I looked for files named tikzlibraryx.code.tex and pgflibraryx.code.tex"), ["tikzlibraryx.code.tex", "pgflibraryx.code.tex"]);
+  assert.deepEqual(missingFiles("! Undefined control sequence."), []);
+
+  assert.equal(await debianPackageOf("chessboard.sty"), "texlive-games");
+  assert.equal(await debianPackageOf("simplekv.tex"), "texlive-plain-generic");
+  assert.equal(await debianPackageOf("rsfs10.tfm"), "texlive-fonts-recommended");
+  assert.equal(await debianPackageOf("siunitx.sty"), "texlive-science");
+  assert.equal(await debianPackageOf("no-such-package.sty"), null);
+
+  // The table is of the Debian release the tools are built on, and has every package of the list and none besides.
+  assert.equal(`debian:${DEBIAN_FILES_RELEASE}-slim`, FIGURE_TOOLS.base);
+  assert.deepEqual(Object.keys(DEBIAN_FILES).sort(), [...MORE_DEBIAN_PACKAGES].sort());
+  for (const name of MORE_DEBIAN_PACKAGES) assert.ok(!(FIGURE_TOOLS.packages as readonly string[]).includes(name));
+});
+
+test("a Debian package is added to the drawing tools by one build on top of them, and only one of the list", async () => {
+  assert.equal(moreToolsDockerfile("texlive-games"), "FROM otto-figures:1\nRUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends texlive-games && rm -rf /var/lib/apt/lists/*\n");
+  const runner = new FakeRunner((call) => (call.args[0] === "build" ? (call.options.onLine?.("#5 2.0 0 upgraded, 3 newly installed, 0 to remove and 0 not upgraded.", "stdout"), {}) : { stdout: "installed" }));
+  const cli = new DockerCli(runner, "docker");
+  const lines: string[] = [];
+  assert.deepEqual(await addDebianPackage(cli, "texlive-games", (p) => lines.push(p.line)), { ok: true });
+  const build = runner.calls[0];
+  assert.deepEqual(build?.args, ["build", "--progress=plain", "--tag", "otto-figures:1", "-"]);
+  assert.equal(build?.options.input, moreToolsDockerfile("texlive-games"));
+  assert.equal(lines.length, 1);
+  assert.equal(await debianPackagePresent(cli, "texlive-games"), true);
+  assert.deepEqual(runner.calls[1]?.args.slice(0, 4), ["run", "--rm", "--network", "none"]);
+
+  // A name that is not of the list never reaches Docker.
+  const before = runner.calls.length;
+  assert.equal((await addDebianPackage(cli, "curl && rm -rf /")).ok, false);
+  assert.equal(await debianPackagePresent(cli, "curl"), false);
+  assert.equal(runner.calls.length, before);
+
+  const failed = await addDebianPackage(new DockerCli(new FakeRunner(() => ({ exitCode: 100, stderr: "E: Unable to locate package\nE: Failed to fetch" })), "docker"), "tipa");
+  assert.deepEqual(failed, { ok: false, reason: "E: Failed to fetch" });
+});
+
+test("several figures that ask for one package share one build; another package waits its turn; a failure is not tried again at once", async () => {
+  const events: string[] = [];
+  const release = new Map<string, (r: MoreResult) => void>();
+  let now = 0;
+  const there = new Set<string>(["tipa"]);
+  const changes: boolean[] = [];
+  const more: MoreTools = new MoreTools({
+    docker: () => Promise.resolve(new DockerCli(new FakeRunner(), "docker")),
+    present: (_cli, name) => Promise.resolve(there.has(name)),
+    add: (_cli, name, onProgress) => {
+      events.push(`start ${name}`);
+      onProgress({ line: "#5 2.0 0 upgraded, 3 newly installed, 0 to remove and 0 not upgraded.", layersTotal: 0, layersDone: 0 });
+      return new Promise((resolve) => release.set(name, (r) => (events.push(`end ${name}`), resolve(r))));
+    },
+    now: () => now,
+    onChange: () => changes.push(more.getting !== null),
+  });
+  const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
+
+  const a = more.bring("texlive-games");
+  const b = more.bring("texlive-games");
+  const c = more.bring("texlive-music");
+  assert.equal(a, b, "the second ask joins the first");
+  await tick();
+  assert.deepEqual(events, ["start texlive-games"], "the other package waits for the build under way");
+  assert.equal(more.getting?.total, 3);
+  release.get("texlive-games")?.({ ok: true });
+  assert.deepEqual(await a, { ok: true });
+  await tick();
+  assert.deepEqual(events, ["start texlive-games", "end texlive-games", "start texlive-music"]);
+  release.get("texlive-music")?.({ ok: false, reason: "E: Failed to fetch" });
+  assert.deepEqual(await c, { ok: false, reason: "E: Failed to fetch" });
+  assert.equal(more.getting, null);
+  assert.deepEqual([changes[0], changes.at(-1)], [true, false]);
+
+  // What is in the tools already is not built again.
+  assert.deepEqual(await more.bring("tipa"), { ok: true });
+  // A failed download is the answer for the next minutes, then it is tried again.
+  assert.deepEqual(await more.bring("texlive-music"), { ok: false, reason: "E: Failed to fetch" });
+  assert.equal(events.filter((e) => e === "start texlive-music").length, 1);
+  now += 6 * 60_000;
+  const again = more.bring("texlive-music");
+  await tick();
+  release.get("texlive-music")?.({ ok: true });
+  assert.deepEqual(await again, { ok: true });
+  assert.equal(events.filter((e) => e === "start texlive-music").length, 2);
+});
+
+test("a figure that misses a file gets the package that holds it, and is compiled again", async () => {
+  const docker = (runner: FakeRunner): (() => Promise<DockerCli>) => () => Promise.resolve(new DockerCli(runner, "docker"));
+  const chess = `\\usepackage{chessboard}\n${TIKZ}`;
+  // The first compile misses chessboard.sty; the second, a font of another Debian package; the third compiles.
+  const replies = [MISSING_STY, `${TEX_FAILED_LINE}\n! Font U/rsfs/m/n/10=rsfs10 at 10.0pt not loadable: Metric (TFM) file not found.\n`, SVG];
+  const brought: string[] = [];
+  const compiled = await sealedCompiler(docker(new FakeRunner(() => ({ stdout: replies.shift() ?? SVG }))), (name) => (brought.push(name), Promise.resolve({ ok: true }))).compile(chess);
+  assert.ok(compiled.ok);
+  assert.deepEqual(brought, ["texlive-games", "texlive-fonts-recommended"]);
+
+  // A package that is brought and still misses the same file ends as a compile error: nothing is brought twice.
+  const twice: string[] = [];
+  const stuck = await sealedCompiler(docker(new FakeRunner(() => ({ exitCode: 3, stdout: MISSING_STY }))), (name) => (twice.push(name), Promise.resolve({ ok: true }))).compile(chess);
+  assert.ok(!stuck.ok && /File .chessboard.sty. not found/.test(stuck.problems.join(" ")));
+  assert.deepEqual(twice, ["texlive-games"]);
+
+  // A file no package of the list holds is a compile error, and nothing is brought.
+  const unknown = await sealedCompiler(docker(new FakeRunner(() => ({ exitCode: 3, stdout: MISSING_STY.replace("chessboard", "no-such-package") }))), () => assert.fail("nothing to bring")).compile(chess);
+  assert.ok(!unknown.ok);
+
+  // A download that fails tells the figure writer to draw without the package.
+  const offline = await sealedCompiler(docker(new FakeRunner(() => ({ exitCode: 3, stdout: MISSING_STY }))), () => Promise.resolve({ ok: false, reason: "E: Failed to fetch" })).compile(chess);
+  assert.ok(!offline.ok && /could not be downloaded now \(E: Failed to fetch\)\. Draw the figure without that package/.test(offline.problems.join(" ")));
+});
+
 test("figure drawing is a job of its own, with its own row in Settings", () => {
   assert.equal(FIGURE_JOB, "figure_writer");
   assert.deepEqual(JOBS.figure_writer, { model: "claude-fable-5-2", effort: "high", timeoutMs: 1_200_000 });
@@ -329,7 +476,7 @@ function model(draw: (figure: string, n: number) => string, look: (figure: strin
   const looks: { figure: string; pictures: number }[] = [];
   const query = fakeQuery(async (ctx: ScriptContext): Promise<SDKMessage[]> => {
     const figure = /\(figure:(f\d+)\) of the text/.exec(ctx.prompt)?.[1] ?? "??";
-    if (ctx.prompt.includes("You drew this figure earlier")) {
+    if (ctx.prompt.startsWith("You drew this figure earlier")) {
       looks.push({ figure, pictures: ctx.attachments.length });
       const verdict = look(figure);
       await ctx.callTool(verdict === true ? { keep: true, reason: "Nothing is wrong." } : { keep: false, reason: "A label was cut off.", tikz: verdict });
@@ -404,7 +551,7 @@ test("figures that wait are drawn, looked at once, and saved beside their note",
     assert.deepEqual(drawn.map((f) => [f.id, f.state]), [["f1", "drawn"], ["f2", "drawn"]]);
     assert.ok(drawn[0]?.svg?.startsWith("<svg "));
     assert.deepEqual(r.saved, ["cd-01", "cd-01"]);
-    assert.deepEqual(r.figures.view(), { waiting: 0, need: null, getting: null, toolsProblem: null });
+    assert.deepEqual(r.figures.view(), { waiting: 0, need: null, getting: null, more: false, toolsProblem: null });
     const file = notes.figuresOf("cd-01");
     assert.equal(file?.figures[0]?.drawn?.tikz, picture("f1"));
     assert.equal(file?.figures[1]?.drawn?.tikz, picture("f2 mended"), "the mended figure is the one kept");
@@ -502,7 +649,7 @@ test("without the drawing tools nothing is drawn and the user is asked; the yes 
     const r = rig(s, notes, m, { tools: false });
     r.figures.kick();
     await r.figures.idle();
-    assert.deepEqual(r.figures.view(), { waiting: 2, need: "tools", getting: null, toolsProblem: null });
+    assert.deepEqual(r.figures.view(), { waiting: 2, need: "tools", getting: null, more: false, toolsProblem: null });
     assert.equal(m.query.seen.length, 0, "no call is made for a figure that cannot be compiled");
     assert.equal(r.docker.starts, 0);
 
@@ -512,7 +659,7 @@ test("without the drawing tools nothing is drawn and the user is asked; the yes 
     assert.equal(after.getting, null);
     assert.ok(r.views.some((v) => v.getting?.total === 2), "the window is told how far the download has come");
     assert.deepEqual(r.figures.noteFigures("cd-01").map((f) => f.state), ["drawn", "drawn"]);
-    assert.deepEqual(r.figures.view(), { waiting: 0, need: null, getting: null, toolsProblem: null });
+    assert.deepEqual(r.figures.view(), { waiting: 0, need: null, getting: null, more: false, toolsProblem: null });
   } finally {
     s.dispose();
   }
@@ -565,6 +712,85 @@ test("a figure whose line a later change took out of its note is not drawn", asy
     assert.deepEqual(r.figures.noteFigures("cd-01").map((f) => [f.id, f.state]), [["f1", "waiting"], ["f2", "drawn"]]);
     assert.equal(m.counts.get("f1"), undefined);
     assert.equal(r.figures.view().waiting, 0);
+  } finally {
+    s.dispose();
+  }
+});
+
+test("a drawn figure is drawn again with the learner's words; the drawing in view stays until the new one is saved", async () => {
+  const { s, notes } = await library();
+  try {
+    let bad = false;
+    const m = model((figure, n) => (bad ? picture("BAD") : picture(`${figure} ${n === 1 ? "first" : "second"}`)));
+    const r = rig(s, notes, m);
+    r.figures.kick();
+    await r.figures.idle();
+    const first = notes.figureSvg("cd-01", "f1");
+    assert.equal(notes.figuresOf("cd-01")?.figures[0]?.drawn?.tikz, picture("f1 first"));
+
+    // Asked: the figure waits to be drawn, and still shows its drawing.
+    r.figures.redraw("cd-01", "f1", "  Make the arrows thicker.  ");
+    const asked = r.figures.noteFigures("cd-01")[0];
+    assert.deepEqual([asked?.state, asked?.svg === first, asked?.again], ["drawn", true, { state: "drawing" }]);
+    await r.figures.idle();
+    const after = r.figures.noteFigures("cd-01")[0];
+    assert.deepEqual([after?.state, after?.again], ["drawn", undefined]);
+    const file = notes.figuresOf("cd-01")?.figures[0];
+    assert.equal(file?.drawn?.tikz, picture("f1 second"));
+    assert.deepEqual(file?.asks, ["Make the arrows thicker."], "what the learner asked is kept with the figure");
+    assert.equal(notes.figuresOf("cd-01")?.figures[1]?.drawn?.tikz, picture("f2 first"), "the other figure is left alone");
+
+    // The figure writer got the learner's words, the figure's TikZ and its picture; its look got the words too.
+    const [draw, look] = m.query.seen.filter((q) => q.prompt.includes("Make the arrows thicker."));
+    assert.ok(draw !== undefined && look !== undefined);
+    assert.match(draw.prompt, /What the learner asked of this figure:\n<learner>\nMake the arrows thicker\.\n<\/learner>/);
+    assert.ok(draw.prompt.includes(`The learner has asked for this figure to be drawn again. The picture attached is the figure as the learner sees it now.\n\nIts TikZ now:\n${picture("f1 first")}`));
+    assert.ok(look.prompt.startsWith("You drew this figure earlier"));
+
+    // A second ask with no words: the earlier words still hold, and the figure writer is told to look for what is wrong.
+    r.figures.redraw("cd-01", "f1", "");
+    await r.figures.idle();
+    const plain = m.query.seen.filter((q) => q.prompt.includes("The learner did not say what to change.")).at(-1);
+    assert.ok(plain?.prompt.includes("Make the arrows thicker."));
+    assert.deepEqual(notes.figuresOf("cd-01")?.figures[0]?.asks, ["Make the arrows thicker."]);
+
+    // A new drawing that fails leaves the figure in view, says why, and keeps the words to send again.
+    bad = true;
+    const kept = notes.figureSvg("cd-01", "f1");
+    r.figures.redraw("cd-01", "f1", "Use a table instead.");
+    await r.figures.idle();
+    const failed = r.figures.noteFigures("cd-01")[0];
+    assert.equal(failed?.state, "drawn");
+    assert.equal(failed?.svg, kept);
+    assert.ok(failed?.again?.state === "failed" && failed.again.words === "Use a table instead." && /did not compile/.test(failed.again.problem));
+    assert.equal(r.figures.view().waiting, 0);
+    // Dismissed: the figure is as it was.
+    r.figures.keep("cd-01", "f1");
+    assert.equal(r.figures.noteFigures("cd-01")[0]?.again, undefined);
+    assert.deepEqual(notes.figuresOf("cd-01")?.figures[0]?.asks, ["Make the arrows thicker."], "an ask that drew nothing is not kept");
+  } finally {
+    s.dispose();
+  }
+});
+
+test("a course's instructions for its figures reach the figure writer for that course's notes only", async () => {
+  const { s, notes } = await library();
+  try {
+    const m = model((figure) => picture(figure));
+    const r = rig(s, notes, m);
+    assert.equal(r.figures.courseWords("cd"), "");
+    r.figures.setCourseWords("cd", "  Draw arrays as rows of boxes.  ");
+    r.figures.setCourseWords("zz", "Use printed chess pieces.");
+    assert.equal(r.figures.courseWords("cd"), "Draw arrays as rows of boxes.");
+    r.figures.kick();
+    await r.figures.idle();
+    const prompts = m.query.seen.map((q) => q.prompt);
+    assert.ok(prompts.length >= 4 && prompts.every((p) => p.includes("What the learner asks of every figure in this course:\n<learner>\nDraw arrays as rows of boxes.\n</learner>")));
+    assert.ok(prompts.every((p) => !p.includes("chess")));
+
+    r.figures.setCourseWords("cd", " ");
+    assert.equal(r.figures.courseWords("cd"), "");
+    assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM figure_words").get()?.["n"], 1);
   } finally {
     s.dispose();
   }

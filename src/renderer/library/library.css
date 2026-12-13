@@ -847,6 +847,7 @@
 /* A figure of a note: a picture on a plate of its own paper colour, centred in the text column. On the glass the plate is
    white, so the figure's white label backgrounds do not show as patches; on paper the plate is the page itself. */
 .note-figure {
+  position: relative;
   display: flex;
   justify-content: center;
   margin: 1.1em 0 1.2em;
@@ -861,6 +862,82 @@
   height: auto;
 }
 
+/* The one button of a drawn figure, at its corner: seen while the pointer or the keyboard is on the figure, or its box is open. */
+.note-figure-ask,
+.note-figure-dismiss {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-small);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.note-figure-ask {
+  position: absolute;
+  top: var(--s1);
+  right: var(--s1);
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease);
+}
+
+.note-figure:hover .note-figure-ask,
+.note-figure.is-asking .note-figure-ask,
+.note-figure-ask:focus-visible {
+  opacity: 1;
+}
+
+/* The figure's paper is light in every look, so the button's own colours are the paper's. */
+.note-figure-ask {
+  color: var(--figure-muted);
+}
+
+.note-figure-ask:hover,
+.note-figure.is-asking .note-figure-ask {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.note-figure-dismiss:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* A figure that is being drawn again says so at the same corner. */
+.note-figure-again {
+  position: absolute;
+  top: var(--s2);
+  right: var(--s2);
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--figure-muted);
+  font: 400 var(--fs-1) / var(--lh-ui) var(--sans);
+}
+
+/* The box that asks what should change in a figure (Popover.tsx). */
+.figure-ask {
+  width: 320px;
+  padding: var(--s3);
+}
+
+.figure-ask form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--s2);
+}
+
+.figure-ask textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 14px;
+  resize: vertical;
+}
+
 /* A figure that is not drawn: plain small words where it will stand. */
 .note-figure-line {
   display: flex;
@@ -871,6 +948,12 @@
   color: var(--ink-2);
   font: 400 var(--fs-2) / var(--lh-ui) var(--sans);
 }
+
+/* A new drawing that failed is said over the figure it was asked for, close to it. */
+.note-figure-line.is-over {
+  margin: 1.1em 0 calc(var(--s2) - 1.1em);
+}
+
 
 .prose blockquote {
   margin: 0 0 0.85em;
