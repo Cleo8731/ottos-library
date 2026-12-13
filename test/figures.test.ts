@@ -94,6 +94,7 @@ test("a figure's text is one picture of drawing commands; a command that reads, 
   assert.deepEqual(figureTextProblems(TIKZ), []);
   assert.equal(figureText(`${TIKZ}\nHere is the figure.`), TIKZ, "words after the picture's end are cut");
   assert.ok(figureDocument(TIKZ).startsWith("\\documentclass") && figureDocument(TIKZ).trimEnd().endsWith("\\end{document}"));
+  for (const part of ["box", "whisker"]) assert.ok(figureDocument(TIKZ).includes(`boxplot/${part} extent/.style={/pgfplots/boxplot/${part} extend={#1}}`), `a box plot's "${part} extent" is pgfplots' "${part} extend"`);
 
   const all = (t: string): string => figureTextProblems(t).join("\n");
   assert.match(all("Here it is: " + TIKZ), /starts with \\begin\{tikzpicture\}/);

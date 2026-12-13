@@ -62,7 +62,11 @@ export const FIGURE_TIKZ_LIBRARIES = [
   ...["er", "petri"],
 ] as const;
 
-/** The top part of every figure's document. */
+/**
+ * The top part of every figure's document. pgfplots spells two keys of a box plot "box extend" and "whisker extend"; a model
+ * writes "extent", and TeX's error did not lead it to the other spelling (a real drawing, 2026-12-13: refused twice), so
+ * both spellings work here.
+ */
 export const FIGURE_TOP = String.raw`\documentclass[dvisvgm]{article}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
@@ -90,7 +94,7 @@ ${Object.entries(FIGURE_COLOURS)
   key swatch/.style={solid, line width=1.2pt, draw=#1, -},
   every node/.append style={execute at begin node={\hyphenpenalty 10000 \exhyphenpenalty 10000 }}
 }
-\pgfplotsset{compat=1.18, every axis/.append style={axis line style={ink}, tick label style={font=\small}, label style={font=\small}, legend style={font=\small, draw=none, /tikz/study key}, legend cell align=left}}
+\pgfplotsset{compat=1.18, boxplot/box extent/.style={/pgfplots/boxplot/box extend={#1}}, boxplot/whisker extent/.style={/pgfplots/boxplot/whisker extend={#1}}, every axis/.append style={axis line style={ink}, tick label style={font=\small}, label style={font=\small}, legend style={font=\small, draw=none, /tikz/study key}, legend cell align=left}}
 \pagestyle{empty}
 \begin{document}
 \noindent
