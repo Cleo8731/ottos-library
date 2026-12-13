@@ -11,8 +11,9 @@ import { forgetContainer, getContainer, recordContainer, type CheckingRecipe, ty
 /**
  * How long a download or a build may print nothing before it is stopped. A guard against a hung
  * connection, not a limit on how long a download may take: a slow download keeps printing. The first real
- * pull (python:3.13-slim, 43 MB, 2026-11-30) took 7.3 s in all, so no quiet gap came near 5 minutes. No
- * build has been measured yet; measure the first real one and check the build's figure against it.
+ * pull (python:3.13-slim, 43 MB, 2026-11-30) took 7.3 s in all, so no quiet gap came near 5 minutes. The
+ * first real build (the drawing tools for figures, 122 packages, 162 MB, 2026-12-13) took 69 s in all, so
+ * no quiet gap came near 10 minutes.
  */
 export const PULL_IDLE_TIMEOUT_MS = 5 * 60_000;
 export const BUILD_IDLE_TIMEOUT_MS = 10 * 60_000;

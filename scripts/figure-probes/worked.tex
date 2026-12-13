@@ -1,0 +1,8 @@
+\begin{tikzpicture}
+  % Proves: math (values worked out in the figure), graphs and graphs.standard.
+  \tikzmath{\a = 3; \b = 4; \c = sqrt(\a*\a + \b*\b);}
+  \draw[thick] (0,0) -- (\a,0) -- (\a,\b) -- cycle;
+  \node[below] at (\a/2,0) {$a=\a$};
+  \node[left] at (\a/2,\b/2) {$c=\pgfmathprintnumber{\c}$};
+  \graph[grow right=15mm, nodes={circle, draw=ink}] { u -> v -> w; u ->[bend left] w; };
+\end{tikzpicture}

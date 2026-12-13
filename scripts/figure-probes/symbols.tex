@@ -1,0 +1,10 @@
+\begin{tikzpicture}
+  % Proves: shapes.symbols (cloud, tape, signal), shapes.callouts and shapes.arrows.
+  \node[cloud, draw=ink, thick, cloud puffs=11, aspect=2, minimum width=30mm, minimum height=16mm] (net) {Internet};
+  \node[box, right=18mm of net] (lb) {Load balancer};
+  \draw[flow] (net) -- (lb);
+  \node[rectangle callout, draw=muted, callout absolute pointer={(lb.north)}, above=10mm of lb, font=\small] {picks a server};
+  \node[single arrow, draw=ink, minimum height=14mm, below=6mm of lb, font=\small] {next};
+  \node[tape, draw=ink, below=6mm of net] {log};
+  \node[signal, draw=ink, signal to=east, left=6mm of net] {event};
+\end{tikzpicture}

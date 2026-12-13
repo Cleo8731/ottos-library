@@ -25,10 +25,10 @@ test("a sentence a source backs is set apart from the writer's own, and its supe
     marks: [mark("c1", "(web: Docs)", "source", "web-07"), mark("c2", "(web: Manual)", "source", "web-03")],
     sourceNumbers: new Map([["web-03", 1], ["web-07", 2]]),
   });
-  assert.match(html, /<span class="own">Intro by the writer\. <\/span><span class="claim" data-claim="c1">A fact\.<\/span>/);
+  assert.match(html, /<span class="own">Intro by the writer\. <\/span><span class="claim" data-claim="c1">A <span class="cite-keep">fact\.<sup/);
   assert.match(html, /<span class="own"> More of the writer&#x27;s words\. <\/span>/);
   assert.match(html, /<sup class="claim-ref tone-source"><button[^>]*title="\(web: Docs\)"[^>]*>2<\/button><\/sup>/);
-  assert.match(html, /<span class="claim" data-claim="c2">Another fact\.<\/span><sup[^>]*><button[^>]*>1<\/button>/);
+  assert.match(html, /<span class="claim" data-claim="c2">Another <span class="cite-keep">fact\.<sup[^>]*><button[^>]*>1<\/button><\/sup><\/span><\/span>/);
   assert.doesNotMatch(html, /\uE000|\uE001|\uE002/, "no fence is left in the text");
 });
 
@@ -36,15 +36,28 @@ test("bold labels stay in ink, list items stay list items, and a computed claim 
   const body = "**Why it matters.** The writer says so.\n\n- **Round robin:** spreads requests.⟦c1⟧\n- A line of the writer's own.\n- Sum is four.⟦c2⟧";
   const html = render({ body, marks: [mark("c1", "(web: Docs)", "source", "web-01"), mark("c2", "(computed)", "computed")], sourceNumbers: new Map([["web-01", 1]]) });
   assert.match(html, /<strong>Why it matters\.<\/strong><span class="own"> The writer says so\.<\/span>/);
-  assert.match(html, /<li><span class="claim" data-claim="c1"><strong>Round robin:<\/strong> spreads requests\.<\/span><sup/);
+  assert.match(html, /<li><span class="claim" data-claim="c1"><strong>Round robin:<\/strong> spreads <span class="cite-keep">requests\.<sup/);
   assert.match(html, /<li><span class="own">A line of the writer&#x27;s own\.<\/span><\/li>/);
   assert.match(html, />=<\/button>/);
 });
 
 test("a disputed claim keeps its own look and a question mark", () => {
   const html = render({ body: "A doubtful fact.⟦c1⟧", marks: [mark("c1", "(disputed)", "doubt")] });
-  assert.match(html, /<span class="claim doubt" data-claim="c1">A doubtful fact\.<\/span>/);
+  assert.match(html, /<span class="claim doubt" data-claim="c1">A doubtful <span class="cite-keep">fact\.<sup/);
   assert.match(html, /<sup class="claim-ref tone-doubt"><button[^>]*>\?<\/button>/);
+});
+
+test("a claim's number is held on one line with the last word of its sentence", () => {
+  const keep = (body: string): string => /<span class="cite-keep">(.*?)<sup/.exec(render({ body, marks: [mark("c1", "(web: Docs)", "source", "web-01")], sourceNumbers: new Map([["web-01", 1]]) }))?.[1] ?? "(none)";
+  assert.equal(keep("The cache is then updated in the database.⟦c1⟧"), "database.");
+  assert.equal(keep("Yes.⟦c1⟧"), "Yes.", "a sentence of one word is held whole");
+  // The white space is inside the bold text: only its last word is held, still bold, with the full stop after it.
+  assert.equal(keep("This is called **consistent hashing**.⟦c1⟧"), "<strong>hashing</strong>.");
+  assert.equal(keep("The answer is **never shared**⟦c1⟧"), "<strong>shared</strong>");
+  assert.equal(keep("It is set with `max-age`.⟦c1⟧"), "<code>max-age</code>.", "code is never split");
+  // A formula that ends the sentence is held whole, and its full stop is still moved into its last box (math-ties.ts).
+  const formula = keep("The cost is $n^2$.⟦c1⟧");
+  assert.ok(formula.startsWith('<span class="math-tie">') && formula.includes('<span class="math-tail">.</span>'), formula.slice(0, 80));
 });
 
 test("a figure's line is drawn as the figure in a note with sourced sentences too, and in one without", (t) => {

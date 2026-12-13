@@ -15,6 +15,12 @@ const ATTRIBUTES = new Set([
   "offset", "stop-color", "stop-opacity", "overflow", "preserveAspectRatio",
 ]);
 
+/**
+ * The parts of a `style` that are kept. The converter writes a shaded fill as a style ("fill:url(#pgfsh2); stroke:none")
+ * where it writes every other fill as attributes; each part is kept as the attribute of its name, under the same checks.
+ */
+const STYLE_PARTS = new Set(["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "opacity"]);
+
 /** Attributes that point at another part of the same document, and only there. */
 const LOCAL_LINKS = new Set(["xlink:href", "href"]);
 const NAMESPACES: Record<string, string> = { xmlns: "http://www.w3.org/2000/svg", "xmlns:xlink": "http://www.w3.org/1999/xlink" };
@@ -53,27 +59,37 @@ export function cleanSvg(raw: string): CleanSvg {
       out.push(`</${name}>`);
       continue;
     }
-    const attributes: string[] = [];
+    // By name, so a style's part takes the place of an attribute of the same name, as it does when the drawing is shown.
+    const attributes = new Map<string, string>();
     for (const a of attributeText.matchAll(ATTRIBUTE)) {
-      const key = a[1] as string;
-      const value = a[2] ?? a[3] ?? "";
-      if (!ATTRIBUTES.has(key)) return refuse(`the attribute ${key}`);
-      if (key in NAMESPACES && value !== NAMESPACES[key]) return refuse(`another kind of document (${key})`);
-      if (LOCAL_LINKS.has(key) && !/^#[\w.:-]+$/.test(value)) return refuse("a link to something outside the figure");
-      // A value may name another part of the figure, as url(#id), and nothing else by address.
-      if (/url\s*\(/i.test(value) && !/^url\(#[\w.:-]+\)$/.test(value.trim())) return refuse("an address outside the figure");
-      if (/[<>&"']|javascript:|data:/i.test(value)) return refuse(`a value the app cannot read (${key})`);
-      attributes.push(`${key}='${value}'`);
+      const written = a[1] as string;
+      const whole = a[2] ?? a[3] ?? "";
+      const parts =
+        written === "style"
+          ? whole
+              .split(";")
+              .filter((part) => part.trim() !== "")
+              .map((part): [string, string] => [part.slice(0, Math.max(0, part.indexOf(":"))).trim(), part.slice(part.indexOf(":") + 1).trim()])
+          : ([[written, whole]] as [string, string][]);
+      for (const [key, value] of parts) {
+        if (written === "style" ? !STYLE_PARTS.has(key) : !ATTRIBUTES.has(key)) return refuse(written === "style" ? `a style the app cannot read ("${whole.slice(0, 60)}")` : `the attribute ${key}`);
+        if (key in NAMESPACES && value !== NAMESPACES[key]) return refuse(`another kind of document (${key})`);
+        if (LOCAL_LINKS.has(key) && !/^#[\w.:-]+$/.test(value)) return refuse("a link to something outside the figure");
+        // A value may name another part of the figure, as url(#id), and nothing else by address.
+        if (/url\s*\(/i.test(value) && !/^url\(#[\w.:-]+\)$/.test(value.trim())) return refuse("an address outside the figure");
+        if (/[<>&"']|javascript:|data:/i.test(value)) return refuse(`a value the app cannot read (${key})`);
+        attributes.set(key, value);
+      }
     }
     if (name === "svg" && open.length === 0 && size === null) {
-      const width = /(?:^|\s)width='([\d.]+)pt'/.exec(attributes.join(" "));
-      const height = /(?:^|\s)height='([\d.]+)pt'/.exec(attributes.join(" "));
+      const width = /^([\d.]+)pt$/.exec(attributes.get("width") ?? "");
+      const height = /^([\d.]+)pt$/.exec(attributes.get("height") ?? "");
       if (width === null || height === null || !(Number(width[1]) > 0) || !(Number(height[1]) > 0)) return refuse("no size");
       size = { widthPt: Number(width[1]), heightPt: Number(height[1]) };
     } else if (open.length === 0) {
       return refuse("more than one drawing");
     }
-    out.push(`<${name}${attributes.length === 0 ? "" : ` ${attributes.join(" ")}`}${selfClosing === "/" ? "/" : ""}>`);
+    out.push(`<${name}${[...attributes].map(([key, value]) => ` ${key}='${value}'`).join("")}${selfClosing === "/" ? "/" : ""}>`);
     if (selfClosing !== "/") open.push(name);
   }
   if (size === null || open.length > 0) return refuse("a drawing that does not end");

@@ -1,0 +1,10 @@
+\begin{tikzpicture}
+  % Proves: arrows.meta, arrows (the old tip names) and through.
+  \draw[thick, -{Stealth}] (0,0) to[bend left=60] (2,0);
+  \draw[thick, -latex'] (0,-1) -- (2,-1);
+  \draw[thick, -stealth'] (0,-1.5) -- (2,-1.5);
+  \draw[thick, -triangle 45] (0,-2) -- (2,-2);
+  \coordinate (a) at (4,0); \coordinate (b) at (5,-1);
+  \node[draw=ink, circle through=(b)] at (a) {};
+  \fill (a) circle (1pt) (b) circle (1pt);
+\end{tikzpicture}

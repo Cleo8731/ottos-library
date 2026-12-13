@@ -1,0 +1,7 @@
+\begin{tikzpicture}
+  % Proves: a fill that fades from one colour to another, and a chart's colour bar: the converter writes both as a style, which the app keeps as plain attributes.
+  \shade[left color=washA, right color=washB] (0,0) rectangle (3,1);
+  \begin{axis}[at={(0,-50mm)}, width=6cm, height=4.5cm, view={0}{90}, colorbar, colormap={wash}{color=(washA) color=(accentA)}]
+    \addplot3[surf, shader=flat, domain=0:3, samples=6] {x*y};
+  \end{axis}
+\end{tikzpicture}

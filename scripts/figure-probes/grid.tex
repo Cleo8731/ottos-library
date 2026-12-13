@@ -1,0 +1,7 @@
+\begin{tikzpicture}
+  % Proves: pgfplots' groupplots library.
+  \begin{groupplot}[group style={group size=2 by 1, horizontal sep=14mm}, width=5.5cm, height=4.5cm]
+    \nextgroupplot[title={$y=x^2$}] \addplot[accentA, thick, domain=-2:2] {x^2};
+    \nextgroupplot[title={$y=x^3$}] \addplot[accentB, thick, domain=-2:2] {x^3};
+  \end{groupplot}
+\end{tikzpicture}

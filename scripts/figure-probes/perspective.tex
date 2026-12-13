@@ -1,0 +1,10 @@
+\begin{tikzpicture}
+  % Proves: perspective, and a library loaded inside the picture (mindmap), which the figure writer may do.
+  \usetikzlibrary{mindmap}
+  \begin{scope}[3d view={30}{20}, perspective={p={(8,0,0)}, q={(0,8,0)}}]
+    \draw[thick] (0,0,0) -- (2,0,0) -- (2,2,0) -- (0,2,0) -- cycle;
+    \draw[thick] (0,0,1) -- (2,0,1) -- (2,2,1) -- (0,2,1) -- cycle;
+    \foreach \x/\y in {0/0, 2/0, 2/2, 0/2} \draw[thick] (\x,\y,0) -- (\x,\y,1);
+  \end{scope}
+  \path[mindmap, concept color=washA, text=ink, xshift=60mm] node[concept] {Idea} child[grow=0, concept color=washB] {node[concept] {Part}};
+\end{tikzpicture}

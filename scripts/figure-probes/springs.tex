@@ -1,0 +1,9 @@
+\begin{tikzpicture}
+  % Proves: decorations.pathmorphing (coil, zigzag, snake), patterns and the style surface hatch.
+  \fill[surface hatch] (-0.3,-1) rectangle (0,1);
+  \draw[thick] (0,-1) -- (0,1);
+  \draw[thick, decorate, decoration={coil, aspect=0.5, segment length=3mm, amplitude=2.5mm}] (0,0) -- (3,0);
+  \node[box, minimum width=12mm] (m) at (3.6,0) {$m$};
+  \draw[decorate, decoration={zigzag, segment length=2mm, amplitude=1mm}] (0,-1.6) -- (3,-1.6);
+  \draw[decorate, decoration={snake, segment length=4mm, amplitude=1mm}, flow] (0,-2.2) -- (3,-2.2);
+\end{tikzpicture}

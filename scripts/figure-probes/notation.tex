@@ -1,0 +1,13 @@
+\begin{tikzpicture}[node distance=14mm]
+  % Proves: er (an entity-relationship diagram) and petri (a Petri net).
+  \node[entity] (s) {Student};
+  \node[relationship, right=of s] (t) {takes};
+  \node[entity, right=of t] (c) {Course};
+  \node[key attribute, above=6mm of s] (id) {id} edge (s);
+  \draw (s) -- (t) -- (c);
+  \begin{scope}[yshift=-25mm]
+    \node[place, tokens=2, label=above:$p_1$] (p) {};
+    \node[transition, right=of p] (tr) {} edge[pre] (p);
+    \node[place, right=of tr] (q) {} edge[pre] (tr);
+  \end{scope}
+\end{tikzpicture}

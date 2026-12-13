@@ -1,0 +1,21 @@
+\begin{tikzpicture}
+  % Proves: tkz-euclide, circuitikz, pgfplots with fillbetween, and a pgfplots axis with depth.
+  \def\sideA{4}
+  \tkzDefPoint(0,0){A} \tkzDefPoint(\sideA,0){B}
+  \tkzDefTriangle[two angles = {50} and {35}](A,B) \tkzGetPoint{C}
+  \tkzDrawPolygon[thick](A,B,C)
+  \tkzLabelPoints[below](A,B) \tkzLabelPoints[above](C)
+  \tkzMarkAngle[size=0.6](B,A,C) \tkzLabelAngle[pos=0.9](B,A,C){$50^\circ$}
+  \begin{scope}[xshift=55mm]
+    \draw (0,0) to[R, l=$R_1$] (0,2) to[C, l=$C$] (2.5,2) to[battery1, l=$V$] (2.5,0) -- (0,0);
+    \node[and port, scale=0.7] at (4.5,1) {};
+  \end{scope}
+  \begin{axis}[at={(0,-52mm)}, width=6cm, height=4.5cm, xmin=-3, xmax=3]
+    \addplot[name path=f, accentA, thick, domain=-3:3, samples=60] {exp(-x^2/2)};
+    \path[name path=axis] (axis cs:-1,0) -- (axis cs:1,0);
+    \addplot[washA] fill between[of=f and axis, soft clip={domain=-1:1}];
+  \end{axis}
+  \begin{axis}[at={(70mm,-52mm)}, width=6cm, height=4.5cm, view={60}{30}]
+    \addplot3[mesh, draw=accentA, domain=-2:2, samples=12] {x^2-y^2};
+  \end{axis}
+\end{tikzpicture}

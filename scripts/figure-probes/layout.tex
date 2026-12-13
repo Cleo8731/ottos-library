@@ -1,0 +1,27 @@
+\begin{tikzpicture}[node distance=10mm and 14mm]
+  % Proves: positioning, calc, angles, quotes, intersections, fit, backgrounds, chains, matrix, automata, shapes.geometric, shapes.multipart, shapes.misc, decorations.pathreplacing, decorations.markings, and the app's styles box, store, flow, guide, halo and note.
+  \node[box] (a) {client};
+  \node[store, right=of a] (b) {store};
+  \node[rounded rectangle, draw=ink, below=of a] (c) {start};
+  \node[regular polygon, regular polygon sides=6, draw=ink, right=of c, inner sep=1pt] (d) {hex};
+  \node[rectangle split, rectangle split parts=3, rectangle split horizontal, draw=ink, right=of d] (e) {1 \nodepart{two} 2 \nodepart{three} 3};
+  \node[state, initial, accepting, right=of b] (q) {$q_0$};
+  \draw[flow] (a) -- node[halo, font=\small] {get} (b);
+  \draw[guide] ($(a.south)!0.5!(c.north)$) -- ++(-1.5,0);
+  \draw[decorate, decoration={brace, amplitude=4pt, mirror}] (c.south west) -- node[below=5pt, note] {the steps} (e.south east);
+  \draw[postaction={decorate}, decoration={markings, mark=at position 0.5 with {\arrow{Stealth}}}] (b.south) -- (d.north);
+  \begin{scope}[on background layer]
+    \node[fit=(c) (d) (e), fill=washA, inner sep=4pt] {};
+  \end{scope}
+  \begin{scope}[yshift=-32mm]
+    \coordinate (O) at (0,0); \coordinate (P) at (3,0); \coordinate (Q) at (2,1.6);
+    \draw[thick] (P) -- (O) -- (Q) pic[draw, "$\alpha$", angle eccentricity=1.5, angle radius=6mm] {angle=P--O--Q};
+    \draw[name path=l1, accentA] (0,1.4) -- (3,0.2);
+    \path[name path=l2] (O) -- (Q);
+    \fill[name intersections={of=l1 and l2}] (intersection-1) circle (1.5pt) node[pin=above:{$X$}] {};
+    \matrix[matrix of math nodes, left delimiter={[}, right delimiter={]}, nodes={minimum size=5mm}] at (5.5,0.8) {1 & 2 \\ 3 & 4 \\};
+    \begin{scope}[start chain=going right, node distance=3mm, xshift=75mm, yshift=8mm]
+      \node[on chain, draw=ink] {a}; \node[on chain, draw=ink, join] {b}; \node[on chain, draw=ink, join, cross out] {c};
+    \end{scope}
+  \end{scope}
+\end{tikzpicture}

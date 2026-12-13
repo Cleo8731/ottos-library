@@ -1,0 +1,10 @@
+\begin{tikzpicture}
+  % Proves: pgfplots' statistics library: a box plot from data, a box plot from its five numbers, a histogram.
+  \begin{axis}[boxplot/draw direction=y, width=6cm, height=5cm, xtick={1,2}, xticklabels={A,B}, ylabel={score}]
+    \addplot+[boxplot, draw=accentA] table[row sep=\\, y index=0] {data\\ 1\\ 2\\ 2\\ 3\\ 5\\ 8\\ 9\\ 4\\};
+    \addplot+[boxplot prepared={lower whisker=2, lower quartile=4, median=5, upper quartile=7, upper whisker=9}, draw=accentB] coordinates {};
+  \end{axis}
+  \begin{axis}[at={(7cm,0)}, width=6cm, height=5cm, ybar interval, ymin=0]
+    \addplot+[hist={bins=5}, fill=washA, draw=accentA] table[row sep=\\, y index=0] {data\\ 1\\ 2\\ 2\\ 3\\ 5\\ 8\\ 9\\ 4\\ 4\\ 5\\};
+  \end{axis}
+\end{tikzpicture}

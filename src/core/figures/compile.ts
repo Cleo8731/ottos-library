@@ -38,7 +38,12 @@ export function sealedCompiler(docker: () => Promise<DockerCli | null>): FigureC
       if (before.length > 0) return { ok: false, problems: before };
       const cli = await docker();
       if (cli === null) return { ok: false, problems: ["Docker is not running, so the figure could not be compiled."], unavailable: true };
-      const run = await runSealed(cli, { image: FIGURE_TOOLS.reference, code: figureDocument(tikz), language: TEX_RUN });
+      const once = (): ReturnType<typeof runSealed> => runSealed(cli, { image: FIGURE_TOOLS.reference, code: figureDocument(tikz), language: TEX_RUN });
+      let run = await once();
+      // A container that stalls looks like a figure that never ends: one of 68 probe compiles ran into the time limit while this
+      // computer was busy, where each takes about a second (2026-12-13). A second run tells the two apart before the figure
+      // writer is told to draw with less computation.
+      if (run.timedOut) run = await once();
       if (run.startError !== null) return { ok: false, problems: [`The drawing tools could not start: ${run.startError}`], unavailable: true };
       if (run.timedOut) return { ok: false, problems: [`The figure did not finish compiling in ${TEX_RUN.timeLimitMs / 1000} seconds. Draw it with less computation.`] };
       if (run.stdout.includes(TEX_FAILED_LINE)) return { ok: false, problems: [texProblem(run.stdout)] };

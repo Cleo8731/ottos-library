@@ -1,0 +1,6 @@
+\begin{tikzpicture}
+  % Proves: pgfplots' dateplot library.
+  \begin{axis}[date coordinates in=x, xticklabel={\month-\day}, width=9cm, height=5cm, xtick=data, x tick label style={rotate=45, anchor=east}]
+    \addplot[accentA, thick, mark=*] coordinates {(2026-01-01,3) (2026-01-08,5) (2026-01-15,4) (2026-01-22,7)};
+  \end{axis}
+\end{tikzpicture}

@@ -1,0 +1,7 @@
+\begin{tikzpicture}
+  % Proves: patterns.meta and decorations.text; patterns is proved by the style surface hatch in springs.tex.
+  \draw[pattern={Lines[angle=45, distance=3pt]}, pattern color=muted] (0,0) rectangle (2,1);
+  \draw[pattern={Dots[distance=3pt]}, pattern color=accentA] (2.5,0) rectangle (4.5,1);
+  \draw[pattern={Hatch[distance=4pt]}, pattern color=accentB] (5,0) rectangle (7,1);
+  \draw[postaction={decorate, decoration={text along path, text={along the curved path}, text align=center}}, guide] (0,-1.5) to[bend left=30] (7,-1.5);
+\end{tikzpicture}

@@ -18,17 +18,57 @@ export const FIGURE_COLOURS = {
   washC: "DDF1E4",
 } as const;
 
+// What every figure is compiled with. The figure writer cannot load a package (`figureTextProblems` refuses it), so the
+// packages here are all it has, and its instructions name exactly these lists (draw.ts). Each entry is here for a kind of
+// figure a course can need, and each is proved by a compile: `npm run smoke:figures -- probes` compiles a small figure for
+// every entry in the drawing tools' container. A package's file being in the container does not prove it works there,
+// because Debian keeps some packages' own needs in other packages: chemfig's file is there without the file simplekv that it
+// loads, and mathrsfs's without its font. Neither is in these lists.
+//
+// The container holds every TikZ library. The ones most figures use are loaded here; the figure writer may load another
+// inside its picture, where TeX accepts \usetikzlibrary. Left out of the lists on purpose: bending, which would change how
+// every arrow tip sits on a curve, and packages that draw in an environment of their own (tikz-cd, forest), because a
+// figure is one tikzpicture.
+
+/** Packages for the maths in a label. mathtools brings amsmath. Together they hold what a note's own maths can. */
+export const FIGURE_MATHS_PACKAGES = ["mathtools", "amssymb", "bm", "cancel", "braket"] as const;
+
+/** The packages that draw. tikz-3dplot turns a three-dimensional drawing to a chosen point of view. */
+export const FIGURE_DRAWING_PACKAGES = ["tikz", "pgfplots", "tkz-euclide", "circuitikz", "tikz-3dplot"] as const;
+
+/** pgfplots' libraries: the area between two curves, box plots and histograms, a polar axis, several axes in a grid, dates on an axis. */
+export const FIGURE_PLOT_LIBRARIES = ["fillbetween", "statistics", "polar", "groupplots", "dateplot"] as const;
+
+/** TikZ's libraries, a kind of figure to a line. */
+export const FIGURE_TIKZ_LIBRARIES = [
+  // Arrow tips, by their new names and their old ones.
+  ...["arrows.meta", "arrows"],
+  // Placing one thing by another, points worked out from points, angles, a circle through a point, crossings.
+  ...["positioning", "calc", "angles", "quotes", "through", "intersections"],
+  // Shapes: polygons and cylinders, split boxes, rounded and crossed boxes, a cloud, an arrow, a speech bubble.
+  ...["shapes.geometric", "shapes.multipart", "shapes.misc", "shapes.symbols", "shapes.arrows", "shapes.callouts"],
+  // A frame round several things, and a layer behind them.
+  ...["fit", "backgrounds"],
+  // A brace, a mark part-way along a line, a spring or a wavy line, words along a line.
+  ...["decorations.pathreplacing", "decorations.markings", "decorations.pathmorphing", "decorations.text"],
+  // A field's own notation and common layouts: a state machine, a row of linked boxes, a grid, a tree, a graph of nodes
+  // and edges.
+  ...["automata", "chains", "matrix", "trees", "graphs", "graphs.standard"],
+  // Hatches.
+  ...["patterns", "patterns.meta"],
+  // Depth, and values worked out in the figure.
+  ...["3d", "perspective", "math"],
+  // An entity-relationship diagram and a Petri net.
+  ...["er", "petri"],
+] as const;
+
 /** The top part of every figure's document. */
 export const FIGURE_TOP = String.raw`\documentclass[dvisvgm]{article}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
-\usepackage{amsmath,amssymb}
-\usepackage{tikz}
-\usepackage{pgfplots}
-\usepgfplotslibrary{fillbetween}
-\usepackage{tkz-euclide}
-\usepackage{circuitikz}
-\usetikzlibrary{arrows.meta,positioning,calc,angles,quotes,shapes.geometric,shapes.multipart,shapes.misc,fit,backgrounds,decorations.pathreplacing,decorations.markings,automata,chains,matrix,patterns,intersections}
+\usepackage{${FIGURE_MATHS_PACKAGES.join(",")}}
+${FIGURE_DRAWING_PACKAGES.map((name) => `\\usepackage{${name}}${name === "pgfplots" ? `\n\\usepgfplotslibrary{${FIGURE_PLOT_LIBRARIES.join(",")}}` : ""}`).join("\n")}
+\usetikzlibrary{${FIGURE_TIKZ_LIBRARIES.join(",")}}
 ${Object.entries(FIGURE_COLOURS)
   .map(([name, hex]) => `\\definecolor{${name}}{HTML}{${hex}}`)
   .join("\n")}

@@ -6,6 +6,10 @@
 //   npm run smoke:figures -- compile <folder> [--keep <folder>]
 //       compiles every .tex file under the folder in the sealed container and prints what each gave. A file holds one figure's
 //       own text, from \begin{tikzpicture} to \end{tikzpicture}. `--keep` writes each cleaned drawing into that folder.
+//   npm run smoke:figures -- probes [--keep <folder>]
+//       compiles the probe figures of scripts/figure-probes the same way. Together they use every package and library a figure
+//       is compiled with (src/core/figures/tex.ts), so this proves that each one works in the container, which a package's file
+//       being there does not. Run it after a change to the drawing tools or to that list.
 //   OTTO_STUDY_DIR=<a throwaway study folder> npm run smoke:figures -- draw [--model <id>] [--effort <level>]
 //       draws every figure that waits in that study folder, with the real figure writer and the real container, and prints each
 //       figure's state and the calls it took. Write the notes first (`npm run dev:course`). `--model` and `--effort` choose the
@@ -154,9 +158,10 @@ async function draw(): Promise<number> {
 let exitCode: number;
 if (part === "tools") exitCode = await tools();
 else if (part === "compile" && args[1] !== undefined) exitCode = await compileAll(args[1], flag("--keep"));
+else if (part === "probes") exitCode = await compileAll(join(import.meta.dirname, "figure-probes"), flag("--keep"));
 else if (part === "draw") exitCode = await draw();
 else {
-  console.error('Name a part: "tools", "compile <folder>" or "draw". The head of this file says what each does.');
+  console.error('Name a part: "tools", "compile <folder>", "probes" or "draw". The head of this file says what each does.');
   exitCode = 1;
 }
 process.exit(exitCode);

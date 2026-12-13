@@ -14,7 +14,7 @@ import { claimSpans } from "../../shared/claims.ts";
 import type { FigureRequest } from "../../shared/figures.ts";
 import type { Compiled, FigureCompiler } from "./compile.ts";
 import { figurePicture } from "./svg.ts";
-import { figureText } from "./tex.ts";
+import { FIGURE_DRAWING_PACKAGES, FIGURE_MATHS_PACKAGES, FIGURE_PLOT_LIBRARIES, FIGURE_TIKZ_LIBRARIES, figureText } from "./tex.ts";
 
 /** The job whose model, effort and time limit the figure writer uses: its own, "Figure drawing" in Settings. */
 export const FIGURE_JOB = "figure_writer";
@@ -57,8 +57,11 @@ Placing labels
 - Lines that are not connected should not cross where another layout avoids it. A line never runs through a box or a label.
 
 What the app gives you (do not load or define these again)
-- Packages: tikz, pgfplots (compat 1.18, with fillbetween), tkz-euclide, circuitikz, amsmath, amssymb.
-- TikZ libraries: arrows.meta, positioning, calc, angles, quotes, shapes.geometric, shapes.multipart, shapes.misc, fit, backgrounds, decorations.pathreplacing, decorations.markings, automata, chains, matrix, patterns, intersections.
+- Packages that draw: ${FIGURE_DRAWING_PACKAGES.join(", ")}. pgfplots is at compat 1.18, with its libraries ${FIGURE_PLOT_LIBRARIES.join(", ")}.
+- Packages for the maths in a label: amsmath, ${FIGURE_MATHS_PACKAGES.join(", ")}.
+- TikZ libraries: ${FIGURE_TIKZ_LIBRARIES.join(", ")}.
+- Every other TikZ library is installed too. When the figure needs one, load it with \usetikzlibrary on the first line inside the picture.
+- No other package is installed. What another package would draw, such as a molecule's structure, is drawn with nodes and lines.
 - Colours. Use these names and never a colour of your own, so that the app can change its look: ink (text and main lines), muted (secondary lines and notes), accentA, accentB and accentC (three colours to tell things apart), washA, washB and washC (their pale fills).
 - Styles. Use each style for its named purpose, and do not change its look: halo (a white background for a label), box (a part of a system), store (a data store), flow (an arrow that carries something), guide (a thin dashed helper line), note (small muted text), surface hatch (the hatched strip, about 3 mm deep, on the solid side of a wall, the ground or another physical surface), leader (the short line from a label to its thing; a pin's line takes this look by itself), measure (a measuring line with a head at each end) and measure label (its label), study key (a key; a chart's legend takes this look by itself; a key made by hand is a matrix of two columns, the mark and then its name), key label (a name in a key) and key swatch=<colour> (a short stroke of one colour, 6 mm long, for a key that explains a colour).
 

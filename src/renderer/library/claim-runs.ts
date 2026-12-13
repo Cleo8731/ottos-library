@@ -8,6 +8,12 @@
 // Bold text outside a claim stays in ink, so a label such as "Why it matters." keeps its
 // weight and colour. Paragraphs with no fence at all are the writer's own, too. A paragraph
 // that is only a figure's line is the figure, not a sentence, and gets no span.
+//
+// A claim's number stays on the line of its sentence's last word. The number is a button, and a
+// browser may break a line right before a button, which would start the next line with the
+// number alone. So the last word and the number go into one `cite-keep` span, which does not
+// wrap (styles.css), at the end of the claim's own span. A lesson keeps its citation numbers
+// the same way (lesson-markdown-plugins.ts).
 import type { Parent, Root } from "mdast";
 import { RUN_END, RUN_ID_END, RUN_START } from "../../shared/claim-marks.ts";
 import { FIGURE_ADDRESS } from "../../shared/figures.ts";
@@ -58,15 +64,61 @@ function makeRun(key: string, child: AnyNode, options: RunOptions): AnyNode {
   return run;
 }
 
+/** Emphasis of any kind: its words may be split between two nodes of the same kind. */
+const SPLITTABLE = new Set(["strong", "emphasis", "delete"]);
+
+/**
+ * Takes the last word off the end of `children` and returns it: every node back to the last white space. Emphasis is split
+ * where the white space is inside it; a formula, code and a link are taken whole. `stopped` is true when white space was
+ * found, false when the nodes ran out first.
+ */
+function takeLastWord(children: AnyNode[]): { kept: AnyNode[]; stopped: boolean } {
+  const kept: AnyNode[] = [];
+  while (children.length > 0) {
+    const node = children.pop() as AnyNode;
+    if (node.type === "text") {
+      // White space between the sentence's end and its number would set the number apart from the word.
+      const value = kept.length === 0 ? (node.value ?? "").replace(/\s+$/, "") : (node.value ?? "");
+      const word = /\S*$/.exec(value)?.[0] ?? "";
+      if (word !== "") kept.unshift({ type: "text", value: word });
+      if (word.length < value.length) {
+        children.push({ type: "text", value: value.slice(0, value.length - word.length) });
+        return { kept, stopped: true };
+      }
+    } else if (SPLITTABLE.has(node.type) && node.children !== undefined) {
+      const rest = [...node.children];
+      const inner = takeLastWord(rest);
+      if (inner.kept.length > 0) kept.unshift({ ...node, children: inner.kept });
+      if (inner.stopped) {
+        if (rest.length > 0) children.push({ ...node, children: rest });
+        return { kept, stopped: true };
+      }
+    } else if (node.type === "break") {
+      children.push(node);
+      return { kept, stopped: true };
+    } else {
+      kept.unshift(node);
+    }
+  }
+  return { kept, stopped: false };
+}
+
 /** Rewrites one paragraph's inline content into runs. */
 function runsOfParagraph(paragraph: AnyNode, options: RunOptions): void {
   /** The claim the text now being read belongs to; null outside every claim. */
   let claim: string | null = null;
 
   const emit = (out: AnyNode[], node: AnyNode, inBold: boolean): void => {
-    // A claim's own mark (the superscript link) is drawn as it is.
+    // A claim's own mark (the superscript link) is drawn as it is, held on one line with the last word of its sentence.
     if (node.type === "link" && node.url?.startsWith("#claim-")) {
-      out.push(node);
+      const sentence = out.at(-1);
+      if (sentence?.children !== undefined && runKeys.get(sentence) === node.url.slice("#claim-".length)) {
+        const { kept } = takeLastWord(sentence.children);
+        sentence.children.push({ type: "citeKeep", data: { hName: "span", hProperties: { className: ["cite-keep"] } }, children: [...kept, node] });
+      } else {
+        // The sentence ended inside bold text or a link, so its span is in there: the mark stands after it.
+        out.push(node);
+      }
       return;
     }
     if (claim === null && (inBold || node.type === "strong")) {

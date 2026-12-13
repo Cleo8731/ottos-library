@@ -1,0 +1,15 @@
+\begin{tikzpicture}
+  % Proves: tikz-3dplot and 3d.
+  \tdplotsetmaincoords{70}{110}
+  \begin{scope}[tdplot_main_coords, scale=2]
+    \draw[flow] (0,0,0) -- (1,0,0) node[anchor=north east] {$x$};
+    \draw[flow] (0,0,0) -- (0,1,0) node[anchor=north west] {$y$};
+    \draw[flow] (0,0,0) -- (0,0,1) node[anchor=south] {$z$};
+    \draw[flow, accentA] (0,0,0) -- (0.7,0.6,0.8) node[right] {$\vec v$};
+    \draw[guide] (0.7,0.6,0) -- (0.7,0.6,0.8);
+    \begin{scope}[canvas is xy plane at z=0]
+      \draw[guide] (0,0) -- (0.7,0.6);
+      \draw[muted] (0,0) circle (0.4);
+    \end{scope}
+  \end{scope}
+\end{tikzpicture}

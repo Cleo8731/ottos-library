@@ -134,7 +134,15 @@ test("a compiled figure is kept only as plain drawing parts, with its size read"
   assert.match(refused(SVG.replace("<defs>", "<foreignObject><p>hi</p></foreignObject><defs>")), /a <foreignObject> element/);
   assert.match(refused(SVG.replace("<defs>", "<image href='#a'/><defs>")), /a <image> element/);
   assert.match(refused(SVG.replace("</g>", "words</g>")), /text outside its drawing elements/);
-  assert.match(refused(SVG.replace("<g id='page1'>", "<g id='page1' style='fill:red'>")), /the attribute style/);
+  assert.match(refused(SVG.replace("<g id='page1'>", "<g id='page1' style='behavior:url(#x)'>")), /a style the app cannot read/);
+  assert.match(refused(SVG.replace("<g id='page1'>", "<g id='page1' style='fill:url(https://example.com/p)'>")), /an address outside the figure/);
+});
+
+test("a shaded fill, which the converter writes as a style, is kept as plain attributes", () => {
+  const shaded = cleanSvg(SVG.replace("<g id='page1'>", "<g id='page1'><rect height='100.375' fill='#000' style='fill:url(#pgfsh2); stroke:none' width='100.375'/>"));
+  assert.ok(shaded.ok);
+  assert.ok(shaded.svg.includes("<rect height='100.375' fill='url(#pgfsh2)' stroke='none' width='100.375'/>"), "the style's fill takes the attribute's place");
+  assert.ok(!shaded.svg.includes("style="));
 });
 
 test("a figure takes the colours of the look that is on; a colour of the figure writer's own stays", () => {
@@ -183,8 +191,13 @@ test("a figure is compiled in the sealed container, and each way it can end is t
   const noDocker = await sealedCompiler(() => Promise.resolve(null)).compile(TIKZ);
   assert.ok(!noDocker.ok && noDocker.unavailable === true);
 
-  const slow = await sealedCompiler(docker(new FakeRunner(() => ({ timedOut: true, exitCode: null })))).compile(TIKZ);
+  const never2 = new FakeRunner(() => ({ timedOut: true, exitCode: null }));
+  const slow = await sealedCompiler(docker(never2)).compile(TIKZ);
   assert.ok(!slow.ok && /did not finish compiling in 60 seconds/.test(slow.problems[0] ?? ""));
+  assert.equal(never2.calls.filter((c) => c.args[0] === "run").length, 2, "a compile that ran out of time is run once more, and no more");
+  let runs = 0;
+  const stalled = await sealedCompiler(docker(new FakeRunner((call) => (call.args[0] !== "run" ? {} : ++runs === 1 ? { timedOut: true, exitCode: null } : { stdout: SVG })))).compile(TIKZ);
+  assert.ok(stalled.ok, "a container that stalled once does not cost the figure");
   const unsafe = await sealedCompiler(docker(new FakeRunner(() => ({ stdout: SVG.replace("<defs>", "<script/><defs>") })))).compile(TIKZ);
   assert.ok(!unsafe.ok && /a <script> element/.test(unsafe.problems[0] ?? ""));
 
