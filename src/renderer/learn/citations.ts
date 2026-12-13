@@ -123,7 +123,7 @@ export function citesOf(source: LessonSource | ClaimRef, index: CiteIndex): Cite
     }
     const key = sourceKey(citation);
     if (key === null) {
-      gather("calc:note", () => ({ label: "calc", heading: "Worked out in your note" }), { kind: "text", text: `Worked out in the note "${citation.noteTitle}": ${citation.detail ?? citation.claimText}` });
+      gather("calc:note", () => ({ label: "calc", heading: "Worked out in your note" }), { kind: "text", text: `In "${citation.noteTitle}": ${citation.detail ?? citation.claimText}` });
       return;
     }
     const n = index.numbers.get(key);

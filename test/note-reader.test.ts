@@ -90,7 +90,7 @@ test("a note with no claims is plain ink, with no runs", () => {
 test("the claim panel draws the claim's sentence as the note does: maths with money, bold and links, inline; the quote stays the source's words", async () => {
   const { ClaimPanel } = await r.load<{ ClaimPanel: ComponentType<Record<string, unknown>> }>("src/renderer/library/ClaimPanel.tsx");
   const panel = (detail: Record<string, unknown>): string =>
-    r.html(createElement(ClaimPanel, { detail: { id: "c1", mark: "(pdf: Ch. 5)", disputed: false, ...detail }, onClose: () => undefined, known: new Set(["bf-02"]), onOpenNote: () => undefined }));
+    r.html(createElement(ClaimPanel, { detail: { id: "c1", mark: "(pdf: Ch. 5)", basisMark: "(pdf: Ch. 5)", disputed: false, ...detail }, onClose: () => undefined, known: new Set(["bf-02"]), onOpenNote: () => undefined }));
   const sentence = "The **present value** of [the bond](bf-02) is $PV = \\$1{,}000/1.05^{3} = \\$863.84$.";
   const quoted = panel({ sentence, basis: { kind: "quote", sourceName: "Ch. 5", title: "", url: "", before: "a coupon of ", quote: "$50 a year", after: " until $1,000 is repaid", page: 12 } });
   const head = quoted.slice(quoted.indexOf('class="claim-sentence"'), quoted.indexOf("</header>"));
@@ -110,4 +110,39 @@ test("the claim panel draws the claim's sentence as the note does: maths with mo
   const reasoned = panel({ sentence: "So it is worth less.", basis: { kind: "reasoned", from: [{ id: "c2", sentence: "Here $r = 5\\%$." }] } });
   assert.doesNotMatch(reasoned, /katex-error|\$r/);
   assert.equal(reasoned.match(/class="katex"/g)?.length, 1);
+});
+
+test("the claim panel says what a claim rests on once: the sum and the source's link stand on the mark's line", async () => {
+  const { ClaimPanel } = await r.load<{ ClaimPanel: ComponentType<Record<string, unknown>> }>("src/renderer/library/ClaimPanel.tsx");
+  const panel = (basisMark: string, basis: Record<string, unknown>, doubt: { mark?: string; disputed?: boolean } = {}): string =>
+    r.html(createElement(ClaimPanel, { detail: { id: "c1", mark: doubt.mark ?? basisMark, basisMark, disputed: doubt.disputed ?? false, sentence: "A fact.", basis }, onClose: () => undefined, known: new Set<string>(), onOpenNote: () => undefined }));
+  const statusOf = (html: string): string => /<p class="claim-status">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
+
+  // A sum the app worked out follows its mark, with no box and no second saying of "worked out".
+  const computed = panel("(computed)", { kind: "computed", detail: "1 + 50 = 51" });
+  assert.match(statusOf(computed), /<b>\(computed\)<\/b> <code>1 \+ 50 = 51<\/code>/);
+  assert.doesNotMatch(computed, /Worked out|claim-quote/);
+
+  // A source is named by its mark alone; the page's title is the link to it.
+  const quote = { kind: "quote", sourceName: "Primer", before: "before ", quote: "the words", after: " after", page: null };
+  const web = panel("(web: Primer)", { ...quote, title: "The primer's page", url: "https://example.com/primer" });
+  assert.match(statusOf(web), /<b>\(web: Primer\)<\/b> <a href="https:\/\/example\.com\/primer"[^>]*>The primer&#x27;s page<\/a>/);
+  assert.equal(web.match(/Primer/g)?.length, 1, "the source's name is said once");
+  assert.match(statusOf(panel("(web: Primer)", { ...quote, title: "", url: "https://example.com/primer" })), />Open the page<\/a>/);
+  // A file has no page to open: its title is plain words, and with no title the mark stands alone.
+  assert.match(statusOf(panel("(pdf: Ch. 5, p. 12)", { ...quote, title: "Bonds", url: "" })), /<\/b><span class="muted"> Bonds<\/span>$/);
+  assert.equal(statusOf(panel("(pdf: Ch. 5, p. 12)", { ...quote, title: "", url: "" })), "<b>(pdf: Ch. 5, p. 12)</b>");
+
+  // A reasoned claim's mark says it follows from other claims; the box lists them and says nothing more.
+  const reasoned = panel("(beyond the source, from c2)", { kind: "reasoned", from: [{ id: "c2", sentence: "An earlier fact." }] });
+  assert.doesNotMatch(reasoned, /Follows from/);
+  assert.match(reasoned, /<code>c2<\/code>/);
+  assert.equal(reasoned.match(/class="claim-status"/g)?.length, 1);
+
+  // A claim in doubt is marked "(disputed)" in the note; the panel says that, and then what the claim rests on.
+  const doubted = panel("(beyond the source, from c2)", { kind: "reasoned", from: [{ id: "c2", sentence: "An earlier fact." }] }, { mark: "(disputed)", disputed: true });
+  const lines = [...doubted.matchAll(/<p class="claim-status">([\s\S]*?)<\/p>/g)].map((m) => m[1] ?? "");
+  assert.equal(lines.length, 2);
+  assert.match(lines[0] ?? "", /^<b>\(disputed\)<\/b><span class="muted"> Trustworthy sources disagree/);
+  assert.equal(lines[1], "<b>(beyond the source, from c2)</b>");
 });

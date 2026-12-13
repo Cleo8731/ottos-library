@@ -10,25 +10,27 @@ export interface SourceName {
   kind: "yours" | "web" | "extract";
 }
 
+/** The mark that says what one claim rests on, whether or not the claim is in doubt. */
+export function basisMark(c: ClaimsFile["claims"][number], sources: Readonly<Record<string, SourceName>>): ClaimMark {
+  switch (c.basis.kind) {
+    case "quote": {
+      const source = sources[c.basis.source];
+      const name = source === undefined ? c.basis.source : source.short;
+      const where = c.basis.page === undefined ? "" : `, p. ${c.basis.page}`;
+      return { id: c.id, text: source?.kind === "web" ? `(web: ${name}${where})` : `(${name}${where})`, tone: "source", source: c.basis.source };
+    }
+    case "computed":
+      return { id: c.id, text: "(computed)", tone: "computed", source: null };
+    case "reasoned":
+      return { id: c.id, text: `(beyond the source, from ${c.basis.from.join(", ")})`, tone: "reasoned", source: null };
+  }
+}
+
 /** The mark for every claim of a note, in the claims file's order. */
 export function claimMarks(file: ClaimsFile, sources: Readonly<Record<string, SourceName>>): ClaimMark[] {
   const usable = usableClaimIds(file.claims);
-  return file.claims.map((c): ClaimMark => {
-    // A claim that rests on a disputed claim is as doubtful as that claim, and the Teacher leaves it out too.
-    if (!usable.has(c.id)) return { id: c.id, text: "(disputed)", tone: "doubt", source: null };
-    switch (c.basis.kind) {
-      case "quote": {
-        const source = sources[c.basis.source];
-        const name = source === undefined ? c.basis.source : source.short;
-        const where = c.basis.page === undefined ? "" : `, p. ${c.basis.page}`;
-        return { id: c.id, text: source?.kind === "web" ? `(web: ${name}${where})` : `(${name}${where})`, tone: "source", source: c.basis.source };
-      }
-      case "computed":
-        return { id: c.id, text: "(computed)", tone: "computed", source: null };
-      case "reasoned":
-        return { id: c.id, text: `(beyond the source, from ${c.basis.from.join(", ")})`, tone: "reasoned", source: null };
-    }
-  });
+  // A claim that rests on a disputed claim is as doubtful as that claim, and the Teacher leaves it out too.
+  return file.claims.map((c): ClaimMark => (usable.has(c.id) ? basisMark(c, sources) : { id: c.id, text: "(disputed)", tone: "doubt", source: null }));
 }
 
 /**

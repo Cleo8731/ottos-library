@@ -879,7 +879,7 @@
   font-style: italic;
 }
 
-:is(.prose, .note-inline) code {
+:is(.prose, .note-inline, .claim-panel) code {
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--code-bg);
@@ -1031,9 +1031,18 @@
   white-space: pre-wrap;
 }
 
-/* A sum the app worked out is code, in the app's code font. */
-.claim-quote > code {
-  font-family: var(--mono);
+/* The claims a reasoned claim follows from: one row each, led by its id, with no blank room around the list. */
+.claim-quote ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* An id or a piece of code in the box is small text, a size of the set in both looks. */
+.claim-quote code {
+  font-size: var(--fs-1);
 }
 
 .claim-quote mark {
@@ -1043,12 +1052,7 @@
   color: var(--ink);
 }
 
-.claim-source {
-  margin: 0;
-  font-size: var(--fs-1);
-}
-
-.claim-source a {
+.claim-status a {
   color: var(--link);
 }
 

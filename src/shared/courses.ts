@@ -587,7 +587,10 @@ export interface ClaimDetail {
   id: string;
   /** The claim's sentence in the note. */
   sentence: string;
+  /** The claim's mark as the note shows it: what it rests on, or "(disputed)". */
   mark: string;
+  /** What the claim rests on, as a mark. It is `mark` again unless the claim is in doubt. */
+  basisMark: string;
   /** True when the writer marked the claim because trustworthy sources disagree (M33.1). */
   disputed: boolean;
   basis:
