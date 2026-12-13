@@ -49,12 +49,19 @@ export const agyProgram = (env: Readonly<Record<string, string | undefined>> = p
  */
 const SHORT_COMMAND_MS = 30_000;
 
-/** The settings of one run: what the model may do without anyone to ask. Deny beats allow, and what is in neither list is refused in a run with nobody to ask. */
-export function agySettings(inv: Pick<ToolTurnInput, "images" | "mcpUrl" | "webSearch" | "cwd">): object {
+/**
+ * The settings of one run: what the model may do without anyone to ask. Deny beats allow, and what is in neither list is
+ * refused in a run with nobody to ask. Reading a file: any file in a call that starts with pictures; only the call's own
+ * folder in a call whose tools write their replies' pictures there (a folder's rule covers every file in it, and the tool
+ * compares a Windows path without its drive letter and with forward slashes); no file in any other call.
+ */
+export function agySettings(inv: Pick<ToolTurnInput, "images" | "toolPictureFiles" | "mcpUrl" | "webSearch" | "cwd">): object {
   const allow: string[] = [];
   const deny = ["command(*)", "write_file(*)", "download_url(*)", "execute_url(*)"];
   if (inv.mcpUrl !== undefined) allow.push(`mcp(${MCP_SERVER}/*)`);
-  (inv.images.length > 0 ? allow : deny).push("read_file(*)");
+  if (inv.images.length > 0) allow.push("read_file(*)");
+  else if (inv.toolPictureFiles) allow.push(`read_file(${inv.cwd.replace(/\\/g, "/")})`);
+  else deny.push("read_file(*)");
   (inv.webSearch ? allow : deny).push("read_url(*)");
   return { permissions: { allow, deny }, trustedWorkspaces: [inv.cwd] };
 }

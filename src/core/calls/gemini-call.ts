@@ -5,7 +5,8 @@
 // search, and a page read from a picture.
 //
 // The tool takes text only, so pictures (the pages of a scanned PDF, a photo of the user's work) are files in the call's
-// working folder, and the request names them for the model to open with its own file reader.
+// working folder, and the request names them for the model to open with its own file reader. A picture in a reply of one of
+// the app's tools reaches it the same way: as a file in that folder, which the reply names (codex-tools.ts).
 import { basename } from "node:path";
 import type * as z from "zod/v4";
 import { MCP_SERVER, WEB_SEARCH_TOOL, type CallDeps, type CallRequest, type Ran, type ToolUses } from "./call-types.ts";
@@ -97,7 +98,8 @@ export function runGemini<S extends z.ZodObject>(deps: CallDeps, req: CallReques
     name: "Gemini",
     status: () => backend.status(),
     // The tool's own web search needs no permission, so a job that may not search is told so.
-    rules: (req) => `do not run shell commands and do not change files on this computer, and read no file but the pictures this request names.${req.webSearch === true ? "" : " Do not search the web and do not open web pages."}`,
+    rules: (req) => `do not run shell commands and do not change files on this computer, and read no file but the pictures this request or a tool's reply names.${req.webSearch === true ? "" : " Do not search the web and do not open web pages."}`,
+    toolPictures: "files",
     async turn(input, toolUses) {
       let saved: string | undefined;
       const turn = await readGeminiTurn(backend.run({ ...input, prompt: withPictures(input) }), toolUses, (id) => void (saved = id));

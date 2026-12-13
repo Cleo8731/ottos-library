@@ -21,6 +21,8 @@ export interface AppTool {
   description: string;
   /** The input fields, as a Zod object's fields. */
   fields: z.ZodRawShape;
+  /** True for a tool whose reply may hold pictures. A provider whose tool hands the model no picture from a reply is given them as files (codex-tools.ts). */
+  givesPictures?: boolean;
   run(input: Record<string, unknown>): Promise<AppToolReply>;
 }
 
@@ -40,8 +42,9 @@ export function defineAppTool<F extends z.ZodRawShape>(def: {
   name: string;
   description: string;
   fields: F;
+  givesPictures?: boolean;
   run: (input: z.infer<z.ZodObject<F>>) => Promise<AppToolReply>;
 }): AppTool {
   // The tool server has already checked the input against `fields` when this runs.
-  return { name: def.name, description: def.description, fields: def.fields, run: (input) => def.run(input as z.infer<z.ZodObject<F>>) };
+  return { name: def.name, description: def.description, fields: def.fields, ...(def.givesPictures === true ? { givesPictures: true } : {}), run: (input) => def.run(input as z.infer<z.ZodObject<F>>) };
 }

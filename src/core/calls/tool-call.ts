@@ -47,6 +47,8 @@ export interface ToolTurnInput {
   schema: object;
   /** Files of pictures for the model to read with the request, in the call's working folder. */
   images: readonly string[];
+  /** True when the app's tools write their replies' pictures into the call's working folder, for the model to open (`ToolDriver.toolPictures`). */
+  toolPictureFiles: boolean;
   /** Where the app's own tools are served (a local MCP server), when the request has any. */
   mcpUrl?: string;
   /** Lets the model search the web. */
@@ -66,6 +68,8 @@ export interface ToolDriver {
   status(): Promise<ToolStatus>;
   /** One sentence added to the standing instructions on what this tool may use, after "Use only the tools you were given". */
   rules(req: CallRequest<z.ZodObject>): string;
+  /** How a picture in a reply of one of the app's tools reaches the model: as a part of the reply, or as a file in the call's folder that the reply names. */
+  toolPictures: "parts" | "files";
   /** Runs one turn to its end, counting the tools the model used into `toolUses`. Never rejects: a failure is the turn's `error`. */
   turn(input: ToolTurnInput, toolUses: ToolUses): Promise<ToolTurn>;
 }
@@ -178,7 +182,8 @@ export async function runToolCall<S extends z.ZodObject>(deps: CallDeps, req: Ca
     // A file given as text goes before the request, as Claude gets it (claude-call.ts).
     const files = (req.attachments ?? []).flatMap((a) => (a.kind === "text" ? [a.text] : []));
     const prompt = files.length === 0 ? req.prompt : `${files.join("\n\n")}\n\n---\n\n${req.prompt}`;
-    if ((req.tools ?? []).length > 0) tools = await startToolServer(req.tools ?? [], MCP_SERVER);
+    const toolPictureFiles = driver.toolPictures === "files" && (req.tools ?? []).some((t) => t.givesPictures === true);
+    if ((req.tools ?? []).length > 0) tools = await startToolServer(req.tools ?? [], MCP_SERVER, toolPictureFiles ? cwd : undefined);
     const schema = codexSchema(req.shape.schema);
 
     let refused: { answer: string; problems: string[] } | undefined;
@@ -190,6 +195,7 @@ export async function runToolCall<S extends z.ZodObject>(deps: CallDeps, req: Ca
           prompt: turnPrompt(system, prompt, refused),
           schema: schema.json,
           images,
+          toolPictureFiles,
           ...(tools === undefined ? {} : { mcpUrl: tools.url }),
           webSearch: req.webSearch === true,
           cwd,

@@ -71,6 +71,8 @@ export function runCodex<S extends z.ZodObject>(deps: CallDeps, req: CallRequest
     name: "Codex",
     status: () => backend.status(),
     rules: () => "do not run shell commands and do not read or change files on this computer.",
+    // Codex shows the model the pictures of a tool's reply (a real call with seven, 2026-12-13).
+    toolPictures: "parts",
     turn: (input, toolUses) => readTurn(backend.run(input), toolUses),
   });
 }

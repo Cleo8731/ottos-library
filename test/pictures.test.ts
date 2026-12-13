@@ -2,10 +2,11 @@
 // text, handed to a model with the stretch that holds their mark, and left out of a folder's list of what was not taken.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { replyContent } from "../src/core/calls/app-tools.ts";
+import { replyWithPictureFiles, type PictureFolder } from "../src/core/calls/codex-tools.ts";
 import { buildClaims } from "../src/core/librarian/writer.ts";
 import { openFolder } from "../src/core/sources/bundle.ts";
 import { takeFile } from "../src/core/sources/files.ts";
@@ -209,6 +210,18 @@ test("read_source shows the pictures of the stretch it reads, and stops before a
       { type: "image", data: "YQ==", mimeType: "image/png" },
       { type: "image", data: "Yg==", mimeType: "image/jpeg" },
     ]);
+
+    // For a provider that is given a reply's pictures as files: each is written into the call's folder under a name of its
+    // own, the text names them in order, and the reply carries no picture part. The numbers run on through the call.
+    const to: PictureFolder = { folder: study.dir, written: 0 };
+    const asFiles = replyWithPictureFiles({ text: "Two pictures.", images: [{ data: enc("a"), mediaType: "image/png" }, { data: enc("b"), mediaType: "image/jpeg" }] }, to);
+    assert.equal(asFiles.images, undefined);
+    assert.match(asFiles.text, /^Two pictures\.\n\n\[The pictures of this reply are files in your working folder \(.+\), in this order: tool-picture-1\.png, tool-picture-2\.jpg\. Open each one with your file reader/);
+    assert.equal(readFileSync(join(study.dir, "tool-picture-2.jpg"), "utf8"), "b");
+    const second = replyWithPictureFiles({ text: "One.", images: [{ data: enc("c"), mediaType: "image/png" }] }, to);
+    assert.match(second.text, /The picture of this reply is the file tool-picture-3\.png in your working folder/);
+    assert.deepEqual(replyContent(second), [{ type: "text", text: second.text }]);
+    assert.deepEqual(replyWithPictureFiles({ text: "No picture." }, to), { text: "No picture." });
   } finally {
     study.dispose();
   }

@@ -107,6 +107,7 @@ const tool = defineAppTool({
   name: "show_cards",
   description: "Shows the cards: its reply holds a picture of each one. It takes no input.",
   fields: {},
+  givesPictures: true,
   run: async () => ({
     text: marks.length === 1 ? "The card is the picture in this reply." : `After this text you are shown ${marks.length} pictures, one for each card, in the cards' order.`,
     images: cards.map((data) => ({ data, mediaType: "image/png" as const })),

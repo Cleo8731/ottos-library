@@ -161,7 +161,7 @@ test("a job on Gemini runs through the tool with its model and effort; the answe
     assert.equal(seen?.effort, "high");
     // The standing instructions and the request go in as one message.
     assert.match(seen?.prompt ?? "", /^You answer briefly\./);
-    assert.match(seen?.prompt ?? "", /read no file but the pictures this request names\. Do not search the web and do not open web pages\./);
+    assert.match(seen?.prompt ?? "", /read no file but the pictures this request or a tool's reply names\. Do not search the web and do not open web pages\./);
     assert.match(seen?.prompt ?? "", /Greet me and add 2 and 3\.$/);
     assert.deepEqual(fake.forgotten, ["11111111-2222-4333-8444-555555555555"]);
     const row = study.db.prepare("SELECT * FROM model_calls").get() as Record<string, unknown>;
@@ -199,7 +199,7 @@ test("a refused answer goes back to Gemini once, and a failure is told in the to
 });
 
 test("the run's command line and settings: the prompt on standard input, the answer's schema, and only what the request needs allowed", () => {
-  const inv = { model: "gemini-4-hydrogen", effort: "medium", images: [] as string[], webSearch: false, cwd: "C:/t/call" };
+  const inv = { model: "gemini-4-hydrogen", effort: "medium", images: [] as string[], toolPictureFiles: false, webSearch: false, cwd: "C:/t/call" };
   const args = agyArgs(inv, "C:/t/call/answer-schema.json", "C:/t/call/run-settings.json");
   assert.deepEqual(args.slice(0, 4), ["--input-format", "stream-json", "--output-format", "stream-json"]);
   assert.equal(args[args.indexOf("--model") + 1], "gemini-4-hydrogen-medium");
@@ -215,6 +215,10 @@ test("the run's command line and settings: the prompt on standard input, the ans
   const open = agySettings({ ...inv, images: ["C:/t/call/page-1.png"], webSearch: true, mcpUrl: "http://127.0.0.1:5/abc/mcp" }) as { permissions: { allow: string[]; deny: string[] } };
   assert.deepEqual(open.permissions.allow, ["mcp(ottos/*)", "read_file(*)", "read_url(*)"]);
   assert.deepEqual(open.permissions.deny, ["command(*)", "write_file(*)", "download_url(*)", "execute_url(*)"]);
+  // A call whose tools write their replies' pictures into its folder may read that folder, and no other file.
+  const tools = agySettings({ ...inv, cwd: "C:\\t\\call", toolPictureFiles: true, mcpUrl: "http://127.0.0.1:5/abc/mcp" }) as { permissions: { allow: string[]; deny: string[] } };
+  assert.deepEqual(tools.permissions.allow, ["mcp(ottos/*)", "read_file(C:/t/call)"]);
+  assert.ok(!tools.permissions.deny.includes("read_file(*)") && !tools.permissions.allow.includes("read_file(*)"));
 });
 
 test("a turn's events: tools are counted by the names Claude's have, and a turn with no result has no answer", async () => {

@@ -144,6 +144,7 @@ export function sourceTools(deps: SourceToolsDeps): AppTool[] {
       from: z.number().int().optional().describe("The place to start reading; 0 by default."),
       length: z.number().int().optional().describe("How many characters to read; 6000 by default, at most 12000."),
     },
+    givesPictures: true,
     run: async ({ source, from, length }) => {
       const record = store.record(source);
       const r = record === null || (only !== undefined && record.kind !== only) || !allowed()(record) ? null : readSource(store, source, from, length);
