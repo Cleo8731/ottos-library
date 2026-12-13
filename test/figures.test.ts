@@ -428,6 +428,40 @@ test("figures that wait are drawn, looked at once, and saved beside their note",
   }
 });
 
+test("eight figures are drawn at a time", async () => {
+  const { s, notes } = await library();
+  try {
+    // Six notes of two figures each: twelve wait.
+    for (const id of ["cd-02", "cd-03", "cd-04", "cd-05", "cd-06"]) {
+      await notes.write({ draft: draft(id), by: modelWriter({ model: "test", effort: "none" }), what: `Add ${id}`, why: "A test note.", claims: { claims: [{ id: "c1", basis: { kind: "computed", detail: "2^3 = 8" }, status: "cited" }] }, figures: FIGURES });
+    }
+    const r = rig(s, notes, model((figure) => picture(figure)));
+
+    // Each compile stays open until eight are open and a moment more, so a ninth drawing started beside them would be counted.
+    let open = 0;
+    let most = 0;
+    let release = (): void => undefined;
+    const eightOpen = new Promise<void>((done) => (release = done));
+    const compile = r.compiler.compile;
+    r.compiler.compile = async (tikz) => {
+      open++;
+      most = Math.max(most, open);
+      if (open === 8) setTimeout(release, 50);
+      await Promise.race([eightOpen, new Promise((done) => setTimeout(done, 2000))]);
+      open--;
+      return compile(tikz);
+    };
+    r.figures.kick();
+    await r.figures.idle();
+
+    assert.equal(most, 8);
+    assert.equal(r.figures.view().waiting, 0);
+    assert.equal(r.saved.length, 12);
+  } finally {
+    s.dispose();
+  }
+});
+
 test("a drawing that does not compile goes back once; a second failure is kept with its reason until Draw again", async () => {
   const { s, notes } = await library();
   try {

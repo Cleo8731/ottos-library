@@ -5,7 +5,7 @@
 // A figure waits when its note's figures file names it and no drawing is beside the note. Drawing needs Docker running and the
 // drawing tools in it (tools.ts): while either is missing, figures wait and the view says what they wait on. The app starts a
 // stopped Docker Desktop for a figure only once it has seen the drawing tools in Docker; before that, the user's yes to the
-// tools starts it. Two figures are drawn at a time. Drawing is background work: the usage stop holds it, and an outage of the provider holds it until the
+// tools starts it. Eight figures are drawn at a time. Drawing is background work: the usage stop holds it, and an outage of the provider holds it until the
 // provider's own time or ten minutes. A drawing that fails in a passing way (a dropped connection) is started once more; any
 // other failure is kept with its reason, and the reader offers Draw again.
 import type { CallDeps } from "../calls/call.ts";
@@ -22,8 +22,11 @@ import type { FigureCompiler } from "./compile.ts";
 import { FIGURE_JOB, drawFigure } from "./draw.ts";
 import { TOOLS_STARTING, toolsProgress, type ToolsResult } from "./tools.ts";
 
-/** Figures drawn at the same time. Each is two calls of a minute or two; the note writer runs beside them. */
-const AT_ONCE = 2;
+/**
+ * Figures drawn at the same time (the user, 2026-12-13). A figure takes longer than the note that asks for it, so with fewer the
+ * figures of a course trail its notes by hours. The count is the figures' own: the note writer's runs beside it.
+ */
+const AT_ONCE = 8;
 /** A figure is started at most twice by itself: the first time, and once more after a passing failure. */
 const AUTOMATIC_STARTS = 2;
 /** How long drawing waits after the provider was out of reach, when the provider named no time: the Librarian's own wait. */

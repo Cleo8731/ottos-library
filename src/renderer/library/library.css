@@ -993,9 +993,10 @@
   gap: 16px;
 }
 
+/* The sentence is the panel's name: a sub-heading, in the interface font in both looks. */
 .claim-sentence {
   margin: 0;
-  font: var(--w-title) var(--fs-4) / 1.35 var(--serif);
+  font: 600 var(--fs-4) / 1.35 var(--sans);
 }
 
 /* A sentence of the note inside the panel wraps as ordinary text, even in the quote box, whose source text keeps its own line breaks. */
@@ -1003,13 +1004,8 @@
   white-space: normal;
 }
 
-/* The full stop kept with a formula (math-ties.ts) takes the font of the text around it: the title font in the sentence, the interface
-   font in the list a reasoned claim follows from. */
-.claim-sentence .math-tail {
-  font-family: var(--serif);
-}
-
-.claim-quote .math-tail {
+/* The full stop kept with a formula (math-ties.ts) takes the font of the text around it, which is the interface font in the panel. */
+:is(.claim-sentence, .claim-quote) .math-tail {
   font-family: var(--sans);
 }
 
@@ -1033,6 +1029,11 @@
   background: var(--well);
   font-size: var(--fs-2);
   white-space: pre-wrap;
+}
+
+/* A sum the app worked out is code, in the app's code font. */
+.claim-quote > code {
+  font-family: var(--mono);
 }
 
 .claim-quote mark {
