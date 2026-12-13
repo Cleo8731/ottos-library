@@ -154,11 +154,27 @@ export const studiedBeforeField = z
     'Give this for every section. Whether the learner has studied this section before, judged from their own words (what they say about themselves, and the names and descriptions of their goals): one sentence to them, as "you", saying why you think so ("Your goal says the final tests only Part 4, so you studied Parts 1 to 3 for the earlier exams."), or null when nothing they said shows it.',
   );
 
+/**
+ * A section's chapter, in every planner's answer: only a name on the section (the plan is not nested), so a course may have no
+ * chapters and a section may stand outside one. No number or size is asked of the planner (the user, 2026-12-12). An empty answer
+ * counts as none (`tidySections`).
+ */
+export const chapterField = z
+  .string()
+  .nullable()
+  .optional()
+  .describe(
+    "The chapter this section belongs to: the title of a larger part of the course that brings several sections together, in the same words for every section of that chapter. Null when the section stands outside a chapter, and for every section of a course that has no chapters.",
+  );
+
+/** One section of a planner's answer; `concept` is the kind of concept it holds. */
+const sectionSchema = <C extends z.ZodType>(concept: C) => z.object({ title: z.string().min(2), chapter: chapterField, concepts: z.array(concept).min(1), studiedBefore: studiedBeforeField });
+
 export const planSchema = z.object({
   summary: z.string().min(20).describe("What the course covers and how many concepts it has, in plain words to the learner."),
   references: z.array(z.object({ title: z.string().min(2), url: z.string().min(8) })).min(1).describe("The tables of contents and syllabi you used as references."),
   sections: z
-    .array(z.object({ title: z.string().min(2), concepts: z.array(conceptSchema).min(1), studiedBefore: studiedBeforeField }))
+    .array(sectionSchema(conceptSchema))
     .min(1)
     .describe("The sections in teaching order, each with its concepts in teaching order."),
   forwardLinks: z
@@ -188,7 +204,7 @@ const additionSchema = conceptSchema.omit({ passages: true, existingNote: true, 
 
 const pageSections = (min: number) =>
   z
-    .array(z.object({ title: z.string().min(2), concepts: z.array(pageConceptSchema).min(1), studiedBefore: studiedBeforeField }))
+    .array(sectionSchema(pageConceptSchema))
     .min(min)
     .describe("The concepts the user's pages teach, in sections, in teaching order: what builds on what, following the pages' own order where that works.");
 
@@ -222,7 +238,7 @@ export const moreConceptsSchema = z.object({
 export const taughtMoreSchema = z.object({
   summary: z.string().min(10).describe("What the new concepts are and why the learner's input called for them, in plain words to the learner; or that the input brings nothing the course lacks."),
   sections: z
-    .array(z.object({ title: z.string().min(2), concepts: z.array(conceptSchema).min(1), studiedBefore: studiedBeforeField }))
+    .array(sectionSchema(conceptSchema))
     .describe("The new concepts, in sections in teaching order. Empty when the input brings nothing new."),
   padding: ownFileSifting.padding,
   unsure: ownFileSifting.unsure,
@@ -327,6 +343,52 @@ export function prerequisiteLoop(concepts: readonly Pick<PlanConcept, "key" | "p
 
 const normName = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
 
+/**
+ * The titles that two or more sections of a plan share, each once, as the first of them wrote it. The app tells a course's sections
+ * apart by their titles (the "Studied before" ticks, a goal's scope, Practice's sections), so two sections with one title would be
+ * taken for one.
+ */
+export function sharedSectionTitles(plan: Pick<CoursePlan, "sections">): string[] {
+  const first = new Map<string, string>();
+  const shared = new Set<string>();
+  for (const s of plan.sections) {
+    const name = normName(s.title);
+    if (first.has(name)) shared.add(first.get(name) as string);
+    else first.set(name, s.title);
+  }
+  return [...shared];
+}
+
+/** A course's sections as a later plan must meet them: each section's title and chapter, by the title in lower case. */
+export type KnownSections = ReadonlyMap<string, { title: string; chapter: string | null }>;
+
+/** The sections a course has, for `tidySections`: the first to name a title wins. */
+export function knownSections(sections: readonly { title: string; chapter?: string | null | undefined }[]): KnownSections {
+  const known = new Map<string, { title: string; chapter: string | null }>();
+  for (const s of sections) if (!known.has(normName(s.title))) known.set(normName(s.title), { title: s.title, chapter: s.chapter ?? null });
+  return known;
+}
+
+/**
+ * A plan with its chapters' names made tidy, before it is kept: a chapter's name has no space around it, an empty one is none, and
+ * one chapter is spelled one way (as it was first written, in the course or in this plan). A section the course already has
+ * (`course`: a plan for concepts added later joins such a section by giving its title) keeps the course's title and chapter, so what
+ * the learner said yes to is not regrouped. Nothing else is changed, and no section is moved.
+ */
+export function tidySections(plan: CoursePlan, course: KnownSections = new Map()): CoursePlan {
+  const spelling = new Map<string, string>();
+  for (const s of course.values()) if (s.chapter !== null && !spelling.has(normName(s.chapter))) spelling.set(normName(s.chapter), s.chapter);
+  const sections = plan.sections.map((s) => {
+    const had = course.get(normName(s.title));
+    if (had !== undefined) return { ...s, title: had.title, chapter: had.chapter };
+    const chapter = (s.chapter ?? "").trim();
+    if (chapter === "") return { ...s, chapter: null };
+    if (!spelling.has(normName(chapter))) spelling.set(normName(chapter), chapter);
+    return { ...s, chapter: spelling.get(normName(chapter)) as string };
+  });
+  return { ...plan, sections };
+}
+
 /** The Library's notes by the names a concept can match them by: each note's title and main term, lower-cased. */
 export function libraryNames(ctx: PlanCheckContext): Map<string, string[]> {
   const byName = new Map<string, string[]>();
@@ -384,6 +446,9 @@ export function planProblems(plan: CoursePlan, ctx: PlanCheckContext, lenient = 
     problems.push(`The plan has ${concepts.length} concepts; it must have between ${ctx.size.min} and ${ctx.size.max}.`);
   }
   problems.push(...planRunawayProblems(plan));
+  for (const title of sharedSectionTitles(plan)) {
+    problems.push(`Two sections are titled "${title}". The app tells a course's sections apart by their titles: give each section its own title, or put their concepts in one section.`);
+  }
 
   const library = libraryNames(ctx);
   const takenTitles = new Map([...(ctx.taken ?? [])].map(([key, title]) => [title.trim().toLowerCase(), title]));

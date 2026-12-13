@@ -15,12 +15,34 @@ export function sectionOfConcepts(db: StudyDb, subject: string): Map<string, str
   return map;
 }
 
+/**
+ * Every section the course's plans name, in their order, each with its chapter (null when it stands outside one): the course's own
+ * plan first, then the plans for later concepts the user said yes to. A section that a later plan names again counts once, as it
+ * was first named, so what the user said yes to is never regrouped.
+ */
+export function plannedSections(db: StudyDb, subject: string): { title: string; chapter: string | null }[] {
+  const sections: { title: string; chapter: string | null }[] = [];
+  const seen = new Set<string>();
+  const take = (planned: { title: string; chapter?: string | null | undefined }[] | undefined): void => {
+    for (const s of planned ?? []) {
+      if (seen.has(s.title)) continue;
+      seen.add(s.title);
+      sections.push({ title: s.title, chapter: s.chapter ?? null });
+    }
+  };
+  take(planRow(db, subject)?.plan?.sections);
+  for (const more of moreRows(db, subject)) if (more.status === "approved") take(more.plan?.sections);
+  return sections;
+}
+
 /** The fallback section for a concept no plan section holds (a recommended addition of an imported course). */
 export const OTHER_SECTION = "Other concepts";
 
 /** One section of a course with the concepts it holds now, in teaching order. */
 export interface CourseSection {
   title: string;
+  /** The chapter the section belongs to, or null when it stands outside one. */
+  chapter: string | null;
   concepts: { key: string; title: string }[];
 }
 
@@ -30,12 +52,13 @@ export interface CourseSection {
  */
 export function courseSections(db: StudyDb, subject: string): CourseSection[] {
   const sectionOf = sectionOfConcepts(db, subject);
+  const chapterOf = new Map(plannedSections(db, subject).map((s) => [s.title, s.chapter]));
   const sections: CourseSection[] = [];
   for (const c of conceptRows(db, subject)) {
     if (c.status === "dropped") continue;
     const title = sectionOf.get(c.key) ?? OTHER_SECTION;
     let section = sections.find((s) => s.title === title);
-    if (section === undefined) sections.push((section = { title, concepts: [] }));
+    if (section === undefined) sections.push((section = { title, chapter: chapterOf.get(title) ?? null, concepts: [] }));
     section.concepts.push({ key: c.key, title: c.title });
   }
   return sections;

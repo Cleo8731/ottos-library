@@ -24,11 +24,11 @@ import { sourceTools } from "../sources/tools.ts";
 import { studyDayOf } from "../study-day.ts";
 import type { CoursePlan, PlanAddition, PlanConcept, PlanEdits, PlanRepairs, RefineMarks } from "../../shared/courses.ts";
 import { gapLines, type GapSetting } from "./gap-material.ts";
-import { SHARED_RULES, type CourseSoFar } from "./imported.ts";
+import { PLACING_RULE, SHARED_RULES, soFarConceptLines, type CourseSoFar } from "./imported.ts";
 import { importedPlanOf, importedPlanSchema, libraryChecks, planProblems, planRunawayProblems, planSchema, taughtMoreSchema, conceptsOf, type PlanCheckContext } from "./plan.ts";
 import type { AppTool } from "../calls/app-tools.ts";
 import { LIBRARY_INDEX_HEADING, MOVES_RULES, indexLines } from "./library-index.ts";
-import { PATTERN_RULE, type LibraryIndexEntry } from "./planner.ts";
+import { PATTERN_RULE, SECTIONS_RULE, type LibraryIndexEntry } from "./planner.ts";
 import { RepairLog, renameKey, repairPlan, repairedPlan, settle, type PlanCallResult } from "./repair.ts";
 import { SIFTING_RULES, goalLines, type PromptGoal } from "./sifting.ts";
 
@@ -89,6 +89,7 @@ const CHANGE_RULES = `How you refine:
 - A concept with "droppedByLearner": true was dropped by the learner. Keep it in the plan, exactly as it is. Only if the learner's words clearly ask for it back, put its key in putBack.
 - A depth the learner chose is already in the plan: do not argue with it.
 - Keep the sections in teaching order, and put each new concept where it belongs in the order, not at the end by default.
+- Keep the plan's sections and chapters as they are, each section with the same title and the same "chapter", unless the learner's input asks for another arrangement or what you add needs one.
 - "summary" describes the plan as it now stands. "whatChanged" is one or two plain sentences to the learner, as "you": what you did with their input (what you added or filled in from their files, what you merged, changed or removed, and what you left alone because the plan already had it).`;
 
 const ADD_RULES = `How you add:
@@ -124,7 +125,7 @@ export function currentPlanJson({ plan, edits }: CurrentPlan): string {
   return JSON.stringify(
     {
       summary: plan.summary,
-      sections: plan.sections.map((s) => ({ title: s.title, concepts: s.concepts.map((c) => conceptJson(c, edits, dropped.has(c.key) ? { droppedByLearner: true } : {})) })),
+      sections: plan.sections.map((s) => ({ title: s.title, chapter: s.chapter ?? null, concepts: s.concepts.map((c) => conceptJson(c, edits, dropped.has(c.key) ? { droppedByLearner: true } : {})) })),
       ...(plan.additions === undefined || plan.additions.length === 0
         ? {}
         : { additions: plan.additions.map((a) => conceptJson(a, edits, { reason: a.reason, learnerTicked: edits.added.includes(a.key) })) }),
@@ -159,8 +160,8 @@ function requestLines(input: Pick<RefineInput, "learner" | "goals" | "text" | "n
 const libraryLines = (index: readonly LibraryIndexEntry[]): string[] => [LIBRARY_INDEX_HEADING, indexLines(index)];
 
 const soFarLines = (soFar: CourseSoFar): string[] => [
-  "The concepts the course already has (written or waiting to be written; the key is what a prerequisite names):",
-  soFar.concepts.length === 0 ? "(none)" : soFar.concepts.map((c) => `- ${c.key}: ${c.title}. ${c.idea}`).join("\n"),
+  "The concepts the course already has, under its sections (written or waiting to be written; the key is what a prerequisite names):",
+  ...soFarConceptLines(soFar),
   ...(soFar.leftOut.length === 0 ? [] : ["", "The learner left these out earlier (do not offer them again unless their request asks for them):", ...soFar.leftOut.map((t) => `- ${t}`)]),
   "",
 ];
@@ -184,7 +185,7 @@ export function refinePrompt(input: RefineInput): string {
     lines.push(`THIS IS A SMALL TEST RUN. The plan may have up to ${input.maxConcepts} concepts after your refine (it has ${conceptsOf(input.current.plan).length} now): add only the few concepts the input needs. Keep the plan short but complete in every field.`, "");
   }
   if (input.soFar !== undefined) {
-    lines.push("This plan is for later concepts, which join a course that is already approved. It never repeats a concept of the course.", ...soFarLines(input.soFar));
+    lines.push("This plan is for later concepts, which join a course that is already approved. It never repeats a concept of the course.", PLACING_RULE, "", ...soFarLines(input.soFar));
   }
   lines.push(...libraryLines(input.index), "");
   lines.push("The current plan, with the learner's own changes to it applied (JSON):", currentPlanJson(input.current));
@@ -204,7 +205,7 @@ function systemChange(imported: boolean, newFiles: boolean): string {
 1. Read the learner's request with care. If they gave new files, read each in full with search_sources and read_source: they are the learner's own material, so use their passages for every concept they cover, and use the web only for what they leave out. Files the request calls gap files are the exception: the request says how to use them.
 2. Compare what the files and the request teach with the current plan, and refine it. You may use WebSearch and save_page, as the first planner did, for what you add; save only pages you need.
 3. Give the refined plan by calling the output tool.`;
-  const rest = imported ? `${SHARED_RULES.replace(/^How you plan:/, "How you plan the concepts and the gaps:")}` : `${PATTERN_RULE}\n\n${MOVES_RULES}`;
+  const rest = imported ? `${SHARED_RULES.replace(/^How you plan:/, "How you plan the concepts and the gaps:")}` : `${SECTIONS_RULE}\n\n${PATTERN_RULE}\n\n${MOVES_RULES}`;
   const sifting = newFiles ? `\n\n${SIFTING_RULES}\n- In a refine, "padding" and "unsure" are only for the new files. Do not list passages of the earlier files; the app keeps what was found in them. An unsure passage names a concept of your refined plan.` : "";
   return `${intro}\n\n${how}\n\n${CHANGE_RULES}\n\n${rest}${sifting}`;
 }
@@ -373,6 +374,10 @@ How you work:
 3. Give the result by calling the output tool.
 
 ${ADD_RULES}
+
+${PLACING_RULE}
+
+${SECTIONS_RULE}
 
 ${PATTERN_RULE}
 

@@ -32,11 +32,11 @@ import { DEPTHS } from "../../shared/courses.ts";
 import { nextShells, nextToAsk, pendingNotes, shellsToRelease, unwrittenNeededBy, waitingFor } from "./ahead.ts";
 import { importedSize, runImportedPlanner, runMorePlanner, type CourseSoFar } from "./imported.ts";
 import { libraryIndex, readNoteTool } from "./library-index.ts";
-import { conceptsOf, conceptsToWrite } from "./plan.ts";
+import { conceptsOf, conceptsToWrite, knownSections, tidySections } from "./plan.ts";
 import { runPlanner, planSize, type PlanSize } from "./planner.ts";
 import { carriedEdits, mergedPlan, refineMarks, runRefine as runRefinePlanner, runTaughtMore } from "./refine.ts";
 import { choicesOf, goalsForCourse, type PassageNote, type PromptGoal } from "./sifting.ts";
-import { courseSections } from "./sections.ts";
+import { OTHER_SECTION, courseSections, plannedSections } from "./sections.ts";
 import { markConceptStudied, markStudied, startIfStudied, studiedConceptKeys, studiedMarks } from "./studied.ts";
 import { setInClass, startIfInClass, type ClassEffect } from "./in-class.ts";
 import { classCourses } from "../learner.ts";
@@ -1086,9 +1086,10 @@ export class Librarian {
     if (result.ok) {
       // The files this plan read are the ones given to it; a file that comes later is for a refine, or (an imported course) a plan of its own.
       const pages = own.map((p) => p.id);
-      savePlanReady(this.o.db, subject, { plan: result.value, callId: result.callId, pages, repairs: result.repairs, at: this.clock() });
-      this.o.onPlanReady?.(subject, result.value);
-      logEvent(this.o.db, "course_plan_ready", { subject, concepts: conceptsOf(result.value).length, additions: (result.value.additions ?? []).length, repaired: result.repairs?.problems.length ?? 0 }, this.clock);
+      const plan = tidySections(result.value);
+      savePlanReady(this.o.db, subject, { plan, callId: result.callId, pages, repairs: result.repairs, at: this.clock() });
+      this.o.onPlanReady?.(subject, plan);
+      logEvent(this.o.db, "course_plan_ready", { subject, concepts: conceptsOf(plan).length, additions: (plan.additions ?? []).length, repaired: result.repairs?.problems.length ?? 0 }, this.clock);
       return;
     }
     updatePlan(this.o.db, subject, { status: "failed", note: `The course plan did not work out. ${this.longJobFailure(result, "Plan again")}` });
@@ -1135,9 +1136,11 @@ export class Librarian {
         return;
       }
       // Nothing new means no concept, no addition and (as each unsure passage names a concept) nothing to ask.
-      const nothing = conceptsOf(result.value).length === 0 && (result.value.additions ?? []).length === 0;
-      updateMore(this.o.db, id, { status: nothing ? "nothing" : "ready", plan: result.value, callId: result.callId, plannedAt: this.clock(), note: null, repairs: repairsOrNull(result.repairs) });
-      logEvent(this.o.db, "course_more_ready", { subject, concepts: conceptsOf(result.value).length, additions: (result.value.additions ?? []).length, repaired: result.repairs?.problems.length ?? 0 }, this.clock);
+      // A new concept may join a section the course has: that section keeps the title and the chapter the user said yes to.
+      const plan = tidySections(result.value, knownSections(plannedSections(this.o.db, subject)));
+      const nothing = conceptsOf(plan).length === 0 && (plan.additions ?? []).length === 0;
+      updateMore(this.o.db, id, { status: nothing ? "nothing" : "ready", plan, callId: result.callId, plannedAt: this.clock(), note: null, repairs: repairsOrNull(result.repairs) });
+      logEvent(this.o.db, "course_more_ready", { subject, concepts: conceptsOf(plan).length, additions: (plan.additions ?? []).length, repaired: result.repairs?.problems.length ?? 0 }, this.clock);
       return;
     }
     const plain = row.text.trim() === "";
@@ -1197,7 +1200,7 @@ export class Librarian {
         updateRefine(this.o.db, id, { status: "failed", note: "The plan changed while the refine ran, so nothing was changed. Your files stay as sources.", finishedAt: this.clock() });
         return;
       }
-      const plan = mergedPlan(now.plan, result.value.plan);
+      const plan = tidySections(mergedPlan(now.plan, result.value.plan), refine.target === "more" ? knownSections(plannedSections(this.o.db, subject)) : undefined);
       const edits = carriedEdits(now.edits, plan, result.value.putBack);
       const marks = refineMarks({ plan: now.plan, edits: now.edits }, plan, result.value.whatChanged);
       const pages = [...new Set([...now.pages, ...refine.sources])];
@@ -1226,6 +1229,10 @@ export class Librarian {
     for (const r of rows) if (r.status === "dropped") leftOut.push(r.title);
     return {
       concepts: rows.filter((r) => r.status !== "dropped").map((r) => ({ key: r.key, title: r.title, idea: r.entry.idea })),
+      // A concept no section holds (a recommended addition) is listed after the sections, not under a section of its own.
+      sections: courseSections(this.o.db, subject)
+        .filter((s) => s.title !== OTHER_SECTION)
+        .map((s) => ({ title: s.title, chapter: s.chapter, keys: s.concepts.map((c) => c.key) })),
       leftOut,
     };
   }

@@ -106,10 +106,12 @@ function conceptOf(c: Seed, extra: Partial<PlanConcept> = {}): PlanConcept {
   };
 }
 
-const SECTIONS: Record<string, { title: string; concepts: Seed[] }[]> = {
+const SECTIONS: Record<string, { title: string; chapter?: string; concepts: Seed[] }[]> = {
+  // The first two sections are one chapter and the third stands outside a chapter, so a page shows both.
   cd: [
     {
       title: "Searching",
+      chapter: "Arrays and lookups",
       concepts: [
         { key: "arrays", title: "Arrays", depth: "Understand", idea: "An array keeps items side by side so any position is read in one step." },
         { key: "binary-search", title: "Binary search", depth: "Apply", idea: "Binary search finds an item in a sorted list by halving the range.", insight: "A sorted order says which half cannot hold the item.", prerequisites: ["arrays"] },
@@ -118,6 +120,7 @@ const SECTIONS: Record<string, { title: string; concepts: Seed[] }[]> = {
     },
     {
       title: "Windows and hashing",
+      chapter: "Arrays and lookups",
       concepts: [
         { key: "sliding-window", title: "Sliding window", depth: "Apply", idea: "A window slides over a sequence, keeping a running answer.", insight: "Add the new item, drop the old one, never start over.", prerequisites: ["arrays"] },
         { key: "hash-map", title: "Hash map", depth: "Recognize", idea: "A hash map turns a key into a position so a lookup takes one step." },
@@ -160,7 +163,7 @@ function planOf(subject: string, summary: string, over: Partial<CoursePlan> = {}
       { title: "A university syllabus for this subject", url: "https://example.edu/syllabus" },
       { title: "A textbook's table of contents", url: "https://example.org/book/contents" },
     ],
-    sections: (SECTIONS[subject] ?? SECTIONS["cd"] ?? []).map((s) => ({ title: s.title, concepts: s.concepts.map((c) => conceptOf(c)) })),
+    sections: (SECTIONS[subject] ?? SECTIONS["cd"] ?? []).map((s) => ({ title: s.title, ...(s.chapter === undefined ? {} : { chapter: s.chapter }), concepts: s.concepts.map((c) => conceptOf(c)) })),
     forwardLinks: [{ earlier: "arrays", later: "binary-search", detail: "The array is indexed from 0, and the examples keep that." }],
     ...over,
   };

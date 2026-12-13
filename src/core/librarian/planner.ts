@@ -69,6 +69,13 @@ export interface PlannerDeps {
 /** The rule for the planner's "Studied before" marks on sections (M27), for every planner. */
 export const STUDIED_RULE = `Studied before. Mark each section the learner has already studied, judged from their own words: what they say about themselves, and their goals' names and descriptions. For example, a goal that says the final exam tests only the last part of a course means the learner studied the earlier parts for the earlier exams. A marked section gets one sentence to the learner, as "you", saying why; every other section gets null, and so does every section when nothing they said shows it. A marked section is still planned in full, at the same depths, and its notes are written: its ideas start as known instead of with a lesson, Review asks about them later, and Practice starts them partway up. The learner can change each mark. Where the material comes in parts (Part 1, Part 2, or the topics of one exam), keep each part's ideas in sections of their own, so a mark can name a part.`;
 
+/**
+ * What a section and a chapter are for, for every planner. It gives purposes only: no number, no size and no rule to follow a
+ * source's own names or numbering, since a course may be drawn from several sources or from none (the user, 2026-12-12). The one
+ * thing asked for the app's sake is that no two sections share a title; the plan's check holds the planner to it (plan.ts).
+ */
+export const SECTIONS_RULE = `Sections and chapters. A section holds closely related ideas that the learner would naturally study or revise together, under a clear name they would recognise. Where the course has larger parts that bring several sections together, you may group those sections into chapters: a chapter is a part of the course the learner might want to find their way to, revise, or prepare for as a whole. Give each of its sections the chapter's title in "chapter", in the same words every time, and list a chapter's sections one after another: a chapter is one stretch of the course. A course may have no chapters, and a section may stand outside a chapter; its "chapter" is then null. There is no right number or size for sections or for chapters: choose what fits this course and its material. Where the sources' own names and arrangement help the learner, keep them; when you draw on several sources, bring their material together into one coherent course. The sections are always in teaching order, and however you arrange the course, it holds everything it is meant to cover. Give every section a title of its own: the app tells a course's sections apart by their titles.`;
+
 const SYSTEM = `You are the course planner of a personal study app. You plan one whole course for one learner, the way the author of a good textbook plans it: you decide which ideas the course teaches, in which order, and how deeply, and you find the trusted pages the notes will be written from.
 
 How you work:
@@ -90,6 +97,8 @@ How you plan:
 - Never narrow the course on a guess. Leave an idea out only when the learner's own words about what they want to learn say so. When you cannot tell whether their words are about what to cover or about how well to know it, keep the idea: the learner drops what they do not want on the page where they say yes.
 - An idea the learner already knows is still planned; the "Studied before" marks below say what they know.
 - Serve the learner's goals, first the ones marked for this course when some are: they set each concept's depth and what is stressed, and where goals compete, the first goal wins.
+
+${SECTIONS_RULE}
 
 ${STUDIED_RULE}
 

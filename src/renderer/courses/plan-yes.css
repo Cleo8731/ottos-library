@@ -237,6 +237,7 @@
   --head-h: 40px;
   /* The fills of the head and of a section's row, each solid. */
   --head-fill: color-mix(in srgb, var(--ink) 7%, var(--pop));
+  --chapter-fill: color-mix(in srgb, var(--ink) 5%, var(--pop));
   --band-fill: color-mix(in srgb, var(--ink) 3%, var(--pop));
   /* Where a name starts: after the room of a chevron. */
   --name-start: calc(var(--s3) + 16px + var(--s2));
@@ -333,16 +334,39 @@
 }
 
 .plan-table.grouped thead .plan-col-name,
-.plan-table .plan-section-row > .plan-name {
+.plan-table .plan-chapter-row > .plan-name {
   padding-left: var(--s3);
 }
 
+/* A section inside a chapter starts where the chapter's name does, after the room of the chapter's chevron; its concepts move with it. */
+.plan-table tbody.in-chapter {
+  --inset: calc(16px + var(--s2));
+}
+
+.plan-table .plan-section-row > .plan-name {
+  padding-left: calc(var(--s3) + var(--inset, 0px));
+}
+
 .plan-table.grouped .plan-item-row > .plan-name {
-  padding-left: calc(var(--name-start) + var(--s6));
+  padding-left: calc(var(--name-start) + var(--s6) + var(--inset, 0px));
 }
 
 .plan-table .name {
   overflow-wrap: anywhere;
+}
+
+/* ---- A chapter: a heading row over its sections. It stands over them, so its name is as heavy as the head's and its fill is
+   between the head's and a section's. It stays under the head until the row of the section the user is in takes that place. ---- */
+
+.plan-table .plan-chapter-row > * {
+  position: sticky;
+  top: calc(var(--plan-bar-h) + var(--head-h) - 2px);
+  z-index: 2;
+  background-color: var(--chapter-fill);
+}
+
+.plan-chapter-row .name {
+  font-weight: 700;
 }
 
 /* ---- A section: a sub-heading row, which stays under the head while its concepts scroll ---- */

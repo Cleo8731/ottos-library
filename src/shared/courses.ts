@@ -55,6 +55,12 @@ export interface PlanConcept {
 
 export interface PlanSection {
   title: string;
+  /**
+   * The chapter the section belongs to: the title of a larger part of the course that brings several sections together. Null or
+   * absent when the section stands outside a chapter; a course may have no chapters at all. A chapter is only this name on its
+   * sections: the section stays the unit the rest of the app works with (the user, 2026-12-12).
+   */
+  chapter?: string | null | undefined;
   /** In teaching order. */
   concepts: PlanConcept[];
   /**
@@ -62,6 +68,43 @@ export interface PlanSection {
    * parts of a course that earlier exams covered); null or absent when not. The yes page shows it as a tick the user can change.
    */
   studiedBefore?: string | null | undefined;
+}
+
+/** Sections that stand together in a course's order: the sections of one chapter, or one section that stands outside a chapter. */
+export interface ChapterRun<T> {
+  /** The chapter's title; null for a section outside a chapter (the run then holds that one section). */
+  chapter: string | null;
+  /** Whether a chapter of this title came earlier in the course: this run is the chapter again, further on. */
+  again: boolean;
+  /** A key that tells this run from every other run of the course, and stays the same while the course's sections do. */
+  key: string;
+  sections: T[];
+}
+
+/**
+ * A course's sections under their chapters, in the course's own order. The order is the teaching order and is never changed to
+ * bring a chapter's sections together: a chapter whose sections do not all stand together comes back as a run of its own, marked
+ * `again`. That happens when concepts added later join a chapter the course has passed.
+ */
+export function chapterRuns<T extends { chapter?: string | null | undefined }>(sections: readonly T[]): ChapterRun<T>[] {
+  const runs: ChapterRun<T>[] = [];
+  const seen = new Map<string, number>();
+  sections.forEach((section, i) => {
+    const chapter = section.chapter ?? null;
+    const last = runs[runs.length - 1];
+    if (chapter !== null && last !== undefined && last.chapter === chapter) {
+      last.sections.push(section);
+      return;
+    }
+    if (chapter === null) {
+      runs.push({ chapter, again: false, key: `section-${i}`, sections: [section] });
+      return;
+    }
+    const times = seen.get(chapter) ?? 0;
+    seen.set(chapter, times + 1);
+    runs.push({ chapter, again: times > 0, key: times === 0 ? chapter : `${chapter}#${times + 1}`, sections: [section] });
+  });
+  return runs;
 }
 
 /** A detail an earlier concept deliberately sets up for a later one (M28.3). */
@@ -264,6 +307,8 @@ export interface UnsureView {
 
 export interface SectionView {
   title: string;
+  /** The chapter the section belongs to, or null when it stands outside one. */
+  chapter: string | null;
   concepts: ConceptView[];
   /** Whether every concept the section keeps is ticked "Studied before". */
   studied: boolean;

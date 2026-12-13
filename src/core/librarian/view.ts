@@ -113,6 +113,7 @@ function planPartView(
       const ticks = s.concepts.filter((c) => !dropped.has(c.key)).map((c) => studiedTick(s, c.key, edits));
       return {
       title: s.title,
+      chapter: s.chapter ?? null,
       studied: ticks.length > 0 && ticks.every((t) => t),
       studiedSome: ticks.some((t) => t) && !ticks.every((t) => t),
       concepts: s.concepts.map((c): ConceptView => ({

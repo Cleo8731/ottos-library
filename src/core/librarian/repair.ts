@@ -9,10 +9,12 @@
 //   when it repeats another concept of the plan under the same key and title (the two are joined);
 // - a link that cannot be true (a prerequisite naming nothing, a passage of an unknown page, a
 //   forward link that goes backwards) is removed, and the concept keeps everything else;
+// - a section with the title of an earlier section is joined to it when the two stand together, and is given a title of its own
+//   otherwise (the app tells sections apart by their titles), so no section is moved out of the teaching order;
 // - a plan with more concepts than the guard is kept whole, with one line saying so.
 // After the repairs the plan must pass the same checks as any plan, or it is not repaired at all.
 import type { CallResult } from "../calls/call.ts";
-import type { CoursePlan, PlanAddition, PlanConcept, PlanPassage, PlanRepairs } from "../../shared/courses.ts";
+import type { CoursePlan, PlanAddition, PlanConcept, PlanPassage, PlanRepairs, PlanSection } from "../../shared/courses.ts";
 import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
 import { conceptsOf, libraryNames, planProblems, prerequisiteLoop, unnamedLookAlikes, type PlanCheckContext } from "./plan.ts";
 
@@ -68,6 +70,7 @@ export function repairPlan(input: CoursePlan, ctx: PlanCheckContext, log: Repair
   // A malformed note id in the Library is not the plan's fault, and no repair of the plan fixes it.
   if ([...ctx.existing.keys()].some((id) => !NOTE_ID_PATTERN.test(id))) return null;
   const plan = structuredClone(input);
+  fixSectionTitles(plan, log);
   removeCopiesOfKnownConcepts(plan, ctx, log);
   fixKeys(plan, ctx, log);
   fixConcepts(plan, ctx, log);
@@ -103,6 +106,41 @@ export function settle<T>(result: CallResult<T>, repair: (answer: T) => { answer
 export function repairedPlan(plan: CoursePlan, ctx: PlanCheckContext, log = new RepairLog()): { plan: CoursePlan; repairs: PlanRepairs } | null {
   const repaired = repairPlan(plan, ctx, log);
   return repaired === null ? null : { plan: repaired, repairs: log.repairs(repaired) };
+}
+
+/**
+ * Two sections with one title. When the second stands right after the first, in the same chapter, the planner wrote one section in
+ * two pieces, and they are joined. Otherwise they are two sections, and the second gets a title of its own: its chapter's name
+ * after it when that tells the two apart, or a number. No concept is moved, so the teaching order stays as planned.
+ */
+function fixSectionTitles(plan: CoursePlan, log: RepairLog): void {
+  const taken = new Set(plan.sections.map((s) => norm(s.title)));
+  const first = new Map<string, PlanSection>();
+  const kept: PlanSection[] = [];
+  for (const s of plan.sections) {
+    const earlier = first.get(norm(s.title));
+    const last = kept[kept.length - 1];
+    if (earlier === undefined) {
+      first.set(norm(s.title), s);
+      kept.push(s);
+    } else if (earlier === last && norm(earlier.chapter ?? "") === norm(s.chapter ?? "")) {
+      earlier.concepts.push(...s.concepts);
+      earlier.studiedBefore = earlier.studiedBefore ?? s.studiedBefore;
+      log.say(`The plan listed the section ${quote(s.title)} twice in a row. The app joined the two.`);
+    } else {
+      const old = s.title;
+      const chapter = (s.chapter ?? "").trim();
+      const byChapter = `${old} (${chapter})`;
+      let title = chapter !== "" && norm(earlier.chapter ?? "") !== norm(chapter) && !taken.has(norm(byChapter)) ? byChapter : "";
+      for (let n = 2; title === ""; n++) if (!taken.has(norm(`${old} (${n})`))) title = `${old} (${n})`;
+      s.title = title;
+      taken.add(norm(title));
+      first.set(norm(title), s);
+      kept.push(s);
+      log.say(`Two sections were both named ${quote(old)}. The app named the second one ${quote(title)}, so the two can be told apart.`);
+    }
+  }
+  plan.sections = kept;
 }
 
 /**

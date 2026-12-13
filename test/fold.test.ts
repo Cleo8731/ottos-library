@@ -45,8 +45,8 @@ const plan = (extra: Partial<PlanPartView> = {}): PlanPartView => ({
   summary: "A course.",
   references: [],
   sections: [
-    { title: "Basics", concepts: [concept("a", { dropped: true }), concept("b", { mark: "new", studied: true }), concept("c", { fixed: true })], studied: false, studiedSome: true },
-    { title: "Patterns", concepts: [concept("d")], studied: false, studiedSome: false },
+    { title: "Basics", chapter: null, concepts: [concept("a", { dropped: true }), concept("b", { mark: "new", studied: true }), concept("c", { fixed: true })], studied: false, studiedSome: true },
+    { title: "Patterns", chapter: null, concepts: [concept("d")], studied: false, studiedSome: false },
   ],
   additions: [],
   unsure: [],
@@ -107,14 +107,39 @@ test("a collapsed section hides its concepts and takes the state of what it hide
 test("a section's own state shows on its row while it is expanded: new when all it keeps is new, dropped when it keeps nothing", () => {
   const page = html("t2", {
     sections: [
-      { title: "Fresh", concepts: [concept("n", { mark: "new" })], studied: false, studiedSome: false },
-      { title: "Gone", concepts: [concept("g", { dropped: true })], studied: false, studiedSome: false },
+      { title: "Fresh", chapter: null, concepts: [concept("n", { mark: "new" })], studied: false, studiedSome: false },
+      { title: "Gone", chapter: null, concepts: [concept("g", { dropped: true })], studied: false, studiedSome: false },
     ],
   });
   assert.match(page, /Fresh<\/span><span class="plan-count">\(1\)<\/span><span class="tag row-state" data-tone="new">New<\/span>/);
   assert.match(page, /<tr class="plan-section-row is-dropped">.*Gone<\/span><span class="plan-count">\(0\)<\/span><span class="tag row-state" data-tone="bad">Dropped<\/span>/);
   assert.ok(!page.includes('aria-label="Studied before: all of Gone"'), "a dropped section has nothing left to set but the box that puts it back");
   assert.match(page, /aria-label="Drop all of Gone" checked=""/);
+});
+
+test("a plan with chapters: a chapter is a heading row over its sections, counts what they keep, and stands for what it hides when collapsed", () => {
+  const sections = [
+    { title: "Loops", chapter: "Basics", concepts: [concept("a", { studied: true }), concept("b", { fixed: true })], studied: false, studiedSome: true },
+    { title: "Functions", chapter: "Basics", concepts: [concept("c")], studied: false, studiedSome: false },
+    { title: "Wrap-up", chapter: null, concepts: [concept("d")], studied: false, studiedSome: false },
+    { title: "More loops", chapter: "Basics", concepts: [concept("e")], studied: false, studiedSome: false },
+  ];
+  let page = html("t5", { sections });
+  assert.ok(page.includes("Chapter / Section / Concept"), "the head names all three levels");
+  assert.match(page, /aria-label="Collapse all chapters and sections"/);
+  assert.match(page, /<tr class="plan-chapter-row">.*?Basics<\/span><span class="plan-count">\(3\)<\/span><\/button>/, "a chapter counts the concepts its sections keep, and leaves a concept's state to its row");
+  assert.match(page, /aria-label="Studied before: all of the chapter Basics" aria-checked="mixed"/, "a chapter with some concepts ticked shows a dash");
+  assert.ok(page.includes('aria-label="Drop all of the chapter Basics"'));
+  assert.equal((page.match(/<tbody class="in-chapter">/g) ?? []).length, 3, "a chapter's sections are set inside it; a section outside a chapter is not");
+  assert.ok(page.indexOf("Wrap-up") < page.indexOf("More loops"), "the teaching order is kept: a chapter is not brought together over a section between its parts");
+  assert.match(page, /Basics \(continued\)<\/span><span class="plan-count">\(1\)/, "a chapter that comes back says it is the same one, further on");
+  assert.match(page, /All sections<span class="plan-count">\(5\)/);
+
+  setFolds(["plan/t5/course/collapsed-chapter/Basics"], true);
+  page = html("t5", { sections });
+  assert.ok(!page.includes(">Loops<") && !page.includes(">Functions<") && !page.includes("Title of a"), "a collapsed chapter hides its sections");
+  assert.ok(page.includes(">Wrap-up<") && page.includes(">More loops<"), "the rest stays expanded");
+  assert.match(page, /<tr class="plan-chapter-row">.*?Basics<\/span><span class="plan-count">\(3\)<\/span><span class="tag row-state" data-tone="due">Repaired<\/span>/, "the chapter's row stands for the repaired concept it hides");
 });
 
 test("the other parts of a plan are tabs of the same rank, each kept on the page; what a refine did is a banner", () => {

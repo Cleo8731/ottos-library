@@ -11,13 +11,15 @@
 // banner over the tabs that the user can put away.
 //
 // The proposal is a table with a line between every row and every column. A section is a sub-heading row; its concepts are rows set
-// inside it. The table's last row sets "Studied before?" for every concept. Each column says what it holds once, in its head, with a
+// inside it. Where the plan groups sections into chapters, a chapter is a heading row over its sections, which are set inside it; a
+// section outside a chapter stands beside the chapters. The table's last row sets "Studied before?" for every concept. Each column says what it holds once, in its head, with a
 // "?" where the values need explaining. A concept's row holds
 // nothing more to open: its one-line description shows while the pointer rests on its name. A row's state is a small tag after
-// its name (new, changed, repaired by the app, already in the Library, dropped). A collapsed section takes the tag of what it
-// hides, as its tick box shows a dash for boxes that differ.
+// its name (new, changed, repaired by the app, already in the Library, dropped). A collapsed section or chapter takes the tag of
+// what it hides, as its tick box shows a dash for boxes that differ.
 //
-// Which sections are collapsed is kept by stable keys (a section's title), so the live refreshes of the plan never move them.
+// Which sections and chapters are collapsed is kept by stable keys (a section's title, a chapter's), so the live refreshes of the
+// plan never move them.
 import { ChevronRight, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
@@ -29,7 +31,7 @@ import { TabsBox, type TabSpec } from "../TabsBox.tsx";
 import { TickBox } from "../TickBox.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { ICON } from "../icons.tsx";
-import { DEPTHS, LESSON_MINUTES, lessonPace, type AdditionView, type ConceptMark, type ConceptView, type Depth, type GoalDate, type PlanPart, type PlanPartView, type SectionView, type SplitView, type UnsureView } from "../../shared/courses.ts";
+import { DEPTHS, LESSON_MINUTES, chapterRuns, lessonPace, type AdditionView, type ChapterRun, type ConceptMark, type ConceptView, type Depth, type GoalDate, type PlanPart, type PlanPartView, type SectionView, type SplitView, type UnsureView } from "../../shared/courses.ts";
 import { formatDay } from "../goals/format-day.ts";
 import { PracticeChoice } from "../practice/PracticeChoice.tsx";
 import { useSubjectPractice } from "../practice/usePractice.ts";
@@ -48,7 +50,7 @@ interface Props {
 }
 
 /** The key under which the app keeps one thing of this plan's page for as long as it runs: the tab shown, a collapsed section, a banner put away. */
-function pageKey(subject: string, part: PlanPart, kind: "tab" | "collapsed" | "summary-seen", key = ""): string {
+function pageKey(subject: string, part: PlanPart, kind: "tab" | "collapsed" | "collapsed-chapter" | "summary-seen", key = ""): string {
   return `plan/${subject}/${part}/${kind}/${key}`;
 }
 
@@ -77,12 +79,13 @@ function stateOf(row: { mark: ConceptMark | null; fixed: boolean; existingNote?:
 }
 
 /**
- * A section's state. What is true of the section itself always shows: dropped when it keeps no concept, new when every concept
- * it keeps is new. What is true of only some of its concepts shows on their rows, so the section carries it only while it is
- * collapsed and they are out of view: repaired when the app repaired one, changed when the latest refine added or changed one.
+ * The state of a group of concepts: a section, or a chapter. What is true of the group itself always shows: dropped when it keeps
+ * no concept, new when every concept it keeps is new. What is true of only some of its concepts shows on their rows, so the group
+ * carries it only while it is collapsed and they are out of view: repaired when the app repaired one, changed when the latest
+ * refine added or changed one.
  */
-function sectionState(section: SectionView, collapsed: boolean): State | null {
-  const kept = section.concepts.filter((c) => !c.dropped);
+function groupState(concepts: readonly ConceptView[], collapsed: boolean): State | null {
+  const kept = concepts.filter((c) => !c.dropped);
   if (kept.length === 0) return "dropped";
   if (kept.every((c) => c.mark === "new")) return "new";
   if (!collapsed) return null;
@@ -319,9 +322,15 @@ function AllRow({ name, columns, rows, onChange }: { name: string; columns: numb
 
 // ---- The proposal: the concepts, by section ---------------------------------------------------------
 
-/** The plan's own table: a sub-heading row for each section, inside it a row for each concept, and a last row whose box sets "Studied before?" for every concept. */
+/**
+ * The plan's own table: a heading row for each chapter the plan has, a sub-heading row for each section, inside it a row for each
+ * concept, and a last row whose box sets "Studied before?" for every concept.
+ */
 function ConceptTable({ subject, part, sections }: { subject: string; part: PlanPart; sections: readonly SectionView[] }) {
-  const collapsedIds = sections.map((s) => pageKey(subject, part, "collapsed", s.title));
+  const runs = chapterRuns(sections);
+  const chapters = runs.filter((r) => r.chapter !== null);
+  const collapsedIds = [...chapters.map((r) => pageKey(subject, part, "collapsed-chapter", r.key)), ...sections.map((s) => pageKey(subject, part, "collapsed", s.title))];
+  const groups = chapters.length > 0 ? "chapters and sections" : "sections";
   const expanded = useOpenCount(collapsedIds) < collapsedIds.length;
   const kept = sections.flatMap((s) => s.concepts).filter((c) => !c.dropped);
   const studied = kept.filter((c) => c.studied).length;
@@ -334,13 +343,13 @@ function ConceptTable({ subject, part, sections }: { subject: string; part: Plan
               type="button"
               className="plan-all-chev"
               aria-expanded={expanded}
-              aria-label={expanded ? "Collapse all sections" : "Expand all sections"}
+              aria-label={expanded ? `Collapse all ${groups}` : `Expand all ${groups}`}
               title={expanded ? "Collapse all" : "Expand all"}
               onClick={() => setFolds(collapsedIds, expanded)}
             >
               <ChevronRight {...ICON} size={16} className="chev" />
             </button>
-            Section / Concept
+            {chapters.length > 0 ? "Chapter / Section / Concept" : "Section / Concept"}
           </th>
           <th scope="col" className="plan-col-depth">
             <ColumnName name="Depth" tip={DEPTH_TIP} />
@@ -353,9 +362,13 @@ function ConceptTable({ subject, part, sections }: { subject: string; part: Plan
           </th>
         </tr>
       </thead>
-      {sections.map((section) => (
-        <SectionRows key={section.title} subject={subject} part={part} section={section} />
-      ))}
+      {runs.map((run) =>
+        run.chapter === null ? (
+          run.sections.map((section) => <SectionRows key={section.title} subject={subject} part={part} section={section} />)
+        ) : (
+          <ChapterRows key={`chapter/${run.key}`} subject={subject} part={part} run={run} />
+        ),
+      )}
       <tfoot>
         <tr className="plan-all-row">
           <th scope="row" className="plan-name">
@@ -380,17 +393,75 @@ function ConceptTable({ subject, part, sections }: { subject: string; part: Plan
   );
 }
 
+/**
+ * A chapter: a heading row with the number of concepts it keeps, then its sections, set inside it. Its two boxes set the boxes of
+ * all its sections. A chapter that an earlier chapter of the same name stands before is the same chapter, further on in the
+ * teaching order, and says so.
+ */
+function ChapterRows({ subject, part, run }: { subject: string; part: PlanPart; run: ChapterRun<SectionView> }) {
+  const [collapsed, toggle] = useFold(pageKey(subject, part, "collapsed-chapter", run.key));
+  const name = run.again ? `${run.chapter} (continued)` : (run.chapter as string);
+  const concepts = run.sections.flatMap((s) => s.concepts);
+  const kept = concepts.filter((c) => !c.dropped);
+  const studied = kept.filter((c) => c.studied).length;
+  // A concept the Library already has a note for is not written by this plan, so it cannot be dropped.
+  const droppable = concepts.filter((c) => c.existingNote === null);
+  const dropped = droppable.filter((c) => c.dropped).length;
+  const state = groupState(concepts, collapsed);
+  return (
+    <>
+      <tbody>
+        <tr className={`plan-chapter-row${droppedClass(state)}`}>
+          <th scope="rowgroup" className="plan-name">
+            <RowButton open={!collapsed} onToggle={toggle}>
+              <span className="name">{name}</span>
+              <span className="plan-count">({kept.length})</span>
+              <StateTag state={state} />
+            </RowButton>
+          </th>
+          <td />
+          <td className="plan-tick">
+            {kept.length > 0 && (
+              <TickBox
+                checked={studied === kept.length}
+                some={studied > 0}
+                label={`Studied before: all of the chapter ${name}`}
+                onChange={(checked) => {
+                  for (const s of run.sections) void window.otto.setStudiedTicked(subject, s.title, checked, part);
+                }}
+              />
+            )}
+          </td>
+          <td className="plan-tick">
+            {droppable.length > 0 && (
+              <TickBox
+                checked={dropped === droppable.length}
+                some={dropped > 0}
+                label={`Drop all of the chapter ${name}`}
+                onChange={(checked) => {
+                  for (const s of run.sections) void window.otto.setSectionDropped(subject, s.title, checked, part);
+                }}
+              />
+            )}
+          </td>
+        </tr>
+      </tbody>
+      {!collapsed && run.sections.map((section) => <SectionRows key={section.title} subject={subject} part={part} section={section} inChapter />)}
+    </>
+  );
+}
+
 /** A section: a sub-heading row with the number of concepts it keeps, then its concepts. Its two boxes set the boxes of all its concepts. */
-function SectionRows({ subject, part, section }: { subject: string; part: PlanPart; section: SectionView }) {
+function SectionRows({ subject, part, section, inChapter = false }: { subject: string; part: PlanPart; section: SectionView; inChapter?: boolean }) {
   const [collapsed, toggle] = useFold(pageKey(subject, part, "collapsed", section.title));
   const kept = section.concepts.filter((c) => !c.dropped);
   // A concept the Library already has a note for is not written by this plan, so it cannot be dropped.
   const droppable = section.concepts.filter((c) => c.existingNote === null);
   const dropped = droppable.filter((c) => c.dropped).length;
   const allDropped = kept.length === 0;
-  const state = sectionState(section, collapsed);
+  const state = groupState(section.concepts, collapsed);
   return (
-    <tbody>
+    <tbody className={inChapter ? "in-chapter" : undefined}>
       <tr className={`plan-section-row${droppedClass(state)}`}>
         <th scope="rowgroup" className="plan-name">
           <RowButton open={!collapsed} onToggle={toggle}>

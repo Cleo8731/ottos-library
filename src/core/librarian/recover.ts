@@ -12,7 +12,7 @@ import { ownPagesOf } from "../sources/own-pages.ts";
 import { readableBy } from "../materials/uses.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { importedCheckContext, importedSize } from "./imported.ts";
-import { conceptsOf, importedPlanOf, importedPlanSchema, planSchema, withoutLostPassages } from "./plan.ts";
+import { conceptsOf, importedPlanOf, importedPlanSchema, planSchema, tidySections, withoutLostPassages } from "./plan.ts";
 import { checkContext, planSize } from "./planner.ts";
 import { repairedPlan } from "./repair.ts";
 import { gapFileIds, noEdits, planRow, savePlanReady, updatePlan } from "./state.ts";
@@ -69,7 +69,7 @@ export function recoverPlan(deps: RecoverDeps, subject: string, callId: number):
   const fixed = repairedPlan(plan, ctx);
   if (fixed === null) return refuse(`The answer kept in model call ${callId} has the shape of a plan, but the app could not repair it so that it passes its checks.`);
 
-  const ready = imported ? fixed.plan : withoutLostPassages(fixed.plan, sources);
+  const ready = tidySections(imported ? fixed.plan : withoutLostPassages(fixed.plan, sources));
   const at = (deps.clock ?? systemClock)();
   savePlanReady(db, subject, { plan: ready, callId, pages: own.map((p) => p.id), repairs: fixed.repairs, at });
   // Edits belong to the plan they were made on.
