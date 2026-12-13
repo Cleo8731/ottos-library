@@ -4,7 +4,8 @@
 // nothing is saved until the user has checked the ticks, changed what is wrong and pressed "Use these ticks".
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ALL_OF_IT, NOTHING_TICKED, coveredKeysOf, isCovered, sectionState, tickConcept, tickSection, type ScopeCourse, type ScopeSection, type SubjectScope } from "../../shared/goal-scope.ts";
+import { chapterRuns } from "../../shared/courses.ts";
+import { ALL_OF_IT, NOTHING_TICKED, chapterState, coveredKeysOf, isCovered, sectionState, tickChapter, tickConcept, tickSection, type ScopeCourse, type ScopeSection, type SubjectScope } from "../../shared/goal-scope.ts";
 import type { DescribeScopeRequest, DescribeScopeResult, SubjectView } from "../../shared/goals.ts";
 import type { MaterialFile } from "../../shared/materials.ts";
 import { HelpTip } from "../HelpTip.tsx";
@@ -107,37 +108,34 @@ function ProposalNote({ proposal, onUse, onThrowAway }: { proposal: Proposal; on
   );
 }
 
-/** The sections and their concepts as tick boxes. A section is a box that is full when every concept is covered and a dash when some are. */
+/**
+ * The sections and their concepts as tick boxes. A section is a box that is full when every concept is covered and a dash when some are.
+ * A chapter stands over its sections with a box of its own, which ticks each of them; a section outside a chapter stands beside the chapters.
+ */
 function ScopeTree({ idBase, sections, scope, onChange }: { idBase: string; sections: readonly ScopeSection[]; scope: SubjectScope; onChange: (scope: SubjectScope) => void }) {
   // A section with some of its concepts covered starts open, so the ticks can be seen; the user opens and closes the others.
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(sections.filter((s) => sectionState(scope, s) === "some").map((s) => s.title)));
   const toggleOpen = (title: string): void => setOpen((o) => new Set(o.has(title) ? [...o].filter((t) => t !== title) : [...o, title]));
+  const covered = (s: ScopeSection): number => s.concepts.filter((c) => isCovered(scope, s.title, c.key)).length;
+  const withChapters = sections.map((s) => ({ ...s, chapter: s.chapter ?? null }));
   return (
-    <ul className="scope-tree" aria-label="Sections and concepts">
-      {sections.map((s, i) => {
-        const state = sectionState(scope, s);
-        const isOpen = open.has(s.title);
+    <ul className="scope-tree" aria-label={withChapters.some((s) => s.chapter !== null) ? "Chapters, sections and concepts" : "Sections and concepts"}>
+      {chapterRuns(withChapters).map((run) => {
+        if (run.chapter === null) return run.sections.map((s) => <ScopeSectionRows key={`section/${s.title}`} idBase={idBase} index={sections.findIndex((x) => x.title === s.title)} sections={sections} section={s} scope={scope} open={open.has(s.title)} onOpen={toggleOpen} onChange={onChange} />);
+        const name = run.again ? `${run.chapter} (continued)` : run.chapter;
         return (
-          <li key={s.title} className="scope-section">
-            <div className="scope-section-row">
-              <button type="button" className="scope-open" aria-expanded={isOpen} aria-label={`${isOpen ? "Hide" : "Show"} the concepts of ${s.title}`} onClick={() => toggleOpen(s.title)}>
-                {isOpen ? <ChevronDown {...ICON} size={16} /> : <ChevronRight {...ICON} size={16} />}
-              </button>
-              <SectionBox id={`${idBase}-s${i}`} title={s.title} state={state} onChange={(on) => onChange(tickSection(sections, scope, s.title, on))} />
-              <span className="muted scope-section-count">{s.concepts.filter((c) => isCovered(scope, s.title, c.key)).length} of {s.concepts.length}</span>
+          <li key={`chapter/${run.key}`} className="scope-chapter">
+            <div className="scope-chapter-row">
+              <SectionBox id={`${idBase}-ch-${run.key}`} title={name} state={chapterState(scope, run.sections)} chapter onChange={(on) => onChange(tickChapter(sections, scope, run.sections, on))} />
+              <span className="muted scope-section-count">
+                {run.sections.reduce((sum, s) => sum + covered(s), 0)} of {run.sections.reduce((sum, s) => sum + s.concepts.length, 0)}
+              </span>
             </div>
-            {isOpen && (
-              <ul className="scope-concepts">
-                {s.concepts.map((c, j) => (
-                  <li key={c.key}>
-                    <label className="goal-tick">
-                      <input type="checkbox" id={`${idBase}-s${i}-c${j}`} checked={isCovered(scope, s.title, c.key)} onChange={(e) => onChange(tickConcept(sections, scope, s.title, c.key, e.target.checked))} />
-                      <span>{c.title}</span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <ul className="scope-chapter-sections">
+              {run.sections.map((s) => (
+                <ScopeSectionRows key={s.title} idBase={idBase} index={sections.findIndex((x) => x.title === s.title)} sections={sections} section={s} scope={scope} open={open.has(s.title)} onOpen={toggleOpen} onChange={onChange} />
+              ))}
+            </ul>
           </li>
         );
       })}
@@ -145,14 +143,42 @@ function ScopeTree({ idBase, sections, scope, onChange }: { idBase: string; sect
   );
 }
 
-/** A section's tick box: full, empty, or a dash when only some of its concepts are covered. */
-function SectionBox({ id, title, state, onChange }: { id: string; title: string; state: "all" | "some" | "none"; onChange: (on: boolean) => void }) {
+/** One section's row, and its concepts when it is open. `index`: the section's place in the plan, for its boxes' ids. */
+function ScopeSectionRows({ idBase, index: i, sections, section: s, scope, open: isOpen, onOpen, onChange }: { idBase: string; index: number; sections: readonly ScopeSection[]; section: ScopeSection; scope: SubjectScope; open: boolean; onOpen: (title: string) => void; onChange: (scope: SubjectScope) => void }) {
+  const state = sectionState(scope, s);
+  return (
+    <li className="scope-section">
+      <div className="scope-section-row">
+        <button type="button" className="scope-open" aria-expanded={isOpen} aria-label={`${isOpen ? "Hide" : "Show"} the concepts of ${s.title}`} onClick={() => onOpen(s.title)}>
+          {isOpen ? <ChevronDown {...ICON} size={16} /> : <ChevronRight {...ICON} size={16} />}
+        </button>
+        <SectionBox id={`${idBase}-s${i}`} title={s.title} state={state} onChange={(on) => onChange(tickSection(sections, scope, s.title, on))} />
+        <span className="muted scope-section-count">{s.concepts.filter((c) => isCovered(scope, s.title, c.key)).length} of {s.concepts.length}</span>
+      </div>
+      {isOpen && (
+        <ul className="scope-concepts">
+          {s.concepts.map((c, j) => (
+            <li key={c.key}>
+              <label className="goal-tick">
+                <input type="checkbox" id={`${idBase}-s${i}-c${j}`} checked={isCovered(scope, s.title, c.key)} onChange={(e) => onChange(tickConcept(sections, scope, s.title, c.key, e.target.checked))} />
+                <span>{c.title}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** A section's or a chapter's tick box: full, empty, or a dash when only some of its concepts are covered. */
+function SectionBox({ id, title, state, chapter = false, onChange }: { id: string; title: string; state: "all" | "some" | "none"; chapter?: boolean; onChange: (on: boolean) => void }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (ref.current !== null) ref.current.indeterminate = state === "some";
   }, [state]);
   return (
-    <label className="goal-tick scope-section-tick">
+    <label className={`goal-tick scope-section-tick${chapter ? " scope-chapter-tick" : ""}`}>
       <input ref={ref} type="checkbox" id={id} checked={state === "all"} aria-checked={state === "some" ? "mixed" : state === "all"} onChange={(e) => onChange(e.target.checked)} />
       <span>{title}</span>
     </label>

@@ -13,7 +13,7 @@ import { keepClassPace, setInClass, startClassNotes } from "../src/core/libraria
 import { forgetTimetable, insertEntry as insertTopic, setTimetable, updateEntry as updateTopic } from "../src/core/timetable/store.ts";
 import { entryByKey, insertEntry, patchEntry, replaceRungs, saveSectionRun, saveSource } from "../src/core/practice/store.ts";
 import { studyDayOf } from "../src/core/study-day.ts";
-import { rowOpens, type HomePractice, type PracticePageView, type PracticeRow, type PracticeSort } from "../src/shared/practice-lists.ts";
+import { filterSectionKey, filterShowsSection, filterState, rowOpens, tickFilter, type HomePractice, type PracticeFilter, type PracticePageView, type PracticeRow, type PracticeSort } from "../src/shared/practice-lists.ts";
 import type { ItemSpec, Recipe } from "../src/shared/practice.ts";
 import { LEETCODE, capstone, goodStep1, practiceRig, startConcept, type PracticeRig } from "./helpers/practice-fixture.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
@@ -329,6 +329,54 @@ test("a subject's priority raises a climbing entry's time factor, and the filter
   } finally {
     rig.dispose();
   }
+});
+
+test("the filter takes a section on its own, beside whole courses, and each course tells the sections it has Practice in", async () => {
+  const rig = await practiceRig();
+  try {
+    subjectsAndGoals(rig);
+    const db = rig.f.study.db;
+    add(rig, { key: "a", title: "Basics skill", subject: "cd", phase: "climbing", rung: 1, position: 1, attempts: [{ daysAgo: 3, counted: "pass" }] });
+    const trees = add(rig, { key: "b", title: "Trees skill", subject: "cd", phase: "climbing", rung: 1, position: 2, attempts: [{ daysAgo: 3, counted: "pass" }] });
+    db.prepare("UPDATE practice_entries SET section = 'Trees' WHERE id = ?").run(trees);
+    add(rig, { key: "ph", title: "Physics skill", subject: "ph", phase: "climbing", rung: 1, position: 1, attempts: [{ daysAgo: 3, counted: "pass" }] });
+    // The rows of both tiers: the entries under a dated goal, then the rest.
+    const shown = (subjects: string[] | null, sections: string[] | null) => {
+      const list = practicePage(deps(rig), { sort: "best", subjects, sections }).inProgress;
+      return titles([...list.tier1.flatMap((g) => g.rows), ...list.tier2]).sort();
+    };
+    assert.deepEqual(shown(null, null), ["Basics skill", "Physics skill", "Trees skill"]);
+    assert.deepEqual(shown(null, [filterSectionKey("cd", "Trees")]), ["Trees skill"]);
+    assert.deepEqual(shown(["ph"], [filterSectionKey("cd", "Trees")]), ["Physics skill", "Trees skill"], "a course ticked whole and a section of another");
+    assert.deepEqual(shown(null, [filterSectionKey("cd", "No such section")]), []);
+    const cd = page(rig).subjects.find((s) => s.code === "cd");
+    assert.deepEqual(cd?.sections.map((s) => s.title).sort(), ["Basics", "Trees"], "the sections that have Practice entries");
+  } finally {
+    rig.dispose();
+  }
+});
+
+test("the filter's ticks: a chapter's box ticks its sections, a course with every section ticked is the course ticked whole", () => {
+  const course = { code: "cd", sections: [{ title: "Searching", chapter: "Arrays" }, { title: "Hashing", chapter: "Arrays" }, { title: "Trees", chapter: null }] };
+  const none: PracticeFilter = { subjects: [], sections: [] };
+  assert.equal(filterState(none, course), "none");
+
+  const arrays = tickFilter(none, course, ["Searching", "Hashing"], true);
+  assert.deepEqual(arrays, { subjects: [], sections: ["cd/Searching", "cd/Hashing"] });
+  assert.equal(filterState(arrays, course, ["Searching", "Hashing"]), "all", "the chapter's box is full");
+  assert.equal(filterState(arrays, course), "some", "the course's box shows a dash");
+  assert.ok(filterShowsSection(arrays, "cd", "Hashing") && !filterShowsSection(arrays, "cd", "Trees"));
+
+  const whole = tickFilter(arrays, course, ["Trees"], true);
+  assert.deepEqual(whole, { subjects: ["cd"], sections: [] }, "every section ticked is the course ticked whole, so a later section is shown too");
+  assert.equal(filterState(whole, course, ["Trees"]), "all");
+
+  const less = tickFilter(whole, course, ["Hashing"], false);
+  assert.deepEqual(less, { subjects: [], sections: ["cd/Searching", "cd/Trees"] }, "a tick taken from a whole course leaves the others ticked");
+  assert.deepEqual(tickFilter(less, course, course.sections.map((s) => s.title), false), none, "the course's box unticks all of it");
+  assert.deepEqual(tickFilter({ subjects: ["ph"], sections: ["ph/x"] }, course, ["Trees"], true), { subjects: ["ph"], sections: ["ph/x", "cd/Trees"] }, "another course's ticks stay");
+  // A course with no section to show is ticked and unticked as a whole.
+  assert.deepEqual(tickFilter(none, { code: "ds", sections: [] }, [], true), { subjects: ["ds"], sections: [] });
 });
 
 test("Due for upkeep holds the mastered entries whose recall has fallen to their target; All mastered skills lists every one by its next upkeep day", async () => {

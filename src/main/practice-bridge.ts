@@ -69,12 +69,14 @@ function notifier(channel: string, waitMs: number): () => void {
   };
 }
 
-/** The page's options as the window sent them: a known sort, and a list of subject codes or nothing. */
+/** The page's options as the window sent them: a known sort, and a list of subject codes and one of sections, or nothing. */
 function pageOptionsOf(v: unknown): PracticePageOptions {
-  const o = (v ?? {}) as { sort?: unknown; subjects?: unknown };
+  const o = (v ?? {}) as { sort?: unknown; subjects?: unknown; sections?: unknown };
   const sort = (PRACTICE_SORTS as readonly unknown[]).includes(o.sort) ? (o.sort as PracticePageOptions["sort"]) : "best";
   const subjects = Array.isArray(o.subjects) ? o.subjects.filter((s): s is string => isText(s, 4)) : null;
-  return { sort, subjects: subjects === null || subjects.length === 0 ? null : subjects };
+  // A section's key is its subject's code, a stroke and its title (a title runs to 300 characters).
+  const sections = Array.isArray(o.sections) ? o.sections.filter((s): s is string => isText(s, 310)) : [];
+  return { sort, subjects: subjects === null || subjects.length === 0 ? null : subjects, sections: sections.length === 0 ? null : sections };
 }
 
 /**

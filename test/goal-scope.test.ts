@@ -24,7 +24,7 @@ import { entryTarget, loadTargetContext } from "../src/core/practice/targets.ts"
 import { practicePage } from "../src/core/practice/lists.ts";
 import { entryConceptKeys, nearestGoal } from "../src/core/practice/goal-scope.ts";
 import { insertEntry, patchEntry, replaceRungs } from "../src/core/practice/store.ts";
-import { ALL_OF_IT, NOTHING_TICKED, coveredKeysOf, scopeProblem, sectionState, tickConcept, tickSection, tidyScope, type ScopeSection, type SubjectScope } from "../src/shared/goal-scope.ts";
+import { ALL_OF_IT, NOTHING_TICKED, chapterState, coveredKeysOf, scopeProblem, sectionState, tickChapter, tickConcept, tickSection, tidyScope, type ScopeSection, type SubjectScope } from "../src/shared/goal-scope.ts";
 import { KIND_PRESETS, goalDetailParts, type AfterDateGoal } from "../src/shared/goals.ts";
 import type { PlanConcept } from "../src/shared/courses.ts";
 import type { Recipe } from "../src/shared/practice.ts";
@@ -96,6 +96,25 @@ test("a section ticked whole stays whole, a concept unticked inside it stays unt
 });
 
 // ---- A goal's kind (PD-40) -----------------------------------------------------------------------------
+
+test("a chapter's box ticks each of its sections, and a goal's scope is still kept by section and concept", () => {
+  const sections: ScopeSection[] = [
+    { title: "Searching", chapter: "Arrays", concepts: [{ key: "a", title: "A" }, { key: "b", title: "B" }] },
+    { title: "Hashing", chapter: "Arrays", concepts: [{ key: "c", title: "C" }] },
+    { title: "Trees", chapter: null, concepts: [{ key: "d", title: "D" }] },
+  ];
+  const arrays = sections.slice(0, 2);
+  assert.equal(chapterState(NOTHING_TICKED, arrays), "none");
+  const ticked = tickChapter(sections, NOTHING_TICKED, arrays, true);
+  assert.deepEqual([...ticked.sections].sort(), ["Hashing", "Searching"], "kept as the sections ticked whole");
+  assert.equal(chapterState(ticked, arrays), "all");
+  assert.deepEqual([...coveredKeysOf(sections, ticked)].sort(), ["a", "b", "c"]);
+  const less = tickConcept(sections, ticked, "Searching", "a", false);
+  assert.equal(chapterState(less, arrays), "some", "one concept unticked: the chapter's box shows a dash");
+  const off = tickChapter(sections, less, arrays, false);
+  assert.equal(chapterState(off, arrays), "none");
+  assert.deepEqual(coveredKeysOf(sections, off), new Set());
+});
 
 test("a kind is a preset: an Exam asks for its date and which part, all three start at Strong, and each kind has its own after-the-date question", () => {
   assert.deepEqual(

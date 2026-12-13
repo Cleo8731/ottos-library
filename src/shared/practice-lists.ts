@@ -229,6 +229,48 @@ export interface PracticeSubjectInfo {
   name: string;
   /** True when the subject has Practice entries at all. */
   hasPractice: boolean;
+  /** The sections that have Practice entries, in the course plan's order, each with its chapter: what the filter can narrow to. */
+  sections: { title: string; chapter: string | null }[];
+}
+
+/** How the filter names one section of one subject. */
+export const filterSectionKey = (subject: string, section: string): string => `${subject}/${section}`;
+
+/** What the Practice page is narrowed to: courses ticked whole, and sections ticked on their own (as `filterSectionKey`). */
+export interface PracticeFilter {
+  subjects: string[];
+  sections: string[];
+}
+
+type FilterCourse = Pick<PracticeSubjectInfo, "code" | "sections">;
+
+/** True when a section's rows are shown because the section, or its whole course, is ticked. */
+export function filterShowsSection(filter: PracticeFilter, subject: string, section: string): boolean {
+  return filter.subjects.includes(subject) || filter.sections.includes(filterSectionKey(subject, section));
+}
+
+/** How much of some sections of a course is ticked: all of them, some, or none (a box that shows a dash). */
+export function filterState(filter: PracticeFilter, course: FilterCourse, titles: readonly string[] = course.sections.map((s) => s.title)): "all" | "some" | "none" {
+  if (filter.subjects.includes(course.code)) return "all";
+  const ticked = titles.filter((t) => filter.sections.includes(filterSectionKey(course.code, t))).length;
+  return ticked === 0 ? "none" : ticked === titles.length ? "all" : "some";
+}
+
+/**
+ * Ticks or unticks some sections of a course (one section, a chapter's, or all of them). A course with every section ticked is
+ * kept as the course ticked whole, so a section its plan gains later is shown too; a tick taken from a course ticked whole
+ * leaves its other sections ticked on their own.
+ */
+export function tickFilter(filter: PracticeFilter, course: FilterCourse, titles: readonly string[], on: boolean): PracticeFilter {
+  const all = course.sections.map((s) => s.title);
+  const before = all.filter((t) => filterShowsSection(filter, course.code, t));
+  const after = on ? all.filter((t) => before.includes(t) || titles.includes(t)) : before.filter((t) => !titles.includes(t));
+  const whole = all.length > 0 ? after.length === all.length : on;
+  const ownKeys = new Set(all.map((t) => filterSectionKey(course.code, t)));
+  return {
+    subjects: [...filter.subjects.filter((c) => c !== course.code), ...(whole ? [course.code] : [])],
+    sections: [...filter.sections.filter((k) => !ownKeys.has(k)), ...(whole ? [] : after.map((t) => filterSectionKey(course.code, t)))],
+  };
 }
 
 /**
@@ -287,6 +329,8 @@ export interface PracticePageView {
 export interface PracticePageOptions {
   sort: PracticeSort;
   subjects: string[] | null;
+  /** Sections ticked on their own, as `filterSectionKey`. A row is shown when its course or its section is ticked; with nothing ticked, every row is. */
+  sections?: string[] | null;
 }
 
 export type KnowResult = { ok: true; wordId: number; nextDue: string | null } | { ok: false; reason: string };

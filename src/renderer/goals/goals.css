@@ -432,6 +432,35 @@
   font-weight: 600;
 }
 
+/* A chapter stands over its sections: its name in the weight of a table's head, and its sections set inside it by the room of
+   its tick box, so each section's chevron stands under the chapter's name. */
+.scope-chapter {
+  border-bottom: 1px solid var(--hair);
+}
+
+.scope-chapter:last-child {
+  border-bottom: 0;
+}
+
+.scope-chapter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.scope-chapter-tick {
+  font-weight: 700;
+}
+
+.scope-chapter-sections {
+  margin: 0;
+  padding: 0 0 0 24px;
+  list-style: none;
+}
+
 .scope-section-count {
   flex: none;
   font-size: var(--fs-2);

@@ -477,6 +477,16 @@
   font-size: var(--fs-2);
 }
 
+/* A chapter's row stands over its sections: its name in the weight of a table's head, and its sections one step inside it, under
+   the name, by the room of a tick box and its gap. */
+.studied-chapter-name {
+  font-weight: 700;
+}
+
+.studied-inside {
+  padding-left: 28px;
+}
+
 /* How many concepts the section has, in brackets after its name. */
 .studied-count {
   margin-left: calc(var(--s1) - 10px);

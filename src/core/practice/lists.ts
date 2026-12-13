@@ -11,7 +11,8 @@ import { goalsCovering, type GoalSetting } from "../review/inputs.ts";
 import { PRIORITIES, PRIORITY_INFO } from "../../shared/review.ts";
 import { studyDayOf } from "../study-day.ts";
 import type { ItemSpec } from "../../shared/practice.ts";
-import { sourceLine, type GoalGroup, type HomePractice, type PracticeHeld, type PracticeList, type PracticePageOptions, type PracticePageView, type PracticeRow, type PracticeSort, type PracticeWaitingSection, type RowState } from "../../shared/practice-lists.ts";
+import { plannedSections } from "../librarian/sections.ts";
+import { filterSectionKey, sourceLine, type GoalGroup, type HomePractice, type PracticeHeld, type PracticeList, type PracticePageOptions, type PracticePageView, type PracticeRow, type PracticeSort, type PracticeWaitingSection, type RowState } from "../../shared/practice-lists.ts";
 import { entryConceptKeys, nearestGoal } from "./goal-scope.ts";
 import { attemptsOf, bankGivenElsewhere, itemsOfEntry, waitingItem, writeFailures, type ItemRow } from "./items.ts";
 import { missedItemAwaitingVariant, nextItemPlan, topRung } from "./ladder.ts";
@@ -94,23 +95,42 @@ const sectionHeld = (run: Pick<SectionRun, "status" | "holdUntil">, now: number)
  * What the usage stop holds of Practice's background work, counted on these rows and on the sections of these subjects (null: every
  * subject); null when it holds nothing.
  */
-function heldSummary(deps: ListsDeps, items: readonly Prepared[], subjects: readonly string[] | null): PracticeHeld | null {
+function heldSummary(deps: ListsDeps, items: readonly Prepared[], shown: Shown): PracticeHeld | null {
   const now = (deps.clock ?? systemClock)().getTime();
-  const wanted = subjects === null || subjects.length === 0 ? null : new Set(subjects);
   const writerText = deps.writer?.status().held?.text ?? null;
-  const sections = sectionRuns(deps.db).filter((r) => sectionHeld(r, now) && (wanted === null || wanted.has(r.subject)));
+  const sections = sectionRuns(deps.db).filter((r) => sectionHeld(r, now) && shown(r.subject, r.section));
   if (writerText === null && sections.length === 0) return null;
   return { items: items.filter((p) => p.row.state === "paused").length, sections: sections.length, text: writerText ?? sections[0]?.note ?? "" };
 }
 
-/** The entries with their rows, scores and tiers, for a study day; the entries of subjects the filter leaves out are not read. */
-function prepare(deps: ListsDeps, subjects: readonly string[] | null): { today: string; items: Prepared[] } {
+/** Says whether the filter shows what belongs to a subject and one of its sections. */
+type Shown = (subject: string | null, section: string | null) => boolean;
+
+const EVERYTHING: Shown = () => true;
+
+/** The filter of a page: a row is shown when its course is ticked or its section is; with nothing ticked, every row is shown. */
+function shownBy(options: Pick<PracticePageOptions, "subjects" | "sections">): Shown {
+  const subjects = new Set(options.subjects ?? []);
+  const sections = new Set(options.sections ?? []);
+  if (subjects.size === 0 && sections.size === 0) return EVERYTHING;
+  return (subject, section) => subject !== null && (subjects.has(subject) || sections.has(filterSectionKey(subject, section ?? "")));
+}
+
+/** A subject's sections that have Practice entries, in the course plan's order, each with its chapter; a section no plan lists comes last. */
+function filterSections(db: StudyDb, subject: string): { title: string; chapter: string | null }[] {
+  const used = new Set(allEntries(db).filter((e) => e.subject === subject && e.kind !== "rehearsal").map((e) => e.section ?? ""));
+  const planned = plannedSections(db, subject).filter((s) => used.has(s.title));
+  const known = new Set(planned.map((s) => s.title));
+  return [...planned, ...[...used].filter((t) => t !== "" && !known.has(t)).map((title) => ({ title, chapter: null }))];
+}
+
+/** The entries with their rows, scores and tiers, for a study day; the entries the filter leaves out are not read. */
+function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepared[] } {
   const { db } = deps;
   const clock = deps.clock ?? systemClock;
   const today = studyDayOf(clock());
   syncNew({ db, clock });
-  const wanted = subjects === null || subjects.length === 0 ? null : new Set(subjects);
-  const entries = allEntries(db).filter((e) => isListed(e) && (wanted === null || (e.subject !== null && wanted.has(e.subject))));
+  const entries = allEntries(db).filter((e) => isListed(e) && shown(e.subject, e.section));
   if (entries.length === 0) return { today, items: [] };
 
   const targets = loadTargetContext(db, today);
@@ -270,7 +290,8 @@ function tiers(items: readonly Prepared[], compare: Compare): PracticeList {
 /** The Practice page for a sort and a subject filter. */
 export function practicePage(deps: ListsDeps, options: PracticePageOptions): PracticePageView {
   const { db } = deps;
-  const { today, items } = prepare(deps, options.subjects);
+  const shown = shownBy(options);
+  const { today, items } = prepare(deps, shown);
   const compare = comparator(options.sort);
   const due = items.filter((p) => p.entry.phase === "mastered" && p.row.dueOn !== null && p.row.dueOn <= today);
   const mastered = items
@@ -282,13 +303,13 @@ export function practicePage(deps: ListsDeps, options: PracticePageOptions): Pra
     today,
     sort: options.sort,
     filter: options.subjects,
-    subjects: (learnerContext(db)?.subjects ?? []).map((s) => ({ code: s.code, name: s.name, hasPractice: withEntries.has(s.code) })),
+    subjects: (learnerContext(db)?.subjects ?? []).map((s) => ({ code: s.code, name: s.name, hasPractice: withEntries.has(s.code), sections: filterSections(db, s.code) })),
     inProgress: tiers(items.filter((p) => p.entry.phase === "climbing"), compare),
     due: tiers(due, compare),
     fresh: tiers(items.filter((p) => p.entry.phase === "new"), byNew),
     mastered,
-    waiting: waitingSections(db, options.subjects, today),
-    held: heldSummary(deps, items, options.subjects),
+    waiting: waitingSections(db, shown, today),
+    held: heldSummary(deps, items, shown),
     saved: savedConversation(db),
   };
 }
@@ -297,8 +318,7 @@ export function practicePage(deps: ListsDeps, options: PracticePageOptions): Pra
  * The entries of the Practice plans that have not joined New (`prepare` has just joined every one that may), grouped by section in
  * teaching order, for the subjects shown. A capstone names the skills it still waits for.
  */
-function waitingSections(db: StudyDb, subjects: readonly string[] | null, today: string): PracticeWaitingSection[] {
-  const wanted = subjects === null || subjects.length === 0 ? null : new Set(subjects);
+function waitingSections(db: StudyDb, shown: Shown, today: string): PracticeWaitingSection[] {
   // The notes whose class has not covered their topic yet (a course learned in class that follows its timetable).
   const forClass = classWaits(db, today);
   const written = new Set((db.prepare("SELECT note_id FROM plan_concepts WHERE status IN ('done', 'existing')").all() as { note_id: string }[]).map((r) => r.note_id));
@@ -308,7 +328,7 @@ function waitingSections(db: StudyDb, subjects: readonly string[] | null, today:
   const inClass = classCourses(db);
   const out: PracticeWaitingSection[] = [];
   for (const e of all) {
-    if (isListed(e) || e.kind === "rehearsal" || e.subject === null || (wanted !== null && !wanted.has(e.subject))) continue;
+    if (isListed(e) || e.kind === "rehearsal" || e.subject === null || !shown(e.subject, e.section)) continue;
     const subject = e.subject;
     const section = e.section ?? "";
     let group = out.find((g) => g.subject === subject && g.section === section);
@@ -344,7 +364,7 @@ export function nextUpkeepOf(deps: Pick<ListsDeps, "db" | "clock">, entryId: num
 
 /** Home's Practice card (PD-36): the three lists' counts, and the top entry by Best order, which the card opens. */
 export function homePractice(deps: ListsDeps): HomePractice {
-  const { today, items } = prepare(deps, null);
+  const { today, items } = prepare(deps, EVERYTHING);
   const climbing = items.filter((p) => p.entry.phase === "climbing");
   const due = items.filter((p) => p.entry.phase === "mastered" && p.row.dueOn !== null && p.row.dueOn <= today);
   const fresh = items.filter((p) => p.entry.phase === "new");
@@ -359,7 +379,7 @@ export function homePractice(deps: ListsDeps): HomePractice {
     due: due.length,
     top: first === undefined ? null : { entryId: first.row.entryId, title: first.row.title, subjectName: first.row.subjectName, minutes: first.row.minutes, list, state: first.row.state },
     writing: status === undefined ? 0 : status.waiting + status.writing,
-    held: heldSummary(deps, items, null),
+    held: heldSummary(deps, items, EVERYTHING),
     saved: savedConversation(deps.db),
   };
 }

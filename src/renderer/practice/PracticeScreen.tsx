@@ -1,4 +1,4 @@
-// The Practice mode (PD-22): three lists side by side (New, In progress, Due for upkeep), two tiers in each, a filter by subject, and
+// The Practice mode (PD-22): three lists side by side (New, In progress, Due for upkeep), two tiers in each, a filter by course, chapter and section, and
 // All mastered skills. The Practice settings are in a window of their own, which the three dots beside Practice in the side bar open
 // (PracticeSettings.tsx); the page has no button to them. Opening a row shows the item screen (ItemView), and finishing an item shows the result screen (ResultScreen)
 // at once. From a result, Find what went wrong or Teach me opens the probing conversation and the re-teach (PracticeConversationScreen);
@@ -6,7 +6,8 @@
 // title row: the card in view picks the schedule shown on the lists, which lifts its next skill to the top of its list with a soft glow in
 // the schedule's colour (Schedules.tsx). The lists keep one order, the best next first (the Sort menu is set aside for now, the user
 // 2026-12-07).
-import { ChevronRight, CirclePause, ListFilter, LoaderCircle, MessageCircle, TriangleAlert } from "lucide-react";
+import { ChevronDown, ChevronRight, CirclePause, ListFilter, LoaderCircle, MessageCircle, TriangleAlert } from "lucide-react";
+import { chapterRuns } from "../../shared/courses.ts";
 import { ICON } from "../icons.tsx";
 import { PageTitle } from "../ModeMark.tsx";
 import { placeIsOver, usePlace } from "../nav.ts";
@@ -15,7 +16,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from "rea
 import { HelpTip } from "../HelpTip.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { formatDay } from "../goals/format-day.ts";
-import { hasNoLadder, heldLine, notOpenReason, rowOpens, type GoalGroup, type PracticeList, type PracticePageView, type PracticeRow, type RowState } from "../../shared/practice-lists.ts";
+import { filterState, hasNoLadder, heldLine, notOpenReason, rowOpens, tickFilter, type GoalGroup, type PracticeFilter, type PracticeList, type PracticePageView, type PracticeRow, type RowState } from "../../shared/practice-lists.ts";
 import type { ItemScreen, ResultView } from "../../shared/practice-item.ts";
 import type { PracticeConversationView } from "../../shared/practice-conversation.ts";
 import { ItemView } from "./ItemView.tsx";
@@ -30,14 +31,19 @@ import "./practice-page.css";
 // ---- What the user last picked, kept in the window's storage (a convenience: storage may be missing) ----------------
 
 const SUBJECTS_KEY = "otto.practice.subjects";
+const SECTIONS_KEY = "otto.practice.sections";
 
-function loadSubjects(): string[] {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(SUBJECTS_KEY) ?? "[]") as unknown;
-    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === "string") : [];
-  } catch {
-    return [];
-  }
+/** The filter as it was left: the courses ticked whole, and the sections ticked on their own. */
+function loadFilter(): PracticeFilter {
+  const list = (key: string): string[] => {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(key) ?? "[]") as unknown;
+      return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  return { subjects: list(SUBJECTS_KEY), sections: list(SECTIONS_KEY) };
 }
 
 function save(key: string, value: string): void {
@@ -92,7 +98,7 @@ interface KnowNotice {
 
 export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElement {
   const [view, setView] = useState<PracticePageView | null>(null);
-  const [subjects, setSubjects] = useState<string[]>(loadSubjects);
+  const [filter, setFilter] = useState<PracticeFilter>(loadFilter);
   /** What the page shows under its head: the three lists, All mastered skills, those waiting to join New, the schedules or their archive. */
   const [page, setPage] = useState<Page>("lists");
   /** How the schedules page was opened: on the card pressed, or with the form for a new one. */
@@ -108,8 +114,8 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
   /** A line after "This problem is broken": the problem is set aside and another is being written. */
   const [broken, setBroken] = useState<string | null>(null);
   // The latest choices, for a load that was started before they changed.
-  const latest = useRef({ subjects });
-  latest.current = { subjects };
+  const latest = useRef({ filter });
+  latest.current = { filter };
   // The entry whose result screen is open: leaving the screen any other way (the sidebar) still asks for the entry's next item (PD-17).
   const resultEntry = useRef<number | null>(null);
   resultEntry.current = result === null ? null : result.entryId;
@@ -122,10 +128,10 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
 
   const load = useCallback((): void => {
     if (!hasPage()) return;
-    const { subjects: f } = latest.current;
-    void window.otto.getPracticePage({ sort: "best", subjects: f.length === 0 ? null : f }).then((v) => {
+    const { filter: f } = latest.current;
+    void window.otto.getPracticePage({ sort: "best", subjects: f.subjects.length === 0 ? null : f.subjects, sections: f.sections.length === 0 ? null : f.sections }).then((v) => {
       // A load for choices that have changed since is not shown.
-      if (latest.current.subjects === f) setView(v);
+      if (latest.current.filter === f) setView(v);
     });
   }, []);
 
@@ -142,7 +148,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
       window.removeEventListener("focus", again);
       clearInterval(timer);
     };
-  }, [load, subjects]);
+  }, [load, filter]);
 
   // Every row's state, for a press that names an entry (the schedule's Start, Home's card): a row that does not open is not opened.
   const states = useRef(new Map<number, RowState>());
@@ -227,10 +233,10 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
     load();
   }
 
-  function toggleSubject(code: string): void {
-    const next = subjects.includes(code) ? subjects.filter((s) => s !== code) : [...subjects, code];
-    setSubjects(next);
-    save(SUBJECTS_KEY, JSON.stringify(next));
+  function changeFilter(next: PracticeFilter): void {
+    setFilter(next);
+    save(SUBJECTS_KEY, JSON.stringify(next.subjects));
+    save(SECTIONS_KEY, JSON.stringify(next.sections));
   }
 
   /** I know this, from an opened item: a notice with Undo follows. */
@@ -385,7 +391,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
           )}
           {view !== null && (
             <div className="practice-head-tools">
-              <SubjectFilter view={view} subjects={subjects} onSubject={toggleSubject} />
+              <PageFilter view={view} filter={filter} onChange={changeFilter} />
             </div>
           )}
         </header>
@@ -456,13 +462,16 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
 // ---- Controls -----------------------------------------------------------------------------------------------------------
 
 /**
- * The subject filter: a Filter button that opens a small panel with a tick box for each subject that has Practice. Any number may be
- * ticked at once (a page for two of three subjects), and none ticked shows every subject. The ticked subjects are shown only in the
- * panel; the button carries a dot while any is ticked, so a narrowed page is never forgotten. A press outside the panel, or Escape,
- * closes it.
+ * The filter: a Filter button that opens a small panel with a tick box for each course that has Practice. A course with more than
+ * one section expands to its chapters and sections, each with a box of its own (the user, 2026-12-12): a chapter's box ticks its
+ * sections, and a course's box all of the course. Any number may be ticked at once, and none ticked shows everything. What is
+ * ticked is shown only in the panel; the button carries a dot while anything is ticked, so a narrowed page is never forgotten. A
+ * press outside the panel, or Escape, closes it.
  */
-function SubjectFilter({ view, subjects, onSubject }: { view: PracticePageView; subjects: readonly string[]; onSubject: (code: string) => void }) {
+function PageFilter({ view, filter, onChange }: { view: PracticePageView; filter: PracticeFilter; onChange: (next: PracticeFilter) => void }) {
   const [open, setOpen] = useState(false);
+  // A course whose sections are ticked only in part starts expanded, so the ticks can be seen.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(view.subjects.filter((s) => filterState(filter, s) === "some").map((s) => s.code)));
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -473,14 +482,16 @@ function SubjectFilter({ view, subjects, onSubject }: { view: PracticePageView; 
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
   const choices = view.subjects.filter((s) => s.hasPractice);
-  if (choices.length <= 1) return null;
-  const narrowed = subjects.length > 0;
+  // With one course of one section there is nothing to choose between.
+  if (choices.length === 0 || (choices.length === 1 && (choices[0]?.sections.length ?? 0) <= 1)) return null;
+  const narrowed = filter.subjects.length > 0 || filter.sections.length > 0;
+  const toggle = (code: string): void => setExpanded((e) => new Set(e.has(code) ? [...e].filter((c) => c !== code) : [...e, code]));
   return (
     <div className="practice-filter" ref={box}>
       <button type="button" className="quiet practice-filter-button" aria-expanded={open} aria-controls="practice-filter-panel" data-changed={narrowed} onClick={() => setOpen((o) => !o)}>
         <ListFilter {...ICON} size={16} />
         Filter
-        {narrowed && <span className="practice-filter-dot" aria-label="(some courses only)" />}
+        {narrowed && <span className="practice-filter-dot" aria-label="(only part is shown)" />}
       </button>
       {open && (
         <fieldset
@@ -491,16 +502,64 @@ function SubjectFilter({ view, subjects, onSubject }: { view: PracticePageView; 
           }}
         >
           <legend>Courses</legend>
-          {choices.map((s) => (
-            <label key={s.code} className="practice-filter-choice">
-              <input type="checkbox" checked={subjects.includes(s.code)} onChange={() => onSubject(s.code)} />
-              {s.name}
-            </label>
-          ))}
-          <p className="practice-filter-note">{narrowed ? "Only the ticked courses are shown." : "None ticked: every course is shown."}</p>
+          {choices.map((course) => {
+            const all = course.sections.map((s) => s.title);
+            const isOpen = expanded.has(course.code);
+            const sectionBox = (title: string) => (
+              <FilterBox key={title} kind="section" name={title} state={filterState(filter, course, [title])} onChange={(on) => onChange(tickFilter(filter, course, [title], on))} />
+            );
+            return (
+              <div key={course.code} className="practice-filter-course">
+                <div className="practice-filter-row">
+                  {all.length > 1 ? (
+                    <button type="button" className="practice-filter-open" aria-expanded={isOpen} aria-label={`${isOpen ? "Collapse" : "Expand"} the sections of ${course.name}`} onClick={() => toggle(course.code)}>
+                      {isOpen ? <ChevronDown {...ICON} size={16} /> : <ChevronRight {...ICON} size={16} />}
+                    </button>
+                  ) : (
+                    choices.some((c) => c.sections.length > 1) && <span className="practice-filter-open" aria-hidden="true" />
+                  )}
+                  <FilterBox kind="course" name={course.name} state={filterState(filter, course)} onChange={(on) => onChange(tickFilter(filter, course, all, on))} />
+                </div>
+                {isOpen && all.length > 1 && (
+                  <div className="practice-filter-sections">
+                    {chapterRuns(course.sections).map((run) =>
+                      run.chapter === null ? (
+                        run.sections.map((s) => sectionBox(s.title))
+                      ) : (
+                        <div key={`chapter/${run.key}`} className="practice-filter-chapter">
+                          <FilterBox
+                            kind="chapter"
+                            name={run.again ? `${run.chapter} (continued)` : run.chapter}
+                            state={filterState(filter, course, run.sections.map((s) => s.title))}
+                            onChange={(on) => onChange(tickFilter(filter, course, run.sections.map((s) => s.title), on))}
+                          />
+                          <div className="practice-filter-inside">{run.sections.map((s) => sectionBox(s.title))}</div>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          <p className="practice-filter-note">{narrowed ? "Only what is ticked is shown." : "None ticked: everything is shown."}</p>
         </fieldset>
       )}
     </div>
+  );
+}
+
+/** One tick box of the filter: full, empty, or a dash when only some of what it stands for is ticked. */
+function FilterBox({ kind, name, state, onChange }: { kind: "course" | "chapter" | "section"; name: string; state: "all" | "some" | "none"; onChange: (on: boolean) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current !== null) ref.current.indeterminate = state === "some";
+  }, [state]);
+  return (
+    <label className={`practice-filter-choice practice-filter-${kind}-name`}>
+      <input ref={ref} type="checkbox" checked={state === "all"} aria-checked={state === "some" ? "mixed" : state === "all"} onChange={(e) => onChange(e.target.checked)} />
+      {name}
+    </label>
   );
 }
 

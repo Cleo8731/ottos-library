@@ -26,6 +26,8 @@ export const ALL_OF_IT: SubjectScope = { kind: "all", sections: [], ticked: [], 
 /** A course plan's section as the tick boxes show it, with its concepts in teaching order. */
 export interface ScopeSection {
   title: string;
+  /** The chapter the section belongs to, where the tick boxes show chapters; a scope itself is kept by section and concept. */
+  chapter?: string | null;
   concepts: { key: string; title: string }[];
 }
 
@@ -112,6 +114,17 @@ export function tickSection(sections: readonly ScopeSection[], scope: SubjectSco
   const whole = scope.sections.filter((t) => t !== title);
   const next: SubjectScope = { kind: "part", sections: on ? [...whole, title] : whole, ticked: without(scope.ticked, keys), unticked: without(scope.unticked, keys) };
   return tidyScope(sections, next);
+}
+
+/** How much of a chapter a scope covers, from its sections: every concept, some, or none. */
+export function chapterState(scope: SubjectScope, chapter: readonly ScopeSection[]): "all" | "some" | "none" {
+  const states = chapter.map((s) => sectionState(scope, s));
+  return states.every((s) => s === "all") ? "all" : states.every((s) => s === "none") ? "none" : "some";
+}
+
+/** Ticks or unticks a whole chapter: each of its sections, as a tick on the section itself would. */
+export function tickChapter(sections: readonly ScopeSection[], scope: SubjectScope, chapter: readonly ScopeSection[], on: boolean): SubjectScope {
+  return chapter.reduce((next, s) => tickSection(sections, next, s.title, on), scope);
 }
 
 /** Ticks or unticks one concept. Inside a section ticked whole it is an untick that stays; elsewhere it is a tick of its own. */

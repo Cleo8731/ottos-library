@@ -81,6 +81,66 @@
   cursor: pointer;
 }
 
+/* A course's row: the button that expands it to its sections, then its box. A course with one section keeps the button's room
+   when another course has one, so the boxes stand in one column. */
+.practice-filter-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.practice-filter-open {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: none;
+  color: var(--ink-2);
+}
+
+button.practice-filter-open:hover {
+  background: var(--blue-wash);
+  color: var(--ink);
+}
+
+.practice-filter-course-name {
+  font-weight: 700;
+}
+
+/* A course's chapters and sections stand under its name; a chapter's sections one more step inside, under the chapter's name. */
+.practice-filter-sections,
+.practice-filter-chapter,
+.practice-filter-inside {
+  display: grid;
+  gap: var(--s2);
+}
+
+.practice-filter-sections {
+  padding: var(--s1) 0 var(--s1) calc(24px + var(--s1));
+}
+
+.practice-filter-chapter-name {
+  font-weight: 600;
+}
+
+.practice-filter-inside {
+  padding-left: calc(18px + var(--s2));
+}
+
+/* The panel is as wide as its longest name, up to a width past which a name takes a second line. A long course scrolls inside
+   the panel, which never runs off the window. */
+.practice-filter-panel {
+  width: max-content;
+  max-width: 400px;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+}
+
 .practice-filter-note {
   margin: var(--s1) 0 0;
   color: var(--ink-2);
