@@ -528,9 +528,8 @@ test("the card draws the counts, the top entry (title, subject, ~time) and a way
   assert.match(html, /<p class="home-next-title">Two pointers<\/p><p class="home-next-meta">Coding · ~25 min<\/p>/);
   assert.doesNotMatch(html, /on LeetCode/, "the place is shown in the item, not on Home");
   assert.match(html, /<button type="button" class="primary">Open it<\/button>/);
-  // The usage stop's notice says what waits, and why; the line that says items are being written ahead waits for the stop to lift.
-  assert.doesNotMatch(html, /being written ahead/);
-  assert.match(r.html(createElement(PracticeCardView, { practice: { ...practice, held: null }, onOpenPractice: () => undefined })), /being written ahead \(2 to go\)/);
+  // The usage stop's notice says what waits, and why. Items being written ahead are the app's own work: the card has no line on them.
+  assert.doesNotMatch(r.html(createElement(PracticeCardView, { practice: { ...practice, held: null }, onOpenPractice: () => undefined })), /written ahead|to go/);
   assert.match(html, /Practice is paused: 2 problems wait to be written, and the ladders of 1 section wait to be planned\. Your Claude usage is at 95%/);
   // A top entry whose problem is held (or still being written) cannot be opened: its button is off, with the reason as its tooltip.
   const held = r.html(createElement(PracticeCardView, { practice: { ...practice, top: { ...practice.top!, state: "paused" } }, onOpenPractice: () => undefined }));

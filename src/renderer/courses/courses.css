@@ -238,8 +238,18 @@
   transition: width var(--dur-slow) var(--ease);
 }
 
+/* The notes being written now: one head for the list, then each note's name. */
 .writing-now {
   margin: 14px 0 0;
+}
+
+.writing-now p {
+  margin: 0 0 2px;
+  font-size: var(--fs-2);
+}
+
+.writing-now ul {
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -269,11 +279,6 @@
   .dot {
     animation: none;
   }
-}
-
-.waiting {
-  margin: 10px 0 0;
-  font-size: var(--fs-2);
 }
 
 /* What "not written yet" means for a course: every concept is in the Library, and a few notes are kept written ahead. */

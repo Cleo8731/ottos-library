@@ -452,6 +452,8 @@ export interface SubjectCourse extends PlanPartView {
   queue: QueueItemView[];
   /** How many of this course's notes are written (or on their way) and not started in Learn yet: the notes ahead of the user. */
   ahead: number;
+  /** How many of this course's written notes are for concepts the user has not started. */
+  writtenUnstarted: number;
   /** How many notes the app keeps written ahead of the user in this course (the Librarian's NOTES_AHEAD); null when every note is written at once (a course learned in class). */
   keepAhead: number | null;
   /**

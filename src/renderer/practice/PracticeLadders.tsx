@@ -60,7 +60,7 @@ function SectionLadders({ practice, section }: { practice: SubjectPracticeView; 
       }
     >
       {section.note !== null && <p className={section.status === "failed" ? "problem" : "muted"}>{section.note}</p>}
-      {section.status === "waiting" && section.note === null && <p className="muted">These ladders are planned in the background, when you start this section.</p>}
+      {section.status === "waiting" && section.note === null && <p className="muted">These ladders are planned when you start this section.</p>}
       <div className="button-row">
         {/* Plan it now plans only the entries that have no ladder; Plan this section again plans every entry of the section again. */}
         {missing && (

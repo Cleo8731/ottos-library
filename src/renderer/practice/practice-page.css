@@ -141,12 +141,6 @@ button.practice-filter-open:hover {
   overflow-y: auto;
 }
 
-.practice-filter-note {
-  margin: var(--s1) 0 0;
-  color: var(--ink-2);
-  font-size: var(--fs-1);
-}
-
 .practice-list {
   margin: 0 0 34px;
 }

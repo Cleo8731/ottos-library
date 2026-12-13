@@ -465,8 +465,8 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
  * The filter: a Filter button that opens a small panel with a tick box for each course that has Practice. A course with more than
  * one section expands to its chapters and sections, each with a box of its own (the user, 2026-12-12): a chapter's box ticks its
  * sections, and a course's box all of the course. Any number may be ticked at once, and none ticked shows everything. What is
- * ticked is shown only in the panel; the button carries a dot while anything is ticked, so a narrowed page is never forgotten. A
- * press outside the panel, or Escape, closes it.
+ * ticked is shown only in the panel; the button carries a dot while anything is ticked, so a narrowed page is never forgotten. The
+ * panel holds the boxes and no line on what ticking does (the user, 2026-12-13). A press outside the panel, or Escape, closes it.
  */
 function PageFilter({ view, filter, onChange }: { view: PracticePageView; filter: PracticeFilter; onChange: (next: PracticeFilter) => void }) {
   const [open, setOpen] = useState(false);
@@ -542,7 +542,6 @@ function PageFilter({ view, filter, onChange }: { view: PracticePageView; filter
               </div>
             );
           })}
-          <p className="practice-filter-note">{narrowed ? "Only what is ticked is shown." : "None ticked: everything is shown."}</p>
         </fieldset>
       )}
     </div>

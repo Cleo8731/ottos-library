@@ -59,6 +59,7 @@ test("the yes writes the first 10 notes; every other concept is a shell with no 
     const view = subject(f, "cd");
     assert.equal(view.stage, "ahead", "nothing is being written, and some notes are not written yet");
     assert.equal(view.ahead, 10);
+    assert.equal(view.writtenUnstarted, 10, "the ten written notes are for concepts not started");
     assert.equal(view.keepAhead, 10);
     assert.equal(view.queue.filter((q) => q.status === "shell").length, 15);
   } finally {

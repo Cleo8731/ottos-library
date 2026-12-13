@@ -318,6 +318,7 @@ export function coursesView(db: StudyDb, sources?: SourceStore, _notes?: NoteSto
       ...part,
       queue: plan.status === "approved" ? queueView(rows, forward, pending) : [],
       ahead: plan.status === "approved" ? aheadCount(rows, started) : 0,
+      writtenUnstarted: plan.status === "approved" ? rows.filter((r) => r.status === "done" && !started.has(r.noteId)).length : 0,
       studiedSections: plan.status === "approved" ? studiedSectionsView(db, plan.subject) : [],
       keepAhead: info.get(plan.subject)?.in_class === 1 ? null : NOTES_AHEAD,
       goalDate: info.get(plan.subject)?.in_class === 1 ? null : nearestGoalDate(goals, plan.subject, today),

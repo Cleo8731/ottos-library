@@ -372,10 +372,11 @@ test("Home asks for the minutes first, and shows the notices only when they appl
   assert.match(unset, /How many minutes a day can you give Review\?/);
   assert.doesNotMatch(unset, /Start Review/);
   const busy = cardHtml(homeReview({ writing: 3, couldNotWrite: 2 }));
-  assert.match(busy, /Questions are being written ahead \(3 to go\)\./);
+  // Questions being written ahead are the app's own work: the card has no line on them.
+  assert.doesNotMatch(busy, /written ahead|to go/);
   assert.match(busy, /2 questions could not be written; they wait for tomorrow\./);
   assert.match(busy, />Try again<\/button>/);
-  // The usage stop holds the writing: its notice says so, and the line that says questions are being written ahead waits for it to lift.
+  // The usage stop holds the writing: its notice says so, with its way on.
   const held = cardHtml(homeReview({ writing: 3, held: "Your Claude usage is at 95% of the 5-hour window." }));
   assert.match(held, /Writing questions ahead is paused\. Your Claude usage is at 95% of the 5-hour window\./);
   assert.doesNotMatch(held, /being written ahead/);

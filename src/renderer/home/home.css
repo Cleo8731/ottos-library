@@ -103,11 +103,6 @@
   margin: 0;
 }
 
-/* The grey status lines under the cards line up with the words in the cards. */
-.home-box-body > .home-notice-line {
-  padding: 0 var(--s1);
-}
-
 /* Small links at the header's right: Review's Goals and Why. */
 .home-box-aside {
   display: flex;
@@ -269,10 +264,6 @@
 
 .home-notice.waiting .home-notice-icon {
   color: var(--blue);
-}
-
-.home-notice-line {
-  font-size: var(--fs-2);
 }
 
 /* "Why": the day's plan with its numbers, a card in a window of its own over the app (ReviewCard.tsx). The card scrolls a

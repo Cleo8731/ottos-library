@@ -89,12 +89,7 @@ export function PracticeCardView({ practice, onOpenPractice, onOpenConversation 
           {savedLine(practice.saved)}
         </HomeNotice>
       )}
-      {/* While the usage stop holds the writing, its notice says so instead. */}
-      {practice.writing > 0 && practice.held === null && (
-        <p className="home-notice-line muted" role="status">
-          Practice items are being written ahead ({practice.writing} to go).
-        </p>
-      )}
+      {/* Items being written ahead are the app's own work and are not said here; a stop that holds them is, with its way on. */}
       {practice.held !== null && (
         <HomeNotice tone="paused" action={<ResumeNowButton />}>
           {heldLine(practice.held)} {practice.held.text}

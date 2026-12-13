@@ -100,12 +100,7 @@ export function ReviewCardView({ review, onOpenReview, onKeepGoing, onOpenGoals,
           )}
         </div>
       )}
-      {/* While the usage stop holds the writing, its notice says so instead. */}
-      {review.writing > 0 && review.held === null && (
-        <p className="home-notice-line muted" role="status">
-          Questions are being written ahead ({review.writing} to go).
-        </p>
-      )}
+      {/* Questions being written ahead are the app's own work and are not said here; a stop that holds them is, with its way on. */}
       {review.held !== null && (
         <HomeNotice tone="paused" action={<ResumeNowButton />}>
           Writing questions ahead is paused. {review.held}

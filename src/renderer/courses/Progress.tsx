@@ -3,6 +3,8 @@
 // being written now, and any note that could not be written, with why. The user can send that
 // note back for another try or drop its concept. "Write more now" writes the next notes sooner than
 // the app would, or all of them, for a day with usage to spare.
+// The card says what the user can act on. The app's own order of work (which notes wait their turn, and
+// for what) is not said here (the user, 2026-12-13).
 import { useState } from "react";
 import { writingMinutes, type LibrarianPause, type QueueItemView, type SubjectCourse } from "../../shared/courses.ts";
 import { HelpTip } from "../HelpTip.tsx";
@@ -59,28 +61,27 @@ export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pau
       </div>
       {notWritten > 0 && course.keepAhead !== null && (
         <p className="muted written-ahead with-tip">
-          {course.ahead} {course.ahead === 1 ? "note is" : "notes are"} written, or on the way, ahead of you.
-          <HelpTip label="About: notes written ahead" tip={`The app keeps ${course.keepAhead} notes written ahead of where you are in Learn, and writes the next one each time you start a concept. Every concept is in the Library already.`} />
+          {course.writtenUnstarted} of the written notes {course.writtenUnstarted === 1 ? "is for a concept" : "are for concepts"} you have not started yet.
+          <HelpTip label="About: which notes are written" tip={`The app keeps notes written for the next ${course.keepAhead} concepts you have not started, and writes one more each time you start a concept. Every concept is in the Library already.`} />
         </p>
       )}
 
-      {(askable.length > 0 || askedWaiting.length > 0) && <WriteMore subject={course.code} canAsk={askable} asked={askedWaiting} atOnceNow={atOnce} />}
+      {(askable.length > 0 || askedWaiting.length > 0) && <WriteMore subject={course.code} canAsk={askable} asked={askedWaiting} atOnceNow={atOnce} pastStop={pause?.why === "usage_stop"} />}
 
       {now.length > 0 && (
-        <ul className="writing-now" aria-label="Being written now">
-          {now.map((q) => (
-            <li key={q.key}>
-              <span className="dot" aria-hidden="true" />
-              <b>{q.title}</b> <span className="muted">Researching and writing</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {waiting.length > 0 && (
-        <p className="muted waiting">
-          {now.length > 0 ? `${waiting.length} more waiting their turn` : `${waiting.length} ${waiting.length === 1 ? "note is" : "notes are"} waiting to be written`}
-          {waiting.some((q) => q.waitingFor.length > 0) ? "; some wait for the notes they build on" : ""}.
-        </p>
+        <div className="writing-now">
+          <p className="muted" id={`writing-now-${course.code}`}>
+            Being written now
+          </p>
+          <ul aria-labelledby={`writing-now-${course.code}`}>
+            {now.map((q) => (
+              <li key={q.key}>
+                <span className="dot" aria-hidden="true" />
+                <b>{q.title}</b>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       <HeldLine pause={pause} waiting={waiting} />
 
@@ -113,24 +114,22 @@ function FailedNote({ subject, item }: { subject: string; item: QueueItemView })
   );
 }
 
+/** "1 minute", "3 minutes". */
+const inMinutes = (n: number): string => `${n} ${n === 1 ? "minute" : "minutes"}`;
+
 /** The number the "at a time" box shows each time it is drawn (the user, 2026-12-12). */
 const AT_A_TIME_SHOWN = 4;
 
 /**
- * Why the notes waiting are not being written, under the waiting line: Claude's own limit (or a sign-in
- * problem) holds every note; the usage stop holds only the notes the app queued by itself, since the notes
- * the user asked for start anyway.
+ * Why notes that should be written are not: Claude's own limit (or a sign-in problem) holds every note; the
+ * usage stop holds only the notes the app writes by itself, since the notes the user asks for start anyway
+ * ("Write more now" says so while the stop holds).
  */
 function HeldLine({ pause, waiting }: { pause: LibrarianPause | null; waiting: readonly QueueItemView[] }) {
   if (pause === null || waiting.length === 0) return null;
   if (pause.why !== "usage_stop") return <p className="held">Nothing is being written now. {pause.text}</p>;
-  const held = waiting.filter((q) => !q.asked).length;
-  if (held === 0) return null;
-  return (
-    <p className="held">
-      {held === waiting.length ? "They wait for the usage stop" : `${held} of them, the ones the app queued by itself, wait for the usage stop`}: {pause.text} The notes you ask for start anyway.
-    </p>
-  );
+  if (waiting.every((q) => q.asked)) return null;
+  return <p className="held">{pause.text}</p>;
 }
 
 /**
@@ -141,9 +140,10 @@ function HeldLine({ pause, waiting }: { pause: LibrarianPause | null; waiting: r
  * A second box says how many notes are written at the same time. It shows 4 each time and has no upper bound; the
  * number of the latest press holds for every note asked for (the user, 2026-12-12). `canAsk`: the notes that can
  * still be asked for, in teaching order; `asked`: those asked for that have not started; `atOnceNow`: how many
- * notes are written at the same time now.
+ * notes are written at the same time now; `pastStop`: the usage stop holds the app's own writing now, so the
+ * box says that these notes start anyway.
  */
-function WriteMore({ subject, canAsk, asked, atOnceNow }: { subject: string; canAsk: readonly QueueItemView[]; asked: readonly QueueItemView[]; atOnceNow: number }) {
+function WriteMore({ subject, canAsk, asked, atOnceNow, pastStop }: { subject: string; canAsk: readonly QueueItemView[]; asked: readonly QueueItemView[]; atOnceNow: number; pastStop: boolean }) {
   const askable = canAsk.length;
   const askedWaiting = asked.length;
   const [text, setText] = useState(String(Math.min(10, Math.max(1, askable))));
@@ -167,7 +167,7 @@ function WriteMore({ subject, canAsk, asked, atOnceNow }: { subject: string; can
       {askedWaiting > 0 && (
         <div className="write-more-asked" role="status">
           <p>
-            You asked for <b>{askedWaiting}</b> {askedWaiting === 1 ? "note" : "notes"} here that {askedWaiting === 1 ? "has" : "have"} not started yet: about {askedMinutes} {askedMinutes === 1 ? "minute" : "minutes"} of writing, {atOnceNow} at a time.
+            <b>{askedWaiting}</b> {askedWaiting === 1 ? "note you asked for has" : "notes you asked for have"} not started yet: about {inMinutes(askedMinutes)}, {atOnceNow} at a time.
           </p>
           <button type="button" className="quiet small" onClick={() => void window.otto.putBackMore(subject)}>
             Put {askedWaiting === 1 ? "it" : "them"} back
@@ -200,8 +200,8 @@ function WriteMore({ subject, canAsk, asked, atOnceNow }: { subject: string; can
           </div>
           {writeFailure !== null && <WorkError>{writeFailure}</WorkError>}
           <p className="muted">
-            {askedWaiting > 0 ? "These come on top of the ones you asked for above. " : ""}They are written in teaching order: about {minutes(count ?? askable)} {minutes(count ?? askable) === 1 ? "minute" : "minutes"}
-            {count !== null && count < askable ? `, or about ${minutes(askable)} minutes for all ${askable}` : ""}. Because you ask for them, they start even when the usage stop in Settings is on.
+            About {inMinutes(minutes(count ?? askable))}
+            {count !== null && count < askable && minutes(askable) !== minutes(count) ? `, or about ${inMinutes(minutes(askable))} for all ${askable}` : ""}.{pastStop ? " They start even though the usage stop is on." : ""}
           </p>
         </>
       )}
