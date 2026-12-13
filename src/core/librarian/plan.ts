@@ -12,9 +12,9 @@ const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
  * The most concepts a plan may have, for a Taught course, an imported one and a refine alike: only a
- * guard against a runaway answer, never a target. The size of a course is the whole subject it is named
- * for (a Taught course), or whatever their pages hold (an imported one); no goal makes it smaller, and
- * the learner drops what they do not want on the yes page. The largest real case measured: 202
+ * guard against a runaway answer, never a target. The size of a course is the whole course the learner
+ * asked for (a Taught course), or whatever their pages hold (an imported one); no date and no wish to
+ * know it well makes it smaller, and the learner drops what they do not want on the yes page. The largest real case measured: 202
  * concepts from 42 pages (2026-11-26). A plan over the guard is not thrown away: it is kept whole and shown, with a line
  * saying so (repair.ts).
  */

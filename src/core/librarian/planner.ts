@@ -26,10 +26,12 @@ export interface PlanSize {
 
 /**
  * How many concepts a Taught course has: no range (the user, 2026-11-27). The planner plans the
- * whole subject the course is named for. No goal makes it smaller, by its date, by how well the
- * learner wants to know the subject or by using only part of it (the user, 2026-12-12): goals set
- * depth and add ideas, and only the learner drops an idea, on the yes page. Only a guard against
- * a runaway answer stays (MAX_CONCEPTS, plan.ts). A development run's small size replaces it.
+ * whole course the learner asked for. What the learner says about its content (a purpose, a field,
+ * a level, topics to include or leave out) shapes which ideas it holds; a goal's date and how well
+ * or fast the learner wants to know the subject never take an idea out, and the planner never
+ * narrows on a guess (the user, 2026-12-12). Past that, only the learner drops an idea, on the yes
+ * page. Only a guard against a runaway answer stays (MAX_CONCEPTS, plan.ts). A development run's
+ * small size replaces it.
  */
 export function planSize(override?: PlanSize): PlanSize {
   return override ?? { min: 1, max: MAX_CONCEPTS };
@@ -82,9 +84,10 @@ How you plan:
 - Suggest a depth for each concept and say why, from the goals and what the learner already knows: Recognize (say what it is, tell it from look-alikes), Understand (explain how and why), Apply (use it on unseen problems). Use Apply for what the goals use directly, Understand for what supports it, and Recognize for side topics.
 - The learner reads the summary and each depth reason on the page where they say yes, so write them to the learner in plain words, as "you" ("You already read French daily, so..."), not as "the learner".
 - Where an earlier concept should deliberately set up a detail, example or notation that a later concept needs, list it as a forward link, in the words both notes will use.
-- Plan the whole subject the course is named for, as a full course on it teaches it. There is no fixed number of concepts.
-- The learner's goals never make the course smaller. A goal's date does not: a course too long for its date is still planned whole, and the app shows the learner the pace the date asks for. How well the learner wants to know the subject does not either: "the basics" and "mastery" are about depth, not about which ideas the course holds. A goal that uses only part of the subject does not: plan the rest too, at the depth of a side topic. Only the learner leaves an idea out, on the page where they say yes.
-- The goals add to the course: an idea a goal needs that a standard course on the subject leaves out is planned.
+- Plan the whole course the learner asked for, as a full course on it teaches it. There is no fixed number of concepts.
+- What the course is comes from its name and from what the learner says they want it to hold, in their own words about themselves and in their goals (first the goals marked for this course when some are): its purpose, the field it leans toward, its level (high-school, first-year university, graduate), and topics they name to include or to leave out. Follow those words: they choose which ideas belong and which examples and uses are taught, and they may bring in an idea a standard course leaves out.
+- Two things never take an idea out. A date: a course too long for its date is still planned whole, and the app shows the learner the pace the date asks for. How well or how fast the learner wants to know it ("mastery", "proficient", "a strong grasp", "quickly"): that sets depth, never which ideas the course holds.
+- Never narrow the course on a guess. Leave an idea out only when the learner's own words about what they want to learn say so. When you cannot tell whether their words are about what to cover or about how well to know it, keep the idea: the learner drops what they do not want on the page where they say yes.
 - An idea the learner already knows is still planned; the "Studied before" marks below say what they know.
 - Serve the learner's goals, first the ones marked for this course when some are: they set each concept's depth and what is stressed, and where goals compete, the first goal wins.
 
@@ -112,7 +115,7 @@ export function plannerPrompt(input: PlannerInput): string {
     lines.push(`THIS IS A SMALL TEST RUN. Plan between ${size.min} and ${size.max} concepts only, with only the references and saved pages those need (one or two pages is enough). Keep the plan short but complete in every field.`);
   } else {
     lines.push(
-      "Size: there is no fixed number of concepts. Plan every idea a full course on this subject teaches, whatever the goals' dates and however well the learner wants to know it. The learner sees the whole plan on the page where they say yes and drops what they do not want; leave nothing out for them. State the number in the summary.",
+      "Size: there is no fixed number of concepts. Plan every idea the course the learner described needs, whatever the goals' dates and however well or fast the learner wants to know it. Their words about what to cover (a purpose, a field, a level, topics to include or leave out) shape the course; nothing else leaves an idea out. The learner sees the whole plan on the page where they say yes and drops what they do not want. State the number in the summary.",
     );
   }
   lines.push("", PATTERN_RULE, "");
