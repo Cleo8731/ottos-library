@@ -12,15 +12,17 @@ let SignInControls: ComponentType<Record<string, unknown>>;
 let SignInCardView: ComponentType<Record<string, unknown>>;
 let ProviderChoiceView: ComponentType<Record<string, unknown>>;
 let ToolAsksView: ComponentType<Record<string, unknown>>;
+let ProviderAsksView: ComponentType<Record<string, unknown>>;
 
 before(async () => {
   r = await startRenderer();
   GitSetupView = (await r.load<{ GitSetupView: typeof GitSetupView }>("src/renderer/setup/GitSetupScreen.tsx")).GitSetupView;
   SignInControls = (await r.load<{ SignInControls: typeof SignInControls }>("src/renderer/signin/SignInControls.tsx")).SignInControls;
   SignInCardView = (await r.load<{ SignInCardView: typeof SignInCardView }>("src/renderer/home/SignInCard.tsx")).SignInCardView;
-  const providers = await r.load<{ ProviderChoiceView: typeof ProviderChoiceView; ToolAsksView: typeof ToolAsksView }>("src/renderer/providers/Providers.tsx");
+  const providers = await r.load<{ ProviderChoiceView: typeof ProviderChoiceView; ToolAsksView: typeof ToolAsksView; ProviderAsksView: typeof ProviderAsksView }>("src/renderer/providers/Providers.tsx");
   ProviderChoiceView = providers.ProviderChoiceView;
   ToolAsksView = providers.ToolAsksView;
+  ProviderAsksView = providers.ProviderAsksView;
 });
 after(async () => {
   await r.close();
@@ -114,4 +116,43 @@ test("what a tool needs is asked only for a provider a job is set to: a sign-in,
   assert.match(lacking, /goal-banner is-trouble/);
   assert.match(lacking, /Your (<!-- -->)?Gemini(<!-- -->)? sign-in doesn&#x27;t offer (<!-- -->)?Gemini 4 Neon/);
   assert.match(lacking, /Please choose another model for it in Models by job\./);
+});
+
+test("every page asks for the same sign-ins, and only for a provider a job is set to: Claude's card too", () => {
+  const info = (state: string, notOffered: string[] = []) => ({ state, models: [], notOffered });
+  const signedOut = { codex: info("signed_out"), gemini: info("signed_out") };
+  const asks = (inUse: string[], more: Record<string, unknown> = {}) => r.html(createElement(ProviderAsksView, { signIn: view(), tools: signedOut, inUse, onLookAgain: none, ...more }));
+
+  // Every job on ChatGPT, with Claude signed out too: Claude is not asked for, and nothing says a lesson waits on it.
+  const chatgpt = asks(["codex"]);
+  assert.ok(!chatgpt.includes("Sign in to Claude"), "no Claude card when no job is set to a Claude model");
+  assert.ok(!chatgpt.includes("Claude isn"));
+  assert.match(chatgpt, /Please sign in to Codex: open a terminal and run <code>codex login<\/code>\./);
+  assert.ok(!chatgpt.includes("agy login"), "nor is Gemini's tool, which no job uses");
+
+  // Every job on Claude: the card, and neither tool.
+  const claude = asks(["claude"]);
+  assert.ok(claude.includes("Sign in to Claude"));
+  assert.ok(!claude.includes("codex login") && !claude.includes("agy login"));
+
+  // Jobs on all three: the three asks, Claude's first.
+  const all = asks(["claude", "codex", "gemini"], { waits: "Your courses can't be planned until you sign in." });
+  assert.ok(all.indexOf("Sign in to Claude") < all.indexOf("codex login") && all.indexOf("codex login") < all.indexOf("agy login"));
+  assert.ok(all.includes("Your courses can&#x27;t be planned until you sign in."));
+
+  // Before Claude's sign-in has been looked at, and with every provider able to run, nothing is asked.
+  assert.equal(r.html(createElement(ProviderAsksView, { signIn: null, tools: { codex: null, gemini: null }, inUse: ["claude", "codex"], onLookAgain: none })), "");
+  assert.equal(r.html(createElement(ProviderAsksView, { signIn: view({ status: "signed_in", reason: null }), tools: { codex: info("ready"), gemini: info("ready") }, inUse: ["claude", "codex", "gemini"], onLookAgain: none })), "");
+
+  // Home is not beside the table of models, so it names the place in Settings.
+  const lacking = r.html(createElement(ProviderAsksView, { signIn: null, tools: { codex: null, gemini: info("ready", ["Gemini 4 Neon"]) }, inUse: ["gemini"], onLookAgain: none, modelsWhere: "Settings > LLM" }));
+  assert.match(lacking, /Please choose another model for it in (<!-- -->)?Settings &gt; LLM(<!-- -->)?\./);
+});
+
+test("Home's first banners are the asks of the providers in use, not a card for Claude whatever the jobs run on", async () => {
+  const { readFileSync } = await import("node:fs");
+  const attention = readFileSync("src/renderer/home/HomeAttention.tsx", "utf8");
+  assert.ok(attention.includes("<HomeProviderAsks />") && attention.indexOf("<HomeProviderAsks") < attention.indexOf("<GoalDateCards"));
+  const home = readFileSync("src/renderer/home/ProviderAsks.tsx", "utf8");
+  assert.match(home, /<ProviderAsksView [^>]*inUse=\{providersInUse\(state\)\}/);
 });

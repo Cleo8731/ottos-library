@@ -29,7 +29,7 @@ import type {
   UnsureView,
 } from "../../shared/courses.ts";
 import type { SubjectMode } from "../../shared/first-run.ts";
-import { whenText } from "../calls/usage-windows.ts";
+import { usageWaitNote } from "../calls/plan-usage.ts";
 import { materialRows, readableBy, usesInForce } from "../materials/uses.ts";
 import { materialNeeds } from "../materials/view.ts";
 import { NO_MATERIAL_NEEDS } from "../../shared/materials.ts";
@@ -54,7 +54,7 @@ function plannerWaitNote(db: StudyDb): string | null {
   const held = getUsageStopped(db)["course_planner"];
   const now = new Date();
   if (held === undefined || Date.parse(held.until) <= now.getTime()) return null;
-  return `Waiting for your Claude usage to come down. This starts by itself at ${whenText(new Date(held.until), now)}.`;
+  return usageWaitNote(db, "course_planner", new Date(held.until), now);
 }
 
 /** The names of the user's pages a concept is written from, in the order the plan gives them. */

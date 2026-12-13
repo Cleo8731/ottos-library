@@ -17,7 +17,7 @@ import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { PROVIDER_LABEL, PROVIDERS, type ToolProvider } from "../../shared/settings.ts";
-import { SETTINGS_JOBS } from "./jobs.ts";
+import { SETTINGS_JOBS, type JobName } from "./jobs.ts";
 import { providerOf, type Provider } from "./models.ts";
 import { resolveSetting } from "./settings.ts";
 import { codexUsageReader, geminiUsageReader, type ToolUsageReader } from "./tool-usage.ts";
@@ -476,4 +476,12 @@ export interface JobCost {
   calls: number;
   fiveHour: CostFigure | null;
   weekly: CostFigure | null;
+}
+
+/**
+ * What work that the usage stop holds back says while it waits: whose usage it waits on (the provider of the job's model), and when
+ * it starts by itself.
+ */
+export function usageWaitNote(db: StudyDb, job: JobName, until: Date, now: Date): string {
+  return `Waiting for your ${PROVIDER_LABEL[resolveSetting(db, job).provider]} usage to come down. This starts by itself at ${whenText(until, now)}.`;
 }

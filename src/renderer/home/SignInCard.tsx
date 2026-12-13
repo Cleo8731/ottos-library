@@ -1,9 +1,9 @@
-// Home's card when Claude is signed out: why it matters, and the Sign in to Claude button. It shows while the sign-in runs too, so the
+// The card for a signed-out Claude: why it matters, and the Sign in to Claude button. It shows while the sign-in runs too, so the
 // waiting line and the code box are on it, and goes away once Claude is signed in. It sits with the other banners that need the user.
-// The welcome page shows the same card, with what waits there for the sign-in: the courses' plans.
+// Home, Settings > LLM and the welcome page show it, each with what waits there for the sign-in, and only when a job is set to a
+// Claude model (providers/Providers.tsx, ProviderAsksView).
 import type { ReactElement } from "react";
 import { signInNeedsYou, type SignInView } from "../../shared/sign-in.ts";
-import { ConnectedSignInControls, useSignIn } from "../signin/SignInControls.tsx";
 import "../goals/goals.css";
 
 const NOT_SIGNED_IN = "Claude isn't signed in.";
@@ -27,10 +27,4 @@ export function SignInCardView({ view, controls, waits = WAITS_ON_HOME }: { view
       </section>
     </div>
   );
-}
-
-export function SignInCard({ waits }: { waits?: string }): ReactElement | null {
-  const view = useSignIn();
-  if (view === null) return null;
-  return <SignInCardView view={view} controls={<ConnectedSignInControls view={view} />} {...(waits === undefined ? {} : { waits })} />;
 }

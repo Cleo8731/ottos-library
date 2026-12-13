@@ -11,9 +11,8 @@
 // A failed call shows with its button and is never started again by itself. An app closed during a call shows it as stopped.
 import { studiedConceptKeys } from "../librarian/studied.ts";
 import type { CallDeps } from "../calls/call.ts";
-import type { PlanUsage } from "../calls/plan-usage.ts";
+import { usageWaitNote, type PlanUsage } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
-import { whenText } from "../calls/usage-windows.ts";
 import { systemClock, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
@@ -609,7 +608,7 @@ export class PracticePlanner {
 
   /** The usage stop holds the waiting sections: they say so, and start by themselves when the window resets. */
   private hold(until: string): void {
-    const note = `Waiting for your Claude usage to come down. This starts by itself at ${whenText(new Date(until), this.clock())}.`;
+    const note = usageWaitNote(this.o.db, "practice_planner", new Date(until), this.clock());
     for (const r of sectionRuns(this.o.db)) if (r.status === "waiting") saveSectionRun(this.o.db, r.subject, r.section, { status: "waiting", note, holdUntil: until }, this.clock);
     this.changed();
     this.wake?.cancel();

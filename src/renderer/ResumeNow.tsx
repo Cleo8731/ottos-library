@@ -6,7 +6,7 @@ import { useWork, WorkButton, WorkError } from "./WorkButton.tsx";
 
 /** The button's tooltip: what it does, and what it risks. */
 export const RESUME_NOW_TITLE =
-  "Background writing goes on now, past the usage stop, until the usage window resets. If your usage reaches 100%, Claude stops all work, yours too, until the reset.";
+  "Background writing goes on now, past the usage stop, until the usage window resets. If your usage reaches 100%, all work stops, yours too, until the reset.";
 
 /** True when this window's preload has Resume now (a window opened before this build does not, nor a test's render outside a window). */
 export const canResumeNow = (): boolean => typeof window !== "undefined" && typeof window.otto?.resumePastUsageStop === "function";

@@ -4,6 +4,10 @@
 //
 // Claude is signed in from the app (the Sign in to Claude button). ChatGPT and Gemini are reached through command-line tools
 // the user installs and signs in to themselves (Codex, Antigravity), so their line names the command to run.
+//
+// What the user has to do (ProviderAsksView) follows the providers their jobs are set to, on every page that asks: these two and
+// Home (the user, 2026-12-12). Nothing is asked for a provider no job is set to. What each tool said is kept above the pages
+// (lasting.ts), so the three pages show the same state, and show it at once.
 import { TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { PROVIDER_LABEL, PROVIDERS, providerOfModel, TOOL_LABEL, TOOL_SIGN_IN, type ProviderName, type SettingsState, type ToolInfo, type ToolProvider, type ToolState } from "../../shared/settings.ts";
@@ -11,6 +15,7 @@ import type { SignInView } from "../../shared/sign-in.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { SignInCardView } from "../home/SignInCard.tsx";
 import { ICON } from "../icons.tsx";
+import { setLasting, useLasting } from "../lasting.ts";
 import { saveDefaultProvider, takeModelSettings, useModelSettings } from "../model-settings.ts";
 import { ConnectedSignInControls, useSignIn } from "../signin/SignInControls.tsx";
 import { RowState } from "../TableParts.tsx";
@@ -72,13 +77,15 @@ interface AsksProps {
   inUse: readonly ProviderName[];
   /** Asks the tools again, after the user signed in or installed one. */
   onLookAgain: () => void;
+  /** Where the user chooses a job's model, as the page that asks names the place: the part beside it, or a place in Settings. */
+  modelsWhere?: string;
 }
 
 /**
  * What the user has to do for ChatGPT and Gemini, for each of the two a job is set to: sign the tool in, install it, or choose
  * another model where the sign-in's plan leaves one out. Claude's ask is the sign-in card, which the part below adds.
  */
-export function ToolAsksView({ tools, inUse, onLookAgain }: AsksProps): ReactElement | null {
+export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models by job" }: AsksProps): ReactElement | null {
   const asks: ReactElement[] = [];
   for (const tool of TOOLS) {
     const info = tools[tool];
@@ -109,7 +116,7 @@ export function ToolAsksView({ tools, inUse, onLookAgain }: AsksProps): ReactEle
         <section key={tool} className="goal-banner is-trouble" aria-label={`Models your ${PROVIDER_LABEL[tool]} sign-in does not offer`}>
           <p className="goal-banner-question">
             <TriangleAlert {...ICON} size={15} className="banner-mark" />
-            Your {PROVIDER_LABEL[tool]} sign-in doesn't offer {listOf(info.notOffered)}. A job set to {info.notOffered.length === 1 ? "it" : "one of them"} can't run. Please choose another model for it in Models by job.
+            Your {PROVIDER_LABEL[tool]} sign-in doesn't offer {listOf(info.notOffered)}. A job set to {info.notOffered.length === 1 ? "it" : "one of them"} can't run. Please choose another model for it in {modelsWhere}.
           </p>
         </section>,
       );
@@ -123,24 +130,119 @@ function listOf(names: readonly string[]): string {
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
+interface ProviderAsksProps extends AsksProps {
+  /** Claude's sign-in as the main process last gave it; null until it has answered. */
+  signIn: SignInView | null;
+  /** What cannot happen until Claude is signed in, on the page that asks; Home's words when absent. */
+  waits?: string;
+}
+
+/**
+ * What the user has to do before the providers their jobs are set to can work, as banners: Claude's sign-in card when a job is set to
+ * a Claude model, then each tool's ask. Home, Settings > LLM and the welcome page all show this part, so they never ask differently.
+ */
+export function ProviderAsksView({ signIn, waits, ...tools }: ProviderAsksProps): ReactElement {
+  return (
+    <>
+      {signIn !== null && tools.inUse.includes("claude") && <SignInCardView view={signIn} controls={<ConnectedSignInControls view={signIn} />} {...(waits === undefined ? {} : { waits })} />}
+      <ToolAsksView {...tools} />
+    </>
+  );
+}
+
+/** Where the tools' answers are kept above the pages. */
+const TOOLS_KEY = "providers/tools";
+const NOT_ASKED: ToolInfos = { codex: null, gemini: null };
+
+/** The asks that are out, so that two parts asking a tool the same thing start it once. */
+const asking = new Map<string, Promise<void>>();
+
+/**
+ * Asks one tool what it can do and keeps its answer. The model lists are read again once it has answered, since it may offer other
+ * models than the app's own list.
+ */
+function askTool(tool: ToolProvider, fresh: boolean): Promise<void> {
+  const name = `${tool}/${fresh ? "fresh" : "kept"}`;
+  const out = asking.get(name);
+  if (out !== undefined) return out;
+  const ask = window.otto
+    .getToolInfo(tool, fresh)
+    .then(async (info) => {
+      setLasting<ToolInfos>(TOOLS_KEY, (now) => ({ ...now, [tool]: info }), NOT_ASKED);
+      takeModelSettings(await window.otto.getSettings());
+    })
+    .finally(() => asking.delete(name));
+  asking.set(name, ask);
+  return ask;
+}
+
+/** True for a tool that said it cannot run yet: the user has something to do for it outside the app. */
+const cannotRun = (info: ToolInfo | null): boolean => info !== null && (info.state === "signed_out" || info.state === "not_installed");
+
+/**
+ * A tool is installed and signed in outside the app, in a terminal. So each time the app's window comes back to the front, the tools
+ * among `which` that said they cannot run are asked again, and their ask goes away with no press, as Claude's card does.
+ */
+function useLookWhenBack(tools: ToolInfos, which: readonly ToolProvider[]): void {
+  const waiting = which.filter((t) => cannotRun(tools[t])).join(",");
+  useEffect(() => {
+    if (waiting === "") return undefined;
+    const look = (): void => {
+      for (const tool of waiting.split(",") as ToolProvider[]) void askTool(tool, true);
+    };
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, [waiting]);
+}
+
 /**
  * Asks both tools what they can do, and Claude which models the sign-in offers. `again` asks them afresh; `recount` only has what they
- * lack for the jobs counted again. The model lists are read again once each has answered, since it may offer other models than the
- * app's own list.
+ * lack for the jobs counted again.
  */
 export function useTools(): { tools: ToolInfos; again: () => void; recount: () => void } {
-  const [tools, setTools] = useState<ToolInfos>({ codex: null, gemini: null });
+  const [tools] = useLasting<ToolInfos>(TOOLS_KEY, NOT_ASKED);
   const ask = useCallback((fresh: boolean) => {
     void window.otto.readClaudeModels(fresh).then(takeModelSettings);
-    for (const tool of TOOLS) {
-      void window.otto.getToolInfo(tool, fresh).then((info) => {
-        setTools((now) => ({ ...now, [tool]: info }));
-        void window.otto.getSettings().then(takeModelSettings);
-      });
-    }
+    for (const tool of TOOLS) void askTool(tool, fresh);
   }, []);
   useEffect(() => ask(false), [ask]);
+  useLookWhenBack(tools, TOOLS);
   return { tools, again: useCallback(() => ask(true), [ask]), recount: useCallback(() => ask(false), [ask]) };
+}
+
+/** The models of each tool's provider that jobs were set to when Home last asked that tool. */
+const askedAbout = new Map<ToolProvider, string>();
+
+/** The models of a tool's provider that jobs are set to, as one word; "" when no job is set to one. */
+function modelsInUse(state: SettingsState | null, tool: ToolProvider): string {
+  if (state === null) return "";
+  return [...new Set(state.jobs.map((j) => j.model).filter((id) => providerOfModel(id) === tool))].sort().join(",");
+}
+
+/**
+ * The tools' answers for Home. Home asks only a tool that a job is set to, and asks it once for each set of that provider's models in
+ * use: a user whose jobs all run on Claude never starts Codex or Antigravity by opening Home, and another user starts a tool once in
+ * a run of the app, not at every visit. A tool's answer says which of those models its sign-in lacks, so a changed set is asked about
+ * again. After that Home shows the answer kept above the pages, which Settings, a return to the window and Look again renew.
+ */
+export function useToolsInUse(state: SettingsState | null): { tools: ToolInfos; again: () => void } {
+  const [tools] = useLasting<ToolInfos>(TOOLS_KEY, NOT_ASKED);
+  const codex = modelsInUse(state, "codex");
+  const gemini = modelsInUse(state, "gemini");
+  useEffect(() => {
+    for (const [tool, models] of [["codex", codex], ["gemini", gemini]] as const) {
+      if (models === "" || askedAbout.get(tool) === models) continue;
+      askedAbout.set(tool, models);
+      void askTool(tool, false);
+    }
+  }, [codex, gemini]);
+  const used = TOOLS.filter((tool) => (tool === "codex" ? codex : gemini) !== "");
+  useLookWhenBack(tools, used);
+  const again = useCallback(() => {
+    if (codex !== "") void askTool("codex", true);
+    if (gemini !== "") void askTool("gemini", true);
+  }, [codex, gemini]);
+  return { tools, again };
 }
 
 interface PartProps {
@@ -179,8 +281,7 @@ export function ProviderPart({ waits, headingClass }: PartProps): ReactElement |
           {problem}
         </p>
       )}
-      {signIn !== null && inUse.includes("claude") && <SignInCardView view={signIn} controls={<ConnectedSignInControls view={signIn} />} {...(waits === undefined ? {} : { waits })} />}
-      <ToolAsksView tools={tools} inUse={inUse} onLookAgain={again} />
+      <ProviderAsksView signIn={signIn} tools={tools} inUse={inUse} onLookAgain={again} {...(waits === undefined ? {} : { waits })} />
     </>
   );
 }

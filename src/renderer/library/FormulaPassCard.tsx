@@ -1,10 +1,11 @@
 // The Library's card for the formula pass (src/shared/formula-pass.ts): it asks before rewriting the maths of older notes as formulas,
 // then shows how far the pass has come, and what it kept as it was. The app asks here because the pass changes the user's notes and
-// spends their Claude usage: one call per note.
+// spends their plan's usage: one call per note.
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { modelName } from "../../shared/byline.ts";
 import type { FormulaPassView } from "../../shared/formula-pass.ts";
+import { PROVIDER_LABEL, providerOfModel } from "../../shared/settings.ts";
 import { FoldSummary } from "../Fold.tsx";
 
 const notesText = (n: number): string => (n === 1 ? "1 note" : `${n} notes`);
@@ -51,7 +52,7 @@ export function FormulaPassCard() {
           </p>
           <p className="formula-detail">
             Only the maths changes: every word, number, citation and link stays as it is, and code checks each note before it is saved. The app takes a
-            backup first, then makes one call per note to {modelName(view.model)} at {view.effort} effort, which counts toward your Claude usage.
+            backup first, then makes one call per note to {modelName(view.model)} at {view.effort} effort, which counts toward your {PROVIDER_LABEL[providerOfModel(view.model)]} usage.
           </p>
         </div>
         <div className="formula-actions">

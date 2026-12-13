@@ -6,7 +6,8 @@ import * as z from "zod/v4";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { runModelCall } from "../src/core/calls/call.ts";
 import { defineShape } from "../src/core/calls/output-shape.ts";
-import { DEFAULT_FIVE_HOUR_STOP, DEFAULT_WEEKLY_STOP, FRESH_MS, PlanUsage, RETRY_AFTER_FAILURE_MS, UsageLimitRefused } from "../src/core/calls/plan-usage.ts";
+import { DEFAULT_FIVE_HOUR_STOP, DEFAULT_WEEKLY_STOP, FRESH_MS, PlanUsage, RETRY_AFTER_FAILURE_MS, UsageLimitRefused, usageWaitNote } from "../src/core/calls/plan-usage.ts";
+import { setDefaultProvider } from "../src/core/calls/settings.ts";
 import { usageState } from "../src/core/calls/usage-view.ts";
 import { windowsFromEvent, windowsFromUsage, type RawUsage } from "../src/core/calls/usage-windows.ts";
 import type { StudyDb } from "../src/core/db.ts";
@@ -481,6 +482,22 @@ test("a full Fable window holds a plan back with a note on its card, while notes
     again.stop();
   } finally {
     f.dispose();
+  }
+});
+
+test("work the usage stop holds back names the plan it waits on: the provider of the job's model", async () => {
+  const study = await tempStudy();
+  try {
+    const until = new Date(WEEK_RESET);
+    const now = new Date(NOW);
+    assert.match(usageWaitNote(study.db, "course_planner", until, now), /^Waiting for your Claude usage to come down\. This starts by itself at /);
+    setDefaultProvider(study.db, "codex");
+    assert.match(usageWaitNote(study.db, "course_planner", until, now), /^Waiting for your ChatGPT usage to come down\. This starts by itself at /);
+    assert.match(usageWaitNote(study.db, "practice_planner", until, now), /^Waiting for your ChatGPT usage/);
+    setDefaultProvider(study.db, "gemini");
+    assert.match(usageWaitNote(study.db, "course_planner", until, now), /^Waiting for your Gemini usage/);
+  } finally {
+    await study.dispose();
   }
 });
 
