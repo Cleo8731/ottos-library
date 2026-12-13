@@ -1,7 +1,7 @@
-// The Library's outline (the courses' side of the split page): each course's sections in the plan's order, and each section's
-// notes with how each stands. It is plain data made from what the window already loads (the courses and the graph), so the tree,
-// the search results and the graph read one grouping, and a test can check it.
-import type { CoursesView, QueueItemView } from "../../shared/courses.ts";
+// The Library's outline (the courses' side of the split page): each course's sections in the plan's order, each with the chapter
+// it belongs to, and each section's notes with how each stands. It is plain data made from what the window already loads (the
+// courses and the graph), so the tree, the search results and the graph read one grouping, and a test can check it.
+import { chapterRuns, type CoursesView, type QueueItemView } from "../../shared/courses.ts";
 import type { LibraryGraph, RecallState } from "../../shared/notes.ts";
 import { OTHER_NOTES } from "./graph/regions.ts";
 
@@ -35,6 +35,8 @@ export interface OutlineNote {
 
 export interface OutlineSection {
   title: string;
+  /** The chapter the section belongs to, or null when it stands outside one. */
+  chapter: string | null;
   /** The key of the section's region in the graph (regions.ts), which a press on the row zooms to. */
   region: string;
   /** In teaching order. */
@@ -84,7 +86,7 @@ export function buildOutline(courses: CoursesView, library: LibraryGraph): Outli
       // sections do not list), so the key is read from a note's own placement.
       const placed = notes.flatMap((n) => library.placements[n.id] ?? []).find((p) => p.course === course.code);
       const region = placed === undefined ? section.title : (placed.section ?? OTHER_NOTES);
-      return { title: section.title, region: `${course.code}/${region}`, notes, written: notes.filter((n) => !isUnwritten(n.state)).length };
+      return { title: section.title, chapter: section.chapter, region: `${course.code}/${region}`, notes, written: notes.filter((n) => !isUnwritten(n.state)).length };
     });
     return { code: course.code, sections: sections.filter((s) => s.notes.length > 0) };
   });
@@ -129,7 +131,19 @@ export function placeOf(outline: Outline, id: string, prefer: string | null = nu
   return places.find((p) => p.course === prefer) ?? places[0] ?? null;
 }
 
-/** The ids of the rows the user opens and closes, kept with the app's open folds (Fold.tsx), so leaving the Library keeps them. */
+/**
+ * The ids of the rows the user opens and closes, kept with the app's open folds (Fold.tsx), so leaving the Library keeps them. A
+ * section's id is kept while its notes are shown. A chapter's is kept while the chapter is collapsed, so that a chapter nobody
+ * has touched shows its sections, as a table of contents does; `key` is the key of the chapter's run (chapterRuns).
+ */
 export const rowId = {
   section: (code: string, title: string): string => `library/section/${code}/${title}`,
+  chapterCollapsed: (code: string, key: string): string => `library/chapter-collapsed/${code}/${key}`,
 };
+
+/** The fold of the chapter a section stands under in a course's contents, or null for a section outside a chapter. */
+export function chapterFoldOf(outline: Outline, course: string, section: string): string | null {
+  const sections = outline.courses.find((c) => c.code === course)?.sections ?? [];
+  const run = chapterRuns(sections).find((r) => r.chapter !== null && r.sections.some((s) => s.title === section));
+  return run === undefined ? null : rowId.chapterCollapsed(course, run.key);
+}

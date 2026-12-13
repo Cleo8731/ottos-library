@@ -5,10 +5,10 @@ import assert from "node:assert/strict";
 import type { CoursesView, QueueItemView, QueueStatus, StudiedSectionView, SubjectCourse } from "../src/shared/courses.ts";
 import type { LibraryGraph, NotePlacement, RecallState } from "../src/shared/notes.ts";
 import { DEFAULT_LAYOUT, LEFT_MIN, sanitizeLayout } from "../src/renderer/library/layout-store.ts";
-import { buildOutline, isUnwritten, noteCounts, placeOf, placesOf, rowId, STATE_WORDS } from "../src/renderer/library/outline.ts";
+import { buildOutline, chapterFoldOf, isUnwritten, noteCounts, placeOf, placesOf, rowId, STATE_WORDS } from "../src/renderer/library/outline.ts";
 
-const item = (key: string, noteId: string, status: QueueStatus): QueueItemView => ({ key, noteId, title: `Note ${key}`, status, problem: null, waitingFor: [], asked: false, urgent: false });
-const section = (title: string, keys: string[]): StudiedSectionView => ({ title, concepts: keys.length, keys, studied: false, some: false });
+const item = (key: string, noteId: string, status: QueueStatus): QueueItemView => ({ key, noteId, title: `Note ${key}`, status, problem: null, waitingFor: [], after: [], asked: false, urgent: false });
+const section = (title: string, keys: string[], chapter: string | null = null): StudiedSectionView => ({ title, chapter, concepts: keys.length, keys, studied: false, some: false });
 const course = (code: string, order: number, sections: StudiedSectionView[], queue: QueueItemView[]): SubjectCourse =>
   ({ code, name: code.toUpperCase(), order, stage: "writing", sections: [], studiedSections: sections, queue, more: null }) as unknown as SubjectCourse;
 const placed = (code: string, order: number, title: string | null): NotePlacement => ({ course: code, courseName: code.toUpperCase(), courseOrder: order, section: title });
@@ -16,6 +16,7 @@ const note = (id: string, shell = false) => ({ id, title: `Title ${id}`, subject
 
 const courses: CoursesView = {
   pause: null,
+  atOnce: 4,
   subjects: [
     course(
       "cd",
@@ -64,6 +65,32 @@ test("the outline lists each course's sections in the plan's order, each note in
   assert.deepEqual(ml!.sections, []);
   // Notes no course holds come last, by title.
   assert.deepEqual(outline.loose.map((n) => `${n.id}:${n.state}`), ["aa-01:unwritten", "zz-02:never"]);
+});
+
+test("a section carries its chapter, and a note's chapter is the one to show when the note is chosen", () => {
+  const chaptered: CoursesView = {
+    pause: null,
+    atOnce: 4,
+    subjects: [
+      course(
+        "cd",
+        0,
+        [section("Searching", ["a"], "Arrays"), section("Hashing", ["b"], "Arrays"), section("Wrap-up", ["c"]), section("Sorting", ["d"], "Arrays")],
+        [item("a", "cd-01", "done"), item("b", "cd-02", "done"), item("c", "cd-03", "done"), item("d", "cd-04", "done")],
+      ),
+    ],
+  };
+  const outline = buildOutline(chaptered, library);
+  assert.deepEqual(outline.courses[0]?.sections.map((s) => s.chapter), ["Arrays", "Arrays", null, "Arrays"]);
+  // The chapter's fold is one id for the sections that follow one another in it, and another where the chapter comes back.
+  const first = chapterFoldOf(outline, "cd", "Searching");
+  assert.ok(first !== null);
+  assert.equal(chapterFoldOf(outline, "cd", "Hashing"), first);
+  assert.equal(chapterFoldOf(outline, "cd", "Wrap-up"), null, "a section outside a chapter has no chapter to show");
+  const again = chapterFoldOf(outline, "cd", "Sorting");
+  assert.ok(again !== null && again !== first);
+  assert.equal(chapterFoldOf(outline, "cd", "No such section"), null);
+  assert.equal(chapterFoldOf(outline, "zz", "Searching"), null);
 });
 
 test("each state has its words, and a note with no text yet is told apart", () => {

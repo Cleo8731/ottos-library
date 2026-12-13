@@ -306,7 +306,9 @@ function fullExtras(): void {
     const plan = plans.get(s.subject);
     if (plan === undefined) continue;
     let section = plan.sections.find((x) => x.title === s.section);
-    if (section === undefined) plan.sections.push((section = { title: s.section, concepts: [] }));
+    // A section the shells add joins the chapter of the plan's last section, when that section has one.
+    const lastChapter = plan.sections.at(-1)?.chapter ?? null;
+    if (section === undefined) plan.sections.push((section = { title: s.section, ...(lastChapter === null ? {} : { chapter: lastChapter }), concepts: [] }));
     section.concepts.push(entry);
   }
   for (const [subject, plan] of plans) db.prepare("UPDATE course_plans SET plan = ? WHERE subject_code = ?").run(JSON.stringify(plan), subject);

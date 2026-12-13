@@ -31,7 +31,7 @@ import { formulaProblems, keptProblems, PLAIN_BLOCKS } from "./formula-checks.ts
 /** The job whose model, effort and time limit the pass uses: its own, "Formula rewriting" in Settings. */
 export const FORMULA_JOB = "formula_writer";
 
-/** Notes rewritten at the same time, as many as the note writer's queue writes at once (librarian.ts, WRITE_CONCURRENCY). */
+/** Notes rewritten at the same time. */
 const AT_ONCE = 3;
 
 const SYSTEM = String.raw`You are the formula editor of a personal study app. A note in the learner's Library writes its maths as plain text, such as E(Rj) = RF + βj × [E(RM) − RF], or as lines of a plain-text code block. The app's reader draws maths written in LaTeX between dollar signs as formulas. You rewrite only the maths of one note in LaTeX; everything else stays exactly as it is.

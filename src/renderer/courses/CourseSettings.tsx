@@ -61,7 +61,7 @@ export function CourseSettings({ course: picked, onPick }: Props) {
       <StudiedSections course={course} />
       <section className="settings-window-section" aria-labelledby="writing-title">
         <h3 id="writing-title">Writing notes</h3>
-        <Progress course={course} pause={loaded.courses.pause} />
+        <Progress course={course} pause={loaded.courses.pause} atOnce={loaded.courses.atOnce} />
       </section>
       {tools !== null && (
         <section className="settings-window-section" aria-label="Checking code answers">

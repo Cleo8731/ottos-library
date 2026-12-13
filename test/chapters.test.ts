@@ -9,8 +9,8 @@ import { conceptsOf, importedPlanOf, importedPlanSchema, knownSections, planProb
 import { SECTIONS_RULE } from "../src/core/librarian/planner.ts";
 import { currentPlanJson } from "../src/core/librarian/refine.ts";
 import { repairedPlan } from "../src/core/librarian/repair.ts";
-import { courseSections, plannedSections } from "../src/core/librarian/sections.ts";
-import { moreRows, planRow } from "../src/core/librarian/state.ts";
+import { courseSections, notePlaces, plannedSections } from "../src/core/librarian/sections.ts";
+import { conceptRows, moreRows, planRow } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import { takeFile } from "../src/core/sources/files.ts";
 import { SourceStore } from "../src/core/sources/store.ts";
@@ -290,6 +290,14 @@ test("a course keeps its chapters from the plan to the yes page and to its secti
       ["Eviction", "Storage", "lru,ttl"],
       ["Balancing", "Traffic", "balancer"],
     ]);
+
+    // Learn's list names each lesson's section and chapter from the same plan.
+    const places = notePlaces(f.study.db);
+    const placeOfKey = (key: string) => places.get(conceptRows(f.study.db, "sd").find((c) => c.key === key)!.noteId);
+    assert.deepEqual(placeOfKey("cache"), { section: "Caching", chapter: "Storage" });
+    assert.deepEqual(placeOfKey("ttl"), { section: "Eviction", chapter: "Storage" });
+    assert.deepEqual(placeOfKey("balancer"), { section: "Balancing", chapter: "Traffic" });
+    assert.deepEqual(course().studiedSections.map((s) => [s.title, s.chapter]), [["Caching", "Storage"], ["Eviction", "Storage"], ["Balancing", "Traffic"]], "the Library's contents are told each section's chapter");
   } finally {
     f.dispose();
   }

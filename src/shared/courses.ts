@@ -319,6 +319,8 @@ export interface SectionView {
 /** A section of a course after its yes, with its "Studied before" mark (studied.ts), as the course's card lists them. */
 export interface StudiedSectionView {
   title: string;
+  /** The chapter the section belongs to, or null when it stands outside one. */
+  chapter: string | null;
   /** How many of its concepts are in the course (not dropped). */
   concepts: number;
   /** The keys of those concepts, in teaching order: the Library's outline lists a section's notes by them. */
@@ -340,6 +342,8 @@ export interface QueueItemView {
   problem: string | null;
   /** Titles of the notes this one waits for. */
   waitingFor: string[];
+  /** Keys of the course's notes still to be written that this one builds on: it is written after them. */
+  after: string[];
   /** True when the user asked for it (Write now, Write more now, Try again): it starts even past the usage stop. */
   asked: boolean;
   /** True when it was asked for with Write now: it goes first, and "Put them back" leaves it. */
@@ -511,6 +515,27 @@ export interface LibrarianPause {
 export interface CoursesView {
   subjects: SubjectCourse[];
   pause: LibrarianPause | null;
+  /** How many notes are written at the same time now: the app's own number, or the user's while notes they asked for are left. */
+  atOnce: number;
+}
+
+/** Seconds one note takes to research and write (measured about 61 s, 2026-11-24). */
+export const SECONDS_PER_NOTE = 61;
+
+/**
+ * About how many minutes these notes take to write, `atOnce` at the same time: the writer starts as many as it may, and a note
+ * only after the notes of the list it builds on. So a chain of notes that build on one another takes its length, whatever the number.
+ */
+export function writingMinutes(notes: readonly Pick<QueueItemView, "key" | "after">[], atOnce: number): number {
+  const left = new Map(notes.map((n) => [n.key, n.after]));
+  let rounds = 0;
+  while (left.size > 0) {
+    const ready = [...left].filter(([, after]) => !after.some((k) => left.has(k))).slice(0, Math.max(1, atOnce));
+    // Notes that wait for one another in a ring would never be ready; the writer does not meet one, and the count ends here.
+    for (const [key] of ready.length > 0 ? ready : [...left].slice(0, 1)) left.delete(key);
+    rounds += 1;
+  }
+  return Math.max(1, Math.round((rounds * SECONDS_PER_NOTE) / 60));
 }
 
 // ---- The claims the reader shows ----------------------------------------------------

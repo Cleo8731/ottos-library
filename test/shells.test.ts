@@ -7,12 +7,13 @@ import { join } from "node:path";
 import { openDbFile } from "../src/core/db.ts";
 import { MIGRATIONS } from "../src/core/migrations.ts";
 import { NOTES_AHEAD, shellsToRelease } from "../src/core/librarian/ahead.ts";
+import { isAtOnce, notesAtOnce, WRITE_CONCURRENCY } from "../src/core/librarian/at-once.ts";
 import { Librarian } from "../src/core/librarian/librarian.ts";
 import { mergedHits, searchShells, shellNotes, shellView } from "../src/core/librarian/shells.ts";
 import { conceptRows, setPause } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import { advancedOptions, isLessonsAhead, setClassLessonsAhead, setLessonsAhead } from "../src/core/options.ts";
-import type { CoursePlan, PlanConcept } from "../src/shared/courses.ts";
+import { writingMinutes, type CoursePlan, type PlanConcept } from "../src/shared/courses.ts";
 import { DEFAULT_SEARCH_SHOWS, deriveGraph, filterHits, incomingLinks } from "../src/shared/notes.ts";
 import { firstRun, fixture, planFor, type Fixture } from "./helpers/librarian-fixture.ts";
 import { tempStudyDir } from "./helpers/temp.ts";
@@ -164,6 +165,60 @@ test("each Write more now press adds the next notes to those asked for, and Put 
   } finally {
     f.dispose();
   }
+});
+
+test("the number of notes at a time given with Write more now holds while notes asked for are left, and no longer", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    assert.equal(WRITE_CONCURRENCY, 4);
+    assert.equal(coursesView(f.study.db).atOnce, 4, "with no number of the user's, the app's own");
+    // A pause holds every note, so the asked notes stay waiting.
+    setPause(f.study.db, { until: null, why: "unreachable", text: "Writing is paused." });
+    f.librarian.writeMore("cd", 3, 9);
+    await f.librarian.idle();
+    assert.equal(coursesView(f.study.db).atOnce, 9);
+    assert.equal(notesAtOnce(f.study.db, 2), 9, "the user's number, whatever the app's own is");
+    f.librarian.writeMore("cd", 3, 2);
+    assert.equal(coursesView(f.study.db).atOnce, 2, "the latest press's number holds for every note asked for");
+    assert.equal(f.librarian.putBackMore("cd"), 6);
+    assert.equal(coursesView(f.study.db).atOnce, 4, "no note asked for is left");
+    // The number is forgotten, so a note asked for in another way later does not bring it back.
+    const key = conceptRows(f.study.db, "cd").find((r) => r.status === "shell")!.key;
+    f.study.db.prepare("UPDATE plan_concepts SET status = 'queued', asked = 1 WHERE subject_code = 'cd' AND key = ?").run(key);
+    assert.equal(coursesView(f.study.db).atOnce, 4);
+    assert.equal(isAtOnce(0) || isAtOnce(2.5) || isAtOnce("4") || isAtOnce(undefined), false);
+    assert.ok(isAtOnce(1) && isAtOnce(500), "any whole number from 1 up: the box has no upper bound");
+    await f.librarian.idle();
+  } finally {
+    f.dispose();
+  }
+});
+
+test("the writer starts as many notes at once as the user's number says, where the notes' order allows", async () => {
+  // 50 concepts in chains of five. The yes writes the first two chains; of the eight left, eight notes could be written at once.
+  const f = await fixture({ ...big(50), hold: true }, options);
+  try {
+    await approved(f);
+    assert.ok(f.peak() <= 4, `by itself the app writes at most four at once: ${f.peak()}`);
+    f.librarian.writeMore("cd", 500, 6);
+    await f.librarian.idle();
+    assert.equal(statuses(f).filter((s) => s !== "done").length, 0);
+    assert.equal(f.peak(), 6, "six at once after the user asked for six, and never more");
+    assert.equal(coursesView(f.study.db).atOnce, 4, "the app's own number again once the notes are written");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("the time a batch of notes takes follows the number at a time and the notes' order", () => {
+  const alone = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `k${i}`, after: [] as string[] }));
+  assert.equal(writingMinutes(alone(10), 4), 3, "three rounds of about a minute");
+  assert.equal(writingMinutes(alone(10), 10), 1);
+  assert.equal(writingMinutes(alone(10), 1), 10);
+  const chain = Array.from({ length: 5 }, (_, i) => ({ key: `k${i}`, after: i === 0 ? [] : [`k${i - 1}`] }));
+  assert.equal(writingMinutes(chain, 10), 5, "notes that build on one another are written one after another");
+  assert.equal(writingMinutes([{ key: "a", after: ["written-already"] }], 4), 1, "a note outside the batch is not waited for");
 });
 
 test("lessons written ahead starts at 2 (0 in courses learned in class) and takes any whole number from 0", async () => {

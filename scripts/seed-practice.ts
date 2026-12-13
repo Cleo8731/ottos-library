@@ -121,11 +121,14 @@ function conceptOf(c: Concept, prerequisites: string[]): PlanConcept {
   };
 }
 
-const COURSES: Record<string, { sections: { title: string; concepts: Concept[] }[] }> = {
+// The first course has two chapters, so the Library's contents and Learn's list show chapters over sections; the other two
+// have sections only.
+const COURSES: Record<string, { sections: { title: string; chapter?: string; concepts: Concept[] }[] }> = {
   cd: {
     sections: [
       {
         title: "Searching",
+        chapter: "Arrays and lookups",
         concepts: [
           { key: "arrays", title: "Arrays", depth: "Understand", idea: "An array keeps items side by side so any position is read in one step." },
           { key: "binary-search", title: "Binary search", depth: "Apply", idea: "Binary search finds an item in a sorted list by halving the range.", insight: "A sorted order says which half cannot hold the item." },
@@ -134,6 +137,7 @@ const COURSES: Record<string, { sections: { title: string; concepts: Concept[] }
       },
       {
         title: "Windows and hashing",
+        chapter: "Arrays and lookups",
         concepts: [
           { key: "sliding-window", title: "Sliding window", depth: "Apply", idea: "A window slides over a sequence, keeping a running answer.", insight: "Add the new item, drop the old one, never start over." },
           { key: "hash-map", title: "Hash map", depth: "Apply", idea: "A hash map turns a key into a position so a lookup takes one step.", insight: "Trade memory for a lookup that is one step." },
@@ -142,6 +146,7 @@ const COURSES: Record<string, { sections: { title: string; concepts: Concept[] }
       },
       {
         title: "Trees",
+        chapter: "Trees and graphs",
         concepts: [
           { key: "tree-traversal", title: "Tree traversal", depth: "Apply", idea: "Visit every node of a tree in a chosen order.", insight: "Pick the order by what must be known first." },
           { key: "binary-search-tree", title: "Binary search tree", depth: "Apply", idea: "A tree whose left side is smaller and right side larger.", insight: "The tree's shape keeps search to the height." },
@@ -208,7 +213,11 @@ const NOTE_BASE = Number(process.env["SEED_PRACTICE_NOTE_BASE"] ?? 0);
 for (const [subject, course] of Object.entries(COURSES)) {
   let n = NOTE_BASE;
   const existing = EXISTING.get(subject) ?? [];
-  const sections = course.sections.map((s) => ({ title: s.title, concepts: s.concepts.map((c) => ({ concept: c, noteId: null as string | null })) }));
+  const sections: { title: string; chapter?: string; concepts: { concept: Concept; noteId: string | null }[] }[] = course.sections.map((s) => ({
+    title: s.title,
+    ...(s.chapter === undefined ? {} : { chapter: s.chapter }),
+    concepts: s.concepts.map((c) => ({ concept: c, noteId: null })),
+  }));
   for (const s of sections) {
     for (const c of s.concepts) {
       const match = existing.find((e) => sameTitle(e.title, c.concept.title));
@@ -230,7 +239,7 @@ for (const [subject, course] of Object.entries(COURSES)) {
   const plan: CoursePlan = {
     summary: "A sample course for screenshots.",
     references: [],
-    sections: sections.map((s) => ({ title: s.title, concepts: s.concepts.map((c) => conceptOf(c.concept, [])) })),
+    sections: sections.map((s) => ({ title: s.title, ...(s.chapter === undefined ? {} : { chapter: s.chapter }), concepts: s.concepts.map((c) => conceptOf(c.concept, [])) })),
     forwardLinks: [],
   };
   db.prepare("INSERT INTO course_plans (subject_code, status, plan, edits, planned_at, approved_at) VALUES (?, 'approved', ?, '{}', ?, ?)").run(subject, JSON.stringify(plan), at(40), at(40));

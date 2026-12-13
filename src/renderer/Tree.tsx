@@ -6,8 +6,8 @@ import { ICON } from "./icons.tsx";
 import "./tree.css";
 
 interface OpenerProps {
-  /** The level of the row's heading on its page: a course's section is an h3. */
-  heading: "h2" | "h3";
+  /** The level of the row's heading on its page: a course's chapter is an h3, and a section under a chapter an h4. */
+  heading: "h2" | "h3" | "h4";
   open: boolean;
   onToggle: () => void;
   /** The id of what the row opens, when that is one block. */

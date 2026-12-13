@@ -6,6 +6,7 @@ import type { PlanUsage } from "../core/calls/plan-usage.ts";
 import type { StudyDb } from "../core/db.ts";
 import { aboutMe, addSubject, completeFirstRun, firstRunDone, firstRunGoalOf, firstRunProblem, renameSubject, setAboutMe } from "../core/learner.ts";
 import { claimDetail, noteClaimsView } from "../core/librarian/claim-view.ts";
+import { isAtOnce } from "../core/librarian/at-once.ts";
 import { Librarian, type LibrarianOptions } from "../core/librarian/librarian.ts";
 import { lensesOf } from "../core/librarian/lenses.ts";
 import { gapFileIds } from "../core/librarian/state.ts";
@@ -230,8 +231,8 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
   ipcMain.handle(CH.writeNow, (_e, subject: unknown, key: unknown) => {
     if (isText(subject, 4) && isText(key, 60)) guarded(() => librarian.writeNow(subject, key));
   });
-  ipcMain.handle(CH.writeMore, (_e, subject: unknown, count: unknown) => {
-    if (isText(subject, 4) && typeof count === "number" && Number.isInteger(count) && count >= 1) guarded(() => librarian.writeMore(subject, count));
+  ipcMain.handle(CH.writeMore, (_e, subject: unknown, count: unknown, atOnce: unknown) => {
+    if (isText(subject, 4) && typeof count === "number" && Number.isInteger(count) && count >= 1 && isAtOnce(atOnce)) guarded(() => librarian.writeMore(subject, count, atOnce));
   });
   ipcMain.handle(CH.putBackMore, (_e, subject: unknown) => {
     if (isText(subject, 4)) guarded(() => void librarian.putBackMore(subject));

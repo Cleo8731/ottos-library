@@ -37,7 +37,7 @@ export function librarianApi(ipc: IpcRenderer): LibrarianApi {
     retryNote: (subject, key) => ipc.invoke(CH.retryNote, subject, key),
     dropNote: (subject, key) => ipc.invoke(CH.dropNote, subject, key),
     writeNow: (subject, key) => ipc.invoke(CH.writeNow, subject, key),
-    writeMore: (subject, count) => ipc.invoke(CH.writeMore, subject, count),
+    writeMore: (subject, count, atOnce) => ipc.invoke(CH.writeMore, subject, count, atOnce),
     putBackMore: (subject) => ipc.invoke(CH.putBackMore, subject),
     resumeWriting: () => ipc.invoke(CH.resumeWriting),
     getNoteClaims: (id) => ipc.invoke(CH.getNoteClaims, id),

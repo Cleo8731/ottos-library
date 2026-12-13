@@ -27,6 +27,7 @@ import { openCodeTool, withCodeRules, type CodeChecking } from "../containers/co
 import type { SourceName } from "../../shared/claim-marks.ts";
 import { lessonLearner, type LessonLearner } from "./learner-context.ts";
 import { lensesOf } from "../librarian/lenses.ts";
+import { notePlaces } from "../librarian/sections.ts";
 import { buildLesson, lessonShape, type LessonContext, type LessonLens, type NoteContext } from "./lesson-shape.ts";
 import { planRanks, teachingOrder } from "./order.ts";
 import { lessonPrompt } from "./prompt.ts";
@@ -127,6 +128,7 @@ export class LessonService {
     const startedBy = this.startedWithoutLesson();
     const forClass = classWaits(this.deps.db, studyDayOf(this.clock()));
     const learned = this.learnedIds();
+    const places = notePlaces(this.deps.db);
     const candidates = notes.filter((n) => !learned.has(n.id) && isReady(readClaims(this.deps.studyDir, n.id)));
     const byId = new Map(candidates.map((n) => [n.id, n] as const));
     const order = teachingOrder(candidates, planRanks(this.deps.db));
@@ -161,6 +163,8 @@ export class LessonService {
         id,
         title: note.title,
         subject: note.subject,
+        section: places.get(id)?.section ?? null,
+        chapter: places.get(id)?.chapter ?? null,
         status,
         buildsOn: note.prerequisites.filter((p) => !started.has(p) && titles.has(p)).map((p) => titles.get(p) as string),
         waitsFor: blocker === undefined ? null : (titles.get(blocker) ?? blocker),

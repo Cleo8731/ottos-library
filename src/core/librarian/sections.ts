@@ -38,6 +38,36 @@ export function plannedSections(db: StudyDb, subject: string): { title: string; 
 /** The fallback section for a concept no plan section holds (a recommended addition of an imported course). */
 export const OTHER_SECTION = "Other concepts";
 
+/** A note's place in a course's plan: its section, and the chapter that section belongs to (null when it stands outside one). */
+export interface NotePlace {
+  section: string;
+  chapter: string | null;
+}
+
+/**
+ * Where each note of the approved plans stands, by note id. A note that several courses hold takes its place in the course its id
+ * names (the course it was written for), else in the first course that lists it. A dropped concept has no place.
+ */
+export function notePlaces(db: StudyDb): Map<string, NotePlace> {
+  const places = new Map<string, NotePlace>();
+  const own = new Set<string>();
+  const courses = new Map<string, { sectionOf: Map<string, string>; chapterOf: Map<string, string | null> }>();
+  for (const c of conceptRows(db)) {
+    if (c.status === "dropped") continue;
+    let course = courses.get(c.subject);
+    if (course === undefined) {
+      course = { sectionOf: sectionOfConcepts(db, c.subject), chapterOf: new Map(plannedSections(db, c.subject).map((s) => [s.title, s.chapter])) };
+      courses.set(c.subject, course);
+    }
+    const isOwn = c.noteId.startsWith(`${c.subject}-`);
+    if (own.has(c.noteId) || (places.has(c.noteId) && !isOwn)) continue;
+    const section = course.sectionOf.get(c.key) ?? OTHER_SECTION;
+    places.set(c.noteId, { section, chapter: course.chapterOf.get(section) ?? null });
+    if (isOwn) own.add(c.noteId);
+  }
+  return places;
+}
+
 /** One section of a course with the concepts it holds now, in teaching order. */
 export interface CourseSection {
   title: string;

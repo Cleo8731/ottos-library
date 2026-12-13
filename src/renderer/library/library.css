@@ -1616,6 +1616,21 @@
   background: var(--lib-chosen);
 }
 
+/* ---- A course's contents ---- */
+
+/* A chapter's name is a group's name over its sections: a sub-heading, as a chapter's name stands over its sections in a book's
+   table of contents. Its count keeps the name's size. */
+.lib-chapter-row {
+  min-height: 36px;
+  font: var(--sub-heading);
+}
+
+/* A chapter stands apart from what comes before it and from what follows it, so the eye finds where each chapter begins. */
+.lib-tree > li + .lib-chapter,
+.lib-tree > .lib-chapter + li {
+  margin-top: var(--s3);
+}
+
 /* A note that could not be written: red words after their mark. */
 .tree-when.bad {
   display: inline-flex;

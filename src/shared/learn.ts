@@ -19,6 +19,10 @@ export interface LearnEntry {
   id: string;
   title: string;
   subject: string;
+  /** The section of its course's plan that holds the concept, by title; null for a note no plan lists. */
+  section: string | null;
+  /** The chapter that section belongs to, by title; null when the section stands outside a chapter. */
+  chapter: string | null;
   status: LessonStatus;
   /** Titles of the note's prerequisites the user has not started: pointed out, never enforced (R2). */
   buildsOn: string[];

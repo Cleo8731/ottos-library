@@ -315,6 +315,31 @@ function bySubject(entries: readonly LearnEntry[]): { subject: string; entries: 
   return [...groups].map(([subject, list]) => ({ subject, entries: list }));
 }
 
+/** Lessons that follow one another in a course's list and stand in one section of its plan, each with its number in that list. */
+interface SectionRun {
+  /** The section's title; null for notes no plan lists. */
+  section: string | null;
+  /** The chapter the section belongs to; null when it stands outside one. */
+  chapter: string | null;
+  /** Whether the chapter's name is said over this run: it is said once, over the first of the runs that follow one another in it. */
+  namesChapter: boolean;
+  lessons: { entry: LearnEntry; position: number }[];
+}
+
+/**
+ * One course's lessons under the names of their chapter and section, as the Library's contents show them. The order is the
+ * teaching order and is never changed to bring a section's lessons together: a section the order comes back to is named again.
+ */
+function sectionRuns(entries: readonly LearnEntry[]): SectionRun[] {
+  const runs: SectionRun[] = [];
+  entries.forEach((entry, i) => {
+    const last = runs.at(-1);
+    if (last !== undefined && last.section === entry.section && last.chapter === entry.chapter) last.lessons.push({ entry, position: i + 1 });
+    else runs.push({ section: entry.section, chapter: entry.chapter, namesChapter: entry.chapter !== null && entry.chapter !== last?.chapter, lessons: [{ entry, position: i + 1 }] });
+  });
+  return runs;
+}
+
 /** The two tabs over Learn's list. Only the open tab is in the Tab order; the arrow keys move to the other one and open it. */
 function LearnTabRow({ tab, ready, studied, onTab }: { tab: LearnTab; ready: number; studied: number; onTab: (tab: LearnTab) => void }) {
   const tabs: { id: LearnTab; label: string; count: number }[] = [
@@ -415,7 +440,8 @@ function LearnListView({
     );
   };
   // One card for each course, in the order the first of its concepts comes up; the teaching order and the numbers hold within each
-  // card. A course with a lesson that starts a concept is expanded when the page opens, because that lesson is what the page is
+  // card, where the lessons stand under the names of their chapter and section, none of them collapsed (the user, 2026-12-12).
+  // A course with a lesson that starts a concept is expanded when the page opens, because that lesson is what the page is
   // for. A course whose every lesson is optional says so once, on its own row, and starts collapsed beside such a course; where
   // no course has a lesson that starts a concept, the optional lessons are what the user came for, and every course is expanded.
   // `allOptional` is true on the Studied before tab, whose name already says it: there no row and no course is tagged.
@@ -440,7 +466,13 @@ function LearnListView({
               </>
             }
           >
-            <ol className="learn-list">{inSubject.map((e, i) => row(e, i + 1, !allOptional && !optional))}</ol>
+            {sectionRuns(inSubject).map((run) => (
+              <section key={run.lessons[0]?.entry.id} className={`learn-part${run.chapter !== null ? " in-chapter" : ""}`}>
+                {run.namesChapter && <h4 className="learn-chapter">{run.chapter}</h4>}
+                {run.section !== null && (run.chapter !== null ? <h5 className="learn-section">{run.section}</h5> : <h4 className="learn-section">{run.section}</h4>)}
+                <ol className="learn-list">{run.lessons.map((l) => row(l.entry, l.position, !allOptional && !optional))}</ol>
+              </section>
+            ))}
           </Fold>
         );
       })}

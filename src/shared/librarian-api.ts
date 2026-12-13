@@ -72,7 +72,8 @@ export interface LibrarianApi {
   /** Writes a note that is not written yet now: it goes to the front of the writing queue, with the notes it builds on. */
   writeNow(subject: string, key: string): Promise<void>;
   /** Writes the next `count` notes of a course that are not written yet, in teaching order, on top of the ones kept ahead. */
-  writeMore(subject: string, count: number): Promise<void>;
+  /** `atOnce`: how many notes to write at the same time, a whole number from 1 up. */
+  writeMore(subject: string, count: number, atOnce: number): Promise<void>;
   /** Puts the notes Write more now asked for, and that have not started, back as not written yet. */
   putBackMore(subject: string): Promise<void>;
   /** Tries again now instead of waiting out a pause. */

@@ -110,6 +110,35 @@
   border-bottom: 0;
 }
 
+/* A course's lessons stand under the names of their chapter and section, as the Library's contents show them. A chapter's name is
+   in the weight of a table's head and a section's in the weight of a group's row, both in the lessons' own size: what stands over
+   a lesson is never smaller or lighter than it. A section inside a chapter stands one step in, under the chapter's name. */
+.learn .learn-chapter,
+.learn .learn-section {
+  margin: 0;
+  color: var(--ink);
+  font: var(--card-name);
+  letter-spacing: normal;
+}
+
+.learn .learn-chapter {
+  padding: var(--s4) var(--s1) 0;
+  font-weight: 700;
+}
+
+.learn .learn-section {
+  padding: var(--s3) var(--s1) 0;
+}
+
+.learn-part.in-chapter > .learn-section {
+  padding-left: calc(var(--s1) + var(--s4));
+}
+
+/* The last lesson of a part has no line under it, so a line parts it from the next part's names. */
+.learn-part + .learn-part {
+  border-top: 1px solid var(--hair);
+}
+
 /* A failed Write lesson or Start: its words and Try again under the row, from the title's column to the end. */
 .learn-row .work-error {
   grid-column: 2 / -1;

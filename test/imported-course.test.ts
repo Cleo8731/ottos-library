@@ -555,8 +555,8 @@ test("the planner's Studied before marks show as ticks on the yes page; the yes 
     ]);
     assert.deepEqual(started.flat().sort(), ["sd-01", "sd-02"]);
     assert.deepEqual(course(f, "sd").studiedSections, [
-      { title: "Caching", concepts: 2, keys: ["cache", "cache-eviction"], studied: true, some: false },
-      { title: "Load balancing", concepts: 2, keys: ["load-balancer", "consistent-hashing"], studied: false, some: false },
+      { title: "Caching", chapter: null, concepts: 2, keys: ["cache", "cache-eviction"], studied: true, some: false },
+      { title: "Load balancing", chapter: null, concepts: 2, keys: ["load-balancer", "consistent-hashing"], studied: false, some: false },
     ]);
 
     // On the course's page: a section whose notes are written starts at once; taking a mark back takes back the starts it made.

@@ -1,11 +1,13 @@
-// The courses' side of the Library. It shows the list of every course, one line each, or one course on a page of its own: the way
-// back, the course's name, a banner for each thing that waits for the user, and the course's sections in the plan's order, each
-// with its notes and how each stands. A press on a course in the list opens its page, and the graph moves there; a press on a
-// section opens it in place; a press on a note marks it on both sides, and a second press opens it (LibraryScreen.tsx decides what
-// a press does, and library-state.ts keeps which course is shown).
+// The courses' side of the Library. It shows the list of every course, one line each, or one course on a page of its own: the
+// course's name, a banner for each thing that waits for the user, and the course's contents, drawn as a book's table of contents
+// is: each chapter's name over its sections, and under each section its notes with how each stands, all in the plan's order. A
+// section outside a chapter stands beside the chapters. A press on a course in the list opens its page, and the graph moves
+// there; a chapter shows its sections until the user collapses it; a press on a section expands it in place; a press on a note
+// marks it on both sides, and a second press opens it (LibraryScreen.tsx decides what a press does, and library-state.ts keeps
+// which course is shown).
 import { ArrowRight, ChevronRight, Ellipsis, LoaderCircle, Plus, SquareArrowOutUpRight, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { CoursesView, LibrarianPause, SubjectCourse } from "../../shared/courses.ts";
+import { chapterRuns, type ChapterRun, type CoursesView, type LibrarianPause, type SubjectCourse } from "../../shared/courses.ts";
 import type { SubjectToolsView, ToolsView } from "../../shared/finder.ts";
 import type { PracticeView, SubjectPracticeView } from "../../shared/practice.ts";
 import { courseNeeds, failedNotes, waiting, WRITING_STAGES, type CoursePageKind, type Need } from "../courses/course-needs.ts";
@@ -255,9 +257,13 @@ function CourseSide({ course, sections, tools, practice, pause, chosen, dotOf, .
         )}
         {sections.length > 0 && (
           <ul className="tree lib-tree">
-            {sections.map((section) => (
-              <SectionRow key={section.title} code={course.code} section={section} chosen={chosen} dotOf={dotOf} {...actions} />
-            ))}
+            {chapterRuns(sections).map((run) =>
+              run.chapter === null ? (
+                run.sections.map((section) => <SectionRow key={`section/${section.title}`} heading="h3" code={course.code} section={section} chosen={chosen} dotOf={dotOf} {...actions} />)
+              ) : (
+                <ChapterRow key={`chapter/${run.key}`} code={course.code} run={run} chosen={chosen} dotOf={dotOf} {...actions} />
+              ),
+            )}
           </ul>
         )}
       </div>
@@ -291,17 +297,47 @@ interface NoteListProps extends OutlineActions {
   dotOf: (id: string) => string;
 }
 
-function SectionRow({ code, section, chosen, dotOf, ...actions }: NoteListProps & { code: string; section: OutlineSection }) {
+/** How many notes a row holds, in brackets after its name: the ones written. The rest are said when the pointer rests on it. */
+function writtenCount(written: number, all: number): React.ReactNode {
+  return <span title={written < all ? `${written} of ${all} ${all === 1 ? "note" : "notes"} written` : undefined}>({written})</span>;
+}
+
+/**
+ * A chapter: its name, as a heading over its sections, which are set one step inside it. It shows its sections until the user
+ * collapses it. A chapter that an earlier chapter of the same name stands before is the same chapter, further on in the course.
+ */
+function ChapterRow({ code, run, chosen, dotOf, ...actions }: NoteListProps & { code: string; run: ChapterRun<OutlineSection> }) {
+  const [collapsed, toggle] = useFold(rowId.chapterCollapsed(code, run.key));
+  const written = run.sections.reduce((sum, s) => sum + s.written, 0);
+  const all = run.sections.reduce((sum, s) => sum + s.notes.length, 0);
+  return (
+    <li className="lib-chapter">
+      <div className="tree-row tree-section lib-chapter-row">
+        <TreeOpener heading="h3" open={!collapsed} onToggle={toggle} count={writtenCount(written, all)}>
+          {run.again ? `${run.chapter} (continued)` : run.chapter}
+        </TreeOpener>
+      </div>
+      {!collapsed && (
+        <ul className="tree-children">
+          {run.sections.map((section) => (
+            <SectionRow key={section.title} heading="h4" code={code} section={section} chosen={chosen} dotOf={dotOf} {...actions} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function SectionRow({ heading, code, section, chosen, dotOf, ...actions }: NoteListProps & { heading: "h3" | "h4"; code: string; section: OutlineSection }) {
   const [open, toggle] = useFold(rowId.section(code, section.title));
   const press = (): void => {
     toggle();
     actions.onSection(code, section.region, !open);
   };
-  const all = section.notes.length;
   return (
     <li>
       <div className="tree-row tree-section lib-section-row" data-section={section.region}>
-        <TreeOpener heading="h3" open={open} onToggle={press} count={<span title={section.written < all ? `${section.written} of ${all} ${all === 1 ? "note" : "notes"} written` : undefined}>({section.written})</span>}>
+        <TreeOpener heading={heading} open={open} onToggle={press} count={writtenCount(section.written, section.notes.length)}>
           {section.title}
         </TreeOpener>
       </div>

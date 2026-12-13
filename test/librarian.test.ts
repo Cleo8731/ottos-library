@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { saveSetting } from "../src/core/calls/settings.ts";
-import { Librarian, UNKNOWN_RESET_WAIT_MS } from "../src/core/librarian/librarian.ts";
+import { Librarian, UNKNOWN_RESET_WAIT_MS, WRITE_CONCURRENCY } from "../src/core/librarian/librarian.ts";
 import { devPlanSize, type PlanSize } from "../src/core/librarian/planner.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import { conceptRows, getPause, insertMore, insertRefine, moreRows, refineRows, updateMore, updateRefine } from "../src/core/librarian/state.ts";
@@ -417,7 +417,7 @@ test("a yes given while another course's notes are being written starts at once"
     f.librarian.approve("sd");
     await f.librarian.idle();
     assert.ok(f.calls.some((c) => /^write:sd-/.test(c)), `sd's first note started while cd's notes were still being written: ${f.calls.join(", ")}`);
-    assert.equal(f.peak(), 3, "the three writing slots were all used");
+    assert.equal(f.peak(), WRITE_CONCURRENCY, "the writing slots were all used");
   } finally {
     f.dispose();
   }

@@ -32,7 +32,7 @@ after(async () => {
   await r.close();
 });
 
-const item = (status: QueueStatus, n: number): QueueItemView => ({ key: `k${n}`, noteId: `n${n}`, title: `Concept ${n}`, status, problem: null, waitingFor: [], asked: false, urgent: false });
+const item = (status: QueueStatus, n: number): QueueItemView => ({ key: `k${n}`, noteId: `n${n}`, title: `Concept ${n}`, status, problem: null, waitingFor: [], after: [], asked: false, urgent: false });
 const queue = (written: number, shells: number, failed = 0): QueueItemView[] => [
   ...Array.from({ length: written }, (_, i) => item("done", i)),
   ...Array.from({ length: shells }, (_, i) => item("shell", 100 + i)),

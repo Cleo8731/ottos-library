@@ -28,7 +28,7 @@ import { libraryPlace, readLibraryPlace, useChosen, useLeftAt, useLibraryPage, t
 import { NoteReader } from "./NoteReader.tsx";
 import { openNoteInWindow } from "./NoteWindowHost.tsx";
 import { NoteButtons, Outline } from "./Outline.tsx";
-import { buildOutline, placeOf, rowId } from "./outline.ts";
+import { buildOutline, chapterFoldOf, placeOf, rowId, type Outline as OutlineData } from "./outline.ts";
 import { SearchBox } from "./SearchBox.tsx";
 import "../courses/courses.css";
 import "./library.css";
@@ -51,6 +51,13 @@ function showRow(selector: string): void {
     const l = list.getBoundingClientRect();
     if (r.top < l.top || r.bottom > l.bottom) row.scrollIntoView({ block: "center", behavior: "smooth" });
   });
+}
+
+/** Shows a section's notes in its course's contents: the section's row is expanded, and so is the chapter it stands under. */
+function showSection(outline: OutlineData, course: string, section: string): void {
+  setFolds([rowId.section(course, section)], true);
+  const chapter = chapterFoldOf(outline, course, section);
+  if (chapter !== null) setFolds([chapter], false);
 }
 
 export function LibraryScreen({ onCourseSettings }: Props) {
@@ -118,9 +125,9 @@ export function LibraryScreen({ onCourseSettings }: Props) {
   function mark(id: string, course: string | null = null): void {
     const place = outline === null ? null : placeOf(outline, id, course);
     setChosen({ id, course: place?.course ?? null });
-    if (place !== null) {
+    if (place !== null && outline !== null) {
       setAt({ kind: "course", code: place.course });
-      setFolds([rowId.section(place.course, place.section)], true);
+      showSection(outline, place.course, place.section);
     } else setAt({ kind: "loose" });
     graph.current?.showNote(id);
     showRow(`.lib-note-row[data-note="${CSS.escape(id)}"]${place === null ? "" : `[data-course="${CSS.escape(place.course)}"]`}`);
@@ -155,7 +162,7 @@ export function LibraryScreen({ onCourseSettings }: Props) {
       const section = course.sections.find((s) => s.region === key);
       if (section === undefined) continue;
       setAt({ kind: "course", code: course.code });
-      setFolds([rowId.section(course.code, section.title)], true);
+      showSection(outline, course.code, section.title);
       showRow(`.lib-section-row[data-section="${CSS.escape(key)}"]`);
       return;
     }

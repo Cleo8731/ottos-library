@@ -83,12 +83,12 @@ import { refineBlocked } from "./view.ts";
 import { runTrim, trimContext } from "./trim.ts";
 import { resultOf, runWriter, type WriterCheckContext, type WriterDeps, type WriterInput } from "./writer.ts";
 import { studyDayOf } from "../study-day.ts";
+import { forgetAtOnceWhenDone, isAtOnce, notesAtOnce, setAskedAtOnce, WRITE_CONCURRENCY } from "./at-once.ts";
 import { isNoteId } from "../../shared/notes.ts";
 import { GENERAL_NOTE_PREFIX } from "../../shared/subject-codes.ts";
 import { timestamp } from "../clock.ts";
 
-/** How many notes are written at the same time. */
-export const WRITE_CONCURRENCY = 3;
+export { WRITE_CONCURRENCY } from "./at-once.ts";
 /** How long to wait after a usage limit whose reset time is not known. */
 export const UNKNOWN_RESET_WAIT_MS = 30 * 60_000;
 /** How long to wait after a sign-in, account or connection problem before trying again. */
@@ -720,15 +720,18 @@ export class Librarian {
    * past the usage stop, as everything the user presses does (the user, 2026-11-28). They keep teaching order
    * (no "Write now" number), so a note asked for with Write now still goes first. Each press adds the next
    * notes to those already asked for; the box on Home says how many are asked for and can put them back.
+   * `atOnce`: how many notes the user wants written at the same time. The latest press's number holds for every note
+   * asked for, and for the other notes the writer starts until those are written (at-once.ts).
    */
-  writeMore(subject: string, count: number): void {
+  writeMore(subject: string, count: number, atOnce?: number): void {
     if (planRow(this.o.db, subject)?.status !== "approved" || count < 1) return;
     const forward = planRow(this.o.db, subject)?.plan?.forwardLinks ?? [];
     const keys = nextToAsk(conceptRows(this.o.db, subject), count, forward);
     if (keys.length === 0) return;
     const now = this.clock();
     for (const key of keys) setConceptState(this.o.db, subject, key, { status: "queued", asked: true }, now);
-    logEvent(this.o.db, "notes_write_more", { subject, asked: count, released: keys.length }, this.clock);
+    if (atOnce !== undefined && isAtOnce(atOnce)) setAskedAtOnce(this.o.db, atOnce);
+    logEvent(this.o.db, "notes_write_more", { subject, asked: count, released: keys.length, ...(atOnce === undefined ? {} : { atOnce }) }, this.clock);
     this.changed();
     this.kick();
   }
@@ -743,6 +746,7 @@ export class Librarian {
     const back = conceptRows(this.o.db, subject).filter((r) => r.status === "queued" && r.asked && r.urgent === 0);
     for (const r of back) setConceptState(this.o.db, subject, r.key, { status: "shell", asked: false }, now);
     if (back.length === 0) return 0;
+    forgetAtOnceWhenDone(this.o.db);
     logEvent(this.o.db, "notes_put_back", { subject, count: back.length }, this.clock);
     this.changed();
     this.kick();
@@ -939,7 +943,8 @@ export class Librarian {
         if (more.status === "queued" && !this.runningMore.has(more.id) && planRow(this.o.db, more.subject)?.status === "approved") yield { kind: "more", id: more.id, subject: more.subject };
       }
     }
-    if (this.runningWrites.size >= this.concurrency) return;
+    // As many notes at once as the app writes by itself, or the user's own number while notes they asked for are left.
+    if (this.runningWrites.size >= notesAtOnce(this.o.db, this.concurrency)) return;
     // Notes the user asked for ("Write now") go first, the latest ask first; the rest follow teaching order.
     const writes: ConceptRow[] = [];
     // A note another course holds and has not written yet is waited for, also by a course that only reuses it.
@@ -996,7 +1001,10 @@ export class Librarian {
       else if (job.kind === "more") this.runningMore.delete(job.id);
       else if (job.kind === "refine") this.runningRefines.delete(job.id);
       else this.runningWrites.delete(`${job.row.subject}/${job.row.key}`);
-      if (!this.stopped) this.changed();
+      if (!this.stopped) {
+        if (job.kind === "write") forgetAtOnceWhenDone(this.o.db);
+        this.changed();
+      }
     }
   }
 

@@ -23,14 +23,15 @@ after(async () => {
   await r.close();
 });
 
-const item = (key: string, noteId: string, status: QueueStatus): QueueItemView => ({ key, noteId, title: `Note ${key}`, status, problem: null, waitingFor: [], asked: false, urgent: false });
-const section = (title: string, keys: string[]): StudiedSectionView => ({ title, concepts: keys.length, keys, studied: false, some: false });
+const item = (key: string, noteId: string, status: QueueStatus): QueueItemView => ({ key, noteId, title: `Note ${key}`, status, problem: null, waitingFor: [], after: [], asked: false, urgent: false });
+const section = (title: string, keys: string[], chapter: string | null = null): StudiedSectionView => ({ title, chapter, concepts: keys.length, keys, studied: false, some: false });
 const course = (code: string, name: string, order: number, over: Partial<SubjectCourse>): SubjectCourse =>
   ({ code, name, order, stage: "writing", sections: [], studiedSections: [], queue: [], more: null, note: null, materials: NO_MATERIAL_NEEDS, timetable: NO_TIMETABLE_NEEDS, ...over }) as unknown as SubjectCourse;
 const note = (id: string, shell = false) => ({ id, title: `Title ${id}`, subject: "x", term: id, ...(shell ? { shell: true as const } : {}) });
 
 const courses: CoursesView = {
   pause: null,
+  atOnce: 4,
   subjects: [
     course("cd", "Coding", 0, {
       studiedSections: [section("Arrays", ["a", "b"]), section("Graphs", ["c", "d", "e"])],

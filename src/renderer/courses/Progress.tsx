@@ -4,7 +4,7 @@
 // note back for another try or drop its concept. "Write more now" writes the next notes sooner than
 // the app would, or all of them, for a day with usage to spare.
 import { useState } from "react";
-import type { LibrarianPause, QueueItemView, SubjectCourse } from "../../shared/courses.ts";
+import { writingMinutes, type LibrarianPause, type QueueItemView, type SubjectCourse } from "../../shared/courses.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 
@@ -33,17 +33,18 @@ function notesToWrite(course: SubjectCourse): QueueItemView[] {
 /**
  * "Write more now" shows while the course has notes not written yet. `pause`: why the
  * Librarian is waiting (the usage stop, or Claude's own limit), shown here too so the user sees why notes wait.
+ * `atOnce`: how many notes are written at the same time now.
  */
-export function Progress({ course, pause }: { course: SubjectCourse; pause: LibrarianPause | null }) {
+export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pause: LibrarianPause | null; atOnce: number }) {
   const items = notesToWrite(course);
   const { written, notWritten } = writingCounts(course);
   const now = items.filter((q) => q.status === "writing");
   const failed = items.filter((q) => q.status === "failed");
   const waiting = items.filter((q) => q.status === "queued");
   // Notes "Write more now" can still ask for: shells, and notes the app queued by itself.
-  const askable = items.filter((q) => q.status === "shell" || (q.status === "queued" && !q.asked)).length;
+  const askable = items.filter((q) => q.status === "shell" || (q.status === "queued" && !q.asked));
   // Notes Write more now asked for that have not started: what "Put them back" returns.
-  const askedWaiting = waiting.filter((q) => q.asked && !q.urgent).length;
+  const askedWaiting = waiting.filter((q) => q.asked && !q.urgent);
   const percent = items.length === 0 ? 100 : Math.round((written / items.length) * 100);
 
   return (
@@ -63,7 +64,7 @@ export function Progress({ course, pause }: { course: SubjectCourse; pause: Libr
         </p>
       )}
 
-      {(askable > 0 || askedWaiting > 0) && <WriteMore subject={course.code} askable={askable} askedWaiting={askedWaiting} />}
+      {(askable.length > 0 || askedWaiting.length > 0) && <WriteMore subject={course.code} canAsk={askable} asked={askedWaiting} atOnceNow={atOnce} />}
 
       {now.length > 0 && (
         <ul className="writing-now" aria-label="Being written now">
@@ -112,9 +113,8 @@ function FailedNote({ subject, item }: { subject: string; item: QueueItemView })
   );
 }
 
-/** Seconds one note takes to research and write (measured about 61 s, 2026-11-24), and how many are written at a time. */
-const SECONDS_PER_NOTE = 61;
-const AT_A_TIME = 3;
+/** The number the "at a time" box shows each time it is drawn (the user, 2026-12-12). */
+const AT_A_TIME_SHOWN = 4;
 
 /**
  * Why the notes waiting are not being written, under the waiting line: Claude's own limit (or a sign-in
@@ -138,12 +138,22 @@ function HeldLine({ pause, waiting }: { pause: LibrarianPause | null; waiting: r
  * press asks for the next notes nobody has asked for yet, on top of those already asked for, and the box says
  * how many those are, with a way to put them back. The number is the user's; the field only stops at the
  * number of notes left to ask for. Notes asked for here start even past the usage stop (the user, 2026-11-28).
+ * A second box says how many notes are written at the same time. It shows 4 each time and has no upper bound; the
+ * number of the latest press holds for every note asked for (the user, 2026-12-12). `canAsk`: the notes that can
+ * still be asked for, in teaching order; `asked`: those asked for that have not started; `atOnceNow`: how many
+ * notes are written at the same time now.
  */
-function WriteMore({ subject, askable, askedWaiting }: { subject: string; askable: number; askedWaiting: number }) {
+function WriteMore({ subject, canAsk, asked, atOnceNow }: { subject: string; canAsk: readonly QueueItemView[]; asked: readonly QueueItemView[]; atOnceNow: number }) {
+  const askable = canAsk.length;
+  const askedWaiting = asked.length;
   const [text, setText] = useState(String(Math.min(10, Math.max(1, askable))));
+  const [atOnceText, setAtOnceText] = useState(String(AT_A_TIME_SHOWN));
   const typed = Number.parseInt(text, 10);
   const count = Number.isInteger(typed) && typed >= 1 ? Math.min(typed, askable) : null;
-  const minutes = (n: number): number => Math.max(1, Math.round((n * SECONDS_PER_NOTE) / AT_A_TIME / 60));
+  const typedAtOnce = Number(atOnceText);
+  const atOnce = Number.isSafeInteger(typedAtOnce) && typedAtOnce >= 1 ? typedAtOnce : null;
+  const minutes = (n: number): number => writingMinutes(canAsk.slice(0, n), atOnce ?? AT_A_TIME_SHOWN);
+  const askedMinutes = writingMinutes(asked, atOnceNow);
   const writeSome = useWork(`write-some/${subject}`);
   const writeAll = useWork(`write-all/${subject}`);
   const writeFailure = writeSome.error ?? writeAll.error;
@@ -157,7 +167,7 @@ function WriteMore({ subject, askable, askedWaiting }: { subject: string; askabl
       {askedWaiting > 0 && (
         <div className="write-more-asked" role="status">
           <p>
-            You asked for <b>{askedWaiting}</b> {askedWaiting === 1 ? "note" : "notes"} here that {askedWaiting === 1 ? "has" : "have"} not started yet: about {minutes(askedWaiting)} {minutes(askedWaiting) === 1 ? "minute" : "minutes"} of writing.
+            You asked for <b>{askedWaiting}</b> {askedWaiting === 1 ? "note" : "notes"} here that {askedWaiting === 1 ? "has" : "have"} not started yet: about {askedMinutes} {askedMinutes === 1 ? "minute" : "minutes"} of writing, {atOnceNow} at a time.
           </p>
           <button type="button" className="quiet small" onClick={() => void window.otto.putBackMore(subject)}>
             Put {askedWaiting === 1 ? "it" : "them"} back
@@ -170,15 +180,19 @@ function WriteMore({ subject, askable, askedWaiting }: { subject: string; askabl
             <label>
               Write the next{" "}
               <input type="number" min={1} max={askable} value={text} onChange={(e) => setText(e.target.value)} aria-label="How many more notes to write now" />
-              {more} {count === 1 ? "note" : "notes"}
+              {more} {count === 1 ? "note" : "notes"},
             </label>
-            <WorkButton className="quiet" working={writeSome.working} workingLabel="Starting the notes…" failed={writeSome.error !== null} doneLabel="Started" disabled={count === null || writeAll.working} onClick={() => count !== null && void writeSome.run(() => window.otto.writeMore(subject, count))}>
+            <label>
+              <input type="number" min={1} value={atOnceText} onChange={(e) => setAtOnceText(e.target.value)} aria-label="How many notes to write at the same time" /> at a time
+            </label>
+            <HelpTip label="About: notes at a time" tip="Each note that is being written takes about 140 MB of this computer's memory. If your plan's usage runs out while notes are being written, those notes start again later." />
+            <WorkButton className="quiet" working={writeSome.working} workingLabel="Starting the notes…" failed={writeSome.error !== null} doneLabel="Started" disabled={count === null || atOnce === null || writeAll.working} onClick={() => count !== null && atOnce !== null && void writeSome.run(() => window.otto.writeMore(subject, count, atOnce))}>
               Write {count ?? ""}
               {more}
             </WorkButton>
             {/* "Write all" shows only while it would start more notes than the button before it. */}
             {askable > 1 && (count !== askable || writeAll.working) && (
-              <WorkButton className="quiet" working={writeAll.working} workingLabel="Starting the notes…" failed={writeAll.error !== null} doneLabel="Started" disabled={writeSome.working} onClick={() => void writeAll.run(() => window.otto.writeMore(subject, askable))}>
+              <WorkButton className="quiet" working={writeAll.working} workingLabel="Starting the notes…" failed={writeAll.error !== null} doneLabel="Started" disabled={atOnce === null || writeSome.working} onClick={() => atOnce !== null && void writeAll.run(() => window.otto.writeMore(subject, askable, atOnce))}>
                 Write all {askable}
                 {more}
               </WorkButton>
@@ -186,7 +200,7 @@ function WriteMore({ subject, askable, askedWaiting }: { subject: string; askabl
           </div>
           {writeFailure !== null && <WorkError>{writeFailure}</WorkError>}
           <p className="muted">
-            {askedWaiting > 0 ? "These come on top of the ones you asked for above. " : ""}They are written in teaching order, {AT_A_TIME} at a time: about {minutes(count ?? askable)} {minutes(count ?? askable) === 1 ? "minute" : "minutes"}
+            {askedWaiting > 0 ? "These come on top of the ones you asked for above. " : ""}They are written in teaching order: about {minutes(count ?? askable)} {minutes(count ?? askable) === 1 ? "minute" : "minutes"}
             {count !== null && count < askable ? `, or about ${minutes(askable)} minutes for all ${askable}` : ""}. Because you ask for them, they start even when the usage stop in Settings is on.
           </p>
         </>

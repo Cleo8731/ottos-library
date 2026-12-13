@@ -4,7 +4,7 @@ A Windows desktop study app for one person: you name a subject and your goals, a
 
 You give it a subject, such as "System design", and any course material you already have: HTML, Markdown, text, PDF, Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) files, or a zip or folder of them. The app plans the course as a list of concepts and shows the plan for your yes. It then writes a note for each concept, with numbered sources, and a lesson with questions. From your answers it works out each day which concepts to review and which problems to practise. You spend your study time recalling and solving, instead of making flashcards and choosing problems yourself.
 
-Windows 11 (x64) · needs Git and a claude.ai plan that includes Claude Code · one person, one computer · v0.14.0, experimental
+Windows 11 (x64) · needs Git and a claude.ai plan that includes Claude Code · one person, one computer · v0.15.0, experimental
 
 [Install](#install) · [Build it from source](#build-it-from-source) · [Your data](#your-data) · [Limits](#limits) · [Report a problem](#report-a-problem)
 
@@ -17,14 +17,14 @@ Windows 11 (x64) · needs Git and a claude.ai plan that includes Claude Code · 
 ![A lesson on binary search, with a definition box, a key idea box and source numbers after the sentences](docs/images/lesson.png)
 
 ## What it does
-- **Library:** your courses beside a graph of their notes. A course opens to its sections and notes, and to what waits for your yes. A course's **Materials** page lists the files you gave it, with what the app uses each one for (to teach from, to fill gaps, for its problems or their solutions, or for facts about the course); you can change a file's uses there. A course's **Timetable** page lists the topics your class teaches and its exams, read from the syllabus or schedule you gave; you can correct any row, and each exam is offered as a goal with its date and what it covers. In a course learned in class, a topic's notes start once your class has covered the topic: **Covered through here** says where the class really is, and **Start now** starts a topic sooner. A file dropped anywhere on the window is given to a course. Every note is a point in the graph, linked to the notes it needs and leads to. A note pressed in the list is marked in the graph, and a note pressed in the graph is marked in the list. A note opens across the page or in a window of its own, and keyword search shows where a note sits. A number after a sentence names the source that backs it. A sentence with no number is the note writer's own words.
+- **Library:** your courses beside a graph of their notes. A course opens to its contents, drawn as a table of contents (chapters, their sections, each section's notes), and to what waits for your yes. A course's **Materials** page lists the files you gave it, with what the app uses each one for (to teach from, to fill gaps, for its problems or their solutions, or for facts about the course); you can change a file's uses there. A course's **Timetable** page lists the topics your class teaches and its exams, read from the syllabus or schedule you gave; you can correct any row, and each exam is offered as a goal with its date and what it covers. In a course learned in class, a topic's notes start once your class has covered the topic: **Covered through here** says where the class really is, and **Start now** starts a topic sooner. A file dropped anywhere on the window is given to a course. Every note is a point in the graph, linked to the notes it needs and leads to. A note pressed in the list is marked in the graph, and a note pressed in the graph is marked in the list. A note opens across the page or in a window of its own, and keyword search shows where a note sits. A number after a sentence names the source that backs it. A sentence with no number is the note writer's own words.
 - **Learn:** lessons that follow the course plan, two written ahead, with questions inside the lesson. A course learned in class has none written ahead: your class teaches it, and you press Write lesson on a concept when you want one. A section you mark as studied before gets no lessons: its concepts go straight to Review and Practice.
 - **Review:** short quizzes on the concepts that are due, in pick-an-answer formats (one answer, select all, match, order). After the quiz you mark what was unclear, and a conversation or a short re-teach follows. Due days come from FSRS, a model of how fast you forget each concept.
 - **Practice:** problems for each skill, from easy to hard, one step at a time. A skill's problems start once you finish its lesson, or, in a course learned in class, once its note is written (with your class's timetable: once the class has covered the skill's topic). You answer in the app, or on an outside site such as LeetCode and then report back. In the app, code goes in a code box, and a written answer can be typed, written by hand on the app's pad, or uploaded as photos, screenshots or files (PDF, Excel, PowerPoint, CSV or text) of work done elsewhere; the judge reads a workbook's formulas as well as its numbers. A judge reads your answer and decides whether you move up. For a goal with a date, a practice schedule sets out which skills to practise on which days, and up to which step. Each schedule has a card in the Practice page's title row, with a bar for today's practice; the arrows beside the cards pick the schedule shown on the lists, and its next skill glows in the schedule's colour.
 - **Goals:** each goal has a kind (Exam, Interview or Other) and an optional date. A goal with a date gets more reviews as the date gets closer.
 
 ## Install
-1. Open the [latest release](https://github.com/Cleo8731/ottos-library/releases/latest) and download `OttosLibrary-Setup-0.14.0.exe` from its **Assets**.
+1. Open the [latest release](https://github.com/Cleo8731/ottos-library/releases/latest) and download `OttosLibrary-Setup-0.15.0.exe` from its **Assets**.
 2. Open the downloaded file. Windows SmartScreen shows **Windows protected your PC**, because the installer is not code-signed. Select **More info**, then **Run anyway**.
 3. The installer asks no questions. When it finishes, the app opens on its first run (below).
 
@@ -51,7 +51,7 @@ npm install
 npm run dist
 ```
 
-`npm run dist` writes the installer to `dist\OttosLibrary-Setup-0.14.0.exe` and an unpacked copy of the app to `dist\win-unpacked`. It publishes nothing.
+`npm run dist` writes the installer to `dist\OttosLibrary-Setup-0.15.0.exe` and an unpacked copy of the app to `dist\win-unpacked`. It publishes nothing.
 
 ## The first run
 1. The app checks for Git. If Git is missing, it shows **Install Git**, which installs Git for Windows through `winget`, Windows' own package manager.

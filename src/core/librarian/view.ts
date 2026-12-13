@@ -39,7 +39,8 @@ import { readGoals, type GoalSetting } from "../review/inputs.ts";
 import { timetableNeeds } from "../timetable/view.ts";
 import { ownPageIds } from "../sources/own-pages.ts";
 import { conceptsOf } from "./plan.ts";
-import { aheadCount, NOTES_AHEAD, pendingNotes, waitingFor } from "./ahead.ts";
+import { aheadCount, dependenciesOf, NOTES_AHEAD, pendingNotes, waitingFor } from "./ahead.ts";
+import { notesAtOnce } from "./at-once.ts";
 import { courseSections } from "./sections.ts";
 import { studiedConceptKeys } from "./studied.ts";
 import { conceptRows, filesRead, getPause, getUsageStopped, openMore, openRefine, planRow, planRows, refineFiles, startedNoteIds, type ConceptRow, type MoreRow, type PlanRow } from "./state.ts";
@@ -186,7 +187,7 @@ function studiedSectionsView(db: StudyDb, subject: string): StudiedSectionView[]
   const studied = studiedConceptKeys(db, subject);
   return courseSections(db, subject).map((s) => {
     const ticked = s.concepts.filter((c) => studied.has(c.key)).length;
-    return { title: s.title, concepts: s.concepts.length, keys: s.concepts.map((c) => c.key), studied: ticked === s.concepts.length, some: ticked > 0 && ticked < s.concepts.length };
+    return { title: s.title, chapter: s.chapter, concepts: s.concepts.length, keys: s.concepts.map((c) => c.key), studied: ticked === s.concepts.length, some: ticked > 0 && ticked < s.concepts.length };
   });
 }
 
@@ -258,11 +259,15 @@ function refineView(db: StudyDb, sources: SourceStore | undefined, subject: stri
   };
 }
 
+/** The statuses of a concept whose note is still to be written. */
+const NOT_WRITTEN_YET: ReadonlySet<string> = new Set(["shell", "queued", "writing"]);
+
 function queueView(rows: readonly ConceptRow[], forward: readonly { earlier: string; later: string }[], pending: ReadonlyMap<string, string>): QueueItemView[] {
   const byKey = new Map(rows.map((r) => [r.key, r]));
   return rows.map((r) => {
     const waiting = r.status === "queued" || r.status === "writing" ? waitingFor(r, forward, byKey, pending) : [];
-    return { key: r.key, noteId: r.noteId, title: r.title || TITLE_FALLBACK, status: r.status, problem: r.problem, waitingFor: waiting, asked: r.asked, urgent: r.urgent > 0 };
+    const after = dependenciesOf(r, forward).filter((k) => NOT_WRITTEN_YET.has(byKey.get(k)?.status ?? ""));
+    return { key: r.key, noteId: r.noteId, title: r.title || TITLE_FALLBACK, status: r.status, problem: r.problem, waitingFor: waiting, after, asked: r.asked, urgent: r.urgent > 0 };
   });
 }
 
@@ -322,5 +327,5 @@ export function coursesView(db: StudyDb, sources?: SourceStore, _notes?: NoteSto
       timetable: timetableNeeds(db, plan.subject, today),
     };
   });
-  return { subjects, pause: getPause(db) };
+  return { subjects, pause: getPause(db), atOnce: notesAtOnce(db) };
 }
