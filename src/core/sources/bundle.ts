@@ -1,6 +1,7 @@
 // A zip or a folder of a whole course's material, opened for the inbox (the user, 2026-12-06): every file of a kind the app reads is
 // listed with its path inside the zip or folder, in the zip's own order (a folder's files in name order), and every other file is
 // listed as skipped with the reason. The inbox then takes each readable file the way it takes a file dropped alone (inbox.ts).
+// A picture that a Markdown file of the zip or folder shows goes with that file (pictures.ts), so it is not listed as skipped.
 //
 // A zip is unpacked into a new temporary folder with Windows' own tar.exe (the same program the study record's export and import use,
 // zip.ts), and the folder is removed when the inbox is done with the files (`cleanup`). A folder is read where it stands: nothing is
@@ -12,7 +13,8 @@ import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { windowsTarPath } from "../study-record/zip.ts";
 import { ZIP_EXTENSION, type BundleKind, type SkippedFile } from "../../shared/inbox.ts";
-import { FileRefused, fileTypeOf } from "./files.ts";
+import { decodeText, FileRefused, fileTypeOf } from "./files.ts";
+import { isPictureName, pictureRefs, placeBeside, type BesideReader } from "./pictures.ts";
 
 /**
  * A guard against a tar.exe that hangs, not a limit on what the user gives: listing and unpacking are each stopped after this long, and
@@ -29,6 +31,8 @@ export interface BundleFile {
   /** Its path inside the zip or folder, with the zip's or folder's name at the top. */
   path: string;
   read: () => Promise<Uint8Array>;
+  /** For a Markdown file: reads a picture of the zip or folder that the file names from its own place. */
+  beside?: BesideReader;
 }
 
 export interface OpenedBundle {
@@ -105,6 +109,49 @@ function sortOut(found: readonly Found[], top: string | null): { files: BundleFi
   return { files, skipped };
 }
 
+/**
+ * The pictures that the Markdown files show go with those files: each such file can read them (`beside`), and they leave the list
+ * of what was left out. A picture no Markdown file shows stays in that list. `top` is as for `sortOut`.
+ */
+async function withPictures(sorted: { files: BundleFile[]; skipped: SkippedFile[] }, found: readonly Found[], top: string | null): Promise<{ files: BundleFile[]; skipped: SkippedFile[] }> {
+  const prefix = top === null ? "" : `${top}/`;
+  const leftOut = new Set(sorted.skipped.filter((s) => s.reason === NOT_READ).map((s) => s.path));
+  // By path from the root, without regard to capitals: a file's text and a zip made on another system may differ in them.
+  const pictures = new Map<string, Found>();
+  for (const f of found) if (isPictureName(f.rel) && leftOut.has(`${prefix}${f.rel}`)) pictures.set(f.rel.toLowerCase(), f);
+  if (pictures.size === 0) return sorted;
+  const shown = new Set<string>();
+  const files: BundleFile[] = [];
+  for (const file of sorted.files) {
+    if (fileTypeOf(file.name) !== "md") {
+      files.push(file);
+      continue;
+    }
+    const rel = file.path.slice(prefix.length);
+    const folder = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+    const find = (reference: string): Found | undefined => {
+      const place = placeBeside(folder, reference);
+      return place === null ? undefined : pictures.get(place.toLowerCase());
+    };
+    try {
+      for (const ref of pictureRefs(decodeText(await file.read()))) {
+        const picture = ref.file === null ? undefined : find(ref.file);
+        if (picture !== undefined) shown.add(`${prefix}${picture.rel}`);
+      }
+    } catch {
+      // A file that cannot be read is refused when its turn comes.
+    }
+    files.push({
+      ...file,
+      beside: async (reference) => {
+        const picture = find(reference);
+        return picture === undefined ? null : new Uint8Array(await readFile(picture.absolute));
+      },
+    });
+  }
+  return { files, skipped: sorted.skipped.filter((s) => !shown.has(s.path)) };
+}
+
 // ---- A folder ---------------------------------------------------------------------------------------------------------------------
 
 const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
@@ -129,7 +176,7 @@ async function walk(root: string, rel = ""): Promise<{ found: Found[]; links: st
 /** Reads a folder where it stands. */
 export async function openFolder(folder: string): Promise<OpenedBundle> {
   const { found, links } = await walk(folder);
-  const { files, skipped } = sortOut(found, basename(folder));
+  const { files, skipped } = await withPictures(sortOut(found, basename(folder)), found, basename(folder));
   for (const link of links) skipped.push({ path: `${basename(folder)}/${link}`, reason: "a link or other entry that is not a file" });
   return { files, skipped, notes: [], cleanup: async () => undefined };
 }
@@ -229,7 +276,8 @@ export async function openZip(zipPath: string, options: UnpackOptions = {}): Pro
     const ranked = found.map((f) => ({ f, at: order.get(keyOf(f.rel)) ?? Number.MAX_SAFE_INTEGER }));
     ranked.sort((a, b) => a.at - b.at || collator.compare(a.f.rel, b.f.rel));
     const sorted = ranked.map((r) => r.f);
-    const { files, skipped } = sortOut(sorted, topOf(name, sorted));
+    const top = topOf(name, sorted);
+    const { files, skipped } = await withPictures(sortOut(sorted, top), sorted, top);
     return { files, skipped, notes, cleanup };
   } catch (e) {
     await cleanup();

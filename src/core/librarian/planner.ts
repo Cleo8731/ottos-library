@@ -8,7 +8,7 @@ import { sortingLines } from "../materials/sort.ts";
 import { studyDayOf } from "../study-day.ts";
 import { sourceTools } from "../sources/tools.ts";
 import type { PageDeps } from "../sources/page.ts";
-import { folderLines, splitFacts, type OwnPage } from "../sources/own-pages.ts";
+import { folderLines, pictureLines, splitFacts, type OwnPage } from "../sources/own-pages.ts";
 import type { SourceStore } from "../sources/store.ts";
 import type { CoursePlan } from "../../shared/courses.ts";
 import { factsLines, factsRule, roleLines } from "./gap-material.ts";
@@ -139,7 +139,7 @@ export function plannerPrompt(input: PlannerInput): string {
       }),
       ...factsLines(facts),
     );
-    lines.push(...folderLines(input.ownPages ?? []), SIFTING_RULES, "", ...sortingLines(input.sortFiles ?? []));
+    lines.push(...folderLines(input.ownPages ?? []), ...pictureLines(input.ownPages ?? [], "planner"), SIFTING_RULES, "", ...sortingLines(input.sortFiles ?? []));
     if (facts.length > 0 || (input.sortFiles ?? []).length > 0) lines.push(factsRule(true), "");
   }
   lines.push(LIBRARY_INDEX_HEADING);

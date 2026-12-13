@@ -4,11 +4,12 @@
 // (materials-bridge.ts), which is told what became of each drop.
 import { BrowserWindow, ipcMain } from "electron";
 import { readFile, stat } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { StudyDb } from "../core/db.ts";
 import { scanCachePath } from "../core/notes/paths.ts";
 import { folderSource, kindOfPath, zipSource } from "../core/sources/bundle.ts";
 import { Inbox, type DropEntry, type EntryOutcome, type InboxFile } from "../core/sources/inbox.ts";
+import { isPictureName, placeBeside } from "../core/sources/pictures.ts";
 import { removalProblem, removeOwnSource } from "../core/sources/remove.ts";
 import { ScanCache } from "../core/sources/scan-cache.ts";
 import type { SourceStore } from "../core/sources/store.ts";
@@ -23,13 +24,25 @@ async function entryAt(path: string): Promise<DropEntry> {
   return { type: "file", file: fileAt(path), from: path };
 }
 
-/** A file by its path; a path that is not a regular file is refused when its turn comes. */
+/**
+ * A file by its path; a path that is not a regular file is refused when its turn comes. A Markdown file given alone reads its
+ * pictures from its own folder and the folders inside it, and from nowhere else on the computer.
+ */
 function fileAt(path: string): InboxFile {
   return {
     name: basename(path),
     read: async () => {
       if (!(await stat(path)).isFile()) throw new Error("it is not a file");
       return new Uint8Array(await readFile(path));
+    },
+    beside: async (reference) => {
+      const place = placeBeside("", reference);
+      if (place === null || !isPictureName(place)) return null;
+      try {
+        return new Uint8Array(await readFile(join(dirname(path), place)));
+      } catch {
+        return null;
+      }
     },
   };
 }

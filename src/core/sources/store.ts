@@ -1,7 +1,8 @@
 // The saved sources (M39): each one is a folder `<study folder>/sources/<source id>/`
 // holding a JSON record (its short name for citing, kind, address, title, when it was
 // taken and its subjects), the saved text that claims quote from, and the original file as
-// it was given. The same text saved twice is one source.
+// it was given. The same text saved twice is one source. A file that shows pictures has them
+// in `pictures/`, each under its number (pictures.ts).
 //
 // Source ids are `web-01`, `web-02`, ... for saved pages and `yours-01`, `yours-02`, ... for
 // the user's own files, each kind counting on its own. The backup copies this folder.
@@ -14,6 +15,8 @@ import { join } from "node:path";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import { sourcePath, sourcesDirPath } from "../notes/paths.ts";
 import type { SourceKind } from "../../shared/notes.ts";
+import type { ImageFile } from "../calls/call-types.ts";
+import type { SourcePicture } from "./pictures.ts";
 import { normaliseSpace } from "./quote.ts";
 
 export interface SourceRecord {
@@ -45,6 +48,16 @@ export interface SourceRecord {
   unread?: boolean;
   /** The id the file had in Practice's own folder, for a file that was kept there before every file moved into this one store (materials/move-practice-files.ts). */
   practiceId?: string;
+  /** The pictures the file shows, kept with it, by the number its saved text marks each with (pictures.ts). Absent for a source with none. */
+  pictures?: KeptPicture[];
+}
+
+/** One picture kept with a source: its number in the saved text's marks, its file in the source's `pictures/` folder, and its size in pixels. */
+export interface KeptPicture {
+  number: number;
+  file: string;
+  width: number;
+  height: number;
 }
 
 export interface NewSource {
@@ -66,6 +79,8 @@ export interface NewSource {
   contentType: string;
   /** True for a file kept as it is, with no text read from it. */
   unread?: boolean;
+  /** The pictures the file shows, which the text marks by number. */
+  pictures?: readonly SourcePicture[];
 }
 
 export interface AddedSource {
@@ -78,6 +93,7 @@ export interface AddedSource {
 
 const RECORD_FILE = "record.json";
 const TEXT_FILE = "text.txt";
+const PICTURES_FOLDER = "pictures";
 
 const hashOf = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -150,6 +166,15 @@ export class SourceStore {
     return path === null ? null : new Uint8Array(readFileSync(path));
   }
 
+  /** One of a source's pictures, by its number; null when the source has no such picture. */
+  picture(id: string, number: number): ImageFile | null {
+    const kept = this.record(id)?.pictures?.find((p) => p.number === number);
+    if (kept === undefined) return null;
+    const path = join(this.folderOf(id), PICTURES_FOLDER, kept.file);
+    if (!existsSync(path)) return null;
+    return { data: new Uint8Array(readFileSync(path)), mediaType: kept.file.endsWith(".png") ? "image/png" : "image/jpeg" };
+  }
+
   /** The saved source that holds exactly these bytes, if one does: the same file, given again. */
   sameBytes(bytes: Uint8Array): SourceRecord | null {
     const hash = hashOf(bytes);
@@ -178,6 +203,7 @@ export class SourceStore {
     if (existing !== undefined) return this.join(existing, source.subject, source.path);
     const kind = source.kind ?? "web";
     const id = this.nextId(kind);
+    const pictures = (source.pictures ?? []).map((p) => ({ number: p.number, file: `${p.number}.${p.image.mediaType === "image/png" ? "png" : "jpg"}`, width: p.width, height: p.height }));
     const record: SourceRecord = {
       id,
       short: source.short,
@@ -193,11 +219,14 @@ export class SourceStore {
       contentType: source.contentType,
       originalHash,
       ...(source.unread === true ? { unread: true } : {}),
+      ...(pictures.length === 0 ? {} : { pictures }),
     };
     const folder = this.folderOf(id);
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, TEXT_FILE), source.text, "utf8");
     writeFileSync(join(folder, `original.${source.originalExtension}`), source.original);
+    if (pictures.length > 0) mkdirSync(join(folder, PICTURES_FOLDER));
+    for (const [i, p] of (source.pictures ?? []).entries()) writeFileSync(join(folder, PICTURES_FOLDER, (pictures[i] as KeptPicture).file), p.image.data);
     this.writeRecord(record);
     return { record, duplicate: false, had: false };
   }

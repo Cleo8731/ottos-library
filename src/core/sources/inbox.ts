@@ -16,6 +16,7 @@ import { logEvent } from "../events.ts";
 import { isUnfinished, type BundleKind, type InboxItem, type InboxState, type SkippedFile } from "../../shared/inbox.ts";
 import type { BundleSource } from "./bundle.ts";
 import { FileRefused, takeFile } from "./files.ts";
+import type { BesideReader } from "./pictures.ts";
 import type { SourceRecord, SourceStore } from "./store.ts";
 
 /** A file that was taken as a source. */
@@ -35,6 +36,8 @@ export interface InboxFile {
   read: () => Promise<Uint8Array>;
   /** Where the file was inside the zip or folder it came from (bundle.ts); absent for a file given alone. */
   path?: string;
+  /** Reads a file named from this file's own place, as a Markdown file names its pictures (pictures.ts); absent when the app does not know the place. */
+  beside?: BesideReader;
 }
 
 /** One thing of a drop: a file, or a zip or folder whose files are taken one by one. `from` is where it is on the computer, when the app knows. */
@@ -178,6 +181,7 @@ export class Inbox {
           ...(this.o.scanCache === undefined ? {} : { scanCache: this.o.scanCache }),
           onProgress: ({ page, of }) => this.set(id, { kind: "reading", page: { at: page, of } }),
           keepUnread,
+          ...(file.beside === undefined ? {} : { beside: file.beside }),
         },
         file.path ?? null,
       );

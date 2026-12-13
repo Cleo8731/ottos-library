@@ -16,7 +16,7 @@ import { mapAnswer, runModelCall, type CallDeps } from "../calls/call.ts";
 import { defineShape } from "../calls/output-shape.ts";
 import type { LearnerContext, LearnerSubject } from "../learner.ts";
 import { sortingLines } from "../materials/sort.ts";
-import { folderLines, ownPageLines, splitByRole, splitFacts, type OwnPage } from "../sources/own-pages.ts";
+import { folderLines, ownPageLines, pictureLines, splitByRole, splitFacts, type OwnPage } from "../sources/own-pages.ts";
 import { sourceTools } from "../sources/tools.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { studyDayOf } from "../study-day.ts";
@@ -173,7 +173,7 @@ export function importedPrompt(input: ImportedInput): string {
     lines.push(...ownPageLines(input.otherPages ?? []), "");
   }
   lines.push(...factsLines(facts));
-  lines.push(...folderLines([...pages, ...(input.otherPages ?? [])]));
+  lines.push(...folderLines([...pages, ...(input.otherPages ?? [])]), ...pictureLines([...pages, ...(input.otherPages ?? [])], "planner"));
   if (first) lines.push(...sortingLines(input.sortFiles ?? []));
   if (first && (facts.length > 0 || (input.sortFiles ?? []).length > 0)) lines.push(factsRule(false), "");
   if (size.max < MAX_CONCEPTS) {

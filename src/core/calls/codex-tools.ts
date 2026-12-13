@@ -11,7 +11,7 @@ import type { AddressInfo } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import type { AppTool } from "./app-tools.ts";
+import { replyContent, type AppTool } from "./app-tools.ts";
 
 export interface ToolServer {
   /** The address Codex connects to. */
@@ -24,7 +24,7 @@ export interface ToolServer {
 async function runTool(tool: AppTool, input: Record<string, unknown>): Promise<CallToolResult> {
   try {
     const reply = await tool.run(input);
-    return { content: [{ type: "text", text: reply.text }], ...(reply.isError === true ? { isError: true } : {}) };
+    return { content: replyContent(reply), ...(reply.isError === true ? { isError: true } : {}) };
   } catch (e) {
     return { content: [{ type: "text", text: `The ${tool.name} tool failed: ${e instanceof Error ? e.message : String(e)}` }], isError: true };
   }

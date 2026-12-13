@@ -14,7 +14,7 @@ import { defineShape } from "../calls/output-shape.ts";
 import type { AuthorTag } from "../calls/author.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { parseNote, serializeNote } from "../notes/format.ts";
-import { ownPageLines, splitByRole, type OwnPage } from "../sources/own-pages.ts";
+import { ownPageLines, pictureLines, splitByRole, type OwnPage } from "../sources/own-pages.ts";
 import { sourceTools } from "../sources/tools.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { SourceStore } from "../sources/store.ts";
@@ -128,6 +128,11 @@ export function buildClaims(out: Pick<WrittenNote, "body" | "claims">, sources: 
       }
       if (mayCite !== undefined && !mayCite(record)) {
         problems.push(`Claim ${c.id} quotes the source "${basis.source}", which this course does not write notes from: it is marked as solutions, as a marking guide or as not used. Rest the claim on another source.`);
+        continue;
+      }
+      // A picture's mark in a source's text is the app's own (sources/pictures.ts), so no claim rests on it.
+      if (/\[Picture \d+/.test(basis.quote)) {
+        problems.push(`Claim ${c.id}'s quote holds a picture's mark ("[Picture ..."), which is the app's own and not the source's words. Quote the text around it, or say what the picture shows in a sentence of your own with no anchor.`);
         continue;
       }
       claims.push({ id: c.id, basis: { kind: "quote", source: basis.source, quote: basis.quote.trim(), ...(basis.page === undefined ? {} : { page: basis.page }) }, status });
@@ -397,6 +402,7 @@ function entryLines(input: WriterInput): string[] {
       "",
     );
   }
+  lines.push(...pictureLines(input.ownPages, "writer"));
   lines.push(...passageLines(input.leftOut, input.chosen));
   if (input.origin === "pages") {
     lines.push(

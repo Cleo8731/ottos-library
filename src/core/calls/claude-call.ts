@@ -21,7 +21,8 @@ import { partialStringField } from "./partial-json.ts";
 import { noteMessage, outageOf, type CallFacts, type Outage } from "./outage.ts";
 import type { ResolvedSetting } from "./settings.ts";
 import { usageOf, ZERO_USAGE } from "./usage.ts";
-import { DEFAULT_TIMEOUT_MS, MAX_TRIES, MCP_SERVER, WEB_SEARCH_TOOL, type CallDeps, type CallOutcome, type CallRequest, type Ran, type ToolUses } from "./call-types.ts";
+import { replyContent } from "./app-tools.ts";
+import { DEFAULT_TIMEOUT_MS, MAX_TRIES, MCP_SERVER, WEB_SEARCH_TOOL, type CallDeps, type CallOutcome, type CallRequest, type ImageFile, type Ran, type ToolUses } from "./call-types.ts";
 
 /** The parts of a user message this layer builds: attached PDFs, pictures and files read as text, then the request's text. */
 type ContentBlock =
@@ -60,8 +61,8 @@ interface ToolState<T> {
   refused: boolean;
 }
 
-function toolReply(text: string, how: "error" | "continue" | "end"): CallToolResult {
-  const result: CallToolResult = { content: [{ type: "text", text }] };
+function toolReply(text: string, how: "error" | "continue" | "end", images?: readonly ImageFile[]): CallToolResult {
+  const result: CallToolResult = { content: replyContent({ text, ...(images === undefined ? {} : { images }) }) };
   if (how === "error") result.isError = true;
   // The CLI ends the turn on a successful result with this flag, with no further request.
   else if (how === "end") result._meta = { "claude/endTurn": true };
@@ -108,7 +109,7 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
     tool(t.name, t.description, t.fields, async (input) => {
       try {
         const reply = await t.run(input as Record<string, unknown>);
-        return toolReply(reply.text, reply.isError === true ? "error" : "continue");
+        return toolReply(reply.text, reply.isError === true ? "error" : "continue", reply.images);
       } catch (e) {
         // A bug or an outage inside a tool is told to the model, which can go on without it.
         return toolReply(`The ${t.name} tool failed: ${e instanceof Error ? e.message : String(e)}`, "error");

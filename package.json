@@ -1,6 +1,6 @@
 {
   "name": "ottos-library",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "private": true,
   "description": "Otto's Library: a personal study app",
   "type": "module",
@@ -14,6 +14,7 @@
     "smoke:claude": "node scripts/smoke-claude.ts",
     "smoke:codex": "node scripts/smoke-codex.ts",
     "smoke:gemini": "node scripts/smoke-gemini.ts",
+    "smoke:picture": "node scripts/smoke-picture.ts",
     "seed:dev": "node scripts/seed-dev.ts",
     "seed:design": "node scripts/seed-design.ts",
     "shots:design": "node scripts/design-shots.ts",

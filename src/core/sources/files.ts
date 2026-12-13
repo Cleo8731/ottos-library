@@ -3,7 +3,8 @@
 // source under a subject, the way a web page is: the original file, the text taken out of
 // it, and a record (SourceStore).
 //
-// Text comes out as it is for Markdown and plain text, through the same converter as web
+// Text comes out as it is for Markdown and plain text (a Markdown file's pictures are kept with it, and each one's line becomes
+// a mark in the text: pictures.ts), through the same converter as web
 // pages for HTML, and page by page for a PDF (PDF.js; a page with no text is a picture,
 // which Claude reads once, see scan.ts), and sheet by sheet, slide by slide or paragraph by paragraph for Excel,
 // PowerPoint and Word (office.ts). A file the app cannot read is refused with one plain sentence the
@@ -16,6 +17,7 @@ import { ScanFailed, type PageReader } from "./page-reader.ts";
 import { ScanCache } from "./scan-cache.ts";
 import { NotOpenXml, readDocx, readPptx, readXlsx } from "./office.ts";
 import { FILE_TYPES, type FileType } from "../../shared/inbox.ts";
+import { keepPictures, type BesideReader, type SourcePicture } from "./pictures.ts";
 import type { AddedSource, SourceStore } from "./store.ts";
 
 
@@ -38,6 +40,8 @@ export interface FileDeps {
   onProgress?: (progress: { page: number; of: number }) => void;
   /** A file of a kind the app does not read is kept as it is instead of being refused. */
   keepUnread?: boolean;
+  /** Reads a file named from this file's own place, as a Markdown file names its pictures; without one a Markdown file's pictures are not kept. */
+  beside?: BesideReader;
 }
 
 export interface ReadFile {
@@ -50,6 +54,8 @@ export interface ReadFile {
   contentType: string;
   /** True for a file kept as it is: no text could be read from it. */
   unread?: boolean;
+  /** The pictures a Markdown file shows, which its text marks by number. */
+  pictures?: SourcePicture[];
 }
 
 const CONTENT_TYPES: Record<FileType, string> = {
@@ -223,9 +229,11 @@ export async function readFileSource(name: string, bytes: Uint8Array, deps: File
     const { title, text } = htmlToText(decodeHtml(bytes));
     file = { title: title || titleFromName(name), text, original: bytes, originalExtension: "html", contentType: CONTENT_TYPES.html };
   } else {
-    const text = plainText(decodeText(bytes));
+    const raw = plainText(decodeText(bytes));
+    const kept = type === "md" && deps.beside !== undefined ? await keepPictures(raw, deps.beside) : { text: raw, pictures: [] };
+    const text = kept.text;
     const heading = type === "md" ? /^#\s+(.+)$/m.exec(text)?.[1]?.trim() : undefined;
-    file = { title: heading ?? titleFromName(name), text, original: bytes, originalExtension: type, contentType: CONTENT_TYPES[type] };
+    file = { title: heading ?? titleFromName(name), text, original: bytes, originalExtension: type, contentType: CONTENT_TYPES[type], ...(kept.pictures.length === 0 ? {} : { pictures: kept.pictures }) };
   }
   if (file.text.replace(/\s+/g, "").length < MIN_TEXT_CHARS) throw new FileRefused(`"${name}" has almost no text to read.`);
   return file;
@@ -266,5 +274,6 @@ export async function takeFile(store: SourceStore, subject: string, name: string
     subject,
     contentType: file.contentType,
     ...(file.unread === true ? { unread: true } : {}),
+    ...(file.pictures === undefined ? {} : { pictures: file.pictures }),
   });
 }

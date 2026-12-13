@@ -1,6 +1,7 @@
 // The three tools a model uses on saved sources (M39.2, M31.2): save_page saves a web
 // page (code fetches it, never the model), search_sources searches the saved text of the
-// subject's sources, and read_source reads a saved text on from a place.
+// subject's sources, and read_source reads a saved text on from a place. A stretch that
+// read_source reads comes with the pictures the source shows there (pictures.ts).
 //
 // A file's uses decide who reads it (materials/uses.ts): the tools find and read only the subject's own sources that this
 // reader may read, so a writer of notes never sees a file marked as solutions, as a marking guide or as not used.
@@ -10,7 +11,9 @@ import { PageRefused, shortNameFor, takePage, type PageDeps } from "./page.ts";
 import type { StudyDb } from "../db.ts";
 import { readableBy } from "../materials/uses.ts";
 import type { MaterialReader } from "../../shared/materials.ts";
-import { readSource, searchSources } from "./search.ts";
+import type { ImageFile } from "../calls/call-types.ts";
+import { marksIn } from "./pictures.ts";
+import { readSource, searchSources, type ReadResult } from "./search.ts";
 import type { SourceRecord, SourceStore } from "./store.ts";
 
 export interface SourceToolsDeps {
@@ -24,6 +27,49 @@ export interface SourceToolsDeps {
   page?: PageDeps;
   /** Only the user's own pages: the tools find and read only "yours" sources, and save_page is not offered. */
   pagesOnly?: boolean;
+}
+
+/**
+ * How much the pictures of one reply may come to, by a rough count of what a model spends to see them (a picture's width times its
+ * height, over 750). It guards the size of a tool's reply and leaves nothing out: a read that would pass it ends just before the
+ * picture that does not fit, and says where to continue. A reply always carries at least one picture. Basis (2026-12-12): of the 342
+ * pictures of one real folder of Markdown files, the largest came to about 3,500 and the middle one to about 740; the most that one
+ * read of 12,000 characters held was 8 pictures, about 8,900 together, so no read of that folder ends early; and a reply's text is
+ * about 3,000 on top.
+ */
+export const PICTURE_ROOM = 10_000;
+
+const pictureCost = (picture: { width: number; height: number }): number => Math.ceil((picture.width * picture.height) / 750);
+
+/**
+ * The pictures of a stretch that was read, in the text's order, each once; and where the stretch ends, which is before its own end
+ * when its pictures are more than one reply carries.
+ */
+export function picturesOfStretch(store: SourceStore, record: SourceRecord, r: ReadResult): { end: number; numbers: number[]; images: ImageFile[] } {
+  const kept = record.pictures ?? [];
+  const text = kept.length === 0 ? null : store.text(record.id);
+  if (text === null) return { end: r.next, numbers: [], images: [] };
+  const numbers: number[] = [];
+  const images: ImageFile[] = [];
+  let room = PICTURE_ROOM;
+  for (const mark of marksIn(text, r.from, r.next)) {
+    if (numbers.includes(mark.number)) continue;
+    const picture = kept.find((p) => p.number === mark.number);
+    const image = picture === undefined ? null : store.picture(record.id, mark.number);
+    // Words that only look like a mark have no picture.
+    if (picture === undefined || image === null) continue;
+    if (numbers.length > 0 && pictureCost(picture) > room) return { end: mark.at, numbers, images };
+    room -= pictureCost(picture);
+    numbers.push(mark.number);
+    images.push(image);
+  }
+  return { end: r.next, numbers, images };
+}
+
+/** "picture 3", "pictures 3 and 4", "pictures 3, 4 and 5". */
+function namedPictures(numbers: readonly number[]): string {
+  if (numbers.length === 1) return `picture ${numbers[0]}`;
+  return `pictures ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`;
 }
 
 /** Headings of a saved text with their places, so a model can find a part without reading it all. */
@@ -80,7 +126,7 @@ export function sourceTools(deps: SourceToolsDeps): AppTool[] {
   const search = defineAppTool({
     name: "search_sources",
     description:
-      "Searches the saved text of this subject's sources for the words of a query and returns up to 8 passages, each with its source id and its place (a character offset). It is a plain word search: use the words a page would use.",
+      "Searches the saved text of this subject's sources for the words of a query and returns up to 8 passages, each with its source id and its place (a character offset). It is a plain word search: use the words a page would use. Where a source shows a picture, its text has a mark such as [Picture 3: ...]: read that place with read_source to see the picture.",
     fields: { query: z.string().describe("The words to look for.") },
     run: async ({ query }) => {
       const passages = searchSources(store, subject, query, undefined, only, allowed());
@@ -91,7 +137,8 @@ export function sourceTools(deps: SourceToolsDeps): AppTool[] {
 
   const read = defineAppTool({
     name: "read_source",
-    description: "Reads a saved source's text from a place on (a character offset; 0 is the start) and tells where to continue.",
+    description:
+      "Reads a saved source's text from a place on (a character offset; 0 is the start) and tells where to continue. Where the source shows a picture, the text has a mark such as [Picture 3: ...], and the reply shows you the pictures of the stretch it reads.",
     fields: {
       source: z.string().describe("The source id, for example web-03."),
       from: z.number().int().optional().describe("The place to start reading; 0 by default."),
@@ -100,10 +147,15 @@ export function sourceTools(deps: SourceToolsDeps): AppTool[] {
     run: async ({ source, from, length }) => {
       const record = store.record(source);
       const r = record === null || (only !== undefined && record.kind !== only) || !allowed()(record) ? null : readSource(store, source, from, length);
-      if (r === null) return { text: `There is no saved source ${source}.`, isError: true };
-      const more = r.next < r.total ? ` Continue with from=${r.next}.` : " That is the end of the text.";
+      if (r === null || record === null) return { text: `There is no saved source ${source}.`, isError: true };
+      const shown = picturesOfStretch(store, record, r);
+      const more = shown.end < r.total ? ` Continue with from=${shown.end}.` : " That is the end of the text.";
       const pages = r.pages === null ? "" : ` Pages ${r.pages.from} to ${r.pages.to}; a line holding only a page-break character separates two pages.`;
-      return { text: `[${source}, characters ${r.from} to ${r.next} of ${r.total}.${pages}${more}]\n${r.text}` };
+      const pictures = shown.numbers.length === 0 ? "" : ` After this text you are shown ${namedPictures(shown.numbers)} of this source, in that order.`;
+      return {
+        text: `[${source}, characters ${r.from} to ${shown.end} of ${r.total}.${pages}${more}${pictures}]\n${r.text.slice(0, shown.end - r.from)}`,
+        ...(shown.images.length === 0 ? {} : { images: shown.images }),
+      };
     },
   });
 

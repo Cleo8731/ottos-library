@@ -17,7 +17,7 @@ import { mapAnswer, runModelCall, type CallDeps, type CallResult } from "../call
 import { defineShape } from "../calls/output-shape.ts";
 import * as z from "zod/v4";
 import type { LearnerContext, LearnerSubject } from "../learner.ts";
-import { folderLines, ownPageLines, splitByRole, type OwnPage } from "../sources/own-pages.ts";
+import { folderLines, ownPageLines, pictureLines, splitByRole, type OwnPage } from "../sources/own-pages.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { sourceTools } from "../sources/tools.ts";
@@ -153,7 +153,7 @@ function requestLines(input: Pick<RefineInput, "learner" | "goals" | "text" | "n
   const earlier = splitByRole(input.otherPages);
   if (earlier.course.length > 0) lines.push(otherNote, ...ownPageLines(earlier.course), "");
   if (earlier.gap.length > 0) lines.push("The learner's earlier gap files (they only fill gaps; the plan is not made around them):", ...ownPageLines(earlier.gap), "");
-  lines.push(...folderLines([...fresh.course, ...earlier.course]));
+  lines.push(...folderLines([...fresh.course, ...earlier.course]), ...pictureLines([...input.newPages, ...input.otherPages], "planner"));
   return lines;
 }
 

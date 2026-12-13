@@ -25,6 +25,8 @@ export interface OwnPage {
   forGaps: boolean;
   /** True for a file that only holds facts about the course itself (a syllabus, a schedule): it says what the course covers and in what order, and no note is written from it. */
   facts?: boolean;
+  /** How many pictures the file shows, when it shows any: its text marks each one's place, and read_source shows them (pictures.ts). */
+  pictures?: number;
 }
 
 /**
@@ -46,7 +48,7 @@ export function ownPagesOf(
     .map((r) => {
       const text = store.text(r.id) ?? "";
       const breaks = text.split(PAGE_BREAK).length - 1;
-      return { id: r.id, short: r.short, title: r.title, path: r.path ?? null, characters: r.textLength, pages: breaks > 0 ? breaks + 1 : null, headings: headingOutline(text, HEADINGS_LISTED), forGaps: gap.has(r.id), ...(facts.has(r.id) && !gap.has(r.id) ? { facts: true } : {}) };
+      return { id: r.id, short: r.short, title: r.title, path: r.path ?? null, characters: r.textLength, pages: breaks > 0 ? breaks + 1 : null, headings: headingOutline(text, HEADINGS_LISTED), forGaps: gap.has(r.id), ...((r.pictures ?? []).length > 0 ? { pictures: (r.pictures ?? []).length } : {}), ...(facts.has(r.id) && !gap.has(r.id) ? { facts: true } : {}) };
     });
 }
 
@@ -79,7 +81,8 @@ export function splitByRole(pages: readonly OwnPage[]): { course: OwnPage[]; gap
 /** The lines that tell a model about the pages: one for each, with its place in the learner's folders when it has one, and its headings underneath. */
 export function ownPageLines(pages: readonly OwnPage[]): string[] {
   return pages.flatMap((p) => {
-    const size = `${p.characters.toLocaleString("en-US")} characters${p.pages === null ? "" : `, ${p.pages} pages`}`;
+    const pictures = p.pictures === undefined ? "" : `, ${p.pictures === 1 ? "1 picture" : `${p.pictures} pictures`}`;
+    const size = `${p.characters.toLocaleString("en-US")} characters${p.pages === null ? "" : `, ${p.pages} pages`}${pictures}`;
     const title = p.title === p.short ? "" : `, titled "${p.title}"`;
     const where = p.path === null ? "" : `, file path "${p.path}"`;
     return [`- ${p.id} "${p.short}"${title}${where} (${size})`, ...(p.headings === "" ? [] : [p.headings])];
@@ -91,6 +94,20 @@ export function ownPageLines(pages: readonly OwnPage[]): string[] {
  * when none did. A part or a week of the folders is often a section, but the folders do not bind the plan.
  */
 export const FOLDER_RULE = `The pages' file paths show how the learner kept them in folders (a zip's or folder's own name comes first). Folders often show how the material is organised: a part, a unit or a week is often a section of the course, and the files in it often belong together. Use them to shape the sections where they fit the ideas, but you are not bound by them: where the teaching order or the ideas cut across the folders, follow the ideas.`;
+
+const PICTURES_RULE = `Pictures in the learner's files. Where a file showed a picture, its saved text has a mark in square brackets, such as [Picture 3: The request path. Words in it: Client; Cache], and read_source shows you the picture itself when you read the stretch that holds its mark. A picture is part of the material: it often carries what the text around it only points at ("as the diagram shows"). The mark is the app's own, not the file's words.`;
+
+/** What each kind of reader does with a picture, after the rule above. */
+const PICTURES_USE = {
+  planner: "Plan from what a picture shows as you plan from the text around it, and never give a mark as the first words of a passage.",
+  writer:
+    "Use what a picture shows as you use the text around it, and say it in words: the learner reads your note and does not see the picture. Never quote a mark, and never copy one into the note. A sentence that rests on a picture alone is your own sentence, with no anchor.",
+} as const;
+
+/** The lines that tell a planner or a writer about the pictures of these pages; empty when no page shows one. */
+export function pictureLines(pages: readonly OwnPage[], reader: keyof typeof PICTURES_USE): string[] {
+  return pages.some((p) => p.pictures !== undefined) ? [`${PICTURES_RULE} ${PICTURES_USE[reader]}`, ""] : [];
+}
 
 /** The lines that carry the folder rule, for a prompt whose pages are these; empty when no page has a file path. */
 export function folderLines(pages: readonly OwnPage[]): string[] {
