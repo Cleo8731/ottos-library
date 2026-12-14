@@ -25,6 +25,7 @@ import { presetOf, presetRecipes, PLANNED } from "./presets.ts";
 import { recipeFor, tickedUrls } from "./planner.ts";
 import { effectiveStart, isStudied, suggestedStart, untouched } from "./start.ts";
 import { recipeShort, recipeText } from "./step2.ts";
+import { suggestStatus } from "./suggest.ts";
 import {
   allowedFor,
   applyConcepts,
@@ -208,6 +209,7 @@ export function practiceView(db: StudyDb, planner?: PlannerState): PracticeView 
         // Before the course's yes nobody has looked for checking tools, so nothing is wrong with the code box yet.
         codeBoxProblem: approved && settings.codeBox && allowed.languages.length === 0 ? "This course has no checking container yet, so the code box cannot be used. Checking code answers, in the course's settings, can add one." : null,
         changed,
+        suggesting: suggestStatus(db, s.code) === "working",
       },
       presets: presetRecipes(allowed, sourcesOf(db, s.code).filter((x) => x.ticked)).map((p) => ({ id: p.id, label: p.label })),
       yes: plan !== null && plan.status === "ready" ? yesView(db, s.code, plan) : null,

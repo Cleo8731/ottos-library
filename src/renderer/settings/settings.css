@@ -127,61 +127,44 @@
   border-bottom: 0;
 }
 
-/* ---- Settings > Log: the same box and table. A row is one line: what went wrong takes the room the other two columns
-   leave and is cut short with dots until its row is expanded. ---- */
+/* ---- Settings > Log: a terminal's log (Terminal.tsx, terminal.css). The box takes the window's height under the tabs, and its
+   lines can be selected to copy. A line is the time in grey, the part of the app in cyan and what happened in the box's ink; its
+   details follow on the lines under it, set in and grey. ---- */
 
-.settings-log .settings-log-row > .plan-name {
-  /* With no width of its own the cell takes what is left, and its long words cannot widen the table. */
-  max-width: 0;
-}
-
-/* The head's chevron, which expands every row, stands over the rows' own. */
-.settings-log .plan-table :is(.plan-col-name, .plan-name) {
-  padding-left: var(--s3);
-}
-
-.settings-log .settings-log-row .name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.settings-log .settings-log-row.is-open .name {
-  overflow: visible;
-  white-space: normal;
-}
-
-.settings-log :is(.settings-log-where, .settings-log-when) {
-  width: 1%;
-  white-space: nowrap;
-}
-
-.settings-log .settings-log-when {
-  font-variant-numeric: tabular-nums;
-}
-
-/* An expanded row's details start where its words do, after the room of the chevron, and can be selected to copy. The
-   row and its details read as one: no line parts them. */
-.settings-log .settings-log-row.is-open > * {
-  border-bottom-color: transparent;
-}
-
-.settings-log .settings-log-detail > td {
-  height: auto;
-  padding: 0 var(--s3) var(--s3) var(--name-start);
-  color: var(--ink-2);
+.settings-term {
+  max-height: calc(100vh - 230px);
+  min-height: 12rem;
+  margin-top: 0;
   user-select: text;
 }
 
-.settings-log .settings-log-detail p {
-  margin: 0;
+.settings-term .log-entry + .log-entry {
+  margin-top: var(--s2);
+}
+
+.settings-term p {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
-.settings-log .settings-log-detail p + p {
-  margin-top: var(--s1);
+.settings-term .log-time {
+  color: var(--term-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-term .log-where {
+  color: var(--term-cyan);
+}
+
+.settings-term .log-what {
+  color: var(--term-ink);
+  font-weight: 700;
+}
+
+/* A detail is set in under the line's time, so the lines of one entry read as one. */
+.settings-term .log-detail {
+  padding-left: 2ch;
+  color: var(--term-dim);
 }
 
 .settings-log-none {

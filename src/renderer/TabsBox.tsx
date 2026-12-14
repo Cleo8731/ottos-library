@@ -1,8 +1,9 @@
 // A row of tabs over one box that holds the chosen tab (docs/design-rules.md, section 0.3, "Tabs" and "Parts that stay in view").
-// The box is as long as its content and the page it stands on scrolls as a whole; the row of tabs stays at the top of the page, and
-// a table inside the box keeps its head right under it (plan-yes.css). Each tab keeps its place: every tab stays on the page while
-// another is shown, so what was typed in it is still there, and the page goes back to where that tab was scrolled to. A course
-// plan's yes page and a course's Materials are built from it.
+// The page it stands on does not scroll: the page's title, the row of tabs and the buttons under the box stay where they are, and
+// the chosen tab scrolls inside the box, which is as tall as its content up to the room the page leaves it (the user, 2026-12-14).
+// A table inside the box keeps its head at the box's top (plan-yes.css). Each tab keeps its place: every tab stays on the page
+// while another is shown, so what was typed in it is still there, and the box goes back to where that tab was scrolled to. A
+// course plan's yes page, a Practice plan's, a course's Materials and its Timetable are built from it.
 import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import "./courses/plan-yes.css";
 
@@ -29,48 +30,21 @@ interface Props<T extends string> {
   label: string;
 }
 
-/** The nearest part around an element that scrolls: the page the box is on. */
-function scrollerOf(el: HTMLElement | null): HTMLElement | null {
-  for (let e = el?.parentElement ?? null; e !== null; e = e.parentElement) {
-    if (/(auto|scroll)/.test(getComputedStyle(e).overflowY)) return e;
-  }
-  return null;
-}
-
 export function TabsBox<T extends string>({ tabs, shown, onShow, label }: Props<T>): ReactElement {
   const tabsId = useId();
   const tabId = (id: T): string => `${tabsId}-tab-${id}`;
   const panelId = (id: T): string => `${tabsId}-panel-${id}`;
-  const root = useRef<HTMLDivElement>(null);
-  const bar = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
-  // The height of the bar of tabs is kept in a style property (`--plan-bar-h`), so a table's head can stay in view right under the
-  // bar whatever the bar's height is (its tabs wrap in a narrow window).
-  useLayoutEffect(() => {
-    const r = root.current;
-    const b = bar.current;
-    if (r === null || b === null) return undefined;
-    const set = (): void => r.style.setProperty("--plan-bar-h", `${b.getBoundingClientRect().height}px`);
-    set();
-    const watch = new ResizeObserver(set);
-    watch.observe(b);
-    return () => watch.disconnect();
-  }, []);
-
-  // Where the page was scrolled to in each tab, for as long as the page is open, so a tab is as the user left it.
+  // Where the box was scrolled to in each tab, for as long as the page is open, so a tab is as the user left it. A tab not seen
+  // yet starts at its top.
   const places = useRef(new Map<T, number>());
   function show(to: T): void {
-    const scroller = scrollerOf(root.current);
-    if (scroller !== null) places.current.set(shown, scroller.scrollTop);
+    if (box.current !== null) places.current.set(shown, box.current.scrollTop);
     onShow(to);
   }
   useLayoutEffect(() => {
-    const scroller = scrollerOf(root.current);
-    if (scroller === null || bar.current === null || box.current === null) return;
-    // A tab not seen yet starts at its top: the page is scrolled no further than where the bar of tabs reaches the top of the window.
-    const start = box.current.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - bar.current.offsetHeight;
-    scroller.scrollTop = places.current.get(shown) ?? Math.min(scroller.scrollTop, start);
+    if (box.current !== null) box.current.scrollTop = places.current.get(shown) ?? 0;
   }, [shown]);
 
   function onKey(e: KeyboardEvent): void {
@@ -83,8 +57,8 @@ export function TabsBox<T extends string>({ tabs, shown, onShow, label }: Props<
   }
 
   return (
-    <div className="tabs-box" ref={root}>
-      <div className="plan-tabs-bar top-bar" ref={bar} data-design-rules>
+    <div className="tabs-box">
+      <div className="plan-tabs-bar top-bar" data-design-rules>
         <div className="plan-tabs-row">
           <div className="settings-tabs" role="tablist" aria-label={label} onKeyDown={onKey}>
             {tabs.map((t) => (

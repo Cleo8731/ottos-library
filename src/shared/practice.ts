@@ -247,6 +247,8 @@ export interface PracticeSettingsView {
   codeBoxProblem: string | null;
   /** True when the settings changed after the latest plan was made: "Plan practice again" is offered. */
   changed: boolean;
+  /** True while the app makes its first choice of the ways and links (practice/suggest.ts), before the course's yes. */
+  suggesting: boolean;
 }
 
 export interface SourceView {
@@ -390,6 +392,8 @@ export interface PracticeApi {
   setCapstoneDropped(subject: string, key: string, dropped: boolean): Promise<void>;
   /** The user's yes: the entries are made. */
   approvePractice(subject: string): Promise<PracticeResult>;
+  /** The course's plan is shown for its yes: the app makes its first choice of how the course is practised, once (practice/suggest.ts). */
+  suggestPracticeSetup(subject: string): Promise<void>;
   setPracticeSwitch(subject: string, which: "outsideSites" | "codeBox" | "paper" | "microphone", on: boolean): Promise<void>;
   setPracticeWords(subject: string, words: string): Promise<PracticeResult>;
   addPracticeLink(subject: string, url: string, line: string): Promise<PracticeResult>;
@@ -421,6 +425,7 @@ export const PRACTICE_CHANNELS = {
   setCapstoneDropped: "otto:set-capstone-dropped",
   approvePractice: "otto:approve-practice",
   setPracticeSwitch: "otto:set-practice-switch",
+  suggestPracticeSetup: "otto:suggest-practice-setup",
   setPracticeWords: "otto:set-practice-words",
   addPracticeLink: "otto:add-practice-link",
   removePracticeLink: "otto:remove-practice-link",

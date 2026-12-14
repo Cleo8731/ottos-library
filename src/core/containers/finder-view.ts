@@ -4,14 +4,15 @@ import type { StudyDb } from "../db.ts";
 import { planRows } from "../librarian/state.ts";
 import type { DockerStatus } from "../../shared/checking.ts";
 import type { LibraryRequestView, PickView, SubjectToolsView, ToolContainerView, ToolsStage, ToolsView } from "../../shared/finder.ts";
+import type { TermLine } from "../../shared/terminal.ts";
 import { getFind, offerDismissed, requestsOf, totalDownloadBytes, type FindRow, type FinderPick } from "./finder-state.ts";
 import { indexName, languageById, normalizeLibraryName, requireLanguage, LANGUAGES } from "./languages.ts";
 import { getContainer } from "./store.ts";
 
 /** What the view needs of the finder: the work that is running now, which the study record does not hold. */
 export interface FinderActivity {
-  progressOf(subject: string): string | null;
-  addingOf(id: number): string | null;
+  logOf(subject: string): TermLine[] | null;
+  addingOf(id: number): boolean;
 }
 
 /** A language's plain name; an id the table does not have (a record from a newer version) is shown as it is. */
@@ -65,7 +66,7 @@ export function subjectTools(db: StudyDb, activity: FinderActivity, subject: str
     stage,
     note: row?.note ?? null,
     pick: row?.pick == null ? null : pickView(row.pick),
-    progress: activity.progressOf(subject),
+    log: activity.logOf(subject),
     containers,
     requests,
   };

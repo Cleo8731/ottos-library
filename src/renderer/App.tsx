@@ -12,6 +12,8 @@ import { LibrarySettings } from "./library/LibrarySettings.tsx";
 import { pointSettingsAt, showLibraryPage } from "./library/library-state.ts";
 import { NoteWindowHost } from "./library/NoteWindowHost.tsx";
 import { LearnScreen } from "./learn/LearnScreen.tsx";
+import { LifetimeScreen } from "./lifetime/LifetimeScreen.tsx";
+import { useTimeCount } from "./lifetime/time-count.ts";
 import { HomeAttention } from "./home/HomeAttention.tsx";
 import { HomeGrid } from "./home/HomeGrid.tsx";
 import { ProgressLines } from "./home/ProgressLines.tsx";
@@ -97,6 +99,8 @@ export function App() {
   }, []);
 
   // The main process is told each page that opens after the first, whichever way the user got there.
+  // Lifetime stats count the time spent in the app, on whichever page is in front.
+  useTimeCount(view);
   const told = useRef<View>(view);
   useEffect(() => {
     if (told.current === view) return;
@@ -196,6 +200,8 @@ export function App() {
         <PracticeScreen open={practiceEntry} onStartLesson={startLesson} />
       ) : view === "goals" ? (
         <GoalsScreen />
+      ) : view === "lifetime" ? (
+        <LifetimeScreen />
       ) : view === "theme" ? (
         <ThemeScreen />
       ) : view === "settings" ? (

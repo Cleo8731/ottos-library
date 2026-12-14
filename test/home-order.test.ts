@@ -44,10 +44,10 @@ test("the Explore box says only that Explore is not built, and has no button", (
   assert.ok(!/<button/.test(explore), "no button in the Explore box");
 });
 
-test("the side bar puts Home and the Library first, then Learn, Review, Practice and Explore, then Goals, Theme and Settings, and loses no place", () => {
+test("the side bar puts Home and the Library first, then Learn, Review, Practice and Explore, then Goals, Lifetime stats, Theme and Settings, and loses no place", () => {
   assert.deepEqual([...SIDEBAR_UPPER], ["home", "library"]);
   assert.deepEqual([...SIDEBAR_MODES], ["learn", "review", "practice", "explore"]);
-  assert.deepEqual([...SIDEBAR_FOOT], ["goals", "theme", "settings"]);
+  assert.deepEqual([...SIDEBAR_FOOT], ["goals", "lifetime", "theme", "settings"]);
   // Every place has exactly one button, in one of the three groups.
   assert.deepEqual([...SIDEBAR_UPPER, ...SIDEBAR_MODES, ...SIDEBAR_FOOT].sort(), [...VIEWS].sort());
 });

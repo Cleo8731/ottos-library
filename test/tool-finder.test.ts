@@ -398,12 +398,19 @@ test("a base Docker lacks is pulled first, with its progress shown on the card w
     await r.finder.download("cd");
     assert.equal(subjectTools(r.f.study.db, r.finder, "cd").stage, "downloading");
     await settle();
-    assert.match(subjectTools(r.f.study.db, r.finder, "cd").progress ?? "", /Downloading python:3\.13-slim/);
+    // The terminal box shows each stage as it starts, with Docker's own lines under it.
+    const during = subjectTools(r.f.study.db, r.finder, "cd").log ?? [];
     release();
+    assert.deepEqual([during[0]?.tone, during[0]?.text], ["step", "Downloading the Python base, python:3.13-slim"]);
+    assert.ok(during.slice(1).every((l) => l.tone === "out"), JSON.stringify(during));
     await r.finder.idle();
     assert.deepEqual(r.docker.runner.verbs().filter((v) => v === "pull" || v === "build"), ["pull", "build"]);
     assert.equal(getFind(r.f.study.db, "cd")?.status, "ready");
-    assert.equal(subjectTools(r.f.study.db, r.finder, "cd").progress, null);
+    // The lines stay after the download, and the last one says it is ready.
+    const log = subjectTools(r.f.study.db, r.finder, "cd").log ?? [];
+    assert.equal(log.filter((l) => l.tone === "step").length, 2);
+    assert.equal(log.at(-1)?.tone, "ok");
+    assert.match(log.at(-1)?.text ?? "", /^Python checking container ready/);
   } finally {
     await end(r);
   }
@@ -647,7 +654,8 @@ test("Add rebuilds the subject's checking container with the library in it; the 
 
     assert.deepEqual(await r.finder.addRequest(id), { ok: true });
     await settle();
-    assert.match(subjectTools(r.f.study.db, r.finder, "cd").requests[0]?.adding ?? "", /Building the checking container/, "progress shows while it builds");
+    assert.equal(subjectTools(r.f.study.db, r.finder, "cd").requests[0]?.adding, true, "the Add runs");
+    assert.match(subjectTools(r.f.study.db, r.finder, "cd").log?.[0]?.text ?? "", /^Building the Python checking container again, with scipy/, "its stage shows in the terminal box");
     release();
     await r.finder.idle();
     const after = getFind(r.f.study.db, "cd")?.references.python;
@@ -708,7 +716,7 @@ after(async () => {
   await renderer.close();
 });
 
-const baseView = (over: Partial<SubjectToolsView> = {}): SubjectToolsView => ({ subject: "cd", stage: "pick", note: null, pick: null, progress: null, containers: [], requests: [], ...over });
+const baseView = (over: Partial<SubjectToolsView> = {}): SubjectToolsView => ({ subject: "cd", stage: "pick", note: null, pick: null, log: null, containers: [], requests: [], ...over });
 const pickOf = () => ({
   summary: "Code can check the sums.",
   languages: [
@@ -754,7 +762,9 @@ test("a failed download keeps the card with its reason and a Try again; the othe
   assert.ok(html({ stage: "offer" }).includes("Find checking tools"));
   assert.ok(html({ stage: "offer" }).includes("No thanks"));
   assert.ok(html({ stage: "finding" }).includes("looking for the tools"));
-  assert.ok(html({ stage: "downloading", progress: "Downloading python:3.13-slim: 2 of 5 pieces done." }).includes("2 of 5 pieces done"));
+  const terminal = html({ stage: "downloading", log: [{ at: "2026-12-14T10:00:00.000Z", text: "Downloading the Python base, python:3.13-slim", tone: "step" }, { at: "2026-12-14T10:00:01.000Z", text: "3f9c1a2b4d5e: Pull complete", tone: "out" }] });
+  assert.match(terminal, /role="log"[^>]*aria-live="polite"/);
+  assert.match(terminal, /<p class="term-line term-step">==&gt; Downloading the Python base, python:3\.13-slim<\/p><p class="term-line term-out">3f9c1a2b4d5e: Pull complete<span class="term-cursor"/);
   assert.ok(html({ stage: "failed", note: "The tool finder's call failed. Press Try again." }).includes("Try again"));
   assert.ok(html({ stage: "ready", containers: [{ language: "python", languageName: "Python", base: DEFAULT_BASE, libraries: [{ name: "sympy", version: "1.14.0" }], sizeBytes: 190_000_000 }] }).includes("sympy 1.14.0"));
   assert.ok(html({ stage: "nothing", note: "Plain facts." }).includes("Nothing is downloaded"));
@@ -772,7 +782,7 @@ test("Find tools again is offered only when the course has no tools, or the code
 });
 
 test("a writer's request is a small yes card with the name, size, why and Add / Not now", () => {
-  const html = renderer.html(createElement(ToolsCard, { tools: baseView({ stage: "ready", requests: [{ id: 3, languageName: "Python", name: "scipy", version: "1.16.0", downloadBytes: 35_000_000, why: "Checks the t-test.", adding: null, problem: null }] }), docker: "running" }));
+  const html = renderer.html(createElement(ToolsCard, { tools: baseView({ stage: "ready", requests: [{ id: 3, languageName: "Python", name: "scipy", version: "1.16.0", downloadBytes: 35_000_000, why: "Checks the t-test.", adding: false, problem: null }] }), docker: "running" }));
   for (const text of ["scipy", "1.16.0", "35 MB", "Checks the t-test.", "Add to the checking container", "Not now"]) assert.ok(html.includes(text), text);
 });
 

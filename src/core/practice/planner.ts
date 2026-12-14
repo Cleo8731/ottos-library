@@ -29,6 +29,7 @@ import { runStep1 } from "./step1.ts";
 import { topRung } from "./ladder.ts";
 import { isStudied, placeEntry, suggestedStart, untouched } from "./start.ts";
 import { runStep2, type Step2Answer } from "./step2.ts";
+import { applySuggestion, endSuggestion, forgetUnfinishedSuggestions, runSuggest, startSuggestion, suggestStatus } from "./suggest.ts";
 import {
   addLink,
   allPlans,
@@ -62,6 +63,7 @@ import {
   setChosenStart,
   setEntryRecipe,
   setPlannedStart,
+  practiceWanted,
   setPracticeWanted,
   sourcesOf,
   startPlan,
@@ -171,6 +173,7 @@ export class PracticePlanner {
    */
   start(): void {
     const db = this.o.db;
+    forgetUnfinishedSuggestions(db);
     for (const plan of allPlans(db)) {
       if (plan.status === "planning") updatePlan(db, plan.subject, { status: "failed", note: "The app was closed while this plan was being made, so it stopped. Press Try again." });
     }
@@ -212,6 +215,45 @@ export class PracticePlanner {
   /** True while the planner works on a refine of this subject's waiting plan. */
   refining(subject: string): boolean {
     return this.refiningNow.has(subject);
+  }
+
+  // ---- The first choice of how a new course is practised (suggest.ts) ------------------------------------
+
+  /**
+   * The course's plan is shown for its yes: the first time, while the user has changed none of the course's Practice settings, one
+   * call ticks the ways to practise and adds the sites it is sure of. It runs in the background; the Practice tab shows the result.
+   */
+  suggestSetup(subject: string): void {
+    const db = this.o.db;
+    const course = planRow(db, subject);
+    if (course?.status !== "ready" || course.plan === null) return;
+    if (!course.plan.sections.some((s) => s.concepts.some((c) => c.depth === "Apply"))) return;
+    if (!practiceWanted(db, subject) || suggestStatus(db, subject) !== null) return;
+    const settings = getSettings(db, subject);
+    if (settings.updatedAt !== null) return;
+    const learner = learnerContext(db);
+    const info = learner?.subjects.find((s) => s.code === subject);
+    if (learner === null || info === undefined) return;
+    const startedAt = startSuggestion(db, subject, this.clock);
+    this.changed();
+    const plan = course.plan;
+    this.track(
+      runSuggest(this.callDeps(), { learner, subject: info, plan, words: settings.words })
+        .then((result) => {
+          if (result.ok) {
+            applySuggestion(db, subject, result.value, startedAt, this.clock);
+            endSuggestion(db, subject, "done", result.value, result.callId, this.clock);
+          } else endSuggestion(db, subject, "failed", null, result.callId, this.clock);
+        })
+        .catch(() => {
+          try {
+            endSuggestion(db, subject, "failed", null, null, this.clock);
+          } catch {
+            // The app is closing and the database may already be shut; the row is forgotten at the next start.
+          }
+        })
+        .finally(() => this.changed()),
+    );
   }
 
   // ---- Step 1: the subject's practice plan (PD-13) ----------------------------------------------------

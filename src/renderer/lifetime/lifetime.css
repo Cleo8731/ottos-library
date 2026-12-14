@@ -1,0 +1,79 @@
+/* Lifetime stats (LifetimeScreen.tsx): sections of cards, one number to a card, then two tables of the models' calls. */
+
+/* The day the numbers count from, said once under the page's title. */
+.panel .lifetime-since {
+  margin: calc(-1 * var(--s3)) 0 var(--s5);
+  color: var(--ink-2);
+}
+
+/* The cards: as many to a row as fit, each at least wide enough for a long label on two lines. The cards of one row share its height. */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s3);
+}
+
+/* The number: the Figures role (a number shown large), in the interface face. */
+.stat-figure {
+  color: var(--ink);
+  font: 700 var(--fs-5) / 1.2 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-label {
+  color: var(--ink);
+  font: 400 var(--fs-3) / 1.45 var(--sans);
+}
+
+/* The quiet line that puts the number in context: small text. */
+.stat-detail {
+  color: var(--ink-2);
+  font: 400 var(--fs-1) / 1.45 var(--sans);
+}
+
+/* ---- The models' two tables, side by side when they fit ---- */
+
+.lifetime-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  align-items: start;
+  gap: var(--s2);
+}
+
+/* A table with its own edge, as Practice's links have; its head moves with the page. */
+.lifetime-table {
+  overflow: clip;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+}
+
+.lifetime-table .plan-table thead th {
+  position: static;
+}
+
+.lifetime-table .plan-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.lifetime-table .plan-table :is(.plan-col-name, .plan-name) {
+  padding-left: var(--s3);
+  white-space: nowrap;
+}
+
+.lifetime-table .plan-table .num {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

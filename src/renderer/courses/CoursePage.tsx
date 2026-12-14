@@ -66,7 +66,7 @@ function waitsForYes(course: SubjectCourse, what: CoursePageKind, practice: Subj
   return (what === "plan" && course.stage === "ready") || (what === "more" && course.more?.stage === "ready") || (what === "practice" && practice?.stage === "ready");
 }
 
-/** Whether the page is a row of tabs over one box (TabsBox.tsx). Such a page keeps its tabs in view while it scrolls. */
+/** Whether the page is a row of tabs over one box (TabsBox.tsx). Such a page stands still, and its chosen tab scrolls inside the box. */
 function keepsTabsInView(course: SubjectCourse, what: CoursePageKind, practice: SubjectPracticeView | null): boolean {
   return what === "materials" || what === "timetable" || waitsForYes(course, what, practice);
 }

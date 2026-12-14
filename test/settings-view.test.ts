@@ -258,25 +258,20 @@ test("Settings > About you is one question over a box with the user's words; wha
   assert.match(long, /role="alert">About you is 5,001 characters long; it can have at most 5,000\. Please shorten it\./);
 });
 
-test("Settings > Log is one table, newest first: a row is one line, and an expanded row shows its details under it", async () => {
-  const mod = await r.load<{ LogView: ComponentType<Record<string, unknown>>; whenText: (iso: string, now?: Date) => string }>("src/renderer/settings/LogSection.tsx");
+test("Settings > Log is a terminal's log: oldest at the top, each line the time, the part of the app and what happened, with its details under it", async () => {
+  const mod = await r.load<{ LogView: ComponentType<Record<string, unknown>>; logTime: (iso: string) => string }>("src/renderer/settings/LogSection.tsx");
   const problems = [
     { at: "2026-12-13T10:05:00.000Z", where: "Course planning", what: "The model's first answer was refused", lines: ["sections.3.title: is empty", "Model call 2: a-model, high effort."] },
     { at: "2026-12-13T09:00:00.000Z", where: "Backups", what: "The disk is full", lines: ["Where: backup"] },
   ];
-  const props = { problems, onToggle: () => undefined, onAll: () => undefined };
-  const closed = r.html(createElement(mod.LogView, { ...props, open: new Set<string>() }));
-  assert.deepEqual([...closed.matchAll(/<th scope="col"[^>]*>(?:<button.*?<\/button>)?([^<]*)<\/th>/g)].map((m) => m[1]), ["What went wrong", "Where", "When"]);
-  assert.ok(closed.indexOf("first answer was refused") < closed.indexOf("The disk is full"), "in the order given");
-  assert.match(closed, /aria-label="Expand all rows"/);
-  assert.ok(!closed.includes("sections.3.title"), "details stay out of view until a row is expanded");
-  const open = r.html(createElement(mod.LogView, { ...props, open: new Set(["2026-12-13T10:05:00.000Z|Course planning|The model's first answer was refused|0"]) }));
-  assert.match(open, /<td colSpan="3"><p>sections\.3\.title: is empty<\/p><p>Model call 2: a-model, high effort\.<\/p><\/td>/i);
-  assert.ok(!open.includes("Where: backup"));
+  const html = r.html(createElement(mod.LogView, { problems }));
+  assert.match(html, /^<div[^>]*class="term settings-term"[^>]*role="log"/);
+  assert.ok(!html.includes("<table"), "no table and no column heads");
+  assert.ok(html.indexOf("The disk is full") < html.indexOf("first answer was refused"), "the newest line is at the bottom");
+  assert.match(html, /<span class="log-where">Course planning<\/span> <span class="log-what">The model&#x27;s first answer was refused<\/span><\/p><p class="log-detail">sections\.3\.title: is empty<\/p><p class="log-detail">Model call 2: a-model, high effort\.<\/p>/);
   // An empty log is one plain line, and nothing is drawn while the list is read.
-  assert.match(r.html(createElement(mod.LogView, { ...props, problems: [], open: new Set<string>() })), /^<p[^>]*>Nothing has gone wrong\.<\/p>$/);
-  assert.equal(r.html(createElement(mod.LogView, { ...props, problems: null, open: new Set<string>() })), "");
-  // A time from another year says its year.
-  assert.match(mod.whenText("2025-03-04T12:00:00.000Z", new Date("2026-12-13T12:00:00Z")), /2025/);
-  assert.doesNotMatch(mod.whenText("2026-03-04T12:00:00.000Z", new Date("2026-12-13T12:00:00Z")), /2026/);
+  assert.match(r.html(createElement(mod.LogView, { problems: [] })), /^<p[^>]*>Nothing has gone wrong\.<\/p>$/);
+  assert.equal(r.html(createElement(mod.LogView, { problems: null })), "");
+  // The time is written as a log writes it, in the reader's own zone.
+  assert.match(mod.logTime("2026-03-04T12:00:00.000Z"), /^2026-03-0[45] \d\d:\d\d:00$/);
 });

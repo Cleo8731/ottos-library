@@ -1620,4 +1620,34 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 50,
+    name: "The app's first choice of how a new course is practised",
+    sql: `
+      -- One call for a course, before its yes, that ticks the ways to practise and adds the sites it is sure of
+      -- (practice/suggest.ts). status is working, done or failed; answer is the call's JSON, kept for the log.
+      CREATE TABLE practice_suggestions (
+        subject_code TEXT PRIMARY KEY REFERENCES subjects(code),
+        status TEXT NOT NULL,
+        call_id INTEGER,
+        answer TEXT,
+        started_at TEXT NOT NULL,
+        done_at TEXT
+      );
+    `,
+  },
+  {
+    version: 51,
+    name: "Time spent studying, for the lifetime numbers",
+    sql: `
+      -- How long the learner studied, by study day and by where: seconds while a page of study is in front, the window has
+      -- the focus and the learner has acted lately (lifetime.ts). place is review, learn, practice or reading.
+      CREATE TABLE time_studied (
+        study_day TEXT NOT NULL,
+        place TEXT NOT NULL,
+        seconds INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (study_day, place)
+      );
+    `,
+  },
 ];

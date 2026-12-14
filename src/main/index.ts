@@ -36,6 +36,7 @@ import { sdkClaudeModels } from "../core/calls/claude-models.ts";
 import { realCodexBackend } from "../core/calls/codex-backend.ts";
 import { realGeminiBackend } from "../core/calls/gemini-backend.ts";
 import { registerStudyRecordBridge } from "./study-record-bridge.ts";
+import { registerLifetimeBridge } from "./lifetime-bridge.ts";
 import { registerProblemsBridge } from "./problems-bridge.ts";
 import { registerUpdatesBridge } from "./updates-bridge.ts";
 import { SourceStore } from "../core/sources/store.ts";
@@ -344,6 +345,7 @@ async function startApp(fakes: Fakes): Promise<void> {
   // Export and import of the whole study record; an import closes the work with shutDown before it swaps the study folder.
   registerStudyRecordBridge(db, { studyDir: studyDirPath(), stopEverything: shutDown });
   registerProblemsBridge(db);
+  registerLifetimeBridge(db);
   registerGoalsBridge(db, usage, sources);
   // The one-time pass that rewrites the maths of older notes as formulas, when the user says yes on the Library's card.
   const formulaPass = registerFormulaPassBridge(db, notes, usage);

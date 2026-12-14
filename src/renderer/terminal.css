@@ -1,0 +1,93 @@
+/* A terminal in a box (Terminal.tsx): a dark ground and a monospace face, as a terminal is drawn in every look, with a terminal's
+   colours for what each line is. The colours are the box's own and stay the same in both looks, so a stage, a success and a failure
+   read as they do in any terminal. */
+
+.term {
+  --term-bg: #1c1e22;
+  --term-edge: #2e3238;
+  --term-ink: #d5d9de;
+  --term-dim: #8b939c;
+  --term-blue: #7fb4ff;
+  --term-cyan: #6fd3dc;
+  --term-green: #7ddc8a;
+  --term-red: #ff7b72;
+  --term-yellow: #e3c46c;
+
+  box-sizing: border-box;
+  max-height: min(60vh, 34rem);
+  margin: var(--s3) 0 0;
+  padding: var(--s3) var(--s4);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--term-edge);
+  border-radius: var(--r-bar);
+  background: var(--term-bg);
+  color: var(--term-ink);
+  font: 400 13px / 1.55 var(--mono);
+  font-variant-ligatures: none;
+  scrollbar-color: #4a5058 transparent;
+}
+
+.term:focus-visible {
+  outline: 2px solid var(--term-blue);
+  outline-offset: 2px;
+}
+
+.term p {
+  margin: 0;
+}
+
+/* A line keeps its own spaces and breaks where the box ends, so a long path or command is read whole. */
+.term-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.term-out {
+  color: var(--term-dim);
+}
+
+.term-step {
+  color: var(--term-blue);
+  font-weight: 700;
+}
+
+/* A stage after the first one starts a little apart from the lines above it. */
+.term-line + .term-step {
+  margin-top: var(--s2);
+}
+
+.term-ok {
+  margin-top: var(--s2);
+  color: var(--term-green);
+  font-weight: 700;
+}
+
+.term-fail {
+  margin-top: var(--s2);
+  color: var(--term-red);
+  font-weight: 700;
+}
+
+/* The cursor after the last line while the work runs: a block that blinks, as a terminal's does. */
+.term-cursor {
+  display: inline-block;
+  width: 0.6em;
+  height: 1.15em;
+  margin-left: 0.35em;
+  background: var(--term-ink);
+  vertical-align: text-bottom;
+  animation: term-blink 1.1s steps(1) infinite;
+}
+
+@keyframes term-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .term-cursor {
+    animation: none;
+  }
+}

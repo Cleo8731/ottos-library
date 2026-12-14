@@ -3,8 +3,9 @@
 // once and the first notes are written. The same page serves the plan for pages added later (`part` "more").
 //
 // The page is a row of tabs, one box under it that holds the chosen tab and is as long as its content (TabsBox.tsx), and under the
-// box the buttons (docs/design-rules.md, section 0). The whole page scrolls, and what the user needs at every row stays in view: the tabs at
-// the top, under them the table's head and the section the user is in, and the buttons at the bottom. The tabs are the parts of the
+// box the buttons (docs/design-rules.md, section 0). The page stands still and the chosen tab scrolls inside the box, so what the user
+// needs at every row stays in view: the tabs over the box, the table's head and the section the user is in at the box's top, and the
+// buttons under the box. The tabs are the parts of the
 // plan, each of the same rank: the proposal (the plan's table), what an imported course adds to it (recommended additions, notes to
 // split, unsure passages), the app's repairs, the references, the course's Practice (whether it is practised and how; a course's
 // own plan only) and Refine. A tab keeps its place while another is shown. What the latest refine did is passing news: a coloured
@@ -21,7 +22,7 @@
 // Which sections and chapters are collapsed is kept by stable keys (a section's title, a chapter's), so the live refreshes of the
 // plan never move them.
 import { ChevronRight, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { HoverNote } from "../HoverNote.tsx";
@@ -120,6 +121,11 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
   const practice = useSubjectPractice(subject);
   const applies = concepts.some((c) => !c.dropped && c.depth === "Apply");
   const practised = part === "course" && practice !== null && practice.settings.on && applies;
+  // The first time the plan is shown, the app chooses how the course is practised: the Practice tab shows the ways it ticked and the
+  // sites it added, as settings the user can change (practice/suggest.ts). The main process makes the call once.
+  useEffect(() => {
+    if (part === "course") void window.otto.suggestPracticeSetup(subject);
+  }, [subject, part]);
 
   // The tabs are the parts of the plan; one that would hold no row is not drawn.
   const tabs: TabSpec<TabId>[] = [
@@ -149,7 +155,7 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
           {
             id: "practice" as const,
             label: "Practice",
-            mark: practice.settings.on ? undefined : <span className="plan-tab-note">off</span>,
+            mark: !practice.settings.on ? <span className="plan-tab-note">off</span> : practice.settings.suggesting ? <span className="spinner" role="img" aria-label="at work" /> : undefined,
             body: <PracticeChoice subject={subject} practice={practice} applies={applies} />,
           },
         ]

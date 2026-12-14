@@ -220,6 +220,9 @@ export function registerPracticeBridge(
       return no(e instanceof Error ? e.message : String(e));
     }
   });
+  ipcMain.handle(CH.suggestPracticeSetup, (_e, subject: unknown) => {
+    if (isText(subject, 4)) planner.suggestSetup(subject);
+  });
   ipcMain.handle(CH.setPracticeSwitch, (_e, subject: unknown, which: unknown, on: unknown) => {
     if (isText(subject, 4) && (SWITCHES as readonly unknown[]).includes(which) && typeof on === "boolean") planner.setSwitch(subject, which as (typeof SWITCHES)[number], on);
   });

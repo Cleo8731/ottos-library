@@ -33,6 +33,7 @@ export function practiceApi(ipc: IpcRenderer): PracticeApi & PracticeListsApi & 
     setCapstoneDropped: (subject, key, dropped) => ipc.invoke(CH.setCapstoneDropped, subject, key, dropped),
     approvePractice: (subject) => ipc.invoke(CH.approvePractice, subject),
     setPracticeSwitch: (subject, which, on) => ipc.invoke(CH.setPracticeSwitch, subject, which, on),
+    suggestPracticeSetup: (subject) => ipc.invoke(CH.suggestPracticeSetup, subject),
     setPracticeWords: (subject, words) => ipc.invoke(CH.setPracticeWords, subject, words),
     addPracticeLink: (subject, url, line) => ipc.invoke(CH.addPracticeLink, subject, url, line),
     removePracticeLink: (subject, id) => ipc.invoke(CH.removePracticeLink, subject, id),

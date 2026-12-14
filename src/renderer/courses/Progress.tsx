@@ -47,7 +47,8 @@ export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pau
   const askable = items.filter((q) => q.status === "shell" || (q.status === "queued" && !q.asked));
   // Notes Write more now asked for that have not started: what "Put them back" returns.
   const askedWaiting = waiting.filter((q) => q.asked && !q.urgent);
-  const percent = items.length === 0 ? 100 : Math.round((written / items.length) * 100);
+  const share = (n: number): number => (items.length === 0 ? 0 : (n / items.length) * 100);
+  const percent = items.length === 0 ? 100 : Math.round(share(written));
 
   return (
     <div className="progress">
@@ -56,8 +57,10 @@ export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pau
         {notWritten > 0 && `, ${notWritten} not written yet`}
         {failed.length > 0 && `, ${failed.length} not ready`}
       </p>
-      <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-        <div className="bar-fill" style={{ width: `${percent}%` }} />
+      {/* The written notes fill the bar from the left; the notes being written now follow them, pulsing as the dots of "Being written now" do. */}
+      <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={`${percent}% written${now.length > 0 ? `, ${now.length} being written now` : ""}`}>
+        <div className="bar-fill" style={{ width: `${items.length === 0 ? 100 : share(written)}%` }} />
+        {now.length > 0 && <div className="bar-writing" style={{ width: `${share(now.length)}%` }} />}
       </div>
       {notWritten > 0 && course.keepAhead !== null && (
         <p className="muted written-ahead with-tip">

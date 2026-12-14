@@ -1,5 +1,5 @@
 // A course's checking tools (RD-61, RD-64): the card where the user says yes to the languages and tools the finder picked, sees them
-// downloaded, and answers a writer's request for a library. Everything here is shown only for a course that has had its yes. Nothing
+// downloaded in a terminal box (what Docker prints, line under line), and answers a writer's request for a library. Everything here is shown only for a course that has had its yes. Nothing
 // is downloaded until the user presses Download or Add.
 // The card says what the tools are for in plain words: a ready language is one line, and the container's name and size are in
 // Settings > Checking code. "Find tools again" is offered only when it has something to do: the course has no tools (none were looked
@@ -7,6 +7,7 @@
 import type { DockerStatus } from "../../shared/checking.ts";
 import { sizeText, type LibraryRequestView, type PickedLanguageView, type SubjectToolsView, type ToolContainerView } from "../../shared/finder.ts";
 import { HelpTip } from "../HelpTip.tsx";
+import { Terminal } from "../Terminal.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 
 interface Props {
@@ -73,11 +74,7 @@ export function ToolsCard({ tools, docker, missing = false }: Props) {
         </div>
       )}
       {tools.stage === "pick" && tools.pick !== null && <YesCard tools={tools} docker={docker} />}
-      {tools.stage === "downloading" && (
-        <p className="working" role="status">
-          {tools.progress ?? "Starting…"}
-        </p>
-      )}
+      {tools.log !== null && <Terminal lines={tools.log} running={tools.stage === "downloading" || tools.requests.some((r) => r.adding)} label="What the download printed" />}
       {tools.stage === "nothing" && <p>{tools.note ?? "Running code would not check anything in this course."} Nothing is downloaded.</p>}
       {tools.stage === "declined" && <p className="muted">You did not download the tools for now.</p>}
       {tools.containers.map((c) => (
@@ -223,18 +220,13 @@ function Request({ request, docker }: { request: LibraryRequestView; docker: Doc
         A writer asked for a {request.languageName} library the checking container does not have: <b>{request.name}</b> {request.version} <span className="muted">({sizeText(request.downloadBytes)})</span>.
       </p>
       <p className="muted">{request.why}</p>
-      {request.adding !== null && (
-        <p className="working" role="status">
-          {request.adding}
-        </p>
-      )}
       {request.problem !== null && (
         <p className="problem" role="alert">
           {request.problem}
         </p>
       )}
-      {sentence !== null && request.adding === null && <p className={docker === "missing" ? "problem" : "muted"}>{sentence}</p>}
-      {request.adding === null && (
+      {sentence !== null && !request.adding && <p className={docker === "missing" ? "problem" : "muted"}>{sentence}</p>}
+      {!request.adding && (
         <div className="button-row">
           <button type="button" className="quiet" disabled={!canGoOn(docker)} onClick={() => void window.otto.addLibrary(request.id)}>
             Add to the checking container

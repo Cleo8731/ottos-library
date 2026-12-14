@@ -1,5 +1,6 @@
 // The tool finder's part of the bridge (RD-61): what a course's card shows of the tools its questions could be checked
 // with, and what the user can press. Both the window and the main process import it.
+import type { TermLine } from "./terminal.ts";
 import type { DockerStatus } from "./checking.ts";
 
 /** A library on the yes card. */
@@ -61,8 +62,8 @@ export interface LibraryRequestView {
   version: string;
   downloadBytes: number | null;
   why: string;
-  /** What the running Add says it is doing; null when it is not running. */
-  adding: string | null;
+  /** Whether the Add is running; its lines are in the course's terminal box (SubjectToolsView.log). */
+  adding: boolean;
   /** Why the last Add failed; null otherwise. */
   problem: string | null;
 }
@@ -83,8 +84,8 @@ export interface SubjectToolsView {
   /** Plain words: why the finder failed, why the last download failed (stage "pick"), or what the finder said for "nothing". */
   note: string | null;
   pick: PickView | null;
-  /** What a running download says it is doing. */
-  progress: string | null;
+  /** What the latest download or Add of the course's tools printed since the app started, oldest first; null when there was none. */
+  log: TermLine[] | null;
   /** The checking containers the subject has now, one for each language; they stay while a newer pick waits. */
   containers: ToolContainerView[];
   requests: LibraryRequestView[];

@@ -1,23 +1,49 @@
-/* The yes page of a course's plan (PlanYes.tsx): a banner for news, a row of tabs, one box that holds the chosen tab, and the
-   buttons under it. The whole page scrolls; the tabs, a table's head, the section the user is in and the buttons stay in view.
+/* A page that is a row of tabs over one box (TabsBox.tsx): a course plan's yes page, a Practice plan's, a course's Materials and its
+   Timetable. A banner or a question may stand over the tabs, and buttons under the box. The page does not scroll: the chosen tab
+   scrolls inside the box, under the box's table head and the section the user is in (the user, 2026-12-14).
    Tokens come from styles.css. */
 
 /* ---- The page ---- */
 
-/* A course's page that holds a plan for the user's yes (CoursePage.tsx). The buttons that end it reach the bottom of the page. */
+/* The page fills the Library's body and stands still. Everything on it keeps its own height, but the part that holds the box,
+   which gives up room down to nothing, so the box is as tall as its content up to what the page leaves it. In a window too short
+   for a useful box the page is taller than the body, and the body scrolls it as a whole. */
 .lib-page-column.plan-page {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 30rem;
   padding: var(--s5) 0 0;
+}
+
+/* A page with no buttons under its box keeps the room under the box that the buttons' bar would give it. */
+.lib-page-column.plan-page:not(:has(.bottom-bar)) {
+  padding-bottom: var(--s5);
+}
+
+.plan-page > *,
+.plan-page > :has(.tabs-box) > *,
+.tabs-box > * {
+  flex: none;
+}
+
+.plan-page > :has(.tabs-box),
+.plan-page > :has(.tabs-box) > .tabs-box {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The box under the tabs takes the height that is left, and its tab scrolls inside it. */
+.tabs-box > .plan-box {
+  flex: 0 1 auto;
+  min-height: 0;
 }
 
 .panel .lib-page-column.plan-page > h1 {
   margin-bottom: var(--s4);
-}
-
-.library-body:has(.plan-tabs-bar) {
-  /* A key that Tab moves to is never left under the bars that stay in view. */
-  scroll-padding: 150px 0 96px;
-  /* Room for the scroll bar is kept in every tab, so the page does not move sideways between a long tab and a short one. */
-  scrollbar-gutter: stable;
 }
 
 /* The course's name in the page's title: lighter than the words that say what the page is. */
@@ -26,8 +52,8 @@
 }
 
 .tabs-box {
-  /* The height of the bar of tabs, kept true by the box (TabsBox.tsx): a table's head stays in view right under the bar. */
-  --plan-bar-h: 53px;
+  /* Where a table's head stays in view, counted from the top of the box the tab scrolls in, one pixel less: at the box's top. */
+  --plan-bar-h: 1px;
 }
 
 /* ---- What the latest refine did: a banner the user can put away ---- */
@@ -86,9 +112,10 @@
   color: var(--ink);
 }
 
-/* ---- The tabs, with the key of the row colours at the end of their row. They stay at the top of the page while it scrolls ---- */
+/* ---- The tabs, with the key of the row colours at the end of their row ---- */
 
-/* The bar (a .top-bar, styles.css) holds the row of tabs and the gap under it, so no row shows in the gap. */
+/* The bar (a .top-bar, styles.css) holds the row of tabs and the gap under it. In a window too short for the page to stand still,
+   the page scrolls as a whole and the bar stays at its top, so no row shows in the gap. */
 .plan-tabs-bar {
   z-index: 5;
   container-type: scroll-state;
@@ -165,8 +192,11 @@
 /* ---- The box: one tab at a time, as long as its content ---- */
 
 .plan-box {
-  /* Cut at the rounded corners without making a place of its own to scroll, so the heads inside stay in view against the page. */
-  overflow: clip;
+  /* The chosen tab scrolls here, cut at the rounded corners. A table's head and the section the user is in stay at its top. */
+  overflow: auto;
+  overscroll-behavior: contain;
+  /* A key that Tab moves to is never left under the head and the section's row that stay in view. */
+  scroll-padding-top: 88px;
   border: 1px solid var(--hair-strong);
   border-radius: var(--r-bar);
   /* Solid, so the heads that stay in view hide the rows that pass under them. */

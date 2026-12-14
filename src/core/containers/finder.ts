@@ -24,6 +24,9 @@ import type { SubjectMode } from "../../shared/first-run.ts";
 import { spawnRunner, type CommandRunner } from "./command-runner.ts";
 import { dockerCliOf, findDocker, type DockerCli, type DockerState } from "./docker.ts";
 import { buildCheckingContainer, localImageSize, pullImage, type Progress } from "./downloads.ts";
+import { TermLogs } from "../term-log.ts";
+import type { TermLine } from "../../shared/terminal.ts";
+import { sizeText } from "../../shared/finder.ts";
 import { runFinder, type FinderAnswer } from "./finder-job.ts";
 import {
   allFinds,
@@ -80,8 +83,6 @@ function failureText(result: { outcome: string; reason: string; outage?: Paramet
   return `The tool finder's call failed (${result.reason}). Press Try again.`;
 }
 
-const cut = (line: string, max = 110): string => (line.length > max ? `${line.slice(0, max - 1)}…` : line);
-
 export class ToolFinder {
   private readonly o: FinderOptions;
   private readonly clock: Clock;
@@ -91,16 +92,18 @@ export class ToolFinder {
   private readonly finding = new Set<string>();
   private readonly downloading = new Set<string>();
   private readonly adding = new Set<number>();
-  /** What a running download says it is doing, by subject. */
-  private readonly progress = new Map<string, string>();
-  /** What a running Add says, by request id. */
-  private readonly addProgress = new Map<number, string>();
+  /**
+   * What the latest download or Add of a subject's tools printed, by subject, for the card's terminal box: Docker's own lines under
+   * the app's line for each stage, and how it ended. Kept until the app closes or the subject's next download or Add starts.
+   */
+  private readonly logs: TermLogs<string>;
   private looking: Promise<void> | null = null;
   private running = new Set<Promise<unknown>>();
 
   constructor(options: FinderOptions) {
     this.o = options;
     this.clock = options.clock ?? systemClock;
+    this.logs = new TermLogs(this.clock);
     this.network = options.network ?? fetchNetwork;
     this.runner = options.runner ?? spawnRunner;
     this.ensureDocker = options.ensureDocker ?? (() => findDocker(this.runner));
@@ -137,14 +140,14 @@ export class ToolFinder {
     this.o.onChange?.();
   }
 
-  /** What a running download of this subject is doing, or null. */
-  progressOf(subject: string): string | null {
-    return this.progress.get(subject) ?? null;
+  /** The lines of this subject's latest download or Add since the app started, oldest first; null when there was none. */
+  logOf(subject: string): TermLine[] | null {
+    return this.logs.of(subject);
   }
 
-  /** What a running Add of this request is doing, or null. */
-  addingOf(id: number): string | null {
-    return this.adding.has(id) ? (this.addProgress.get(id) ?? "Adding…") : null;
+  /** Whether an Add of this request is running. */
+  addingOf(id: number): boolean {
+    return this.adding.has(id);
   }
 
   // ---- Finding -------------------------------------------------------------------------------------------
@@ -320,12 +323,11 @@ export class ToolFinder {
     if (docker === null) return { ok: false, reason: "Docker Desktop did not start. Open it from the Start menu, then press Download." };
     this.downloading.add(subject);
     saveFind(this.o.db, subject, { status: "downloading", note: null });
-    this.progress.set(subject, "Starting…");
+    this.logs.start(subject);
     this.changed();
     this.track(
       this.runDownload(docker, subject, row.pick).finally(() => {
         this.downloading.delete(subject);
-        this.progress.delete(subject);
         this.changed();
       }),
     );
@@ -338,7 +340,13 @@ export class ToolFinder {
     let stoppedOn = "";
     const fail = (stage: string, reason: string): void => {
       saveFind(db, subject, { status: "picked", note: `${stoppedOn}${reason} Press Try again.` });
+      this.logs.add(subject, `Stopped: ${stoppedOn}${reason}`, "fail");
       logEvent(db, "tool_download_failed", { subject, stage, reason }, this.clock);
+    };
+    const print = (line: string): void => {
+      if (line.trim() === "") return;
+      this.logs.add(subject, line.trimEnd());
+      this.changed();
     };
     try {
       for (const picked of pick.languages.filter((l) => l.ticked)) {
@@ -346,33 +354,17 @@ export class ToolFinder {
         stoppedOn = pick.languages.filter((l) => l.ticked).length > 1 ? `${language.name}: ` : "";
         const libraries: PinnedLibrary[] = picked.libraries.filter((l) => l.ticked).map((l) => ({ name: l.name, version: l.version }));
         logEvent(db, "tool_download_started", { subject, language: language.id, base: picked.base.name, libraries: libraries.map((l) => `${l.name} ${l.version}`) }, this.clock);
-        const pulled = await pullImage(
-          docker,
-          db,
-          picked.base.name,
-          subject,
-          language.id,
-          (p: Progress) => {
-            this.progress.set(subject, p.layersTotal > 0 ? `Downloading ${picked.base.name}: ${p.layersDone} of ${p.layersTotal} pieces done.` : `Downloading ${picked.base.name}…`);
-            this.changed();
-          },
-          this.clock,
-        );
-        if (!pulled.ok) return fail("pull", pulled.reason);
-        logEvent(db, "tool_base_ready", { subject, language: language.id, reference: pulled.reference, sizeBytes: pulled.sizeBytes, alreadyThere: pulled.alreadyThere }, this.clock);
-        this.progress.set(subject, `Building the ${language.name} checking container…`);
+        this.logs.add(subject, `Downloading the ${language.name} base, ${picked.base.name}`, "step");
         this.changed();
-        const built = await buildCheckingContainer(
-          docker,
-          db,
-          { subject, language: language.id, base: picked.base.name, libraries },
-          (p) => {
-            this.progress.set(subject, `Building the ${language.name} checking container: ${cut(p.line.trim())}`);
-            this.changed();
-          },
-          this.clock,
-        );
+        const pulled = await pullImage(docker, db, picked.base.name, subject, language.id, (p: Progress) => print(p.line), this.clock);
+        if (!pulled.ok) return fail("pull", pulled.reason);
+        if (pulled.alreadyThere) print(`${picked.base.name} is on this computer already.`);
+        logEvent(db, "tool_base_ready", { subject, language: language.id, reference: pulled.reference, sizeBytes: pulled.sizeBytes, alreadyThere: pulled.alreadyThere }, this.clock);
+        this.logs.add(subject, `Building the ${language.name} checking container${libraries.length === 0 ? "" : ` with ${libraries.map((l) => `${l.name} ${l.version}`).join(", ")}`}`, "step");
+        this.changed();
+        const built = await buildCheckingContainer(docker, db, { subject, language: language.id, base: picked.base.name, libraries }, (p) => print(p.line), this.clock);
         if (!built.ok) return fail("build", built.reason);
+        this.logs.add(subject, `${language.name} checking container ready${built.sizeBytes === null ? "" : ` (${sizeText(built.sizeBytes)})`}`, "ok");
         setCurrentReference(db, subject, language.id, built.reference);
         logEvent(db, "checking_container_built", { subject, language: language.id, reference: built.reference, sizeBytes: built.sizeBytes, alreadyThere: built.alreadyThere, libraries: libraries.map((l) => `${l.name} ${l.version}`) }, this.clock);
       }
@@ -426,13 +418,12 @@ export class ToolFinder {
     const docker = dockerCliOf(this.runner, await this.ensureDocker());
     if (docker === null) return { ok: false, reason: "Docker Desktop did not start. Open it from the Start menu, then press Add." };
     this.adding.add(id);
-    this.addProgress.set(id, "Starting…");
+    this.logs.start(request.subject);
     updateRequest(this.o.db, id, { note: null });
     this.changed();
     this.track(
       this.runAdd(docker, request.subject, id, recipe.language, recipe.base, recipe.libraries, { name: request.name, version: request.version }).finally(() => {
         this.adding.delete(id);
-        this.addProgress.delete(id);
         this.changed();
       }),
     );
@@ -444,26 +435,32 @@ export class ToolFinder {
     try {
       const language = requireLanguage(languageId);
       const libraries = have.some((l) => normalizeLibraryName(language, l.name) === normalizeLibraryName(language, extra.name)) ? [...have] : [...have, extra];
+      this.logs.add(subject, `Building the ${language.name} checking container again, with ${extra.name} ${extra.version}`, "step");
+      this.changed();
       const built = await buildCheckingContainer(
         docker,
         db,
         { subject, language: language.id, base, libraries },
         (p) => {
-          this.addProgress.set(id, `Building the checking container: ${cut(p.line.trim())}`);
+          if (p.line.trim() === "") return;
+          this.logs.add(subject, p.line.trimEnd());
           this.changed();
         },
         this.clock,
       );
       if (!built.ok) {
+        this.logs.add(subject, `Stopped: ${built.reason}`, "fail");
         updateRequest(db, id, { note: `${built.reason} Press Add to try again.` });
         logEvent(db, "library_add_failed", { subject, name: extra.name, reason: built.reason }, this.clock);
         return;
       }
       // The subject's container for this language is now the new one; the old one stays in Docker until Settings removes it.
+      this.logs.add(subject, `${extra.name} ${extra.version} added; ${language.name} checking container ready${built.sizeBytes === null ? "" : ` (${sizeText(built.sizeBytes)})`}`, "ok");
       setCurrentReference(db, subject, language.id, built.reference);
       updateRequest(db, id, { status: "added", note: null });
       logEvent(db, "library_added", { subject, language: language.id, name: extra.name, version: extra.version, reference: built.reference, sizeBytes: built.sizeBytes }, this.clock);
     } catch (e) {
+      this.logs.add(subject, `Stopped by a program error: ${e instanceof Error ? e.message : String(e)}`, "fail");
       updateRequest(db, id, { note: `The build stopped by a program error: ${e instanceof Error ? e.message : String(e)}. Press Add to try again.` });
     }
   }
