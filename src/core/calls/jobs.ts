@@ -66,10 +66,11 @@ export const JOBS = {
   // each note. It ran on the note writer's setting before it had its own, so it keeps that model, effort and time limit.
   formula_writer: { model: "claude-opus-5-5", effort: "high", timeoutMs: 720_000 },
   // Figure drawing (figures/draw.ts): draws one figure in TikZ for a note that asks for it, then looks at its own picture once
-  // and may mend it. Fable 5.2 at high effort: of four models that each drew ten kinds of figure (2026-12-12) it was the most
-  // even, and the only one of the two Claude models with no figure that could mislead a learner. Twenty minutes for one call: the
-  // slowest drawing of that test took about 270 seconds, and an answer that does not compile is written once more inside the call.
-  figure_writer: { model: "claude-fable-5-2", effort: "high", timeoutMs: 1_200_000 },
+  // and may mend it. Opus 5.5 at high effort (the user, 2026-12-13). Four models each drew ten kinds of figure (2026-12-12): Opus
+  // 5.5 and Fable 5.2 each drew three of the best, and Opus's one figure that could mislead a learner (labels beside the wrong
+  // marks) became a line of the figure writer's instructions. Twenty minutes for one call: the slowest drawing of that test
+  // took about 270 seconds, and an answer that does not compile is written once more inside the call.
+  figure_writer: { model: "claude-opus-5-5", effort: "high", timeoutMs: 1_200_000 },
   // Research helpers of the course planner (R12). No call runs them yet, because the planner
   // searches the web itself, so Settings does not list them.
   research_subagent: { model: "claude-sonnet-5-5", effort: "high" },

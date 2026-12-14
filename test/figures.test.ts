@@ -395,7 +395,7 @@ test("a figure that misses a file gets the package that holds it, and is compile
 
 test("figure drawing is a job of its own, with its own row in Settings", () => {
   assert.equal(FIGURE_JOB, "figure_writer");
-  assert.deepEqual(JOBS.figure_writer, { model: "claude-fable-5-2", effort: "high", timeoutMs: 1_200_000 });
+  assert.deepEqual(JOBS.figure_writer, { model: "claude-opus-5-5", effort: "high", timeoutMs: 1_200_000 });
   assert.ok(SETTINGS_JOBS.includes("figure_writer"));
   assert.equal(JOB_INFO.figure_writer.label, "Figure drawing");
 });
@@ -555,7 +555,7 @@ test("figures that wait are drawn, looked at once, and saved beside their note",
     const file = notes.figuresOf("cd-01");
     assert.equal(file?.figures[0]?.drawn?.tikz, picture("f1"));
     assert.equal(file?.figures[1]?.drawn?.tikz, picture("f2 mended"), "the mended figure is the one kept");
-    assert.equal(file?.figures[0]?.drawn?.by, "claude-fable-5-2");
+    assert.equal(file?.figures[0]?.drawn?.by, "claude-opus-5-5");
     assert.deepEqual(m.looks.map((l) => l.pictures).sort(), [1, 1], "each look gets the figure's picture");
     assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM figure_work").get()?.["n"], 0);
 
