@@ -51,6 +51,8 @@ interface Row {
   output_tokens: number;
   cache_read_tokens: number;
   models_used: string;
+  tries: string;
+  tool_problems: string;
 }
 const rows = (study: TempStudy) => study.db.prepare("SELECT * FROM model_calls ORDER BY id").all() as unknown as Row[];
 
@@ -153,6 +155,9 @@ test("a bad answer is sent back once, with the problems and the refused answer, 
     const [row] = rows(study);
     assert.equal(row?.attempts, 2);
     assert.equal(row?.input_tokens, 200, "the log counts both turns");
+    const tries = JSON.parse(row?.tries ?? "") as { problems: string[]; answer?: string }[];
+    assert.deepEqual(tries.map((t) => t.problems), [["sum: must be 5, not 6"], []], "the log keeps why the first answer was refused");
+    assert.match(tries[0]?.answer ?? "", /"sum":6/);
   } finally {
     study.dispose();
   }
@@ -169,6 +174,10 @@ test("a second bad answer is a refusal; an answer that is not JSON counts as a b
     assert.match(result.reason, /greeting/);
     assert.match(fake.seen[1]?.prompt ?? "", /not one JSON object/);
     assert.equal(rows(study)[0]?.outcome, "refused_shape");
+    const tries = JSON.parse(rows(study)[0]?.tries ?? "") as { problems: string[]; answer?: string }[];
+    assert.equal(tries.length, 2);
+    assert.equal(tries[0]?.answer, "Sure! The sum is five.", "an answer that is not JSON is kept as its text");
+    assert.match(tries[1]?.problems.join(" ") ?? "", /greeting/);
     assert.equal(fake.seen.length, 2, "never a third try");
   } finally {
     study.dispose();
@@ -198,6 +207,11 @@ test("the app's tools reach Codex through a local tool server that lives for the
     const result = await runModelCall(onCodex(study, fake), { ...request, tools: [lookup], webSearch: true });
     assert.ok(result.ok);
     assert.deepEqual(result.toolUses, { mcp__ottos__look_up: 1, WebSearch: 1 });
+    const problems = JSON.parse(rows(study)[0]?.tool_problems ?? "") as { tool: string; input: unknown; message: string }[];
+    assert.deepEqual(problems.map((p) => [p.tool, p.input, p.message]), [
+      ["look_up", { word: "none" }, "Definition of none."],
+      ["look_up", { word: "boom" }, "the tool failed: it broke"],
+    ]);
     assert.equal(fake.seen[0]?.webSearch, true);
     // The server is gone once the call is over.
     await assert.rejects(fetch(address, { method: "POST" }));

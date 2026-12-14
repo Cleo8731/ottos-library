@@ -11,6 +11,7 @@ import { LessonService } from "../core/teach/lessons.ts";
 import { CHANNELS } from "../shared/api.ts";
 import type { FinishLessonResult, LearnList, OpenLessonResult, WriteLessonResult } from "../shared/learn.ts";
 import { backupNow } from "./backups.ts";
+import { errors } from "./error-log.ts";
 
 /**
  * `onStarted` is called with the concept after it is started (a lesson was finished): the Librarian then brings the
@@ -33,7 +34,7 @@ export function registerLearnBridge(db: StudyDb, studyDir: string, notes: NoteSt
     // A backup when a session ends (M13.3): finishing a lesson ends the study of that concept.
     onFinished: ({ lessonId, noteId }) => {
       onStarted?.(noteId);
-      void backupNow(`lesson ${lessonId} finished`).catch((e: unknown) => console.error("[backup] after a lesson:", e));
+      void backupNow(`lesson ${lessonId} finished`).catch((e: unknown) => errors.report("backup, after a lesson", e));
     },
   });
 

@@ -61,6 +61,8 @@ export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, Timetable
   onWindowMaximised(listener: (maximised: boolean) => void): () => void;
   /** Tells the main process the user opened a view, for the events log. */
   viewOpened(view: View): Promise<void>;
+  /** Tells the main process of an error nothing in the page caught, for the events log. */
+  pageError(message: string, detail: string | null): void;
   /** Every note with its links, and how well the user remembers each (the Library's graph). */
   getLibraryGraph(): Promise<LibraryGraph>;
   /** One note by id, or null when there is none. */
@@ -93,6 +95,7 @@ export const CHANNELS = {
   getWindowMaximised: "otto:get-window-maximised",
   windowMaximised: "otto:window-maximised",
   viewOpened: "otto:view-opened",
+  pageError: "otto:page-error",
   getLibraryGraph: "otto:get-library-graph",
   getNote: "otto:get-note",
   getShell: "otto:get-shell",

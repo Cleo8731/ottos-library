@@ -29,6 +29,7 @@ import { PRACTICE_LIST_CHANNELS as LCH, PRACTICE_SORTS, type KnowResult, type Pr
 import { PRACTICE_SCHEDULE_CHANNELS as SCH, SCHEDULE_COLORS, type ScheduleColor, type ScheduleResult } from "../shared/practice-schedule.ts";
 import { GOAL_LEVELS, type GoalLevel } from "../shared/review.ts";
 import { backupAfter } from "./backups.ts";
+import { errors } from "./error-log.ts";
 
 const isText = (v: unknown, max = 200): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
 const isId = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
@@ -435,7 +436,7 @@ export function registerPracticeBridge(
     writer.rescan();
   } catch (e) {
     // A study record the rescan cannot read is the user's to see when they open Practice; the app still starts.
-    console.error("Practice's first scan failed:", e instanceof Error ? e.message : e);
+    errors.report("Practice's first scan", e);
   }
   return {
     setUp: (subject) => planner.setUp(subject),

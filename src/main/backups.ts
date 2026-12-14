@@ -5,6 +5,7 @@ import type { BackupRecord } from "../core/backup/record.ts";
 import { createBackupService, type BackupService } from "../core/backup/service.ts";
 import type { StudyDb } from "../core/db.ts";
 import { logEvent } from "../core/events.ts";
+import { errors } from "./error-log.ts";
 import { studyDirPath } from "../core/study-folder.ts";
 import type { BackupStatus } from "../shared/api.ts";
 
@@ -16,7 +17,7 @@ export function startBackups(db: StudyDb): void {
     studyDir: studyDirPath(),
     backupDir: backupDirPath(),
     onBackup: (record) => logEvent(db, record.ok ? "backup_taken" : "backup_failed", { name: record.name, reason: record.reason, sizeBytes: record.sizeBytes, error: record.error }),
-    onProblem: (message) => console.error(`[backup] ${message}`),
+    onProblem: (message) => errors.report("backup", message),
   });
   service.start();
 }
@@ -37,9 +38,9 @@ export async function backupStatus(): Promise<BackupStatus> {
  */
 export function backupAfter(reason: string): void {
   try {
-    void backupNow(reason).catch((e: unknown) => console.error(`[backup] after ${reason}:`, e));
+    void backupNow(reason).catch((e: unknown) => errors.report("backup, after a study session", e));
   } catch (e) {
-    console.error(`[backup] after ${reason}:`, e);
+    errors.report("backup, after a study session", e);
   }
 }
 

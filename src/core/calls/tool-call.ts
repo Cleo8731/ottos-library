@@ -17,7 +17,8 @@ import type * as z from "zod/v4";
 import { renderPages } from "../sources/render-pages.ts";
 import { codexSchema } from "./codex-schema.ts";
 import { startToolServer, type ToolServer } from "./codex-tools.ts";
-import { DEFAULT_TIMEOUT_MS, MAX_TRIES, MCP_SERVER, type CallDeps, type CallOutcome, type CallRequest, type Ran, type ToolUses } from "./call-types.ts";
+import { systemClock } from "../clock.ts";
+import { DEFAULT_TIMEOUT_MS, MAX_TRIES, MCP_SERVER, type AnswerTry, type CallDeps, type CallOutcome, type CallRequest, type Ran, type ToolUses } from "./call-types.ts";
 import { checkAnswer } from "./output-shape.ts";
 import type { Outage } from "./outage.ts";
 import type { ResolvedSetting } from "./settings.ts";
@@ -124,11 +125,13 @@ const EXT = { "image/png": "png", "image/jpeg": "jpg" } as const;
 export async function runToolCall<S extends z.ZodObject>(deps: CallDeps, req: CallRequest<S>, setting: ResolvedSetting, driver: ToolDriver): Promise<Ran<z.infer<S>>> {
   type T = z.infer<S>;
   const system = systemFor(req, driver);
+  const clock = deps.clock ?? systemClock;
   const toolUses: ToolUses = {};
   const texts: string[] = [];
   const failed = (outcome: Exclude<CallOutcome, "ok">, reason: string, outage?: Outage, extra: Partial<Ran<T>> = {}): Ran<T> => ({
     system,
     tries: 0,
+    answers: [],
     texts,
     toolUses,
     usage: ZERO_USAGE,
@@ -160,6 +163,7 @@ export async function runToolCall<S extends z.ZodObject>(deps: CallDeps, req: Ca
 
   let usage = ZERO_USAGE;
   let tries = 0;
+  const answers: AnswerTry[] = [];
   let accepted: { value: T } | undefined;
   let lastInput: unknown;
   /** The last answer, when an extra check refused it although it has the schema's shape. */
@@ -211,10 +215,12 @@ export async function runToolCall<S extends z.ZodObject>(deps: CallDeps, req: Ca
         break;
       }
       tries += 1;
+      const at = clock();
       const parsed = parseAnswer(turn.answer);
       lastInput = parsed.ok ? parsed.value : turn.answer;
       const checked = parsed.ok ? await checkAnswer(req.shape, schema.restore(parsed.value)) : { ok: false as const, problems: ["The answer was not one JSON object that matches the output schema."], parsed: undefined };
       if (!parsed.ok && !checked.ok) req.shape.onRefused?.(checked.problems);
+      answers.push({ at, answer: turn.answer, problems: checked.ok ? [] : checked.problems });
       if (checked.ok) {
         accepted = { value: checked.value };
       } else {
@@ -237,6 +243,7 @@ export async function runToolCall<S extends z.ZodObject>(deps: CallDeps, req: Ca
 
   const done: Partial<Ran<T>> = {
     tries,
+    answers,
     usage,
     models: [setting.model],
     ...(lastInput === undefined ? {} : { lastInput }),

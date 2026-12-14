@@ -129,12 +129,37 @@ export function mapAnswer<T, U>(result: CallResult<T>, f: (value: T) => U): Call
   return refused === undefined ? rest : { ...rest, refused: { value: f(refused.value), problems: refused.problems } };
 }
 
+/**
+ * One answer the model gave in a call, for the call log: when it came, how long it is, and what the checks found in it
+ * (nothing when it was accepted). The log needs each try's own time and reasons to say what a rewrite cost and why it was
+ * asked for.
+ */
+export interface AnswerTry {
+  /** When the answer reached the checks. */
+  at: Date;
+  /** The answer as the model gave it, as JSON text (or its plain text when it was not JSON). */
+  answer: string;
+  /** One sentence for each problem; empty when the answer was accepted. */
+  problems: string[];
+}
+
+/** One call of an app tool whose reply told the model no: the tool refused the input, or failed. For the call log. */
+export interface ToolProblem {
+  at: Date;
+  tool: string;
+  input: unknown;
+  /** What the model was told. */
+  message: string;
+}
+
 /** What one provider's run of a call came to; call.ts logs it and turns it into a CallResult. */
 export interface Ran<T> {
   /** The standing instructions as the provider was given them, for the call log. */
   system: string;
   /** How many answers the model gave through the shape (1, or 2 after a rewrite). */
   tries: number;
+  /** Each of those answers, in order. */
+  answers: AnswerTry[];
   accepted?: { value: T };
   /** The last answer the model gave, accepted or not. */
   lastInput?: unknown;

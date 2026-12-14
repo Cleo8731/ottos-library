@@ -54,6 +54,8 @@ interface Row {
   attempts: number;
   outcome: string;
   error: string | null;
+  tries: string;
+  tool_problems: string;
 }
 const rows = (study: TempStudy) => study.db.prepare("SELECT * FROM model_calls ORDER BY id").all() as unknown as Row[];
 
@@ -143,7 +145,9 @@ test("a bad shape goes back for one rewrite, and the rewrite is accepted", async
       assert.equal(second.isError, false);
       return [resultOk()];
     });
-    const result = await runModelCall(at(study, fake), request);
+    // A clock that moves a minute at each reading, so each answer has a time of its own.
+    let minute = 0;
+    const result = await runModelCall(at(study, fake, { clock: () => new Date(NOW.getTime() + 60_000 * minute++) }), request);
 
     assert.ok(result.ok);
     assert.deepEqual(result.value, GOOD);
@@ -152,6 +156,15 @@ test("a bad shape goes back for one rewrite, and the rewrite is accepted", async
     const [row] = rows(study);
     assert.equal(row?.outcome, "ok");
     assert.equal(row?.attempts, 2);
+    // The log keeps why the first answer was refused, the refused answer itself, and when each answer came.
+    const tries = JSON.parse(row?.tries ?? "") as { at: string; chars: number; problems: string[]; answer?: string }[];
+    assert.equal(tries.length, 2);
+    assert.match(tries[0]?.problems.join(" ") ?? "", /sum/);
+    assert.deepEqual(JSON.parse(tries[0]?.answer ?? ""), { greeting: "hello" });
+    assert.deepEqual(tries[1]?.problems, []);
+    assert.equal(tries[1]?.answer, undefined, "the accepted answer is the call's output, not kept twice");
+    assert.equal(tries[1]?.chars, JSON.stringify(GOOD).length);
+    assert.ok((row?.started_at ?? "") < (tries[0]?.at ?? "") && (tries[0]?.at ?? "") < (tries[1]?.at ?? "") && (tries[1]?.at ?? "") < (row?.ended_at ?? ""));
   } finally {
     study.dispose();
   }
@@ -196,6 +209,9 @@ test("a second bad shape is a refusal: nothing is returned and the log says why"
     assert.equal(row?.attempts, 2);
     assert.match(row?.error ?? "", /sum: must be 5, not 7/);
     assert.deepEqual(JSON.parse(row?.output ?? ""), { greeting: "hi", sum: 7 }, "the last input the model gave is kept");
+    const tries = JSON.parse(row?.tries ?? "") as { problems: string[]; answer?: string }[];
+    assert.deepEqual(tries.map((t) => t.problems), [["sum: must be 5, not 6"], ["sum: must be 5, not 7"]], "each answer's own problems are kept");
+    assert.deepEqual(JSON.parse(tries[0]?.answer ?? ""), { greeting: "hello", sum: 6 });
   } finally {
     study.dispose();
   }
@@ -397,6 +413,8 @@ test("a call may add web search and the app's own tools, and nothing else", asyn
     const result = await runModelCall(at(study, fake), { ...request, webSearch: true, tools: [lookup] });
     assert.ok(result.ok);
     assert.deepEqual(looked, ["heap", "bad"]);
+    // The tool call that was told no is in the log; the one that worked is not.
+    assert.deepEqual(JSON.parse(rows(study)[0]?.tool_problems ?? ""), [{ at: "2026-11-24T20:15:00.000Z", tool: "look_up", input: { word: "bad" }, message: "no such word" }]);
 
     const options = fake.seen[0]?.options;
     assert.deepEqual(options?.tools, ["WebSearch"]);
@@ -434,6 +452,10 @@ test("a tool that throws tells the model, and the call goes on", async () => {
     });
     const result = await runModelCall(at(study, fake), { ...request, tools: [broken] });
     assert.ok(result.ok);
+    const problems = JSON.parse(rows(study)[0]?.tool_problems ?? "") as { tool: string; message: string }[];
+    assert.equal(problems.length, 1);
+    assert.equal(problems[0]?.tool, "broken");
+    assert.match(problems[0]?.message ?? "", /the tool failed: disk is full/);
   } finally {
     study.dispose();
   }

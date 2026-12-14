@@ -46,6 +46,7 @@ import { QuestionQueue } from "../core/review/queue.ts";
 import { registerLearnBridge } from "./learn-bridge.ts";
 import { CHANNELS, VIEWS, type AppInfo, type View } from "../shared/api.ts";
 import { backupStatus, startBackups, stopBackups } from "./backups.ts";
+import { errors, watchForErrors } from "./error-log.ts";
 import { POP_OUT_PREFIX } from "../shared/pop-out.ts";
 import { isWindowAction } from "../shared/title-bar.ts";
 import { shotsSwitches, shotsWindow } from "./shots-mode.ts";
@@ -62,6 +63,8 @@ for (const { name, value } of shotsSwitches(process.env, app.commandLine.getSwit
 if (!app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", join(app.getPath("appData"), "ottos-library"));
 
 let db: StudyDb | undefined;
+/** The update events that came before the study record was open (on the update screen, at the start). */
+const early: { kind: string; data: Record<string, unknown>; at: Date }[] = [];
 let librarian: Librarian | undefined;
 let questions: QuestionQueue | undefined;
 let review: ReviewBridge | undefined;
@@ -204,6 +207,8 @@ function registerBridge(study: StudyDb): void {
 async function startApp(fakes: Fakes): Promise<void> {
   db = openStudyDb();
   logEvent(db, "app_started", { version: app.getVersion() });
+  errors.open(db);
+  for (const e of early.splice(0)) logEvent(db, e.kind, e.data, () => e.at);
   registerBridge(db);
   const notes = await NoteStore.open(studyDirPath(), db);
   registerNotesBridge(db, notes);
@@ -366,6 +371,9 @@ function registerSignIn(fakes: Fakes): void {
   app.on("browser-window-focus", () => void service.lookAgain());
 }
 
+// Before anything registers a handler, so every handler's errors are logged.
+watchForErrors();
+
 void app.whenReady().then(async () => {
   const fakes = fakeSwitches(process.env, app.isPackaged);
   const fakedGit = fakes.noGit ? fakeGit(fakes.waitMs) : undefined;
@@ -402,7 +410,11 @@ void app.whenReady().then(async () => {
     env: process.env,
     fakeWaitMs: fakes.waitMs,
     studyOpen: () => db !== undefined,
-    log: (kind, data) => (db !== undefined ? void logEvent(db, kind, data) : console.log(`[updates] ${kind}`, data)),
+    // An event that comes before the study record is open waits for it, with its own time.
+    log: (kind, data) => {
+      if (db !== undefined) logEvent(db, kind, data);
+      else early.push({ kind, data, at: new Date() });
+    },
   });
   let windowOpen = false;
   if (gitReady) {
@@ -440,6 +452,7 @@ function shutDown(): void {
   formulaPassStop?.();
   figuresStop?.();
   questions?.stop();
+  errors.close();
   logEvent(db, "app_quit");
   db.close();
   db = undefined;

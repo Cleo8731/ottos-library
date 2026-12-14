@@ -8,14 +8,16 @@
 // - Every provider runs in the app's own clean setup (R11), gives its answer in one fixed
 //   shape that code checks before anything uses it (R23), take one rewrite after a bad
 //   shape, and report a usage limit or a sign-in problem the same way.
-// - Every call is saved to the model_calls table, whatever its outcome and provider (R43).
+// - Every call is saved to the model_calls table, whatever its outcome and provider (R43), with each answer the
+//   model gave (its time, and what the checks found in it) and each tool call whose reply told the model no.
 import type * as z from "zod/v4";
 import type { StudyDb } from "../db.ts";
 import { systemClock, timestamp } from "../clock.ts";
 import { studyDayOf } from "../study-day.ts";
 import { authorTag } from "./author.ts";
 import { runClaude } from "./claude-call.ts";
-import type { CallDeps, CallOutcome, CallRequest, CallResult } from "./call-types.ts";
+import type { AppTool } from "./app-tools.ts";
+import type { AnswerTry, CallDeps, CallOutcome, CallRequest, CallResult, ToolProblem } from "./call-types.ts";
 import { runCodex } from "./codex-call.ts";
 import { runGemini } from "./gemini-call.ts";
 import { callsHang, callsSwitchedOff, NO_CALLS_MESSAGE } from "./no-calls.ts";
@@ -47,6 +49,8 @@ export async function runModelCall<S extends z.ZodObject>(deps: CallDeps, req: C
       usage: ZERO_USAGE,
       models: [],
       attempts: 0,
+      answers: [],
+      toolProblems: [],
       outcome: "unreachable",
       error: NO_CALLS_MESSAGE,
     });
@@ -54,9 +58,11 @@ export async function runModelCall<S extends z.ZodObject>(deps: CallDeps, req: C
   }
   // A Claude call has its plan-usage reading taken at its start and its end (plan-usage.ts), for what a call costs; the other plans' costs are not measured.
   const mark = setting.provider === "claude" ? deps.usage?.callStarted() : undefined;
+  const toolProblems: ToolProblem[] = [];
+  const watched: CallRequest<S> = req.tools === undefined ? req : { ...req, tools: req.tools.map((t) => watchedTool(t, toolProblems, clock)) };
   let ran: Awaited<ReturnType<typeof runClaude<S>>>;
   try {
-    ran = setting.provider === "codex" ? await runCodex(deps, req, setting) : setting.provider === "gemini" ? await runGemini(deps, req, setting) : await runClaude(deps, req, setting);
+    ran = setting.provider === "codex" ? await runCodex(deps, watched, setting) : setting.provider === "gemini" ? await runGemini(deps, watched, setting) : await runClaude(deps, watched, setting);
   } catch (e) {
     if (mark !== undefined) await deps.usage?.callEnded(mark, null, req.job);
     throw e;
@@ -76,6 +82,8 @@ export async function runModelCall<S extends z.ZodObject>(deps: CallDeps, req: C
     usage: ran.usage,
     models: ran.models,
     attempts: ran.tries,
+    answers: ran.answers,
+    toolProblems,
     outcome: ran.outcome,
     error: ran.outcome === "ok" ? null : ran.reason,
   });
@@ -98,6 +106,42 @@ export async function runModelCall<S extends z.ZodObject>(deps: CallDeps, req: C
   };
 }
 
+/**
+ * The same tool, with every reply that tells the model no kept for the call log: a reply the tool marks as an error (it
+ * refused the input, or what it was asked for is not there), and a failure inside the tool, which the provider's tool
+ * server turns into such a reply.
+ */
+function watchedTool(tool: AppTool, problems: ToolProblem[], clock: () => Date): AppTool {
+  return {
+    ...tool,
+    run: async (input) => {
+      try {
+        const reply = await tool.run(input);
+        if (reply.isError === true) problems.push({ at: clock(), tool: tool.name, input, message: reply.text });
+        return reply;
+      } catch (e) {
+        problems.push({ at: clock(), tool: tool.name, input, message: `the tool failed: ${e instanceof Error ? e.message : String(e)}` });
+        throw e;
+      }
+    },
+  };
+}
+
+/**
+ * The answers of a call as the log keeps them: each with its time, its length and its problems. A refused answer's own
+ * text is kept too, unless it is the call's last answer, which `output` already holds.
+ */
+function triesJson(answers: readonly AnswerTry[]): string {
+  return JSON.stringify(
+    answers.map((a, i) => ({
+      at: timestamp(a.at),
+      chars: a.answer.length,
+      problems: a.problems,
+      ...(a.problems.length > 0 && i < answers.length - 1 ? { answer: a.answer } : {}),
+    })),
+  );
+}
+
 interface CallRow {
   job: string;
   model: string;
@@ -110,6 +154,8 @@ interface CallRow {
   usage: Usage;
   models: string[];
   attempts: number;
+  answers: readonly AnswerTry[];
+  toolProblems: readonly ToolProblem[];
   outcome: CallOutcome;
   error: string | null;
 }
@@ -121,8 +167,8 @@ function saveCall(db: StudyDb, r: CallRow): number {
       `INSERT INTO model_calls
          (job, model, effort, provider, started_at, ended_at, study_day, input, output,
           input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-          models_used, attempts, outcome, error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          models_used, attempts, outcome, error, tries, tool_problems)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       r.job,
@@ -142,6 +188,8 @@ function saveCall(db: StudyDb, r: CallRow): number {
       r.attempts,
       r.outcome,
       r.error,
+      triesJson(r.answers),
+      JSON.stringify(r.toolProblems.map((p) => ({ at: timestamp(p.at), tool: p.tool, input: p.input, message: p.message }))),
     );
   return Number(saved.lastInsertRowid);
 }

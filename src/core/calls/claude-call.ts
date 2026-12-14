@@ -16,13 +16,14 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type * as z from "zod/v4";
 import { cleanEnv } from "./env.ts";
 import { withPackedClaude } from "./sign-in.ts";
+import { systemClock } from "../clock.ts";
 import { checkAnswer, modelFacingFields } from "./output-shape.ts";
 import { partialStringField } from "./partial-json.ts";
 import { noteMessage, outageOf, type CallFacts, type Outage } from "./outage.ts";
 import type { ResolvedSetting } from "./settings.ts";
 import { usageOf, ZERO_USAGE } from "./usage.ts";
 import { replyContent } from "./app-tools.ts";
-import { DEFAULT_TIMEOUT_MS, MAX_TRIES, MCP_SERVER, WEB_SEARCH_TOOL, type CallDeps, type CallOutcome, type CallRequest, type ImageFile, type Ran, type ToolUses } from "./call-types.ts";
+import { DEFAULT_TIMEOUT_MS, MAX_TRIES, MCP_SERVER, WEB_SEARCH_TOOL, type AnswerTry, type CallDeps, type CallOutcome, type CallRequest, type ImageFile, type Ran, type ToolUses } from "./call-types.ts";
 
 /** The parts of a user message this layer builds: attached PDFs, pictures and files read as text, then the request's text. */
 type ContentBlock =
@@ -50,6 +51,8 @@ function promptFor(req: Pick<CallRequest<z.ZodObject>, "prompt" | "attachments">
 /** What the output tool's handler has seen so far. */
 interface ToolState<T> {
   tries: number;
+  /** Each answer the model gave, with its time and what the checks found. */
+  answers: AnswerTry[];
   accepted?: { value: T };
   /** The last input the model gave, accepted or not. */
   lastInput?: unknown;
@@ -104,7 +107,8 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
   const system = `${req.system}\n\nGive your answer by calling the ${toolName} tool, once. Do not answer in plain text.`;
   if (setting.effort === "ultra") throw new Error("Claude's models do not offer the effort \"ultra\"");
 
-  const state: ToolState<T> = { tries: 0, problems: [], refused: false };
+  const clock = deps.clock ?? systemClock;
+  const state: ToolState<T> = { tries: 0, answers: [], problems: [], refused: false };
   const appTools = (req.tools ?? []).map((t) =>
     tool(t.name, t.description, t.fields, async (input) => {
       try {
@@ -126,7 +130,9 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
         if (state.accepted !== undefined || state.refused) return toolReply("The answer is already settled. Stop.", "end");
         state.tries += 1;
         state.lastInput = input;
+        const at = clock();
         const checked = await checkAnswer(req.shape, input);
+        state.answers.push({ at, answer: JSON.stringify(input), problems: checked.ok ? [] : checked.problems });
         if (checked.ok) {
           state.accepted = { value: checked.value };
           return toolReply("Accepted.", "end");
@@ -251,6 +257,7 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
   return {
     system,
     tries: state.tries,
+    answers: state.answers,
     ...(state.accepted === undefined ? {} : { accepted: state.accepted }),
     ...(state.lastInput === undefined ? {} : { lastInput: state.lastInput }),
     ...(state.accepted !== undefined || state.lastParsed === undefined ? {} : { refused: { value: state.lastParsed, problems: state.problems } }),

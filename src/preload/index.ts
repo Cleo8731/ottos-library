@@ -33,6 +33,7 @@ const api: OttoApi = {
     };
   },
   viewOpened: (view) => ipcRenderer.invoke(CHANNELS.viewOpened, view),
+  pageError: (message, detail) => ipcRenderer.send(CHANNELS.pageError, message, detail),
   getLibraryGraph: () => ipcRenderer.invoke(CHANNELS.getLibraryGraph),
   getNote: (id) => ipcRenderer.invoke(CHANNELS.getNote, id),
   getShell: (id) => ipcRenderer.invoke(CHANNELS.getShell, id),

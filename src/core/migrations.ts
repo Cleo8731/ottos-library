@@ -1569,4 +1569,18 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 48,
+    name: "The call log: each answer of a call with its time and problems, and the tool calls that were told no",
+    sql: `
+      -- JSON, one entry for each answer the model gave in the call, in order: at (ISO 8601 in UTC), chars (the answer's
+      -- length), problems (what the checks found; empty when it was accepted) and, for a refused answer that a rewrite
+      -- followed, answer (its text; the call's last answer is in output). NULL in rows saved before this column.
+      ALTER TABLE model_calls ADD COLUMN tries TEXT;
+
+      -- JSON, one entry for each call of an app tool whose reply told the model no (the tool refused the input, or
+      -- failed): at, tool, input and message. NULL in rows saved before this column.
+      ALTER TABLE model_calls ADD COLUMN tool_problems TEXT;
+    `,
+  },
 ];

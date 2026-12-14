@@ -1,6 +1,6 @@
 {
   "name": "ottos-library",
-  "version": "0.18.2",
+  "version": "0.18.3",
   "private": true,
   "description": "Otto's Library: a personal study app",
   "type": "module",
@@ -24,6 +24,7 @@
     "smoke:figures": "node scripts/smoke-figures.ts",
     "dev:course": "node scripts/dev-course.ts",
     "recover:plan": "node scripts/recover-plan.ts",
+    "problems": "node scripts/problems.ts",
     "rewrite:lesson": "node scripts/rewrite-lesson.ts",
     "backfill:why-here": "node scripts/backfill-why-here.ts",
     "review:writer": "node scripts/review-writer-run.ts",

@@ -21,6 +21,16 @@ import { loadSidebar } from "./sidebar-store.ts";
 import { applySize, loadSize } from "./size-store.ts";
 import { applyTheme, loadTheme } from "./theme-store.ts";
 
+// An error nothing in the page catches goes to the app's events log; the page itself goes on as before.
+window.addEventListener("error", (event) => {
+  const error: unknown = event.error;
+  window.otto.pageError(event.message, error instanceof Error ? (error.stack ?? null) : null);
+});
+window.addEventListener("unhandledrejection", (event) => {
+  const reason: unknown = event.reason;
+  window.otto.pageError(reason instanceof Error ? reason.message : String(reason), reason instanceof Error ? (reason.stack ?? null) : null);
+});
+
 // The theme, the size (the page zoom and the reading column's width) and whether the side bar is collapsed are set before anything is drawn, so the first paint already has them.
 applyTheme(loadTheme());
 applySize(loadSize());

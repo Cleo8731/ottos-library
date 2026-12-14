@@ -12,7 +12,7 @@ import type { CallDeps } from "../calls/call.ts";
 import type { PageReader } from "./page-reader.ts";
 import type { ScanCache } from "./scan-cache.ts";
 import { pageReaderFor } from "./scan.ts";
-import { logEvent } from "../events.ts";
+import { logError, logEvent } from "../events.ts";
 import { isUnfinished, type BundleKind, type InboxItem, type InboxState, type SkippedFile } from "../../shared/inbox.ts";
 import type { BundleSource } from "./bundle.ts";
 import { FileRefused, takeFile } from "./files.ts";
@@ -160,7 +160,7 @@ export class Inbox {
     try {
       await this.o.afterDrop?.(subject, outcomes);
     } catch (e) {
-      console.error("the hook that follows a drop of files failed:", e);
+      logError(this.o.call.db, "after a drop of files", e);
     }
     // The hook may have changed what the window shows about the files.
     this.o.onChange?.();
@@ -222,7 +222,7 @@ export class Inbox {
       this.set(id, { kind: "unpacked", what: bundle.what, found: rows.length, taken: rows.length - refused, refused, skipped, notes: opened.notes });
     } finally {
       // The temporary folder of a zip goes when its files are done, whatever happened.
-      await opened.cleanup().catch((e: unknown) => console.error("a zip's temporary folder could not be removed:", e));
+      await opened.cleanup().catch((e: unknown) => logError(this.o.call.db, "removing a zip's temporary folder", e));
     }
   }
 }
