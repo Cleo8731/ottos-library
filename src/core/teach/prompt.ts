@@ -4,6 +4,7 @@
 import { teacherText, usableClaimIds } from "../../shared/claims.ts";
 import type { LessonLearner } from "./learner-context.ts";
 import type { LessonContext, LessonLens, NoteContext } from "./lesson-shape.ts";
+import { NO_FIGURES, figuresSection } from "../figures/asks.ts";
 
 /** The claims of a note the Teacher may cite, as one line: "c1 (quote), c2 (computed)". */
 function usableClaimsLine(note: NoteContext): string {
@@ -53,6 +54,8 @@ export function lessonPrompt(ctx: LessonContext, learner: LessonLearner): string
     learner.aboutMe.trim() === "" ? "About me: the user has not written it yet." : `About me (the user's words): ${learner.aboutMe.trim()}`,
     learner.goal.trim() === "" ? "Goals: the user has not set any yet, so leave goalLine empty." : `Goals (the user's words, in their order):
 ${learner.goal.trim()}`,
+    "",
+    figuresSection(ctx.figures ?? NO_FIGURES, "lesson", "FIGURES"),
     "",
     "Cite a claim by its note id and claim id, as in the anchors. Give the finished lesson by calling write_lesson once.",
   );

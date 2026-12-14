@@ -1,5 +1,6 @@
 // A lesson's words as plain text, so a later Teacher call can read how a concept was taught before (an earlier re-teach,
-// RD-39, M21.3). Practice questions show their stem only; the answer keys are the Teacher's own work and are not repeated.
+// RD-39, M21.3), without its figures. Practice questions show their stem only; the answer keys are the Teacher's own work and are not repeated.
+import { withoutFigures } from "../../shared/figures.ts";
 import { TEXT_ROLE_LABELS, type Lesson, type LessonBlock } from "../../shared/lesson.ts";
 
 export function lessonAsText(lesson: Lesson): string {
@@ -12,5 +13,6 @@ export function lessonAsText(lesson: Lesson): string {
     else if (b.kind === "question") lines.push(`Practice question: ${b.question.stem}`);
   };
   lesson.blocks.forEach(block);
-  return lines.join("\n");
+  // A figure's line is left out: the reader of this text cannot see the drawing.
+  return lines.map(withoutFigures).join("\n");
 }

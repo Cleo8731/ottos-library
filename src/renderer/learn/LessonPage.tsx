@@ -16,6 +16,8 @@ import { LessonSources } from "./Cites.tsx";
 import { buildCiteIndex, type CiteIndex } from "./citations.ts";
 import { FINISH_ANCHOR, blockAnchor, foldMargins, lessonLandmarks, meterFraction, progressText, questionProgress, type Landmark, type QuestionProgress } from "./outline.ts";
 import { QuestionBlockView } from "./QuestionBlock.tsx";
+import { lessonFigures } from "../../shared/figures.ts";
+import { FiguresOf } from "../figures/FiguresOf.tsx";
 
 interface BodyProps {
   lesson: Lesson;
@@ -288,23 +290,25 @@ export function LessonPage({ lessonId, lesson, byline, initialAnswers, onFinish,
   }
 
   return (
-    <LessonFrame
-      name={`lesson/${lessonId}`}
-      lesson={lesson}
-      byline={byline}
-      answers={answers}
-      onAnswer={answer}
-      end={
-        <div className="lesson-finish">
-          <p>That is the end of the lesson.</p>
-          <div className="action-row">
-            <button type="button" className="lesson-button primary" disabled={finishing} onClick={onFinish}>
-              {finishing ? "Finishing…" : "Finish the lesson"}
-            </button>
+    <FiguresOf owner={lessonFigures(lessonId)}>
+      <LessonFrame
+        name={`lesson/${lessonId}`}
+        lesson={lesson}
+        byline={byline}
+        answers={answers}
+        onAnswer={answer}
+        end={
+          <div className="lesson-finish">
+            <p>That is the end of the lesson.</p>
+            <div className="action-row">
+              <button type="button" className="lesson-button primary" disabled={finishing} onClick={onFinish}>
+                {finishing ? "Finishing…" : "Finish the lesson"}
+              </button>
+            </div>
+            {problem !== null && <p className="lesson-problem">{problem}</p>}
           </div>
-          {problem !== null && <p className="lesson-problem">{problem}</p>}
-        </div>
-      }
-    />
+        }
+      />
+    </FiguresOf>
   );
 }

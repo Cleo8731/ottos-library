@@ -20,6 +20,10 @@ import { citationFor, looksLike, refsOf, SAME_ORDER, seededRandom, shuffled, sou
 import { CHECKED_FIELD_HELP, openCodeTool, withCodeRules, type CodeRuns } from "../containers/code-tool.ts";
 import { REVIEW_QUESTION_MAX_WORDS, REVIEW_QUESTION_TARGET_WORDS, REVIEW_WRITER_BRIEF, reviewWriterPrompt } from "./writer-brief.ts";
 import { wordCount } from "./timing.ts";
+import { withoutFigures } from "../../shared/figures.ts";
+import { NO_FIGURES, askProblems, figureAsksSchema, marksIn, textsIn, type FigureChoices } from "../figures/asks.ts";
+import type { TextFigures } from "../figures/figures.ts";
+import type { KeptText, NewKeptFigure } from "../figures/kept.ts";
 
 // ---- What the writer hands back -----------------------------------------------------
 
@@ -107,6 +111,7 @@ function questionSchema(withChecked: boolean) {
     source: sourceSchema(withChecked),
     explanation: text.describe('The answer and why, readable without the options. The app shows it after "I don\'t know".'),
     answer: z.discriminatedUnion("format", [pickAnswer, selectAllAnswer, orderAnswer, matchAnswer]),
+    figures: figureAsksSchema,
   });
 }
 
@@ -127,8 +132,10 @@ const READS_AS_IDK = /^(idontknow|dontknow|idk|iamnotsure|imnotsure|notsure|noid
  * Every problem is listed so the one rewrite can fix them all. The schema has already said what
  * a schema can: the fields, the kind label, and that each feedback is there.
  */
-export function checkReviewQuestion(out: WrittenQuestion, ctx: Pick<LessonContext, "notes">, codeRuns?: CodeRuns): string[] {
+export function checkReviewQuestion(out: WrittenQuestion, ctx: Pick<LessonContext, "notes">, codeRuns?: CodeRuns, figures: FigureChoices = NO_FIGURES): string[] {
   const problems: string[] = [];
+  // A figure's line stands in the stem only.
+  problems.push(...askProblems(out.figures, [out.stem], [{ where: "the explanation, an option or a feedback", text: [out.explanation, ...textsIn(out.answer)].join("\n") }], figures));
   problems.push(...sourceChecker(ctx, codeRuns).checkSource(out.source, "source", false));
 
   const a: Answer = out.answer;
@@ -180,7 +187,8 @@ export function checkReviewQuestion(out: WrittenQuestion, ctx: Pick<LessonContex
 
   // The user's cap on what a question shows: the stem and everything to choose from.
   const shown = a.format === "pick" ? a.options.map((o) => o.text) : a.format === "select_all" ? a.items.map((i) => i.text) : a.format === "order" ? a.steps : a.pairs.flatMap((p) => [p.left, p.right]);
-  const words = [out.stem, ...shown].reduce((n, t) => n + wordCount(t), 0);
+  // A figure's line is not words the learner reads.
+  const words = [withoutFigures(out.stem), ...shown].reduce((n, t) => n + wordCount(t), 0);
   if (words > REVIEW_QUESTION_MAX_WORDS) {
     problems.push(`length: the stem and what the user chooses from are ${words} words together; the most is ${REVIEW_QUESTION_MAX_WORDS} and the aim is about ${REVIEW_QUESTION_TARGET_WORDS}. Shorten the setting, and take the reasons out of the options unless the reason is what is tested`);
   }
@@ -188,12 +196,12 @@ export function checkReviewQuestion(out: WrittenQuestion, ctx: Pick<LessonContex
 }
 
 /** The shape the call layer hands the writer: the schema, and the checks above for this concept's notes. With `codeRuns` (a call that has the code tool) the key's working may say "checked", held against those runs. */
-export function reviewQuestionShape(ctx: Pick<LessonContext, "notes">, onRefused?: (problems: string[]) => void, codeRuns?: CodeRuns) {
+export function reviewQuestionShape(ctx: Pick<LessonContext, "notes">, onRefused?: (problems: string[]) => void, codeRuns?: CodeRuns, figures: FigureChoices = NO_FIGURES) {
   return defineShape({
     name: "write_review_question",
     description: "Give the finished Review question on this concept. Call it once, when the question is complete.",
     schema: codeRuns === undefined ? (reviewQuestionSchema as typeof reviewQuestionSchemaWithCode) : reviewQuestionSchemaWithCode,
-    extraChecks: (value) => checkReviewQuestion(value, ctx, codeRuns),
+    extraChecks: (value) => checkReviewQuestion(value, ctx, codeRuns, figures),
     ...(onRefused === undefined ? {} : { onRefused }),
   });
 }
@@ -290,6 +298,8 @@ export type WriteQuestionResult =
       author: AuthorTag;
       /** The problems of each answer the checks refused before this one was accepted; empty when it passed first time. */
       refusals: string[][];
+      /** The question's figures, each with its drawing, and the question as the figure writer read it; absent when it has none. */
+      figures?: { text: KeptText; figures: NewKeptFigure[] };
     }
   | {
       ok: false;
@@ -313,21 +323,55 @@ export function lessonContextOf(input: ReviewWriterInput, sources: SourceAccess)
  * and builds it as it will be shown. Nothing is stored; `question-store.ts` keeps it. The call layer sends
  * a refused answer back once; a second refusal ends the call as "refused_shape".
  */
-export async function writeReviewQuestion(deps: CallDeps, input: ReviewWriterInput, sources: SourceAccess = { readSource: () => null }): Promise<WriteQuestionResult> {
+export async function writeReviewQuestion(deps: CallDeps, input: ReviewWriterInput, sources: SourceAccess = { readSource: () => null }, figures?: TextFigures): Promise<WriteQuestionResult> {
   const ctx = lessonContextOf(input, sources);
   const refusals: string[][] = [];
-  // Whether this call gets the code tool is looked at once, before it starts (RD-60).
-  // A general note (`lib-`) has no course in its id, so the course that places it first (or its id's prefix) decides.
-  const code = await openCodeTool(deps, input.lenses?.[0]?.subject ?? input.concept.id.slice(0, input.concept.id.indexOf("-")), "review_writer");
-  const result = await runModelCall(deps, {
-    job: "review_writer",
-    system: withCodeRules(REVIEW_WRITER_BRIEF, code),
-    prompt: reviewWriterPrompt(input),
-    shape: reviewQuestionShape(ctx, (problems) => refusals.push(problems), code?.runs),
-    ...(code === null ? {} : { tools: code.tools }),
-  });
-  if (!result.ok) {
-    return { ok: false, message: result.reason, outcome: result.outcome, ...(result.outage === undefined ? {} : { outage: result.outage }), callId: result.callId, refusals };
-  }
-  return { ok: true, written: buildReviewQuestion(result.value, ctx, `rq${result.callId}`), callId: result.callId, author: result.author, refusals };
+  const subject = input.lenses?.[0]?.subject ?? input.concept.id.slice(0, input.concept.id.indexOf("-"));
+  /** One writing of the question, with the figures it may use. */
+  const write = async (choices: FigureChoices): Promise<WriteQuestionResult & { value?: WrittenQuestion }> => {
+    // Whether this call gets the code tool is looked at once, before it starts (RD-60).
+    // A general note (`lib-`) has no course in its id, so the course that places it first (or its id's prefix) decides.
+    const code = await openCodeTool(deps, subject, "review_writer");
+    const result = await runModelCall(deps, {
+      job: "review_writer",
+      system: withCodeRules(REVIEW_WRITER_BRIEF, code),
+      prompt: reviewWriterPrompt(input, choices),
+      shape: reviewQuestionShape(ctx, (problems) => refusals.push(problems), code?.runs, choices),
+      ...(code === null ? {} : { tools: code.tools }),
+    });
+    if (!result.ok) {
+      return { ok: false, message: result.reason, outcome: result.outcome, ...(result.outage === undefined ? {} : { outage: result.outage }), callId: result.callId, refusals };
+    }
+    return { ok: true, written: buildReviewQuestion(result.value, ctx, `rq${result.callId}`), callId: result.callId, author: result.author, refusals, value: result.value };
+  };
+  if (figures === undefined) return write(NO_FIGURES);
+
+  // A question cannot be answered without its figure, so the figure is drawn before the question is kept. Which figures
+  // it may use is looked at once, before the call: a new one only while one can be drawn.
+  const offers = figures.offers([...ctx.notes.keys()]);
+  const first = await write({ canDraw: await figures.ready(), offers });
+  if (!first.ok || first.value === undefined) return first;
+  const withFigures = async (done: WriteQuestionResult & { value?: WrittenQuestion }): Promise<WriteQuestionResult | null> => {
+    if (!done.ok || done.value === undefined) return done;
+    const asked = figures.resolve(done.value.figures ?? [], marksIn([done.value.stem]));
+    if (asked.length === 0) return done;
+    const text: KeptText = { subject, title: input.concept.title, about: QUESTION_FIGURE_ABOUT, text: questionFigureText(done.value) };
+    const drawn = await figures.drawNow(text, asked);
+    return drawn === null ? null : { ...done, figures: { text, figures: drawn } };
+  };
+  // A figure that could not be drawn: the question is written once more, this time with no new figure.
+  return (await withFigures(first)) ?? (await withFigures(await write({ canDraw: false, offers }))) ?? { ok: false, message: "The question's figure could not be drawn.", outcome: "error", callId: first.callId, refusals };
+}
+
+/** What the figure writer is told about a Review question's text. */
+const QUESTION_FIGURE_ABOUT =
+  'This text is a Review question, asked to find out whether the learner still remembers an idea. The learner sees the question and what they choose from, and answers from memory. The part after the line "Shown after the learner answers" is the answer: the figure agrees with it and never shows it or hints at it.';
+
+/** A Review question as the figure writer reads it: the stem with its figure's line, what the learner chooses from, then the answer. */
+function questionFigureText(out: WrittenQuestion): string {
+  const a = out.answer;
+  const shown = a.format === "pick" ? a.options.map((o) => o.text) : a.format === "select_all" ? a.items.map((i) => i.text) : a.format === "order" ? a.steps : a.pairs.flatMap((p) => [p.left, p.right]);
+  // The steps of an order and the pairs of a match are shown shuffled, so their order here says nothing to hide.
+  const heading = a.format === "pick" ? "The options (one is right):" : a.format === "select_all" ? "The items (the learner picks all that apply):" : a.format === "order" ? "The steps (shown shuffled; the learner puts them in order):" : "The items to pair (shown shuffled):";
+  return [out.stem, heading, ...shown.map((t) => `- ${t}`), "Shown after the learner answers:", out.explanation].join("\n\n");
 }

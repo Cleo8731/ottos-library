@@ -235,7 +235,7 @@ export class ReviewSessions {
     if (served.kind === "waiting") return { kind: "writing", done: this.prep?.done ?? 0, total: Math.max(this.prep?.total ?? 0, 1) };
     if (served.kind === "none") return this.finishQuiz(sitting);
     const stored = served.questionId === null ? undefined : reviewQuestionRow(db, served.questionId);
-    if (stored === undefined) {
+    if (stored === undefined || served.questionId === null) {
       // A shown question whose row is gone cannot be asked; it is skipped without a mark on the concept.
       skipQuestion(db, served.answerId, this.clock);
       return this.quizView(sitting);
@@ -244,6 +244,7 @@ export class ReviewSessions {
     const subjects = new Map((db.prepare("SELECT code, name FROM subjects").all() as { code: string; name: string }[]).map((s) => [s.code, s.name] as const));
     const question: QuizQuestion = {
       answerId: served.answerId,
+      questionId: served.questionId,
       noteId: served.noteId,
       title: info?.title ?? served.noteId,
       subject: subjects.get(info?.subject ?? "") ?? "",

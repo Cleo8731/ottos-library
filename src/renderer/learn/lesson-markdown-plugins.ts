@@ -9,7 +9,9 @@
 // follows the last word like a footnote number instead of standing on a line of its own. The
 // last word and the slot are kept together on one line. A text that ends in a table, a code block
 // or a formula has the slot on the sentence before it (the one that leads into it), when there is one.
+// A figure's line holds no words, so the figures that end a text are passed over the same way.
 import type { Paragraph, Parent, PhrasingContent, Root, RootContent } from "mdast";
+import { FIGURE_ADDRESS } from "../../shared/figures.ts";
 
 /** A node the plugins add; remark-rehype draws it from its `data.hName` and `data.hProperties`. */
 interface Drawn {
@@ -65,11 +67,22 @@ function lastParagraph(node: Parent): Paragraph | null {
   return null;
 }
 
+/** A paragraph that is nothing but one figure's line. */
+function isFigureLine(node: RootContent | undefined): boolean {
+  if (node?.type !== "paragraph" || node.children.length !== 1) return false;
+  const only = node.children[0];
+  return only?.type === "image" && FIGURE_ADDRESS.test(only.url);
+}
+
 /** The remark plugin that ends the text with the citation slot (drawn as a `cite-slot` element). */
 export function citeSlot(): (tree: Root) => void {
   return (tree) => {
+    // The words end before the figures that close the text.
+    let end = tree.children.length;
+    while (end > 0 && isFigureLine(tree.children[end - 1])) end--;
+    const words: Parent = end === tree.children.length ? tree : { type: "root", children: tree.children.slice(0, end) };
     // A text that ends in a table, a code block or a formula: the slot goes on the paragraph just before it.
-    const paragraph = lastParagraph(tree) ?? (tree.children.at(-2)?.type === "paragraph" ? (tree.children.at(-2) as Paragraph) : null);
+    const paragraph = lastParagraph(words) ?? (words.children.at(-2)?.type === "paragraph" ? (words.children.at(-2) as Paragraph) : null);
     if (paragraph === null) tree.children.push({ type: "paragraph", children: [{ ...SLOT } as unknown as PhrasingContent] });
     else keepWithLastWord(paragraph);
   };

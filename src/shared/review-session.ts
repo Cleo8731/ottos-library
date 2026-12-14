@@ -27,6 +27,8 @@ export type QuizBody =
 export interface QuizQuestion {
   /** The `review_answers` row the question holds; answers and skips name it. */
   answerId: number;
+  /** The `review_questions` row; the question's figures are kept under it. */
+  questionId: number;
   noteId: string;
   title: string;
   /** The subject's name. */
@@ -42,6 +44,8 @@ export type ReviewGrade = "pass" | "miss" | "idk";
 /** One answered question, kept as it was shown, for the review screen. */
 export interface ReviewedAnswer {
   answerId: number;
+  /** The `review_questions` row; the question's figures are kept under it. */
+  questionId: number;
   /** The study day it was answered on, "YYYY-MM-DD". */
   day: string;
   grade: ReviewGrade;

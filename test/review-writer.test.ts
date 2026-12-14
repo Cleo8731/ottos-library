@@ -28,6 +28,8 @@ import type { ReviewWriterInput, WriterNote } from "../src/shared/review.ts";
 import type { PlanConcept } from "../src/shared/courses.ts";
 import type { NoteDraft } from "../src/shared/notes.ts";
 import type { ClaimsFile } from "../src/shared/claims.ts";
+import { questionFigures } from "../src/shared/figures.ts";
+import { model, picture, rig } from "./helpers/figures-rig.ts";
 import { sourcePath } from "../src/core/notes/paths.ts";
 import { answers as codexAnswers, fakeCodex } from "./helpers/fake-codex.ts";
 import { assistantText, fakeQuery, resultOk } from "./helpers/fake-query.ts";
@@ -733,5 +735,52 @@ test("the database has the review_questions table, and a database at the previou
     db.close();
   } finally {
     dir.remove();
+  }
+});
+
+// ---- Figures -------------------------------------------------------------------------------------
+
+const FIGURE_LINE = "![A row of eight boxes with the middle one marked](figure:f1)";
+const withFigure = (): WrittenQuestion =>
+  goodQuestion({
+    stem: `${FIGURE_LINE}\n\nWhat must be true of the array for binary search to work?`,
+    figures: [{ id: "f1", notice: "The middle box is the one compared first.", details: "8 boxes", hidden: "That the boxes are in order." }],
+  });
+
+test("a question's figure stands in its stem and is drawn before the question is kept; one that cannot be drawn is written again without it", async () => {
+  const f = await fixture();
+  try {
+    const ctx = ctxOf();
+    const can = { canDraw: true, offers: [] };
+    assert.deepEqual(checkReviewQuestion(withFigure(), ctx, undefined, can), []);
+    assert.match(checkReviewQuestion(withFigure(), ctx).join(" | "), /No new figure can be drawn now/, "a call with no figures service asks for none");
+    assert.match(checkReviewQuestion({ ...withFigure(), explanation: `The array must be sorted.\n\n${FIGURE_LINE}` }, ctx, undefined, can).join(" | "), /A figure's line cannot stand in the explanation, an option or a feedback/);
+    assert.ok(REVIEW_WRITER_BRIEF.includes("A figure is optional."));
+
+    const m = model((figure) => picture(figure));
+    const r = rig(f.study, f.store, m);
+    const fake = scripted([withFigure()]);
+    const kept = await writeAndKeepQuestion({ db: f.study.db, studyDir: f.study.dir, notes: f.store, call: { query: fake, tempRoot: f.study.dir }, clock: () => NOW, figures: r.figures }, "cd-05");
+    assert.ok(kept.ok, JSON.stringify(kept));
+    assert.match(fake.seen[0]?.prompt ?? "", /FIGURES\nA new figure can be drawn for this question\./);
+    assert.deepEqual(r.figures.figuresOf(questionFigures(kept.questionId)).map((g) => [g.id, g.state]), [["f1", "drawn"]], "the question is kept with its drawing");
+    assert.equal(m.counts.get("f1"), 1);
+    // The figure writer reads the question with its answer, and what the figure must hide.
+    const drawing = m.query.seen[0]?.prompt ?? "";
+    assert.match(drawing, /This text is a Review question/);
+    assert.match(drawing, /Shown after the learner answers[\s\S]*The array must be sorted/);
+    assert.match(drawing, /- What must stay hidden: That the boxes are in order\./);
+
+    // The drawing fails: the question is written once more, told that no figure can be drawn, and that one is kept.
+    const failing = rig(f.study, f.store, model(() => picture("BAD")));
+    const twice = scripted([withFigure(), goodQuestion({ stem: "Which property of the array does binary search rely on?" })]);
+    const second = await writeAndKeepQuestion({ db: f.study.db, studyDir: f.study.dir, notes: f.store, call: { query: twice, tempRoot: f.study.dir }, clock: () => NOW, figures: failing.figures }, "cd-05");
+    assert.ok(second.ok, JSON.stringify(second));
+    assert.equal(twice.seen.length, 2);
+    assert.match(twice.seen[1]?.prompt ?? "", /FIGURES\nNo figure can be drawn now\. Write this question without one\./);
+    assert.equal(reviewQuestionRow(f.study.db, second.questionId)?.written.question.stem, "Which property of the array does binary search rely on?");
+    assert.deepEqual(failing.figures.figuresOf(questionFigures(second.questionId)), []);
+  } finally {
+    f.study.dispose();
   }
 });

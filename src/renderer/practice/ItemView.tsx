@@ -30,6 +30,8 @@ import { PopOutPane, openPopOut, type Side } from "./PopOutPane.tsx";
 import { ReportForm } from "./ReportForm.tsx";
 import { SketchReveal } from "./SketchReveal.tsx";
 import { WrittenBox } from "./WrittenBox.tsx";
+import { itemFigures } from "../../shared/figures.ts";
+import { FiguresOf } from "../figures/FiguresOf.tsx";
 import "./item.css";
 
 // ---- Small hooks -------------------------------------------------------------------------------------------
@@ -304,7 +306,9 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
               {item.hasFigure === true && <Figure itemId={item.itemId} />}
               {statement !== null && !pasting && (
                 <div className="practice-statement">
-                  <LessonMarkdown text={item.plainStatement === true ? plainMarkdown(statement) : statement} />
+                  <FiguresOf owner={itemFigures(item.itemId)}>
+                    <LessonMarkdown text={item.plainStatement === true ? plainMarkdown(statement) : statement} />
+                  </FiguresOf>
                 </div>
               )}
               {outside && (pasting || statement === null) && (

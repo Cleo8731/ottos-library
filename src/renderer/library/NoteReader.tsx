@@ -37,7 +37,7 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
   useEffect(() => {
     let current = true;
     setClaim(null);
-    void Promise.all([window.otto.getNote(id), window.otto.getNoteClaims(id), window.otto.getNoteLenses(id), window.otto.getNoteFigures(id)]).then(async ([note, claims, lenses, figures]) => {
+    void Promise.all([window.otto.getNote(id), window.otto.getNoteClaims(id), window.otto.getNoteLenses(id), window.otto.getFiguresOf(id)]).then(async ([note, claims, lenses, figures]) => {
       const shell = note === null ? await window.otto.getShell(id) : null;
       if (current) setLoaded({ id, note, claims, shell, lenses, figures });
     });
@@ -61,7 +61,7 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
   useEffect(() => {
     let current = true;
     const stop = window.otto.onFiguresChanged(() => {
-      void window.otto.getNoteFigures(id).then((figures) => {
+      void window.otto.getFiguresOf(id).then((figures) => {
         if (current) setLoaded((was) => (was === null || was.id !== id ? was : { ...was, figures }));
       });
     });

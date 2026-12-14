@@ -113,9 +113,9 @@ function recordSeen(db: StudyDb, sessionId: number, recs: readonly Rec[], clock:
 
 function reviewedOf(db: StudyDb, r: Rec): ReviewedAnswer | null {
   const q = r.questionId === null ? undefined : reviewQuestionRow(db, r.questionId);
-  if (q === undefined) return null;
+  if (q === undefined || r.questionId === null) return null;
   const response: Response = r.response === null ? { kind: "idk" } : (JSON.parse(r.response) as Response);
-  return { answerId: r.id, day: r.day, grade: r.outcome, written: q.written, response };
+  return { answerId: r.id, questionId: r.questionId, day: r.day, grade: r.outcome, written: q.written, response };
 }
 
 const isMiss = (g: ReviewGrade): boolean => g !== "pass";

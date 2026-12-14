@@ -1,8 +1,13 @@
-// The figures of the Library's notes: which wait to be drawn, the drawing of them in the background, and what the note's
-// reader shows of each. A note's writer asks for a figure (librarian/writer.ts); the note is saved with the request, and this
-// service draws the figure afterwards, so a note can be read while its figure is missing.
+// The figures of the app's texts: which wait to be drawn, the drawing of them in the background, and what a page shows of
+// each. A note's writer asks for a figure (librarian/writer.ts); the note is saved with the request, and this service draws
+// the figure afterwards, so a note can be read while its figure is missing. A lesson's figures are drawn the same way, after
+// the lesson is kept. A Review question and a Practice problem cannot be done without their figures, so theirs are drawn
+// before the text is kept (`drawNow`), and their writers ask for one only while a figure can be drawn (`ready`).
 //
-// A figure waits when its note's figures file names it and no drawing is beside the note. Drawing needs Docker running and the
+// A text is named by its key (shared/figures.ts): a note's id, or "lesson:12", "question:40", "item:7". A note's figures are
+// files beside the note; the others are rows (kept.ts).
+//
+// A figure waits when its text names it and it has no drawing. Drawing needs Docker running and the
 // drawing tools in it (tools.ts): while either is missing, figures wait and the view says what they wait on. The app starts a
 // stopped Docker Desktop for a figure only once it has seen the drawing tools in Docker; before that, the user's yes to the
 // tools starts it. Eight figures are drawn at a time. Drawing is background work: the usage stop holds it, and an outage of the provider holds it until the
@@ -11,7 +16,7 @@
 //
 // A drawn figure can be drawn again at the learner's ask, with their words on what should change. It then waits like a figure
 // that has no drawing, and the drawing in view stays until the new one is saved. A course's own words for all its figures are
-// kept here too; the figure writer reads them with each request of that course's notes.
+// kept here too; the figure writer reads them with each request of that course's texts.
 import type { CallDeps } from "../calls/call.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
@@ -21,9 +26,11 @@ import type { Progress } from "../containers/downloads.ts";
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import type { NoteStore } from "../notes/store.ts";
-import { figureMarks, type FigureView, type FiguresNeed, type FiguresView, type NoteFigure, type ToolsProgress } from "../../shared/figures.ts";
+import { figureMarks, type FigureAsk, type FigureDrawing, type FigureView, type FiguresNeed, type FiguresView, type NoteFigure, type NoteFigureOffer, type ToolsProgress } from "../../shared/figures.ts";
+import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
 import type { FigureCompiler } from "./compile.ts";
-import { FIGURE_JOB, drawFigure } from "./draw.ts";
+import { FIGURE_JOB, drawFigure, type DrawResult, type EarlierFigure, type FigureContext } from "./draw.ts";
+import { keepText, keptFigures, keptOwnersToDraw, keptSvg, keptText, saveKeptDrawing, type KeptText, type NewKeptFigure } from "./kept.ts";
 import { TOOLS_STARTING, toolsProgress, type ToolsResult } from "./tools.ts";
 
 /**
@@ -71,7 +78,7 @@ export interface FiguresDeps {
 }
 
 interface WorkRow {
-  note_id: string;
+  owner: string;
   figure_id: string;
   starts: number;
   problem: string | null;
@@ -80,7 +87,8 @@ interface WorkRow {
 }
 
 interface Waiting {
-  noteId: string;
+  /** The key of the text the figure is of. */
+  owner: string;
   figure: NoteFigure;
   /** Set for a drawn figure that is to be drawn again: the learner's words. */
   redo: string | null;
@@ -89,7 +97,30 @@ interface Waiting {
 /** The course a note is of, by the code its id starts with ("ab" of "ab-07"). */
 const subjectOf = (noteId: string): string => noteId.slice(0, noteId.indexOf("-"));
 
-export class Figures {
+/** How the log names the text a figure is of: a note by its id, as before; any other text by its key. */
+const named = (owner: string): { note: string } | { of: string } => (NOTE_ID_PATTERN.test(owner) ? { note: owner } : { of: owner });
+
+/** A note's figures are files beside the note; any other text's are rows. */
+const isNote = (owner: string): boolean => NOTE_ID_PATTERN.test(owner);
+
+/**
+ * What the writers of lessons, questions and problems need of the figures: whether one can be drawn, which drawn figures of
+ * the notes they may show unchanged, and the keeping and drawing of what they ask for. `Figures` is the one made for the app.
+ */
+export interface TextFigures {
+  /** Whether a figure can be drawn now: Docker runs and the drawing tools are in it. */
+  ready(): Promise<boolean>;
+  /** The drawn figures of these notes, which a writer may show unchanged. */
+  offers(noteIds: readonly string[]): NoteFigureOffer[];
+  /** A writer's asks as figures to keep, in the order of their marks: a note's figure shown unchanged comes with its drawing. */
+  resolve(asks: readonly FigureAsk[], marks: readonly { id: string; shows: string }[]): NewKeptFigure[];
+  /** Draws the figures that have no drawing, now, for a text that is not kept yet. Null when one could not be drawn. */
+  drawNow(text: KeptText, figures: readonly NewKeptFigure[]): Promise<NewKeptFigure[] | null>;
+  /** Keeps a text's figures under its key; those without a drawing are drawn in the background. */
+  keep(owner: string, text: KeptText, figures: readonly NewKeptFigure[]): void;
+}
+
+export class Figures implements TextFigures {
   private readonly deps: FiguresDeps;
   private readonly clock: Clock;
   private need: FiguresNeed = null;
@@ -123,13 +154,11 @@ export class Figures {
     this.changed();
   }
 
-  /** A note's figures as its reader shows them, in the file's order. */
-  noteFigures(noteId: string): FigureView[] {
-    const file = this.deps.notes.figuresOf(noteId);
-    if (file === null) return [];
-    return file.figures.map((figure) => {
-      const svg = this.deps.notes.figureSvg(noteId, figure.id);
-      const work = this.work(noteId, figure.id);
+  /** A text's figures as its page shows them, in the order of their marks. */
+  figuresOf(owner: string): FigureView[] {
+    return this.figuresIn(owner).map((figure) => {
+      const svg = this.svgOf(owner, figure.id);
+      const work = this.work(owner, figure.id);
       if (svg !== null) {
         const drawn: FigureView = { id: figure.id, shows: figure.shows, state: "drawn", svg };
         if (work === null || work.redo === null) return drawn;
@@ -143,27 +172,27 @@ export class Figures {
   // ---- What the user can do --------------------------------------------------------------
 
   /** Starts a failed figure over (the reader's Draw again). */
-  drawAgain(noteId: string, figureId: string): void {
-    this.deps.db.prepare("DELETE FROM figure_work WHERE note_id = ? AND figure_id = ?").run(noteId, figureId);
+  drawAgain(owner: string, figureId: string): void {
+    this.deps.db.prepare("DELETE FROM figure_work WHERE owner = ? AND figure_id = ?").run(owner, figureId);
     this.count();
     this.changed();
     this.kick();
   }
 
   /** Has a drawn figure drawn again (the reader's box on a figure). `words` say what should change; they may be empty. */
-  redraw(noteId: string, figureId: string, words: string): void {
-    if (this.deps.notes.figureSvg(noteId, figureId) === null) return this.drawAgain(noteId, figureId);
+  redraw(owner: string, figureId: string, words: string): void {
+    if (this.svgOf(owner, figureId) === null) return this.drawAgain(owner, figureId);
     this.deps.db
-      .prepare("INSERT INTO figure_work (note_id, figure_id, starts, problem, redo, updated_at) VALUES (?, ?, 0, NULL, ?, ?) ON CONFLICT (note_id, figure_id) DO UPDATE SET starts = 0, problem = NULL, redo = excluded.redo, updated_at = excluded.updated_at")
-      .run(noteId, figureId, words.trim(), timestamp(this.clock()));
+      .prepare("INSERT INTO figure_work (owner, figure_id, starts, problem, redo, updated_at) VALUES (?, ?, 0, NULL, ?, ?) ON CONFLICT (owner, figure_id) DO UPDATE SET starts = 0, problem = NULL, redo = excluded.redo, updated_at = excluded.updated_at")
+      .run(owner, figureId, words.trim(), timestamp(this.clock()));
     this.count();
     this.changed();
     this.kick();
   }
 
   /** Keeps the drawing in view after a new drawing of it failed: the failure is forgotten. A redraw that still waits is left alone. */
-  keep(noteId: string, figureId: string): void {
-    this.deps.db.prepare("DELETE FROM figure_work WHERE note_id = ? AND figure_id = ? AND redo IS NOT NULL AND problem IS NOT NULL").run(noteId, figureId);
+  keepInView(owner: string, figureId: string): void {
+    this.deps.db.prepare("DELETE FROM figure_work WHERE owner = ? AND figure_id = ? AND redo IS NOT NULL AND problem IS NOT NULL").run(owner, figureId);
     this.changed();
   }
 
@@ -244,25 +273,138 @@ export class Figures {
     if (!this.stopped) this.deps.onChange?.(this.view());
   }
 
-  private work(noteId: string, figureId: string): WorkRow | null {
-    return (this.deps.db.prepare("SELECT note_id, figure_id, starts, problem, redo FROM figure_work WHERE note_id = ? AND figure_id = ?").get(noteId, figureId) as WorkRow | undefined) ?? null;
+  private work(owner: string, figureId: string): WorkRow | null {
+    return (this.deps.db.prepare("SELECT owner, figure_id, starts, problem, redo FROM figure_work WHERE owner = ? AND figure_id = ?").get(owner, figureId) as WorkRow | undefined) ?? null;
   }
 
-  private setWork(noteId: string, figureId: string, starts: number, problem: string | null): void {
+  private setWork(owner: string, figureId: string, starts: number, problem: string | null): void {
     this.deps.db
-      .prepare("INSERT INTO figure_work (note_id, figure_id, starts, problem, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (note_id, figure_id) DO UPDATE SET starts = excluded.starts, problem = excluded.problem, updated_at = excluded.updated_at")
-      .run(noteId, figureId, starts, problem, timestamp(this.clock()));
+      .prepare("INSERT INTO figure_work (owner, figure_id, starts, problem, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (owner, figure_id) DO UPDATE SET starts = excluded.starts, problem = excluded.problem, updated_at = excluded.updated_at")
+      .run(owner, figureId, starts, problem, timestamp(this.clock()));
   }
+
+  // ---- Where a text's figures are kept ---------------------------------------------------
+
+  private figuresIn(owner: string): NoteFigure[] {
+    return isNote(owner) ? (this.deps.notes.figuresOf(owner)?.figures ?? []) : keptFigures(this.deps.db, owner);
+  }
+
+  private svgOf(owner: string, figureId: string): string | null {
+    return isNote(owner) ? this.deps.notes.figureSvg(owner, figureId) : keptSvg(this.deps.db, owner, figureId);
+  }
+
+  /** The text a figure belongs to as the figure writer reads it, with its course's code; null when the text is gone. */
+  private textOf(owner: string): { ctx: FigureContext; subject: string } | null {
+    if (isNote(owner)) {
+      const note = this.deps.notes.read(owner);
+      return note === null ? null : { ctx: { title: note.title, text: note.body, claims: this.deps.notes.claimsOf(owner)?.claims ?? [] }, subject: subjectOf(owner) };
+    }
+    const kept = keptText(this.deps.db, owner);
+    return kept === null ? null : { ctx: { title: kept.title, text: kept.text, claims: [], about: kept.about }, subject: kept.subject };
+  }
+
+  private async saveDrawing(owner: string, figureId: string, drawing: FigureDrawing, svg: string, asks: readonly string[]): Promise<void> {
+    if (isNote(owner)) {
+      await this.deps.notes.saveFigure(owner, figureId, drawing, svg, asks);
+      this.deps.onFigureSaved?.(owner);
+    } else saveKeptDrawing(this.deps.db, owner, figureId, drawing, svg, asks);
+  }
+
+  // ---- Figures of lessons, questions and problems -----------------------------------------
 
   /**
-   * The figures to draw, in the notes' order: those asked for and not drawn, and those the learner asked to have drawn again.
-   * None that failed (those wait for Draw again), and none whose line a later change took out of its note's text.
+   * Whether a figure can be drawn now. As before a figure is drawn in the background, a stopped Docker Desktop is started
+   * only once the app has seen the drawing tools in Docker.
+   */
+  async ready(): Promise<boolean> {
+    if (this.getting !== null || this.stopped) return false;
+    const docker = this.toolsKnown() ? await this.deps.docker.start(false) : await this.deps.docker.look();
+    return docker.cli !== null && (await this.deps.toolsPresent(docker.cli));
+  }
+
+  offers(noteIds: readonly string[]): NoteFigureOffer[] {
+    return noteIds.flatMap((note) =>
+      (this.deps.notes.figuresOf(note)?.figures ?? []).filter((f) => f.drawn !== undefined && this.deps.notes.figureSvg(note, f.id) !== null).map((f) => ({ note, figure: f.id, shows: f.shows, notice: f.notice })),
+    );
+  }
+
+  resolve(asks: readonly FigureAsk[], marks: readonly { id: string; shows: string }[]): NewKeptFigure[] {
+    return marks.flatMap((mark): NewKeptFigure[] => {
+      const ask = asks.find((a) => a.id === mark.id);
+      if (ask === undefined) return [];
+      const from = ask.sameAs ?? null;
+      const theirs = from === null ? undefined : this.deps.notes.figuresOf(from.note)?.figures.find((f) => f.id === from.figure);
+      if (from !== null && theirs !== undefined) {
+        const svg = theirs.drawn === undefined ? null : this.deps.notes.figureSvg(from.note, from.figure);
+        // The note's figure, unchanged: its request and its drawing. Without the drawing it is drawn as this text's own.
+        const figure: NoteFigure = { id: mark.id, shows: mark.shows, notice: theirs.notice, claims: [], details: theirs.details, ...(svg === null || theirs.drawn === undefined ? {} : { drawn: theirs.drawn }) };
+        return [svg === null ? { figure } : { figure, svg }];
+      }
+      const hidden = ask.hidden.trim();
+      return [{ figure: { id: mark.id, shows: mark.shows, notice: ask.notice, claims: [], details: ask.details, ...(hidden === "" ? {} : { hidden }) } }];
+    });
+  }
+
+  async drawNow(text: KeptText, figures: readonly NewKeptFigure[]): Promise<NewKeptFigure[] | null> {
+    const { db, usage } = this.deps;
+    const ctx: FigureContext = { title: text.title, text: text.text, claims: [], about: text.about };
+    const call = { ...this.deps.call, db, clock: this.clock, ...(usage === undefined ? {} : { usage }) };
+    const one = async (f: NewKeptFigure, earlier: readonly EarlierFigure[]): Promise<NewKeptFigure | null> => {
+      if (f.svg !== undefined) return f;
+      let result: DrawResult | undefined;
+      // The same count of starts as a figure drawn in the background: once more after a failure that may pass.
+      for (let starts = 1; starts <= AUTOMATIC_STARTS; starts++) {
+        result = await drawFigure({ call, compiler: this.deps.compiler }, ctx, f.figure, { courseWords: this.courseWords(text.subject), earlier });
+        if (result.ok || result.kind !== "passing") break;
+      }
+      if (result === undefined || !result.ok) {
+        logEvent(db, "figure_failed", { of: text.title, figure: f.figure.id, reason: result?.text ?? "It was not started." }, this.clock);
+        return null;
+      }
+      logEvent(db, "figure_drawn", { of: text.title, figure: f.figure.id, mended: result.mended }, this.clock);
+      return { figure: { ...f.figure, drawn: { tikz: result.tikz, by: result.author.model, effort: result.author.effort, at: result.author.at } }, svg: result.svg };
+    };
+    // One after another, in the text's order: each figure is drawn with those before it in view, so that a problem's figure and
+    // its solution's show the same thing the same way.
+    const drawn: NewKeptFigure[] = [];
+    for (const f of figures) {
+      const next = await one(f, drawn.flatMap((d) => (d.figure.drawn === undefined ? [] : [{ shows: d.figure.shows, tikz: d.figure.drawn.tikz }])));
+      if (next === null) return null;
+      drawn.push(next);
+    }
+    return drawn;
+  }
+
+  keep(owner: string, text: KeptText, figures: readonly NewKeptFigure[]): void {
+    if (figures.length === 0) return;
+    keepText(this.deps.db, owner, text, figures, this.clock);
+    this.count();
+    this.changed();
+    this.kick();
+  }
+
+  // ---- What waits ------------------------------------------------------------------------
+
+  /**
+   * The figures to draw: those asked for and not drawn, and those the learner asked to have drawn again. A lesson's come
+   * first, since it is what the learner opens next; then the notes', in the notes' order. None that failed (those wait for
+   * Draw again), and none whose line a later change took out of its note's text.
    */
   private waiting(): Waiting[] {
-    const rows = this.deps.db.prepare("SELECT note_id, figure_id, problem, redo FROM figure_work WHERE problem IS NOT NULL OR redo IS NOT NULL").all() as Pick<WorkRow, "note_id" | "figure_id" | "problem" | "redo">[];
-    const failed = new Set(rows.filter((r) => r.problem !== null).map((r) => `${r.note_id}/${r.figure_id}`));
-    const redo = new Map(rows.filter((r) => r.problem === null && r.redo !== null).map((r) => [`${r.note_id}/${r.figure_id}`, r.redo as string]));
+    const rows = this.deps.db.prepare("SELECT owner, figure_id, problem, redo FROM figure_work WHERE problem IS NOT NULL OR redo IS NOT NULL").all() as Pick<WorkRow, "owner" | "figure_id" | "problem" | "redo">[];
+    const failed = new Set(rows.filter((r) => r.problem !== null).map((r) => `${r.owner}/${r.figure_id}`));
+    const redo = new Map(rows.filter((r) => r.problem === null && r.redo !== null).map((r) => [`${r.owner}/${r.figure_id}`, r.redo as string]));
     const out: Waiting[] = [];
+    const again = rows.filter((r) => r.problem === null && r.redo !== null && !isNote(r.owner)).map((r) => r.owner);
+    for (const owner of keptOwnersToDraw(this.deps.db, again)) {
+      for (const figure of keptFigures(this.deps.db, owner)) {
+        const key = `${owner}/${figure.id}`;
+        if (failed.has(key)) continue;
+        const words = redo.get(key);
+        if (words === undefined && figure.drawn !== undefined) continue;
+        out.push({ owner, figure, redo: words ?? null });
+      }
+    }
     for (const noteId of this.deps.notes.idsWithFigures()) {
       const note = this.deps.notes.read(noteId);
       if (note === null) continue;
@@ -272,7 +414,7 @@ export class Figures {
         if (!marked.has(figure.id) || failed.has(key)) continue;
         const again = redo.get(key);
         if (again === undefined && this.deps.notes.figureSvg(noteId, figure.id) !== null) continue;
-        out.push({ noteId, figure, redo: again ?? null });
+        out.push({ owner: noteId, figure, redo: again ?? null });
       }
     }
     return out;
@@ -337,10 +479,12 @@ export class Figures {
     this.changed();
     /** Set when drawing must wait: until when, or null when something else brings it back (the tools, Docker). */
     let hold: { until: number | null } | null = null;
-    const next = (): Waiting | undefined => (hold !== null || this.stopped ? undefined : this.waiting().find((w) => !this.drawing.has(`${w.noteId}/${w.figure.id}`)));
+    // A lesson's figures are drawn one after another, so that each is drawn with the ones before it in view; notes' are not.
+    const busy = (owner: string): boolean => !isNote(owner) && [...this.drawing].some((key) => key.startsWith(`${owner}/`));
+    const next = (): Waiting | undefined => (hold !== null || this.stopped ? undefined : this.waiting().find((w) => !this.drawing.has(`${w.owner}/${w.figure.id}`) && !busy(w.owner)));
     const worker = async (): Promise<void> => {
       for (let job = next(); job !== undefined; job = next()) {
-        const key = `${job.noteId}/${job.figure.id}`;
+        const key = `${job.owner}/${job.figure.id}`;
         this.drawing.add(key);
         try {
           const held = await this.drawOne(job);
@@ -348,8 +492,8 @@ export class Figures {
         } catch (e) {
           // A bug or a full disk: the figure is kept as failed with the reason, and drawing goes on.
           const reason = e instanceof Error ? e.message : String(e);
-          this.setWork(job.noteId, job.figure.id, this.work(job.noteId, job.figure.id)?.starts ?? 1, `Drawing stopped by a program error: ${reason}`);
-          logEvent(this.deps.db, "figure_error", { note: job.noteId, figure: job.figure.id, reason }, this.clock);
+          this.setWork(job.owner, job.figure.id, this.work(job.owner, job.figure.id)?.starts ?? 1, `Drawing stopped by a program error: ${reason}`);
+          logEvent(this.deps.db, "figure_error", { ...named(job.owner), figure: job.figure.id, reason }, this.clock);
         } finally {
           this.drawing.delete(key);
           this.count();
@@ -378,31 +522,32 @@ export class Figures {
 
   /** Draws one figure and keeps the result. Returns a hold when drawing must wait, null when it may go on. */
   private async drawOne(job: Waiting): Promise<{ until: number | null } | null> {
-    const { db, notes, usage } = this.deps;
-    const { noteId, figure } = job;
+    const { db, usage } = this.deps;
+    const { owner, figure } = job;
     if (usage !== undefined) {
       const stop = await usage.stopFor(resolveSetting(db, FIGURE_JOB).model);
       if (stop !== null) return { until: Date.parse(stop.until) };
     }
-    const note = notes.read(noteId);
-    if (note === null) return null;
-    const starts = (this.work(noteId, figure.id)?.starts ?? 0) + 1;
+    const text = this.textOf(owner);
+    if (text === null) return null;
+    const starts = (this.work(owner, figure.id)?.starts ?? 0) + 1;
     // A figure drawn again starts from the drawing in view. Without that drawing it is drawn as a new one.
-    const inView = job.redo === null || figure.drawn === undefined ? null : notes.figureSvg(noteId, figure.id);
+    const inView = job.redo === null || figure.drawn === undefined ? null : this.svgOf(owner, figure.id);
     const again = inView === null || figure.drawn === undefined ? null : { tikz: figure.drawn.tikz, svg: inView, words: job.redo ?? "" };
     const asks = figure.asks ?? [];
+    // The other drawn figures of the same lesson, question or problem, so that this one keeps their names and positions.
+    const earlier = isNote(owner) ? [] : keptFigures(db, owner).flatMap((f) => (f.id === figure.id || f.drawn === undefined ? [] : [{ shows: f.shows, tikz: f.drawn.tikz }]));
     const result = await drawFigure(
       { call: { ...this.deps.call, db, clock: this.clock, ...(usage === undefined ? {} : { usage }) }, compiler: this.deps.compiler },
-      { title: note.title, text: note.body, claims: notes.claimsOf(noteId)?.claims ?? [] },
+      text.ctx,
       figure,
-      { courseWords: this.courseWords(subjectOf(noteId)), asks, ...(again === null ? {} : { again }) },
+      { courseWords: this.courseWords(text.subject), asks, earlier, ...(again === null ? {} : { again }) },
     );
     if (result.ok) {
       const newAsk = again?.words.trim() ?? "";
-      await notes.saveFigure(noteId, figure.id, { tikz: result.tikz, by: result.author.model, effort: result.author.effort, at: result.author.at }, result.svg, newAsk === "" ? asks : [...asks, newAsk]);
-      db.prepare("DELETE FROM figure_work WHERE note_id = ? AND figure_id = ?").run(noteId, figure.id);
-      logEvent(db, "figure_drawn", { note: noteId, figure: figure.id, mended: result.mended, ...(again === null ? {} : { again: true }) }, this.clock);
-      this.deps.onFigureSaved?.(noteId);
+      await this.saveDrawing(owner, figure.id, { tikz: result.tikz, by: result.author.model, effort: result.author.effort, at: result.author.at }, result.svg, newAsk === "" ? asks : [...asks, newAsk]);
+      db.prepare("DELETE FROM figure_work WHERE owner = ? AND figure_id = ?").run(owner, figure.id);
+      logEvent(db, "figure_drawn", { ...named(owner), figure: figure.id, mended: result.mended, ...(again === null ? {} : { again: true }) }, this.clock);
       return null;
     }
     // The tools went away under the drawing: the next run says what is needed.
@@ -417,11 +562,11 @@ export class Figures {
       return { until: result.outage?.switchedOff === true ? null : Number.isNaN(resets) || resets <= now ? now + OUTAGE_WAIT_MS : resets };
     }
     if (result.kind === "passing" && starts < AUTOMATIC_STARTS) {
-      this.setWork(noteId, figure.id, starts, null);
+      this.setWork(owner, figure.id, starts, null);
       return null;
     }
-    this.setWork(noteId, figure.id, starts, result.text);
-    logEvent(db, "figure_failed", { note: noteId, figure: figure.id, reason: result.text }, this.clock);
+    this.setWork(owner, figure.id, starts, result.text);
+    logEvent(db, "figure_failed", { ...named(owner), figure: figure.id, reason: result.text }, this.clock);
     return null;
   }
 }

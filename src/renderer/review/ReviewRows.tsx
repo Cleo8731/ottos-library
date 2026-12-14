@@ -20,6 +20,8 @@ import { ModelMenu } from "../ModelMenu.tsx";
 import { NoteWindow, openNoteWindow } from "../practice/NoteWindow.tsx";
 import { usePressed, WorkButton } from "../WorkButton.tsx";
 import { formatDay } from "../goals/format-day.ts";
+import { questionFigures, withoutFigures } from "../../shared/figures.ts";
+import { FiguresOf } from "../figures/FiguresOf.tsx";
 
 /** The line under a row that came ticked (RD-34). */
 export const PRE_TICK_LINES: Record<PreTick, string> = {
@@ -59,7 +61,9 @@ function AnswerBlock({ answer, heading, confirming, busy, onAskKeyWrong, onConfi
   return (
     <div className="review-answer">
       {heading !== undefined && <p className="review-answer-heading">{heading}</p>}
-      <QuestionBlockView question={question} response={answer.response} onAnswer={() => undefined} index={index} />
+      <FiguresOf owner={questionFigures(answer.questionId)}>
+        <QuestionBlockView question={question} response={answer.response} onAnswer={() => undefined} index={index} />
+      </FiguresOf>
       {confirming ? (
         <div className="key-wrong-confirm" role="group" aria-label="Confirm: the key is wrong">
           <p>
@@ -118,7 +122,8 @@ export function RowView({ row, busy, today, onTick, onKeyWrong, onOpenNote }: Ro
         <span className={`grade-tag ${main.grade}`}>{tag}</span>
         {ticked && <span className="grade-tag unclear">Unclear</span>}
         <span className="row-stem">
-          <LessonMarkdown text={main.written.question.stem} inline />
+          {/* The folded row is one line of words; the question's figure is in the open row below. */}
+          <LessonMarkdown text={withoutFigures(main.written.question.stem)} inline />
         </span>
         {/* The answer's words come from the question's options, so they are Markdown with maths, like the stem. */}
         <span className="row-given">

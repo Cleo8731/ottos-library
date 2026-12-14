@@ -13,6 +13,8 @@ import { noteHash, readSourceText } from "../teach/claims-io.ts";
 import { writeReviewQuestion, type SourceAccess } from "./questions.ts";
 import { saveReviewQuestion } from "./question-store.ts";
 import { gatherWriterInput, type WriterInputDeps, type WriterInputExtras } from "./writer-input.ts";
+import { questionFigures } from "../../shared/figures.ts";
+import type { TextFigures } from "../figures/figures.ts";
 
 /** The saved sources' text and names, for the passages the key cites. */
 export function sourceAccessFor(studyDir: string, input: ReviewWriterInput): SourceAccess {
@@ -38,10 +40,11 @@ export type WriteAndKeepResult = { ok: true; questionId: number; callId: number 
  * Writes the concept's next question and keeps it as `ready`. The note's fingerprint is taken before
  * the call, so a note that changes while the question is written leaves it out of date. `call` is the
  * call layer's own settings (the model query function, the usage readings and so on); the database
- * is the one in `deps`.
+ * is the one in `deps`. With `figures` the question may have figures; they are drawn before it is kept,
+ * so a question in the day's sitting always has its drawing.
  */
 export async function writeAndKeepQuestion(
-  deps: WriterInputDeps & { call?: Omit<CallDeps, "db" | "clock">; clock?: Clock },
+  deps: WriterInputDeps & { call?: Omit<CallDeps, "db" | "clock">; clock?: Clock; figures?: TextFigures },
   noteId: string,
   extras: WriterInputExtras & { lastAnswerId?: number } = {},
 ): Promise<WriteAndKeepResult> {
@@ -49,7 +52,7 @@ export async function writeAndKeepQuestion(
   const input = gatherWriterInput(deps, noteId, extras);
   if (input === null) return { ok: false, message: "The note could not be read, or it has no claims file yet." };
   const hash = noteHash(deps.studyDir, noteId);
-  const result = await writeReviewQuestion({ ...deps.call, db: deps.db, clock }, input, sourceAccessFor(deps.studyDir, input));
+  const result = await writeReviewQuestion({ ...deps.call, db: deps.db, clock }, input, sourceAccessFor(deps.studyDir, input), deps.figures);
   if (!result.ok) {
     logEvent(deps.db, "review_question_failed", { noteId, outcome: result.outcome, message: result.message }, clock);
     return { ok: false, message: result.message, outcome: result.outcome, ...(result.outage === undefined ? {} : { outage: result.outage }) };
@@ -59,6 +62,7 @@ export async function writeAndKeepQuestion(
     { noteId, noteHash: hash, lastAnswerId: extras.lastAnswerId ?? null, callId: result.callId, author: result.author, input, written: result.written },
     clock,
   );
+  if (result.figures !== undefined) deps.figures?.keep(questionFigures(questionId), result.figures.text, result.figures.figures);
   logEvent(deps.db, "review_question_written", { questionId, noteId, callId: result.callId }, clock);
   return { ok: true, questionId, callId: result.callId };
 }

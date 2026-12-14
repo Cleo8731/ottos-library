@@ -23,6 +23,8 @@ import {
 } from "../../shared/lesson.ts";
 import type { NoteSource } from "../../shared/notes.ts";
 import { defineShape } from "../calls/output-shape.ts";
+import { NO_FIGURES, askProblems, figureAsksSchema, type FigureChoices } from "../figures/asks.ts";
+import { lessonFigurePlaces } from "./lesson-figures.ts";
 import { locateQuote } from "../sources/quote.ts";
 import { CHECKED_FIELD_HELP, checkedClaimProblem, type CodeRuns } from "../containers/code-tool.ts";
 import { claimMarks, type SourceName } from "../../shared/claim-marks.ts";
@@ -189,6 +191,7 @@ function buildSchemas(withChecked: boolean) {
       .array(lessonBlockSchema)
       .min(3)
       .describe(`The lesson, in order. Headings open its parts; the first block that is not a heading is text.`),
+    figures: figureAsksSchema,
   });
 
   return { source, lessonBlockSchema, lessonSchema };
@@ -274,6 +277,8 @@ export interface LessonContext {
   sourceNames?: Readonly<Record<string, SourceName>>;
   /** The saved sources' titles, for the lesson's Sources list; a source missing here is listed by its short name. */
   sourceTitles?: Readonly<Record<string, string>>;
+  /** Which figures the lesson may use: whether a new one can be drawn, and the notes' drawn ones. Without it, none. */
+  figures?: FigureChoices;
 }
 
 // ---- The checks ---------------------------------------------------------------------
@@ -451,6 +456,8 @@ export function lessonShape(ctx: LessonContext, onProblems?: (problems: string[]
     extraChecks: (value) => {
       // The whole answer goes in, so the runaway guards cover the win, the goal line and "taught" as well as the blocks.
       const problems = checkLesson(value, ctx, codeRuns === undefined ? {} : { codeRuns });
+      const places = lessonFigurePlaces(value.blocks);
+      problems.push(...askProblems(value.figures, places.parts, places.elsewhere, ctx.figures ?? NO_FIGURES));
       if (problems.length > 0) onProblems?.(problems);
       return problems;
     },

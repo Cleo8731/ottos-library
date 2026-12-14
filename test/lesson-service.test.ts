@@ -10,6 +10,9 @@ import { questionsOf, rightResponse, type Answers, type Lesson } from "../src/sh
 import type { ClaimsFile } from "../src/shared/claims.ts";
 import { studyDayOf } from "../src/core/study-day.ts";
 import { assistantText, fakeQuery, resultError, resultOk } from "./helpers/fake-query.ts";
+import { lessonFigures } from "../src/shared/figures.ts";
+import type { Figures } from "../src/core/figures/figures.ts";
+import { model, picture, rig } from "./helpers/figures-rig.ts";
 import { CLAIMS, goodLesson, scriptedTeacher, simpleLesson, writeFixtureNotes } from "./helpers/lesson-fixtures.ts";
 import { tempStudy, tempStudyDir, type TempStudy } from "./helpers/temp.ts";
 
@@ -23,7 +26,7 @@ interface Setup {
   finished: { lessonId: number; noteId: string; title: string }[];
 }
 
-async function setup(query: LessonServiceDeps["query"], extra: Partial<LessonServiceDeps> = {}): Promise<Setup> {
+async function setup(query: LessonServiceDeps["query"], extra: Partial<LessonServiceDeps> | ((study: TempStudy, store: NoteStore) => Partial<LessonServiceDeps>) = {}): Promise<Setup> {
   const study = tempStudy();
   const store = await NoteStore.open(study.dir, study.db, () => NOW);
   await writeFixtureNotes(study.dir, store);
@@ -38,7 +41,7 @@ async function setup(query: LessonServiceDeps["query"], extra: Partial<LessonSer
     ...(query === undefined ? {} : { query }),
     onEvent: (e) => events.push(e),
     onFinished: (info) => finished.push(info),
-    ...extra,
+    ...(typeof extra === "function" ? extra(study, store) : extra),
   });
   return { study, store, service, events, finished };
 }
@@ -586,6 +589,63 @@ test("the notes store is the only writer of notes: the service leaves the notes 
     const before = s.store.list().map((n) => n.id + n.body);
     await s.service.open("cd-05");
     assert.deepEqual(s.store.list().map((n) => n.id + n.body), before);
+  } finally {
+    s.study.dispose();
+  }
+});
+
+// ---- Figures
+
+const LESSON_FIGURE = "![A sorted row of eight boxes with the middle one marked](figure:f1)";
+
+/** The good lesson with a figure after its first paragraph. */
+function lessonWithFigure(): ReturnType<typeof goodLesson> {
+  const lesson = goodLesson();
+  const [first, ...rest] = lesson.blocks;
+  assert.ok(first?.kind === "text");
+  return { ...lesson, blocks: [{ ...first, text: `${first.text}\n\n${LESSON_FIGURE}` }, ...rest], figures: [{ id: "f1", notice: "The middle box is the one that is compared first.", details: "8 boxes", hidden: "" }] };
+}
+
+test("a lesson is kept with its figure asked for, and the figure is drawn afterwards; a figure's line in a heading is refused", async () => {
+  const m = model((figure) => picture(figure));
+  let figures: Figures | undefined;
+  const inHeading = { ...lessonWithFigure(), blocks: [{ kind: "heading" as const, text: LESSON_FIGURE }, ...lessonWithFigure().blocks] };
+  const fake = scriptedTeacher([inHeading, lessonWithFigure()]);
+  const s = await setup(fake, (study, store) => {
+    figures = rig(study, store, m).figures;
+    return { figures };
+  });
+  try {
+    const opened = await s.service.open("cd-05");
+    assert.ok(opened.ok, JSON.stringify(opened));
+    assert.match(fake.seen[0]?.prompt ?? "", /FIGURES\nA new figure can be drawn for this lesson\./);
+    assert.ok(String(fake.seen[0]?.options.systemPrompt).includes("Figures are optional."));
+    const first = opened.view.lesson.blocks[0];
+    assert.ok(first?.kind === "text" && first.text.endsWith(LESSON_FIGURE), "the rewrite, with its figure's line, is the lesson");
+
+    await figures?.idle();
+    const owner = lessonFigures(opened.view.lessonId);
+    assert.deepEqual(figures?.figuresOf(owner).map((f) => [f.id, f.shows, f.state]), [["f1", "A sorted row of eight boxes with the middle one marked", "drawn"]]);
+    // The figure writer reads the whole lesson, with what the learner sees only after answering marked as such.
+    const drawing = m.query.seen[0]?.prompt ?? "";
+    assert.match(drawing, /This text is a lesson/);
+    assert.match(drawing, /Predict first:\n\nHow many halvings[\s\S]*Shown after the learner answers:\n\nAbout 10/);
+    assert.match(drawing, /- To use exactly: 8 boxes/);
+  } finally {
+    await figures?.stop();
+    s.study.dispose();
+  }
+});
+
+test("a lesson written where no figure can be drawn is told so, and one that asks for a figure anyway goes back", async () => {
+  const fake = scriptedTeacher([lessonWithFigure(), goodLesson()]);
+  const s = await setup(fake);
+  try {
+    const opened = await s.service.open("cd-05");
+    assert.ok(opened.ok, JSON.stringify(opened));
+    assert.match(fake.seen[0]?.prompt ?? "", /FIGURES\nNo figure can be drawn now\. Write this lesson without one\./);
+    const first = opened.view.lesson.blocks[0];
+    assert.ok(first?.kind === "text" && !first.text.includes("figure:"));
   } finally {
     s.study.dispose();
   }

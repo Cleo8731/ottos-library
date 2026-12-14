@@ -8,6 +8,7 @@ import type { NoteStore } from "../core/notes/store.ts";
 import { advancedOptions } from "../core/options.ts";
 import type { CodeChecking } from "../core/containers/code-tool.ts";
 import { LessonService } from "../core/teach/lessons.ts";
+import type { TextFigures } from "../core/figures/figures.ts";
 import { CHANNELS } from "../shared/api.ts";
 import type { FinishLessonResult, LearnList, OpenLessonResult, WriteLessonResult } from "../shared/learn.ts";
 import { backupNow } from "./backups.ts";
@@ -18,11 +19,12 @@ import { errors } from "./error-log.ts";
  * next note forward, because one fewer written note is ahead of the user, and Review's first question for the
  * concept is written.
  */
-export function registerLearnBridge(db: StudyDb, studyDir: string, notes: NoteStore, usage?: PlanUsage, onStarted?: (noteId: string) => void, codeChecking?: CodeChecking): LessonService {
+export function registerLearnBridge(db: StudyDb, studyDir: string, notes: NoteStore, usage?: PlanUsage, onStarted?: (noteId: string) => void, codeChecking?: CodeChecking, figures?: TextFigures): LessonService {
   const service = new LessonService({
     db,
     studyDir,
     notes,
+    ...(figures === undefined ? {} : { figures }),
     ...(usage === undefined ? {} : { usage }),
     ...(codeChecking === undefined ? {} : { codeChecking }),
     // Settings > Advanced, read at each run, so a change applies the next time Learn is opened.

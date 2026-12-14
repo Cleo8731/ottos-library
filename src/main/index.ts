@@ -249,7 +249,7 @@ async function startApp(fakes: Fakes): Promise<void> {
   const practice = registerPracticeBridge(db, studyDirPath(), notes, usage, codeChecking, fakes.scheduler ? fakes.waitMs : undefined, {
     onFileTicked: (subject, sourceId, ticked) => void materials?.setProblemsUse(subject, sourceId, ticked),
     onFilesChanged: () => materialsChanged(),
-  });
+  }, figures);
   practiceStop = () => practice.stop();
   // Concepts started with no lesson (a "Studied before" mark, a note written in a course learned in class, a topic the class has
   // covered): their Review questions are written ahead, and Practice lists their skills.
@@ -306,7 +306,7 @@ async function startApp(fakes: Fakes): Promise<void> {
   timetables.start();
   // Each started concept's next Review question is written ahead in the background (RD-23): at the app's start for
   // what is due, and after each finished lesson.
-  questions = new QuestionQueue({ db, studyDir: studyDirPath(), notes, usage, call: { codeChecking }, onChange: () => review?.changed() });
+  questions = new QuestionQueue({ db, studyDir: studyDirPath(), notes, usage, call: { codeChecking }, figures, onChange: () => review?.changed() });
   try {
     questions.rescan();
   } catch (e) {
@@ -328,6 +328,7 @@ async function startApp(fakes: Fakes): Promise<void> {
       practice.conceptStarted(noteId);
     },
     codeChecking,
+    figures,
   );
   review = registerReviewBridge(db, studyDirPath(), questions, () => lessons.list(), notes, usage, codeChecking);
   // New usage percents, or Resume now: every background writer the usage stop holds judges again at once.

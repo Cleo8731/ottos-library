@@ -21,6 +21,8 @@ import { WorkButton, WorkError } from "../WorkButton.tsx";
 import { Figure } from "./Figure.tsx";
 import { resultChangedAway, resultSeen } from "./judged.ts";
 import { TestResults } from "./TestResults.tsx";
+import { itemFigures } from "../../shared/figures.ts";
+import { FiguresOf } from "../figures/FiguresOf.tsx";
 import "./item.css";
 import "./ink.css";
 
@@ -527,7 +529,9 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
           )}
           {result.referenceState === "have" && showReference && result.reference !== null && (
             <>
-              <LessonMarkdown text={result.reference} />
+              <FiguresOf owner={itemFigures(result.itemId)}>
+                <LessonMarkdown text={result.reference} />
+              </FiguresOf>
               {result.answerKey !== null && result.answerKey.length > 0 && (
                 <p className="item-cost-line">
                   The answer key: <strong>{result.answerKey.join(", ")}</strong>

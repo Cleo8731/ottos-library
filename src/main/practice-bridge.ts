@@ -3,6 +3,7 @@
 // same message the courses use, so the card and the course refresh together; the page and Home's card hear the Practice message.
 import { BrowserWindow, ipcMain } from "electron";
 import type { CodeChecking } from "../core/containers/code-tool.ts";
+import type { TextFigures } from "../core/figures/figures.ts";
 import type { PlanUsage } from "../core/calls/plan-usage.ts";
 import type { StudyDb } from "../core/db.ts";
 import type { NoteStore } from "../core/notes/store.ts";
@@ -92,6 +93,7 @@ export function registerPracticeBridge(
   codeChecking?: CodeChecking,
   fakeSchedulerMs?: number,
   hooks: PracticeBridgeHooks = {},
+  figures?: TextFigures,
 ): PracticeBridge {
   const coursesChanged = notifier(LIBRARIAN_CHANNELS.coursesChanged, 150);
   const practiceChanged = notifier(LCH.practiceChanged, 150);
@@ -107,7 +109,7 @@ export function registerPracticeBridge(
     schedules?.laddersChanged();
   };
   const call = codeChecking === undefined ? {} : { call: { codeChecking } };
-  const writer = new PracticeWriter({ db, studyDir, notes, ...(usage === undefined ? {} : { usage }), ...call, onChange: practiceChanged });
+  const writer = new PracticeWriter({ db, studyDir, notes, ...(usage === undefined ? {} : { usage }), ...call, ...(figures === undefined ? {} : { figures }), onChange: practiceChanged });
   // Doing an item: the user's work, the live hint and judge calls (past the usage stop, because the user pressed them), and the result.
   const doing = new PracticeDoing({
     db,

@@ -2,13 +2,18 @@
 // The same engines as a note's text in the Library, kept apart so the Library and Learn
 // can change their looks independently. Two lesson-only additions: ==term== marks a defined
 // term, and `after` (the citation numbers) is drawn at the very end of the last sentence.
+// A figure's line, `![what it shows](figure:f1)`, is drawn as the figure where the page gave the text's figures
+// (FiguresOf.tsx); anywhere else it shows nothing.
 import type { ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { FIGURE_ADDRESS } from "../../shared/figures.ts";
 import { escapeMoneyDollars } from "../../shared/markdown-dollars.ts";
+import { onlyFigure, useFigures } from "../figures/FiguresOf.tsx";
+import { NoteFigure } from "../library/NoteFigure.tsx";
 import { mathTails, mathTies } from "../math-ties.ts";
 import { citeSlot, termMarks } from "./lesson-markdown-plugins.ts";
 import "katex/dist/katex.min.css";
@@ -33,7 +38,17 @@ function markNumber(href: string | undefined): number | null {
 }
 
 export function LessonMarkdown({ text, inline = false, after, mark }: Props) {
+  const held = useFigures();
   const components = {
+    // A paragraph that is one figure's line is the figure, with no paragraph around it.
+    p: ({ node, children }) => {
+      const figureId = onlyFigure(node);
+      if (figureId === null) return <p>{children}</p>;
+      const figure = held?.figures.find((f) => f.id === figureId);
+      return held === null || figure === undefined ? null : <NoteFigure owner={held.owner} figure={figure} />;
+    },
+    // A figure's line that shares its paragraph with words (the writers' checks refuse it) shows nothing.
+    img: ({ src, alt }) => (typeof src === "string" && FIGURE_ADDRESS.test(src) ? null : <img src={src} alt={alt ?? ""} />),
     // A lesson has no links to follow; a link the Teacher wrote shows as plain text.
     a: ({ children, href }) => {
       const n = mark === undefined ? null : markNumber(href);
@@ -46,6 +61,8 @@ export function LessonMarkdown({ text, inline = false, after, mark }: Props) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath, termMarks, mathTies, ...(after === undefined ? [] : [citeSlot])]}
         rehypePlugins={[[rehypeKatex, { throwOnError: false }], mathTails, [rehypeHighlight, { detect: false }]]}
+        // A figure's address is the app's own; every other address is checked as usual.
+        urlTransform={(url) => (FIGURE_ADDRESS.test(url) ? url : defaultUrlTransform(url))}
         components={components}
       >
         {escapeMoneyDollars(text)}

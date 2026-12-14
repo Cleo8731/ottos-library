@@ -32,6 +32,10 @@ import { buildLesson, lessonShape, type LessonContext, type LessonLens, type Not
 import { planRanks, teachingOrder } from "./order.ts";
 import { lessonPrompt } from "./prompt.ts";
 import { TEACHER_SKILL } from "./skill.ts";
+import { lessonFigures } from "../../shared/figures.ts";
+import { marksIn } from "../figures/asks.ts";
+import type { TextFigures } from "../figures/figures.ts";
+import { LESSON_FIGURE_ABOUT, lessonFigurePlaces, lessonFigureText } from "./lesson-figures.ts";
 
 export interface LessonServiceDeps {
   db: StudyDb;
@@ -61,6 +65,8 @@ export interface LessonServiceDeps {
   aheadInClass?: () => number;
   /** Called once a lesson is finished and the concept is started; the app takes a backup here. */
   onFinished?: (info: { lessonId: number; noteId: string; title: string }) => void;
+  /** The figures service: with it a lesson may ask for figures, which are drawn after the lesson is kept. Without it no lesson has one. */
+  figures?: TextFigures;
 }
 
 interface LessonRow {
@@ -435,8 +441,11 @@ export class LessonService {
     };
 
     emit({ kind: "stage", noteId, stage: "reading" });
-    const ctx = this.contextFor(noteId);
-    if (ctx === null) return fail("The note could not be read, or it has no claims file yet.");
+    const read = this.contextFor(noteId);
+    if (read === null) return fail("The note could not be read, or it has no claims file yet.");
+    // Which figures the lesson may use is looked at once, before the call: a new one only while one can be drawn.
+    const figures = this.deps.figures;
+    const ctx: LessonContext = figures === undefined ? read : { ...read, figures: { canDraw: await figures.ready(), offers: figures.offers([...read.notes.keys()]) } };
     // The fingerprint is taken before the call: a note that changes while the lesson is written marks it stale.
     const hash = noteHash(studyDir, noteId);
     const learner = (this.deps.learner ?? ((): LessonLearner => lessonLearner(db)))();
@@ -476,6 +485,11 @@ export class LessonService {
       .run(noteId, hash, timestamp(at), studyDayOf(at), result.callId, JSON.stringify(result.author), JSON.stringify(lesson));
     const lessonId = Number(saved.lastInsertRowid);
     logEvent(db, "lesson_written", { lessonId, noteId, callId: result.callId }, this.clock);
+    if (figures !== undefined) {
+      // The lesson is kept; its figures are drawn afterwards, and the page shows each as it is drawn.
+      const asked = figures.resolve(result.value.figures ?? [], marksIn(lessonFigurePlaces(result.value.blocks).parts));
+      figures.keep(lessonFigures(lessonId), { subject: ctx.lens?.subject ?? noteId.slice(0, noteId.indexOf("-")), title: lesson.conceptTitle, about: LESSON_FIGURE_ABOUT, text: lessonFigureText(lesson) }, asked);
+    }
     return { ok: true, lessonId };
   }
 }

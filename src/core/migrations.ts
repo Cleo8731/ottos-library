@@ -1583,4 +1583,41 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE model_calls ADD COLUMN tool_problems TEXT;
     `,
   },
+  {
+    version: 49,
+    name: "Figures of lessons, Review questions and Practice problems",
+    sql: `
+      -- A figure belongs to a text. A note's key is its id, and its figures are in files beside it. A lesson, a Review question
+      -- and a Practice item are kept in this database, so their figures are kept here too, under the keys 'lesson:12',
+      -- 'question:40' and 'item:7' (shared/figures.ts). The drawing work's table names a figure by its text's key.
+      ALTER TABLE figure_work RENAME COLUMN note_id TO owner;
+
+      -- The text as the figure writer reads it, kept so that a figure can be drawn, or drawn again, without the lesson's,
+      -- the question's or the problem's own code: its course (for the course's words on figures), its name, one line that
+      -- says what kind of text it is and which part the learner sees only after answering, and the text itself.
+      CREATE TABLE figure_texts (
+        owner TEXT PRIMARY KEY,
+        subject TEXT NOT NULL,
+        title TEXT NOT NULL,
+        about TEXT NOT NULL,
+        text TEXT NOT NULL,
+        kept_at TEXT NOT NULL
+      );
+
+      -- One figure of such a text. request is JSON: shows, notice, details, hidden and, once the learner has asked for
+      -- changes, asks. The drawing's columns are NULL until the figure is drawn: tikz is its source, svg the drawing.
+      CREATE TABLE text_figures (
+        owner TEXT NOT NULL REFERENCES figure_texts (owner),
+        figure_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        request TEXT NOT NULL,
+        tikz TEXT,
+        svg TEXT,
+        drawn_by TEXT,
+        drawn_effort TEXT,
+        drawn_at TEXT,
+        PRIMARY KEY (owner, figure_id)
+      );
+    `,
+  },
 ];

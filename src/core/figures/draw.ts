@@ -27,12 +27,14 @@ export const FIGURE_SYSTEM = String.raw`You are the figure writer of a personal 
 What you are given
 - The text the figure belongs to. Your figure must agree with it: the same names, the same values, the same relations.
 - The request: where the figure goes, what it shows, what the learner should notice in it and, for a question, what must stay hidden.
+- For a question or a problem, the text has a part the learner sees only after answering: the answer and why, or the worked solution. It is there so that your figure agrees with the answer. A figure whose line is before that part is seen before the learner answers.
+- Sometimes, other figures of the same text that are drawn already, each with its TikZ. Where your figure shows the same things, keep their names, positions, scale and colours, so that the learner sees one picture develop from figure to figure.
 - Sometimes, what the learner asks: of every figure in the course, or of this figure when they have it drawn again. Do what the learner asks. It comes before the guidelines below on how a figure looks and before your own choice of how to draw. It does not come before the text: the figure still says only what the text says.
 
 What a good figure is
 - It shows what the request asks the learner to notice, and that is the first thing a reader sees in it.
 - It says only what the text says. Every part, link, direction, position, value and label in the figure is in the text or follows from it. Add nothing the text does not have. When several things have the same duties in the text, draw them the same way, each with all of its links.
-- When the request says something must stay hidden, leave it out, and leave out any mark, label, scale or line that would give it away.
+- When the request says something must stay hidden, leave it out, and leave out any mark, label, scale or line that would give it away. A figure the learner sees before answering never shows the answer, whether or not the request says so.
 - It can be read in a page column: about 12 cm wide at most, with text at the normal size (\small at the smallest; never \tiny or \scriptsize for a label the learner must read).
 
 How a figure shows meaning
@@ -81,6 +83,8 @@ export interface FigureContext {
   text: string;
   /** The text's claims: the ones a request names are shown with what they rest on. */
   claims: readonly Claim[];
+  /** For a text that is not a note: one line that says what kind of text it is, and which part the learner sees only after answering. */
+  about?: string;
 }
 
 /** What a claim rests on, in one line. */
@@ -98,8 +102,14 @@ export interface LearnerAsks {
   figure: readonly string[];
 }
 
+/** A figure of the same text that is drawn already: what it shows, and its TikZ. */
+export interface EarlierFigure {
+  shows: string;
+  tikz: string;
+}
+
 /** The request as the figure writer reads it: the text, then what is asked. */
-export function figurePrompt(ctx: FigureContext, request: FigureRequest, asks: LearnerAsks = { course: "", figure: [] }): string {
+export function figurePrompt(ctx: FigureContext, request: FigureRequest, asks: LearnerAsks = { course: "", figure: [] }, earlier: readonly EarlierFigure[] = []): string {
   const spans = new Map(claimSpans(ctx.text).map((s) => [s.id, ctx.text.slice(s.start, s.anchorStart).trim()]));
   const claims = request.claims.flatMap((id) => {
     const claim = ctx.claims.find((c) => c.id === id);
@@ -107,6 +117,7 @@ export function figurePrompt(ctx: FigureContext, request: FigureRequest, asks: L
   });
   return [
     `The text the figure belongs to, "${ctx.title}". A mark such as ⟦c2⟧ ends a sentence that a source, a computation or reasoning backs; a line such as ![...](figure:f1) is where a figure goes.`,
+    ...(ctx.about === undefined || ctx.about.trim() === "" ? [] : [ctx.about.trim()]),
     "<text>",
     ctx.text.trim(),
     "</text>",
@@ -117,7 +128,8 @@ export function figurePrompt(ctx: FigureContext, request: FigureRequest, asks: L
     `- What the learner should notice: ${request.notice}`,
     ...(claims.length === 0 ? [] : ["- The claims of the text it rests on:", ...claims]),
     ...(request.details.trim() === "" ? [] : [`- To use exactly: ${request.details.trim()}`]),
-    "- What must stay hidden: Nothing.",
+    `- What must stay hidden: ${(request.hidden ?? "").trim() === "" ? "Nothing." : (request.hidden ?? "").trim()}`,
+    ...(earlier.length === 0 ? [] : ["", "Figures of this text that are drawn already:", ...earlier.flatMap((e) => [`<figure shows="${e.shows.replace(/"/g, "'")}">`, e.tikz.trim(), "</figure>"])]),
     ...(asks.course.trim() === "" ? [] : ["", "What the learner asks of every figure in this course:", "<learner>", asks.course.trim(), "</learner>"]),
     ...(asks.figure.length === 0 ? [] : ["", `What the learner asked of this figure${asks.figure.length === 1 ? "" : ", earliest first (where two disagree, the later one holds)"}:`, ...asks.figure.map((a, i) => `<learner${asks.figure.length === 1 ? "" : ` n="${i + 1}"`}>\n${a.trim()}\n</learner>`)]),
   ].join("\n");
@@ -156,6 +168,8 @@ export interface DrawWith {
   asks?: readonly string[];
   /** Set when the learner has a drawn figure drawn again: the drawing in view, and the learner's words ("" when they gave none). */
   again?: { tikz: string; svg: string; words: string };
+  /** The figures of the same text that are drawn already, so that this one keeps their names and positions. */
+  earlier?: readonly EarlierFigure[];
 }
 
 /** Draws one figure: the draw call, then the look call. A drawing that compiled is kept even when the look call fails. */
@@ -187,7 +201,7 @@ export async function drawFigure(deps: DrawDeps, ctx: FigureContext, request: Fi
 
   const { again } = drawWith;
   const newWords = again?.words.trim() ?? "";
-  const prompt = figurePrompt(ctx, request, { course: drawWith.courseWords ?? "", figure: [...(drawWith.asks ?? []), ...(newWords === "" ? [] : [newWords])] });
+  const prompt = figurePrompt(ctx, request, { course: drawWith.courseWords ?? "", figure: [...(drawWith.asks ?? []), ...(newWords === "" ? [] : [newWords])] }, drawWith.earlier ?? []);
   // A figure drawn again starts from the drawing in view: the figure writer gets its TikZ and its picture.
   const earlier = again === undefined ? null : cleanSvg(again.svg);
   const earlierPicture = earlier !== null && earlier.ok ? await figurePicture(earlier.svg, earlier.widthPt, earlier.heightPt) : null;
@@ -207,7 +221,7 @@ export async function drawFigure(deps: DrawDeps, ctx: FigureContext, request: Fi
   if (!drawn.ok) return failure(drawn);
   if (unavailable !== null) return { ok: false, kind: "unavailable", text: unavailable };
   const said = drawn.value.problem?.trim() ?? "";
-  if (said !== "") return { ok: false, kind: "failed", text: `The figure writer could not draw it truthfully from the note: ${said}` };
+  if (said !== "") return { ok: false, kind: "failed", text: `The figure writer could not draw it truthfully from the text: ${said}` };
   const first = drawingOf(drawn.value.tikz);
   if (first === null) return { ok: false, kind: "failed", text: "The drawing was lost before it could be kept." };
   const firstTikz = figureText(drawn.value.tikz);

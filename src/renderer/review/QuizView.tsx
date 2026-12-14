@@ -16,6 +16,8 @@ import { KeyChip } from "../KeyChip.tsx";
 import { useLasting } from "../lasting.ts";
 import { LessonMarkdown } from "../learn/LessonMarkdown.tsx";
 import { canSubmit, draftAfterNumber, initialDraft, QuizForm, responseOf, type Draft } from "./QuizForms.tsx";
+import { questionFigures } from "../../shared/figures.ts";
+import { FiguresOf } from "../figures/FiguresOf.tsx";
 
 /** The notice after a Skip. With "Show retention targets" on it also gives the concept's new target (RD-57). */
 export function SkippedBar({ skipped, showTargets, onUndo, busy }: { skipped: SkippedNotice; showTargets: boolean; onUndo: () => void; busy: boolean }): ReactElement {
@@ -98,7 +100,9 @@ export function QuizView({ question, number, total, canFinish, corner, showTarge
           {question.subject === "" ? "" : `${question.subject} · `}Question {number} of {total}
           {question.body.format === "match" && <HelpTip label="How to join the pairs" place="above-start" tip="Press an item and then its partner, or drag from one to the other. To change a pair, join one of its items again." />}
         </p>
-        <LessonMarkdown text={question.stem} />
+        <FiguresOf owner={questionFigures(question.questionId)}>
+          <LessonMarkdown text={question.stem} />
+        </FiguresOf>
         {/* The answers and the row of buttons under them are as wide as the longest answer, not the page (review.css). */}
         <div className="quiz-answer">
           <QuizForm questionId={question.answerId} stem={question.stem} body={question.body} draft={draft} onDraft={setDraft} disabled={busy} />

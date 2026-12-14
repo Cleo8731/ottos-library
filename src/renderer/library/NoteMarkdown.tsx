@@ -16,6 +16,7 @@ import { isNoteId } from "../../shared/notes.ts";
 import { escapeMoneyDollars } from "../../shared/markdown-dollars.ts";
 import { mathTails, mathTies } from "../math-ties.ts";
 import { claimRuns } from "./claim-runs.ts";
+import { onlyFigure } from "../figures/FiguresOf.tsx";
 import { NoteFigure } from "./NoteFigure.tsx";
 import "katex/dist/katex.min.css";
 
@@ -78,15 +79,6 @@ interface Props {
   noteId?: string;
 }
 
-/** The figure a paragraph holds, when the paragraph is nothing but one figure's line; null otherwise. */
-function onlyFigure(node: { children?: readonly unknown[] } | undefined): string | null {
-  const parts = (node?.children ?? []) as readonly { type: string; tagName?: string; value?: string; properties?: { src?: unknown } }[];
-  const real = parts.filter((c) => !(c.type === "text" && (c.value ?? "").trim() === ""));
-  const one = real.length === 1 ? real[0] : undefined;
-  if (one === undefined || one.type !== "element" || one.tagName !== "img" || typeof one.properties?.src !== "string") return null;
-  return FIGURE_ADDRESS.exec(one.properties.src)?.[1] ?? null;
-}
-
 /** The small superscript for a claim: its source's number, "=" for a computed one, "∴" for one reasoned from others, "?" for a disputed one. */
 function refLabel(mark: ClaimMark, sourceNumbers: ReadonlyMap<string, number>): string {
   switch (mark.tone) {
@@ -106,7 +98,7 @@ export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumber
   /** A figure's line as the figure; nothing where the note's figures were not given or the note's file does not list it. */
   const figureOf = (figureId: string): ReactNode => {
     const figure = figures?.find((f) => f.id === figureId);
-    return figure === undefined || noteId === undefined ? null : <NoteFigure noteId={noteId} figure={figure} />;
+    return figure === undefined || noteId === undefined ? null : <NoteFigure owner={noteId} figure={figure} />;
   };
   // The claim fences go in first, since they are placed by positions in the note's own text; then each $ that is money gets its backslash.
   const text = escapeMoneyDollars(withClaimRuns(body, marks));

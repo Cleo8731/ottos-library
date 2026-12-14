@@ -55,7 +55,7 @@ after(async () => {
 const none = (): void => undefined;
 
 const pickBody: QuizQuestion["body"] = { format: "pick", options: [{ id: "o1", text: "The right one" }, { id: "o2", text: "A wrong one" }] };
-const quizQuestion: QuizQuestion = { answerId: 7, noteId: "cd-05", title: "Binary search", subject: "Coding", stem: "What must be true of the array?", body: pickBody };
+const quizQuestion: QuizQuestion = { answerId: 7, questionId: 3, noteId: "cd-05", title: "Binary search", subject: "Coding", stem: "What must be true of the array?", body: pickBody };
 
 const quizProps = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   question: quizQuestion,
@@ -187,7 +187,7 @@ test("joining two items of a match takes the place of the line either one had", 
 function answered(noteId: string, grade: ReviewedAnswer["grade"], over: { stem?: string; id?: number; day?: string } = {}): ReviewedAnswer {
   const written = pickQuestion(noteId, over.stem === undefined ? {} : { stem: over.stem });
   const response: Response = grade === "pass" ? { kind: "pick", choice: "o1" } : grade === "idk" ? { kind: "idk" } : { kind: "pick", choice: "o2" };
-  return { answerId: over.id ?? 1, day: over.day ?? "2026-12-15", grade, written, response };
+  return { answerId: over.id ?? 1, questionId: over.id ?? 1, day: over.day ?? "2026-12-15", grade, written, response };
 }
 
 const row = (noteId: string, title: string, current: ReviewedAnswer | null, over: Partial<ReviewRow> = {}): ReviewRow => ({ noteId, title, subject: "Coding", current, earlier: [], ticked: false, note: "", preTick: null, ...over });

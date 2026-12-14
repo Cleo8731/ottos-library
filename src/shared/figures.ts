@@ -16,6 +16,11 @@
 // The learner has two ways to shape figures (the user, 2026-12-13). A course can hold the learner's own words for all its
 // figures, which the figure writer reads with each request. And any drawn figure can be drawn again on the spot, with words
 // that say what should change; the figure in view stays until the new one is drawn.
+//
+// A lesson, a Review question and a Practice problem have figures too (the user, 2026-12-13). Their writers ask the same
+// way: a mark on a line of its own in the text, and a request for each mark. Such a text is kept in the database, so its
+// figures are kept there as well (core/figures/kept.ts), under the text's key: "lesson:12", "question:40", "item:7". A
+// note's key is its id. A question's or a problem's figure may have something to hide: what the learner is asked to find.
 
 /** A figure's mark in a note's text: `![what it shows](figure:f1)`. The first group is the words, the second the id. */
 export const FIGURE_MARK = /!\[([^\]\n]*)\]\(figure:(f\d+)\)/g;
@@ -25,7 +30,14 @@ export const FIGURE_ID = /^f\d+$/;
 /** The address of a figure's line, as Markdown reads it: `figure:f1`. */
 export const FIGURE_ADDRESS = /^figure:(f\d+)$/;
 
-/** What the note's writer asks the figure writer for. */
+/** The key of a lesson, a Review question or a Practice item that has figures, by the row's id. */
+export const lessonFigures = (lessonId: number): string => `lesson:${lessonId}`;
+export const questionFigures = (questionId: number): string => `question:${questionId}`;
+export const itemFigures = (itemId: number): string => `item:${itemId}`;
+/** The key of a text kept in the database; a note's key is its id (`NOTE_ID_PATTERN`). */
+export const KEPT_TEXT_KEY = /^(?:lesson|question|item):\d+$/;
+
+/** What a text's writer asks the figure writer for. */
 export interface FigureRequest {
   id: string;
   /** What the figure shows, in a few words: the words of its mark in the note's text. */
@@ -36,6 +48,28 @@ export interface FigureRequest {
   claims: string[];
   /** The exact names, values, equations, data or relations the figure must use, where they matter; empty otherwise. */
   details: string;
+  /** What the figure must not show or give away, because the learner is asked to find it; absent or empty when nothing is hidden. */
+  hidden?: string;
+}
+
+/** A figure of a note that is drawn, as a later writer is told of it: it may show that figure unchanged in its own text. */
+export interface NoteFigureOffer {
+  note: string;
+  figure: string;
+  shows: string;
+  notice: string;
+}
+
+/**
+ * What the writer of a lesson, a question or a problem gives for one figure's line in its text. With `sameAs` the figure is a
+ * note's drawn figure, shown unchanged with no drawing call; without it the figure writer draws a new one.
+ */
+export interface FigureAsk {
+  id: string;
+  notice: string;
+  details: string;
+  hidden: string;
+  sameAs?: { note: string; figure: string } | null | undefined;
 }
 
 /** A drawn figure's source, kept so it can be compiled again or mended. */
@@ -110,7 +144,7 @@ export function inLookColours(svg: string, colours: ReadonlyMap<string, string>)
   return svg.replace(COLOUR_IN_SVG, (c) => colours.get(c.toLowerCase()) ?? c);
 }
 
-/** A figure as the note's reader shows it. */
+/** A figure as a page shows it: the note's reader, a lesson, a question, a problem. */
 export interface FigureView {
   id: string;
   shows: string;
@@ -153,7 +187,7 @@ export interface ToolsProgress {
 }
 
 export interface FiguresView {
-  /** Figures asked for and not drawn yet, over every note (failed ones are not counted). */
+  /** Figures asked for and not drawn yet, over every note and lesson (failed ones are not counted). */
   waiting: number;
   need: FiguresNeed;
   /** The drawing tools are being downloaded and put together: how far that has come; null otherwise. */
@@ -173,13 +207,14 @@ export const FIGURE_TOOLS_DOWNLOAD_MB = 200;
 export const FIGURE_TOOLS_DISK_MB = 971;
 
 export interface FiguresApi {
-  getNoteFigures(noteId: string): Promise<FigureView[]>;
+  /** The figures of one text, by its key: a note's id, or the key of a lesson, a question or a problem. */
+  getFiguresOf(owner: string): Promise<FigureView[]>;
   /** Starts a failed figure over. */
-  drawFigureAgain(noteId: string, figureId: string): Promise<void>;
+  drawFigureAgain(owner: string, figureId: string): Promise<void>;
   /** Has a drawn figure drawn again; `words` say what should change, and may be empty. */
-  redrawFigure(noteId: string, figureId: string, words: string): Promise<void>;
+  redrawFigure(owner: string, figureId: string, words: string): Promise<void>;
   /** Keeps the figure in view after a new drawing of it failed: the failure is no longer shown. */
-  keepFigure(noteId: string, figureId: string): Promise<void>;
+  keepFigure(owner: string, figureId: string): Promise<void>;
   /** The learner's words for every figure of a course ("" when there are none), by the course's code. */
   getFigureWords(subject: string): Promise<string>;
   setFigureWords(subject: string, words: string): Promise<void>;
@@ -192,7 +227,7 @@ export interface FiguresApi {
 }
 
 export const FIGURES_CHANNELS = {
-  noteFigures: "otto:get-note-figures",
+  figuresOf: "otto:get-figures-of",
   drawAgain: "otto:draw-figure-again",
   redraw: "otto:redraw-figure",
   keep: "otto:keep-figure",

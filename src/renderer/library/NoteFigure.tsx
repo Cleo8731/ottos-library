@@ -1,11 +1,11 @@
-// One figure of a note, at its place in the note's text (src/shared/figures.ts). A drawn figure is an SVG document, shown as a
+// One figure at its place in its text: a note's, a lesson's, a Review question's or a Practice problem's (src/shared/figures.ts). A drawn figure is an SVG document, shown as a
 // picture so that nothing in it can reach the page, in the colours of the look that is on. A figure that is not drawn yet, or
 // that could not be drawn, is one quiet line in its place.
 //
 // A drawn figure has one small button at its corner, seen when the pointer or the keyboard is on the figure. It opens a box for
 // words on what should change, and the figure is drawn again with them. The figure stays as it is until the new drawing is
 // there. The drawing goes on in the main process, and the words typed and not sent are kept above the page (lasting.ts), so
-// leaving the note and coming back shows the same thing.
+// leaving the page and coming back shows the same thing.
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { FIGURE_LOOK_COLOURS, inLookColours, type FigureView } from "../../shared/figures.ts";
@@ -39,8 +39,8 @@ function widthPt(svg: string): number | null {
 const TEX_TEXT_PT = 10;
 
 interface Props {
-  /** The note the figure is of. */
-  noteId: string;
+  /** The key of the text the figure is of: a note's id, or a lesson's, a question's or a problem's key. */
+  owner: string;
   figure: FigureView;
 }
 
@@ -88,16 +88,16 @@ function AskBox({ anchor, words, onWords, onSend, onClose }: { anchor: React.Ref
   );
 }
 
-export function NoteFigure({ noteId, figure }: Props): ReactElement {
+export function NoteFigure({ owner, figure }: Props): ReactElement {
   const colours = useFigureColours();
-  const askKey = `figure-ask/${noteId}/${figure.id}`;
+  const askKey = `figure-ask/${owner}/${figure.id}`;
   const [words, setWords] = useLasting(askKey, "");
   const [asking, setAsking] = useState(false);
   const askButton = useRef<HTMLButtonElement>(null);
   const send = (): void => {
     setAsking(false);
     forgetLasting(askKey);
-    void window.otto.redrawFigure(noteId, figure.id, words);
+    void window.otto.redrawFigure(owner, figure.id, words);
   };
   const picture = useMemo(() => {
     if (figure.svg === undefined) return null;
@@ -124,7 +124,7 @@ export function NoteFigure({ noteId, figure }: Props): ReactElement {
             >
               Draw again
             </button>
-            <button type="button" className="note-figure-dismiss" aria-label="Dismiss" title="Dismiss" onClick={() => void window.otto.keepFigure(noteId, figure.id)}>
+            <button type="button" className="note-figure-dismiss" aria-label="Dismiss" title="Dismiss" onClick={() => void window.otto.keepFigure(owner, figure.id)}>
               <X size={15} strokeWidth={1.8} aria-hidden="true" />
             </button>
           </p>
@@ -151,7 +151,7 @@ export function NoteFigure({ noteId, figure }: Props): ReactElement {
       <p className="note-figure-line" role="status">
         This figure could not be drawn.
         <HelpTip tip={figure.problem ?? "No reason was given."} label="Why this figure could not be drawn" place="above-start" />
-        <button type="button" className="quiet" onClick={() => void window.otto.drawFigureAgain(noteId, figure.id)}>
+        <button type="button" className="quiet" onClick={() => void window.otto.drawFigureAgain(owner, figure.id)}>
           Draw again
         </button>
       </p>

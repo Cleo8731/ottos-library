@@ -27,6 +27,7 @@ import { latestAssessment } from "./probe.ts";
 import { questionFailures } from "./plan.ts";
 import { currentReviewQuestion } from "./question-store.ts";
 import { writeAndKeepQuestion } from "./question-service.ts";
+import type { TextFigures } from "../figures/figures.ts";
 import { loadScheduleContext, schedulesOf } from "./schedule.ts";
 
 /** The user's own figure: the writer is given a concept's last 3 answered questions (RD-24). */
@@ -80,6 +81,8 @@ export interface QueueDeps {
   onChange?: () => void;
   /** Runs a function later; tests replace it. */
   schedule?: (run: () => void, ms: number) => { cancel(): void };
+  /** The figures service: with it a question may have figures, drawn before the question is kept. */
+  figures?: TextFigures;
 }
 
 export type WriteOutcome = { noteId: string; ok: true; questionId: number } | { noteId: string; ok: false; message: string; outage: boolean };
@@ -335,6 +338,7 @@ export class QuestionQueue {
           notes: this.o.notes,
           clock: this.clock,
           call: { ...this.o.call, ...(this.o.usage === undefined ? {} : { usage: this.o.usage }) },
+          ...(this.o.figures === undefined ? {} : { figures: this.o.figures }),
         },
         noteId,
         { history: recentQuestions(db, noteId), ...(assessment === undefined ? {} : { assessment }), ...(keyMistake === undefined ? {} : { keyMistake }), ...(lastAnswerId(db, noteId) === null ? {} : { lastAnswerId: lastAnswerId(db, noteId) as number }) },

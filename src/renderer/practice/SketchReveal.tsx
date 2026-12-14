@@ -6,6 +6,8 @@ import type { Reveal } from "../../shared/practice-item.ts";
 import { InBottomBar } from "../BottomBar.tsx";
 import { Byline } from "../Byline.tsx";
 import { LessonMarkdown } from "../learn/LessonMarkdown.tsx";
+import { itemFigures } from "../../shared/figures.ts";
+import { FiguresOf } from "../figures/FiguresOf.tsx";
 
 interface Props {
   itemId: number;
@@ -44,7 +46,9 @@ export function SketchReveal({ itemId, reveal, initial, onFinished }: Props): Re
       <h3>The reference answer</h3>
       <Byline byline={reveal.byline} />
       <div className="item-reveal-design">
-        <LessonMarkdown text={reveal.reference} />
+        <FiguresOf owner={itemFigures(itemId)}>
+          <LessonMarkdown text={reveal.reference} />
+        </FiguresOf>
       </div>
       <h3>Which points did your work have?</h3>
       <p className="muted">Your ticks pick your next item and count for nothing.</p>

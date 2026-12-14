@@ -326,7 +326,7 @@ export class PracticeWriter {
       const plan = nextItemPlan(entry, rungs, items, missedItemAwaitingVariant(entry, rungs, items, attemptsOf(db, entryId)), bankGivenElsewhere(db, entryId));
       if (plan === null) return { entryId, ok: false, message: "Its ladder is not planned yet.", outage: false };
       const result = await writeItem(
-        { db, studyDir: this.o.studyDir, notes: this.o.notes, clock: this.clock, call: { ...this.o.call, ...(this.o.usage === undefined ? {} : { usage: this.o.usage }) }, ...(this.o.page === undefined ? {} : { page: this.o.page }) },
+        { db, studyDir: this.o.studyDir, notes: this.o.notes, clock: this.clock, call: { ...this.o.call, ...(this.o.usage === undefined ? {} : { usage: this.o.usage }) }, ...(this.o.page === undefined ? {} : { page: this.o.page }), ...(this.o.figures === undefined ? {} : { figures: this.o.figures }) },
         entry,
         plan,
         items,

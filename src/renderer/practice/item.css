@@ -1012,6 +1012,14 @@
   margin-top: var(--s2);
 }
 
+/* A solution's figure: its paper is as wide as the drawing and starts where the solution's words start, because the solution's
+   column can be far wider than a drawing. */
+.item-reference .note-figure,
+.item-reveal .note-figure {
+  width: fit-content;
+  max-width: 100%;
+}
+
 .item-reveal {
   margin: 20px 0 0;
 }

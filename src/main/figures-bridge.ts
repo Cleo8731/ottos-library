@@ -12,7 +12,7 @@ import { MoreTools } from "../core/figures/more-tools.ts";
 import { FIGURE_TOOLS, figureToolsPresent, getFigureTools, type ToolsResult } from "../core/figures/tools.ts";
 import type { NoteStore } from "../core/notes/store.ts";
 import { NOTE_ID_PATTERN } from "../shared/notes.ts";
-import { FIGURES_CHANNELS as CH, FIGURE_ID } from "../shared/figures.ts";
+import { FIGURES_CHANNELS as CH, FIGURE_ID, KEPT_TEXT_KEY } from "../shared/figures.ts";
 import { LIBRARIAN_CHANNELS } from "../shared/librarian-api.ts";
 import type { DockerSetup } from "./docker-setup.ts";
 import type { Fakes } from "./fakes.ts";
@@ -69,20 +69,21 @@ export function registerFiguresBridge(db: StudyDb, notes: NoteStore, usage: Plan
     onFigureSaved: () => send(LIBRARIAN_CHANNELS.notesChanged),
   });
 
-  const ids = (noteId: unknown, figureId: unknown): [string, string] | null =>
-    typeof noteId === "string" && NOTE_ID_PATTERN.test(noteId) && typeof figureId === "string" && FIGURE_ID.test(figureId) ? [noteId, figureId] : null;
-  ipcMain.handle(CH.noteFigures, (_e, noteId: unknown) => (typeof noteId === "string" && NOTE_ID_PATTERN.test(noteId) ? figures.noteFigures(noteId) : []));
-  ipcMain.handle(CH.drawAgain, (_e, noteId: unknown, figureId: unknown) => {
-    const pair = ids(noteId, figureId);
+  // A text's key: a note's id, or the key of a lesson, a question or a problem (shared/figures.ts).
+  const isOwner = (owner: unknown): owner is string => typeof owner === "string" && (NOTE_ID_PATTERN.test(owner) || KEPT_TEXT_KEY.test(owner));
+  const ids = (owner: unknown, figureId: unknown): [string, string] | null => (isOwner(owner) && typeof figureId === "string" && FIGURE_ID.test(figureId) ? [owner, figureId] : null);
+  ipcMain.handle(CH.figuresOf, (_e, owner: unknown) => (isOwner(owner) ? figures.figuresOf(owner) : []));
+  ipcMain.handle(CH.drawAgain, (_e, owner: unknown, figureId: unknown) => {
+    const pair = ids(owner, figureId);
     if (pair !== null) figures.drawAgain(pair[0], pair[1]);
   });
-  ipcMain.handle(CH.redraw, (_e, noteId: unknown, figureId: unknown, words: unknown) => {
-    const pair = ids(noteId, figureId);
+  ipcMain.handle(CH.redraw, (_e, owner: unknown, figureId: unknown, words: unknown) => {
+    const pair = ids(owner, figureId);
     if (pair !== null) figures.redraw(pair[0], pair[1], typeof words === "string" ? words : "");
   });
-  ipcMain.handle(CH.keep, (_e, noteId: unknown, figureId: unknown) => {
-    const pair = ids(noteId, figureId);
-    if (pair !== null) figures.keep(pair[0], pair[1]);
+  ipcMain.handle(CH.keep, (_e, owner: unknown, figureId: unknown) => {
+    const pair = ids(owner, figureId);
+    if (pair !== null) figures.keepInView(pair[0], pair[1]);
   });
   ipcMain.handle(CH.getWords, (_e, subject: unknown) => (typeof subject === "string" ? figures.courseWords(subject) : ""));
   ipcMain.handle(CH.setWords, (_e, subject: unknown, words: unknown) => {

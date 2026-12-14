@@ -26,6 +26,7 @@ import type { SourceStore } from "../sources/store.ts";
 import type { LearnerContext } from "../learner.ts";
 import { CLAIM_ANCHOR, claimSpans, type Claim, type ClaimsFile } from "../../shared/claims.ts";
 import { figureMarks, type FiguresFile } from "../../shared/figures.ts";
+import { markProblems } from "../figures/asks.ts";
 import { NOTE_ID_PATTERN, noteIdsIn, type Note, type NoteDraft } from "../../shared/notes.ts";
 import { checkWorking } from "./arithmetic.ts";
 import { formulaProblems } from "./formula-checks.ts";
@@ -188,33 +189,10 @@ export function buildClaims(out: Pick<WrittenNote, "body" | "claims">, sources: 
   return { claims, problems };
 }
 
-/** The least a figure's mark says of what the figure shows: a few words, so a screen reader has something to read. */
-const FIGURE_WORDS_MIN = 8;
-
 /** What is wrong with a note's figures: the marks in its text and the requests in its list must match, one to one. */
 export function figureProblems(out: Pick<WrittenNote, "body" | "claims" | "figures">): string[] {
-  const problems: string[] = [];
-  const marks = figureMarks(out.body);
   const asked = out.figures ?? [];
-  const markIds = marks.map((m) => m.id);
-  const askedIds = asked.map((f) => f.id);
-  const bare = withoutCode(out.body);
-  // A mark the pattern does not read (a wrong id, a line break in its words) would be shown as a broken picture.
-  const starts = out.body.split("](figure:").length - 1;
-  if (starts > marks.length) problems.push("A figure's line is not written as ![what the figure shows](figure:f1), with an id such as f1 and its words on one line.");
-  for (const id of new Set(markIds.filter((id, i) => markIds.indexOf(id) !== i))) problems.push(`The figure ${id} has two lines in the text; each figure has one.`);
-  for (const id of new Set(askedIds.filter((id, i) => askedIds.indexOf(id) !== i))) problems.push(`The figure id ${id} is used twice in the figures list.`);
-  for (const id of new Set(markIds)) if (!askedIds.includes(id)) problems.push(`The text has a line for the figure ${id} but the figures list has no ${id}.`);
-  for (const id of new Set(askedIds)) if (!markIds.includes(id)) problems.push(`The figures list has ${id} but the text has no line ![what the figure shows](figure:${id}).`);
-  const lines = out.body.split("\n");
-  for (const m of marks) {
-    // The lines around the mark: a figure is a paragraph of its own, so the reader can draw it as a block.
-    const row = out.body.slice(0, m.at).split("\n").length - 1;
-    const alone = /^\s*!\[[^\]\n]*\]\(figure:f\d+\)\s*$/.test(m.line) && (lines[row - 1] ?? "").trim() === "" && (lines[row + 1] ?? "").trim() === "";
-    if (bare[m.at] === " ") problems.push(`The line of the figure ${m.id} is inside code; a figure's line stands between paragraphs of text.`);
-    else if (!alone) problems.push(`The figure ${m.id} is not on a line of its own; put ![...](figure:${m.id}) alone on its line, with a blank line before and after it.`);
-    if (m.shows.length < FIGURE_WORDS_MIN) problems.push(`The line of the figure ${m.id} does not say what the figure shows; write it in a few words between the square brackets.`);
-  }
+  const problems = markProblems([out.body], asked.map((f) => f.id));
   const claimIds = new Set(out.claims.map((c) => c.id));
   for (const f of asked) for (const c of f.claims) if (!claimIds.has(c)) problems.push(`The figure ${f.id} names the claim ${c}, which is not a claim of this note.`);
   return problems;

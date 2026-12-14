@@ -4,6 +4,7 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { PlanUsage } from "../../src/core/calls/plan-usage.ts";
 import type { CodeChecking } from "../../src/core/containers/code-tool.ts";
+import type { TextFigures } from "../../src/core/figures/figures.ts";
 import { addUses, setMaterial } from "../../src/core/materials/uses.ts";
 import { PracticeFiles } from "../../src/core/practice/files.ts";
 import { takeFile } from "../../src/core/sources/files.ts";
@@ -250,7 +251,7 @@ const fakePages = (async (input: RequestInfo | URL) => {
 }) as unknown as typeof fetch;
 
 /** An approved course "cd" (Hash map: Understand; Binary search and Two pointers: Apply), and a planner over it. */
-export async function practiceRig(behaviour: Behaviour = {}, options: { usage?: (f: Fixture) => PlanUsage; schedule?: () => { cancel(): void }; onConceptsAdded?: boolean; approveCourse?: boolean; writer?: boolean; codeChecking?: CodeChecking } = {}): Promise<PracticeRig> {
+export async function practiceRig(behaviour: Behaviour = {}, options: { usage?: (f: Fixture) => PlanUsage; schedule?: () => { cancel(): void }; onConceptsAdded?: boolean; approveCourse?: boolean; writer?: boolean; codeChecking?: CodeChecking; figures?: (f: Fixture) => TextFigures } = {}): Promise<PracticeRig> {
   let planner: PracticePlanner | undefined;
   const f = await fixture({}, options.onConceptsAdded === true ? { onConceptsAdded: (s: string) => planner?.conceptsAdded(s) } : {});
   firstRun(f, { cd: "taught" });
@@ -338,6 +339,7 @@ export async function practiceRig(behaviour: Behaviour = {}, options: { usage?: 
     db: f.study.db,
     studyDir: f.study.dir,
     notes: f.notes,
+    ...(options.figures === undefined ? {} : { figures: options.figures(f) }),
     clock: () => f.now.value,
     call: { query: model, tempRoot: f.study.dir, ...(options.codeChecking === undefined ? {} : { codeChecking: options.codeChecking }) },
     page: { fetch: fakePages },

@@ -15,6 +15,9 @@ import { itemScreen } from "../src/core/practice/item-screen.ts";
 import { openDbFile } from "../src/core/db.ts";
 import { MIGRATIONS } from "../src/core/migrations.ts";
 import { tempStudyDir } from "./helpers/temp.ts";
+import type { Figures } from "../src/core/figures/figures.ts";
+import { itemFigures } from "../src/shared/figures.ts";
+import { model, picture, rig } from "./helpers/figures-rig.ts";
 import { answersWithCode } from "../src/shared/practice-lists.ts";
 import { LIST, capstone, goodItem, goodStep1, goodStep2, practiceRig, recipe, startConcept, writtenRig, approvePlan, type Answer, type PracticeRig } from "./helpers/practice-fixture.ts";
 
@@ -581,6 +584,78 @@ test("a ladder planned again keeps the entry's phase and rung number (inside the
     void patchEntry;
     void entriesOf;
   } finally {
+    r.dispose();
+  }
+});
+
+// ---- Figures ---------------------------------------------------------------------------------------------------------
+
+const GIVEN = "![A sorted row of twelve numbered boxes](figure:f1)";
+const WORKED = "![The same row with each halving marked under it](figure:f2)";
+const itemWithFigures = (): Answer =>
+  goodItem({
+    statement: `Given the sorted list below, say how many steps a halving search needs at most, and why.\n\n${GIVEN}`,
+    reference: `Each step halves the range, so at most 4 steps are needed for 12 items: 12 to 6 to 3 to 2 to 1.\n\n${WORKED}`,
+    figures: [
+      { id: "f1", notice: "The twelve boxes are in order from left to right.", details: "12 boxes", hidden: "How many halvings there are." },
+      { id: "f2", notice: "Each row under the list is half of the row above it.", details: "12, 6, 3, 2, 1", hidden: "" },
+    ],
+  });
+
+test("a problem the app writes may have a figure in its statement and one in its solution, drawn before the item is kept", async () => {
+  const m = model((figure) => picture(figure));
+  let figures: Figures | undefined;
+  const r = await practiceRig({ item: () => itemWithFigures() }, { writer: true, figures: (f) => (figures = rig(f.study, f.notes, m).figures) });
+  try {
+    await approvePlan(r);
+    startConcept(r, "cd-03");
+    r.planner.conceptStarted("cd-03");
+    await r.planner.idle();
+    await r.writer.idle();
+    const [item] = itemsOfEntry(db(r), entry(r, "two-pointers").id);
+    assert.ok(item !== undefined && item.content.statement?.endsWith(GIVEN) && item.content.reference?.endsWith(WORKED));
+    assert.deepEqual(figures?.figuresOf(itemFigures(item.id)).map((f) => [f.id, f.state]), [["f1", "drawn"], ["f2", "drawn"]]);
+    const asked = r.model.seen.find((q) => q.prompt.includes('"Two pointers"'))?.prompt ?? "";
+    assert.match(asked, /FIGURES\nA new figure can be drawn for this item\./);
+
+    // The figure writer reads the problem and its solution, knows which is seen when, and draws the solution's figure with the problem's in view.
+    const drawing = (figure: string): string => m.query.seen.find((q) => q.prompt.includes(`(figure:${figure}) of the text`) && !q.prompt.startsWith("You drew"))?.prompt ?? "";
+    assert.match(drawing("f1"), /This text is a Practice problem/);
+    assert.match(drawing("f1"), /Shown after the learner hands in their work:\n\nEach step halves the range/);
+    assert.match(drawing("f1"), /- What must stay hidden: How many halvings there are\./);
+    assert.ok(drawing("f2").includes(picture("f1")));
+
+    // A figure's line in the nudge is refused.
+    const can = { canDraw: true, offers: [] };
+    assert.equal(problemsOf(out(itemWithFigures()), ctx({ figures: can })), "");
+    assert.match(problemsOf(out({ ...itemWithFigures(), nudge: `Look at this.\n\n${GIVEN}` }), ctx({ figures: can })), /A figure's line cannot stand in the nudge, a key point, the answer key or the code/);
+    assert.match(problemsOf(out(itemWithFigures()), ctx()), /No new figure can be drawn now/);
+  } finally {
+    await figures?.stop();
+    r.dispose();
+  }
+});
+
+test("a problem whose figure cannot be drawn is written once more without one", async () => {
+  let figures: Figures | undefined;
+  const r = await practiceRig(
+    { item: (_title, n) => (n === 1 ? itemWithFigures() : goodItem()) },
+    { writer: true, figures: (f) => (figures = rig(f.study, f.notes, model(() => picture("BAD"))).figures) },
+  );
+  try {
+    await approvePlan(r);
+    startConcept(r, "cd-03");
+    r.planner.conceptStarted("cd-03");
+    await r.planner.idle();
+    await r.writer.idle();
+    assert.deepEqual(itemCalls(r), ["item:Two pointers:1", "item:Two pointers:1"]);
+    const [item] = itemsOfEntry(db(r), entry(r, "two-pointers").id);
+    assert.equal(item?.content.statement, goodItem()["statement"]);
+    assert.deepEqual(figures?.figuresOf(itemFigures(item?.id ?? 0)), []);
+    const prompts = r.model.seen.filter((q) => q.prompt.includes('"Two pointers"')).map((q) => q.prompt);
+    assert.match(prompts[1] ?? "", /FIGURES\nNo figure can be drawn now\. Write this item without one\./);
+  } finally {
+    await figures?.stop();
     r.dispose();
   }
 });

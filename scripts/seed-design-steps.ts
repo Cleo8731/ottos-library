@@ -21,7 +21,9 @@ import { askSolution, fileSourceById, insertFileSource, saveFileProblems, setFil
 import type { MaterialUse } from "../src/shared/materials.ts";
 import { withdrawWaiting } from "../src/core/practice/items.ts";
 import { entryByKey, insertEntry, saveBankProblem, saveSource } from "../src/core/practice/store.ts";
-import type { FiguresFile } from "../src/shared/figures.ts";
+import { itemFigures, lessonFigures, questionFigures, type FiguresFile } from "../src/shared/figures.ts";
+import { keepText, type NewKeptFigure } from "../src/core/figures/kept.ts";
+import type { Lesson } from "../src/shared/lesson.ts";
 import type { Note } from "../src/shared/notes.ts";
 import { insertEntry as insertTimetableRow, setTimetable } from "../src/core/timetable/store.ts";
 import { factsFiles, filesKeyOf } from "../src/core/timetable/view.ts";
@@ -804,11 +806,75 @@ async function figures(): Promise<void> {
   };
   writeFileSync(figuresPath(studyDir, id), `${JSON.stringify(file, null, 2)}\n`, "utf8");
   writeFileSync(figureSvgPath(studyDir, id, "f1"), readFileSync(join(import.meta.dirname, "design-figure-ring.svg"), "utf8").trim(), "utf8");
-  db.prepare("INSERT OR REPLACE INTO figure_work (note_id, figure_id, starts, problem, updated_at) VALUES (?, 'f3', 2, ?, ?)").run(id, "The figure writer's drawing did not compile, twice.", at(1));
+  db.prepare("INSERT OR REPLACE INTO figure_work (owner, figure_id, starts, problem, updated_at) VALUES (?, 'f3', 2, ?, ?)").run(id, "The figure writer's drawing did not compile, twice.", at(1));
   db.close();
   const dir = notesDirPath(studyDir);
   await git(dir, ["add", "--", "."]);
   await git(dir, ["commit", "--quiet", "--author=claude-fable-5-2 <model@otto.local>", "-m", "Add figures to the sample note on consistent hashing\n\nWhy: a drawn, a waiting and a failed figure for the screenshots.\nBy: claude-fable-5-2"]);
+}
+
+/**
+ * Figures in what the folder has of a lesson, a Review question and a Practice problem, kept as the app keeps them. The lesson
+ * gets a drawn figure, one not drawn yet and one that could not be drawn; the question and the problem get drawn ones. The
+ * row of boxes is drawn by hand for these pictures.
+ */
+function textFigures(): void {
+  const db = openDummy();
+  const row = readFileSync(join(import.meta.dirname, "design-figure-row.svg"), "utf8").trim();
+  const drawn = { tikz: "\\begin{tikzpicture}\\end{tikzpicture}", by: "claude-opus-5-5", effort: "high", at: at(1) };
+  const figure = (id: string, shows: string, notice: string, svg?: string): NewKeptFigure => ({ figure: { id, shows, notice, claims: [], details: "", ...(svg === undefined ? {} : { drawn }) }, ...(svg === undefined ? {} : { svg }) });
+  const line = (id: string, shows: string): string => `![${shows}](figure:${id})`;
+  const ROW = "A sorted row of eight numbers with the middle one marked";
+
+  const lesson = db.prepare("SELECT id, lesson FROM lessons WHERE state = 'written' ORDER BY id LIMIT 1").get() as { id: number; lesson: string } | undefined;
+  if (lesson !== undefined) {
+    const built = JSON.parse(lesson.lesson) as Lesson;
+    const HALF = "The same row with the left half greyed out";
+    const UNSORTED = "The same numbers out of order, with the middle one marked";
+    let texts = 0;
+    for (const block of built.blocks) {
+      if (block.kind === "text" && texts++ === 0) block.text += `\n\n${line("f1", ROW)}`;
+      if (block.kind === "example" && block.steps[1] !== undefined) block.steps[1].text += `\n\n${line("f2", HALF)}`;
+      if (block.kind === "reveal") block.answer.text += `\n\n${line("f3", UNSORTED)}`;
+    }
+    db.prepare("UPDATE lessons SET lesson = ? WHERE id = ?").run(JSON.stringify(built), lesson.id);
+    const owner = lessonFigures(lesson.id);
+    keepText(db, owner, { subject: "cd", title: built.conceptTitle, about: "A lesson.", text: "" }, [
+      figure("f1", ROW, "The middle item is compared first.", row),
+      figure("f2", HALF, "Half of the row is thrown away."),
+      figure("f3", UNSORTED, "The middle item says nothing about the halves."),
+    ]);
+    db.prepare("INSERT OR REPLACE INTO figure_work (owner, figure_id, starts, problem, updated_at) VALUES (?, 'f3', 2, ?, ?)").run(owner, "The figure writer's drawing did not compile, twice.", at(1));
+  }
+
+  // The question on arrays is one of the Review seed's day.
+  const question = db.prepare("SELECT id, question FROM review_questions WHERE note_id = 'cd-01' AND state = 'ready' ORDER BY id LIMIT 1").get() as { id: number; question: string } | undefined;
+  if (question !== undefined) {
+    const ARRAY = "An array of eight items with the item at position 3 marked";
+    const written = JSON.parse(question.question) as { question: { stem: string } };
+    written.question.stem = `${line("f1", ARRAY)}\n\n${written.question.stem}`;
+    db.prepare("UPDATE review_questions SET question = ? WHERE id = ?").run(JSON.stringify(written), question.id);
+    keepText(db, questionFigures(question.id), { subject: "cd", title: "Array", about: "A Review question.", text: "" }, [figure("f1", ARRAY, "The items stand one after another.", row.replace(">middle<", ">position 3<"))]);
+  }
+
+  // The problem on a cache has an answer key, so a wrong final answer shows its result, with the solution, without a model call.
+  const item = db
+    .prepare("SELECT i.id, i.content FROM practice_items i JOIN practice_entries e ON e.id = i.entry_id WHERE e.title = 'Cache' AND i.state IN ('written', 'started') AND i.spare = 0 ORDER BY i.id LIMIT 1")
+    .get() as { id: number; content: string } | undefined;
+  if (item !== undefined) {
+    const content = JSON.parse(item.content) as { statement: string; reference: string | null };
+    const SLOTS = "A cache drawn as a row of eight slots, with the slot of the key marked";
+    const AFTER = "The same row after the write";
+    content.statement += `\n\n${line("f1", SLOTS)}`;
+    const figures = [figure("f1", SLOTS, "The key has one slot.", row.replace(">middle<", ">the key<"))];
+    if (content.reference !== null) {
+      content.reference += `\n\n${line("f2", AFTER)}`;
+      figures.push(figure("f2", AFTER, "Only the key's slot changed.", row.replace(">middle<", ">written<")));
+    }
+    db.prepare("UPDATE practice_items SET content = ? WHERE id = ?").run(JSON.stringify(content), item.id);
+    keepText(db, itemFigures(item.id), { subject: "sd", title: "Cache", about: "A Practice problem.", text: "" }, figures);
+  }
+  db.close();
 }
 
 /**
@@ -846,6 +912,7 @@ function scheduleArchived(): void {
 export const ownSteps: Record<string, () => void | Promise<void>> = {
   "formula-notes": formulaNotes,
   figures,
+  "text-figures": textFigures,
   "updates-off": updatesOff,
   "schedule-archived": scheduleArchived,
   "zip-intake": zipIntake,

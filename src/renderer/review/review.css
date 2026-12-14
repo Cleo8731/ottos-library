@@ -149,6 +149,13 @@
   margin-top: 14px;
 }
 
+/* A question's figure: its paper is as wide as the drawing and starts where the question's words start, because the quiz's page
+   is far wider than a drawing. */
+.quiz .note-figure {
+  width: fit-content;
+  max-width: 100%;
+}
+
 .quiz-actions {
   margin-top: 18px;
   padding: 14px 0 10px;

@@ -37,6 +37,10 @@ import { PageReads } from "./shapes.ts";
 import { bankOf, brokenOf, entryByKey, hostOf, rungsOf, sourcesOf, type BankRow, type EntryRow } from "./store.ts";
 import { markWeakAnswered, weakForWriter, type WeakForWriter } from "./weak.ts";
 import { WORKSPACE_LABEL } from "../../shared/practice.ts";
+import { itemFigures } from "../../shared/figures.ts";
+import { FIGURE_HOW, NO_FIGURES, askProblems, figureAsksSchema, figuresSection, marksIn, textsIn, type FigureChoices } from "../figures/asks.ts";
+import type { TextFigures } from "../figures/figures.ts";
+import type { KeptText } from "../figures/kept.ts";
 
 // ---- What the writer hands back ---------------------------------------------------------------------
 
@@ -77,6 +81,7 @@ export const itemOutputSchema = z.object({
     })
     .nullable()
     .describe("For an item done in the code box: its parts. Otherwise null."),
+  figures: figureAsksSchema,
 });
 
 export type ItemOutput = z.infer<typeof itemOutputSchema>;
@@ -98,6 +103,8 @@ export interface ItemCheckContext {
   tests?: TestRuns | undefined;
   /** The statement is a problem's saved words, which code puts into the item whatever the writer gives (a problem of the user's own files, or one the user pasted). */
   servesSaved?: boolean;
+  /** Which figures the item may use; without it, none. */
+  figures?: FigureChoices;
 }
 
 /** The bases an item's checks allow (PD-18): each check's key has its own way of being trusted. */
@@ -150,6 +157,16 @@ export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[
   if (ctx.spec.workspace === "outside_site") {
     if (out.codeAnswer === null) problems.push("codeAnswer: this item is done on an outside site, so say whether the answer the learner hands in is code (true) or words, a number or a worked answer (false).");
   } else if (out.codeAnswer !== null) problems.push("codeAnswer: this item is not done on an outside site, so codeAnswer must be null.");
+
+  // A figure's line stands in the statement or in the reference solution.
+  problems.push(
+    ...askProblems(
+      out.figures,
+      [out.statement, out.reference],
+      [{ where: "the nudge, a key point, the answer key or the code", text: textsIn([out.nudge, out.keyPoints, out.costs, out.answerKey, out.code]).join("\n") }],
+      ctx.figures ?? NO_FIGURES,
+    ),
+  );
 
   if (ctx.readFrom !== null) {
     const host = hostOf(ctx.readFrom);
@@ -241,6 +258,7 @@ export const PRACTICE_WRITER_BRIEF = `You are the item writer in a personal stud
 - A problem on an outside site: read its page with read_page and give the statement as the page gives it. Never write an outside problem's statement from memory: code checks that you read the page in this call.
 - A variant keeps the idea and changes the surface: new numbers, a new setting, the question turned around. It is a new problem, never a copy. When a number is the answer, work out the new answer again: with run_code, from the problem's own new figures, and print the result.
 - A problem of the learner's own files that is served as itself is the learner's problem, not yours: the app puts its saved words into the item, so you write the nudge, the key points and the key for it. When the file gave a solution, that is the reference (basis source_solution). When it gave none, the reference is yours: it is the app's own, and the learner is told so. A problem the learner's file only models is a model: write a new problem on its idea, never a copy.
+- A figure is optional in a problem you write. Use one where it belongs naturally in the problem, especially where someone doing this kind of work would expect to be given one. Give the learner the information the problem supplies. Leave them the work the problem asks them to do. If drawing a construction, choosing a layout or finding a value is part of the work, keep that part out of the figure they are given, and say in hidden what that is. For a new version of a problem, use its new values and conditions throughout the figure. A worked solution may have its own figure showing the completed work. ${FIGURE_HOW} A figure's line stands in the statement or in the reference solution, and nowhere else. A problem of an outside site, and a problem of the learner's own files that is served as itself, keeps its own material and has no figure of yours.
 - The minutes are an honest estimate for this user on this rung.
 - The first nudge says what to notice and never the method or the answer.
 - The reference solution is a worked solution. The key points are what any good answer covers, one short sentence each. For open work (a design, an essay, a case analysis) they are what any good answer covers, not one right answer: a different answer that covers them is as good.
@@ -281,7 +299,7 @@ const RUNG_LINE: Record<string, string> = {
 const asContext = (n: WriterNote): NoteContext => n;
 
 /** The request for one item: what code gathered, laid out for the writer. */
-export function practiceWriterPrompt(input: PracticeWriterInput): string {
+export function practiceWriterPrompt(input: PracticeWriterInput, figures: FigureChoices = NO_FIGURES): string {
   const e = input.entry;
   const s = input.spec;
   const parts: string[] = [`Write the next practice item for ${e.kind === "capstone" ? "the capstone" : "the skill"} "${e.title}" in ${input.subject.name}.`];
@@ -362,6 +380,8 @@ export function practiceWriterPrompt(input: PracticeWriterInput): string {
   );
   parts.push(
     "",
+    figuresSection(figures, "item", "FIGURES"),
+    "",
     "ABOUT THE LEARNER",
     input.aboutMe.trim() === "" ? "About me: the learner has not written it yet." : `About me (the learner's words): ${input.aboutMe.trim()}`,
     input.goal.trim() === "" ? "Goals: the learner has not set any." : `Goals (the learner's words, in their order):\n${input.goal.trim()}`,
@@ -381,7 +401,13 @@ export interface WriteItemDeps {
   /** The model-call settings; tests pass a fake `query`. The database and clock are set here. */
   call?: Omit<CallDeps, "db" | "clock">;
   page?: PageDeps;
+  /** The figures service: with it a problem the app writes may have figures, drawn before the item is kept. */
+  figures?: TextFigures;
 }
+
+/** What the figure writer is told about a Practice problem's text. */
+const ITEM_FIGURE_ABOUT =
+  'This text is a Practice problem and, after the line "Shown after the learner hands in their work", its worked solution. A figure in the problem gives what the problem supplies and leaves the learner\'s work undone. A figure in the solution may show the completed work.';
 
 /** The bank problem a spec names (as itself or as a model). */
 function bankProblemOf(spec: ItemSpec, bank: readonly BankRow[]): BankRow | null {
@@ -600,7 +626,7 @@ export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: Item
       return { ok: false, message: `A code item cannot be written yet, because its tests must be run first. ${status.ready ? "The checking container could not be found." : status.text}` };
     }
   }
-  const ctx: ItemCheckContext = {
+  const check: ItemCheckContext = {
     spec: plan.spec,
     readFrom: input.readFrom,
     // Only a problem served as itself has the source's solution as its reference; a variant or a model is the app's own problem.
@@ -613,18 +639,40 @@ export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: Item
   };
   const bankRow = bankProblemOf(plan.spec, bankOf(db, entry.subject ?? ""));
   const attachments = await figureAttachments(deps.studyDir, bankRow);
-  const result = await runModelCall(
-    { ...deps.call, db, clock },
-    {
-      job: "practice_writer",
-      system: withCodeRules(PRACTICE_WRITER_BRIEF, code),
-      prompt: practiceWriterPrompt(input),
-      shape: itemShape(ctx),
-      tools: [...(input.readFrom === null ? [] : [readPageTool(reads, deps.page)]), ...(code?.tools ?? [])],
-      ...(attachments.length === 0 ? {} : { attachments }),
-    },
-  );
+  /** One writing of the item, with the figures it may use. */
+  const write = (choices: FigureChoices) =>
+    runModelCall(
+      { ...deps.call, db, clock },
+      {
+        job: "practice_writer",
+        system: withCodeRules(PRACTICE_WRITER_BRIEF, code),
+        prompt: practiceWriterPrompt(input, choices),
+        shape: itemShape({ ...check, figures: choices }),
+        tools: [...(input.readFrom === null ? [] : [readPageTool(reads, deps.page)]), ...(code?.tools ?? [])],
+        ...(attachments.length === 0 ? {} : { attachments }),
+      },
+    );
+  // Only a problem the app writes has figures of its own: an outside site's problem and one served as itself keep their own material.
+  const figures = input.readFrom === null && input.bank?.asItself !== true ? deps.figures : undefined;
+  const offers = figures?.offers([...(input.concept === null ? [] : [input.concept]), ...input.needs, ...input.prerequisites].map((n) => n.id)) ?? [];
+  let result = await write(figures === undefined ? NO_FIGURES : { canDraw: await figures.ready(), offers });
   if (!result.ok) return { ok: false, message: result.reason, outcome: result.outcome, ...(result.outage === undefined ? {} : { outage: result.outage }) };
+  // A problem cannot be done without its figure, so the figures are drawn before the item is kept.
+  const drawFigures = async (value: ItemOutput) => {
+    const asked = figures?.resolve(value.figures ?? [], marksIn([value.statement, value.reference])) ?? [];
+    if (figures === undefined || asked.length === 0) return { text: null, drawn: [] };
+    const text: KeptText = { subject: entry.subject ?? "", title: entry.title, about: ITEM_FIGURE_ABOUT, text: `${value.statement}\n\nShown after the learner hands in their work:\n\n${value.reference}` };
+    const drawn = await figures.drawNow(text, asked);
+    return drawn === null ? null : { text, drawn };
+  };
+  let itemFiguresDrawn = await drawFigures(result.value);
+  if (itemFiguresDrawn === null) {
+    // A figure that could not be drawn: the item is written once more, this time with no new figure.
+    result = await write({ canDraw: false, offers });
+    if (!result.ok) return { ok: false, message: result.reason, outcome: result.outcome, ...(result.outage === undefined ? {} : { outage: result.outage }) };
+    itemFiguresDrawn = await drawFigures(result.value);
+    if (itemFiguresDrawn === null) return { ok: false, message: "The item's figure could not be drawn.", outcome: "error" };
+  }
   // A problem served as itself is given to the user word for word, whatever the writer gave back; and the source's own solution, when the
   // writer's basis says the reference is it, is that solution as the file words it.
   const served = input.bank?.asItself === true ? input.bank : null;
@@ -637,5 +685,6 @@ export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: Item
   const itemId = insertItem(db, { ...base, content: contentOf(out, plan, read, { source: itemSourceOf(db, entry.subject ?? "", plan, bankRow), figure: served === null ? null : (bankRow?.figureFile ?? null) }), basis: out.basis, referenceBy, author: result.author, callId: result.callId, input }, clock);
   // The findings this item was written to aim at are answered; a finding made while it was being written is not, and the next item meets it.
   if (input.weak.length > 0) markWeakAnswered(db, input.weak.map((w) => w.id), itemId);
+  if (itemFiguresDrawn.text !== null) figures?.keep(itemFigures(itemId), itemFiguresDrawn.text, itemFiguresDrawn.drawn);
   return { ok: true, itemId, callId: result.callId };
 }
