@@ -55,6 +55,14 @@ test("a claim's number is held on one line with the last word of its sentence", 
   assert.equal(keep("This is called **consistent hashing**.⟦c1⟧"), "<strong>hashing</strong>.");
   assert.equal(keep("The answer is **never shared**⟦c1⟧"), "<strong>shared</strong>");
   assert.equal(keep("It is set with `max-age`.⟦c1⟧"), "<code>max-age</code>.", "code is never split");
+  // A full stop inside the bold text: the bold still closes, and the last word is held with the number, still bold.
+  const inBold = render({ body: "Intro. The answer is **never shared.**⟦c1⟧ More.", marks: [mark("c1", "(web: Docs)", "source", "web-01")], sourceNumbers: new Map([["web-01", 1]]) });
+  assert.doesNotMatch(inBold, /\*/, "no asterisk is left in the text");
+  assert.match(inBold, /<strong><span class="claim" data-claim="c1">never <\/span><\/strong><span class="cite-keep"><strong><span class="claim" data-claim="c1">shared\.<\/span><\/strong><sup/);
+  assert.match(inBold, /<\/sup><\/span><span class="own"> More\.<\/span>/);
+  // One bold word: the space before it stays, so the word before is not drawn against it.
+  const oneWord = render({ body: "It is **shared.**⟦c1⟧", marks: [mark("c1", "(web: Docs)", "source", "web-01")], sourceNumbers: new Map([["web-01", 1]]) });
+  assert.match(oneWord, /<span class="claim" data-claim="c1">It is <\/span><span class="cite-keep"><strong><span class="claim" data-claim="c1">shared\.<\/span><\/strong><sup/);
   // A formula that ends the sentence is held whole, and its full stop is still moved into its last box (math-ties.ts).
   const formula = keep("The cost is $n^2$.⟦c1⟧");
   assert.ok(formula.startsWith('<span class="math-tie">') && formula.includes('<span class="math-tail">.</span>'), formula.slice(0, 80));

@@ -48,6 +48,9 @@ const runStart = (id: string): string => `${RUN_START}${id}${RUN_ID_END}`;
 /** The start of a list item or numbered item on a line: a claim's fence goes after it, so the list stays a list. */
 const LIST_LEAD = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/;
 
+/** The marks that close bold, italic or struck text at a sentence's end, when a punctuation mark stands right before them. */
+const CLOSING_AFTER_PUNCTUATION = /[^\s\p{L}\p{N}*_~]([*_~]+)$/u;
+
 /**
  * The note's text for the reader: each claim's sentence fenced, with its anchor replaced
  * by a link whose text is the mark (the reader draws the link as a small superscript). An
@@ -67,7 +70,12 @@ export function withClaimRuns(body: string, marks: readonly ClaimMark[]): string
     if (mark === undefined) {
       out += body.slice(at, span.anchorStart);
     } else {
-      out += `${body.slice(at, start)}${runStart(span.id)}${body.slice(start, span.anchorStart)}${RUN_END}[${escape(mark.text)}](#claim-${span.id})`;
+      // Markdown closes bold or italic text only where the closing marks stand against a word, a space or punctuation. Where
+      // the sentence ends "word.**", the end fence after the marks would leave them as two plain asterisks, so there the
+      // fence goes before them: the sentence then ends inside the bold text, which the reader handles (claim-runs.ts).
+      const sentence = body.slice(start, span.anchorStart);
+      const closing = CLOSING_AFTER_PUNCTUATION.exec(sentence)?.[1] ?? "";
+      out += `${body.slice(at, start)}${runStart(span.id)}${sentence.slice(0, sentence.length - closing.length)}${RUN_END}${closing}[${escape(mark.text)}](#claim-${span.id})`;
     }
     at = span.end;
   }

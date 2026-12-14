@@ -64,21 +64,27 @@ function makeRun(key: string, child: AnyNode, options: RunOptions): AnyNode {
   return run;
 }
 
-/** Emphasis of any kind: its words may be split between two nodes of the same kind. */
-const SPLITTABLE = new Set(["strong", "emphasis", "delete"]);
+/** Emphasis of any kind, and a run made inside it: its words may be split between two nodes of the same kind. */
+const SPLITTABLE = new Set(["strong", "emphasis", "delete", "claimRun"]);
+
+/** Whether a node's last words are the run of the claim `key`: the claim's sentence ended inside this bold or italic text. */
+function endsWithRun(node: AnyNode, key: string): boolean {
+  const last = node.children?.at(-1);
+  return last !== undefined && (runKeys.get(last) === key || (last.type !== "claimRun" && endsWithRun(last, key)));
+}
 
 /**
  * Takes the last word off the end of `children` and returns it: every node back to the last white space. Emphasis is split
  * where the white space is inside it; a formula, code and a link are taken whole. `stopped` is true when white space was
- * found, false when the nodes ran out first.
+ * found, false when the nodes ran out first. `atEnd` is false when words already taken stand after these nodes.
  */
-function takeLastWord(children: AnyNode[]): { kept: AnyNode[]; stopped: boolean } {
+function takeLastWord(children: AnyNode[], atEnd = true): { kept: AnyNode[]; stopped: boolean } {
   const kept: AnyNode[] = [];
   while (children.length > 0) {
     const node = children.pop() as AnyNode;
     if (node.type === "text") {
       // White space between the sentence's end and its number would set the number apart from the word.
-      const value = kept.length === 0 ? (node.value ?? "").replace(/\s+$/, "") : (node.value ?? "");
+      const value = atEnd && kept.length === 0 ? (node.value ?? "").replace(/\s+$/, "") : (node.value ?? "");
       const word = /\S*$/.exec(value)?.[0] ?? "";
       if (word !== "") kept.unshift({ type: "text", value: word });
       if (word.length < value.length) {
@@ -87,7 +93,7 @@ function takeLastWord(children: AnyNode[]): { kept: AnyNode[]; stopped: boolean 
       }
     } else if (SPLITTABLE.has(node.type) && node.children !== undefined) {
       const rest = [...node.children];
-      const inner = takeLastWord(rest);
+      const inner = takeLastWord(rest, atEnd && kept.length === 0);
       if (inner.kept.length > 0) kept.unshift({ ...node, children: inner.kept });
       if (inner.stopped) {
         if (rest.length > 0) children.push({ ...node, children: rest });
@@ -115,8 +121,12 @@ function runsOfParagraph(paragraph: AnyNode, options: RunOptions): void {
       if (sentence?.children !== undefined && runKeys.get(sentence) === node.url.slice("#claim-".length)) {
         const { kept } = takeLastWord(sentence.children);
         sentence.children.push({ type: "citeKeep", data: { hName: "span", hProperties: { className: ["cite-keep"] } }, children: [...kept, node] });
+      } else if (sentence !== undefined && sentence.type !== "link" && endsWithRun(sentence, node.url.slice("#claim-".length))) {
+        // The sentence ended inside bold or italic text, so its span is in there: the last word is taken out of it, still bold.
+        const { kept } = takeLastWord(out);
+        out.push({ type: "citeKeep", data: { hName: "span", hProperties: { className: ["cite-keep"] } }, children: [...kept, node] });
       } else {
-        // The sentence ended inside bold text or a link, so its span is in there: the mark stands after it.
+        // The sentence ended inside a link, so its span is in there: the mark stands after it.
         out.push(node);
       }
       return;
