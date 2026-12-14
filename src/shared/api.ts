@@ -25,6 +25,7 @@ import type { ReviewApi } from "./review-session.ts";
 import type { SettingsApi } from "./settings.ts";
 import type { SignInApi } from "./sign-in.ts";
 import type { StudyRecordApi } from "./study-record.ts";
+import type { ProblemsApi } from "./problems.ts";
 import type { TimetableApi } from "./timetable.ts";
 import type { UpdatesApi } from "./updates.ts";
 
@@ -51,7 +52,7 @@ export interface BackupStatus {
 }
 
 /** What the window can call, as `window.otto`. */
-export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, TimetableApi, SettingsApi, CheckingApi, FinderApi, PracticeApi, PracticeListsApi, PracticeItemApi, PracticeConversationApi, PracticeScheduleApi, GoalsApi, ReviewApi, DictationApi, StudyRecordApi, GitSetupApi, SignInApi, UpdatesApi, FormulaPassApi, FiguresApi {
+export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, TimetableApi, SettingsApi, CheckingApi, FinderApi, PracticeApi, PracticeListsApi, PracticeItemApi, PracticeConversationApi, PracticeScheduleApi, GoalsApi, ReviewApi, DictationApi, StudyRecordApi, ProblemsApi, GitSetupApi, SignInApi, UpdatesApi, FormulaPassApi, FiguresApi {
   getAppInfo(): Promise<AppInfo>;
   /** Zooms the whole page (Electron's page zoom, as Ctrl and plus does): 1 is normal size. The Theme page's size choice calls it. */
   setPageZoom(factor: number): void;

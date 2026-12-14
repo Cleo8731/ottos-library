@@ -41,13 +41,18 @@ test("the report lists a refused answer with its reason and the rewrite's time, 
     logError(study.db, "handler otto:get-note", new Error("no such note"), clock);
 
     const text = problemsText(problemsIn(study.db));
-    assert.match(text, /model call 1 \(teacher, .*\): the tool look_up told the model no\n {4}no such word\n {4}input: \{"word":"heap"\}/);
-    assert.match(text, /model call 1 .*: answer 1 was refused, [\d.]+ min into the call \(9 characters\); the next answer came 1\.0 min later and was accepted\n {4}sum: must be 5, not 6/);
-    assert.match(text, /model call 2 .*: answer 2 was refused, .*; no further answer came\n {4}sum: must be 5, not 7/);
-    assert.match(text, /model call 2 .*: ended as "refused_shape" after [\d.]+ min and 2 answers/);
-    assert.match(text, /lesson_failed\n {4}noteId: n1\n {4}reason: the usage limit/);
-    assert.match(text, /error in handler otto:get-note: no such note\n {4}Error: no such note/);
-    assert.doesNotMatch(text, /lesson_written/);
+    assert.match(text, /Lesson writing: The tool look_up told the model no\.\n {4}no such word\n {4}What the model sent: \{"word":"heap"\}\n {4}Model call 1: /);
+    assert.match(text, /Lesson writing: The model's first answer was refused\.\n {4}sum: must be 5, not 6\n {4}It came [\d.]+ min into the call and was 9 characters long\. The next answer came 1\.0 min later and was accepted\.\n {4}Model call 1: /);
+    assert.match(text, /The model's second answer was refused\.\n {4}sum: must be 5, not 7\n {4}It came .* No further answer came\.\n {4}Model call 2: /);
+    // A call refused twice is told by its two answers, not a third time by its ending.
+    assert.doesNotMatch(text, /no answer the app could use/);
+    assert.match(text, /Learn: Lesson failed\.\n {4}noteId: n1\n {4}reason: the usage limit/);
+    assert.match(text, /The app: no such note\.\n {4}Where: handler otto:get-note\n {4}Error: no such note/);
+    assert.doesNotMatch(text, /Lesson written/);
+
+    // What the page shows: a part of the app, a few words, and the rest under them.
+    const refusedRow = problemsIn(study.db).find((p) => p.what === "The model's first answer was refused" && p.lines[0] === "sum: must be 5, not 6");
+    assert.equal(refusedRow?.where, "Lesson writing");
 
     const times = problemsIn(study.db).map((p) => p.at);
     assert.deepEqual(times, [...times].sort(), "oldest first");

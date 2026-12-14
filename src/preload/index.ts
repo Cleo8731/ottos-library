@@ -17,6 +17,7 @@ import { reviewApi } from "./review.ts";
 import { settingsApi } from "./settings.ts";
 import { signInApi } from "./sign-in.ts";
 import { studyRecordApi } from "./study-record.ts";
+import { problemsApi } from "./problems.ts";
 import { timetableApi } from "./timetable.ts";
 import { updatesApi } from "./updates.ts";
 
@@ -47,6 +48,7 @@ const api: OttoApi = {
   ...checkingApi(ipcRenderer),
   ...dictationApi(ipcRenderer),
   ...studyRecordApi(ipcRenderer),
+  ...problemsApi(ipcRenderer),
   ...finderApi(ipcRenderer),
   ...practiceApi(ipcRenderer),
   ...goalsApi(ipcRenderer),

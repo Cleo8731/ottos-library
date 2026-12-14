@@ -178,19 +178,20 @@ test("Settings is a row of tabs: About you, LLM (the provider, models, the bylin
   }>("src/renderer/settings/SettingsScreen.tsx");
   const html = r.html(createElement(mod.SettingsTabRow, { tab: "llm", onPick: () => undefined }));
   assert.match(html, /role="tablist"/);
-  assert.deepEqual([...html.matchAll(/role="tab"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]), ["About you", "LLM", "Checking code", "Microphone", "Advanced", "Study record", "Installation"]);
+  assert.deepEqual([...html.matchAll(/role="tab"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]), ["About you", "LLM", "Checking code", "Microphone", "Advanced", "Study record", "Installation", "Log"]);
   // Only the open tab is in the Tab order, and it says it is selected.
   assert.match(html, /aria-selected="true" aria-controls="settings-tabpanel" tabindex="0">LLM</);
-  assert.equal([...html.matchAll(/tabindex="-1"/g)].length, 6);
+  assert.equal([...html.matchAll(/tabindex="-1"/g)].length, 7);
   // The arrow keys step along the row and wrap round; Home and End go to the ends; other keys do nothing.
   assert.equal(mod.tabAfterKey("llm", "ArrowRight"), "checking");
   assert.equal(mod.tabAfterKey("llm", "ArrowLeft"), "about");
-  assert.equal(mod.tabAfterKey("about", "ArrowLeft"), "installation");
+  assert.equal(mod.tabAfterKey("about", "ArrowLeft"), "log");
   assert.equal(mod.tabAfterKey("advanced", "ArrowRight"), "record");
   assert.equal(mod.tabAfterKey("record", "ArrowRight"), "installation");
-  assert.equal(mod.tabAfterKey("installation", "ArrowRight"), "about");
+  assert.equal(mod.tabAfterKey("installation", "ArrowRight"), "log");
+  assert.equal(mod.tabAfterKey("log", "ArrowRight"), "about");
   assert.equal(mod.tabAfterKey("microphone", "Home"), "about");
-  assert.equal(mod.tabAfterKey("llm", "End"), "installation");
+  assert.equal(mod.tabAfterKey("llm", "End"), "log");
   assert.equal(mod.tabAfterKey("llm", "Enter"), null);
   // The LLM tab holds the provider, the models, the byline switch and the usage stop; Reading and Appearance are gone.
   const source = await readFile(new URL("../src/renderer/settings/SettingsScreen.tsx", import.meta.url), "utf8");
@@ -255,4 +256,27 @@ test("Settings > About you is one question over a box with the user's words; wha
   const long = r.html(createElement(mod.AboutYouView, { text: "a".repeat(5001) }));
   assert.match(long, /aria-invalid="true"/);
   assert.match(long, /role="alert">About you is 5,001 characters long; it can have at most 5,000\. Please shorten it\./);
+});
+
+test("Settings > Log is one table, newest first: a row is one line, and an expanded row shows its details under it", async () => {
+  const mod = await r.load<{ LogView: ComponentType<Record<string, unknown>>; whenText: (iso: string, now?: Date) => string }>("src/renderer/settings/LogSection.tsx");
+  const problems = [
+    { at: "2026-12-13T10:05:00.000Z", where: "Course planning", what: "The model's first answer was refused", lines: ["sections.3.title: is empty", "Model call 2: a-model, high effort."] },
+    { at: "2026-12-13T09:00:00.000Z", where: "Backups", what: "The disk is full", lines: ["Where: backup"] },
+  ];
+  const props = { problems, onToggle: () => undefined, onAll: () => undefined };
+  const closed = r.html(createElement(mod.LogView, { ...props, open: new Set<string>() }));
+  assert.deepEqual([...closed.matchAll(/<th scope="col"[^>]*>(?:<button.*?<\/button>)?([^<]*)<\/th>/g)].map((m) => m[1]), ["What went wrong", "Where", "When"]);
+  assert.ok(closed.indexOf("first answer was refused") < closed.indexOf("The disk is full"), "in the order given");
+  assert.match(closed, /aria-label="Expand all rows"/);
+  assert.ok(!closed.includes("sections.3.title"), "details stay out of view until a row is expanded");
+  const open = r.html(createElement(mod.LogView, { ...props, open: new Set(["2026-12-13T10:05:00.000Z|Course planning|The model's first answer was refused|0"]) }));
+  assert.match(open, /<td colSpan="3"><p>sections\.3\.title: is empty<\/p><p>Model call 2: a-model, high effort\.<\/p><\/td>/i);
+  assert.ok(!open.includes("Where: backup"));
+  // An empty log is one plain line, and nothing is drawn while the list is read.
+  assert.match(r.html(createElement(mod.LogView, { ...props, problems: [], open: new Set<string>() })), /^<p[^>]*>Nothing has gone wrong\.<\/p>$/);
+  assert.equal(r.html(createElement(mod.LogView, { ...props, problems: null, open: new Set<string>() })), "");
+  // A time from another year says its year.
+  assert.match(mod.whenText("2025-03-04T12:00:00.000Z", new Date("2026-12-13T12:00:00Z")), /2025/);
+  assert.doesNotMatch(mod.whenText("2026-03-04T12:00:00.000Z", new Date("2026-12-13T12:00:00Z")), /2026/);
 });

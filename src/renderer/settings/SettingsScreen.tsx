@@ -12,6 +12,7 @@ import { AboutYouSection } from "./AboutYouSection.tsx";
 import { AdvancedSection } from "./AdvancedSection.tsx";
 import { CheckingSection } from "./CheckingSection.tsx";
 import { DictationSection } from "./DictationSection.tsx";
+import { LogSection } from "./LogSection.tsx";
 import { InstallationSection } from "./InstallationSection.tsx";
 import { ModelsByJob, ModelsByJobView, type ModelsByJobProps } from "./ModelsByJob.tsx";
 import { StudyRecordSection } from "./StudyRecordSection.tsx";
@@ -186,6 +187,7 @@ export const SETTINGS_TABS = [
   { id: "advanced", label: "Advanced" },
   { id: "record", label: "Study record" },
   { id: "installation", label: "Installation" },
+  { id: "log", label: "Log" },
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 
@@ -260,6 +262,7 @@ export function SettingsScreen() {
           {tab === "advanced" && <AdvancedSection />}
           {tab === "record" && <StudyRecordSection />}
           {tab === "installation" && <InstallationSection />}
+          {tab === "log" && <LogSection />}
         </div>
       </div>
     </main>

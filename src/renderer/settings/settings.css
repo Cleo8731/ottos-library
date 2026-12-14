@@ -127,6 +127,68 @@
   border-bottom: 0;
 }
 
+/* ---- Settings > Log: the same box and table. A row is one line: what went wrong takes the room the other two columns
+   leave and is cut short with dots until its row is expanded. ---- */
+
+.settings-log .settings-log-row > .plan-name {
+  /* With no width of its own the cell takes what is left, and its long words cannot widen the table. */
+  max-width: 0;
+}
+
+/* The head's chevron, which expands every row, stands over the rows' own. */
+.settings-log .plan-table :is(.plan-col-name, .plan-name) {
+  padding-left: var(--s3);
+}
+
+.settings-log .settings-log-row .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-log .settings-log-row.is-open .name {
+  overflow: visible;
+  white-space: normal;
+}
+
+.settings-log :is(.settings-log-where, .settings-log-when) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.settings-log .settings-log-when {
+  font-variant-numeric: tabular-nums;
+}
+
+/* An expanded row's details start where its words do, after the room of the chevron, and can be selected to copy. The
+   row and its details read as one: no line parts them. */
+.settings-log .settings-log-row.is-open > * {
+  border-bottom-color: transparent;
+}
+
+.settings-log .settings-log-detail > td {
+  height: auto;
+  padding: 0 var(--s3) var(--s3) var(--name-start);
+  color: var(--ink-2);
+  user-select: text;
+}
+
+.settings-log .settings-log-detail p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.settings-log .settings-log-detail p + p {
+  margin-top: var(--s1);
+}
+
+.settings-log-none {
+  margin: 0;
+  color: var(--ink-2);
+}
+
 /* A job sits one step inside its group. Its name, its tag and its way back share the cell: the way back at the cell's end. */
 .settings-models .plan-table.grouped .plan-item-row > .plan-name {
   padding-left: calc(var(--s3) + var(--s4));
