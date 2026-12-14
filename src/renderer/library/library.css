@@ -1855,6 +1855,35 @@
   margin: 0 0 var(--s3);
 }
 
+/* A course's checking-tools page while its terminal shows: the page is at least as tall as the Library's body, and the terminal,
+   last on the page, takes the height the rest leaves, so it reaches down to the page's bottom edge whatever the window's height
+   (the user, 2026-12-14). In a window too short, the terminal keeps its least height and the body scrolls the page. */
+.lib-page-column.course-page:has(> .tools > .term) {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 100%;
+  padding-bottom: var(--s5);
+}
+
+.lib-page-column.course-page > .tools:has(> .term) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.lib-page-column.course-page > .tools > .term {
+  flex: 1 1 0;
+  min-height: 12rem;
+  max-height: none;
+}
+
+/* A column does not fold the heading's space under it into the next part's space above, as the card's own flow does; the next
+   part's is dropped, so the card's parts stand where they stood before the terminal came. */
+.lib-page-column.course-page > .tools:has(> .term) > h4 + * {
+  margin-top: 0;
+}
+
 /* On a page of its own a course's part needs no line above it, and its name is the page's section heading. */
 .lib-page-column > :is(.tools, .practice, .refine-area) {
   margin-top: 0;

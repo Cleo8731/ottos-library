@@ -57,7 +57,7 @@ export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pau
         {notWritten > 0 && `, ${notWritten} not written yet`}
         {failed.length > 0 && `, ${failed.length} not ready`}
       </p>
-      {/* The written notes fill the bar from the left; the notes being written now follow them, pulsing as the dots of "Being written now" do. */}
+      {/* The written notes fill the bar from the left; the notes being written now follow them in amber, the colour of the dots of "Being written now". */}
       <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={`${percent}% written${now.length > 0 ? `, ${now.length} being written now` : ""}`}>
         <div className="bar-fill" style={{ width: `${items.length === 0 ? 100 : share(written)}%` }} />
         {now.length > 0 && <div className="bar-writing" style={{ width: `${share(now.length)}%` }} />}

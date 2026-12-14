@@ -1,7 +1,7 @@
 // Settings > Log: what went wrong, for finding out later why something failed (the user, 2026-12-13). It is drawn as a terminal's
-// log (the user, 2026-12-14): a dark box of lines, oldest at the top and newest at the bottom, where it opens. Each line is the
-// date and time, the part of the app, and what happened; its details (the reasons an answer was refused, an error's message and
-// where it came from) follow on the lines under it, set in. The list is made in the main process (src/core/problem-report.ts) and
+// log (the user, 2026-12-14): a box of lines that reaches down to the page's bottom edge, oldest at the top and newest at the
+// bottom, where it opens. Each line is the date and time, the part of the app, and what happened, each in its own colour; its
+// details (the reasons an answer was refused, an error's message and where it came from) follow on the lines under it, set in. The list is made in the main process (src/core/problem-report.ts) and
 // read each time the tab opens; nothing here changes the record.
 import { useEffect, useState, type ReactElement } from "react";
 import type { Problem } from "../../shared/problems.ts";

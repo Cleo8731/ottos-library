@@ -1,8 +1,9 @@
 // A terminal in a box (the user, 2026-12-14): for work that runs programs on this computer and prints as it goes, such as building
 // a course's checking container, and for Settings > Log. The lines come one under the other, as a terminal prints them, in a
-// monospace face on a dark ground, with a terminal's colours: a stage in bold blue, the tool's own lines in grey, a green tick when
-// the work is done and a red cross when it stopped. The box is as tall as its lines up to its own height, then it scrolls inside,
-// and it keeps the newest line in view while lines come, unless the user has scrolled up to read.
+// monospace face on a ground of its own, with a terminal's colours (terminal.css): a stage in bold blue, the tool's own lines in
+// grey, a green tick when the work is done and a red cross when it stopped. The box is as tall as its lines up to its own height,
+// or as tall as the page leaves it where a page says so; then it scrolls inside, and it keeps the newest line in view while lines
+// come, unless the user has scrolled up to read.
 import { useLayoutEffect, useRef, type ReactElement, type ReactNode } from "react";
 import type { TermLine } from "../shared/terminal.ts";
 import "./terminal.css";
@@ -23,7 +24,7 @@ interface BoxProps {
   children: ReactNode;
 }
 
-/** The dark box with its scrolling, which a terminal of lines and Settings > Log share. */
+/** The box with its scrolling, which a terminal of lines and Settings > Log share. */
 export function TermBox({ label, running = false, grows, opensAt = "bottom", className, children }: BoxProps): ReactElement {
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(opensAt === "bottom");

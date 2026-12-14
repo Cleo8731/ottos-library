@@ -1,17 +1,25 @@
-/* A terminal in a box (Terminal.tsx): a dark ground and a monospace face, as a terminal is drawn in every look, with a terminal's
-   colours for what each line is. The colours are the box's own and stay the same in both looks, so a stage, a success and a failure
-   read as they do in any terminal. */
+/* A terminal in a box (Terminal.tsx): a ground of its own and a monospace face, with a terminal's colours for what each line is,
+   so a stage, a success and a failure read as they do in any terminal.
+
+   Two sets of colours (the user, 2026-12-14). The light set is the one the looks use: the ground is a shade of the look's own
+   box colour, and the colours are a terminal's, deep enough to read on it. The dark set is for a dark mode: it takes over when
+   the page's root has data-scheme="dark", which no look sets yet. */
 
 .term {
-  --term-bg: #1c1e22;
-  --term-edge: #2e3238;
-  --term-ink: #d5d9de;
-  --term-dim: #8b939c;
-  --term-blue: #7fb4ff;
-  --term-cyan: #6fd3dc;
-  --term-green: #7ddc8a;
-  --term-red: #ff7b72;
-  --term-yellow: #e3c46c;
+  --term-bg: color-mix(in srgb, var(--ink) 4%, var(--pop));
+  --term-edge: var(--edge);
+  --term-ink: var(--ink);
+  --term-dim: var(--ink-2);
+  --term-blue: #0b57d0;
+  --term-cyan: #0b6e80;
+  --term-green: #18794e;
+  --term-red: #c62828;
+  --term-yellow: #8a5700;
+  --term-thumb: var(--hair-strong);
+  --term-focus: var(--focus);
+  /* Selected text is drawn in one ink on a clear blue, whatever its colour was, so every selected line can be read. */
+  --term-sel: #b9d4fa;
+  --term-sel-ink: var(--ink);
 
   box-sizing: border-box;
   max-height: min(60vh, 34rem);
@@ -25,12 +33,44 @@
   color: var(--term-ink);
   font: 400 13px / 1.55 var(--mono);
   font-variant-ligatures: none;
-  scrollbar-color: #4a5058 transparent;
+  user-select: text;
+}
+
+:root[data-scheme="dark"] .term {
+  --term-bg: #1c1e22;
+  --term-edge: #2e3238;
+  --term-ink: #d5d9de;
+  --term-dim: #8b939c;
+  --term-blue: #7fb4ff;
+  --term-cyan: #6fd3dc;
+  --term-green: #7ddc8a;
+  --term-red: #ff7b72;
+  --term-yellow: #e3c46c;
+  --term-thumb: #4a5058;
+  --term-focus: #7fb4ff;
+  --term-sel: #3b6ea8;
+  --term-sel-ink: #ffffff;
+}
+
+.term::selection,
+.term ::selection {
+  background: var(--term-sel);
+  color: var(--term-sel-ink);
 }
 
 .term:focus-visible {
-  outline: 2px solid var(--term-blue);
+  outline: 2px solid var(--term-focus);
   outline-offset: 2px;
+}
+
+/* The box's scroll bar, in the box's own colours and a little in from its rounded ends. */
+.term::-webkit-scrollbar-thumb {
+  background: var(--term-thumb);
+  background-clip: padding-box;
+}
+
+.term::-webkit-scrollbar-track:vertical {
+  margin-block: var(--s1);
 }
 
 .term p {

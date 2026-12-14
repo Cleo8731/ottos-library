@@ -216,6 +216,9 @@
   --warn: #7a4f0d;
   --warn-wash: #fbf3df;
   --warn-edge: #ecd79a;
+  /* What is being made now (a note being written): a solid amber that stands out against the accent and the tray (the user,
+     2026-12-14). */
+  --busy: #e89a0c;
 
   /* ---- Colour: a table row's state, said in a tag after the row's name (.tag, below; design rules, section 0.5). Each
      colour is the one its state has by custom: green for new, blue for changed. The other states share a tag's tones:
@@ -399,6 +402,7 @@
   --warn: #7a5200;
   --warn-wash: color-mix(in srgb, #7a5200 12%, var(--paper));
   --warn-edge: color-mix(in srgb, #7a5200 45%, var(--paper));
+  --busy: #d98c0b;
 
   /* ---- Colour: a table row's state, in its tag: leaf green for new, slate blue for changed, each dark enough to be read
      as small words on its own tint. This look's accent is a green and its "good" a teal, so neither can stand for them. ---- */
@@ -572,6 +576,45 @@ body::before {
 
 ::-webkit-scrollbar-track:horizontal {
   margin-inline: max(var(--r-panel), var(--r-bar));
+}
+
+/* A box that scrolls a table by itself (a tab's box, a table in a window over the app) gives its bar a lane of its own, as a
+   table gives a column (the user, 2026-12-14). A line of a box's outline strength parts the lane from the rows, from the
+   box's top border to its bottom one, and the bar runs inside the lane, a little in from its ends. */
+:is(.plan-box, .window-scroll)::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+
+:is(.plan-box, .window-scroll)::-webkit-scrollbar:vertical {
+  background: linear-gradient(to right, var(--edge) 1px, transparent 1px);
+}
+
+:is(.plan-box, .window-scroll)::-webkit-scrollbar:horizontal {
+  background: linear-gradient(to bottom, var(--edge) 1px, transparent 1px);
+}
+
+:is(.plan-box, .window-scroll)::-webkit-scrollbar-corner {
+  background:
+    linear-gradient(to right, var(--edge) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--edge) 1px, transparent 1px);
+}
+
+/* The thumb is set one pixel further from the lane's line than from the box's edge, so it stands in the middle of the lane. */
+:is(.plan-box, .window-scroll)::-webkit-scrollbar-thumb:vertical {
+  border-width: 3px 3px 3px 4px;
+}
+
+:is(.plan-box, .window-scroll)::-webkit-scrollbar-thumb:horizontal {
+  border-width: 4px 3px 3px;
+}
+
+:is(.plan-box, .window-scroll)::-webkit-scrollbar-track:vertical {
+  margin-block: var(--s1);
+}
+
+:is(.plan-box, .window-scroll)::-webkit-scrollbar-track:horizontal {
+  margin-inline: var(--s1);
 }
 
 /* ---- The panel ---- */

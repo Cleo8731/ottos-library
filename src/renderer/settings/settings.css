@@ -127,15 +127,29 @@
   border-bottom: 0;
 }
 
-/* ---- Settings > Log: a terminal's log (Terminal.tsx, terminal.css). The box takes the window's height under the tabs, and its
-   lines can be selected to copy. A line is the time in grey, the part of the app in cyan and what happened in the box's ink; its
-   details follow on the lines under it, set in and grey. ---- */
+/* ---- Settings > Log: a terminal's log (Terminal.tsx, terminal.css). A line is the time in yellow, the part of the app in cyan
+   and what happened in the box's ink; its details follow on the lines under it, set in and grey. ---- */
 
-.settings-term {
-  max-height: calc(100vh - 230px);
+/* The box reaches down to the page's bottom edge whatever the window's height (the user, 2026-12-14): the panel is a column, the
+   tab's panel takes the height the title and the tabs leave, and the box fills it. In a window too short for a useful box, the
+   box keeps its least height and the page scrolls. */
+.panel:has(> .settings-tabpanel > .settings-term) {
+  --panel-pad-b: var(--s5);
+  display: flex;
+  flex-direction: column;
+}
+
+.panel > .settings-tabpanel:has(> .settings-term) {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+}
+
+.term.settings-term {
+  flex: 1 1 0;
   min-height: 12rem;
+  max-height: none;
   margin-top: 0;
-  user-select: text;
 }
 
 .settings-term .log-entry + .log-entry {
@@ -148,7 +162,7 @@
 }
 
 .settings-term .log-time {
-  color: var(--term-dim);
+  color: var(--term-yellow);
   font-variant-numeric: tabular-nums;
 }
 

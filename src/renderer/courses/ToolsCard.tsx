@@ -74,7 +74,6 @@ export function ToolsCard({ tools, docker, missing = false }: Props) {
         </div>
       )}
       {tools.stage === "pick" && tools.pick !== null && <YesCard tools={tools} docker={docker} />}
-      {tools.log !== null && <Terminal lines={tools.log} running={tools.stage === "downloading" || tools.requests.some((r) => r.adding)} label="What the download printed" />}
       {tools.stage === "nothing" && <p>{tools.note ?? "Running code would not check anything in this course."} Nothing is downloaded.</p>}
       {tools.stage === "declined" && <p className="muted">You did not download the tools for now.</p>}
       {tools.containers.map((c) => (
@@ -84,6 +83,8 @@ export function ToolsCard({ tools, docker, missing = false }: Props) {
         <Request key={r.id} request={r} docker={docker} />
       ))}
       {findAgain && <FindAgain subject={tools.subject} />}
+      {/* Last in the card, so that on the course's page of its own it can reach down to the page's bottom edge (library.css). */}
+      {tools.log !== null && <Terminal lines={tools.log} running={tools.stage === "downloading" || tools.requests.some((r) => r.adding)} label="What the download printed" />}
     </div>
   );
 }

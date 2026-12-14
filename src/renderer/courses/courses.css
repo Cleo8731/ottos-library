@@ -238,25 +238,11 @@
   transition: width var(--dur-slow) var(--ease);
 }
 
-/* The notes being written now: the written notes' blue, lighter, pulsing as the dots beside their names do. */
+/* The notes being written now: solid amber after the written notes, the colour of the dots beside their names. */
 .bar-writing {
   height: 100%;
-  background: var(--blue);
-  opacity: 0.45;
-  animation: breathe-bar 1.6s ease-in-out infinite;
+  background: var(--busy);
   transition: width var(--dur-slow) var(--ease);
-}
-
-@keyframes breathe-bar {
-  50% {
-    opacity: 0.18;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bar-writing {
-    animation: none;
-  }
 }
 
 /* The notes being written now: one head for the list, then each note's name. */
@@ -282,24 +268,13 @@
   padding: 3px 0;
 }
 
+/* A note being written now: a solid amber dot, the colour of its part of the bar. */
 .dot {
+  flex: none;
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--blue);
-  animation: breathe 1.6s ease-in-out infinite;
-}
-
-@keyframes breathe {
-  50% {
-    opacity: 0.3;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dot {
-    animation: none;
-  }
+  background: var(--busy);
 }
 
 /* What "not written yet" means for a course: every concept is in the Library, and a few notes are kept written ahead. */
