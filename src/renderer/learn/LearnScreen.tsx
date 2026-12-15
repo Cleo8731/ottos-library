@@ -19,6 +19,7 @@ import type { LessonHandlers } from "./LessonActions.tsx";
 import { LessonHistory } from "./LessonHistory.tsx";
 import { LessonPage } from "./LessonPage.tsx";
 import { NextLessons } from "./NextLessons.tsx";
+import { useActivity } from "../lifetime/time-count.ts";
 import "./learn.css";
 
 type LearnView = "next" | "outline" | "history";
@@ -75,6 +76,8 @@ export function LearnScreen({ start }: LearnProps = {}) {
   const [outline, setOutline] = useState<LearnOutline | null>(null);
   const [history, setHistory] = useState<HistoryEntry[] | null>(null);
   const [page, setPage] = useState<Page>({ kind: "views" });
+  // A lesson open, a new one or a finished one read again, is time in lessons for Stats.
+  useActivity(page.kind === "lesson" || page.kind === "kept" ? "lesson" : null);
   // The view and the place in Course outline are the app's (lasting.ts), so coming back to Learn finds them as they were.
   const [view, setView] = useLasting<LearnView>("learn/view", "next");
   const [outlineAt, setOutlineAt] = useLasting<OutlineAt | null>("learn/outline-at", null);

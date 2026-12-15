@@ -26,6 +26,7 @@ import { useJudgedAway } from "./judged.ts";
 import { PracticeConversationScreen } from "./PracticeConversation.tsx";
 import { ResultScreen } from "./ResultScreen.tsx";
 import { ResumeNowButton } from "../ResumeNow.tsx";
+import { useActivity } from "../lifetime/time-count.ts";
 import "./practice-page.css";
 
 // ---- What the user last picked, kept in the window's storage (a convenience: storage may be missing) ----------------
@@ -118,6 +119,8 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
   latest.current = { filter };
   // The entry whose result screen is open: leaving the screen any other way (the sidebar) still asks for the entry's next item (PD-17).
   const resultEntry = useRef<number | null>(null);
+  // A problem, its result and the talk after it are time on Practice for Stats.
+  useActivity(opened !== null || result !== null || talking !== null ? "practice" : null);
   resultEntry.current = result === null ? null : result.entryId;
   useEffect(
     () => () => {

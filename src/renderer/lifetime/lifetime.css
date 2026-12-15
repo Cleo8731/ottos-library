@@ -1,4 +1,24 @@
-/* Lifetime stats (LifetimeScreen.tsx): sections of cards, one number to a card, then two tables of the models' calls. */
+/* Stats (LifetimeScreen.tsx): sections of cards, one number to a card; the calendar of study time (ActivityCalendar.tsx), the table
+   of recall on later days, the Library's two pies (NotesPie.tsx), and the two tables of the models' calls. */
+
+/* The colour each chart is drawn in. Glass Workbench has one accent for all of them. Reading Room draws the calendar's views in their
+   modes' colours and All activity in its ink, which belongs to no mode; the depths are in its accent, since a pie's greys already mean
+   Reference and notes in no course, so its hue cannot be a grey. */
+.lifetime-screen {
+  --st-all: var(--blue);
+  --st-lesson: var(--blue);
+  --st-review: var(--blue);
+  --st-practice: var(--blue);
+  --st-depth: var(--blue);
+}
+
+:root[data-theme="reading-room"] .lifetime-screen {
+  --st-all: var(--ink);
+  --st-lesson: var(--m-learn);
+  --st-review: var(--m-review);
+  --st-practice: var(--m-practice);
+  --st-depth: var(--blue);
+}
 
 /* The day the numbers count from, said once under the page's title. */
 .panel .lifetime-since {
@@ -6,14 +26,41 @@
   color: var(--ink-2);
 }
 
-/* The cards: as many to a row as fit, each at least wide enough for a long label on two lines. The cards of one row share its height. */
+/* A tray's width decides how its cards and charts are laid out, so the layout follows the page and not the window. */
+.lifetime-section > .tray {
+  container: stats-tray / inline-size;
+}
+
+/* A sub-heading with its "?" beside it. */
+.panel .lifetime-subhead {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+/* A line that says there is nothing here yet: plain words on the tray. */
+.panel .lifetime-none {
+  margin: 0;
+  padding: 0 var(--s1);
+  color: var(--ink-2);
+}
+
+/* ---- The cards ---- */
+
+/* Four to a row, or two in a narrow tray, so the cards of every section stand in the same columns. The cards of one row share its height. */
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--s2);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+@container stats-tray (width < 46rem) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .stat {
@@ -41,16 +88,312 @@
   font: 400 var(--fs-1) / 1.45 var(--sans);
 }
 
-/* ---- The models' two tables, side by side when they fit ---- */
+/* ---- The calendar ---- */
 
-.lifetime-tables {
+/* Its shades, from nothing to an hour or more, are its hue mixed into the card's own fill: darker on a light card, lighter on a dark one. */
+.cal {
+  --l0: color-mix(in oklab, var(--ink) 7%, var(--pop));
+  --l1: color-mix(in oklab, var(--hue) 34%, var(--pop));
+  --l2: color-mix(in oklab, var(--hue) 56%, var(--pop));
+  --l3: color-mix(in oklab, var(--hue) 78%, var(--pop));
+  --l4: var(--hue);
+  --cal-edge: color-mix(in oklab, var(--ink) 12%, transparent);
+  --cal-hatch: color-mix(in oklab, var(--ink) 24%, var(--pop));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s3);
+}
+
+.cal-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.cal-head select {
+  min-height: 32px;
+  padding: 0 var(--s2);
+}
+
+.cal-room {
+  min-width: 0;
+}
+
+.cal-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  border-radius: var(--r-small);
+}
+
+.cal-grid:focus-visible {
+  outline-offset: 4px;
+}
+
+.cal-strip {
+  display: block;
+  overflow: visible;
+}
+
+/* Month and weekday names: small text. */
+.cal-text {
+  fill: var(--ink-2);
+  font: 400 var(--fs-1) / 1 var(--sans);
+}
+
+.cal-day {
+  stroke: var(--cal-edge);
+  stroke-width: 1;
+}
+
+.cal-l0 {
+  fill: var(--l0);
+  background-color: var(--l0);
+}
+
+.cal-l1 {
+  fill: var(--l1);
+  background-color: var(--l1);
+}
+
+.cal-l2 {
+  fill: var(--l2);
+  background-color: var(--l2);
+}
+
+.cal-l3 {
+  fill: var(--l3);
+  background-color: var(--l3);
+}
+
+.cal-l4 {
+  fill: var(--l4);
+  background-color: var(--l4);
+}
+
+/* Something finished on a day with no time counted. */
+.cal-dot {
+  fill: var(--ink-2);
+  pointer-events: none;
+}
+
+/* Today, the day under the pointer and the day the arrow keys are at: outlines around the square, so its shade still reads. Today's
+   is thin and close; the other two stand off from it. */
+.cal-today {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.25;
+  pointer-events: none;
+}
+
+.cal-hot {
+  fill: none;
+  stroke: var(--ink-2);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.cal-focus {
+  fill: none;
+  stroke: var(--focus);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.cal-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  color: var(--ink-2);
+  font: 400 var(--fs-1) / 1.45 var(--sans);
+}
+
+.cal-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+}
+
+.cal-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.cal-swatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 2.5px;
+  box-shadow: inset 0 0 0 1px var(--cal-edge);
+}
+
+.cal-swatch-dot {
+  background-image: radial-gradient(circle, var(--ink-2) 0 1.6px, transparent 2.2px);
+}
+
+.cal-swatch-uncounted {
+  background: repeating-linear-gradient(-45deg, var(--l0) 0 2px, var(--cal-hatch) 2px 3.4px);
+}
+
+.cal-tip-day {
+  font-weight: 600;
+}
+
+/* ---- Review: the table of recall on later days, and its cards ---- */
+
+/* The table over the cards; in a wide tray, the table in the left half and the cards two across in the right half, so both stand in
+   the page's four columns. */
+.review-pair {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: var(--s2);
 }
 
-/* A table with its own edge, as Practice's links have; its head moves with the page. */
+.recall-table {
+  max-width: 44rem;
+}
+
+@container stats-tray (width >= 60rem) {
+  .review-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .review-pair .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .review-pair .recall-table {
+    max-width: none;
+  }
+}
+
+/* ---- The Library's pies ---- */
+
+/* Side by side in a tray wide enough for two cards of a pie beside its table (each about 31rem: the pie, and a table at least 19rem
+   wide); one over the other below that. */
+.pie-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s2);
+}
+
+@container stats-tray (width >= 66rem) {
+  .pie-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* A pie's fills: neutral greys for notes never asked (Reference) and notes not started or in no course, then the hue from light to full. */
+.pie-card {
+  --p-ref: color-mix(in oklab, var(--ink) 34%, var(--pop));
+  --p-none: color-mix(in oklab, var(--ink) 13%, var(--pop));
+  --p-1: color-mix(in oklab, var(--hue) 40%, var(--pop));
+  --p-2: color-mix(in oklab, var(--hue) 68%, var(--pop));
+  --p-3: var(--hue);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s4);
+  padding: var(--s4);
+}
+
+.pie {
+  flex: none;
+  overflow: visible;
+}
+
+.pie-slice {
+  transition: opacity var(--dur) var(--ease);
+}
+
+/* A line of the card's fill from the centre to the edge parts two slices. */
+.pie-parting {
+  stroke: var(--pop);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.pie-slice.is-quiet {
+  opacity: 0.35;
+}
+
+/* The table takes the room beside the pie, up to a width that keeps each count near its name. */
+.pie-table {
+  width: 100%;
+  max-width: 30rem;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: clip;
+}
+
+.pie-table thead th {
+  position: static;
+}
+
+.pie-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.pie-table :is(.plan-col-name, .plan-name) {
+  padding-left: var(--s3);
+  white-space: nowrap;
+}
+
+.pie-table .num {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pie-table tr.is-hot {
+  --row: color-mix(in srgb, var(--ink) 6%, var(--pop));
+}
+
+.pie-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: var(--s2);
+  border-radius: 3px;
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 12%, transparent);
+  vertical-align: -1px;
+}
+
+.pie-swatch.is-striped {
+  background: repeating-linear-gradient(-45deg, var(--fill) 0 3px, var(--pop) 3px 4.5px);
+}
+
+/* ---- The models' two tables: one over the other, and side by side in a tray wide enough for the model table's five columns ---- */
+
+.lifetime-tables {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s2);
+}
+
+@container stats-tray (width >= 60rem) {
+  .lifetime-tables {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* A table with its own edge, as Practice's links have. The models' tables grow with each model and job, so their heads stay at the
+   top of the page while their rows scroll, going up into the room the page keeps over its title, as Settings' table of models does;
+   the recall table and a pie's table are short, and their heads move with the page. */
 .lifetime-table {
   overflow: clip;
   border: 1px solid var(--hair-strong);
@@ -58,7 +401,11 @@
   background: var(--pop);
 }
 
-.lifetime-table .plan-table thead th {
+.lifetime-tables {
+  --plan-bar-h: calc(-1 * var(--s6));
+}
+
+.recall-table .plan-table thead th {
   position: static;
 }
 
@@ -68,6 +415,10 @@
 
 .lifetime-table .plan-table :is(.plan-col-name, .plan-name) {
   padding-left: var(--s3);
+}
+
+/* A period's name never breaks; a model's or a job's may, so a long one never pushes the numbers out of the box. */
+.recall-table .plan-table :is(.plan-col-name, .plan-name) {
   white-space: nowrap;
 }
 

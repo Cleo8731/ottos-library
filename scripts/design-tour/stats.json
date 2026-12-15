@@ -1,0 +1,9 @@
+[
+ {
+  "name": "stats-page",
+  "about": "Stats with thirteen months of history: the calendars of time spent, the Library's notes by memory and by depth, and Review's retention",
+  "js": "await go('Stats')",
+  "wait": 2500,
+  "scrollAll": true
+ }
+]

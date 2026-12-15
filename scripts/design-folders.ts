@@ -63,6 +63,12 @@ export const DESIGN_FOLDERS: readonly DesignFolder[] = [
     steps: [own("first-run-all"), seed("seed-dev"), seed("seed-review"), seed("seed-practice"), own("full-extras"), own("figures"), own("text-figures"), own("learn-history"), own("learn-deeper")],
     micKey: true,
   },
+  {
+    name: "stats",
+    about: "The full folder with thirteen months of invented history for Stats: time on lessons, Review and Practice on most days, finished lessons, and four concepts with older starts and answers far apart (young, mature and relearning notes)",
+    calls: "1",
+    steps: [own("first-run-all"), seed("seed-dev"), seed("seed-review"), seed("seed-practice"), own("full-extras"), own("learn-history"), own("stats-history")],
+  },
   { name: "graph-large", about: "The Library's graph on a large library: about 300 notes in three courses and their plan sections, a few notes two courses share, some general notes, and a third of the notes not written yet", calls: "1", steps: [own("first-run-all"), own("graph-large")] },
   { name: "lesson-part", about: "Learn with a lesson part-way (one question answered) and the next lessons waiting", calls: "1", steps: [seed("seed-dev"), seed("seed-lesson"), own("learn-next"), own("text-figures")] },
   { name: "lesson-done", about: "Learn with a finished lesson (every question answered) and the next lessons waiting", calls: "1", steps: [seed("seed-dev"), seed("seed-lesson", "--all"), own("learn-next")] },

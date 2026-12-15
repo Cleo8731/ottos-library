@@ -1,13 +1,14 @@
-// Lifetime stats (core/lifetime.ts, renderer/lifetime/): the numbers come from what the record keeps, counted from its first day,
-// and the window's count of time is added by the day and the page, with a guard on each report.
+// Stats (core/lifetime.ts, renderer/lifetime/): the numbers come from what the record keeps, counted from its first day, and the
+// window's count of time is added by the day and the activity, with a guard on each report.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
-import { countTime, lifetimeView, streaks } from "../src/core/lifetime.ts";
+import { countActivity, lifetimeView, streaks } from "../src/core/lifetime.ts";
 import type { LifetimeView } from "../src/shared/lifetime.ts";
 import type { StudyDb } from "../src/core/db.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 import { tempStudy } from "./helpers/temp.ts";
+import { addSubject, ask, startConcept } from "./helpers/review-fixture.ts";
 
 let r: Renderer;
 before(async () => {
@@ -51,22 +52,112 @@ test("a streak is a run of days that follow one another; the current one ends to
   assert.deepEqual(streaks([], "2026-12-09"), { longest: 0, current: 0 });
 });
 
-test("the window's time is added by the day and the page; a report adds at most 30 seconds, and a page the app does not have adds nothing", () => {
+test("the window's time is added by the day and the activity; a report adds at most 30 seconds, and an activity the app does not have adds nothing", () => {
   const study = tempStudy();
   try {
     const db = study.db;
     const clock = () => new Date("2026-12-14T15:00:00.000Z");
-    countTime(db, "review", 15, clock);
-    countTime(db, "review", 15, clock);
-    countTime(db, "review", 600, clock);
-    countTime(db, "learn", 14.6, clock);
-    countTime(db, "nowhere", 15, clock);
-    countTime(db, "learn", -5, clock);
-    const rows = db.prepare("SELECT place, seconds FROM time_studied ORDER BY place").all() as { place: string; seconds: number }[];
-    assert.deepEqual(rows.map((x) => [x.place, x.seconds]), [["learn", 15], ["review", 60]]);
+    countActivity(db, "review", 15, clock);
+    countActivity(db, "review", 15, clock);
+    countActivity(db, "review", 600, clock);
+    countActivity(db, "lesson", 14.6, clock);
+    countActivity(db, "library", 15, clock);
+    countActivity(db, "lesson", -5, clock);
+    const rows = db.prepare("SELECT activity, seconds FROM activity_time ORDER BY activity").all() as { activity: string; seconds: number }[];
+    assert.deepEqual(rows.map((x) => [x.activity, x.seconds]), [["lesson", 15], ["review", 60]]);
     const view = lifetimeView(db, clock);
+    assert.deepEqual(view.time.seconds, { lesson: 15, review: 60, practice: 0 });
     assert.equal(view.time.studying, 75);
-    assert.equal(view.time.inApp, 75);
+    assert.equal(view.time.countedSince, "2026-12-14");
+    assert.deepEqual(view.calendar.map((d) => [d.day, d.seconds.lesson, d.seconds.review]), [["2026-12-14", 15, 60]]);
+  } finally {
+    study.dispose();
+  }
+});
+
+test("a calendar day holds its time and what was finished, and a day studied is one with either; the old count of time on a page is not read", () => {
+  const study = tempStudy();
+  try {
+    const db = study.db;
+    db.prepare("DELETE FROM events").run();
+    event(db, "app_started", "2026-12-12", { version: "0.25.0" });
+    event(db, "app_started", "2026-12-13", { version: "0.26.0" });
+    db.prepare("INSERT INTO time_studied (study_day, place, seconds) VALUES ('2026-12-12', 'library', 90), ('2026-12-13', 'settings', 600)").run();
+    db.prepare("INSERT INTO activity_time (study_day, activity, seconds) VALUES ('2026-12-14', 'practice', 300)").run();
+    event(db, "lesson_finished", "2026-12-14");
+    event(db, "lesson_finished", "2026-12-14");
+    const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
+    assert.equal(view.days.studied, 1);
+    assert.deepEqual(view.calendar, [{ day: "2026-12-14", seconds: { lesson: 0, review: 0, practice: 300 }, lessonsFinished: 2, answers: 0, problemsFinished: 0 }]);
+    assert.deepEqual(view.time.bestDay, { day: "2026-12-14", seconds: 300 });
+    assert.equal(view.time.countedSince, "2026-12-13", "the first day the app was opened in a version that counts time");
+  } finally {
+    study.dispose();
+  }
+});
+
+test("the Library's notes by memory and by depth: Reference is never asked, and each note takes the highest depth any course gives it", () => {
+  const study = tempStudy();
+  try {
+    const db = study.db;
+    addSubject(db, "a");
+    addSubject(db, "b");
+    const note = (id: string): void => void db.prepare("INSERT INTO note_search (id, subject, title, terms, body) VALUES (?, 'a', ?, '', 'words')").run(id, id);
+    for (const id of ["fresh", "learning", "missed", "young", "mature", "reference", "unplanned"]) note(id);
+    const plan = (id: string, subject: string, position: number, depth: "Reference" | "Recognize" | "Understand" | "Apply"): void =>
+      void db
+        .prepare("INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'r', '{}', 'done', '2026-01-01')")
+        .run(subject, `${subject}-${id}`, id, position, id, depth);
+    plan("fresh", "a", 1, "Recognize");
+    plan("fresh", "b", 1, "Apply");
+    plan("reference", "a", 2, "Reference");
+    startConcept(db, "learning", "2026-12-13", { subject: "a", position: 3 });
+    startConcept(db, "missed", "2026-12-01", { subject: "a", position: 4 });
+    ask(db, "missed", "2026-12-02", "pass");
+    ask(db, "missed", "2026-12-10", "miss");
+    startConcept(db, "young", "2026-12-01", { subject: "a", position: 5 });
+    ask(db, "young", "2026-12-02", "pass");
+    startConcept(db, "mature", "2026-01-01", { subject: "a", position: 6, depth: "Apply" });
+    for (const day of ["2026-01-02", "2026-01-06", "2026-01-20", "2026-02-25", "2026-05-20", "2026-11-30"]) ask(db, "mature", day, "pass");
+    const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
+    assert.deepEqual(view.library.memory, { notStarted: 2, learning: 1, relearning: 1, young: 1, mature: 1, reference: 1 });
+    assert.deepEqual(view.library.depths, { Reference: 1, Recognize: 0, Understand: 3, Apply: 2, none: 1 });
+  } finally {
+    study.dispose();
+  }
+});
+
+test("recall on later days counts a note's first answer of a study day after its start, by period, with the recall the model expected", () => {
+  const study = tempStudy();
+  try {
+    const db = study.db;
+    addSubject(db, "a");
+    startConcept(db, "m", "2026-01-01", { subject: "a", position: 1 });
+    for (const day of ["2026-01-02", "2026-01-06", "2026-01-20", "2026-02-25", "2026-05-20"]) ask(db, "m", day, "pass");
+    ask(db, "m", "2026-12-14", "pass");
+    startConcept(db, "y", "2026-12-12", { subject: "a", position: 2 });
+    ask(db, "y", "2026-12-13", "pass");
+    ask(db, "y", "2026-12-14", "idk");
+    ask(db, "y", "2026-12-14", "pass");
+    const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
+    assert.deepEqual(view.review.retention.map((r) => [r.period, r.right, r.total]), [["today", 1, 2], ["week", 2, 3], ["month", 2, 3], ["all", 7, 8]], "the second answer of the day is left out, and I don't know is wrong");
+    const today = view.review.retention[0];
+    assert.ok(today?.expected !== null && today?.expected !== undefined && today.expected > 0 && today.expected < 1);
+  } finally {
+    study.dispose();
+  }
+});
+
+test("a record a few days old shows Today and All time only, since the 7 and 30 days would say the same as All time", () => {
+  const study = tempStudy();
+  try {
+    const db = study.db;
+    addSubject(db, "a");
+    startConcept(db, "y", "2026-12-12", { subject: "a", position: 1 });
+    ask(db, "y", "2026-12-13", "pass");
+    ask(db, "y", "2026-12-14", "idk");
+    const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
+    assert.deepEqual(view.review.retention.map((r) => [r.period, r.right, r.total]), [["today", 0, 1], ["all", 1, 2]]);
   } finally {
     study.dispose();
   }
@@ -97,14 +188,12 @@ test("the numbers count from the record's first day: days studied, Review's answ
 
     const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
     assert.equal(view.since, "2026-12-10");
-    assert.deepEqual([view.days.sinceStart, view.days.opened, view.days.studied, view.days.longestStreak, view.days.currentStreak], [5, 3, 2, 2, 0]);
-    assert.deepEqual(view.days.busiest, { day: "2026-12-11", count: 2 });
-    assert.equal(view.days.weekday, 5, "11 December 2026 is a Friday");
+    assert.deepEqual([view.days.sinceStart, view.days.opened, view.days.studied, view.days.longestStreak, view.days.currentStreak], [4, 3, 2, 2, 0]);
+    assert.equal(view.days.weekday, null, "a Thursday and a Friday tie, so neither is the favourite");
     assert.deepEqual([view.app.opens, view.app.versions, view.app.pagesOpened, view.app.favouritePage], [3, 2, 3, { view: "review", count: 2 }]);
     assert.equal(view.learn.lessonsFinished, 1);
-    // A skipped question is not an answer; an answer left open for an hour counts 15 minutes.
+    // A skipped question is not an answer.
     assert.deepEqual([view.review.answers, view.review.right, view.review.wrong, view.review.dontKnow, view.review.longestRun], [4, 3, 1, 0, 2]);
-    assert.equal(view.review.secondsAnswering, 30 + 900 + 20 + 10);
     assert.deepEqual([view.models.calls, view.models.failed, view.models.inputTokens, view.models.outputTokens, view.models.cacheTokens, view.models.seconds, view.models.longestSeconds], [3, 1, 1110, 255, 500, 690, 600]);
     assert.deepEqual(view.models.busiest, { day: "2026-12-11", count: 2 });
     assert.deepEqual(view.models.byModel.map((m) => [m.name, m.calls, m.seconds]), [["Opus 5.5", 2, 660], ["Sonnet 5.5", 1, 30]]);
@@ -114,18 +203,22 @@ test("the numbers count from the record's first day: days studied, Review's answ
   }
 });
 
-test("the page draws each section as a heading over cards, one number to a card, and the models' tables", async () => {
+test("the page draws each section as a heading over its tray, the cards one number to a card, the Library's pies and the models' tables", async () => {
   const study = tempStudy();
   try {
     const db = study.db;
     event(db, "lesson_finished", "2026-12-12");
     call(db, "teacher", "claude-opus-5-5", "2026-12-12", 125, { input: 1_500_000, output: 4000 });
+    db.prepare("INSERT INTO note_search (id, subject, title, terms, body) VALUES ('n1', 'a', 'One', '', 'words'), ('n2', 'a', 'Two', '', 'words')").run();
     const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
-    const mod = await r.load<{ Stats: ComponentType<{ view: LifetimeView }>; count(n: number): string; duration(s: number): string; hourWords(h: number): string }>("src/renderer/lifetime/LifetimeScreen.tsx");
-    assert.deepEqual([mod.count(1284), mod.count(3_400_000), mod.duration(0), mod.duration(20), mod.duration(2700), mod.duration(12_000), mod.duration(190_800)], ["1,284", "3.4 million", "0 min", "under 1 min", "45 min", "3 h 20 min", "2 days 5 h"]);
-    assert.deepEqual([0, 9, 12, 21].map(mod.hourWords), ["midnight", "9 a.m.", "12 noon", "9 p.m."]);
+    const mod = await r.load<{ Stats: ComponentType<{ view: LifetimeView }>; count(n: number): string; duration(s: number): string }>("src/renderer/lifetime/LifetimeScreen.tsx");
+    assert.deepEqual([mod.count(1284), mod.count(3_400_000), mod.duration(0), mod.duration(20), mod.duration(2700), mod.duration(12_000), mod.duration(190_800)], ["1,284", "3.4 million", "0 min", "Under 1 min", "45 min", "3 h 20 min", "2 days 5 h"]);
     const html = r.html(createElement(mod.Stats, { view }));
-    for (const title of ["Your days", "Time", "Learn", "Review", "Practice", "Library", "Models"]) assert.match(html, new RegExp(`<h2 class="tray-head">${title}`));
+    for (const title of ["Study activity", "Learn", "Review", "Practice", "Library", "App use", "Models"]) assert.match(html, new RegExp(`<h2 class="tray-head">${title}`));
+    assert.match(html, /<button type="button" aria-pressed="true">All activity<\/button>/, "the day's finished lesson gives the calendar a day, so it is drawn with its views");
+    assert.match(html, /Notes <span class="count">\(2\)<\/span>/);
+    assert.match(html, /<th scope="row" class="plan-name"><i class="pie-swatch"[^>]*><\/i>Not started<\/th><td class="num">2<\/td><td class="num">100%<\/td>/);
+    assert.match(html, /No answers on later days yet\./);
     assert.match(html, /<span class="stat-figure">1<\/span><span class="stat-label">Lesson finished<\/span>/);
     assert.match(html, /<span class="stat-figure">1.5 million<\/span><span class="stat-label">Tokens read<\/span>/);
     assert.match(html, /<span class="stat-detail">About 3,000 words<\/span>/);

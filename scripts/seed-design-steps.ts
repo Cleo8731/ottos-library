@@ -1020,7 +1020,59 @@ function scheduleArchived(): void {
   db.close();
 }
 
+/**
+ * Months of invented history for Stats: time on lessons, Review and Practice on most days of the last thirteen months, with gaps and busy
+ * weeks; a finished lesson on some of those days; and four started concepts given an older start and answers far apart, so the
+ * Library's memory breakdown has young, mature and relearning notes and the retention table has every period, with a predicted recall
+ * on every answer, as the app keeps. Numbers come from a fixed
+ * seed, so every run draws the same pictures. Run after the seeds that start the concepts.
+ */
+function statsHistory(): void {
+  const db = openDummy();
+  let state = 20261215;
+  const random = (): number => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648;
+  };
+  const addTime = db.prepare("INSERT INTO activity_time (study_day, activity, seconds) VALUES (?, ?, ?) ON CONFLICT (study_day, activity) DO UPDATE SET seconds = seconds + excluded.seconds");
+  const finished = db.prepare("INSERT INTO events (at, study_day, kind, data) VALUES (?, ?, 'lesson_finished', '{}')");
+  for (let ago = 400; ago >= 0; ago -= 1) {
+    const day = addDays(today, -ago);
+    // A quiet stretch in the spring and fewer days at weekends, so the calendars have gaps and a rhythm.
+    const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
+    const chance = ago > 200 && ago < 230 ? 0.1 : weekday === 0 || weekday === 6 ? 0.45 : 0.8;
+    if (random() > chance) continue;
+    const scale = 0.4 + random() * 1.6;
+    if (random() < 0.5) addTime.run(day, "lesson", Math.round(scale * 900 + random() * 900));
+    if (random() < 0.85) addTime.run(day, "review", Math.round(scale * 600 + random() * 600));
+    if (random() < 0.45) addTime.run(day, "practice", Math.round(scale * 1200 + random() * 1500));
+    if (random() < 0.35) finished.run(`${day}T18:00:00Z`, day);
+  }
+  const answer = db.prepare(
+    "INSERT INTO review_answers (note_id, study_day, shown_at, submitted_at, planned_minutes, time_factors, outcome, predicted_recall) VALUES (?, ?, ?, ?, 1, '{}', ?, ?)",
+  );
+  const started = (db.prepare("SELECT note_id FROM concept_starts ORDER BY note_id LIMIT 4").all() as { note_id: string }[]).map((r) => r.note_id);
+  const histories: { start: number; answers: [number, "pass" | "miss"][] }[] = [
+    { start: 300, answers: [[299, "pass"], [294, "pass"], [280, "pass"], [240, "pass"], [160, "pass"], [40, "pass"]] },
+    { start: 250, answers: [[249, "pass"], [245, "miss"], [244, "pass"], [235, "pass"], [205, "pass"], [120, "pass"]] },
+    { start: 90, answers: [[89, "pass"], [85, "pass"], [72, "pass"], [40, "miss"], [39, "pass"], [30, "pass"]] },
+    { start: 60, answers: [[59, "pass"], [55, "pass"], [44, "pass"], [20, "pass"], [3, "miss"]] },
+  ];
+  started.forEach((noteId, i) => {
+    const h = histories[i];
+    if (h === undefined) return;
+    db.prepare("UPDATE concept_starts SET study_day = ?, started_at = ? WHERE note_id = ?").run(addDays(today, -h.start), at(h.start), noteId);
+    for (const [ago, outcome] of h.answers) answer.run(noteId, addDays(today, -ago), at(ago), at(ago), outcome, 0.7 + random() * 0.25);
+  });
+  // The app keeps the recall it predicted with every answer; the earlier seeds' answers have none, so Expected would show nothing.
+  for (const { id } of db.prepare("SELECT id FROM review_answers WHERE predicted_recall IS NULL AND outcome IN ('pass', 'miss', 'idk')").all() as { id: number }[]) {
+    db.prepare("UPDATE review_answers SET predicted_recall = ? WHERE id = ?").run(0.72 + random() * 0.2, id);
+  }
+  db.close();
+}
+
 export const ownSteps: Record<string, () => void | Promise<void>> = {
+  "stats-history": statsHistory,
   "formula-notes": formulaNotes,
   figures,
   "text-figures": textFigures,

@@ -99,8 +99,8 @@ export function App() {
   }, []);
 
   // The main process is told each page that opens after the first, whichever way the user got there.
-  // Lifetime stats count the time spent in the app, on whichever page is in front.
-  useTimeCount(view);
+  // Stats count the time spent on a lesson, a Review quiz or a Practice problem, while the page that shows it is in front.
+  useTimeCount();
   const told = useRef<View>(view);
   useEffect(() => {
     if (told.current === view) return;

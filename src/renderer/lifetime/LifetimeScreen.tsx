@@ -1,17 +1,27 @@
-// Lifetime stats (the user, 2026-12-14): numbers about all the studying since the library began, for fun. The page is one column of
-// sections, each a heading over a tray of cards; a card is one number, drawn large, with what it counts under it and, now and then,
-// one quiet line that puts the number in context. The models' section ends with two tables, by model and by job.
+// Stats (the user, 2026-12-14, as "Lifetime stats"; renamed and reworked 2026-12-15, drawn with Astra in
+// docs/reviews/stats-consult/): numbers about all the studying since the library began, for fun. The page is one column of sections,
+// each a heading over a tray. Study activity leads with the calendar of study time and the time on lessons, Review and Practice;
+// Review has its table of recall on later days beside its cards, and the Library its two pies of notes. Everywhere else a tray holds
+// cards: one number,
+// drawn large, with what it counts under it and, now and then, one quiet line that puts the number in context. The models' section
+// ends with two tables, by model and by job.
 // The numbers are worked out by the main process when the page opens (core/lifetime.ts); the page reads them again every minute
 // while it is open, so a count it shows does not go stale.
 import { useEffect, useState, type ReactNode } from "react";
 import { HelpTip } from "../HelpTip.tsx";
+import { FloatTip } from "../HoverNote.tsx";
 import { PageTitle } from "../ModeMark.tsx";
 import { PageMessage } from "../PageMessage.tsx";
 import { formatDay } from "../goals/format-day.ts";
 import { VIEW_INFO } from "../views.ts";
-import { IDLE_AFTER_SECONDS, type LifetimeView } from "../../shared/lifetime.ts";
+import { IDLE_AFTER_SECONDS, MATURE_DAYS, type LifetimeView, type RetentionRow } from "../../shared/lifetime.ts";
+import { ActivityCalendar } from "./ActivityCalendar.tsx";
+import { NotesPie, type Slice } from "./NotesPie.tsx";
+import { count, duration, plural, share } from "./words.ts";
 import "../courses/plan-yes.css";
 import "./lifetime.css";
+
+export { count, duration } from "./words.ts";
 
 /** How often the open page reads the numbers again. */
 const REFRESH_MS = 60_000;
@@ -21,34 +31,9 @@ const WORDS_A_PAGE = 300;
 /** Words a token of text stands for, on average, for the line under the tokens written. */
 const WORDS_A_TOKEN = 0.75;
 
-// ---- Numbers in words ----
+const WEEKDAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
 
-/** A count as it is read: "1,284", and "3.4 million" from a million on. */
-export function count(n: number): string {
-  if (n >= 1_000_000) return new Intl.NumberFormat("en", { notation: "compact", compactDisplay: "long", maximumFractionDigits: 1 }).format(n);
-  return Math.round(n).toLocaleString("en");
-}
-
-/** A length of time as it is read: "45 min", "3 h 20 min", "2 days 4 h"; "0 min" for none. */
-export function duration(seconds: number): string {
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return seconds > 0 && minutes === 0 ? "under 1 min" : `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
-  const days = Math.floor(hours / 24);
-  return hours % 24 === 0 ? `${days} days` : `${days} days ${hours % 24} h`;
-}
-
-/** An hour of the clock as it is read: "9 a.m.", "12 noon", "9 p.m.". */
-export function hourWords(hour: number): string {
-  if (hour === 0) return "midnight";
-  if (hour === 12) return "12 noon";
-  return hour < 12 ? `${hour} a.m.` : `${hour - 12} p.m.`;
-}
-
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-const plural = (n: number, one: string, many = `${one}s`): string => `${count(n)} ${n === 1 ? one : many}`;
+const PERIOD_NAME: Record<RetentionRow["period"], string> = { today: "Today", week: "Last 7 days", month: "Last 30 days", all: "All time" };
 
 // ---- The parts ----
 
@@ -71,7 +56,18 @@ function Stat({ figure, label, detail }: StatProps) {
   );
 }
 
-function Section({ title, tip, children, extra }: { title: string; tip?: string; children: ReactNode; extra?: ReactNode }) {
+interface SectionProps {
+  title: string;
+  tip?: string;
+  /** What stands in the tray before its cards: a calendar, a table, pies. */
+  lead?: ReactNode;
+  /** The cards; none leaves the grid out. */
+  children?: ReactNode;
+  /** What stands in the tray after its cards. */
+  extra?: ReactNode;
+}
+
+function Section({ title, tip, lead, children, extra }: SectionProps) {
   return (
     <section className="tray-section lifetime-section" aria-label={title}>
       <h2 className="tray-head">
@@ -79,7 +75,8 @@ function Section({ title, tip, children, extra }: { title: string; tip?: string;
         {tip !== undefined && <HelpTip tip={tip} label={`About ${title.toLowerCase()}`} />}
       </h2>
       <div className="tray">
-        <ul className="stat-grid">{children}</ul>
+        {lead}
+        {children !== undefined && <ul className="stat-grid">{children}</ul>}
         {extra}
       </div>
     </section>
@@ -104,7 +101,7 @@ export function LifetimeScreen() {
   return (
     <main className="screen lifetime-screen">
       <div className="panel panel-pad glass" data-design-rules>
-        <PageTitle mode="lifetime">Lifetime stats</PageTitle>
+        <PageTitle mode="lifetime">Stats</PageTitle>
         {view !== null && view.since === null && <PageMessage title="Nothing is counted yet." />}
         {view !== null && view.since !== null && <Stats view={view} />}
       </div>
@@ -114,36 +111,26 @@ export function LifetimeScreen() {
 
 export function Stats({ view }: { view: LifetimeView }) {
   const { days, app, time, learn, review, practice, library, models } = view;
+  const since = view.since ?? view.today;
   const answered = review.right + review.wrong + review.dontKnow;
   const tokensRead = models.inputTokens + models.cacheTokens;
-  const places = time.byPlace.filter((p) => p.seconds >= 60);
   return (
     <>
-      <p className="lifetime-since">Since {formatDay(view.since ?? view.today)}.</p>
+      <p className="lifetime-since">Since {formatDay(since)}.</p>
 
-      <Section title="Your days">
-        <Stat figure={count(days.sinceStart)} label={days.sinceStart === 1 ? "Day since your library began" : "Days since your library began"} />
-        <Stat figure={count(days.studied)} label={days.studied === 1 ? "Day you studied" : "Days you studied"} detail={days.opened > days.studied ? `The app was open on ${plural(days.opened, "day")}` : null} />
+      <Section
+        title="Study activity"
+        tip={`Study time is the time with a lesson open, a Review quiz under way or a Practice problem open, while the app is in front. It pauses after ${IDLE_AFTER_SECONDS / 60} minutes without using the app. A day counts as studied if it has study time, a finished lesson or problem, or a Review answer. Each study day begins at 4 a.m.`}
+        lead={view.calendar.length === 0 ? <p className="lifetime-none">No study activity yet.</p> : <ActivityCalendar days={view.calendar} today={view.today} since={since} countedSince={time.countedSince} />}
+      >
+        <Stat figure={duration(time.studying)} label="Time studying" detail={time.countedSince !== null && time.countedSince > since ? `Counted since ${formatDay(time.countedSince)}` : null} />
+        <Stat figure={duration(time.seconds.lesson)} label="In lessons" />
+        <Stat figure={duration(time.seconds.review)} label="In Review" />
+        <Stat figure={duration(time.seconds.practice)} label="In Practice" />
+        <Stat figure={count(days.studied)} label={days.studied === 1 ? "Day studied" : "Days studied"} detail={days.weekday === null ? null : `Most often on ${WEEKDAYS[days.weekday] ?? ""}`} />
         <Stat figure={plural(days.currentStreak, "day")} label="Current streak" />
         <Stat figure={plural(days.longestStreak, "day")} label="Longest streak" />
-        {days.busiest !== null && <Stat figure={count(days.busiest.count)} label="Lessons, answers and problems on your busiest day" detail={formatDay(days.busiest.day)} />}
-        {days.weekday !== null && <Stat figure={WEEKDAYS[days.weekday] ?? ""} label="The day of the week you study most" />}
-        {days.hour !== null && <Stat figure={hourWords(days.hour)} label="The hour you study most" />}
-        <Stat figure={count(app.opens)} label={app.opens === 1 ? "Time the app was opened" : "Times the app was opened"} detail={app.versions > 1 ? `In ${count(app.versions)} versions of the app` : null} />
-        <Stat
-          figure={count(app.pagesOpened)}
-          label="Pages opened from the side bar"
-          detail={app.favouritePage === null ? null : `Most often ${VIEW_INFO[app.favouritePage.view as keyof typeof VIEW_INFO]?.label ?? app.favouritePage.view} (${count(app.favouritePage.count)})`}
-        />
-      </Section>
-
-      <Section title="Time" tip={`Counted from version 0.21.0 of the app, while its window is in front and you have used it in the last ${IDLE_AFTER_SECONDS / 60} minutes.`}>
-        <Stat figure={duration(time.studying)} label="Time studying" detail="In Learn, Review, Practice, Explore and the Library" />
-        <Stat figure={duration(time.inApp)} label="Time in the app" detail={time.countedSince === null ? null : `Counted since ${formatDay(time.countedSince)}`} />
-        {time.bestDay !== null && <Stat figure={duration(time.bestDay.seconds)} label="Most time studying in one day" detail={formatDay(time.bestDay.day)} />}
-        {places.map((p) => (
-          <Stat key={p.place} figure={duration(p.seconds)} label={`In ${VIEW_INFO[p.place].label === "Library" ? "the Library" : VIEW_INFO[p.place].label}`} />
-        ))}
+        <Stat figure={duration(time.bestDay?.seconds ?? 0)} label="Most time in one day" detail={time.bestDay === null ? null : formatDay(time.bestDay.day)} />
       </Section>
 
       <Section title="Learn">
@@ -152,37 +139,59 @@ export function Stats({ view }: { view: LifetimeView }) {
         <Stat figure={count(learn.lessonsWritten)} label={learn.lessonsWritten === 1 ? "Lesson written for you" : "Lessons written for you"} />
       </Section>
 
-      <Section title="Review">
-        <Stat figure={count(review.answers)} label={review.answers === 1 ? "Question answered" : "Questions answered"} detail={answered === 0 ? null : `${count(review.right)} right, ${count(review.wrong)} wrong, ${count(review.dontKnow)} “I don't know”`} />
-        {answered > 0 && <Stat figure={`${Math.round((review.right / answered) * 100)}%`} label="Answered right" />}
-        <Stat figure={count(review.longestRun)} label="Most right answers in a row" />
-        <Stat figure={count(review.quizzes)} label={review.quizzes === 1 ? "Quiz started" : "Quizzes started"} />
-        <Stat figure={duration(review.secondsAnswering)} label="Time spent answering" />
-        <Stat figure={count(review.questionsWritten)} label={review.questionsWritten === 1 ? "Question written for you" : "Questions written for you"} />
-        <Stat figure={count(review.replies)} label="Replies while talking it through" />
-        <Stat figure={count(review.reteaches)} label={review.reteaches === 1 ? "Re-teach finished" : "Re-teaches finished"} />
-      </Section>
+      <Section
+        title="Review"
+        lead={
+          <div className="review-pair">
+            <div>
+              <RecallTable rows={review.retention} />
+            </div>
+            <ul className="stat-grid">
+              <Stat
+                figure={count(review.answers)}
+                label={review.answers === 1 ? "Question answered" : "Questions answered"}
+                detail={answered === 0 ? null : `${count(review.right)} right (${share(review.right, answered, 1)}), ${count(review.wrong)} wrong, ${count(review.dontKnow)} “I don't know”`}
+              />
+              <Stat figure={count(review.longestRun)} label="Most right answers in a row" />
+              <Stat figure={count(review.quizzes)} label={review.quizzes === 1 ? "Quiz started" : "Quizzes started"} />
+              <Stat figure={count(review.questionsWritten)} label={review.questionsWritten === 1 ? "Question written for you" : "Questions written for you"} />
+              <Stat figure={count(review.replies)} label={review.replies === 1 ? "Reply while talking it through" : "Replies while talking it through"} />
+              <Stat figure={count(review.reteaches)} label={review.reteaches === 1 ? "Re-teach finished" : "Re-teaches finished"} />
+            </ul>
+          </div>
+        }
+      />
 
       <Section title="Practice">
         <Stat figure={count(practice.finished)} label={practice.finished === 1 ? "Problem finished" : "Problems finished"} />
-        <Stat figure={count(practice.solved)} label="Solved on your own" detail={practice.withHelp > 0 ? `${count(practice.withHelp)} more with help` : null} />
+        <Stat figure={count(practice.solved)} label="Solved on your own" />
+        <Stat figure={count(practice.withHelp)} label="Solved with help" />
         <Stat figure={count(practice.missed)} label="Missed" />
         <Stat figure={count(practice.hints)} label={practice.hints === 1 ? "Hint asked for" : "Hints asked for"} />
-        <Stat figure={duration(practice.minutes * 60)} label="Time on problems" />
         <Stat figure={count(practice.problemsWritten)} label={practice.problemsWritten === 1 ? "Problem written for you" : "Problems written for you"} />
-        <Stat figure={count(practice.conversations)} label="Talks about a problem" />
+        <Stat figure={count(practice.conversations)} label={practice.conversations === 1 ? "Talk about a problem" : "Talks about a problem"} />
       </Section>
 
-      <Section title="Library">
+      <Section title="Library" lead={<NotePies view={view} />}>
         <Stat figure={count(library.courses)} label={library.courses === 1 ? "Course" : "Courses"} />
         <Stat figure={count(library.goals)} label={library.goals === 1 ? "Goal" : "Goals"} />
-        <Stat figure={count(library.notes)} label={library.notes === 1 ? "Note" : "Notes"} />
         <Stat figure={count(library.words)} label="Words in your notes" detail={library.words >= WORDS_A_PAGE ? `About ${plural(Math.round(library.words / WORDS_A_PAGE), "page")} of a book` : null} />
         <Stat figure={count(library.notesWritten)} label={library.notesWritten === 1 ? "Note written for you" : "Notes written for you"} />
         <Stat figure={count(library.notesOpened)} label={library.notesOpened === 1 ? "Note opened" : "Notes opened"} />
         <Stat figure={count(library.figures)} label={library.figures === 1 ? "Figure drawn" : "Figures drawn"} />
         <Stat figure={count(library.files)} label={library.files === 1 ? "File given to your courses" : "Files given to your courses"} />
-        <Stat figure={count(library.containers)} label={library.containers === 1 ? "Checking container built" : "Checking containers built"} />
+        <Stat figure={count(library.containers)} label={library.containers === 1 ? "Container the app built" : "Containers the app built"} />
+      </Section>
+
+      <Section title="App use">
+        <Stat figure={count(days.sinceStart)} label={days.sinceStart === 1 ? "Day since your library began" : "Days since your library began"} />
+        <Stat figure={count(days.opened)} label={days.opened === 1 ? "Day the app was opened" : "Days the app was opened"} />
+        <Stat figure={count(app.opens)} label={app.opens === 1 ? "Time the app was opened" : "Times the app was opened"} detail={app.versions > 1 ? `In ${count(app.versions)} versions of the app` : null} />
+        <Stat
+          figure={count(app.pagesOpened)}
+          label={app.pagesOpened === 1 ? "Page opened from the side bar" : "Pages opened from the side bar"}
+          detail={app.favouritePage === null ? null : `Most often ${VIEW_INFO[app.favouritePage.view as keyof typeof VIEW_INFO]?.label ?? app.favouritePage.view} (${count(app.favouritePage.count)})`}
+        />
       </Section>
 
       <Section title="Models" extra={<ModelTables view={view} />}>
@@ -190,8 +199,133 @@ export function Stats({ view }: { view: LifetimeView }) {
         <Stat figure={count(tokensRead)} label="Tokens read" detail={models.cacheTokens > 0 ? `${count(models.cacheTokens)} of them through the cache` : null} />
         <Stat figure={count(models.outputTokens)} label="Tokens written" detail={models.outputTokens > 0 ? `About ${count(Math.round(models.outputTokens * WORDS_A_TOKEN))} words` : null} />
         <Stat figure={duration(models.seconds)} label="Time the models worked" detail={models.longestSeconds > 0 ? `Longest call: ${duration(models.longestSeconds)}` : null} />
-        {models.busiest !== null && <Stat figure={count(models.busiest.count)} label="Calls on the busiest day" detail={formatDay(models.busiest.day)} />}
+        {models.busiest !== null && <Stat figure={count(models.busiest.count)} label={models.busiest.count === 1 ? "Call on the busiest day" : "Calls on the busiest day"} detail={formatDay(models.busiest.day)} />}
       </Section>
+    </>
+  );
+}
+
+/** Recall on later days, by period, with what the model expected: the head of Review's tray. */
+function RecallTable({ rows }: { rows: RetentionRow[] }) {
+  const heading = (
+    <h3 className="tray-group-title lifetime-subhead">
+      Recall on later days
+      <HelpTip tip="Your first answer to each note on a study day after the one it was started. A second answer that day is not counted, and “I don't know” counts as wrong." label="About recall on later days" />
+    </h3>
+  );
+  if (rows.every((r) => r.total === 0)) {
+    return (
+      <>
+        {heading}
+        <p className="lifetime-none">No answers on later days yet.</p>
+      </>
+    );
+  }
+  return (
+    <>
+      {heading}
+      <div className="lifetime-table recall-table">
+        <table className="plan-table">
+          <thead>
+            <tr>
+              <th scope="col" className="plan-col-name">
+                Period
+              </th>
+              <th scope="col" className="num">
+                Answers
+              </th>
+              <th scope="col" className="num">
+                Right
+              </th>
+              <th scope="col" className="num">
+                % right
+              </th>
+              <th scope="col" className="num">
+                <span className="plan-col-title">
+                  Expected
+                  <FloatTip tip="The average chance of a right answer that the memory model gave just before these answers." label="About expected" />
+                </span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.period}>
+                <th scope="row" className="plan-name">
+                  {PERIOD_NAME[r.period]}
+                </th>
+                <td className="num">{count(r.total)}</td>
+                <td className="num">{count(r.right)}</td>
+                <td className="num">{share(r.right, r.total, 1)}</td>
+                <td className="num">{r.expected === null ? "—" : share(r.expected, 1, 1)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+/** The Library's notes by Review status and by depth: two pies under one count of the notes. */
+function NotePies({ view }: { view: LifetimeView }) {
+  const { notes, memory, depths } = view.library;
+  if (notes === 0) return <p className="lifetime-none">No notes yet.</p>;
+  const status: Slice[] = [
+    { key: "reference", name: "Reference", count: memory.reference, fill: "ref" },
+    { key: "not-started", name: "Not started", count: memory.notStarted, fill: "none" },
+    { key: "awaiting", name: "Awaiting first review", count: memory.learning, fill: "1" },
+    { key: "missed", name: "Missed last time", count: memory.relearning, fill: "2", striped: true },
+    { key: "young", name: `Right, lasts under ${MATURE_DAYS} days`, count: memory.young, fill: "2" },
+    { key: "mature", name: `Right, lasts ${MATURE_DAYS}+ days`, count: memory.mature, fill: "3" },
+  ];
+  const depth: Slice[] = [
+    { key: "reference", name: "Reference", count: depths.Reference, fill: "ref" },
+    { key: "recognize", name: "Recognize", count: depths.Recognize, fill: "1" },
+    { key: "understand", name: "Understand", count: depths.Understand, fill: "2" },
+    { key: "apply", name: "Apply", count: depths.Apply, fill: "3" },
+    ...(depths.none > 0 ? [{ key: "none", name: "In no course", count: depths.none, fill: "none" } as const] : []),
+  ];
+  return (
+    <>
+      <h3 className="tray-group-title">
+        Notes <span className="count">({count(notes)})</span>
+      </h3>
+      <div className="pie-pair">
+        <NotesPie
+          title="Review status"
+          hue="--st-review"
+          slices={status}
+          tip={
+            <>
+              <span className="tip-line">After a right answer, a note lasts as long as it should keep at least a 90% chance of a right answer.</span>
+              <span className="tip-line">A wrong answer or “I don't know” puts a note in Missed last time. Review never asks about a Reference note.</span>
+            </>
+          }
+        />
+        <NotesPie
+          title="Depth"
+          hue="--st-depth"
+          slices={depth}
+          tip={
+            <>
+              <span className="tip-line">Each note counts once, at the highest depth any of its courses asks for.</span>
+              <span className="tip-line">
+                <b>Reference:</b> you look it up when you need it.
+              </span>
+              <span className="tip-line">
+                <b>Recognize:</b> you can say what it is.
+              </span>
+              <span className="tip-line">
+                <b>Understand:</b> you can explain how and why.
+              </span>
+              <span className="tip-line">
+                <b>Apply:</b> you can use it on new problems.
+              </span>
+            </>
+          }
+        />
+      </div>
     </>
   );
 }

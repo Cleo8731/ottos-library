@@ -35,7 +35,7 @@ import type { UpdatesApi } from "./updates.ts";
 export const MODES = ["review", "practice", "learn", "explore", "library"] as const;
 export type Mode = (typeof MODES)[number];
 
-/** Everything the sidebar can open: Home, the five modes, Goals, Lifetime stats, Theme and Settings. The courses are in the Library. */
+/** Everything the sidebar can open: Home, the five modes, Goals, Stats, Theme and Settings. The courses are in the Library. */
 export type View = "home" | Mode | "goals" | "lifetime" | "theme" | "settings";
 export const VIEWS: readonly View[] = ["home", ...MODES, "goals", "lifetime", "theme", "settings"];
 

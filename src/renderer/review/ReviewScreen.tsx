@@ -9,6 +9,7 @@ import type { Response } from "../../shared/lesson.ts";
 import type { OpenReviewOptions, ReviewView, SkippedNotice } from "../../shared/review-session.ts";
 import { useActions } from "../lasting.ts";
 import { useShowTargets } from "../retention-targets.ts";
+import { useActivity } from "../lifetime/time-count.ts";
 import { ConversationScreen } from "./Conversation.tsx";
 import { MinutesNeeded, REVIEW_MINUTES_SAVED } from "./DailyReviewTime.tsx";
 import { EndCard } from "./EndCard.tsx";
@@ -24,11 +25,16 @@ interface Props {
   onHome: () => void;
 }
 
+/** The views of a quiz under way, as Stats counts time on Review. */
+const QUIZ_KINDS: ReadonlySet<ReviewView["kind"]> = new Set(["quiz", "review", "conversation", "reteach"]);
+
 export function ReviewScreen({ intent, onHome }: Props): ReactElement {
   const [view, setView] = useState<ReviewView | null>(null);
   const [skipped, setSkipped] = useState<SkippedNotice | null>(null);
   const [today, setToday] = useState("");
   const showTargets = useShowTargets();
+  // A quiz's questions, its feedback, talking it through and a re-teach are time on Review for Stats.
+  useActivity(view !== null && QUIZ_KINDS.has(view.kind) ? "review" : null);
   // The latest view, for the callbacks that outlive a render (the change listener, the cleanup).
   const latest = useRef<ReviewView | null>(null);
   latest.current = view;

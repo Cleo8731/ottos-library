@@ -1667,4 +1667,20 @@ export const MIGRATIONS: readonly Migration[] = [
                  WHERE pc.note_id = lessons.note_id AND pc.status <> 'dropped' ORDER BY pc.position, s.position LIMIT 1);
     `,
   },
+  {
+    version: 53,
+    name: "Time spent doing something, for Stats",
+    sql: `
+      -- How long the learner spent doing something, by study day: seconds with a lesson open (lesson), a Review quiz under way
+      -- (review) or a Practice problem open (practice), while the window has the focus and the learner has acted lately
+      -- (lifetime.ts). It takes the place of time_studied, which counted the page in front and is no longer written or read (the
+      -- user, 2026-12-15); its rows stay in the record.
+      CREATE TABLE activity_time (
+        study_day TEXT NOT NULL,
+        activity TEXT NOT NULL CHECK (activity IN ('lesson', 'review', 'practice')),
+        seconds INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (study_day, activity)
+      );
+    `,
+  },
 ];

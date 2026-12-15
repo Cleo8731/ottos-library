@@ -1,36 +1,51 @@
-// Lifetime stats (shared/lifetime.ts): every number is worked out from the study record when the page asks, so nothing is kept
-// twice and the numbers count from the record's first day. The record's log of events is never pruned, nor are its model calls,
-// its answers and its attempts, which is what makes that possible.
+// Stats (shared/lifetime.ts): every number is worked out from the study record when the page asks, so nothing is kept twice and
+// the numbers count from the record's first day. The record's log of events is never pruned, nor are its model calls, its answers
+// and its attempts, which is what makes that possible.
 //
-// The time spent in the app is the one thing the record did not keep. From version 0.21.0 the window counts it (the user,
-// 2026-12-14): every TIME_TICK_SECONDS, while the window is in front, is not hidden and has had a key, a press, a scroll or a move
-// of the pointer in the last IDLE_AFTER_SECONDS, it adds the seconds since its last report to the page in front. The main process
-// takes at most twice the tick from one report, a guard against a report that counts a gap twice.
+// The time spent doing something is the one thing the record did not keep. From version 0.26.0 the window counts it (the user,
+// 2026-12-15, in place of the time on each page counted from 0.21.0): every TIME_TICK_SECONDS, while a lesson is open, a Review
+// quiz is under way or a Practice problem is open, and the window is in front, is not hidden and has had a key, a press, a scroll
+// or a move of the pointer in the last IDLE_AFTER_SECONDS, it adds the seconds since its last report to that activity. The main
+// process takes at most twice the tick from one report, a guard against a report that counts a gap twice.
 import { modelName } from "../shared/byline.ts";
-import { STUDY_PLACES, TIME_TICK_SECONDS, type DayCount, type JobTally, type LifetimeView, type ModelTally } from "../shared/lifetime.ts";
-import { VIEWS, type View } from "../shared/api.ts";
+import { DEPTHS, type Depth } from "../shared/courses.ts";
+import {
+  ACTIVITIES,
+  MATURE_DAYS,
+  TIME_TICK_SECONDS,
+  type Activity,
+  type CalendarDay,
+  type DayCount,
+  type DepthCounts,
+  type JobTally,
+  type LifetimeView,
+  type MemoryCounts,
+  type ModelTally,
+  type RetentionRow,
+} from "../shared/lifetime.ts";
 import { JOB_INFO } from "./calls/jobs.ts";
 import { systemClock, type Clock } from "./clock.ts";
 import type { StudyDb } from "./db.ts";
+import { dayNumber } from "./review/days.ts";
+import { currentFit } from "./review/fit.ts";
+import { loadHistories, memoryOf, movesOf } from "./review/history.ts";
+import { dueDay, recallOn, type ConceptMemory } from "./review/memory.ts";
 import { studyDayOf } from "./study-day.ts";
 
 /** The most one report may add: twice the tick, so a late timer is not lost and a doubled one cannot run up hours. */
 const MOST_IN_ONE_REPORT = TIME_TICK_SECONDS * 2;
 
-/**
- * The longest a Review answer counts for: a question left open while the user is away should not add hours. The longest real
- * answer measured was under 5 minutes (the dummy record and the planning test's record, 2026-12-14); 15 minutes is well above it.
- */
-const LONGEST_ANSWER_SECONDS = 15 * 60;
-
 /** The events that count as something studied: a lesson finished, a Review answer and a Practice problem finished. */
 const STUDY_EVENTS = ["lesson_finished", "review_answered", "practice_item_finished"] as const;
 
-/** Adds the seconds the window counted on a page to today's count for that page. */
-export function countTime(db: StudyDb, place: string, seconds: number, clock: Clock = systemClock): void {
-  if (!(VIEWS as readonly string[]).includes(place) || !Number.isFinite(seconds) || seconds <= 0) return;
+/** The recall at which a memory's days are read for the Library's breakdown: Anki's 90%. */
+const HELD_RECALL = 0.9;
+
+/** Adds the seconds the window counted on an activity to today's count for it. */
+export function countActivity(db: StudyDb, activity: string, seconds: number, clock: Clock = systemClock): void {
+  if (!(ACTIVITIES as readonly string[]).includes(activity) || !Number.isFinite(seconds) || seconds <= 0) return;
   const add = Math.min(Math.round(seconds), MOST_IN_ONE_REPORT);
-  db.prepare("INSERT INTO time_studied (study_day, place, seconds) VALUES (?, ?, ?) ON CONFLICT (study_day, place) DO UPDATE SET seconds = seconds + excluded.seconds").run(studyDayOf(clock()), place, add);
+  db.prepare("INSERT INTO activity_time (study_day, activity, seconds) VALUES (?, ?, ?) ON CONFLICT (study_day, activity) DO UPDATE SET seconds = seconds + excluded.seconds").run(studyDayOf(clock()), activity, add);
 }
 
 const one = (db: StudyDb, sql: string, ...args: (string | number)[]): number => {
@@ -77,37 +92,35 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
 
   // ---- Days: when something was studied ----
   const marks = STUDY_EVENTS.map(() => "?").join(", ");
-  const studied = db.prepare(`SELECT at, study_day FROM events WHERE kind IN (${marks})`).all(...STUDY_EVENTS) as { at: string; study_day: string }[];
-  const timeRows = db.prepare("SELECT study_day, place, seconds FROM time_studied").all() as { study_day: string; place: View; seconds: number }[];
-  const studyMinuteDays = timeRows.filter((r) => STUDY_PLACES.includes(r.place) && r.seconds >= 60).map((r) => r.study_day);
-  const studyDays = [...new Set([...studied.map((e) => e.study_day), ...studyMinuteDays])];
+  // A day studied is one with time spent on a lesson, Review or Practice, or with something finished: the calendar marks the same days.
+  const studied = db.prepare(`SELECT DISTINCT study_day FROM events WHERE kind IN (${marks})`).all(...STUDY_EVENTS) as { study_day: string }[];
+  const activityRows = db.prepare("SELECT study_day, activity, seconds FROM activity_time").all() as { study_day: string; activity: Activity; seconds: number }[];
+  const byDay = new Map<string, number>();
+  for (const r of activityRows) byDay.set(r.study_day, (byDay.get(r.study_day) ?? 0) + r.seconds);
+  const studyDays = [...new Set([...studied.map((e) => e.study_day), ...[...byDay].filter(([, sec]) => sec > 0).map(([day]) => day)])];
   const run = streaks(studyDays, today);
-  const busiestDay = most(studied.map((e) => e.study_day));
-  const weekday = most(studied.map((e) => new Date(`${e.study_day}T12:00:00Z`).getUTCDay()));
-  const hour = most(studied.map((e) => new Date(e.at).getHours()));
+  // A weekday counts as the favourite only when no other has as many days.
+  const weekdays = studyDays.map((day) => new Date(`${day}T12:00:00Z`).getUTCDay());
+  const weekday = most(weekdays);
+  const tied = weekday !== null && new Set(weekdays.filter((w) => weekdays.filter((x) => x === w).length === weekday.count)).size > 1;
+  const favouriteWeekday = weekday === null || tied ? null : weekday.value;
 
   // ---- The app ----
   const favourite = db.prepare("SELECT json_extract(data, '$.view') AS view, COUNT(*) AS n FROM events WHERE kind = 'view_opened' GROUP BY view ORDER BY n DESC, view LIMIT 1").get() as { view: string | null; n: number } | undefined;
 
   // ---- Time ----
-  const byPlace = new Map<View, number>();
-  const byDay = new Map<string, number>();
-  for (const r of timeRows) {
-    byPlace.set(r.place, (byPlace.get(r.place) ?? 0) + r.seconds);
-    if (STUDY_PLACES.includes(r.place)) byDay.set(r.study_day, (byDay.get(r.study_day) ?? 0) + r.seconds);
-  }
+  const seconds: Record<Activity, number> = { lesson: 0, review: 0, practice: 0 };
+  for (const r of activityRows) seconds[r.activity] += r.seconds;
   const bestDay = [...byDay].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
-  const firstCounted = db.prepare("SELECT MIN(study_day) AS day FROM time_studied").get() as { day: string | null };
+  const countedSince = [firstCountingDay(db), ...activityRows.map((r) => r.study_day)].filter((d): d is string => d !== null).sort()[0] ?? null;
 
   // ---- Review ----
-  const answers = db.prepare("SELECT outcome, shown_at, submitted_at FROM review_answers WHERE outcome IN ('pass', 'miss', 'idk') AND key_wrong = 0 ORDER BY COALESCE(submitted_at, shown_at), id").all() as { outcome: "pass" | "miss" | "idk"; shown_at: string; submitted_at: string | null }[];
+  const answers = db.prepare("SELECT outcome FROM review_answers WHERE outcome IN ('pass', 'miss', 'idk') AND key_wrong = 0 ORDER BY COALESCE(submitted_at, shown_at), id").all() as { outcome: "pass" | "miss" | "idk" }[];
   let longestRun = 0;
   let rightRun = 0;
-  let secondsAnswering = 0;
   for (const a of answers) {
     rightRun = a.outcome === "pass" ? rightRun + 1 : 0;
     longestRun = Math.max(longestRun, rightRun);
-    if (a.submitted_at !== null) secondsAnswering += Math.min(Math.max(0, (Date.parse(a.submitted_at) - Date.parse(a.shown_at)) / 1000), LONGEST_ANSWER_SECONDS);
   }
 
   // ---- Practice ----
@@ -116,8 +129,10 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
 
   // ---- Library ----
   let words = 0;
-  const notes = db.prepare("SELECT body FROM note_search").all() as { body: string | null }[];
+  const notes = db.prepare("SELECT id, body FROM note_search").all() as { id: string; body: string | null }[];
   for (const n of notes) words += (n.body ?? "").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  const depthOf = highestDepths(db);
+  const memory = memoryStats(db, notes.map((n) => n.id), depthOf, since, today, clock);
 
   // ---- Models ----
   const SECONDS = "MAX(0, (julianday(ended_at) - julianday(started_at)) * 86400)";
@@ -130,19 +145,16 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
   const busiestCalls = db.prepare("SELECT study_day AS day, COUNT(*) AS n FROM model_calls GROUP BY study_day ORDER BY n DESC, study_day LIMIT 1").get() as { day: string; n: number } | undefined;
 
   const dayCount = (m: { value: string; count: number } | null): DayCount | null => (m === null ? null : { day: m.value, count: m.count });
-  const sum = (places: readonly View[] | null): number => [...byPlace].filter(([p]) => places === null || places.includes(p)).reduce((t, [, s]) => t + s, 0);
   return {
     since,
     today,
     days: {
-      sinceStart: since === null ? 0 : daysBetween(since, today) + 1,
+      sinceStart: since === null ? 0 : daysBetween(since, today),
       opened: one(db, "SELECT COUNT(DISTINCT study_day) AS n FROM events"),
       studied: studyDays.length,
       longestStreak: run.longest,
       currentStreak: run.current,
-      busiest: dayCount(busiestDay),
-      weekday: weekday?.value ?? null,
-      hour: hour?.value ?? null,
+      weekday: favouriteWeekday,
     },
     app: {
       opens: events(db, "app_started"),
@@ -151,12 +163,12 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
       favouritePage: favourite === undefined || favourite.view === null ? null : { view: favourite.view, count: favourite.n },
     },
     time: {
-      countedSince: firstCounted.day,
-      studying: sum(STUDY_PLACES),
-      inApp: sum(null),
-      byPlace: [...byPlace].map(([place, seconds]) => ({ place, seconds })).sort((a, b) => b.seconds - a.seconds),
+      countedSince,
+      seconds,
+      studying: seconds.lesson + seconds.review + seconds.practice,
       bestDay: bestDay === undefined ? null : { day: bestDay[0], seconds: bestDay[1] },
     },
+    calendar: calendarDays(db, activityRows),
     learn: { lessonsWritten: events(db, "lesson_written"), lessonsOpened: events(db, "lesson_opened"), lessonsFinished: events(db, "lesson_finished") },
     review: {
       questionsWritten: events(db, "review_question_written"),
@@ -166,9 +178,9 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
       dontKnow: answers.filter((a) => a.outcome === "idk").length,
       longestRun,
       quizzes: events(db, "review_sitting_started"),
-      secondsAnswering: Math.round(secondsAnswering),
       replies: one(db, "SELECT COUNT(*) AS n FROM events WHERE kind = 'probe_replied' AND json_extract(data, '$.mode') IS NULL"),
       reteaches: one(db, "SELECT COUNT(*) AS n FROM events WHERE kind = 'reteach_finished' AND json_extract(data, '$.mode') IS NULL"),
+      retention: memory.retention,
     },
     practice: {
       problemsWritten: events(db, "practice_item_written"),
@@ -177,7 +189,6 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
       withHelp: attemptsOf("assisted"),
       missed: attemptsOf("miss"),
       hints: one(db, "SELECT SUM(CASE WHEN json_valid(hints) AND json_type(hints) = 'array' THEN json_array_length(hints) ELSE 0 END) AS n FROM practice_attempts"),
-      minutes: Math.round(one(db, "SELECT SUM(minutes) AS n FROM practice_attempts")),
       conversations: events(db, "practice_conversation_started"),
     },
     library: {
@@ -190,6 +201,8 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
       figures: events(db, "figure_drawn"),
       files: one(db, "SELECT COUNT(DISTINCT source_id) AS n FROM materials"),
       containers: one(db, "SELECT COUNT(*) AS n FROM events WHERE kind = 'checking_container_built' AND json_extract(data, '$.alreadyThere') IS NOT 1"),
+      memory: memory.counts,
+      depths: depthCounts(notes.map((n) => n.id), depthOf),
     },
     models: {
       calls: Number(calls.calls ?? 0),
@@ -204,4 +217,127 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
       byJob,
     },
   };
+}
+
+/** The first version that counts time spent doing something. */
+const COUNTING_FROM = [0, 26, 0];
+
+/** The first study day the app was opened in a version that counts time spent doing something; null before it was. */
+function firstCountingDay(db: StudyDb): string | null {
+  const starts = db.prepare("SELECT study_day, json_extract(data, '$.version') AS version FROM events WHERE kind = 'app_started' ORDER BY at").all() as { study_day: string; version: string | null }[];
+  const counts = (version: string | null): boolean => {
+    const parts = (version ?? "").split(".").map(Number);
+    for (let i = 0; i < COUNTING_FROM.length; i += 1) {
+      const a = parts[i] ?? 0;
+      const b = COUNTING_FROM[i] ?? 0;
+      if (Number.isNaN(a)) return false;
+      if (a !== b) return a > b;
+    }
+    return true;
+  };
+  return starts.find((s) => counts(s.version))?.study_day ?? null;
+}
+
+// ---- The calendars ----
+
+/** Every study day with time counted or something finished, oldest first: the seconds of each activity and the counts of the day. */
+function calendarDays(db: StudyDb, activityRows: readonly { study_day: string; activity: Activity; seconds: number }[]): CalendarDay[] {
+  const days = new Map<string, CalendarDay>();
+  const dayOf = (day: string): CalendarDay => {
+    let found = days.get(day);
+    if (found === undefined) {
+      found = { day, seconds: { lesson: 0, review: 0, practice: 0 }, lessonsFinished: 0, answers: 0, problemsFinished: 0 };
+      days.set(day, found);
+    }
+    return found;
+  };
+  for (const r of activityRows) dayOf(r.study_day).seconds[r.activity] += r.seconds;
+  const counted = (sql: string): { day: string; n: number }[] => db.prepare(sql).all() as { day: string; n: number }[];
+  for (const r of counted("SELECT study_day AS day, COUNT(*) AS n FROM events WHERE kind = 'lesson_finished' GROUP BY study_day")) dayOf(r.day).lessonsFinished = r.n;
+  for (const r of counted("SELECT study_day AS day, COUNT(*) AS n FROM review_answers WHERE outcome IN ('pass', 'miss', 'idk') AND key_wrong = 0 GROUP BY study_day")) dayOf(r.day).answers = r.n;
+  for (const r of counted("SELECT study_day AS day, COUNT(*) AS n FROM practice_attempts GROUP BY study_day")) dayOf(r.day).problemsFinished = r.n;
+  return [...days.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+}
+
+// ---- The Library's notes: their depth and their memory ----
+
+/** The highest depth any course gives each note it holds. */
+function highestDepths(db: StudyDb): Map<string, Depth> {
+  const rows = db.prepare("SELECT note_id, depth FROM plan_concepts WHERE note_id IS NOT NULL AND status <> 'dropped'").all() as { note_id: string; depth: Depth }[];
+  const found = new Map<string, Depth>();
+  for (const r of rows) {
+    const had = found.get(r.note_id);
+    if (DEPTHS.includes(r.depth) && (had === undefined || DEPTHS.indexOf(r.depth) > DEPTHS.indexOf(had))) found.set(r.note_id, r.depth);
+  }
+  return found;
+}
+
+function depthCounts(ids: readonly string[], depthOf: ReadonlyMap<string, Depth>): DepthCounts {
+  const counts: DepthCounts = { Reference: 0, Recognize: 0, Understand: 0, Apply: 0, none: 0 };
+  for (const id of ids) counts[depthOf.get(id) ?? "none"] += 1;
+  return counts;
+}
+
+/** The days, from its last move, until a memory's chance of recall falls to HELD_RECALL: what puts a note under or over MATURE_DAYS. */
+function daysHeld(memory: ConceptMemory, theta: number): number {
+  return dueDay({ ...memory, relearn: false }, HELD_RECALL, theta) - memory.moved;
+}
+
+/**
+ * Where each note's memory stands today, and recall on later days by period: each note's first answer of a study day after the day it
+ * started (RD-3: a second answer that day is not a test of memory), right or not, with the recall the model expected just before
+ * it. A period that reaches back to the record's first day says the same as All time, so it is left out; All time is left out on
+ * the record's first day, when it says the same as Today. Reference notes are never asked, so they have a slice of their own.
+ */
+function memoryStats(db: StudyDb, ids: readonly string[], depthOf: ReadonlyMap<string, Depth>, since: string | null, today: string, clock: Clock): { counts: MemoryCounts; retention: RetentionRow[] } {
+  const histories = loadHistories(db);
+  const theta = histories.size === 0 ? 0 : currentFit(db, today, histories, clock).theta;
+  const todayNumber = dayNumber(today);
+
+  const counts: MemoryCounts = { notStarted: 0, learning: 0, relearning: 0, young: 0, mature: 0, reference: 0 };
+  for (const id of ids) {
+    const history = histories.get(id);
+    if (depthOf.get(id) === "Reference") counts.reference += 1;
+    else if (history === undefined) counts.notStarted += 1;
+    else {
+      const now = memoryOf(history);
+      if (movesOf(history).length === 0) counts.learning += 1;
+      else if (now.relearn) counts.relearning += 1;
+      else if (daysHeld(now, theta) >= MATURE_DAYS) counts.mature += 1;
+      else counts.young += 1;
+    }
+  }
+
+  const first = since === null ? todayNumber : dayNumber(since);
+  const periods = (
+    [
+      { period: "today", from: todayNumber },
+      { period: "week", from: todayNumber - 6 },
+      { period: "month", from: todayNumber - 29 },
+      { period: "all", from: first },
+    ] as const
+  ).filter((p) => (p.period === "today" ? true : p.period === "all" ? first < todayNumber : p.from > first));
+  const expectedOf = new Map((db.prepare("SELECT id, predicted_recall AS p FROM review_answers WHERE predicted_recall IS NOT NULL").all() as { id: number; p: number }[]).map((r) => [r.id, r.p]));
+  const tallies = periods.map(() => ({ right: 0, total: 0, expectedSum: 0, expectedCount: 0 }));
+  for (const history of histories.values()) {
+    for (const m of movesOf(history)) {
+      const expected = expectedOf.get(m.answerId);
+      periods.forEach((p, i) => {
+        const t = tallies[i];
+        if (t === undefined || m.dayNumber < p.from || m.dayNumber > todayNumber) return;
+        t.total += 1;
+        if (m.result === "pass") t.right += 1;
+        if (expected !== undefined) {
+          t.expectedSum += expected;
+          t.expectedCount += 1;
+        }
+      });
+    }
+  }
+  // The expected recall is shown only when every answer of the row has one, so the two figures are of the same answers.
+  const retention = periods.map((p, i): RetentionRow => {
+    const t = tallies[i] ?? { right: 0, total: 0, expectedSum: 0, expectedCount: 0 };
+    return { period: p.period, right: t.right, total: t.total, expected: t.total > 0 && t.expectedCount === t.total ? t.expectedSum / t.total : null };
+  });
+  return { counts, retention };
 }
