@@ -1,0 +1,91 @@
+// A finished lesson or re-teach unit, read again as it was shown (M22.10): the same page as the lesson (LessonFrame), with every
+// block in view and the answers the user gave. Nothing is saved from it and no model is called. When the lesson's note has
+// changed since, or a passage it cites reads differently now, a line at the top says so, with a way to the note and the
+// differences behind "What changed".
+import { useState, type ReactElement } from "react";
+import type { KeptLessonView } from "../../shared/learn.ts";
+import { lessonFigures } from "../../shared/figures.ts";
+import type { Answers, Response } from "../../shared/lesson.ts";
+import { FoldSummary } from "../Fold.tsx";
+import { FiguresOf } from "../figures/FiguresOf.tsx";
+import { showLibraryPage } from "../library/library-state.ts";
+import { openView } from "../nav.ts";
+import { LessonMarkdown } from "./LessonMarkdown.tsx";
+import { LessonFrame } from "./LessonPage.tsx";
+
+/** Opens a note in the Library. */
+function openNote(id: string): void {
+  showLibraryPage({ kind: "note", id });
+  openView("library");
+}
+
+/** "Monday, December 8, 2026". */
+function longDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+}
+
+/** The line at the top: what reads differently now, and where. */
+function ChangedLine({ view }: { view: KeptLessonView }): ReactElement | null {
+  const { lesson, noteChanged, changes } = view;
+  if (!noteChanged && changes.length === 0) return null;
+  const count = changes.length;
+  const words =
+    count === 0
+      ? `Your note on ${lesson.conceptTitle} has changed since this lesson.`
+      : `${count === 1 ? "A passage this lesson cites reads" : `${count} passages this lesson cites read`} differently now.`;
+  return (
+    <div className="lesson-kept-changed" role="note">
+      <p>
+        {words}{" "}
+        <button type="button" className="learn-link" onClick={() => openNote(lesson.conceptId)}>
+          Open the note
+        </button>
+      </p>
+      {count > 0 && (
+        <details className="lesson-kept-changes">
+          <FoldSummary>What changed</FoldSummary>
+          <ul>
+            {changes.map((c, i) => (
+              <li key={i}>
+                <p className="lesson-kept-from">
+                  <button type="button" className="learn-link" onClick={() => openNote(c.noteId)}>
+                    {c.noteTitle}
+                  </button>
+                </p>
+                <p>
+                  <span className="lesson-kept-when">Then:</span> <LessonMarkdown inline text={c.then} />
+                </p>
+                <p>
+                  <span className="lesson-kept-when">Now:</span> {c.now === null ? "No longer in the note." : <LessonMarkdown inline text={c.now} />}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+export function KeptLessonPage({ view, name }: { view: KeptLessonView; name: string }): ReactElement {
+  // A re-teach unit may have been finished with a practice question unanswered: the page lets the user answer it to read on,
+  // and keeps nothing.
+  const [answers, setAnswers] = useState<Answers>(view.answers);
+  const page = (
+    <LessonFrame
+      name={name}
+      lesson={view.lesson}
+      byline={view.byline}
+      answers={answers}
+      onAnswer={(questionId: string, response: Response) => setAnswers((now) => ({ ...now, [questionId]: response }))}
+      where={<ChangedLine view={view} />}
+      endName="Finished"
+      end={
+        <div className="lesson-finish">
+          <p>{view.finishedAt === "" ? "You finished this lesson." : `You finished this on ${longDate(view.finishedAt)}.`}</p>
+        </div>
+      }
+    />
+  );
+  return view.lessonId === null ? page : <FiguresOf owner={lessonFigures(view.lessonId)}>{page}</FiguresOf>;
+}

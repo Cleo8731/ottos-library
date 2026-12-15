@@ -67,6 +67,10 @@ const api: OttoApi = {
   openLesson: (noteId) => ipcRenderer.invoke(CHANNELS.openLesson, noteId),
   saveLessonAnswers: (lessonId, answers) => ipcRenderer.invoke(CHANNELS.saveLessonAnswers, lessonId, answers),
   finishLesson: (lessonId) => ipcRenderer.invoke(CHANNELS.finishLesson, lessonId),
+  getLearnOutline: () => ipcRenderer.invoke(CHANNELS.getLearnOutline),
+  getLearnHistory: () => ipcRenderer.invoke(CHANNELS.getLearnHistory),
+  openKeptLesson: (lessonId) => ipcRenderer.invoke(CHANNELS.openKeptLesson, lessonId),
+  openKeptReteach: (reteachId, unit) => ipcRenderer.invoke(CHANNELS.openKeptReteach, reteachId, unit),
   onLearnEvent: (listener) => {
     const handler = (_event: unknown, learnEvent: Parameters<typeof listener>[0]): void => listener(learnEvent);
     ipcRenderer.on(CHANNELS.learnEvent, handler);

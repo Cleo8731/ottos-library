@@ -174,6 +174,7 @@ export class LessonService {
         status,
         buildsOn: note.prerequisites.filter((p) => !started.has(p) && titles.has(p)).map((p) => titles.get(p) as string),
         waitsFor: blocker === undefined ? null : (titles.get(blocker) ?? blocker),
+        waitsForId: blocker ?? null,
         startedBy: by,
         waitsForClass: by === null ? (forClass.get(id)?.topic.title ?? null) : null,
       };

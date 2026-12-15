@@ -1,40 +1,61 @@
-// The Learn mode (M22): the concepts ready to learn, then one lesson at a time.
-import { PageTitle } from "../ModeMark.tsx";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { LearnEntry, LearnEvent, LearnList, LearnStage, LessonView } from "../../shared/learn.ts";
+// The Learn mode (M22): three views of the lessons, then one lesson at a time (the user, 2026-12-15; drawn in
+// docs/reviews/lesson-archive-consult/). The views are buttons in the title's row:
+//   Next lessons: the unfinished lessons, then each course's next lesson.
+//   Course outline: the courses and the open course's chapters on the left; a chapter's lessons, or a course's chapters, on the right.
+//   History: the finished lessons and re-teaches, by day, each opened again as it was shown (M22.10).
+// The page stands still under its title: each view's lists scroll in their own boxes.
 import { Check } from "lucide-react";
-import { Fold } from "../Fold.tsx";
-import { HelpTip } from "../HelpTip.tsx";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import type { HistoryEntry, KeptLessonView, LearnEvent, LearnList, LearnOutline, LearnStage, LessonView } from "../../shared/learn.ts";
 import { ICON } from "../icons.tsx";
 import { useLasting, useUntilSeen } from "../lasting.ts";
+import { PageTitle } from "../ModeMark.tsx";
 import { placeIsOver, usePlace } from "../nav.ts";
 import { PageMessage } from "../PageMessage.tsx";
-import { RowState } from "../TableParts.tsx";
-import { WorkButton, WorkError } from "../WorkButton.tsx";
+import "../library/library.css";
+import { CourseOutline, startingPlace, type OutlineAt } from "./CourseOutline.tsx";
+import { KeptLessonPage } from "./KeptLessonPage.tsx";
+import type { LessonHandlers } from "./LessonActions.tsx";
+import { LessonHistory } from "./LessonHistory.tsx";
 import { LessonPage } from "./LessonPage.tsx";
+import { NextLessons } from "./NextLessons.tsx";
 import "./learn.css";
 
-/** What the screen shows: the list, a lesson being opened, a lesson, or the end of one. */
+type LearnView = "next" | "outline" | "history";
+
+const VIEWS: { id: LearnView; label: string }[] = [
+  { id: "next", label: "Next lessons" },
+  { id: "outline", label: "Course outline" },
+  { id: "history", label: "History" },
+];
+
+/** A finished lesson, or one unit of a finished re-teach, to read again. */
+type KeptKey = { kind: "lesson"; id: number } | { kind: "reteach"; id: number; unit: number };
+
+/** What the screen shows: a view, a lesson being opened, a lesson, the end of one, or a finished one read again. */
 type Page =
-  | { kind: "list" }
+  | { kind: "views" }
   | { kind: "opening"; noteId: string; title: string }
   | { kind: "lesson"; noteId: string; title: string; view: LessonView }
-  | { kind: "done"; noteId: string; title: string; next: { id: string; title: string } | null; started: boolean };
+  | { kind: "done"; noteId: string; title: string; next: { id: string; title: string } | null; started: boolean }
+  | { kind: "kept"; key: KeptKey; title: string; view: KeptLessonView };
 
-/** A lesson's place in the app's list of places (nav.ts): its concept, and the title shown while it opens. */
-const lessonPlace = (noteId: string, title: string): string => JSON.stringify({ noteId, title });
+/**
+ * Learn's places in the app's list of places (nav.ts), in Learn's own words: "" for Next lessons, its first screen; otherwise a
+ * small piece of JSON for a place in Course outline, History, a lesson, or a finished lesson read again.
+ */
+type Place =
+  | { v: "outline"; at: OutlineAt | null }
+  | { v: "history" }
+  | { v: "lesson"; noteId: string; title: string }
+  | { v: "kept"; key: KeptKey; title: string };
 
-/** Learn's two lists (the user, 2026-12-07): the concepts ready to learn, and the concepts marked Studied before. */
-type LearnTab = "ready" | "studied";
-
-// The tab open when Learn was left, so coming back opens it again (for as long as the app runs).
-let lastTab: LearnTab = "ready";
-
-/** What the list holds and what "Optional" means, once, behind the "?" at its name. */
-const LIST_TIP = "The lessons you can take now, in teaching order. A lesson tagged Optional is for a concept that is in Review and Practice already. Finishing it moves none of that concept's reviews.";
-/** The same for the two tabs, which show when some concept is marked Studied before. */
-const TABS_TIP =
-  "Ready to learn holds the lessons you can take now, in teaching order. A lesson tagged Optional, and every lesson under Studied before, is for a concept that is in Review and Practice already. Finishing it moves none of that concept's reviews.";
+function placeOf(page: Page, view: LearnView, at: OutlineAt | null): string {
+  if (page.kind === "opening" || page.kind === "lesson" || page.kind === "done") return JSON.stringify({ v: "lesson", noteId: page.noteId, title: page.title } satisfies Place);
+  if (page.kind === "kept") return JSON.stringify({ v: "kept", key: page.key, title: page.title } satisfies Place);
+  if (view === "next") return "";
+  return JSON.stringify(view === "history" ? ({ v: "history" } satisfies Place) : ({ v: "outline", at } satisfies Place));
+}
 
 const STAGE_TEXT: Record<LearnStage, string> = {
   reading: "Reading the note and the notes it builds on.",
@@ -51,30 +72,31 @@ const NONE_WRITING: readonly string[] = [];
 
 export function LearnScreen({ start }: LearnProps = {}) {
   const [list, setList] = useState<LearnList | null>(null);
-  const [page, setPage] = useState<Page>({ kind: "list" });
+  const [outline, setOutline] = useState<LearnOutline | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[] | null>(null);
+  const [page, setPage] = useState<Page>({ kind: "views" });
+  // The view and the place in Course outline are the app's (lasting.ts), so coming back to Learn finds them as they were.
+  const [view, setView] = useLasting<LearnView>("learn/view", "next");
+  const [outlineAt, setOutlineAt] = useLasting<OutlineAt | null>("learn/outline-at", null);
   // The step each lesson being written is on, kept from the first message: a lesson started
   // in the background is already past its first step when the user opens it.
   const [stages, setStages] = useState<Record<string, LearnStage>>({});
-  // Write lesson is a call that goes on when the user leaves Learn, so the app keeps which lessons are being written and why one
-  // failed (lasting.ts): coming back shows the button still working, or the failure under its row.
+  // Write is a call that goes on when the user leaves Learn, so the app keeps which lessons are being written and why one
+  // failed (lasting.ts): coming back shows the button still working, or the failure under it.
   const [problem, setProblem] = useUntilSeen<string | null>("learn/problem", null);
-  /** The concept whose Write lesson or Start failed: its words stand under its row, not at the top of the list. */
+  /** The concept whose Write or Start failed: its words stand under its button, not at the top of the page. */
   const [problemFor, setProblemFor] = useUntilSeen<string | null>("learn/problem-for", null);
-  /** The concepts whose lessons Write lesson is writing now (more than one may be pressed). */
+  /** The concepts whose lessons Write is writing now (more than one may be pressed). */
   const [writing, setWriting] = useLasting<readonly string[]>("learn/writing", NONE_WRITING);
   const [finishing, setFinishing] = useState(false);
-  const [tab, setTab] = useState<LearnTab>(lastTab);
-
-  function pickTab(to: LearnTab): void {
-    lastTab = to;
-    setTab(to);
-  }
 
   const refresh = useCallback(() => {
     void window.otto.getLearnList().then(setList);
+    void window.otto.getLearnOutline().then(setOutline);
+    void window.otto.getLearnHistory().then(setHistory);
   }, []);
 
-  // Learn opened: read the list, and have the next lessons written in the background.
+  // Learn opened: read the lists, and have the next lessons written in the background.
   useEffect(() => {
     refresh();
     void window.otto.prepareLessons();
@@ -90,7 +112,15 @@ export function LearnScreen({ start }: LearnProps = {}) {
     // Only the opening one.
   }, []);
 
-  /** "Write lesson": the list shows "Being written…" meanwhile, then Start; a lesson that could not be written says why. */
+  // Course outline opens where the user is up to until they choose a place, and keeps a place that is still there.
+  const shownAt: OutlineAt | null =
+    outline === null
+      ? outlineAt
+      : outlineAt !== null && outline.courses.some((c) => c.code === outlineAt.course && (outlineAt.chapter === null || c.chapters.some((ch) => ch.key === outlineAt.chapter)))
+        ? outlineAt
+        : startingPlace(outline);
+
+  /** Write: the button shows "Writing lesson…" meanwhile, then Start; a lesson that could not be written says why. */
   async function write(id: string): Promise<void> {
     setProblem(null);
     setProblemFor(null);
@@ -123,41 +153,72 @@ export function LearnScreen({ start }: LearnProps = {}) {
     } else {
       setProblem(result.message);
       setProblemFor(id);
-      setPage({ kind: "list" });
+      setPage({ kind: "views" });
     }
     refresh();
   }
 
-  async function finish(noteId: string, view: LessonView): Promise<void> {
+  /** Opens a finished lesson to read again; no model is called. False when it is no longer kept. */
+  async function openKept(key: KeptKey, title: string): Promise<boolean> {
+    opening.current = null;
+    const kept = key.kind === "lesson" ? await window.otto.openKeptLesson(key.id) : await window.otto.openKeptReteach(key.id, key.unit);
+    if (kept === null) return false;
+    setPage({ kind: "kept", key, title, view: kept });
+    return true;
+  }
+
+  async function finish(noteId: string, lesson: LessonView): Promise<void> {
     setFinishing(true);
     setProblem(null);
     setProblemFor(null);
-    const result = await window.otto.finishLesson(view.lessonId);
+    const result = await window.otto.finishLesson(lesson.lessonId);
     setFinishing(false);
     if (result.ok) {
-      setPage({ kind: "done", noteId, title: view.lesson.conceptTitle, next: result.next, started: result.started });
+      setPage({ kind: "done", noteId, title: lesson.lesson.conceptTitle, next: result.next, started: result.started });
       refresh();
     } else {
       setProblem(result.message);
     }
   }
 
-  /** Leaves a lesson for the list. The lesson keeps its answers, and opens again where it was left. */
+  /** Leaves a lesson for the views. The lesson keeps its answers, and opens again where it was left. */
   function leave(): void {
     opening.current = null;
     setProblem(null);
-    setPage({ kind: "list" });
+    setPage({ kind: "views" });
     refresh();
   }
 
-  // A lesson is a place in the app's list of places: the title strip's back button leaves it for the list, and forward opens it
-  // again. Back and forward only open a lesson that is written: they never have one written, which is a call the user asks for.
-  usePlace("learn", page.kind === "list" ? "" : lessonPlace(page.noteId, page.title), async (to) => {
+  function showView(to: LearnView): void {
+    setView(to);
+    setPage({ kind: "views" });
+  }
+
+  function showOutline(at: OutlineAt): void {
+    setOutlineAt(at);
+    showView("outline");
+  }
+
+  // Learn's places: a view, a place in Course outline, a lesson, a finished lesson. Back and forward only open a lesson that is
+  // written: they never have one written, which is a call the user asks for.
+  usePlace("learn", placeOf(page, view, shownAt), async (to) => {
     if (to === "") {
       leave();
+      setView("next");
       return true;
     }
-    const want = JSON.parse(to) as { noteId: string; title: string };
+    const want = JSON.parse(to) as Place;
+    if (want.v === "outline" || want.v === "history") {
+      leave();
+      if (want.v === "outline" && want.at !== null) setOutlineAt(want.at);
+      setView(want.v);
+      return true;
+    }
+    if (want.v === "kept") {
+      const shown = await openKept(want.key, want.title);
+      if (!shown) leave();
+      return shown;
+    }
     const now = await window.otto.getLearnList();
     const entry = [...now.entries, ...now.studiedBefore].find((e) => e.id === want.noteId);
     if (entry === undefined || entry.waitsFor !== null || (entry.status !== "written" && entry.status !== "in_progress")) {
@@ -168,25 +229,34 @@ export function LearnScreen({ start }: LearnProps = {}) {
     return true;
   });
 
-  // A finished lesson's last card is not a place to come back to: the list, or the next lesson, takes its entry.
+  // A finished lesson's last card is not a place to come back to: the views, or the next lesson, take its entry.
   useEffect(() => {
     if (page.kind === "done") placeIsOver();
   }, [page.kind]);
 
   if (page.kind === "lesson") {
-    const { view } = page;
+    const { view: lesson } = page;
     return (
       <main className="screen learn">
         <LessonPage
-          key={view.lessonId}
-          lessonId={view.lessonId}
-          lesson={view.lesson}
-          byline={view.byline}
-          initialAnswers={view.answers}
-          onFinish={() => void finish(page.noteId, view)}
+          key={lesson.lessonId}
+          lessonId={lesson.lessonId}
+          lesson={lesson.lesson}
+          byline={lesson.byline}
+          initialAnswers={lesson.answers}
+          onFinish={() => void finish(page.noteId, lesson)}
           finishing={finishing}
           problem={problem}
         />
+      </main>
+    );
+  }
+
+  if (page.kind === "kept") {
+    const name = page.key.kind === "lesson" ? `kept/lesson/${page.key.id}` : `kept/reteach/${page.key.id}/${page.key.unit}`;
+    return (
+      <main className="screen learn">
+        <KeptLessonPage key={name} name={name} view={page.view} />
       </main>
     );
   }
@@ -219,7 +289,7 @@ export function LearnScreen({ start }: LearnProps = {}) {
                   Next: {next.title}
                 </button>
               )}
-              <button type="button" className="lesson-button" onClick={() => setPage({ kind: "list" })}>
+              <button type="button" className="lesson-button" onClick={() => setPage({ kind: "views" })}>
                 Done
               </button>
             </div>
@@ -229,41 +299,63 @@ export function LearnScreen({ start }: LearnProps = {}) {
     );
   }
 
+  const handlers: LessonHandlers = {
+    writing,
+    problem: problemFor === null ? null : { id: problemFor, message: problem ?? "" },
+    onOpen: (id, title) => void open(id, title),
+    onWrite: (id) => void write(id),
+  };
+  // A failure with no button in view to stand under (its concept left the lists) stands at the top of the page.
+  const listed = list !== null && [...list.entries, ...list.studiedBefore].some((e) => e.id === problemFor);
+  const loaded = list !== null && outline !== null && history !== null;
   return (
     <main className="screen learn">
-      <div className="panel panel-pad glass" data-design-rules>
-        <PageTitle mode="learn">Learn</PageTitle>
-        {problem !== null && !(list !== null && [...list.entries, ...list.studiedBefore].some((e) => e.id === problemFor)) && (
+      <div className="panel panel-pad glass learn-views-page" data-view={view} data-design-rules>
+        <div className="learn-title-row">
+          <PageTitle mode="learn">Learn</PageTitle>
+          <div className="lib-sides learn-views" role="group" aria-label="Learn's views">
+            {VIEWS.map((v) => (
+              <button key={v.id} type="button" aria-pressed={v.id === view} onClick={() => showView(v.id)}>
+                {v.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {problem !== null && !listed && (
           <p className="learn-problem" role="alert">
             {problem}
           </p>
         )}
-        {list === null ? (
+        {!loaded ? (
           <p className="learn-muted">Loading…</p>
-        ) : list.entries.length === 0 && list.studiedBefore.length === 0 ? (
-          <PageMessage title="Nothing to learn yet.">
-            <p>
-              A note is ready to learn once the Librarian has checked its claims.
-              {list.startedCount > 0 ? ` You have started ${list.startedCount} ${list.startedCount === 1 ? "concept" : "concepts"} so far.` : ""}
-            </p>
-          </PageMessage>
+        ) : view === "next" ? (
+          <div className="learn-body learn-next">
+            <NextLessons list={list} outline={outline} handlers={handlers} onOutline={showOutline} />
+          </div>
+        ) : view === "outline" ? (
+          shownAt === null ? (
+            <PageMessage title="No course has a plan yet." />
+          ) : (
+            <div className="learn-body">
+              <CourseOutline outline={outline} at={shownAt} onAt={setOutlineAt} handlers={handlers} onRevisit={(id, title) => void openKept({ kind: "lesson", id }, title)} />
+            </div>
+          )
         ) : (
-          <LearnListView
-            list={list}
-            tab={tab}
-            onTab={pickTab}
-            writing={writing}
-            problem={problemFor === null ? null : { id: problemFor, message: problem ?? "" }}
-            onOpen={(entry) => void open(entry.id, entry.title)}
-            onWrite={(entry) => void write(entry.id)}
-          />
+          <div className="learn-body">
+            {/* The course filter offers the courses History has lessons of. */}
+            <LessonHistory
+              history={history}
+              courses={outline.courses.filter((c) => history.some((h) => h.courseCode === c.code)).map((c) => ({ code: c.code, name: c.name }))}
+              onOpen={(entry) => void openKept(entry.kind === "lesson" ? { kind: "lesson", id: entry.id } : { kind: "reteach", id: entry.id, unit: entry.unit }, entry.title)}
+            />
+          </div>
         )}
       </div>
     </main>
   );
 }
 
-function Writing({ title, stage }: { title: string; stage: LearnStage | null }) {
+function Writing({ title, stage }: { title: string; stage: LearnStage | null }): ReactElement {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
@@ -281,231 +373,5 @@ function Writing({ title, stage }: { title: string; stage: LearnStage | null }) 
         {seconds} {seconds === 1 ? "second" : "seconds"} so far. A lesson usually takes about a minute to write. The next lessons are written while you read, so you will wait less after this one.
       </p>
     </div>
-  );
-}
-
-/** A lesson can be started once it is written, and not while it waits for the lesson it builds on. */
-function canStart(entry: LearnEntry): boolean {
-  return (entry.status === "written" || entry.status === "in_progress") && entry.waitsFor === null;
-}
-
-/** True for a lesson the user may leave: its concept is started already, or starts with its class. */
-function isOptional(entry: LearnEntry): boolean {
-  return entry.startedBy !== null || entry.waitsForClass !== null;
-}
-
-/** What a row says under its title: only what is this lesson's own, never what its whole group shares. */
-function ownLines(entry: LearnEntry, withSubject: boolean): string[] {
-  const lines: string[] = [];
-  if (withSubject) lines.push(entry.subject);
-  if (entry.buildsOn.length > 0) lines.push(`Builds on ${entry.buildsOn.join(", ")}, which you have not started`);
-  if (entry.waitsForClass !== null) lines.push(`Your class has not covered “${entry.waitsForClass}” yet`);
-  if (entry.waitsFor !== null) lines.push(`Finish your lesson on ${entry.waitsFor} first`);
-  return lines;
-}
-
-/** The entries grouped by subject, subjects in the order their first entry comes, each group in teaching order. */
-function bySubject(entries: readonly LearnEntry[]): { subject: string; entries: LearnEntry[] }[] {
-  const groups = new Map<string, LearnEntry[]>();
-  for (const entry of entries) {
-    const group = groups.get(entry.subject);
-    if (group === undefined) groups.set(entry.subject, [entry]);
-    else group.push(entry);
-  }
-  return [...groups].map(([subject, list]) => ({ subject, entries: list }));
-}
-
-/** Lessons that follow one another in a course's list and stand in one section of its plan, each with its number in that list. */
-interface SectionRun {
-  /** The section's title; null for notes no plan lists. */
-  section: string | null;
-  /** The chapter the section belongs to; null when it stands outside one. */
-  chapter: string | null;
-  /** Whether the chapter's name is said over this run: it is said once, over the first of the runs that follow one another in it. */
-  namesChapter: boolean;
-  lessons: { entry: LearnEntry; position: number }[];
-}
-
-/**
- * One course's lessons under the names of their chapter and section, as the Library's contents show them. The order is the
- * teaching order and is never changed to bring a section's lessons together: a section the order comes back to is named again.
- */
-function sectionRuns(entries: readonly LearnEntry[]): SectionRun[] {
-  const runs: SectionRun[] = [];
-  entries.forEach((entry, i) => {
-    const last = runs.at(-1);
-    if (last !== undefined && last.section === entry.section && last.chapter === entry.chapter) last.lessons.push({ entry, position: i + 1 });
-    else runs.push({ section: entry.section, chapter: entry.chapter, namesChapter: entry.chapter !== null && entry.chapter !== last?.chapter, lessons: [{ entry, position: i + 1 }] });
-  });
-  return runs;
-}
-
-/** The two tabs over Learn's list. Only the open tab is in the Tab order; the arrow keys move to the other one and open it. */
-function LearnTabRow({ tab, ready, studied, onTab }: { tab: LearnTab; ready: number; studied: number; onTab: (tab: LearnTab) => void }) {
-  const tabs: { id: LearnTab; label: string; count: number }[] = [
-    { id: "ready", label: "Ready to learn", count: ready },
-    { id: "studied", label: "Studied before", count: studied },
-  ];
-  function onKeyDown(e: KeyboardEvent<HTMLDivElement>): void {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-    e.preventDefault();
-    const to: LearnTab = e.key === "Home" ? "ready" : e.key === "End" ? "studied" : tab === "ready" ? "studied" : "ready";
-    onTab(to);
-    document.getElementById(`learn-tab-${to}`)?.focus();
-  }
-  return (
-    <div className="learn-tabs-row">
-      <div className="settings-tabs" role="tablist" aria-label="Learn's lists" onKeyDown={onKeyDown}>
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`learn-tab-${t.id}`}
-            className="settings-tab learn-tab"
-            aria-selected={t.id === tab}
-            aria-controls="learn-tabpanel"
-            tabIndex={t.id === tab ? 0 : -1}
-            onClick={() => onTab(t.id)}
-          >
-            {t.label} <span className="count">({t.count})</span>
-          </button>
-        ))}
-      </div>
-      <HelpTip label="About: Learn's lists" tip={TABS_TIP} />
-    </div>
-  );
-}
-
-/**
- * `onWrite`: "Write lesson" on a concept whose lesson is not written yet, the way to get one when Settings >
- * Advanced writes none ahead (or to get one further down the list sooner), and the only way for a Studied before concept.
- */
-function LearnListView({
-  list,
-  tab,
-  onTab,
-  writing,
-  problem,
-  onOpen,
-  onWrite,
-}: {
-  list: LearnList;
-  tab: LearnTab;
-  onTab: (tab: LearnTab) => void;
-  writing: readonly string[];
-  /** Why Write lesson or Start failed on one concept, shown under its row. */
-  problem: { id: string; message: string } | null;
-  onOpen: (entry: LearnEntry) => void;
-  onWrite: (entry: LearnEntry) => void;
-}) {
-  const unfinished = list.entries.filter((e) => e.status === "in_progress");
-  const rest = list.entries.filter((e) => e.status !== "in_progress");
-  const studied = list.studiedBefore;
-  // The tabs show only when some concept is marked Studied before; without them the list is as it always was, under its heading.
-  const tabbed = studied.length > 0;
-  const shown: LearnTab = tabbed ? tab : "ready";
-  // One lesson. Its button says its state (Start, Continue, Write lesson), so no word beside the button repeats it; only a lesson
-  // the app is writing by itself has words there. `tagged` is false where the row's group or tab already says "optional".
-  const row = (entry: LearnEntry, position: number | null, tagged: boolean) => {
-    const lines = ownLines(entry, position === null);
-    return (
-      <li key={entry.id} className={`learn-row${position === null ? " tray-card" : ""}${entry.waitsFor !== null ? " waits" : ""}`}>
-        <span className="learn-position">{position ?? "→"}</span>
-        <div className="learn-row-main">
-          <p className="learn-row-title">
-            {entry.title}
-            {tagged && isOptional(entry) && <RowState tone="wait">Optional</RowState>}
-          </p>
-          {lines.length > 0 && <p className="learn-row-meta">{lines.join(" · ")}</p>}
-        </div>
-        {entry.status === "writing" && (
-          <span className="learn-status" role="status">
-            <span className="spinner" aria-hidden="true" />
-            Writing the lesson…
-          </span>
-        )}
-        {canStart(entry) && (
-          <button type="button" className="lesson-button primary" onClick={() => onOpen(entry)}>
-            {entry.status === "in_progress" ? "Continue" : "Start"}
-          </button>
-        )}
-        {entry.status === "none" && (
-          <WorkButton className="lesson-button" working={writing.includes(entry.id)} workingLabel="Writing the lesson…" failed={problem?.id === entry.id} onClick={() => onWrite(entry)}>
-            Write lesson
-          </WorkButton>
-        )}
-        {problem?.id === entry.id && problem.message !== "" && <WorkError onRetry={() => (entry.status === "none" ? onWrite(entry) : onOpen(entry))}>{problem.message}</WorkError>}
-      </li>
-    );
-  };
-  // One card for each course, in the order the first of its concepts comes up; the teaching order and the numbers hold within each
-  // card, where the lessons stand under the names of their chapter and section, none of them collapsed (the user, 2026-12-12).
-  // A course with a lesson that starts a concept is expanded when the page opens, because that lesson is what the page is
-  // for. A course whose every lesson is optional says so once, on its own row, and starts collapsed beside such a course; where
-  // no course has a lesson that starts a concept, the optional lessons are what the user came for, and every course is expanded.
-  // `allOptional` is true on the Studied before tab, whose name already says it: there no row and no course is tagged.
-  const groups = (entries: readonly LearnEntry[], key: string, allOptional: boolean) => {
-    const someStart = entries.some((e) => !isOptional(e));
-    return (
-    <div className="tray">
-      {bySubject(entries).map(({ subject, entries: inSubject }) => {
-        const optional = !allOptional && inSubject.every(isOptional);
-        const startsOpen = !optional || !someStart;
-        return (
-          <Fold
-            key={subject}
-            id={`${key}/${subject}/${startsOpen ? "open" : "closed"}`}
-            startsOpen={startsOpen}
-            heading="h3"
-            className="learn-group tray-card"
-            title={
-              <>
-                {subject} <span className="count">({inSubject.length})</span>
-                {optional && <RowState tone="wait">Optional</RowState>}
-              </>
-            }
-          >
-            {sectionRuns(inSubject).map((run) => (
-              <section key={run.lessons[0]?.entry.id} className={`learn-part${run.chapter !== null ? " in-chapter" : ""}`}>
-                {run.namesChapter && <h4 className="learn-chapter">{run.chapter}</h4>}
-                {run.section !== null && (run.chapter !== null ? <h5 className="learn-section">{run.section}</h5> : <h4 className="learn-section">{run.section}</h4>)}
-                <ol className="learn-list">{run.lessons.map((l) => row(l.entry, l.position, !allOptional && !optional))}</ol>
-              </section>
-            ))}
-          </Fold>
-        );
-      })}
-    </div>
-    );
-  };
-  return (
-    <>
-      {/* Each list is a tray: the lessons already started as cards of their own, the rest as one card for each course. */}
-      {unfinished.length > 0 && (
-        <section className="tray-section" aria-label="Unfinished lessons">
-          <h2 className="tray-head">Unfinished lessons</h2>
-          <ul className="tray">{unfinished.map((e) => row(e, null, true))}</ul>
-        </section>
-      )}
-      {tabbed ? (
-        <section className="tray-section">
-          <LearnTabRow tab={shown} ready={rest.length} studied={studied.length} onTab={onTab} />
-          <div className="learn-tabpanel" role="tabpanel" id="learn-tabpanel" aria-labelledby={`learn-tab-${shown}`}>
-            {shown === "studied" ? groups(studied, "learn-studied", true) : rest.length > 0 ? groups(rest, "learn", false) : <p className="learn-muted learn-tab-lead">No other concept is ready to learn yet.</p>}
-          </div>
-        </section>
-      ) : (
-        rest.length > 0 && (
-          <section className="tray-section" aria-label="Ready to learn">
-            <h2 className="tray-head">
-              Ready to learn
-              <HelpTip label="About: Ready to learn" tip={LIST_TIP} />
-            </h2>
-            {groups(rest, "learn", false)}
-          </section>
-        )
-      )}
-    </>
   );
 }

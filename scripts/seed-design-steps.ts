@@ -24,6 +24,10 @@ import { entryByKey, insertEntry, saveBankProblem, saveSource } from "../src/cor
 import { itemFigures, lessonFigures, questionFigures, type FiguresFile } from "../src/shared/figures.ts";
 import { keepText, type NewKeptFigure } from "../src/core/figures/kept.ts";
 import type { Lesson } from "../src/shared/lesson.ts";
+import { NoteStore } from "../src/core/notes/store.ts";
+import { lessonContextFor, readyNotes } from "../src/core/review/note-context.ts";
+import { noteHash } from "../src/core/teach/claims-io.ts";
+import { buildLesson, type TeacherLesson } from "../src/core/teach/lesson-shape.ts";
 import type { Note } from "../src/shared/notes.ts";
 import { insertEntry as insertTimetableRow, setTimetable } from "../src/core/timetable/store.ts";
 import { factsFiles, filesKeyOf } from "../src/core/timetable/view.ts";
@@ -335,6 +339,79 @@ function learnStudied(): void {
   for (const id of ["cd-01", "cd-02", "sd-01", "sd-02"]) {
     db.prepare("UPDATE concept_starts SET how = 'studied', lesson_id = NULL WHERE note_id = ?").run(id);
     db.prepare("UPDATE lessons SET state = 'replaced', finished_at = NULL, finished_study_day = NULL WHERE note_id = ?").run(id);
+  }
+  db.close();
+}
+
+/**
+ * Finished lessons for Learn's History and its Course outline (M22.10): each concept a lesson started gets a short finished lesson,
+ * one or two a day over the last ten days, and the Review day before yesterday gets a finished re-teach of two units. The first
+ * lesson cites its note's first claim in words the note no longer has, so reading it again shows what changed. Run after the seeds
+ * that start the concepts.
+ */
+async function learnHistory(): Promise<void> {
+  const db = openDummy();
+  const studyDir = studyDirPath();
+  const notes = await NoteStore.open(studyDir, db);
+  const started = (db.prepare("SELECT note_id FROM concept_starts WHERE how = 'lesson' ORDER BY note_id").all() as { note_id: string }[]).map((r) => r.note_id);
+  const ready = readyNotes({ studyDir, notes }, started);
+  const lessonFor = (noteId: string): Lesson | null => {
+    const note = ready.get(noteId);
+    const claim = note?.claims.claims[0]?.id;
+    if (note === undefined || claim === undefined) return null;
+    const cite = { type: "note" as const, refs: [{ note: noteId, claim }] };
+    const out = {
+      win: `You will be able to say what ${note.title.toLowerCase()} is and when to use it.`,
+      goalLine: "",
+      taught: "A short sample lesson.",
+      blocks: [
+        { kind: "heading", text: `What ${note.title.toLowerCase()} is` },
+        { kind: "text", text: note.body.split("\n").find((l) => l.trim() !== "" && !l.startsWith("#"))?.replace(/⟦c\d+⟧/g, "").trim() ?? note.title, source: cite },
+        {
+          kind: "question",
+          stem: `Which of these best describes ${note.title.toLowerCase()}?`,
+          source: cite,
+          explanation: "The first choice is what the note says.",
+          answer: { format: "pick", options: [{ text: "What the note says", right: true, feedback: "Right." }, { text: "Something else", right: false, feedback: "Not quite." }] },
+        },
+      ],
+    };
+    return buildLesson(out as unknown as TeacherLesson, lessonContextFor(studyDir, note, ready));
+  };
+  const insert = db.prepare(
+    `INSERT INTO lessons (note_id, note_hash, written_at, study_day, call_id, author, lesson, state, opened_at, answers, finished_at, finished_study_day)
+     VALUES (?, ?, ?, ?, NULL, ?, ?, 'finished', ?, ?, ?, ?)`,
+  );
+  const author = JSON.stringify({ model: "claude-opus-5-5", effort: "high", at: at(10) });
+  const hours = ["09:17", "13:40", "20:05", "16:47", "11:02", "18:20"];
+  let made = 0;
+  for (const noteId of started) {
+    const lesson = lessonFor(noteId);
+    if (lesson === null) continue;
+    if (made === 0) {
+      const first = Object.values(lesson.citations)[0];
+      if (first !== undefined) first.claimText = "An older wording of this claim, from before the note was written again.";
+    }
+    const daysAgo = Math.floor(made / 2) + (made % 3 === 0 ? 0 : 1);
+    const day = addDays(today, -daysAgo);
+    const finishedAt = `${day}T${hours[made % hours.length]}:00Z`;
+    const hash = made === 0 ? "an older note" : noteHash(studyDir, noteId);
+    const saved = insert.run(noteId, hash, finishedAt, day, author, JSON.stringify(lesson), finishedAt, JSON.stringify({ q1: { kind: "pick", choice: "o1" } }), finishedAt, day);
+    db.prepare("UPDATE concept_starts SET lesson_id = ? WHERE note_id = ?").run(Number(saved.lastInsertRowid), noteId);
+    made += 1;
+  }
+  const units = ["cd-05", "cd-07"].flatMap((noteId) => {
+    const lesson = lessonFor(noteId);
+    return lesson === null ? [] : [{ noteId, title: lesson.conceptTitle, covers: [noteId], assessmentId: 0, lesson }];
+  });
+  // A re-teach belongs to a Review sitting: the Review seed's first one stands in for the sitting it came from.
+  const sitting = db.prepare("SELECT id FROM review_sessions ORDER BY id LIMIT 1").get() as { id: number } | undefined;
+  if (units.length > 0 && sitting !== undefined) {
+    const day = addDays(today, -2);
+    db.prepare(
+      `INSERT INTO reteaches (session_id, study_day, written_at, author, units, answers, unit_at, state, finished_at, finished_study_day)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'finished', ?, ?)`,
+    ).run(sitting.id, day, `${day}T15:00:00Z`, author, JSON.stringify(units), JSON.stringify(Object.fromEntries(units.map((_, i) => [i, { q1: { kind: "pick", choice: "o1" } }]))), units.length, `${day}T15:30:00Z`, day);
   }
   db.close();
 }
@@ -925,6 +1002,7 @@ export const ownSteps: Record<string, () => void | Promise<void>> = {
   "full-extras": fullExtras,
   "learn-next": learnNext,
   "learn-studied": learnStudied,
+  "learn-history": learnHistory,
   "graph-large": graphLarge,
   "review-unwritten": reviewUnwritten,
   "practice-unwritten": practiceUnwritten,

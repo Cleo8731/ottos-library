@@ -10,7 +10,8 @@ import type { CodeChecking } from "../core/containers/code-tool.ts";
 import { LessonService } from "../core/teach/lessons.ts";
 import type { TextFigures } from "../core/figures/figures.ts";
 import { CHANNELS } from "../shared/api.ts";
-import type { FinishLessonResult, LearnList, OpenLessonResult, WriteLessonResult } from "../shared/learn.ts";
+import type { FinishLessonResult, HistoryEntry, KeptLessonView, LearnList, LearnOutline, OpenLessonResult, WriteLessonResult } from "../shared/learn.ts";
+import { keptLesson, keptReteachUnit, learnOutline, lessonHistory } from "../core/teach/outline.ts";
 import { backupNow } from "./backups.ts";
 import { errors } from "./error-log.ts";
 
@@ -47,6 +48,12 @@ export function registerLearnBridge(db: StudyDb, studyDir: string, notes: NoteSt
 
   ipcMain.handle(CHANNELS.getLearnList, (): LearnList => service.list());
   ipcMain.handle(CHANNELS.prepareLessons, (): void => writeAhead());
+  ipcMain.handle(CHANNELS.getLearnOutline, (): LearnOutline => learnOutline(db, notes, service.list()));
+  ipcMain.handle(CHANNELS.getLearnHistory, (): HistoryEntry[] => lessonHistory(db, notes));
+  ipcMain.handle(CHANNELS.openKeptLesson, (_event, lessonId: unknown): KeptLessonView | null => (typeof lessonId === "number" ? keptLesson(db, studyDir, notes, lessonId) : null));
+  ipcMain.handle(CHANNELS.openKeptReteach, (_event, reteachId: unknown, unit: unknown): KeptLessonView | null =>
+    typeof reteachId === "number" && typeof unit === "number" ? keptReteachUnit(db, notes, reteachId, unit) : null,
+  );
   // The window is not trusted to send only what the bridge promises.
   ipcMain.handle(CHANNELS.writeLesson, (_event, noteId: unknown): Promise<WriteLessonResult> | WriteLessonResult => {
     if (typeof noteId !== "string") return { ok: false, message: "No concept was named." };

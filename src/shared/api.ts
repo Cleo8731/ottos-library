@@ -20,7 +20,7 @@ import type { PracticeConversationApi } from "./practice-conversation.ts";
 import type { PracticeItemApi } from "./practice-item.ts";
 import type { PracticeListsApi } from "./practice-lists.ts";
 import type { PracticeScheduleApi } from "./practice-schedule.ts";
-import type { FinishLessonResult, LearnEvent, LearnList, OpenLessonResult, WriteLessonResult } from "./learn.ts";
+import type { FinishLessonResult, HistoryEntry, KeptLessonView, LearnEvent, LearnList, LearnOutline, OpenLessonResult, WriteLessonResult } from "./learn.ts";
 import type { Answers } from "./lesson.ts";
 import type { ReviewApi } from "./review-session.ts";
 import type { SettingsApi } from "./settings.ts";
@@ -89,6 +89,14 @@ export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, Timetable
   saveLessonAnswers(lessonId: number, answers: Answers): Promise<void>;
   /** Learn: finishes a lesson, which starts its concept. */
   finishLesson(lessonId: number): Promise<FinishLessonResult>;
+  /** Learn: every course's concepts under their chapters and sections, each with where its lesson stands (Course outline). */
+  getLearnOutline(): Promise<LearnOutline>;
+  /** Learn: the finished lessons and re-teach units, newest first (History). */
+  getLearnHistory(): Promise<HistoryEntry[]>;
+  /** Learn: a finished lesson, to read again as it was shown; null when there is none. No model call. */
+  openKeptLesson(lessonId: number): Promise<KeptLessonView | null>;
+  /** Learn: one unit of a finished re-teach, to read again as it was shown; null when there is none. No model call. */
+  openKeptReteach(reteachId: number, unit: number): Promise<KeptLessonView | null>;
   /** Learn: progress while lessons are written. Returns a function that stops listening. */
   onLearnEvent(listener: (event: LearnEvent) => void): () => void;
 }
@@ -114,4 +122,8 @@ export const CHANNELS = {
   saveLessonAnswers: "otto:save-lesson-answers",
   finishLesson: "otto:finish-lesson",
   learnEvent: "otto:learn-event",
+  getLearnOutline: "otto:get-learn-outline",
+  getLearnHistory: "otto:get-learn-history",
+  openKeptLesson: "otto:open-kept-lesson",
+  openKeptReteach: "otto:open-kept-reteach",
 } as const;

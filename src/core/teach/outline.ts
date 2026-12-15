@@ -1,0 +1,193 @@
+// Learn's Course outline and History (M22.10): every course's concepts under their chapters and sections, each with where its
+// lesson stands; the finished lessons and re-teach units, newest first; and a finished one opened to read again. A finished
+// lesson is kept as it was shown (the `lessons` row holds its blocks, the user's answers and the text of every passage it cited),
+// so reading it again needs no model call, and nothing here changes it. Only the line at its top is worked out when it opens:
+// whether its note, or a passage it cites, reads differently now.
+import type { StudyDb } from "../db.ts";
+import type { NoteStore } from "../notes/store.ts";
+import { conceptRows } from "../librarian/state.ts";
+import { courseSections, notePlaces, OTHER_SECTION } from "../librarian/sections.ts";
+import { reteachById } from "../review/reteach.ts";
+import { bylineFromJson } from "../../shared/byline.ts";
+import { claimSpans } from "../../shared/claims.ts";
+import { chapterRuns } from "../../shared/courses.ts";
+import type { HistoryEntry, KeptLessonView, LearnEntry, LearnList, LearnOutline, OutlineChapter, OutlineCourse, OutlineLesson, OutlineSection, PassageChange } from "../../shared/learn.ts";
+import type { Answers, Lesson } from "../../shared/lesson.ts";
+import type { Note } from "../../shared/notes.ts";
+import { noteHash } from "./claims-io.ts";
+
+/** How each started concept was started, by note id: by a lesson, its class, a Studied before mark, or a split. */
+function startsOf(db: StudyDb): Map<string, string> {
+  const rows = db.prepare("SELECT note_id, how FROM concept_starts").all() as { note_id: string; how: string }[];
+  return new Map(rows.map((r) => [r.note_id, r.how] as const));
+}
+
+/** The latest finished lesson of each concept, by note id. */
+function finishedOf(db: StudyDb): Map<string, { lessonId: number; at: string; day: string }> {
+  const rows = db
+    .prepare("SELECT id, note_id, finished_at, finished_study_day FROM lessons WHERE state = 'finished' AND finished_at IS NOT NULL ORDER BY finished_at, id")
+    .all() as { id: number; note_id: string; finished_at: string; finished_study_day: string | null }[];
+  return new Map(rows.map((r) => [r.note_id, { lessonId: r.id, at: r.finished_at, day: r.finished_study_day ?? r.finished_at.slice(0, 10) }] as const));
+}
+
+/**
+ * Every course with an approved plan, in the order the courses were made, with its concepts under their chapters and sections in
+ * the course's own order (the Library's contents show the same). `list` is the Learn list, which says where each lesson it holds
+ * stands. A note no plan lists stands under "Other concepts" at the end of its course.
+ */
+export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): LearnOutline {
+  const entries = new Map<string, LearnEntry>([...list.entries, ...list.studiedBefore].map((e) => [e.id, e] as const));
+  const finished = finishedOf(db);
+  const starts = startsOf(db);
+  const allNotes = notes.list();
+  const noteById = new Map(allNotes.map((n) => [n.id, n] as const));
+  const planned = new Set(conceptRows(db).map((c) => c.noteId));
+  const subjects = db.prepare("SELECT code, name FROM subjects ORDER BY position").all() as { code: string; name: string }[];
+
+  const lessonOf = (id: string, planTitle: string): OutlineLesson => {
+    const done = finished.get(id);
+    const entry = entries.get(id);
+    return {
+      id,
+      title: noteById.get(id)?.title ?? planTitle,
+      state: done !== undefined ? "finished" : entry !== undefined ? "listed" : "unlisted",
+      finished: done ?? null,
+      entry: entry ?? null,
+      startedBy: done !== undefined ? null : startedByOf(starts.get(id)),
+      started: starts.has(id),
+    };
+  };
+  const chapterOf = (key: string, title: string, kind: "chapter" | "section", again: boolean, sections: OutlineSection[]): OutlineChapter => {
+    const all = sections.flatMap((s) => s.lessons);
+    const next = all.find((l) => !starts.has(l.id));
+    return { key, title, kind, again, sections, total: all.length, started: all.filter((l) => starts.has(l.id)).length, next: next?.title ?? null };
+  };
+
+  const courses: OutlineCourse[] = [];
+  for (const subject of subjects) {
+    const rows = conceptRows(db, subject.code).filter((c) => c.status !== "dropped");
+    const noteOf = new Map(rows.map((r) => [r.key, r.noteId] as const));
+    const chapters = chapterRuns(courseSections(db, subject.code)).map((run) =>
+      chapterOf(
+        run.key,
+        run.chapter ?? run.sections[0]?.title ?? OTHER_SECTION,
+        run.chapter === null ? "section" : "chapter",
+        run.again,
+        run.sections.map((s) => ({ title: s.title, lessons: s.concepts.map((c) => lessonOf(noteOf.get(c.key) ?? c.key, c.title)) })),
+      ),
+    );
+    const others = allNotes.filter((n) => !planned.has(n.id) && n.subject === subject.name).map((n) => lessonOf(n.id, n.title));
+    if (others.length > 0) {
+      const last = chapters.at(-1);
+      if (last !== undefined && last.kind === "section" && last.title === OTHER_SECTION) {
+        const section = last.sections[0] as OutlineSection;
+        chapters[chapters.length - 1] = chapterOf(last.key, last.title, "section", false, [{ title: section.title, lessons: [...section.lessons, ...others] }]);
+      } else {
+        chapters.push(chapterOf("other-notes", OTHER_SECTION, "section", false, [{ title: OTHER_SECTION, lessons: others }]));
+      }
+    }
+    const count = chapters.reduce((n, c) => n + c.total, 0);
+    if (count > 0) courses.push({ code: subject.code, name: subject.name, count, chapters });
+  }
+  return { courses };
+}
+
+function startedByOf(how: string | undefined): OutlineLesson["startedBy"] {
+  return how === "class" || how === "studied" || how === "split" ? how : null;
+}
+
+/** Where a note stands now: its course (code and name) and its chapter, or its section where that stands outside a chapter. */
+function placeFinder(db: StudyDb, notes: NoteStore): (noteId: string, subjectThen: string) => { course: string | null; courseCode: string | null; chapter: string | null } {
+  const places = notePlaces(db);
+  const subjects = db.prepare("SELECT code, name FROM subjects").all() as { code: string; name: string }[];
+  const nameOf = new Map(subjects.map((s) => [s.code, s.name] as const));
+  const codeOf = new Map(subjects.map((s) => [s.name, s.code] as const));
+  const planCourse = new Map<string, string>();
+  for (const c of conceptRows(db)) if (c.status !== "dropped" && !planCourse.has(c.noteId)) planCourse.set(c.noteId, c.subject);
+  const notesById = new Map<string, Note | null>();
+  return (noteId, subjectThen) => {
+    let code = planCourse.get(noteId) ?? null;
+    if (code === null) {
+      if (!notesById.has(noteId)) notesById.set(noteId, notes.read(noteId));
+      code = codeOf.get(notesById.get(noteId)?.subject ?? subjectThen) ?? null;
+    }
+    const place = places.get(noteId);
+    return { course: code === null ? null : (nameOf.get(code) ?? null), courseCode: code, chapter: place === undefined ? null : (place.chapter ?? place.section) };
+  };
+}
+
+/** Every finished lesson and every unit of a finished re-teach, newest first; the units of one re-teach in their order. */
+export function lessonHistory(db: StudyDb, notes: NoteStore): HistoryEntry[] {
+  const placeOf = placeFinder(db, notes);
+  const lessons = db
+    .prepare(
+      `SELECT id, note_id, json_extract(lesson, '$.conceptTitle') AS title, json_extract(lesson, '$.subject') AS subject, finished_at, finished_study_day
+       FROM lessons WHERE state = 'finished' AND finished_at IS NOT NULL`,
+    )
+    .all() as { id: number; note_id: string; title: string; subject: string; finished_at: string; finished_study_day: string }[];
+  const units = db
+    .prepare(
+      `SELECT r.id AS id, CAST(j.key AS INTEGER) AS unit, json_extract(j.value, '$.noteId') AS note_id, json_extract(j.value, '$.title') AS title,
+              json_extract(j.value, '$.lesson.subject') AS subject, r.finished_at AS finished_at, r.finished_study_day AS finished_study_day
+       FROM reteaches r, json_each(r.units) j WHERE r.state = 'finished' AND r.finished_at IS NOT NULL`,
+    )
+    .all() as { id: number; unit: number; note_id: string; title: string; subject: string; finished_at: string; finished_study_day: string }[];
+  const entries: HistoryEntry[] = [
+    ...lessons.map((r): HistoryEntry => ({ kind: "lesson", id: r.id, unit: 0, title: r.title, ...placeOf(r.note_id, r.subject), at: r.finished_at, day: r.finished_study_day })),
+    ...units.map((r): HistoryEntry => ({ kind: "reteach", id: r.id, unit: r.unit, title: r.title, ...placeOf(r.note_id, r.subject), at: r.finished_at, day: r.finished_study_day })),
+  ];
+  return entries.sort((a, b) => b.at.localeCompare(a.at) || a.unit - b.unit || b.id - a.id);
+}
+
+/** The passages a lesson cites whose words read differently in their note now, or are gone from it, in the order the lesson keeps them. */
+export function passageChanges(lesson: Lesson, notes: NoteStore): PassageChange[] {
+  const read = new Map<string, Note | null>();
+  const changes: PassageChange[] = [];
+  for (const citation of Object.values(lesson.citations)) {
+    if (citation.claimText === "") continue;
+    const { note: noteId, claim } = citation.ref;
+    if (!read.has(noteId)) read.set(noteId, notes.read(noteId));
+    const note = read.get(noteId) ?? null;
+    const span = note === null ? undefined : claimSpans(note.body).find((s) => s.id === claim);
+    const now = note === null || span === undefined ? null : note.body.slice(span.start, span.anchorStart).trim();
+    if (now !== citation.claimText) changes.push({ noteId, noteTitle: note?.title ?? citation.noteTitle, then: citation.claimText, now });
+  }
+  return changes;
+}
+
+/** A finished lesson to read again, or null when there is no such finished lesson. */
+export function keptLesson(db: StudyDb, studyDir: string, notes: NoteStore, lessonId: number): KeptLessonView | null {
+  const row = db.prepare("SELECT id, note_id, note_hash, lesson, answers, author, written_at, finished_at FROM lessons WHERE id = ? AND state = 'finished'").get(lessonId) as
+    | { id: number; note_id: string; note_hash: string; lesson: string; answers: string; author: string; written_at: string; finished_at: string | null }
+    | undefined;
+  if (row === undefined) return null;
+  const kept = JSON.parse(row.lesson) as Lesson;
+  // The course's name as it is now, as an open lesson shows it (LessonService.viewOf).
+  const lesson = { ...kept, subject: notes.read(row.note_id)?.subject ?? kept.subject };
+  return {
+    lesson,
+    byline: bylineFromJson(row.author, row.written_at),
+    answers: JSON.parse(row.answers) as Answers,
+    finishedAt: row.finished_at ?? row.written_at,
+    lessonId: row.id,
+    noteChanged: row.note_hash !== noteHash(studyDir, row.note_id),
+    changes: passageChanges(kept, notes),
+  };
+}
+
+/** One unit of a finished re-teach to read again, or null when there is no such unit. A re-teach keeps no fingerprint of its note. */
+export function keptReteachUnit(db: StudyDb, notes: NoteStore, reteachId: number, unit: number): KeptLessonView | null {
+  const r = reteachById(db, reteachId);
+  const stored = r?.units[unit];
+  if (r === undefined || r.state !== "finished" || stored === undefined) return null;
+  const finishedAt = (db.prepare("SELECT finished_at FROM reteaches WHERE id = ?").get(reteachId) as { finished_at: string | null }).finished_at;
+  return {
+    lesson: { ...stored.lesson, subject: notes.read(stored.noteId)?.subject ?? stored.lesson.subject },
+    byline: r.byline,
+    answers: r.answers[unit] ?? {},
+    finishedAt: finishedAt ?? "",
+    lessonId: null,
+    noteChanged: false,
+    changes: passageChanges(stored.lesson, notes),
+  };
+}

@@ -28,6 +28,8 @@ export interface LearnEntry {
   buildsOn: string[];
   /** When another lesson in this subject is unfinished, its concept's title: this one waits for it (M22.6). */
   waitsFor: string | null;
+  /** That concept's id, so a row that waits can offer the lesson it waits for; null when it waits for none. */
+  waitsForId: string | null;
   /**
    * How the concept is started already with no lesson, or null when it is not started: "class" when its course is learned in class,
    * "studied" when its section is marked Studied before (M27). Its reviews and practice do not wait for the lesson, which is there for
@@ -72,6 +74,108 @@ export interface LessonView {
   byline: Byline;
   /** What the user has answered so far. */
   answers: Answers;
+}
+
+// ---- The course outline and History (M22.10) ----------------------------------------------------
+
+/** One concept of a course, as Learn's Course outline lists it. */
+export interface OutlineLesson {
+  id: string;
+  title: string;
+  /**
+   * "finished": its lesson is finished, and kept. "listed": Learn lists it, and `entry` says where its lesson stands. "unlisted":
+   * no lesson is offered, because its note is not written yet or its claims are not checked yet, or because it was split out of a
+   * note whose lesson the user took.
+   */
+  state: "finished" | "listed" | "unlisted";
+  /** For a finished lesson: the kept lesson, when it was finished (ISO 8601 in UTC), and the study day that was (R20). */
+  finished: { lessonId: number; at: string; day: string } | null;
+  /** For a concept Learn lists: its entry, as the Learn list has it. */
+  entry: LearnEntry | null;
+  /** How a concept with no finished lesson was started without one: its class, a Studied before mark, or a split; null when it is not. */
+  startedBy: "class" | "studied" | "split" | null;
+  /** True when the concept is started, whichever way: an unlisted one that is started is not waiting for its note. */
+  started: boolean;
+}
+
+export interface OutlineSection {
+  title: string;
+  lessons: OutlineLesson[];
+}
+
+/**
+ * One entry of a course's list on the left: a chapter with its sections, or a section that stands outside a chapter (a course
+ * with no chapters lists its sections this way). A chapter the course comes back to further on is an entry again, `again`.
+ */
+export interface OutlineChapter {
+  /** Tells this entry from every other entry of the course, and stays the same while the course's sections do. */
+  key: string;
+  title: string;
+  kind: "chapter" | "section";
+  again: boolean;
+  sections: OutlineSection[];
+  /** How many of its concepts are in the course, and how many of them are started. */
+  total: number;
+  started: number;
+  /** The first concept of the entry that is not started yet, by title; null when every one is. */
+  next: string | null;
+}
+
+export interface OutlineCourse {
+  /** The course's code, such as "cd". */
+  code: string;
+  name: string;
+  /** How many concepts the course holds. */
+  count: number;
+  chapters: OutlineChapter[];
+}
+
+export interface LearnOutline {
+  /** The courses with an approved plan, in the order they were made. */
+  courses: OutlineCourse[];
+}
+
+/** One finished lesson, or one finished unit of a re-teach, in Learn's History. */
+export interface HistoryEntry {
+  kind: "lesson" | "reteach";
+  /** The kept lesson's id, or the re-teach's id. */
+  id: number;
+  /** For a re-teach: the unit's place in it, from 0. */
+  unit: number;
+  title: string;
+  /** The course the concept stands in now, by name; null when no course holds it any more. */
+  course: string | null;
+  /** The course's code, so the row can be told to a course filter; null with `course`. */
+  courseCode: string | null;
+  /** Its chapter, or its section when the section stands outside a chapter; null when no plan places it. */
+  chapter: string | null;
+  /** When it was finished, ISO 8601 in UTC, and the study day that was (R20: a day starts at 4 a.m.). */
+  at: string;
+  day: string;
+}
+
+/** A cited passage that reads differently now than when the lesson was shown, or is gone from its note. */
+export interface PassageChange {
+  noteId: string;
+  noteTitle: string;
+  then: string;
+  /** What the claim says now; null when the note no longer has it. */
+  now: string | null;
+}
+
+/** A finished lesson or re-teach unit, opened to read again as it was shown: no model call, and nothing in it can change. */
+export interface KeptLessonView {
+  lesson: Lesson;
+  byline: Byline;
+  answers: Answers;
+  /** When it was finished, ISO 8601 in UTC. */
+  finishedAt: string;
+  /** The figures' owner, for a lesson that has figures kept with it (figures/kept.ts); null for a re-teach unit. */
+  lessonId: number | null;
+  /** True when the note the lesson teaches has changed since the lesson was written. */
+  noteChanged: boolean;
+  /** The cited passages that read differently now, in the order the lesson cites them. */
+  changes: PassageChange[];
 }
 
 /** "Write lesson": written (it now shows Start), or why not, in a sentence. */
