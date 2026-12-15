@@ -202,7 +202,7 @@ async function pdfOf(pages: (string | null)[]): Promise<Uint8Array> {
 }
 
 /** A fake reader of scanned pages. */
-const reader: PageReader = { read: async (request) => new Map(request.pages.map((p) => [p, `Scanned page ${p} of ${request.fileName}, read out in words for the study notes.`])) };
+const reader: PageReader = { read: async (request) => new Map(request.pages.map((p) => [p, { text: `Scanned page ${p} of ${request.fileName}, read out in words for the study notes.`, shown: false }])) };
 
 test("a dropped zip, a dropped folder and a file dropped alone are taken through the same path: paths are kept (null for the single file), the left-out list is on the zip's row, and the zip's temporary folder is gone", async () => {
   const t = scratch();

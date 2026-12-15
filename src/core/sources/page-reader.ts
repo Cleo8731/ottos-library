@@ -7,6 +7,17 @@
 /** The pages could not be read; the message is one plain sentence for the user. */
 export class ScanFailed extends Error {}
 
+/** One scanned page, read. */
+export interface ReadPage {
+  /** The page's text, written out, with each figure described in square brackets. */
+  text: string;
+  /**
+   * True when the page holds what a written-out copy can get wrong (a figure, a formula, a table, handwriting, or a part that
+   * could not be read): a reader of the source is then shown the page as printed, beside its text (tools.ts).
+   */
+  shown: boolean;
+}
+
 export interface PageReadRequest {
   /** The file's name, for the reader's prompt and logs. */
   fileName: string;
@@ -17,17 +28,17 @@ export interface PageReadRequest {
   /** Told as the reader starts on a batch of pages, with the batch's first page (for the inbox's progress). */
   onBatch?: (firstPage: number) => void;
   /**
-   * Told with the text of each batch's pages as soon as the batch is read, so the caller
-   * keeps them even when a later batch fails and the read ends in ScanFailed.
+   * Told with each batch's pages as soon as the batch is read, so the caller keeps them even
+   * when a later batch fails and the read ends in ScanFailed.
    */
-  onRead?: (pages: ReadonlyMap<number, string>) => void;
+  onRead?: (pages: ReadonlyMap<number, ReadPage>) => void;
 }
 
 export interface PageReader {
   /**
    * Writes out the text of each requested page, describing every diagram or figure in
-   * words in square brackets. Returns the text by page number. Throws ScanFailed, with
-   * one plain sentence, when the pages cannot be read.
+   * words in square brackets, and says whether the page should be shown as printed. Returns
+   * the pages by number. Throws ScanFailed, with one plain sentence, when the pages cannot be read.
    */
-  read(request: PageReadRequest): Promise<Map<number, string>>;
+  read(request: PageReadRequest): Promise<Map<number, ReadPage>>;
 }

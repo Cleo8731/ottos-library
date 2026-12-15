@@ -3,9 +3,11 @@
 // which page any place in the text is on, and a claim's quote can name its page.
 //
 // A page with no text, or almost none, is a picture of a page (a scan, or a figure). Such
-// pages are not read here: `scan.ts` has Claude write their text out once.
+// pages are not read here: `scan.ts` has a model write their text out once. Each page's
+// drawing instructions also say what it shows besides plain words (page-look.ts).
 import { PDFDocument } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import { pageLooks, pageMarks, type PageLook, type PageMarks } from "./page-look.ts";
 
 /** Between two pages in a saved PDF text: this character, on a line of its own. */
 export const PAGE_BREAK = "\f";
@@ -20,6 +22,8 @@ export class PdfUnreadable extends Error {}
 export interface PdfPages {
   /** The text of each page, in order; an empty string for a page with none. */
   pages: string[];
+  /** What each page shows besides plain words, in the same order. */
+  looks: PageLook[];
   /** The title in the PDF's own information, or null. */
   title: string | null;
 }
@@ -38,23 +42,27 @@ function cleanPageText(raw: string): string {
 
 /** Opens a PDF and takes the text of each of its pages. Throws PdfUnreadable when it cannot be opened. */
 export async function readPdfPages(bytes: Uint8Array): Promise<PdfPages> {
-  // PDF.js takes over the buffer it is given, so it gets a copy.
-  const loading = pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: false, verbosity: 0 });
+  // PDF.js takes over the buffer it is given, so it gets a copy. Its fonts keep their names (extra properties), so maths
+  // fonts can be told apart (page-look.ts).
+  const loading = pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: false, verbosity: 0, fontExtraProperties: true });
   try {
     const pdf = await loading.promise;
     const pages: string[] = [];
+    const marks: PageMarks[] = [];
     for (let n = 1; n <= pdf.numPages; n++) {
       const page = await pdf.getPage(n);
       const content = await page.getTextContent();
       let text = "";
       for (const item of content.items) if ("str" in item) text += item.str + (item.hasEOL ? "\n" : "");
       pages.push(cleanPageText(text));
+      const list = await page.getOperatorList();
+      marks.push(pageMarks(list, page.view, (id) => fontNameOf(page.commonObjs, id)));
       page.cleanup();
     }
     const meta = (await pdf.getMetadata().catch(() => null))?.info as { Title?: unknown } | undefined;
     const title = typeof meta?.Title === "string" && meta.Title.trim() !== "" ? meta.Title.trim() : null;
     if (pages.length === 0) throw new PdfUnreadable("it has no pages");
-    return { pages, title };
+    return { pages, looks: pageLooks(marks), title };
   } catch (e) {
     if (e instanceof PdfUnreadable) throw e;
     const name = e instanceof Error ? e.name : "";
@@ -62,6 +70,16 @@ export async function readPdfPages(bytes: Uint8Array): Promise<PdfPages> {
     throw new PdfUnreadable("it could not be opened as a PDF");
   } finally {
     await loading.destroy().catch(() => undefined);
+  }
+}
+
+/** A loaded font's name ("ABCDEF+CMMI10"); null when PDF.js has not loaded it or kept no name. */
+function fontNameOf(objects: { get(id: string): unknown }, id: string): string | null {
+  try {
+    const name = (objects.get(id) as { name?: unknown } | null)?.name;
+    return typeof name === "string" ? name : null;
+  } catch {
+    return null;
   }
 }
 

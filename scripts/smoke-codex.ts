@@ -44,7 +44,7 @@ try {
     const started = Date.now();
     const pages = await codexPageReader({ db }).read({ fileName: file, pdf: new Uint8Array(readFileSync(file)), pages: [1, 2] });
     console.log(`read in ${((Date.now() - started) / 1000).toFixed(1)} s`);
-    for (const [page, text] of pages) console.log(`--- page ${page}\n${text}`);
+    for (const [n, page] of pages) console.log(`--- page ${n}${page.shown ? " (shown as printed)" : ""}\n${page.text}`);
   } else {
     saveSetting(db, "teacher", "gpt-6.1-terra", "low");
     const result = await runModelCall({ db }, { job: "teacher", system: "You answer in the shape you are given and nothing else.", prompt: "Say hello and add 2 and 3.", shape });

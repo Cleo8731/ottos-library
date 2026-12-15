@@ -27,6 +27,8 @@ export interface OwnPage {
   facts?: boolean;
   /** How many pictures the file shows, when it shows any: its text marks each one's place, and read_source shows them (pictures.ts). */
   pictures?: number;
+  /** How many of a PDF's pages read_source shows as printed, when it shows any (store.ts, `shownPages`). */
+  shownPages?: number;
 }
 
 /**
@@ -48,7 +50,7 @@ export function ownPagesOf(
     .map((r) => {
       const text = store.text(r.id) ?? "";
       const breaks = text.split(PAGE_BREAK).length - 1;
-      return { id: r.id, short: r.short, title: r.title, path: r.path ?? null, characters: r.textLength, pages: breaks > 0 ? breaks + 1 : null, headings: headingOutline(text, HEADINGS_LISTED), forGaps: gap.has(r.id), ...((r.pictures ?? []).length > 0 ? { pictures: (r.pictures ?? []).length } : {}), ...(facts.has(r.id) && !gap.has(r.id) ? { facts: true } : {}) };
+      return { id: r.id, short: r.short, title: r.title, path: r.path ?? null, characters: r.textLength, pages: breaks > 0 ? breaks + 1 : null, headings: headingOutline(text, HEADINGS_LISTED), forGaps: gap.has(r.id), ...((r.pictures ?? []).length > 0 ? { pictures: (r.pictures ?? []).length } : {}), ...((r.shownPages ?? []).length > 0 ? { shownPages: (r.shownPages ?? []).length } : {}), ...(facts.has(r.id) && !gap.has(r.id) ? { facts: true } : {}) };
     });
 }
 
@@ -81,7 +83,8 @@ export function splitByRole(pages: readonly OwnPage[]): { course: OwnPage[]; gap
 /** The lines that tell a model about the pages: one for each, with its place in the learner's folders when it has one, and its headings underneath. */
 export function ownPageLines(pages: readonly OwnPage[]): string[] {
   return pages.flatMap((p) => {
-    const pictures = p.pictures === undefined ? "" : `, ${p.pictures === 1 ? "1 picture" : `${p.pictures} pictures`}`;
+    const pictures =
+      p.pictures !== undefined ? `, ${p.pictures === 1 ? "1 picture" : `${p.pictures} pictures`}` : p.shownPages !== undefined ? `, ${p.shownPages === 1 ? "1 page" : `${p.shownPages} pages`} shown as printed` : "";
     const size = `${p.characters.toLocaleString("en-US")} characters${p.pages === null ? "" : `, ${p.pages} pages`}${pictures}`;
     const title = p.title === p.short ? "" : `, titled "${p.title}"`;
     const where = p.path === null ? "" : `, file path "${p.path}"`;
@@ -104,9 +107,21 @@ const PICTURES_USE = {
     "Use what a picture shows as you use the text around it, and say it in words: the learner reads your note and does not see the picture. Never quote a mark, and never copy one into the note. A sentence that rests on a picture alone is your own sentence, with no anchor.",
 } as const;
 
-/** The lines that tell a planner or a writer about the pictures of these pages; empty when no page shows one. */
+const PRINTED_RULE = `Pages shown as printed. Where a page of a learner's PDF holds a figure, maths, a table or handwriting, or is a scan, read_source shows you a picture of the page as printed, after the text of the stretch that holds it. The page's text was taken out of it by a program or written out by another model, and it can lose or misread what the page shows: a figure, the shape of a formula, a table's columns, a handwritten word. Where the picture and the text differ, the picture is right.`;
+
+/** What each kind of reader does with a page shown as printed, after the rule above. */
+const PRINTED_USE = {
+  planner: "Plan from what the page shows as you plan from its text.",
+  writer:
+    "Use what the page shows as you use its text, and say it in words: the learner reads your note and does not see the page. Quote only words that the text and the picture of the page both have.",
+} as const;
+
+/** The lines that tell a planner or a writer about the pictures of these pages, and about pages shown as printed; empty when no page has either. */
 export function pictureLines(pages: readonly OwnPage[], reader: keyof typeof PICTURES_USE): string[] {
-  return pages.some((p) => p.pictures !== undefined) ? [`${PICTURES_RULE} ${PICTURES_USE[reader]}`, ""] : [];
+  return [
+    ...(pages.some((p) => p.pictures !== undefined) ? [`${PICTURES_RULE} ${PICTURES_USE[reader]}`, ""] : []),
+    ...(pages.some((p) => p.shownPages !== undefined) ? [`${PRINTED_RULE} ${PRINTED_USE[reader]}`, ""] : []),
+  ];
 }
 
 /** The lines that carry the folder rule, for a prompt whose pages are these; empty when no page has a file path. */

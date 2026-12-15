@@ -17,7 +17,7 @@ test("a job runs on its default until the user chooses; the choice is kept in th
   const study = tempStudy();
   try {
     assert.deepEqual(resolveSetting(study.db, "note_writer"), { model: "claude-opus-5-5", effort: "high", provider: "claude", timeoutMs: 720_000 });
-    // PDF reading starts on Sonnet 5.5 at high effort, so that every job starts on Claude (the user, 2026-12-10).
+    // Scanned page reading starts on Sonnet 5.5 at high effort, so that every job starts on Claude (the user, 2026-12-10).
     assert.deepEqual(resolveSetting(study.db, "pdf_reader"), { model: "claude-sonnet-5-5", effort: "high", provider: "claude", timeoutMs: 900_000 });
 
     saveSetting(study.db, "note_writer", "gpt-6.2-sol", "xhigh");
@@ -83,7 +83,7 @@ test("the models: Claude's four, Codex's from its catalogue, and each one's own 
   assert.deepEqual(parseCodexCatalog("not json"), []);
 });
 
-test("PDF reading follows the setting: pages as pictures to Codex, and as a PDF to Claude", async () => {
+test("scanned page reading follows the setting: pages as pictures to Codex, and as a PDF to Claude", async () => {
   const study = tempStudy();
   try {
     // Two blank pages; each is drawn as one picture.
@@ -97,26 +97,26 @@ test("PDF reading follows the setting: pages as pictures to Codex, and as a PDF 
 
     const fake = fakeCodex(async ({ images }) => {
       assert.equal(images.length, 2, "one picture for each page");
-      return answers({ pages: [{ page: 1, text: "First page." }, { page: 2, text: "Second page." }] });
+      return answers({ pages: [{ page: 1, text: "First page.", holds: [] }, { page: 2, text: "Second page.", holds: ["table"] }] });
     });
     const deps = { db: study.db, codex: fake, tempRoot: study.dir };
     saveSetting(study.db, "pdf_reader", "gpt-6.1-terra", "high");
     const seen: number[] = [];
     const read = await pageReaderFor(deps).read({ fileName: "scan.pdf", pdf: bytes, pages: [1, 2], onBatch: (n) => seen.push(n) });
-    assert.deepEqual([...read], [[1, "First page."], [2, "Second page."]]);
+    assert.deepEqual([...read], [[1, { text: "First page.", shown: false }], [2, { text: "Second page.", shown: true }]], "a page that holds a table is shown as printed");
     assert.deepEqual(seen, [1]);
     assert.equal(fake.seen[0]?.model, "gpt-6.1-terra");
     assert.match(fake.seen[0]?.prompt ?? "", /The attached pictures are the pages of "scan.pdf"/);
 
-    // With PDF reading moved to Claude the page excerpt goes to Claude as a PDF, and Codex is not asked.
+    // With scanned page reading moved to Claude the page excerpt goes to Claude as a PDF, and Codex is not asked.
     saveSetting(study.db, "pdf_reader", "claude-sonnet-5-5", "medium");
     const claude = fakeQuery(async ({ callTool, attachments }) => {
       assert.deepEqual(attachments.map((a) => a.mediaType), ["application/pdf"]);
-      await callTool({ pages: [{ page: 1, text: "From Claude." }] });
+      await callTool({ pages: [{ page: 1, text: "From Claude, with a word [unreadable] here.", holds: [] }] });
       return [resultOk()];
     });
     const viaClaude = await pageReaderFor({ ...deps, query: claude }).read({ fileName: "scan.pdf", pdf: bytes, pages: [1] });
-    assert.deepEqual([...viaClaude], [[1, "From Claude."]]);
+    assert.deepEqual([...viaClaude], [[1, { text: "From Claude, with a word [unreadable] here.", shown: true }]], "a page with a part that could not be read is shown as printed");
     assert.equal(fake.seen.length, 1);
     // Asking the Codex reader outright on a Codex setting works the same way.
     saveSetting(study.db, "pdf_reader", "gpt-6.1-terra", "high");

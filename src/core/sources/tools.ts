@@ -1,7 +1,8 @@
 // The three tools a model uses on saved sources (M39.2, M31.2): save_page saves a web
 // page (code fetches it, never the model), search_sources searches the saved text of the
 // subject's sources, and read_source reads a saved text on from a place. A stretch that
-// read_source reads comes with the pictures the source shows there (pictures.ts).
+// read_source reads comes with the pictures the source shows there (pictures.ts), and with
+// the pages of a PDF in it that are shown as printed, drawn from the file as it was given.
 //
 // A file's uses decide who reads it (materials/uses.ts): the tools find and read only the subject's own sources that this
 // reader may read, so a writer of notes never sees a file marked as solutions, as a marking guide or as not used.
@@ -12,7 +13,9 @@ import type { StudyDb } from "../db.ts";
 import { readableBy } from "../materials/uses.ts";
 import type { MaterialReader } from "../../shared/materials.ts";
 import type { ImageFile } from "../calls/call-types.ts";
+import { PAGE_BREAK } from "./pdf.ts";
 import { marksIn } from "./pictures.ts";
+import { drawPages } from "./render-pages.ts";
 import { readSource, searchSources, type ReadResult } from "./search.ts";
 import type { SourceRecord, SourceStore } from "./store.ts";
 
@@ -35,7 +38,8 @@ export interface SourceToolsDeps {
  * picture that does not fit, and says where to continue. A reply always carries at least one picture. Basis (2026-12-12): of the 342
  * pictures of one real folder of Markdown files, the largest came to about 3,500 and the middle one to about 740; the most that one
  * read of 12,000 characters held was 8 pictures, about 8,900 together, so no read of that folder ends early; and a reply's text is
- * about 3,000 on top.
+ * about 3,000 on top. A PDF's page drawn as printed (1,800 pixels on its longer side) comes to about 3,000 to 3,400, so a reply
+ * shows up to three pages, and a read over more of them ends before the fourth and says where to go on.
  */
 export const PICTURE_ROOM = 10_000;
 
@@ -66,10 +70,55 @@ export function picturesOfStretch(store: SourceStore, record: SourceRecord, r: R
   return { end: r.next, numbers, images };
 }
 
-/** "picture 3", "pictures 3 and 4", "pictures 3, 4 and 5". */
-function namedPictures(numbers: readonly number[]): string {
-  if (numbers.length === 1) return `picture ${numbers[0]}`;
-  return `pictures ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`;
+/** Where page `n` (counting from 1) of a saved PDF text starts: on the page break before it, which counts as that page (pdf.ts). */
+function pageStart(text: string, n: number): number {
+  let at = 0;
+  for (let page = 1; page < n; page++) {
+    at = text.indexOf(PAGE_BREAK, page === 1 ? 0 : at + 1);
+    if (at < 0) return text.length;
+  }
+  return at;
+}
+
+/**
+ * The pages of a stretch of a PDF that are shown as printed, drawn from the file as it was given, in order; and where the
+ * stretch ends, which is just before the first such page that one reply has no room for (`lastPage` is then the page
+ * before it). A page the stretch only touches is shown too, so a read that starts in the middle of a page still sees it. A
+ * file that cannot be drawn shows none.
+ */
+export async function pagesOfStretch(
+  store: SourceStore,
+  record: SourceRecord,
+  r: ReadResult,
+): Promise<{ end: number; numbers: number[]; images: ImageFile[]; lastPage?: number }> {
+  const span = r.pages;
+  const wanted = span === null ? [] : (record.shownPages ?? []).filter((n) => n >= span.from && n <= span.to);
+  const original = wanted.length === 0 ? null : store.original(record.id);
+  if (original === null) return { end: r.next, numbers: [], images: [] };
+  let room = PICTURE_ROOM;
+  let refused: number | null = null;
+  let drawn;
+  try {
+    drawn = await drawPages(original, wanted, (size) => {
+      const cost = pictureCost(size);
+      if (room !== PICTURE_ROOM && cost > room) return false;
+      room -= cost;
+      return true;
+    });
+  } catch {
+    return { end: r.next, numbers: [], images: [] };
+  }
+  if (drawn.length < wanted.length) refused = wanted[drawn.length] as number;
+  const text = refused === null ? null : store.text(record.id);
+  const kept = { numbers: wanted.slice(0, drawn.length), images: drawn.map((d) => d.image) };
+  if (refused === null || text === null) return { end: r.next, ...kept };
+  return { end: pageStart(text, refused), lastPage: refused - 1, ...kept };
+}
+
+/** "3", "3 and 4", "3, 4 and 5", after a word such as "picture" or "page" in the singular or plural. */
+function named(word: string, numbers: readonly number[]): string {
+  if (numbers.length === 1) return `${word} ${numbers[0]}`;
+  return `${word}s ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`;
 }
 
 /** Headings of a saved text with their places, so a model can find a part without reading it all. */
@@ -138,7 +187,7 @@ export function sourceTools(deps: SourceToolsDeps): AppTool[] {
   const read = defineAppTool({
     name: "read_source",
     description:
-      "Reads a saved source's text from a place on (a character offset; 0 is the start) and tells where to continue. Where the source shows a picture, the text has a mark such as [Picture 3: ...], and the reply shows you the pictures of the stretch it reads.",
+      "Reads a saved source's text from a place on (a character offset; 0 is the start) and tells where to continue. Where the source shows a picture, the text has a mark such as [Picture 3: ...], and the reply shows you the pictures of the stretch it reads. Where a page of a PDF holds a figure, maths, a table or handwriting, the reply also shows you that page as printed.",
     fields: {
       source: z.string().describe("The source id, for example web-03."),
       from: z.number().int().optional().describe("The place to start reading; 0 by default."),
@@ -149,10 +198,18 @@ export function sourceTools(deps: SourceToolsDeps): AppTool[] {
       const record = store.record(source);
       const r = record === null || (only !== undefined && record.kind !== only) || !allowed()(record) ? null : readSource(store, source, from, length);
       if (r === null || record === null) return { text: `There is no saved source ${source}.`, isError: true };
-      const shown = picturesOfStretch(store, record, r);
+      // A PDF's pages are shown as printed; a Markdown file's pictures by their marks. A source has one kind or neither.
+      const asPrinted = (record.shownPages ?? []).length > 0;
+      const shown = asPrinted ? await pagesOfStretch(store, record, r) : picturesOfStretch(store, record, r);
       const more = shown.end < r.total ? ` Continue with from=${shown.end}.` : " That is the end of the text.";
-      const pages = r.pages === null ? "" : ` Pages ${r.pages.from} to ${r.pages.to}; a line holding only a page-break character separates two pages.`;
-      const pictures = shown.numbers.length === 0 ? "" : ` After this text you are shown ${namedPictures(shown.numbers)} of this source, in that order.`;
+      const lastPage = ("lastPage" in shown ? shown.lastPage : undefined) ?? r.pages?.to;
+      const pages = r.pages === null ? "" : ` Pages ${r.pages.from} to ${lastPage}; a line holding only a page-break character separates two pages.`;
+      const pictures =
+        shown.numbers.length === 0
+          ? ""
+          : asPrinted
+            ? ` After this text you are shown ${named("page", shown.numbers)} as printed${shown.numbers.length === 1 ? "" : ", in that order"}.`
+            : ` After this text you are shown ${named("picture", shown.numbers)} of this source, in that order.`;
       return {
         text: `[${source}, characters ${r.from} to ${shown.end} of ${r.total}.${pages}${more}${pictures}]\n${r.text.slice(0, shown.end - r.from)}`,
         ...(shown.images.length === 0 ? {} : { images: shown.images }),

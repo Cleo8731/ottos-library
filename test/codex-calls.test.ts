@@ -98,7 +98,7 @@ test("each job goes to the provider its setting names, and a change takes effect
     });
     const deps: CallDeps = { db: study.db, clock: () => NOW, codex, query: claude, tempRoot: study.dir };
 
-    // The defaults are Claude's; here PDF reading has been moved to Codex.
+    // The defaults are Claude's; here scanned page reading has been moved to Codex.
     saveSetting(study.db, "pdf_reader", "gpt-6.1-terra", "high");
     assert.ok((await runModelCall(deps, { ...request, job: "teacher" })).ok);
     assert.equal(claude.seen[0]?.options.model, "claude-opus-5-5");
@@ -107,7 +107,7 @@ test("each job goes to the provider its setting names, and a change takes effect
     assert.equal(codex.seen[0]?.model, "gpt-6.1-terra");
     assert.equal(codex.seen[0]?.effort, "high");
 
-    // The user moves lesson writing to Codex and PDF reading to Claude.
+    // The user moves lesson writing to Codex and scanned page reading to Claude.
     saveSetting(study.db, "teacher", "gpt-6.2-sol", "medium");
     saveSetting(study.db, "pdf_reader", "claude-sonnet-5-5", "medium");
     assert.ok((await runModelCall(deps, { ...request, job: "teacher" })).ok);

@@ -1,6 +1,9 @@
-// Reading the pages of a scanned PDF (M39.1): Claude reads the pages once and writes their
+// Reading the pages of a scanned PDF (M39.1): a model reads the pages once and writes their
 // text out, describing each diagram or figure in words in square brackets. That text is
-// saved as the source's text, so everything after this works on text, like any other source.
+// saved as the source's text, so search and quotes work on it like any other source. The
+// model also says what each page holds that its text can get wrong (a figure, a formula, a
+// table, handwriting); a reader of the source is shown those pages as printed (the user,
+// 2026-12-14; tools.ts).
 //
 // Which model reads the pages is the user's choice in Settings (R12). Claude gets a few
 // pages cut out of the file as a small PDF, which it reads as page images; Codex takes
@@ -16,7 +19,7 @@ import { runModelCall, type CallAttachment, type CallDeps } from "../calls/call.
 import { defineShape } from "../calls/output-shape.ts";
 import { describeOutage } from "../calls/outage.ts";
 import { resolveSetting } from "../calls/settings.ts";
-import { ScanFailed, type PageReader } from "./page-reader.ts";
+import { ScanFailed, type PageReader, type ReadPage } from "./page-reader.ts";
 import { PdfSplitter } from "./pdf.ts";
 import { renderPages } from "./render-pages.ts";
 
@@ -32,13 +35,19 @@ export interface ScanDeps {
   call: CallDeps;
   /** Called as each batch starts, with the first page of the batch (counting from 1). */
   onBatch?: (firstPage: number) => void;
-  /** Called with each batch's text as soon as the batch is read (see PageReadRequest.onRead). */
-  onRead?: (pages: ReadonlyMap<number, string>) => void;
+  /** Called with each batch's pages as soon as the batch is read (see PageReadRequest.onRead). */
+  onRead?: (pages: ReadonlyMap<number, ReadPage>) => void;
 }
+
+/** What a page may hold that its written-out text can get wrong. */
+const PAGE_HOLDS = ["figure", "formula", "table", "handwriting"] as const;
 
 const pageSchema = z.object({
   page: z.number().int().describe("The page's position in the excerpt: 1 for the first page you were given, 2 for the second, and so on."),
   text: z.string().max(30_000).describe("The page's text, written out as printed, with each figure described in square brackets. An empty string for a page with nothing on it."),
+  holds: z
+    .array(z.enum(PAGE_HOLDS))
+    .describe('What the page holds that a written-out copy can get wrong: "figure" for any diagram, chart, graph or photograph; "formula" for maths written in symbols; "table" for a table; "handwriting" for handwritten words or marks. An empty list for a page of printed words only.'),
 });
 
 /** What Claude gives back for one batch: the text of each page. */
@@ -63,6 +72,7 @@ For every page:
 - Use light Markdown where the page has the structure: a "#" line for a heading, "-" for a list item, pipe rows for a table, a fenced block for code, and $...$ for a formula (LaTeX). Join a word that is split by a line break. Leave out running headers and footers and the printed page number.
 - Describe each diagram, figure, chart, graph or photograph in words, in square brackets, where it sits on the page. Start with its label and caption if it has them, then say what it shows so a learner could understand it without seeing it: its parts, their labels and values, and how they connect. For example: [Figure 2.3, "A binary search tree": a tree with root 8; the left child of 8 is 4 and the right child is 12; 4 has children 2 and 6.] or [Figure 7, "Cross-section of a leaf": a waxy layer on top, then a row of tightly packed cells, then loose cells with air gaps; small pores, labelled stomata, open on the lower surface.] Describe only what is there.
 - Write [unreadable] where you cannot read something. A page with nothing on it gets an empty text.
+- Say what the page holds that a written-out copy can get wrong: a figure (any diagram, chart, graph or photograph), a formula, a table, or handwriting. Later readers are shown those pages as printed, beside your text.
 Add no comments of your own.`;
 
 /** "page 4", "pages 1 to 5" for pages in a row, or "pages 1, 2, 5" otherwise. */
@@ -110,9 +120,9 @@ export function pageReaderFor(call: CallDeps): PageReader {
 
 /**
  * Has the model read the given pages (counting from 1) of a PDF and write out their text.
- * Returns the text by page number. Throws ScanFailed, naming the pages, when a call fails.
+ * Returns each page's text, and whether it is shown as printed, by page number. Throws ScanFailed, naming the pages, when a call fails.
  */
-export async function readScannedPages(deps: ScanDeps, fileName: string, bytes: Uint8Array, numbers: readonly number[], medium: Medium = "pdf"): Promise<Map<number, string>> {
+export async function readScannedPages(deps: ScanDeps, fileName: string, bytes: Uint8Array, numbers: readonly number[], medium: Medium = "pdf"): Promise<Map<number, ReadPage>> {
   const who = medium === "pdf" ? "Claude" : "Codex";
   const splitter =
     medium === "pdf"
@@ -120,7 +130,7 @@ export async function readScannedPages(deps: ScanDeps, fileName: string, bytes: 
           throw new ScanFailed("The scanned pages could not be cut out of the file to be read.");
         })
       : undefined;
-  const out = new Map<number, string>();
+  const out = new Map<number, ReadPage>();
 
   const readBatch = async (batch: readonly number[]): Promise<void> => {
     const range = describePages(batch);
@@ -153,7 +163,8 @@ export async function readScannedPages(deps: ScanDeps, fileName: string, bytes: 
       attachments: [attachment],
     });
     if (!result.ok) throw new ScanFailed(`${who} could not read ${range}. ${whyFailed(result, who)}`);
-    const read = new Map(result.value.pages.map((p) => [batch[p.page - 1] as number, p.text.trim()]));
+    // A part the model could not read is as much a reason to show the page as anything it holds.
+    const read = new Map(result.value.pages.map((p) => [batch[p.page - 1] as number, { text: p.text.trim(), shown: p.holds.length > 0 || p.text.includes("[unreadable]") }]));
     for (const [page, text] of read) out.set(page, text);
     deps.onRead?.(read);
   };

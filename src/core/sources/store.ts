@@ -2,7 +2,8 @@
 // holding a JSON record (its short name for citing, kind, address, title, when it was
 // taken and its subjects), the saved text that claims quote from, and the original file as
 // it was given. The same text saved twice is one source. A file that shows pictures has them
-// in `pictures/`, each under its number (pictures.ts).
+// in `pictures/`, each under its number (pictures.ts). A PDF's pages that a reader is shown as
+// printed are listed in the record and drawn from the original file when read (tools.ts).
 //
 // Source ids are `web-01`, `web-02`, ... for saved pages and `yours-01`, `yours-02`, ... for
 // the user's own files, each kind counting on its own. The backup copies this folder.
@@ -50,6 +51,12 @@ export interface SourceRecord {
   practiceId?: string;
   /** The pictures the file shows, kept with it, by the number its saved text marks each with (pictures.ts). Absent for a source with none. */
   pictures?: KeptPicture[];
+  /**
+   * The pages of a PDF, counting from 1, that a reader is shown as printed beside their text: a scan's pages that hold what a
+   * written-out copy can get wrong, and the other pages that show a figure or maths (files.ts). Absent for a source with none,
+   * and for a PDF saved before pages were shown.
+   */
+  shownPages?: number[];
 }
 
 /** One picture kept with a source: its number in the saved text's marks, its file in the source's `pictures/` folder, and its size in pixels. */
@@ -81,6 +88,8 @@ export interface NewSource {
   unread?: boolean;
   /** The pictures the file shows, which the text marks by number. */
   pictures?: readonly SourcePicture[];
+  /** The pages of a PDF that a reader is shown as printed. */
+  shownPages?: readonly number[];
 }
 
 export interface AddedSource {
@@ -220,6 +229,7 @@ export class SourceStore {
       originalHash,
       ...(source.unread === true ? { unread: true } : {}),
       ...(pictures.length === 0 ? {} : { pictures }),
+      ...((source.shownPages ?? []).length === 0 ? {} : { shownPages: [...(source.shownPages ?? [])] }),
     };
     const folder = this.folderOf(id);
     mkdirSync(folder, { recursive: true });

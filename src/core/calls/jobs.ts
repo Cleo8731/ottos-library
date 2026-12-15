@@ -74,8 +74,9 @@ export const JOBS = {
   // Research helpers of the course planner (R12). No call runs them yet, because the planner
   // searches the web itself, so Settings does not list them.
   research_subagent: { model: "claude-sonnet-5-5", effort: "high" },
-  // Reads the pages of a scanned PDF and writes their text out (M39.1); a few pages per call. Sonnet 5.5, so that every
-  // job starts on Claude (the user, 2026-12-10). Its 15 minutes have no real case measured yet.
+  // Reads the pages of a scanned PDF, writes their text out and says which pages to show as printed (M39.1); a few pages
+  // per call. Sonnet 5.5, so that every job starts on Claude (the user, 2026-12-10). Its 15 minutes have no real case
+  // measured yet (one call of four pages took 18 s, 2026-12-14).
   pdf_reader: { model: "claude-sonnet-5-5", effort: "high", timeoutMs: 900_000 },
   // Names the languages and libraries a subject's questions and lessons could be checked with (RD-61, RD-64). It searches the web
   // and picks tools only. It uses the call layer's default time limit: no finder call has been measured yet.
@@ -153,7 +154,7 @@ export const JOB_INFO: Record<SettingsJob, { label: string; blurb: string }> = {
   figure_writer: { label: "Figure drawing", blurb: "Draws each figure a note's writer asks for, then looks at its own drawing once and mends it where it is wrong." },
   formula_writer: { label: "Formula rewriting", blurb: "Rewrites the maths of older notes, written as plain text, as formulas the reader draws. It runs only after you say yes on the Library's card." },
   teacher: { label: "Lesson writing", blurb: "Writes the lesson and its questions for a new concept." },
-  pdf_reader: { label: "PDF reading", blurb: "Reads scanned pages and writes out their text and figures." },
+  pdf_reader: { label: "Scanned page reading", blurb: "Writes out the text of scanned pages and describes their figures. A page with a figure, maths, a table or handwriting is also shown as printed to whoever reads it later." },
   tool_finder: { label: "Tool finder", blurb: "Names the languages and libraries a course's questions and lessons could be checked with by running code." },
   review_writer: { label: "Review question writing", blurb: "Writes each concept's next Review question and its feedback." },
   probe: { label: "Probing conversation", blurb: "Talks with you about the Review answers you marked unclear, to find what went wrong." },

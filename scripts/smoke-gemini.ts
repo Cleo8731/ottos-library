@@ -114,8 +114,8 @@ try {
       page.drawText("The bird on this page", { x: 60, y: 190, size: 36, font: await pdf.embedFont(StandardFonts.Helvetica) });
       page.drawText(`is a ${SECRET}.`, { x: 60, y: 130, size: 36, font: await pdf.embedFont(StandardFonts.Helvetica) });
       const pages = await pageReaderFor(deps).read({ fileName: "bird.pdf", pdf: await pdf.save(), pages: [1] });
-      for (const [n, text] of pages) console.log(`--- page ${n}\n${text}`);
-      if (![...pages.values()].some((text) => text.toLowerCase().includes(SECRET))) {
+      for (const [n, page] of pages) console.log(`--- page ${n}${page.shown ? " (shown as printed)" : ""}\n${page.text}`);
+      if (![...pages.values()].some((page) => page.text.toLowerCase().includes(SECRET))) {
         exitCode = 1;
         console.log("the page's words were not read");
       }

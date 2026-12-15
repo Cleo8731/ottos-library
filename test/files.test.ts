@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createCanvas } from "@napi-rs/canvas";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { saveSetting } from "../src/core/calls/settings.ts";
 import { ScanCache } from "../src/core/sources/scan-cache.ts";
@@ -11,7 +12,8 @@ import { PAGE_BREAK, pageAt, readPdfPages } from "../src/core/sources/pdf.ts";
 import { claudePageReader, PAGES_PER_CALL } from "../src/core/sources/scan.ts";
 import { searchSources } from "../src/core/sources/search.ts";
 import { SourceStore } from "../src/core/sources/store.ts";
-import { sourceTools } from "../src/core/sources/tools.ts";
+import { ownPageLines, ownPagesOf, pictureLines } from "../src/core/sources/own-pages.ts";
+import { PICTURE_ROOM, sourceTools } from "../src/core/sources/tools.ts";
 import { describeInboxState } from "../src/shared/inbox.ts";
 import { assistantText, fakeQuery, resultError, resultOk, type FakeQuery } from "./helpers/fake-query.ts";
 import { tempStudy, type TempStudy } from "./helpers/temp.ts";
@@ -38,7 +40,7 @@ const LINE_2 = "A heap keeps its smallest item on top of the tree.";
 
 function setup() {
   const study = tempStudy();
-  // These tests read scans with a fake Claude; PDF reading starts on Codex (jobs.ts).
+  // These tests read scans with a fake Claude.
   saveSetting(study.db, "pdf_reader", "claude-sonnet-5-5", "medium");
   const store = new SourceStore(study.dir, () => new Date("2026-11-24T10:00:00Z"));
   return { study, store };
@@ -177,7 +179,7 @@ function scanModel(stopsAtCall?: number): FakeQuery {
     const range = /^(\d+) to (\d+)$/.exec(named);
     const numbers = range !== null ? Array.from({ length: Number(range[2]) - Number(range[1]) + 1 }, (_, i) => Number(range[1]) + i) : named.split(",").map((n) => Number(n.trim()));
     assert.equal(numbers.length, count, "the prompt names every page it hands over");
-    const pages = numbers.map((n, i) => ({ page: i + 1, text: `Scanned text of page ${n}.${n === 1 ? "\n\n[Figure 1: a box with an arrow into a circle.]" : ""}` }));
+    const pages = numbers.map((n, i) => ({ page: i + 1, text: `Scanned text of page ${n}.${n === 1 ? "\n\n[Figure 1: a box with an arrow into a circle.]" : ""}`, holds: n === 1 ? ["figure"] : [] }));
     const reply = await callTool({ pages });
     assert.equal(reply.isError, false, reply.text);
     return [assistantText("done"), resultOk()];
@@ -197,6 +199,7 @@ test("a scanned PDF's pages are written out by Claude, a few pages per call, and
     assert.deepEqual(fake.seen.map((s) => s.attachments.length), [1, 1]);
     assert.deepEqual(progress, [108, 708], "progress names the first page of each batch and the page count");
     const text = store.text(taken.record.id) ?? "";
+    assert.deepEqual(taken.record.shownPages, [1], "only the scanned page that holds a figure is shown as printed");
     assert.equal(
       text,
       ["Scanned text of page 1.\n\n[Figure 1: a box with an arrow into a circle.]", "Scanned text of page 2.", "Scanned text of page 3.", LINE_1, "Scanned text of page 5.", "Scanned text of page 6.", "Scanned text of page 7.", "Scanned text of page 8."].join(`\n${PAGE_BREAK}\n`),
@@ -338,6 +341,104 @@ test("the hook is told of a drop from which nothing was taken, with the reason",
     assert.equal(hook.length, 1);
     assert.deepEqual([hook[0]?.taken.length, hook[0]?.refused.map((r) => r.name)], [0, ["a.pages"]]);
     assert.equal(inbox.items()[0]?.state.kind, "refused");
+  } finally {
+    study.dispose();
+  }
+});
+
+/** A plain PNG of one colour. */
+function png(width: number, height: number): Uint8Array {
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#3a7";
+  ctx.fillRect(0, 0, width, height);
+  return new Uint8Array(canvas.toBuffer("image/png"));
+}
+
+/**
+ * A PDF whose pages hold a line of text and, where asked, a photograph; or nothing for a null (a scan). Each page's photograph
+ * sits a little lower than the last, as a book's would, so the photographs are not taken for something on every page.
+ */
+async function pdfWithPictures(pages: ({ text: string; photo: boolean } | null)[]): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const photo = await doc.embedPng(png(200, 120));
+  for (const [i, p] of pages.entries()) {
+    const page = doc.addPage([420, 300]);
+    if (p === null) continue;
+    page.drawText(p.text, { x: 24, y: 260, size: 13, font });
+    if (p.photo) page.drawImage(photo, { x: 100, y: 100 - i * 10, width: 200, height: 120 });
+  }
+  return doc.save();
+}
+
+test("a PDF's pages with a figure, and the scanned pages that hold one, are shown as printed to whoever reads them", async () => {
+  const { study, store } = setup();
+  try {
+    // A scan of a figure, a page of text with a photograph, a page of text alone, and a scan of words alone.
+    const bytes = await pdfWithPictures([null, { text: LINE_1, photo: true }, { text: LINE_2, photo: false }, null]);
+    const taken = await takeFile(store, "cd", "mixed.pdf", bytes, { pageReader: claudePageReader({ db: study.db, query: scanModel(), tempRoot: study.dir }) });
+    assert.deepEqual(taken.record.shownPages, [1, 2]);
+
+    const read = sourceTools({ store, subject: "cd", db: study.db, reader: "writer" }).find((t) => t.name === "read_source")!;
+    const reply = await read.run({ source: taken.record.id });
+    assert.match(reply.text, /Pages 1 to 4;.*That is the end of the text\. After this text you are shown pages 1 and 2 as printed, in that order\.\]/);
+    assert.equal(reply.images?.length, 2);
+    assert.deepEqual(reply.images?.map((i) => [i.mediaType, i.data[0]]), [["image/jpeg", 0xff], ["image/jpeg", 0xff]]);
+    // A stretch inside the plain page shows nothing.
+    const saved = store.text(taken.record.id) ?? "";
+    const plain = await read.run({ source: taken.record.id, from: saved.indexOf(LINE_2), length: 20 });
+    assert.equal(plain.images, undefined);
+    assert.doesNotMatch(plain.text, /as printed/);
+    // A stretch that starts in the middle of a shown page still shows it.
+    const middle = await read.run({ source: taken.record.id, from: saved.indexOf(LINE_1) + 10, length: 20 });
+    assert.match(middle.text, /you are shown page 2 as printed\.\]/);
+
+    // The writers and planners are told how many pages are shown, and that the picture wins over its text.
+    const pages = ownPagesOf(store, "cd");
+    assert.match(ownPageLines(pages)[0] ?? "", /, 4 pages, 2 pages shown as printed\)$/);
+    assert.match(pictureLines(pages, "writer").join("\n"), /^Pages shown as printed\..*Where the picture and the text differ, the picture is right\..*Quote only words that the text and the picture of the page both have\./);
+    assert.match(pictureLines(pages, "planner").join("\n"), /Plan from what the page shows as you plan from its text\./);
+  } finally {
+    study.dispose();
+  }
+});
+
+test("read_source shows at most as many printed pages as one reply has room for, and the next read goes on from the first left out", async () => {
+  const { study, store } = setup();
+  try {
+    const bytes = await pdfWithPictures([1, 2, 3, 4, 5].map((n) => ({ text: `Page ${n}: ${LINE_1}`, photo: true })));
+    const taken = await takeFile(store, "cd", "photos.pdf", bytes);
+    assert.deepEqual(taken.record.shownPages, [1, 2, 3, 4, 5]);
+    // A page of 420 by 300 points is drawn 1,800 by 1,286 pixels.
+    const fit = Math.floor(PICTURE_ROOM / Math.ceil((1800 * 1286) / 750));
+    assert.equal(fit, 3, "the test's pages must be large enough that five do not fit in one reply");
+
+    const read = sourceTools({ store, subject: "cd", db: study.db, reader: "planner" }).find((t) => t.name === "read_source")!;
+    const saved = store.text(taken.record.id) ?? "";
+    const first = await read.run({ source: taken.record.id });
+    assert.equal(first.images?.length, 3);
+    const fourth = saved.indexOf(`${PAGE_BREAK}\nPage 4:`);
+    assert.match(first.text, new RegExp(`characters 0 to ${fourth} of ${saved.length}\\. Pages 1 to 3;.*Continue with from=${fourth}\\. After this text you are shown pages 1, 2 and 3 as printed, in that order\\.`));
+    assert.ok(!first.text.includes("Page 4:"), "the text ends before the page left out");
+    const second = await read.run({ source: taken.record.id, from: fourth });
+    assert.match(second.text, /Pages 4 to 5;.*you are shown pages 4 and 5 as printed/);
+    assert.equal(second.images?.length, 2);
+  } finally {
+    study.dispose();
+  }
+});
+
+test("the scan cache keeps which pages are shown; a file saved before that shows every page it read", () => {
+  const { study } = setup();
+  try {
+    const dir = join(study.dir, "scan-cache");
+    const cache = new ScanCache(dir);
+    cache.save("new", new Map([[2, { text: "Two.", shown: true }], [1, { text: "One.", shown: false }]]));
+    assert.deepEqual([...cache.load("new")], [[1, { text: "One.", shown: false }], [2, { text: "Two.", shown: true }]]);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "old.json"), JSON.stringify({ pages: { "1": "One.", "3": "Three." } }));
+    assert.deepEqual([...cache.load("old")], [[1, { text: "One.", shown: true }], [3, { text: "Three.", shown: true }]]);
   } finally {
     study.dispose();
   }

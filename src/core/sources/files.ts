@@ -6,14 +6,15 @@
 // Text comes out as it is for Markdown and plain text (a Markdown file's pictures are kept with it, and each one's line becomes
 // a mark in the text: pictures.ts), through the same converter as web
 // pages for HTML, and page by page for a PDF (PDF.js; a page with no text is a picture,
-// which Claude reads once, see scan.ts), and sheet by sheet, slide by slide or paragraph by paragraph for Excel,
+// which a model reads once, see scan.ts; a page whose text loses what it shows is kept to be
+// shown as printed, see page-look.ts), and sheet by sheet, slide by slide or paragraph by paragraph for Excel,
 // PowerPoint and Word (office.ts). A file the app cannot read is refused with one plain sentence the
 // panel shows; or, where the caller asks for it (`keepUnread`), kept as it is, because a problem may need a file that
 // has no text to read: a data set, starter code, a recording.
 import { extname } from "node:path";
 import { htmlToText } from "./html-to-text.ts";
 import { isTextless, joinPages, PdfUnreadable, readPdfPages } from "./pdf.ts";
-import { ScanFailed, type PageReader } from "./page-reader.ts";
+import { ScanFailed, type PageReader, type ReadPage } from "./page-reader.ts";
 import { ScanCache } from "./scan-cache.ts";
 import { NotOpenXml, readDocx, readPptx, readXlsx } from "./office.ts";
 import { FILE_TYPES, type FileType } from "../../shared/inbox.ts";
@@ -56,6 +57,8 @@ export interface ReadFile {
   unread?: boolean;
   /** The pictures a Markdown file shows, which its text marks by number. */
   pictures?: SourcePicture[];
+  /** The pages of a PDF that a reader is shown as printed, beside their text, counting from 1. */
+  shownPages?: number[];
 }
 
 const CONTENT_TYPES: Record<FileType, string> = {
@@ -160,14 +163,23 @@ async function readPdf(name: string, bytes: Uint8Array, deps: FileDeps): Promise
     throw e;
   }
   const pages = [...pdf.pages];
-  // A page with no text is a picture of a page (a scan, or a figure): Claude reads those.
-  const pictures = pages.flatMap((text, i) => (isTextless(text) ? [i + 1] : []));
+  // A page with no text, or with only hidden text over a picture of the page, is a scan: a model reads those, and says which
+  // of them to show as printed. Of the other pages, those with a figure or maths are shown.
+  const pictures = pages.flatMap((text, i) => (isTextless(text) || pdf.looks[i]?.scan === true ? [i + 1] : []));
+  const shown = new Set(pages.flatMap((_, i) => (!pictures.includes(i + 1) && (pdf.looks[i]?.figure === true || pdf.looks[i]?.formula === true) ? [i + 1] : [])));
   if (pictures.length > 0) {
     if (deps.pageReader === undefined) throw new FileRefused(`"${name}" has pages that are pictures, and the app has no way to read them now.`);
     // Pages read by an earlier try of the same file are not read again.
     const key = ScanCache.keyOf(bytes);
-    const kept = deps.scanCache?.load(key) ?? new Map<number, string>();
-    for (const page of pictures) if (kept.has(page)) pages[page - 1] = kept.get(page) as string;
+    const kept = deps.scanCache?.load(key) ?? new Map<number, ReadPage>();
+    const take = (page: number, read: ReadPage): void => {
+      pages[page - 1] = read.text;
+      if (read.shown) shown.add(page);
+    };
+    for (const page of pictures) {
+      const read = kept.get(page);
+      if (read !== undefined) take(page, read);
+    }
     const unread = pictures.filter((p) => !kept.has(p));
     try {
       if (unread.length > 0) {
@@ -177,11 +189,11 @@ async function readPdf(name: string, bytes: Uint8Array, deps: FileDeps): Promise
           pages: unread,
           onBatch: (page) => deps.onProgress?.({ page, of: pages.length }),
           onRead: (batch) => {
-            for (const [page, text] of batch) kept.set(page, text);
+            for (const [page, read] of batch) kept.set(page, read);
             deps.scanCache?.save(key, kept);
           },
         });
-        for (const [page, text] of read) pages[page - 1] = text;
+        for (const [page, done] of read) take(page, done);
       }
     } catch (e) {
       if (e instanceof ScanFailed) {
@@ -197,7 +209,14 @@ async function readPdf(name: string, bytes: Uint8Array, deps: FileDeps): Promise
     }
   }
   const text = joinPages(pages);
-  return { title: pdf.title ?? titleFromName(name), text, original: bytes, originalExtension: "pdf", contentType: CONTENT_TYPES.pdf };
+  return {
+    title: pdf.title ?? titleFromName(name),
+    text,
+    original: bytes,
+    originalExtension: "pdf",
+    contentType: CONTENT_TYPES.pdf,
+    ...(shown.size === 0 ? {} : { shownPages: [...shown].sort((a, b) => a - b) }),
+  };
 }
 
 /** Reads a file into its title and text. Throws FileRefused, with a sentence for the user, when it cannot be taken. */
@@ -275,5 +294,6 @@ export async function takeFile(store: SourceStore, subject: string, name: string
     contentType: file.contentType,
     ...(file.unread === true ? { unread: true } : {}),
     ...(file.pictures === undefined ? {} : { pictures: file.pictures }),
+    ...(file.shownPages === undefined ? {} : { shownPages: file.shownPages }),
   });
 }
