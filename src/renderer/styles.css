@@ -214,6 +214,8 @@
   --sched-wash: rgb(3 105 161 / 0.08);
   --sched-edge: rgb(3 105 161 / 0.32);
   --sched-glow: #38bdf8;
+  /* A chart's colour where the chart belongs to no mode (Stats): the main colour, which is already a blue. */
+  --chart: var(--blue);
   --bad: #a8231b;
   --bad-wash: #fbeaea;
   --bad-edge: #efb7b4;
@@ -515,6 +517,10 @@
   --sched-wash: color-mix(in srgb, #2a5d8f 12%, var(--paper));
   --sched-edge: color-mix(in srgb, #2a5d8f 45%, var(--paper));
   --sched-glow: #5b9fd8;
+  /* A chart's colour where the chart belongs to no mode (Stats): a blue, since the bottle green would read as Review's moss and the
+     ink as no colour at all (the user, 2026-12-15). It is bluer than the steel blue so that it stays apart from Learn's violet: an
+     OKLab difference of 16 for normal sight and 12 or more for colour-blind sight, against 9 for the steel blue. */
+  --chart: #3182bd;
   --bad: #9a3f24;
   --bad-wash: color-mix(in srgb, #9a3f24 12%, var(--paper));
   --bad-edge: color-mix(in srgb, #9a3f24 45%, var(--paper));
@@ -641,6 +647,9 @@
   --sched-wash: color-mix(in srgb, #7fabdb 14%, var(--paper));
   --sched-edge: color-mix(in srgb, #7fabdb 45%, var(--paper));
   --sched-glow: #a3c6ec;
+  /* The chart blue, deeper than the light blues here, so that it stays apart from this violet: OKLab 16 for normal sight, 9 for
+     colour-blind sight. */
+  --chart: #3388cc;
   --bad: #e48f70;
   --bad-wash: color-mix(in srgb, #e48f70 14%, var(--paper));
   --bad-edge: color-mix(in srgb, #e48f70 45%, var(--paper));

@@ -35,9 +35,6 @@ import { studyDayOf } from "./study-day.ts";
 /** The most one report may add: twice the tick, so a late timer is not lost and a doubled one cannot run up hours. */
 const MOST_IN_ONE_REPORT = TIME_TICK_SECONDS * 2;
 
-/** The events that count as something studied: a lesson finished, a Review answer and a Practice problem finished. */
-const STUDY_EVENTS = ["lesson_finished", "review_answered", "practice_item_finished"] as const;
-
 /** The recall at which a memory's days are read for the Library's breakdown: Anki's 90%. */
 const HELD_RECALL = 0.9;
 
@@ -91,13 +88,15 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
   const since = firstAt === undefined ? null : studyDayOf(new Date(firstAt));
 
   // ---- Days: when something was studied ----
-  const marks = STUDY_EVENTS.map(() => "?").join(", ");
-  // A day studied is one with time spent on a lesson, Review or Practice, or with something finished: the calendar marks the same days.
-  const studied = db.prepare(`SELECT DISTINCT study_day FROM events WHERE kind IN (${marks})`).all(...STUDY_EVENTS) as { study_day: string }[];
+  // A day studied is one with time spent on a lesson, Review or Practice, or with something finished. It is read from the calendar's
+  // own days, so the count, the streaks and the calendar always mark the same days.
   const activityRows = db.prepare("SELECT study_day, activity, seconds FROM activity_time").all() as { study_day: string; activity: Activity; seconds: number }[];
   const byDay = new Map<string, number>();
   for (const r of activityRows) byDay.set(r.study_day, (byDay.get(r.study_day) ?? 0) + r.seconds);
-  const studyDays = [...new Set([...studied.map((e) => e.study_day), ...[...byDay].filter(([, sec]) => sec > 0).map(([day]) => day)])];
+  const calendar = calendarDays(db, activityRows);
+  const studyDays = calendar
+    .filter((d) => d.seconds.lesson + d.seconds.review + d.seconds.practice > 0 || d.lessonsFinished + d.answers + d.problemsFinished > 0)
+    .map((d) => d.day);
   const run = streaks(studyDays, today);
   // A weekday counts as the favourite only when no other has as many days.
   const weekdays = studyDays.map((day) => new Date(`${day}T12:00:00Z`).getUTCDay());
@@ -168,7 +167,7 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
       studying: seconds.lesson + seconds.review + seconds.practice,
       bestDay: bestDay === undefined ? null : { day: bestDay[0], seconds: bestDay[1] },
     },
-    calendar: calendarDays(db, activityRows),
+    calendar,
     learn: { lessonsWritten: events(db, "lesson_written"), lessonsOpened: events(db, "lesson_opened"), lessonsFinished: events(db, "lesson_finished") },
     review: {
       questionsWritten: events(db, "review_question_written"),
