@@ -27,7 +27,7 @@ import { gapLines, type GapSetting } from "./gap-material.ts";
 import { PLACING_RULE, SHARED_RULES, soFarConceptLines, type CourseSoFar } from "./imported.ts";
 import { importedPlanOf, importedPlanSchema, libraryChecks, planProblems, planRunawayProblems, planSchema, taughtMoreSchema, conceptsOf, type PlanCheckContext } from "./plan.ts";
 import type { AppTool } from "../calls/app-tools.ts";
-import { LIBRARY_INDEX_HEADING, MOVES_RULES, indexLines } from "./library-index.ts";
+import { MOVES_RULES, libraryLines } from "./library-index.ts";
 import { PATTERN_RULE, SECTIONS_RULE, type LibraryIndexEntry } from "./planner.ts";
 import { RepairLog, renameKey, repairPlan, repairedPlan, settle, type PlanCallResult } from "./repair.ts";
 import { SIFTING_RULES, goalLines, type PromptGoal } from "./sifting.ts";
@@ -55,6 +55,8 @@ export interface RefineInput {
   subject: LearnerSubject;
   goals: PromptGoal[];
   index: LibraryIndexEntry[];
+  /** The courses' chapters and sections, with their notes (`libraryLayout`); empty or absent while no course has a plan. */
+  layout?: string;
   /** The user's words; empty when they only gave files. */
   text: string;
   /** The files given with this refine: read first, and sifted. */
@@ -157,8 +159,6 @@ function requestLines(input: Pick<RefineInput, "learner" | "goals" | "text" | "n
   return lines;
 }
 
-const libraryLines = (index: readonly LibraryIndexEntry[]): string[] => [LIBRARY_INDEX_HEADING, indexLines(index)];
-
 const soFarLines = (soFar: CourseSoFar): string[] => [
   "The concepts the course already has, under its sections (written or waiting to be written; the key is what a prerequisite names):",
   ...soFarConceptLines(soFar),
@@ -187,7 +187,7 @@ export function refinePrompt(input: RefineInput): string {
   if (input.soFar !== undefined) {
     lines.push("This plan is for later concepts, which join a course that is already approved. It never repeats a concept of the course.", PLACING_RULE, "", ...soFarLines(input.soFar));
   }
-  lines.push(...libraryLines(input.index), "");
+  lines.push(...libraryLines(input.index, input.layout), "");
   lines.push("The current plan, with the learner's own changes to it applied (JSON):", currentPlanJson(input.current));
   return lines.join("\n");
 }
@@ -356,6 +356,8 @@ export interface TaughtMoreInput {
   subject: LearnerSubject;
   goals: PromptGoal[];
   index: LibraryIndexEntry[];
+  /** The courses' chapters and sections, with their notes (`libraryLayout`); empty or absent while no course has a plan. */
+  layout?: string;
   text: string;
   newPages: readonly OwnPage[];
   otherPages: readonly OwnPage[];
@@ -390,7 +392,7 @@ export function taughtMorePrompt(input: TaughtMoreInput): string {
   lines.push(`Extend the ${input.subject.name} course (subject code ${input.subject.code}) with new concepts.`, "");
   lines.push(...requestLines(input, "The learner's earlier files (the course was planned from these, and from the web):", "add"));
   if (input.tiny === true) lines.push(`THIS IS A SMALL TEST RUN. Plan at most ${input.maxConcepts} new concepts, only the few the input needs. Keep the plan short but complete in every field.`, "");
-  lines.push(...soFarLines(input.soFar), ...libraryLines(input.index));
+  lines.push(...soFarLines(input.soFar), ...libraryLines(input.index, input.layout));
   return lines.join("\n");
 }
 

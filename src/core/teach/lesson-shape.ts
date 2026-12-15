@@ -22,6 +22,7 @@ import {
   type QuestionBody,
 } from "../../shared/lesson.ts";
 import type { NoteSource } from "../../shared/notes.ts";
+import type { Depth } from "../../shared/courses.ts";
 import { defineShape } from "../calls/output-shape.ts";
 import { NO_FIGURES, askProblems, figureAsksSchema, type FigureChoices } from "../figures/asks.ts";
 import { lessonFigurePlaces } from "./lesson-figures.ts";
@@ -250,13 +251,14 @@ export interface NoteContext {
 
 /**
  * The course a lesson is written for, and where that course places the note (SN-3): the course's lens on the note. A note
- * several courses hold is taught once, from the lens of the course that places it earliest; the other courses are named.
+ * several courses hold is taught once, from the lens of the course that asks the most of it (`deepestLens`); the other courses
+ * are named.
  */
 export interface LessonLens {
   course: string;
   /** The course's code. */
   subject: string;
-  depth: string;
+  depth: Depth;
   depthReason: string;
   /** Why the idea matters in this course; null for a course planned before this line existed (the lesson then works from the goals). */
   whyHere: string | null;
@@ -279,6 +281,18 @@ export interface LessonContext {
   sourceTitles?: Readonly<Record<string, string>>;
   /** Which figures the lesson may use: whether a new one can be drawn, and the notes' drawn ones. Without it, none. */
   figures?: FigureChoices;
+  /** For a lesson that goes deeper: the user's finished lesson on the note, which taught it at a lower depth. */
+  earlier?: EarlierLesson;
+}
+
+/** A finished lesson on the note that a deeper lesson builds on. */
+export interface EarlierLesson {
+  /** The depth it taught. */
+  depth: Depth;
+  /** The course it was written for, by name; null when no course holds it any more. */
+  course: string | null;
+  /** The lesson as plain text, piece by piece (lessonFigureText). */
+  text: string;
 }
 
 // ---- The checks ---------------------------------------------------------------------

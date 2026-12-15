@@ -416,6 +416,40 @@ async function learnHistory(): Promise<void> {
   db.close();
 }
 
+/**
+ * A lesson that goes deeper, for Learn's "Deeper" tag: the finished lessons take the course and depth they were written for, and
+ * System design reuses one finished Coding note in its first section at Apply, deeper than its lesson taught it. Run after
+ * "learn-history".
+ */
+function learnDeeper(): void {
+  const db = openDummy();
+  db.exec(`UPDATE lessons SET
+    course = (SELECT pc.subject_code FROM plan_concepts pc JOIN subjects s ON s.code = pc.subject_code
+              WHERE pc.note_id = lessons.note_id AND pc.status <> 'dropped' ORDER BY pc.position, s.position LIMIT 1),
+    depth = (SELECT pc.depth FROM plan_concepts pc JOIN subjects s ON s.code = pc.subject_code
+             WHERE pc.note_id = lessons.note_id AND pc.status <> 'dropped' ORDER BY pc.position, s.position LIMIT 1)
+    WHERE course IS NULL`);
+  const taught = db
+    .prepare("SELECT l.note_id AS noteId, pc.title AS title FROM lessons l JOIN plan_concepts pc ON pc.note_id = l.note_id AND pc.subject_code = 'cd' WHERE l.state = 'finished' AND l.depth IN ('Recognize', 'Understand') ORDER BY l.id LIMIT 1")
+    .get() as { noteId: string; title: string } | undefined;
+  const sd = db.prepare("SELECT plan FROM course_plans WHERE subject_code = 'sd'").get() as { plan: string } | undefined;
+  if (taught === undefined || sd === undefined) throw new Error("The full folder has no finished Coding lesson below Apply, or no System design plan.");
+  const plan = JSON.parse(sd.plan) as { sections: { concepts: { key: string }[] }[] };
+  const first = plan.sections[0];
+  const firstKey = first?.concepts[0]?.key;
+  if (first === undefined || firstKey === undefined) throw new Error("System design's plan has no first section.");
+  const at = (db.prepare("SELECT position FROM plan_concepts WHERE subject_code = 'sd' AND key = ?").get(firstKey) as { position: number }).position;
+  db.prepare("UPDATE plan_concepts SET position = position + 1 WHERE subject_code = 'sd' AND position >= ?").run(at);
+  const key = "reused-deeper";
+  first.concepts.splice(1, 0, { key });
+  db.prepare("UPDATE course_plans SET plan = ? WHERE subject_code = 'sd'").run(JSON.stringify(plan));
+  db.prepare(
+    `INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at)
+     VALUES ('sd', ?, ?, ?, ?, 'Apply', 'You use it to size a design.', ?, 'existing', ?)`,
+  ).run(key, taught.noteId, at + 1, taught.title, JSON.stringify({ key, title: taught.title, whyHere: "You use it to size a design." }), new Date().toISOString());
+  db.close();
+}
+
 /** Removes the written questions of the Review day, so the app has to write them (Getting your questions ready) when Review opens. */
 function reviewUnwritten(): void {
   const db = openDummy();
@@ -1003,6 +1037,7 @@ export const ownSteps: Record<string, () => void | Promise<void>> = {
   "learn-next": learnNext,
   "learn-studied": learnStudied,
   "learn-history": learnHistory,
+  "learn-deeper": learnDeeper,
   "graph-large": graphLarge,
   "review-unwritten": reviewUnwritten,
   "practice-unwritten": practiceUnwritten,

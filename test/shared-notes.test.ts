@@ -461,7 +461,7 @@ test("Learn ranks a note two courses hold by its earliest place in any course, s
   }
 });
 
-test("the lesson writer is told the course, its depth and why, and why the idea matters there; the question writer is told every course's lens", async () => {
+test("the lesson writer is told the course that asks the most of the note, its depth and why, and why the idea matters there; the question writer is told every course's lens", async () => {
   const f = await codingWritten({ plan: (subject) => (subject === "sd" ? planOf([concept("hash-map-sd", "Hash map", { existingNote: "cd-01", passages: [], whyHere: "You need it to design a cache.", depth: "Apply" })]) : planFor()) });
   try {
     await addSystemDesign(f);
@@ -476,10 +476,11 @@ test("the lesson writer is told the course, its depth and why, and why the idea 
     });
     const service = new LessonService({ db: f.study.db, studyDir: f.study.dir, notes: f.notes, tempRoot: f.study.dir, query: model });
     await service.open("cd-01");
+    // One lesson serves both courses, so it is written for the one that asks the most of the note (SN-15).
     assert.match(lessonPromptText, /THE COURSE THIS LESSON IS FOR/);
-    assert.match(lessonPromptText, /Course: Coding\. Depth in this course: Understand\./);
-    assert.match(lessonPromptText, /You need it for this course\./);
-    assert.match(lessonPromptText, /part of these courses too: System design/);
+    assert.match(lessonPromptText, /Course: System design\. Depth in this course: Apply\./);
+    assert.match(lessonPromptText, /You need it to design a cache\./);
+    assert.match(lessonPromptText, /part of these courses too: Coding/);
 
     const { gatherWriterInput } = await import("../src/core/review/writer-input.ts");
     const input = gatherWriterInput({ db: f.study.db, studyDir: f.study.dir, notes: f.notes, learner: () => ({ aboutMe: "", goal: "" }) }, "cd-01");

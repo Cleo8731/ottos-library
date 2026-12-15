@@ -14,7 +14,7 @@ import type { CoursePlan } from "../../shared/courses.ts";
 import { factsLines, factsRule, roleLines } from "./gap-material.ts";
 import type { AppTool } from "../calls/app-tools.ts";
 import { MAX_CONCEPTS, libraryChecks, planShape, withoutLostPassages, type LibraryIndexEntry, type PlanCheckContext } from "./plan.ts";
-import { LIBRARY_INDEX_HEADING, MOVES_RULES, indexLines } from "./library-index.ts";
+import { MOVES_RULES, libraryLines } from "./library-index.ts";
 import { repairedPlan, settle, type PlanCallResult } from "./repair.ts";
 import { SIFTING_RULES, goalLines, type PromptGoal } from "./sifting.ts";
 
@@ -51,6 +51,8 @@ export interface PlannerInput {
   /** All the learner's goals, in their order, each marked when the user tied it to this subject (`goalsForCourse`). */
   goals: PromptGoal[];
   index: LibraryIndexEntry[];
+  /** The courses' chapters and sections, with their notes (`libraryLayout`); empty or absent while no course has a plan. */
+  layout?: string;
   size: PlanSize;
   /** The files the user gave this subject (M28.2); they are read before the web. */
   ownPages?: readonly OwnPage[];
@@ -142,8 +144,7 @@ export function plannerPrompt(input: PlannerInput): string {
     lines.push(...folderLines(input.ownPages ?? []), ...pictureLines(input.ownPages ?? [], "planner"), SIFTING_RULES, "", ...sortingLines(input.sortFiles ?? []));
     if (facts.length > 0 || (input.sortFiles ?? []).length > 0) lines.push(factsRule(true), "");
   }
-  lines.push(LIBRARY_INDEX_HEADING);
-  lines.push(indexLines(index));
+  lines.push(...libraryLines(index, input.layout));
   return lines.join("\n");
 }
 

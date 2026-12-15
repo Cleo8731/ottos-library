@@ -6,7 +6,7 @@ import type { ReactElement } from "react";
 import type { LearnEntry, LearnList, LearnOutline } from "../../shared/learn.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { chapterName, placeOfLesson, type OutlineAt } from "./CourseOutline.tsx";
-import { EntryAction, isOptional, type LessonHandlers } from "./LessonActions.tsx";
+import { DeeperTag, EntryAction, isOptional, type LessonHandlers } from "./LessonActions.tsx";
 
 interface Props {
   list: LearnList;
@@ -41,7 +41,7 @@ export function NextLessons({ list, outline, handlers, onOutline }: Props): Reac
   }
   // The course's name and the chapter's, each a link to Course outline; a concept no course holds has its course's name alone.
   const where = (entry: LearnEntry): { course: ReactElement; chapter: ReactElement | null } => {
-    const place = placeOfLesson(outline, entry.id);
+    const place = placeOfLesson(outline, entry.id, entry.subject);
     if (place === null) return { course: <span>{entry.subject}</span>, chapter: null };
     const { course, chapter } = place;
     return {
@@ -68,7 +68,10 @@ export function NextLessons({ list, outline, handlers, onOutline }: Props): Reac
               return (
                 <li key={entry.id} className="tray-card learn-unfinished">
                   <div className="learn-unfinished-main">
-                    <p className="learn-row-title">{entry.title}</p>
+                    <p className="learn-row-name">
+                      <span className="learn-row-title">{entry.title}</span>
+                      <DeeperTag entry={entry} />
+                    </p>
                     <p className="learn-caption learn-caption-links">
                       {course}
                       {chapter !== null && (
@@ -109,7 +112,10 @@ export function NextLessons({ list, outline, handlers, onOutline }: Props): Reac
                       <tr key={entry.id}>
                         <td>{course}</td>
                         <td>{chapter}</td>
-                        <td className="learn-lesson-cell">{entry.title}</td>
+                        <td className="learn-lesson-cell">
+                          {entry.title}
+                          <DeeperTag entry={entry} />
+                        </td>
                         <td className="learn-act-col">
                           <EntryAction entry={entry} handlers={handlers} />
                         </td>

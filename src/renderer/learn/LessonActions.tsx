@@ -80,6 +80,21 @@ export function LessonTags({ startedBy, waitsForClass, buildsOn }: { startedBy: 
   );
 }
 
+/**
+ * The tag of a lesson that goes deeper: the user finished this concept's lesson at a lower depth, and the course the entry stands
+ * in needs more of it. Grey, like Studied before: the concept is in Review already.
+ */
+export function DeeperTag({ entry }: { entry: LearnEntry }): ReactElement | null {
+  const { deeper } = entry;
+  if (deeper === null) return null;
+  const before = `You learned this at the ${deeper.from} depth${deeper.fromCourse === null || deeper.fromCourse === entry.subject ? "" : ` for ${deeper.fromCourse}`}.`;
+  return (
+    <RowState tone="wait" about={`${before} ${entry.subject} needs it at ${deeper.to}, so this lesson goes deeper. Finishing it moves none of its reviews.`}>
+      Deeper
+    </RowState>
+  );
+}
+
 /** What a row needs to press a lesson's button, and to show how the press stands. */
 export interface LessonHandlers {
   /** The concepts whose lessons Write is writing now. */

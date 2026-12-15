@@ -1650,4 +1650,21 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 52,
+    name: "The course and depth a lesson was written for",
+    sql: `
+      -- A lesson is written for one course's view of its note: course is that course's code, depth the depth it asks (Reference,
+      -- Recognize, Understand or Apply). When a later course needs the note deeper than its finished lesson taught it, Learn offers
+      -- a lesson that goes deeper (teach/lessons.ts). Null for a note no plan holds. A lesson kept before now takes the course that
+      -- placed its note earliest, the one it was written for then.
+      ALTER TABLE lessons ADD COLUMN course TEXT;
+      ALTER TABLE lessons ADD COLUMN depth TEXT;
+      UPDATE lessons SET
+        course = (SELECT pc.subject_code FROM plan_concepts pc JOIN subjects s ON s.code = pc.subject_code
+                  WHERE pc.note_id = lessons.note_id AND pc.status <> 'dropped' ORDER BY pc.position, s.position LIMIT 1),
+        depth = (SELECT pc.depth FROM plan_concepts pc JOIN subjects s ON s.code = pc.subject_code
+                 WHERE pc.note_id = lessons.note_id AND pc.status <> 'dropped' ORDER BY pc.position, s.position LIMIT 1);
+    `,
+  },
 ];

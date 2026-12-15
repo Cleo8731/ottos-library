@@ -32,7 +32,7 @@ import type { CoursePlan, Depth, PlanAddition, PlanConcept, PlanEdits, PlanPart 
 import { DEPTHS } from "../../shared/courses.ts";
 import { nextShells, nextToAsk, pendingNotes, shellsToRelease, unwrittenNeededBy, waitingFor } from "./ahead.ts";
 import { importedSize, runImportedPlanner, runMorePlanner, type CourseSoFar } from "./imported.ts";
-import { libraryIndex, readNoteTool } from "./library-index.ts";
+import { libraryIndex, libraryLayout, readNoteTool } from "./library-index.ts";
 import { conceptsOf, conceptsToWrite, knownSections, tidySections } from "./plan.ts";
 import { runPlanner, planSize, type PlanSize } from "./planner.ts";
 import { carriedEdits, mergedPlan, refineMarks, runRefine as runRefinePlanner, runTaughtMore } from "./refine.ts";
@@ -1082,15 +1082,16 @@ export class Librarian {
     clearRefineFiles(this.o.db, subject);
     this.changed();
     const index = libraryIndex(this.o.db, this.o.notes);
+    const layout = libraryLayout(this.o.db);
     const readNote = readNoteTool(this.o.db, this.o.notes);
     // The planner reads every file anyway, so it also says what each file nobody has sorted is used for; no call is made for that alone.
     const rows = materialRows(this.o.db, subject);
     const sortFiles = own.filter((p) => isUnsorted(rows.get(p.id) ?? null)).map((p) => p.id);
     const result = imported
-      ? await runImportedPlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, goals, index, pages: own, size: importedSize(this.o.planSize), sortFiles })
+      ? await runImportedPlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, goals, index, layout, pages: own, size: importedSize(this.o.planSize), sortFiles })
       : await runPlanner(
           { call: this.callDeps(), sources: this.o.sources, readNote, ...(this.o.page === undefined ? {} : { page: this.o.page }) },
-          { learner, subject: subjectInfo, goals, index, size: planSize(this.o.planSize), ownPages: own, sortFiles },
+          { learner, subject: subjectInfo, goals, index, layout, size: planSize(this.o.planSize), ownPages: own, sortFiles },
         );
     if (result.ok) {
       // The files this plan read are the ones given to it; a file that comes later is for a refine, or (an imported course) a plan of its own.
@@ -1126,15 +1127,16 @@ export class Librarian {
     this.changed();
     const imported = subjectInfo.mode === "course";
     const index = libraryIndex(this.o.db, this.o.notes);
+    const layout = libraryLayout(this.o.db);
     const readNote = readNoteTool(this.o.db, this.o.notes);
     const otherPages = own.filter((p) => !pages.some((q) => q.id === p.id));
     const goals = this.goalsOf(learner, subject);
     const soFar = this.courseSoFar(subject);
     const result = imported
-      ? await runMorePlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, goals, index, pages, size: importedSize(this.o.planSize), soFar, text: row.text, otherPages })
+      ? await runMorePlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, goals, index, layout, pages, size: importedSize(this.o.planSize), soFar, text: row.text, otherPages })
       : await runTaughtMore(
           { call: this.callDeps(), sources: this.o.sources, readNote, ...(this.o.page === undefined ? {} : { page: this.o.page }) },
-          { learner, subject: subjectInfo, goals, index, text: row.text, newPages: pages, otherPages, soFar, maxConcepts: planSize(this.o.planSize).max, ...(this.o.planSize === undefined ? {} : { tiny: true }) },
+          { learner, subject: subjectInfo, goals, index, layout, text: row.text, newPages: pages, otherPages, soFar, maxConcepts: planSize(this.o.planSize).max, ...(this.o.planSize === undefined ? {} : { tiny: true }) },
         );
     if (result.ok) {
       // A page that came while the planner was reading is planned in the same round: planned again over all of them.
@@ -1193,6 +1195,7 @@ export class Librarian {
         subject: subjectInfo,
         goals: this.goalsOf(learner, subject),
         index: libraryIndex(this.o.db, this.o.notes),
+        layout: libraryLayout(this.o.db),
         text: refine.text,
         newPages,
         otherPages: own.filter((p) => !refine.sources.includes(p.id)),

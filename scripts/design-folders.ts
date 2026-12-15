@@ -58,9 +58,9 @@ export const DESIGN_FOLDERS: readonly DesignFolder[] = [
   { name: "courses-hang", about: "The same seven subjects with every model call left waiting: planning and note writing in progress", calls: "hang", steps: [own("courses")] },
   {
     name: "full",
-    about: "Everything the seeds can share one folder for: three courses, sample notes and shells, a Review day, Practice at every stage, goals of each kind, practice files, the next lessons, finished lessons and a re-teach for Learn's History",
+    about: "Everything the seeds can share one folder for: three courses, sample notes and shells, a Review day, Practice at every stage, goals of each kind, practice files, the next lessons, finished lessons and a re-teach for Learn's History, and a lesson that goes deeper",
     calls: "1",
-    steps: [own("first-run-all"), seed("seed-dev"), seed("seed-review"), seed("seed-practice"), own("full-extras"), own("figures"), own("text-figures"), own("learn-history")],
+    steps: [own("first-run-all"), seed("seed-dev"), seed("seed-review"), seed("seed-practice"), own("full-extras"), own("figures"), own("text-figures"), own("learn-history"), own("learn-deeper")],
     micKey: true,
   },
   { name: "graph-large", about: "The Library's graph on a large library: about 300 notes in three courses and their plan sections, a few notes two courses share, some general notes, and a third of the notes not written yet", calls: "1", steps: [own("first-run-all"), own("graph-large")] },

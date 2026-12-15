@@ -46,6 +46,21 @@ export function lensesOf(db: StudyDb, noteId: string): Lens[] {
   });
 }
 
+/**
+ * The lens a note's lesson is written for: the course that asks the most of it, so one lesson serves every course that holds the
+ * note, as Review's one record does (SN-9). Of courses that ask the same depth, the one that places the note earliest.
+ */
+export function deepestLens(lenses: readonly Lens[]): Lens | undefined {
+  let best: Lens | undefined;
+  for (const l of lenses) if (best === undefined || isDeeper(l.depth, best.depth)) best = l;
+  return best;
+}
+
+/** Whether one depth asks more than another (Reference, then Recognize, Understand, Apply). */
+export function isDeeper(depth: Depth, than: Depth): boolean {
+  return DEPTHS.indexOf(depth) > DEPTHS.indexOf(than);
+}
+
 /** The highest of some depths: Reference, then Recognize, Understand, Apply (SN-9). Null for none. */
 export function highestDepth(depths: readonly Depth[]): Depth | null {
   let best: Depth | null = null;

@@ -11,6 +11,8 @@ import { CLAIM_ANCHOR } from "../../shared/claims.ts";
 import { withoutFigures } from "../../shared/figures.ts";
 import { isNoteId, type Note } from "../../shared/notes.ts";
 import { conceptRows, type ConceptRow } from "./state.ts";
+import { courseSections } from "./sections.ts";
+import { chapterRuns } from "../../shared/courses.ts";
 import type { LibraryIndexEntry } from "./plan.ts";
 
 /** A note's text without the anchors of its claims, which only the claims file explains, and without its figures' lines. */
@@ -88,6 +90,44 @@ export function readNoteTool(db: StudyDb, notes: NoteStore): AppTool {
 
 /** The line above the Library's index in every planner's request. */
 export const LIBRARY_INDEX_HEADING = "The Library's index (the notes it holds, written or planned, each with its main statement; check it before you plan a concept, so nothing is planned twice):";
+
+/** The line above the courses' layout in every planner's request. */
+export const LAYOUT_HEADING =
+  "How the learner's courses are laid out (each course's chapters and sections in teaching order, the notes each section holds by id, and the depth that course gives each; the index above says what each note is). Use it to see where an idea already sits and how deeply it is taught there:";
+
+/**
+ * Every course's chapters and sections in teaching order, with the notes each section holds and the depth the course gives each
+ * (the user, 2026-12-15): a planner sees where an idea sits in another course, not only that the Library holds it. Empty while no
+ * course has an approved plan.
+ */
+export function libraryLayout(db: StudyDb): string {
+  const subjects = db.prepare("SELECT code, name FROM subjects ORDER BY position").all() as { code: string; name: string }[];
+  const lines: string[] = [];
+  for (const subject of subjects) {
+    const rows = new Map(conceptRows(db, subject.code).filter((r) => r.status !== "dropped").map((r) => [r.key, r] as const));
+    const runs = chapterRuns(courseSections(db, subject.code));
+    if (runs.length === 0) continue;
+    lines.push(`${subject.name} (${subject.code}):`);
+    for (const run of runs) {
+      if (run.chapter !== null) lines.push(`  Chapter "${run.chapter}"${run.again ? " (continued)" : ""}:`);
+      for (const section of run.sections) {
+        const notes = section.concepts.flatMap((c) => {
+          const row = rows.get(c.key);
+          return row === undefined ? [] : [`${row.noteId} (${row.depth})`];
+        });
+        lines.push(`${run.chapter === null ? "  " : "    "}Section "${section.title}": ${notes.join(", ")}`);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+/** The Library as a planner's request gives it: the index, then the courses' layout when any course has one. */
+export function libraryLines(index: readonly LibraryIndexEntry[], layout?: string): string[] {
+  const lines = [LIBRARY_INDEX_HEADING, indexLines(index)];
+  if (layout !== undefined && layout.trim() !== "") lines.push("", LAYOUT_HEADING, layout);
+  return lines;
+}
 
 /** The sentence of the planners' rules that asks for the whyHere line; the backfill of older plans (backfill-why-here.ts) repeats it. */
 export const WHY_HERE_RULE = "Give every concept a whyHere line, a reused one too: one sentence, to the learner, on why the idea matters in this course.";

@@ -5,7 +5,7 @@
 // Each side scrolls by itself, so the chosen chapter stays in view beside its lessons and names them; the right side has no title.
 import { Fragment, type ReactElement } from "react";
 import type { LearnOutline, OutlineChapter, OutlineCourse, OutlineLesson } from "../../shared/learn.ts";
-import { Act, EntryAction, FinishedTick, LessonTags, shortDate, type LessonHandlers } from "./LessonActions.tsx";
+import { Act, DeeperTag, EntryAction, FinishedTick, LessonTags, shortDate, type LessonHandlers } from "./LessonActions.tsx";
 
 /** What Course outline shows: a course (its chapters' table), or one chapter of it (by the chapter's key). */
 export interface OutlineAt {
@@ -34,9 +34,13 @@ export function startingPlace(outline: LearnOutline): OutlineAt | null {
   return { course: first.code, chapter: next?.key ?? null };
 }
 
-/** The course and chapter that hold a concept, by its note id. */
-export function placeOfLesson(outline: LearnOutline, noteId: string): { course: OutlineCourse; chapter: OutlineChapter } | null {
-  for (const course of outline.courses) {
+/**
+ * The course and chapter that hold a concept, by its note id. A concept several courses hold is found in the course named
+ * `course` (its name) when that course holds it: a lesson that goes deeper stands in the course that asks for it.
+ */
+export function placeOfLesson(outline: LearnOutline, noteId: string, course?: string): { course: OutlineCourse; chapter: OutlineChapter } | null {
+  const named = outline.courses.filter((c) => c.name === course);
+  for (const course of [...named, ...outline.courses]) {
     for (const chapter of course.chapters) {
       if (chapter.sections.some((s) => s.lessons.some((l) => l.id === noteId))) return { course, chapter };
     }
@@ -180,6 +184,7 @@ function LessonRow({ lesson, handlers, onRevisit }: { lesson: OutlineLesson; han
     <li className={`learn-row${unavailable ? " unavailable" : ""}`}>
       <span className="learn-row-name">
         <span className="learn-row-title">{finished !== null ? <NameWithTick title={lesson.title} /> : lesson.title}</span>
+        {finished === null && entry !== null && <DeeperTag entry={entry} />}
         {finished === null && <LessonTags startedBy={entry?.startedBy ?? (lesson.startedBy === "split" ? null : lesson.startedBy)} waitsForClass={entry?.waitsForClass ?? null} buildsOn={entry?.buildsOn ?? []} />}
       </span>
       {finished !== null && (

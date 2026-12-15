@@ -2,6 +2,7 @@
 // back, and the progress messages while a lesson is being written. Shared by the main
 // process and the window, so a change shows up as a type error on both sides.
 import type { Byline } from "./byline.ts";
+import type { Depth } from "./courses.ts";
 import type { Answers, Lesson } from "./lesson.ts";
 
 /** Where a concept's lesson stands. */
@@ -42,6 +43,11 @@ export interface LearnEntry {
    * next lesson. Null otherwise.
    */
   waitsForClass: string | null;
+  /**
+   * For a lesson that goes deeper: the user finished a lesson on this concept at `from`, and the course this entry names (`subject`)
+   * needs it at `to`. Null for a concept's first lesson.
+   */
+  deeper: { from: Depth; fromCourse: string | null; to: Depth } | null;
 }
 
 export interface LearnList {
@@ -83,12 +89,12 @@ export interface OutlineLesson {
   id: string;
   title: string;
   /**
-   * "finished": its lesson is finished, and kept. "listed": Learn lists it, and `entry` says where its lesson stands. "unlisted":
-   * no lesson is offered, because its note is not written yet or its claims are not checked yet, or because it was split out of a
-   * note whose lesson the user took.
+   * "finished": its lesson is finished, and kept. "listed": Learn lists it, and `entry` says where its lesson stands; a concept
+   * whose finished lesson this course needs taken deeper is listed too. "unlisted": no lesson is offered, because its note is not
+   * written yet or its claims are not checked yet, or because it was split out of a note whose lesson the user took.
    */
   state: "finished" | "listed" | "unlisted";
-  /** For a finished lesson: the kept lesson, when it was finished (ISO 8601 in UTC), and the study day that was (R20). */
+  /** For a finished lesson (state "finished"): the kept lesson, when it was finished (ISO 8601 in UTC), and the study day that was (R20). */
   finished: { lessonId: number; at: string; day: string } | null;
   /** For a concept Learn lists: its entry, as the Learn list has it. */
   entry: LearnEntry | null;

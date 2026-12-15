@@ -68,6 +68,19 @@ export function notePlaces(db: StudyDb): Map<string, NotePlace> {
   return places;
 }
 
+/** Where each note stands in one course's plan, by note id: for a note several courses hold, its place in this one. */
+export function placesIn(db: StudyDb, subject: string): Map<string, NotePlace> {
+  const sectionOf = sectionOfConcepts(db, subject);
+  const chapterOf = new Map(plannedSections(db, subject).map((s) => [s.title, s.chapter]));
+  const places = new Map<string, NotePlace>();
+  for (const c of conceptRows(db, subject)) {
+    if (c.status === "dropped") continue;
+    const section = sectionOf.get(c.key) ?? OTHER_SECTION;
+    places.set(c.noteId, { section, chapter: chapterOf.get(section) ?? null });
+  }
+  return places;
+}
+
 /** One section of a course with the concepts it holds now, in teaching order. */
 export interface CourseSection {
   title: string;

@@ -24,7 +24,7 @@ import type { CoursePlan } from "../../shared/courses.ts";
 import { factsLines, factsRule, gapLines } from "./gap-material.ts";
 import { MAX_CONCEPTS, importedPlanOf, importedPlanSchema, libraryChecks, moreConceptsSchema, planProblems, type PlanCheckContext } from "./plan.ts";
 import { PATTERN_RULE, SECTIONS_RULE, STUDIED_RULE, type LibraryIndexEntry, type PlanSize } from "./planner.ts";
-import { LIBRARY_INDEX_HEADING, MOVES_RULES, indexLines } from "./library-index.ts";
+import { MOVES_RULES, libraryLines } from "./library-index.ts";
 import type { AppTool } from "../calls/app-tools.ts";
 import { repairedPlan, settle, type PlanCallResult } from "./repair.ts";
 import { SIFTING_RULES, goalLines, type PromptGoal } from "./sifting.ts";
@@ -54,6 +54,8 @@ export interface ImportedInput {
   /** All the learner's goals, in their order, each marked when the user tied it to this subject (`goalsForCourse`). */
   goals: PromptGoal[];
   index: LibraryIndexEntry[];
+  /** The courses' chapters and sections, with their notes (`libraryLayout`); empty or absent while no course has a plan. */
+  layout?: string;
   /** The pages this plan reads. */
   pages: readonly OwnPage[];
   /** The upper limit on concepts; the usual one unless a development run lowers it. */
@@ -185,8 +187,7 @@ export function importedPrompt(input: ImportedInput): string {
     if (soFar.leftOut.length > 0) lines.push("", "The learner left these out earlier (do not offer them again):", ...soFar.leftOut.map((t) => `- ${t}`));
     lines.push("");
   }
-  lines.push(LIBRARY_INDEX_HEADING);
-  lines.push(indexLines(index));
+  lines.push(...libraryLines(index, input.layout));
   return lines.join("\n");
 }
 

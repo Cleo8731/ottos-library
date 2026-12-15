@@ -15,17 +15,20 @@ export interface OrderNote {
  * Each planned note's rank in teaching order, from the course plans: by its place within its
  * subject, then the subjects' order, then id. A note no plan holds has no rank. A note that
  * several courses hold takes the lowest rank among them: its earliest place in any course (SN-10).
+ * A note in `inCourse` takes its rank in the course named there instead: a lesson that goes deeper
+ * for one course comes where that course places the note.
  */
-export function planRanks(db: StudyDb): Map<string, number> {
+export function planRanks(db: StudyDb, inCourse: ReadonlyMap<string, string> = new Map()): Map<string, number> {
   const rows = db
     .prepare(
-      `SELECT pc.note_id AS id FROM plan_concepts pc JOIN subjects s ON s.code = pc.subject_code
+      `SELECT pc.note_id AS id, pc.subject_code AS subject FROM plan_concepts pc JOIN subjects s ON s.code = pc.subject_code
        ORDER BY pc.position, s.position, pc.note_id`,
     )
-    .all() as { id: string }[];
+    .all() as { id: string; subject: string }[];
   const ranks = new Map<string, number>();
   rows.forEach((r, i) => {
-    if (!ranks.has(r.id)) ranks.set(r.id, i);
+    const course = inCourse.get(r.id);
+    if (course === undefined ? !ranks.has(r.id) : course === r.subject) ranks.set(r.id, i);
   });
   return ranks;
 }

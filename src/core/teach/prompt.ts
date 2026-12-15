@@ -3,7 +3,7 @@
 // note with its unusable claims taken out.
 import { teacherText, usableClaimIds } from "../../shared/claims.ts";
 import type { LessonLearner } from "./learner-context.ts";
-import type { LessonContext, LessonLens, NoteContext } from "./lesson-shape.ts";
+import type { EarlierLesson, LessonContext, LessonLens, NoteContext } from "./lesson-shape.ts";
 import { NO_FIGURES, figuresSection } from "../figures/asks.ts";
 
 /** The claims of a note the Teacher may cite, as one line: "c1 (quote), c2 (computed)". */
@@ -38,6 +38,19 @@ function lensSection(lens: LessonLens): string[] {
   ];
 }
 
+/** A lesson that goes deeper than the user's finished one: what it taught, and what this lesson adds. */
+function earlierSection(earlier: EarlierLesson, lens: LessonLens | undefined): string[] {
+  const to = lens === undefined ? "a deeper level" : `${lens.depth}, the depth ${lens.course} needs`;
+  return [
+    "THIS LESSON GOES DEEPER",
+    `The user has finished a lesson on this note already, at the depth ${earlier.depth}${earlier.course === null ? "" : `, written for ${earlier.course}`}. This lesson takes the idea to ${to}.`,
+    "Do not teach it again from the start. Recall the core idea in a sentence or two, then teach what the deeper level adds: what the user must now be able to explain or do that the earlier lesson did not ask. Use new examples, not the earlier lesson's, and set the practice questions at the deeper level.",
+    "The earlier lesson, as the user saw it:",
+    "",
+    earlier.text.trim(),
+  ];
+}
+
 export function lessonPrompt(ctx: LessonContext, learner: LessonLearner): string {
   const prerequisites = ctx.concept.prerequisites.flatMap((id) => {
     const note = ctx.notes.get(id);
@@ -48,6 +61,7 @@ export function lessonPrompt(ctx: LessonContext, learner: LessonLearner): string
   const missing = ctx.concept.prerequisites.filter((id) => !ctx.notes.has(id));
   if (missing.length > 0) parts.push("", `Prerequisites with no note you can use yet: ${missing.join(", ")}. Do not rely on them.`);
   if (ctx.lens !== undefined) parts.push("", ...lensSection(ctx.lens));
+  if (ctx.earlier !== undefined) parts.push("", ...earlierSection(ctx.earlier, ctx.lens));
   parts.push(
     "",
     "ABOUT THE USER",

@@ -442,6 +442,12 @@
   font: var(--card-name);
 }
 
+/* A tag after a lesson's name in the table, 8 px after it, as in Course outline's rows. */
+.learn-next-table .learn-lesson-cell .tag {
+  margin-left: var(--s2);
+  vertical-align: 1px;
+}
+
 /* The course and chapter columns keep their share of the width, so a button that grows (Writing lesson…, a failure under it)
    takes its room from the lesson's column alone. */
 .learn-next-table th:nth-child(1) {
