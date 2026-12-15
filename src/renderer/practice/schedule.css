@@ -78,6 +78,78 @@
   --sched-edge: color-mix(in srgb, var(--sched) 45%, var(--paper));
 }
 
+/* The dark looks' shades: each lighter, so that it reads as text on a dark page (5 to 1 or better on a chosen level's tinted box,
+   measured 2026-12-14), with a glow lighter still. */
+:root[data-theme="workbench"][data-scheme="dark"] [data-sched="blue"] {
+  --sched: #5cb8e8;
+  --sched-glow: #7dd3fc;
+}
+
+:root[data-theme="workbench"][data-scheme="dark"] [data-sched="purple"] {
+  --sched: #b096f7;
+  --sched-glow: #c4b5fd;
+}
+
+:root[data-theme="workbench"][data-scheme="dark"] [data-sched="teal"] {
+  --sched: #3fc4b4;
+  --sched-glow: #5eead4;
+}
+
+:root[data-theme="workbench"][data-scheme="dark"] [data-sched="orange"] {
+  --sched: #f08a4b;
+  --sched-glow: #fdba74;
+}
+
+:root[data-theme="workbench"][data-scheme="dark"] [data-sched="pink"] {
+  --sched: #f283b8;
+  --sched-glow: #f9a8d4;
+}
+
+:root[data-theme="workbench"][data-scheme="dark"] [data-sched="gold"] {
+  --sched: #e0b33a;
+  --sched-glow: #fde047;
+}
+
+:root[data-theme="workbench"][data-scheme="dark"] [data-sched] {
+  --sched-wash: color-mix(in srgb, var(--sched) 14%, transparent);
+  --sched-edge: color-mix(in srgb, var(--sched) 42%, transparent);
+}
+
+:root[data-theme="reading-room"][data-scheme="dark"] [data-sched="blue"] {
+  --sched: #7fabdb;
+  --sched-glow: #a3c6ec;
+}
+
+:root[data-theme="reading-room"][data-scheme="dark"] [data-sched="purple"] {
+  --sched: #ab95d6;
+  --sched-glow: #c8b6ea;
+}
+
+:root[data-theme="reading-room"][data-scheme="dark"] [data-sched="teal"] {
+  --sched: #5fb8b2;
+  --sched-glow: #8fd4cc;
+}
+
+:root[data-theme="reading-room"][data-scheme="dark"] [data-sched="orange"] {
+  --sched: #e0915e;
+  --sched-glow: #efb48a;
+}
+
+:root[data-theme="reading-room"][data-scheme="dark"] [data-sched="pink"] {
+  --sched: #df86ae;
+  --sched-glow: #ecaccb;
+}
+
+:root[data-theme="reading-room"][data-scheme="dark"] [data-sched="gold"] {
+  --sched: #d4b04a;
+  --sched-glow: #e8cc78;
+}
+
+:root[data-theme="reading-room"][data-scheme="dark"] [data-sched] {
+  --sched-wash: color-mix(in srgb, var(--sched) 14%, var(--paper));
+  --sched-edge: color-mix(in srgb, var(--sched) 45%, var(--paper));
+}
+
 /* A small round mark in a schedule's colour: on its tab, beside its colour menu, on its archive row. */
 .schedule-swatch {
   flex: none;

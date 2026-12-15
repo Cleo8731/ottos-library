@@ -34,6 +34,11 @@
   animation: settings-backdrop-in 160ms var(--ease);
 }
 
+/* Over a dark look the app is already dark: the shade is black and deeper, so the window still stands out from it. */
+:root[data-scheme="dark"] .settings-window::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+
 @keyframes settings-window-in {
   from {
     opacity: 0;

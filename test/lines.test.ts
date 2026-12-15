@@ -1,7 +1,9 @@
-// A line that parts two things can be seen at a glance (docs/design-rules.md, section 4). Each look has three line colours,
+// A line that parts two things can be seen at a glance (docs/design-rules.md, section 4). Each look, light and dark, has three line colours,
 // by what the line is for, and each is held here to a least contrast against every surface a line is drawn on: 1.3 to 1
 // between like rows, 1.6 to 1 at the edge of a part or a box, 1.85 to 1 at the edge of a control. The contrast is the one
-// WCAG defines, of the line's colour as drawn on the surface against the surface itself.
+// WCAG defines, of the line's colour as drawn on the surface against the surface itself. Text is held to 4.5 to 1 in the same
+// looks (docs/design-vision.md, section 4), on every surface a line is held on: the ink, the captions' grey, the accent and
+// the colours of right, wrong and a warning, and the accent's own words on a filled button.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -61,34 +63,42 @@ function contrast(a: Rgb, b: Rgb): number {
 
 const glass = tokens(':root[data-theme="workbench"] {');
 const reading = tokens(':root[data-theme="reading-room"] {');
+// A dark block sets only colours, over its light block's tokens.
+const glassDark: Tokens = new Map([...glass, ...tokens(':root[data-theme="workbench"][data-scheme="dark"] {')]);
+const readingDark: Tokens = new Map([...reading, ...tokens(':root[data-theme="reading-room"][data-scheme="dark"] {')]);
 
 // The surfaces a line is drawn on, as solid colours. Glass Workbench's panel is see-through, so it is worked out over the
-// field and over the field's darkest colour patch.
-const field = colour(glass, "--field").rgb;
-const panel = over(colour(glass, "--panel-bg"), field);
-const LOOKS: { name: string; look: Tokens; main: Rgb; surfaces: [string, Rgb][] }[] = [
-  {
-    name: "Glass Workbench",
-    look: glass,
+// field and over the field's colour patch that differs most from it (the darkest in the light look, the lightest in the dark).
+function glassLook(name: string, look: Tokens): { name: string; look: Tokens; main: Rgb; surfaces: [string, Rgb][] } {
+  const field = colour(look, "--field").rgb;
+  const panel = over(colour(look, "--panel-bg"), field);
+  return {
+    name,
+    look,
     main: panel,
     surfaces: [
       ["the panel", panel],
-      ["the panel over the darkest patch", over(colour(glass, "--panel-bg"), over(colour(glass, "--blob-1"), field))],
-      ["a box on the panel", over(colour(glass, "--well"), panel)],
-      ["a pop-up", colour(glass, "--pop").rgb],
+      ["the panel over the strongest patch", over(colour(look, "--panel-bg"), over(colour(look, "--blob-1"), field))],
+      ["a box on the panel", over(colour(look, "--well"), panel)],
+      ["a pop-up", colour(look, "--pop").rgb],
     ],
-  },
-  {
-    name: "Reading Room",
-    look: reading,
-    main: colour(reading, "--paper").rgb,
+  };
+}
+
+function readingLook(name: string, look: Tokens): { name: string; look: Tokens; main: Rgb; surfaces: [string, Rgb][] } {
+  return {
+    name,
+    look,
+    main: colour(look, "--paper").rgb,
     surfaces: [
-      ["the canvas", colour(reading, "--canvas").rgb],
-      ["the paper", colour(reading, "--paper").rgb],
-      ["raised paper", colour(reading, "--raised").rgb],
+      ["the canvas", colour(look, "--canvas").rgb],
+      ["the paper", colour(look, "--paper").rgb],
+      ["raised paper", colour(look, "--raised").rgb],
     ],
-  },
-];
+  };
+}
+
+const LOOKS = [glassLook("Glass Workbench", glass), readingLook("Reading Room", reading), glassLook("Glass Workbench, dark", glassDark), readingLook("Reading Room, dark", readingDark)];
 
 const LEAST: { token: string; what: string; least: number }[] = [
   { token: "--hair", what: "a line between like rows", least: 1.3 },
@@ -99,7 +109,7 @@ const LEAST: { token: string; what: string; least: number }[] = [
 /** How much a line colour stands out from a surface it is drawn on. */
 const strength = (look: Tokens, token: string, solid: Rgb): number => contrast(over(colour(look, token), solid), solid);
 
-test("each line colour stands out from every surface by at least its strength, in both looks", () => {
+test("each line colour stands out from every surface by at least its strength, in both looks, light and dark", () => {
   const faint: string[] = [];
   for (const { name, look, surfaces } of LOOKS) {
     for (const { token, what, least } of LEAST) {
@@ -112,13 +122,34 @@ test("each line colour stands out from every surface by at least its strength, i
   assert.deepEqual(faint, []);
 });
 
-test("the three strengths rise in order, and a strength is the same in both looks", () => {
+test("the three strengths rise in order, and a strength is the same in every look", () => {
   const each = LOOKS.map(({ look, main }) => LEAST.map(({ token }) => strength(look, token, main)));
   for (const [i, got] of each.entries()) {
     assert.deepEqual(got, [...got].sort((a, b) => a - b), `${LOOKS[i]?.name}: ${got.map((n) => n.toFixed(2)).join(", ")}`);
   }
   for (const [i, { token }] of LEAST.entries()) {
-    const [a, b] = [each[0]?.[i] ?? 0, each[1]?.[i] ?? 0];
-    assert.ok(Math.abs(a - b) < 0.1, `${token}: ${a.toFixed(2)} in Glass Workbench, ${b.toFixed(2)} in Reading Room`);
+    const got = each.map((look) => look[i] ?? 0);
+    assert.ok(Math.max(...got) - Math.min(...got) < 0.1, `${token}: ${got.map((n, j) => `${n.toFixed(2)} in ${LOOKS[j]?.name}`).join(", ")}`);
   }
+});
+
+/** The text colours that are written as plain colours in every look, each with the surfaces it is read on. */
+const TEXT: string[] = ["--ink", "--ink-soft", "--ink-2", "--blue", "--link", "--good", "--bad", "--warn"];
+
+test("text can be read on every surface, in every look: 4.5 to 1 or better", () => {
+  const faint: string[] = [];
+  for (const { name, look, surfaces } of LOOKS) {
+    for (const token of TEXT) {
+      // A look may set a colour as a mix of others (Reading Room's tints); only plain colours are read here.
+      if (!/^(#|rgb\(|var\()/.test(look.get(token) ?? "")) continue;
+      const ink = colour(look, token);
+      for (const [surface, solid] of surfaces) {
+        const got = contrast(over(ink, solid), solid);
+        if (got < 4.5) faint.push(`${name}: ${token} on ${surface} is ${got.toFixed(2)} to 1`);
+      }
+    }
+    const button = contrast(over(colour(look, "--on-blue"), colour(look, "--blue").rgb), colour(look, "--blue").rgb);
+    if (button < 4.5) faint.push(`${name}: a filled button's words are ${button.toFixed(2)} to 1`);
+  }
+  assert.deepEqual(faint, []);
 });

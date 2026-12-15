@@ -1,17 +1,18 @@
-// The Theme place (the user, 2026-12-05): how the whole app looks. Two choices, each a row of round-button boxes: the theme
-// (Glass Workbench or Reading Room) and the size (Small, Default or Large, which zooms every font, space and box together and
-// sets the reading column's width). A choice applies at once and is kept on this computer (theme-store.ts, size-store.ts).
+// The Theme place (the user, 2026-12-05): how the whole app looks. Three choices, each a row of round-button boxes: the theme
+// (Glass Workbench or Reading Room), light or dark (or the same as Windows), and the size (Small, Default or Large, which zooms
+// every font, space and box together and sets the reading column's width). A choice applies at once and is kept on this
+// computer (theme-store.ts, size-store.ts).
 import { useState } from "react";
 import { HelpTip } from "../HelpTip.tsx";
 import { SIZES, SIZE_ORDER, type SizeId } from "../size-prefs.ts";
 import { loadSize, saveSize } from "../size-store.ts";
-import { THEMES, THEME_ORDER, type ThemeId } from "../theme-prefs.ts";
-import { loadTheme, saveTheme } from "../theme-store.ts";
+import { SCHEMES, SCHEME_ORDER, THEMES, THEME_ORDER, type SchemeChoice, type ThemeId } from "../theme-prefs.ts";
+import { loadScheme, loadTheme, saveScheme, saveTheme } from "../theme-store.ts";
 import "./theme.css";
 import { PageTitle } from "../ModeMark.tsx";
 
-/** One group of choices, each a box with a round button, its name and a line on what it is. */
-function ChoiceBoxes<T extends string>({ name, legend, ids, labels, blurbs, value, onChoose }: { name: string; legend: string; ids: readonly T[]; labels: Record<T, string>; blurbs: Record<T, string>; value: T; onChoose: (next: T) => void }) {
+/** One group of choices, each a box with a round button, its name and, where its name does not say it all, a line on what it is. */
+function ChoiceBoxes<T extends string>({ name, legend, ids, labels, blurbs, value, onChoose }: { name: string; legend: string; ids: readonly T[]; labels: Record<T, string>; blurbs?: Record<T, string>; value: T; onChoose: (next: T) => void }) {
   return (
     <fieldset className="theme-choices">
       <legend className="visually-hidden">{legend}</legend>
@@ -19,7 +20,7 @@ function ChoiceBoxes<T extends string>({ name, legend, ids, labels, blurbs, valu
         <label key={id} className="theme-choice" data-theme-option={name === "theme" ? id : undefined} data-size-option={name === "size" ? id : undefined}>
           <input type="radio" name={name} value={id} checked={value === id} onChange={() => onChoose(id)} />
           <span className="theme-choice-name">{labels[id]}</span>
-          <span className="theme-choice-blurb">{blurbs[id]}</span>
+          {blurbs === undefined ? null : <span className="theme-choice-blurb">{blurbs[id]}</span>}
         </label>
       ))}
     </fieldset>
@@ -28,11 +29,13 @@ function ChoiceBoxes<T extends string>({ name, legend, ids, labels, blurbs, valu
 
 const THEME_LABELS = Object.fromEntries(THEME_ORDER.map((id) => [id, THEMES[id].label])) as Record<ThemeId, string>;
 const THEME_BLURBS = Object.fromEntries(THEME_ORDER.map((id) => [id, THEMES[id].blurb])) as Record<ThemeId, string>;
+const SCHEME_LABELS = Object.fromEntries(SCHEME_ORDER.map((id) => [id, SCHEMES[id].label])) as Record<SchemeChoice, string>;
 const SIZE_LABELS = Object.fromEntries(SIZE_ORDER.map((id) => [id, SIZES[id].label])) as Record<SizeId, string>;
 const SIZE_BLURBS = Object.fromEntries(SIZE_ORDER.map((id) => [id, SIZES[id].blurb])) as Record<SizeId, string>;
 
 export function ThemeScreen() {
   const [theme, setTheme] = useState<ThemeId>(loadTheme);
+  const [scheme, setScheme] = useState<SchemeChoice>(loadScheme);
   const [size, setSize] = useState<SizeId>(loadSize);
   return (
     <main className="screen theme-screen">
@@ -51,6 +54,22 @@ export function ThemeScreen() {
               onChoose={(next) => {
                 setTheme(next);
                 saveTheme(next);
+              }}
+            />
+          </div>
+        </section>
+        <section className="tray-section" aria-label="Light or dark">
+          <h2 className="tray-head">Light or dark</h2>
+          <div className="tray">
+            <ChoiceBoxes
+              name="scheme"
+              legend="Light or dark"
+              ids={SCHEME_ORDER}
+              labels={SCHEME_LABELS}
+              value={scheme}
+              onChoose={(next) => {
+                setScheme(next);
+                saveScheme(next);
               }}
             />
           </div>

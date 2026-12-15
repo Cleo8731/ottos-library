@@ -89,7 +89,7 @@ test("each role has its own label and its own class, and the label comes before 
 
 test("a role's box may carry a short title after its label, and a block with no role never shows one", () => {
   const titled = render(TextView, { block: { kind: "text", text: "Body words.", role: "mistake", title: "Sorting after searching", source: { type: "beyond" } }, index });
-  assert.match(titled, /<p class="role-label">(?:<svg[^>]*>.*?<\/svg>)?<span class="role-name">Common mistake<\/span><span class="role-sep">·<\/span><span class="role-title">Sorting after searching<\/span><\/p>/);
+  assert.match(titled, /<p class="role-label">(?:<svg[^>]*>.*?<\/svg>)?<span class="role-name">Common mistake<\/span><span class="role-sep" aria-hidden="true">·<\/span><span class="role-title">Sorting after searching<\/span><\/p>/);
   const plain = render(TextView, { block: { kind: "text", text: "Body words.", title: "Ignored", source: { type: "beyond" } }, index });
   assert.doesNotMatch(plain, /Ignored/);
 });
@@ -236,7 +236,7 @@ test("a reveal keeps its answer back until it is asked for", () => {
 
 test("a worked example shows its steps in order, each with its citation number", () => {
   const html = render(Example, { block: block("example"), index });
-  assert.match(html, /<p class="role-label">(?:<svg[^>]*>.*?<\/svg>)?<span class="role-name">Example<\/span><span class="role-sep">·<\/span><span class="role-title">Finding 7 in a sorted row<\/span><\/p>/);
+  assert.match(html, /<p class="role-label">(?:<svg[^>]*>.*?<\/svg>)?<span class="role-name">Example<\/span><span class="role-sep" aria-hidden="true">·<\/span><span class="role-title">Finding 7 in a sorted row<\/span><\/p>/);
   assert.ok(html.indexOf("Look at the middle item") < html.indexOf("Each step halves the"));
   assert.equal((html.match(/class="cite-button"/g) ?? []).length, 2);
   assert.doesNotMatch(html, /step-title/);

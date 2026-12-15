@@ -1,6 +1,6 @@
 // The main process: owns the study database and, later, every model call. The window
 // asks it for things through the preload bridge (src/shared/api.ts).
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, ipcMain, nativeTheme, shell } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { callsSwitchedOff } from "../core/calls/no-calls.ts";
@@ -51,6 +51,7 @@ import { backupStatus, startBackups, stopBackups } from "./backups.ts";
 import { errors, watchForErrors } from "./error-log.ts";
 import { POP_OUT_PREFIX } from "../shared/pop-out.ts";
 import { isWindowAction } from "../shared/title-bar.ts";
+import { isSchemeChoice } from "../shared/scheme.ts";
 import { shotsSwitches, shotsWindow } from "./shots-mode.ts";
 
 // A copy of the app started for screenshots (OTTO_SHOTS=1) keeps drawing while covered; the normal app adds nothing here. See shots-mode.ts.
@@ -144,7 +145,8 @@ function openWindow(): void {
           minWidth: 420,
           minHeight: 400,
           autoHideMenuBar: true,
-          backgroundColor: "#f6f7f9",
+          // Until the page is drawn: pale or dark as the page will be (Windows is told the user's light or dark, above).
+          backgroundColor: nativeTheme.shouldUseDarkColors ? "#16191e" : "#f6f7f9",
           ...(app.isPackaged ? {} : { icon: join(app.getAppPath(), "build", "icon.ico") }),
           // In a screenshot run the pop-out opens off screen and hidden like the main window, and is shown below without focus.
           ...(shots === undefined ? {} : { ...shots.options, show: false }),
@@ -380,6 +382,11 @@ function registerSignIn(fakes: Fakes): void {
 watchForErrors();
 
 void app.whenReady().then(async () => {
+  // The user's light or dark (the Theme page) goes to Windows, so that the frames Windows draws, a pop-out's, match the page.
+  // It is taken before any window opens, since the page sends it as it starts; "system" follows Windows' own setting.
+  ipcMain.on(CHANNELS.windowScheme, (_event, choice: unknown): void => {
+    if (isSchemeChoice(choice)) nativeTheme.themeSource = choice;
+  });
   const fakes = fakeSwitches(process.env, app.isPackaged);
   const fakedGit = fakes.noGit ? fakeGit(fakes.waitMs) : undefined;
   // Git is looked for before the study record opens (src/core/git-program.ts). A faked missing git stays missing until the fake installer succeeds.

@@ -197,15 +197,16 @@ test("a course keeps its colour when other courses come, its sections are shades
   const mixed = courseColourSlots([course("name:Old", null), course("cd", 0)], 12);
   assert.equal(mixed.get("cd"), 0);
   assert.equal(mixed.get("name:Old"), 1);
-  // The theme's ink for a name is darker than its fill.
+  // A name's ink is darker than its fill on a light page, and lighter on a dark one.
   for (const c of colors.sections.values()) assert.ok(hslOf(c.ink)[2] < hslOf(c.fill)[2]);
+  for (const c of colorRegions(model, palette, "#13181f").sections.values()) assert.ok(hslOf(c.ink)[2] > hslOf(c.fill)[2]);
   assert.equal(hexOfHsl(...hslOf("#4f7fd8")).length, 7);
 });
 
 test("each theme's twelve region colours put unlike hues side by side, and a section's shade stays well inside its course's hue", () => {
   const css = readFileSync(new URL("../src/renderer/styles.css", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   const themes = [...css.matchAll(/(?:  --graph-region-\d+: #[0-9a-f]{6};\n){12}/g)].map((m) => [...m[0].matchAll(/#[0-9a-f]{6}/g)].map((c) => c[0]));
-  assert.equal(themes.length, 2, "one palette in each theme");
+  assert.equal(themes.length, 4, "one palette in each theme, light and dark");
   for (const palette of themes) {
     for (let i = 0; i < 12; i++) {
       const a = hslOf(palette[i] as string)[0];

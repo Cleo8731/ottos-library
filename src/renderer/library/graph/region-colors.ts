@@ -7,7 +7,7 @@ import { courseColourSlots, hash01, type RegionModel } from "./regions.ts";
 export interface RegionColor {
   /** The shade painted behind the region. */
   fill: string;
-  /** The darker shade its name is written in, so it reads against the page. */
+  /** The shade its name is written in, so it reads against the page: darker than the fill on a light page, lighter on a dark one. */
   ink: string;
 }
 
@@ -44,21 +44,27 @@ export function hexOfHsl(hue: number, s: number, l: number): string {
  */
 const HUE_SPREAD = 9;
 const LIGHTNESS_SPREAD = 0.06;
-/** How much darker than its fill a region's name is, as a share of the fill's lightness: dark enough to be 4.5 to 1 or better on its own shading at the default strength, for every colour of both themes. */
+/** How much darker than its fill a region's name is on a light page, as a share of the fill's lightness: dark enough to be 4.5 to 1 or better on its own shading at the default strength, for every colour of both themes. */
 const INK_LIGHTNESS = 0.4;
+/** On a dark page a region's name is this share of the way from its fill's lightness to white: 4.98 to 1 or better on its own shading at the default strength, for every colour of both dark looks (measured 2026-12-14). */
+const INK_LIFT = 0.5;
 
 /**
  * The colour of every course and section of the model. `palette` is the theme's list of region colours; the
  * courses take them by `courseColourSlots`, and a section is its course's colour moved a little in hue and
- * lightness by a number that depends only on the section's key.
+ * lightness by a number that depends only on the section's key. `page` is the colour the graph is drawn on, which
+ * says whether a name is written darker or lighter than its region.
  */
-export function colorRegions(model: RegionModel, palette: readonly string[]): { courses: Map<string, RegionColor>; sections: Map<string, RegionColor> } {
+export function colorRegions(model: RegionModel, palette: readonly string[], page = "#ffffff"): { courses: Map<string, RegionColor>; sections: Map<string, RegionColor> } {
   const slots = courseColourSlots(model.courses, palette.length);
   const courses = new Map<string, RegionColor>();
   const sections = new Map<string, RegionColor>();
+  const darkPage = hslOf(page)[2] < 0.5;
   const make = (base: string, hueShift: number, lightShift: number): RegionColor => {
-    const [h, s, l] = hslOf(base);
-    return { fill: hexOfHsl(h + hueShift, s, Math.min(Math.max(l + lightShift, 0.1), 0.9)), ink: hexOfHsl(h + hueShift, Math.min(s + 0.1, 1), l * INK_LIGHTNESS) };
+    const [h, s] = hslOf(base);
+    const l = Math.min(Math.max(hslOf(base)[2] + lightShift, 0.1), 0.9);
+    const inkLightness = darkPage ? l + (1 - l) * INK_LIFT : hslOf(base)[2] * INK_LIGHTNESS;
+    return { fill: hexOfHsl(h + hueShift, s, l), ink: hexOfHsl(h + hueShift, Math.min(s + 0.1, 1), inkLightness) };
   };
   for (const course of model.courses) {
     const base = palette[slots.get(course.key) as number] ?? "#888888";

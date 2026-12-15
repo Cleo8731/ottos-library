@@ -1,15 +1,19 @@
 /*
  * The app's look. There are two themes, chosen in the Theme place and set as the `data-theme`
  * attribute on the page's root (theme-store.ts):
- *   - "workbench", Glass Workbench: a pale cool field, one light glass panel, plain sans-serif headings,
+ *   - "workbench", Glass Workbench: a cool field, one glass panel, plain sans-serif headings,
  *     one ultramarine accent (mock-up D, docs/mockups/d-glass-workbench.*).
  *   - "reading-room", Reading Room: flat warm paper, Newsreader titles, thin lines, one bottle-green accent
  *     and a colour for each of the five modes (mock-up B2, docs/mockups/b2-reading-room-colour.*).
  * Every screen's stylesheet takes its colours, sizes and type from the tokens here, so one set of
  * component CSS serves both themes. Rules that only one theme needs sit under its attribute.
  *
- * Both themes are light for now. Windows' dark setting is ignored on purpose (color-scheme is light and no media
- * rule asks for the dark colour scheme): dark versions will be made later from the adjusted light ones.
+ * Each theme is light or dark: `data-scheme` on the root says which (theme-store.ts; the Theme page offers Light, Dark or the
+ * same as Windows). A theme's dark block follows its light one and sets only colours: the type, the shapes and every size are
+ * the light block's, so a page is laid out the same in both. The dark colours keep each colour's meaning and are held to the
+ * same contrasts: text 4.5 to 1 or better on every surface it is drawn on, and the three line strengths of section 4 of
+ * docs/design-rules.md (test/lines.test.ts). No stylesheet asks Windows by a media rule: the page decides, so the user's own
+ * choice can override Windows.
  */
 
 /* Computer Modern ("CM Serif"): KaTeX's own font files. KaTeX draws every formula in this face; the app sets problem text in it (--task-font). */
@@ -300,6 +304,121 @@
 }
 
 /* ======================================================================================================
+   Glass Workbench, dark: a deep slate field with three dim patches of colour, the same glass panel tinted dark, and light
+   ink. A surface nearer the user is lighter (a box on the panel, a pop-up over it); a tray is darker. The accent is a light
+   periwinkle, so that it reads as text on the panel and carries dark words as a button's fill.
+   ====================================================================================================== */
+:root[data-theme="workbench"][data-scheme="dark"] {
+  color-scheme: dark;
+
+  --field: #0d1116;
+  --blob-1: rgb(58 84 150 / 0.5);
+  --blob-2: rgb(44 104 84 / 0.42);
+  --blob-3: rgb(126 96 58 / 0.36);
+  --panel-bg: rgb(22 27 35 / 0.72);
+  --panel-edge: rgb(255 255 255 / 0.08);
+  --panel-shine: rgb(255 255 255 / 0.07);
+  --panel-shadow: 0 14px 40px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
+  --pop-shadow: 0 16px 40px rgb(0 0 0 / 0.55), 0 3px 8px rgb(0 0 0 / 0.35);
+  --box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+
+  --ink: #e6e9ee;
+  --ink-soft: #bdc4cd;
+  --ink-2: #959eaa; /* 4.9 to 1 or better on every surface it is drawn on, the pressed button the lowest (measured 2026-12-14) */
+  /* Lines: one light ink, thinned, in the three strengths (1.32, 1.66 and 1.93 to 1 on the panel). */
+  --hair: rgb(214 224 240 / 0.115);
+  --edge: rgb(214 224 240 / 0.19);
+  --hair-strong: rgb(214 224 240 / 0.24);
+  --well: rgb(255 255 255 / 0.04);
+  --pop: #1e242d;
+  --sunk: rgb(0 0 0 / 0.2);
+  --hover: rgb(255 255 255 / 0.06);
+  --press: rgb(255 255 255 / 0.1);
+  --code-bg: rgb(255 255 255 / 0.07);
+
+  --blue: #86a0f0;
+  --blue-press: #7590e6;
+  --on-blue: #0c1430;
+  --blue-wash: rgb(134 160 240 / 0.14);
+  --blue-edge: rgb(134 160 240 / 0.45);
+  --link: #98b0f4;
+  --focus: #98b0f4;
+  --accent-lift: 0 3px 10px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.25);
+
+  --good: #6cc995;
+  --good-wash: #16281f;
+  --good-edge: #2f6045;
+  --sched: #5cb8e8;
+  --sched-wash: rgb(92 184 232 / 0.12);
+  --sched-edge: rgb(92 184 232 / 0.4);
+  --sched-glow: #7dd3fc;
+  --bad: #f2877e;
+  --bad-wash: #2e1b1b;
+  --bad-edge: #6e3633;
+  --warn: #e2b55e;
+  --warn-wash: #2a2314;
+  --warn-edge: #6b5627;
+  --busy: #f0a92e;
+
+  /* A figure's plate is a little lighter than the panel, and its colours are the look's own, lightened. */
+  --figure-paper: #1b2029;
+  --figure-ink: #e3e7ec;
+  --figure-muted: #9aa3ae;
+  --figure-a: #86a0f0;
+  --figure-b: #f2877e;
+  --figure-c: #6cc995;
+  --figure-wash-a: #2e374d;
+  --figure-wash-b: #423338;
+  --figure-wash-c: #2a3e3c;
+
+  --keep-ink: #e2b55e;
+  --keep-wash: #2a2314;
+  --keep-edge: #6b5627;
+  --term-ink: #c3a5f3;
+  --term-wash: #2a2238;
+  --term-edge: #574585;
+  --do-ink: #5fcfbe;
+  --do-wash: #142b28;
+  --do-edge: #2d6860;
+  --avoid-ink: #f0a07c;
+  --avoid-wash: #2e1d16;
+  --avoid-edge: #74442f;
+  --ex-ink: #bdc4cd;
+  --ex-wash: rgb(255 255 255 / 0.03);
+  --yours-ink: #98b0f4;
+  --yours-wash: rgb(134 160 240 / 0.08);
+  --yours-edge: rgb(134 160 240 / 0.32);
+  --term-mark: #2e2540;
+  --cite-bg: rgb(255 255 255 / 0.09);
+  --mark: rgb(230 190 70 / 0.26);
+  --tok-kw: #c792ea;
+  --tok-num: #5fcfbe;
+
+  --graph-never: #6f7782;
+  --graph-due: #e0a640;
+  --graph-recall-low: #e47e62;
+  --graph-recall-high: #4fb8ac;
+  --graph-prerequisite: #7d8792;
+  --graph-argument: #b08cf0;
+  --graph-kind-of: #c4a96a;
+  --graph-label: #c9d0d8;
+  --graph-ring: #13181f;
+  --graph-shell: #5f6874;
+  --graph-region-0: #7ea5f0;
+  --graph-region-1: #f0a35a;
+  --graph-region-2: #8ccb76;
+  --graph-region-3: #cf86e0;
+  --graph-region-4: #e2c35c;
+  --graph-region-5: #ee7f96;
+  --graph-region-6: #4fc4b4;
+  --graph-region-7: #a993f2;
+  --graph-region-8: #f09166;
+  --graph-region-9: #6cc0e2;
+  --graph-region-10: #cc82b4;
+  --graph-region-11: #a9bc60;
+}
+
+/* ======================================================================================================
    Reading Room
    ====================================================================================================== */
 :root[data-theme="reading-room"] {
@@ -481,6 +600,122 @@
   --graph-region-9: #b0602a;
   --graph-region-10: #2f7f9c;
   --graph-region-11: #8a7b1f;
+}
+
+/* ======================================================================================================
+   Reading Room, dark: the same room by lamplight. Warm dark paper in the same three steps (the room darkest, the page, then
+   raised paper lighter), warm light ink, and every colour lightened so that it keeps its meaning on the dark page.
+   ====================================================================================================== */
+:root[data-theme="reading-room"][data-scheme="dark"] {
+  color-scheme: dark;
+
+  --canvas: #14110d;
+  --paper: #1c1914;
+  --raised: #25211b;
+  --pop-shadow: 0 6px 20px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.35);
+
+  --ink: #ebe4d6;
+  --ink-soft: #ebe4d6;
+  --ink-2: #aea493; /* 5.0 to 1 or better on every surface it is drawn on, the pressed button the lowest (measured 2026-12-14) */
+  /* Lines: a warm light ink, thinned, in the three strengths (1.35, 1.66 and 1.94 to 1 on the paper). */
+  --hair: rgb(236 222 194 / 0.12);
+  --edge: rgb(236 222 194 / 0.19);
+  --hair-strong: rgb(236 222 194 / 0.24);
+  --sunk: #171410;
+  --hover: #2c271f;
+  --press: #3a342b;
+
+  --blue: #72ad8f;
+  --blue-press: #639c7f;
+  --on-blue: #0f1d16;
+  --blue-wash: rgb(114 173 143 / 0.12);
+  --blue-edge: #857b69;
+  --link: #ebe4d6;
+  --focus: #72ad8f;
+  --link-line-color: #6e6555;
+
+  --good: #72b6c1;
+  --good-wash: color-mix(in srgb, #72b6c1 14%, var(--paper));
+  --good-edge: color-mix(in srgb, #72b6c1 45%, var(--paper));
+  --sched: #7fabdb;
+  --sched-wash: color-mix(in srgb, #7fabdb 14%, var(--paper));
+  --sched-edge: color-mix(in srgb, #7fabdb 45%, var(--paper));
+  --sched-glow: #a3c6ec;
+  --bad: #e48f70;
+  --bad-wash: color-mix(in srgb, #e48f70 14%, var(--paper));
+  --bad-edge: color-mix(in srgb, #e48f70 45%, var(--paper));
+  --warn: #d8ad57;
+  --warn-wash: color-mix(in srgb, #d8ad57 14%, var(--paper));
+  --warn-edge: color-mix(in srgb, #d8ad57 45%, var(--paper));
+  --busy: #e8a02a;
+
+  --state-new: #93c47d;
+  --state-changed: #86aee0;
+
+  /* A figure's plate is the page itself, as in the light look; each wash is its accent mixed 18% into the paper. */
+  --figure-paper: #1c1914;
+  --figure-ink: #ebe4d6;
+  --figure-muted: #aea493;
+  --figure-a: #86aee0;
+  --figure-b: #e48f70;
+  --figure-c: #7fbf94;
+  --figure-wash-a: #2f3439;
+  --figure-wash-b: #402e25;
+  --figure-wash-c: #2e372b;
+
+  /* A lesson's boxes are tinted 8%: a light colour lifts a dark page far more than a dark one tints a light page, and at 8% a
+     box stands off the page about as a light box does, with its citation marks still 5 to 1 (measured 2026-12-14). */
+  --keep-ink: #d8ad57;
+  --keep-wash: color-mix(in srgb, #d8ad57 8%, var(--raised));
+  --keep-edge: color-mix(in srgb, #d8ad57 50%, var(--paper));
+  --term-ink: #c6a0d8;
+  --term-wash: color-mix(in srgb, #c6a0d8 8%, var(--raised));
+  --term-edge: color-mix(in srgb, #c6a0d8 50%, var(--paper));
+  --do-ink: #72b6c1;
+  --do-wash: color-mix(in srgb, #72b6c1 8%, var(--raised));
+  --do-edge: color-mix(in srgb, #72b6c1 50%, var(--paper));
+  --avoid-ink: #e48f70;
+  --avoid-wash: color-mix(in srgb, #e48f70 8%, var(--raised));
+  --avoid-edge: color-mix(in srgb, #e48f70 50%, var(--paper));
+  --ex-ink: #aea493;
+  --ex-edge: #8f8676;
+  --yours-ink: #ebe4d6;
+  --yours-edge: color-mix(in srgb, #ebe4d6 60%, var(--paper));
+  --term-mark: color-mix(in srgb, #c6a0d8 16%, transparent);
+  --cite-bg: color-mix(in srgb, #93b2db 12%, transparent);
+  --cite-ink: #93b2db;
+  --note-link: #93b2db;
+  --mark: color-mix(in srgb, #93b2db 18%, var(--paper));
+  --tok-kw: #ebe4d6;
+  --tok-num: #ebe4d6;
+
+  --m-review: #a9bf5c;
+  --m-practice: #e284b0;
+  --m-learn: #a99ce8;
+  --m-explore: #d49d6e;
+
+  --graph-never: #7f7667;
+  --graph-due: #d9a443;
+  --graph-recall-low: #e48f70;
+  --graph-recall-high: #72b6c1;
+  --graph-prerequisite: #8c8270;
+  --graph-argument: #c6a0d8;
+  --graph-kind-of: #c8a862;
+  --graph-label: #ebe4d6;
+  --graph-ring: #1c1914;
+  --graph-shell: #655c4d;
+  --graph-region-0: #86aee0;
+  --graph-region-1: #e48f70;
+  --graph-region-2: #7fbf94;
+  --graph-region-3: #c6a0d8;
+  --graph-region-4: #d9ab45;
+  --graph-region-5: #5fbcb6;
+  --graph-region-6: #e284b0;
+  --graph-region-7: #a99ce8;
+  --graph-region-8: #a9bf5c;
+  --graph-region-9: #e3a066;
+  --graph-region-10: #6fbcd8;
+  --graph-region-11: #cbbb5e;
 }
 
 /* ======================================================================================================

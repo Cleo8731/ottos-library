@@ -26,6 +26,7 @@ const api: OttoApi = {
   getAppInfo: () => ipcRenderer.invoke(CHANNELS.getAppInfo),
   setPageZoom: (factor) => webFrame.setZoomFactor(factor),
   windowAction: (action) => ipcRenderer.send(CHANNELS.windowAction, action),
+  windowScheme: (choice) => ipcRenderer.send(CHANNELS.windowScheme, choice),
   onWindowMaximised: (listener) => {
     const handler = (_event: unknown, maximised: boolean): void => listener(maximised);
     ipcRenderer.on(CHANNELS.windowMaximised, handler);

@@ -66,10 +66,10 @@ export class RegionLayer {
   /** Every name drawn in the last frame, however faint, so the notes' titles can keep clear of them. */
   private drawn: Box[] = [];
 
-  /** Gives the layer its regions and the theme's palette of region colours. */
-  setRegions(model: RegionModel | null, palette: readonly string[]): void {
+  /** Gives the layer its regions, the theme's palette of region colours and the colour of the page under the graph. */
+  setRegions(model: RegionModel | null, palette: readonly string[], page?: string): void {
     this.model = model;
-    this.colors = model === null ? { courses: new Map(), sections: new Map() } : colorRegions(model, palette);
+    this.colors = model === null ? { courses: new Map(), sections: new Map() } : colorRegions(model, palette, page);
     this.stale = true;
   }
 

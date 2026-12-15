@@ -1,9 +1,9 @@
 /* A terminal in a box (Terminal.tsx): a ground of its own and a monospace face, with a terminal's colours for what each line is,
    so a stage, a success and a failure read as they do in any terminal.
 
-   Two sets of colours (the user, 2026-12-14). The light set is the one the looks use: the ground is a shade of the look's own
-   box colour, and the colours are a terminal's, deep enough to read on it. The dark set is for a dark mode: it takes over when
-   the page's root has data-scheme="dark", which no look sets yet. */
+   Two sets of colours (the user, 2026-12-14). The light set is the one the light looks use: the ground is a shade of the look's
+   own box colour, and the colours are a terminal's, deep enough to read on it. The dark set is the dark looks': it takes over
+   when the page's root has data-scheme="dark". */
 
 .term {
   --term-bg: color-mix(in srgb, var(--ink) 4%, var(--pop));

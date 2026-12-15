@@ -19,7 +19,7 @@ import { UpdateButton } from "./updates/Updates.tsx";
 import { installArrowNav } from "./arrow-nav.ts";
 import { loadSidebar } from "./sidebar-store.ts";
 import { applySize, loadSize } from "./size-store.ts";
-import { applyTheme, loadTheme } from "./theme-store.ts";
+import { applyScheme, applyTheme, loadScheme, loadTheme } from "./theme-store.ts";
 
 // An error nothing in the page catches goes to the app's events log; the page itself goes on as before.
 window.addEventListener("error", (event) => {
@@ -31,8 +31,10 @@ window.addEventListener("unhandledrejection", (event) => {
   window.otto.pageError(reason instanceof Error ? reason.message : String(reason), reason instanceof Error ? (reason.stack ?? null) : null);
 });
 
-// The theme, the size (the page zoom and the reading column's width) and whether the side bar is collapsed are set before anything is drawn, so the first paint already has them.
+// The theme and its light or dark, the size (the page zoom and the reading column's width) and whether the side bar is
+// collapsed are set before anything is drawn, so the first paint already has them.
 applyTheme(loadTheme());
+applyScheme(loadScheme());
 applySize(loadSize());
 loadSidebar();
 // One keydown listener gives every marked group (the side bar, tab rows, lists of rows) its arrow keys.

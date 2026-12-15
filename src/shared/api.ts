@@ -4,6 +4,7 @@
 import type { FiguresApi } from "./figures.ts";
 import type { FormulaPassApi } from "./formula-pass.ts";
 import type { WindowAction } from "./title-bar.ts";
+import type { SchemeChoice } from "./scheme.ts";
 import type { ShellView } from "./courses.ts";
 import type { GoalsApi } from "./goals.ts";
 import type { InboxApi } from "./inbox.ts";
@@ -61,6 +62,8 @@ export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, Timetable
   windowAction(action: WindowAction): void;
   /** Whether the window is maximised: told once at the start and again at each change. Returns a function that stops listening. */
   onWindowMaximised(listener: (maximised: boolean) => void): () => void;
+  /** The user's light or dark (Theme), so that the frame Windows draws round a pop-out matches the page. */
+  windowScheme(choice: SchemeChoice): void;
   /** Tells the main process the user opened a view, for the events log. */
   viewOpened(view: View): Promise<void>;
   /** Tells the main process of an error nothing in the page caught, for the events log. */
@@ -96,6 +99,7 @@ export const CHANNELS = {
   windowAction: "otto:window-action",
   getWindowMaximised: "otto:get-window-maximised",
   windowMaximised: "otto:window-maximised",
+  windowScheme: "otto:window-scheme",
   viewOpened: "otto:view-opened",
   pageError: "otto:page-error",
   getLibraryGraph: "otto:get-library-graph",

@@ -1,10 +1,13 @@
-// The app's two themes as plain values: their names, what each is for, and the reading of whatever
-// was stored. Nothing here touches the page or the browser's storage, so a test can run it;
-// theme-store.ts does the storing. The values of each theme's colours, type and shapes are in styles.css,
-// under the matching `data-theme` attribute on the page's root.
+// The app's two themes, and whether they are drawn light or dark, as plain values: their names, what each is for, and the
+// reading of whatever was stored. Nothing here touches the page or the browser's storage, so a test can run it;
+// theme-store.ts does the storing. The values of each theme's colours, type and shapes are in styles.css, under the
+// matching `data-theme` attribute on the page's root, and its dark colours under `data-scheme="dark"` beside it.
+import { isSchemeChoice, SCHEME_CHOICES, type SchemeChoice } from "../shared/scheme.ts";
+
+export type { SchemeChoice };
 
 export const THEMES = {
-  workbench: { label: "Glass Workbench", blurb: "Cool and tidy: a pale field, one light glass panel, plain sans-serif headings and one blue accent." },
+  workbench: { label: "Glass Workbench", blurb: "Cool and tidy: one glass panel over a soft field, plain sans-serif headings and one blue accent." },
   "reading-room": { label: "Reading Room", blurb: "Warm paper for long reading: Newsreader titles, thin lines, one green accent, and a colour for each of the five modes." },
 } as const;
 export type ThemeId = keyof typeof THEMES;
@@ -17,4 +20,29 @@ export const DEFAULT_THEME: ThemeId = "reading-room";
 /** The stored theme, or the default when it is missing or not one of the two. */
 export function parseTheme(stored: string | null | undefined): ThemeId {
   return THEME_ORDER.find((t) => t === stored) ?? DEFAULT_THEME;
+}
+
+/**
+ * Light or dark: each theme has both. "system" follows Windows' own setting (Settings > Personalization > Colors), and changes
+ * when it does; it is the choice of an app in which none was made, as the design vision has it (docs/design-vision.md).
+ */
+export const SCHEMES: Record<SchemeChoice, { label: string }> = {
+  system: { label: "Same as Windows" },
+  light: { label: "Light" },
+  dark: { label: "Dark" },
+};
+/** The light or dark that is drawn: a choice of "system" becomes one of these. */
+export type Scheme = Exclude<SchemeChoice, "system">;
+export const SCHEME_ORDER: readonly SchemeChoice[] = SCHEME_CHOICES;
+export const DEFAULT_SCHEME: SchemeChoice = "system";
+
+/** The stored choice, or the default when it is missing or not one of the three. */
+export function parseScheme(stored: string | null | undefined): SchemeChoice {
+  return isSchemeChoice(stored) ? stored : DEFAULT_SCHEME;
+}
+
+/** What is drawn for a choice, given whether Windows is set to dark now. */
+export function schemeFor(choice: SchemeChoice, windowsDark: boolean): Scheme {
+  if (choice === "system") return windowsDark ? "dark" : "light";
+  return choice;
 }

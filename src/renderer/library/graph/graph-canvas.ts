@@ -354,7 +354,7 @@ export class GraphCanvasRenderer {
     });
     // Starts at rest, so the first drag warms it gently instead of re-forming the whole graph.
     this.sim.alpha(REST_ALPHA);
-    this.regions.setRegions(data.regions ?? null, this.style?.regionPalette ?? []);
+    this.regions.setRegions(data.regions ?? null, this.style?.regionPalette ?? [], this.style?.colors.ring);
     this.regions.measure(data.dots.filter((d) => d.kind === "note"));
     this.geometryVersion++;
     this.markDirty();
@@ -363,7 +363,7 @@ export class GraphCanvasRenderer {
   /** Gives the renderer its colours and font. */
   setStyle(style: CanvasStyle): void {
     this.style = style;
-    this.regions.setRegions(this.data?.regions ?? null, style.regionPalette);
+    this.regions.setRegions(this.data?.regions ?? null, style.regionPalette, style.colors.ring);
     this.geometryVersion++;
     this.markDirty();
   }

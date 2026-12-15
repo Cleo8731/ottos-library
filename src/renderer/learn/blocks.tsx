@@ -45,7 +45,9 @@ export function BoxLabel({ label, title }: { label: string; title?: string | und
       <span className="role-name">{label}</span>
       {title !== undefined && title !== "" && (
         <>
-          <span className="role-sep">·</span>
+          <span className="role-sep" aria-hidden="true">
+            ·
+          </span>
           <span className="role-title">{title}</span>
         </>
       )}

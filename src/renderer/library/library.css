@@ -330,7 +330,10 @@
   background: var(--blue);
 }
 
+/* On, the knob takes the colour of the accent's own words, so it shows on the light accent of a dark look as on the dark one of
+   a light look. */
 .switch[aria-checked="true"] .switch-track::after {
+  background: var(--on-blue);
   transform: translateX(12px);
 }
 
@@ -1333,6 +1336,14 @@
 
 :root[data-theme="reading-room"] {
   --lib-chosen: rgb(40 70 60 / 0.1);
+}
+
+:root[data-theme="workbench"][data-scheme="dark"] {
+  --lib-chosen: rgb(134 160 240 / 0.14);
+}
+
+:root[data-theme="reading-room"][data-scheme="dark"] {
+  --lib-chosen: rgb(114 173 143 / 0.12);
 }
 
 .lib-sides {
