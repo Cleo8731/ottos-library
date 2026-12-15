@@ -68,29 +68,26 @@ test("the window's time is added by the day and the activity; a report adds at m
     const view = lifetimeView(db, clock);
     assert.deepEqual(view.time.seconds, { lesson: 15, review: 60, practice: 0 });
     assert.equal(view.time.studying, 75);
-    assert.equal(view.time.countedSince, "2026-12-14");
     assert.deepEqual(view.calendar.map((d) => [d.day, d.seconds.lesson, d.seconds.review]), [["2026-12-14", 15, 60]]);
   } finally {
     study.dispose();
   }
 });
 
-test("a calendar day holds its time and what was finished, and a day studied is one with either; the old count of time on a page is not read", () => {
+test("a calendar day holds its time and what was finished, and a day studied is one with study time; the old count of time on a page is not read", () => {
   const study = tempStudy();
   try {
     const db = study.db;
     db.prepare("DELETE FROM events").run();
-    event(db, "app_started", "2026-12-12", { version: "0.25.0" });
-    event(db, "app_started", "2026-12-13", { version: "0.26.0" });
     db.prepare("INSERT INTO time_studied (study_day, place, seconds) VALUES ('2026-12-12', 'library', 90), ('2026-12-13', 'settings', 600)").run();
     db.prepare("INSERT INTO activity_time (study_day, activity, seconds) VALUES ('2026-12-14', 'practice', 300)").run();
+    event(db, "lesson_finished", "2026-12-13");
     event(db, "lesson_finished", "2026-12-14");
     event(db, "lesson_finished", "2026-12-14");
     const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
-    assert.equal(view.days.studied, 1);
-    assert.deepEqual(view.calendar, [{ day: "2026-12-14", seconds: { lesson: 0, review: 0, practice: 300 }, lessonsFinished: 2, answers: 0, problemsFinished: 0 }]);
+    assert.equal(view.days.studied, 1, "a lesson finished with no time counted does not make a day studied");
+    assert.deepEqual(view.calendar, [{ day: "2026-12-14", seconds: { lesson: 0, review: 0, practice: 300 }, lessonsFinished: 2, answers: 0, problemsFinished: 0 }], "nor a day of the calendar");
     assert.deepEqual(view.time.bestDay, { day: "2026-12-14", seconds: 300 });
-    assert.equal(view.time.countedSince, "2026-12-13", "the first day the app was opened in a version that counts time");
   } finally {
     study.dispose();
   }
@@ -185,6 +182,7 @@ test("the numbers count from the record's first day: days studied, Review's answ
     call(db, "course_planner", "claude-opus-5-5", "2026-12-10", 600, { input: 1000, output: 200, cache: 500 });
     call(db, "teacher", "claude-opus-5-5", "2026-12-11", 60, { input: 100, output: 50 });
     call(db, "teacher", "claude-sonnet-5-5", "2026-12-11", 30, { input: 10, output: 5 }, "timeout");
+    db.prepare("INSERT INTO activity_time (study_day, activity, seconds) VALUES ('2026-12-10', 'lesson', 300), ('2026-12-11', 'review', 600)").run();
 
     const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
     assert.equal(view.since, "2026-12-10");
@@ -208,6 +206,7 @@ test("the page draws each section as a heading over its tray, the cards one numb
   try {
     const db = study.db;
     event(db, "lesson_finished", "2026-12-12");
+    db.prepare("INSERT INTO activity_time (study_day, activity, seconds) VALUES ('2026-12-12', 'lesson', 600)").run();
     call(db, "teacher", "claude-opus-5-5", "2026-12-12", 125, { input: 1_500_000, output: 4000 });
     db.prepare("INSERT INTO note_search (id, subject, title, terms, body) VALUES ('n1', 'a', 'One', '', 'words'), ('n2', 'a', 'Two', '', 'words')").run();
     const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
@@ -215,7 +214,7 @@ test("the page draws each section as a heading over its tray, the cards one numb
     assert.deepEqual([mod.count(1284), mod.count(3_400_000), mod.duration(0), mod.duration(20), mod.duration(2700), mod.duration(12_000), mod.duration(190_800)], ["1,284", "3.4 million", "0 min", "Under 1 min", "45 min", "3 h 20 min", "2 days 5 h"]);
     const html = r.html(createElement(mod.Stats, { view }));
     for (const title of ["Study activity", "Learn", "Review", "Practice", "Library", "App use", "Models"]) assert.match(html, new RegExp(`<h2 class="tray-head">${title}`));
-    assert.match(html, /<button type="button" aria-pressed="true">All activity<\/button>/, "the day's finished lesson gives the calendar a day, so it is drawn with its views");
+    assert.match(html, /<button type="button" aria-pressed="true">All activity<\/button>/, "the day's lesson time gives the calendar a day, so it is drawn with its views");
     assert.match(html, /Notes <span class="count">\(2\)<\/span>/);
     assert.match(html, /<th scope="row" class="plan-name"><i class="pie-swatch"[^>]*><\/i>Not started<\/th><td class="num">2<\/td><td class="num">100%<\/td>/);
     assert.match(html, /No answers on later days yet\./);

@@ -96,9 +96,6 @@
   --l3: color-mix(in oklab, var(--hue) 78%, var(--pop));
   --l4: var(--hue);
   --cal-edge: color-mix(in oklab, var(--ink) 12%, transparent);
-  /* The grey half of a day studied with no time counted: a grey, since it is no amount of time, dark enough that the split holds at
-     the smallest square, and light enough that a year of them does not outweigh the days with time (half ink was tried first). */
-  --cal-untimed: color-mix(in oklab, var(--ink) 38%, var(--pop));
   display: flex;
   flex-direction: column;
   gap: var(--s3);
@@ -174,14 +171,6 @@
   background-color: var(--l4);
 }
 
-/* The line between the days before the app counted time and the days counted: a line between two parts of a page. */
-.cal-parting {
-  fill: none;
-  stroke: var(--edge);
-  stroke-width: 2;
-  pointer-events: none;
-}
-
 /* Today, the day under the pointer and the day the arrow keys are at: outlines around the square, so its shade still reads. Today's
    is thin and close; the other two stand off from it. */
 .cal-today {
@@ -234,20 +223,6 @@
   height: 12px;
   border-radius: 2.5px;
   box-shadow: inset 0 0 0 1px var(--cal-edge);
-}
-
-/* The key's split square, drawn as the calendar's: plain over the top left half, grey over the bottom right. */
-.cal-swatch-untimed {
-  background: linear-gradient(135deg, var(--l0) 50%, var(--cal-untimed) 50%);
-}
-
-/* The key's piece of the line between the days before counting and the days counted. */
-.cal-swatch-parting {
-  flex: none;
-  width: 2px;
-  height: 14px;
-  border-radius: 1px;
-  background: var(--edge);
 }
 
 .cal-tip-day {

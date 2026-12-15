@@ -106,15 +106,13 @@ export interface LifetimeView {
     favouritePage: { view: string; count: number } | null;
   };
   time: {
-    /** The first study day the app could count time spent doing something (opened in version 0.26.0 or later, or with time counted); null before it could. */
-    countedSince: string | null;
     /** Seconds spent on each activity, and the three added up. */
     seconds: Record<Activity, number>;
     studying: number;
     /** The day with the most time spent on the three activities together. */
     bestDay: { day: string; seconds: number } | null;
   };
-  /** Every study day with time counted or something finished, oldest first. */
+  /** Every study day with time counted, oldest first. */
   calendar: CalendarDay[];
   learn: { lessonsWritten: number; lessonsOpened: number; lessonsFinished: number };
   review: {

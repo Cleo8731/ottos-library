@@ -120,10 +120,10 @@ export function Stats({ view }: { view: LifetimeView }) {
 
       <Section
         title="Study activity"
-        tip={`Study time is the time with a lesson open, a Review quiz under way or a Practice problem open, while the app is in front. It pauses after ${IDLE_AFTER_SECONDS / 60} minutes without using the app. A day counts as studied if it has study time, a finished lesson or problem, or a Review answer. Each study day begins at 4 a.m.`}
-        lead={view.calendar.length === 0 ? <p className="lifetime-none">No study activity yet.</p> : <ActivityCalendar days={view.calendar} today={view.today} since={since} countedSince={time.countedSince} />}
+        tip={`Study time is the time with a lesson open, a Review quiz under way or a Practice problem open, while the app is in front. It pauses after ${IDLE_AFTER_SECONDS / 60} minutes without using the app. A day with any study time counts as studied. Each study day begins at 4 a.m.`}
+        lead={view.calendar.length === 0 ? <p className="lifetime-none">No study activity yet.</p> : <ActivityCalendar days={view.calendar} today={view.today} since={since} />}
       >
-        <Stat figure={duration(time.studying)} label="Time studying" detail={time.countedSince !== null && time.countedSince > since ? `Counted since ${formatDay(time.countedSince)}` : null} />
+        <Stat figure={duration(time.studying)} label="Time studying" />
         <Stat figure={duration(time.seconds.lesson)} label="In lessons" />
         <Stat figure={duration(time.seconds.review)} label="In Review" />
         <Stat figure={duration(time.seconds.practice)} label="In Practice" />

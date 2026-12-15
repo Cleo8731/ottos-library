@@ -88,15 +88,12 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
   const since = firstAt === undefined ? null : studyDayOf(new Date(firstAt));
 
   // ---- Days: when something was studied ----
-  // A day studied is one with time spent on a lesson, Review or Practice, or with something finished. It is read from the calendar's
-  // own days, so the count, the streaks and the calendar always mark the same days.
+  // A day studied is one with time spent on a lesson, Review or Practice: a day of the calendar (the user, 2026-12-15).
   const activityRows = db.prepare("SELECT study_day, activity, seconds FROM activity_time").all() as { study_day: string; activity: Activity; seconds: number }[];
   const byDay = new Map<string, number>();
   for (const r of activityRows) byDay.set(r.study_day, (byDay.get(r.study_day) ?? 0) + r.seconds);
   const calendar = calendarDays(db, activityRows);
-  const studyDays = calendar
-    .filter((d) => d.seconds.lesson + d.seconds.review + d.seconds.practice > 0 || d.lessonsFinished + d.answers + d.problemsFinished > 0)
-    .map((d) => d.day);
+  const studyDays = calendar.map((d) => d.day);
   const run = streaks(studyDays, today);
   // A weekday counts as the favourite only when no other has as many days.
   const weekdays = studyDays.map((day) => new Date(`${day}T12:00:00Z`).getUTCDay());
@@ -111,7 +108,6 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
   const seconds: Record<Activity, number> = { lesson: 0, review: 0, practice: 0 };
   for (const r of activityRows) seconds[r.activity] += r.seconds;
   const bestDay = [...byDay].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
-  const countedSince = [firstCountingDay(db), ...activityRows.map((r) => r.study_day)].filter((d): d is string => d !== null).sort()[0] ?? null;
 
   // ---- Review ----
   const answers = db.prepare("SELECT outcome FROM review_answers WHERE outcome IN ('pass', 'miss', 'idk') AND key_wrong = 0 ORDER BY COALESCE(submitted_at, shown_at), id").all() as { outcome: "pass" | "miss" | "idk" }[];
@@ -162,7 +158,6 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
       favouritePage: favourite === undefined || favourite.view === null ? null : { view: favourite.view, count: favourite.n },
     },
     time: {
-      countedSince,
       seconds,
       studying: seconds.lesson + seconds.review + seconds.practice,
       bestDay: bestDay === undefined ? null : { day: bestDay[0], seconds: bestDay[1] },
@@ -218,43 +213,35 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
   };
 }
 
-/** The first version that counts time spent doing something. */
-const COUNTING_FROM = [0, 26, 0];
-
-/** The first study day the app was opened in a version that counts time spent doing something; null before it was. */
-function firstCountingDay(db: StudyDb): string | null {
-  const starts = db.prepare("SELECT study_day, json_extract(data, '$.version') AS version FROM events WHERE kind = 'app_started' ORDER BY at").all() as { study_day: string; version: string | null }[];
-  const counts = (version: string | null): boolean => {
-    const parts = (version ?? "").split(".").map(Number);
-    for (let i = 0; i < COUNTING_FROM.length; i += 1) {
-      const a = parts[i] ?? 0;
-      const b = COUNTING_FROM[i] ?? 0;
-      if (Number.isNaN(a)) return false;
-      if (a !== b) return a > b;
-    }
-    return true;
-  };
-  return starts.find((s) => counts(s.version))?.study_day ?? null;
-}
-
 // ---- The calendars ----
 
-/** Every study day with time counted or something finished, oldest first: the seconds of each activity and the counts of the day. */
+/** Every study day with time counted, oldest first: the seconds of each activity and what was finished that day. A day with something
+ *  finished but no time (only before the app counted time) is left out, so the calendar holds only days with study time (the user,
+ *  2026-12-15). */
 function calendarDays(db: StudyDb, activityRows: readonly { study_day: string; activity: Activity; seconds: number }[]): CalendarDay[] {
   const days = new Map<string, CalendarDay>();
-  const dayOf = (day: string): CalendarDay => {
-    let found = days.get(day);
-    if (found === undefined) {
-      found = { day, seconds: { lesson: 0, review: 0, practice: 0 }, lessonsFinished: 0, answers: 0, problemsFinished: 0 };
-      days.set(day, found);
+  for (const r of activityRows) {
+    if (r.seconds <= 0) continue;
+    let day = days.get(r.study_day);
+    if (day === undefined) {
+      day = { day: r.study_day, seconds: { lesson: 0, review: 0, practice: 0 }, lessonsFinished: 0, answers: 0, problemsFinished: 0 };
+      days.set(r.study_day, day);
     }
-    return found;
-  };
-  for (const r of activityRows) dayOf(r.study_day).seconds[r.activity] += r.seconds;
+    day.seconds[r.activity] += r.seconds;
+  }
   const counted = (sql: string): { day: string; n: number }[] => db.prepare(sql).all() as { day: string; n: number }[];
-  for (const r of counted("SELECT study_day AS day, COUNT(*) AS n FROM events WHERE kind = 'lesson_finished' GROUP BY study_day")) dayOf(r.day).lessonsFinished = r.n;
-  for (const r of counted("SELECT study_day AS day, COUNT(*) AS n FROM review_answers WHERE outcome IN ('pass', 'miss', 'idk') AND key_wrong = 0 GROUP BY study_day")) dayOf(r.day).answers = r.n;
-  for (const r of counted("SELECT study_day AS day, COUNT(*) AS n FROM practice_attempts GROUP BY study_day")) dayOf(r.day).problemsFinished = r.n;
+  for (const r of counted("SELECT study_day AS day, COUNT(*) AS n FROM events WHERE kind = 'lesson_finished' GROUP BY study_day")) {
+    const day = days.get(r.day);
+    if (day !== undefined) day.lessonsFinished = r.n;
+  }
+  for (const r of counted("SELECT study_day AS day, COUNT(*) AS n FROM review_answers WHERE outcome IN ('pass', 'miss', 'idk') AND key_wrong = 0 GROUP BY study_day")) {
+    const day = days.get(r.day);
+    if (day !== undefined) day.answers = r.n;
+  }
+  for (const r of counted("SELECT study_day AS day, COUNT(*) AS n FROM practice_attempts GROUP BY study_day")) {
+    const day = days.get(r.day);
+    if (day !== undefined) day.problemsFinished = r.n;
+  }
   return [...days.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
 }
 

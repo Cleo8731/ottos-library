@@ -5,16 +5,13 @@
 //
 // It shows the last 365 days, or a calendar year once the record spans more than one; this year's weeks end with today. It is one
 // strip of weeks while a square can stay LEAST_CELL pixels across in the room it has, and two strips otherwise. Every day of the period
-// has a square, as in a year's calendar of any kind; one with nothing in the record, before the library began or since, has the plain
-// square. A day with something finished but no time counted is split corner to corner, half plain and half grey: a mark of the whole
-// square rather than a small one inside it, so a year of them never reads as a field of dots (the user, 2026-12-15; drawn with Astra).
-// When the record has days from before the app counted time, one line through the gaps between the squares parts them from the days
-// counted, and the key names the day it began. Pointing at a day, or moving to it with the arrow keys, rings it and shows what it held.
-// The keys' day is kept while the pointer roams and when the calendar loses and regains focus.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from "react";
+// has a square, as in a year's calendar of any kind, and a day with no study time has the plain one. Pointing at a day, or moving to it
+// with the arrow keys, rings it and shows what it held. The keys' day is kept while the pointer roams and when the calendar loses and
+// regains focus.
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import type { Activity, CalendarDay } from "../../shared/lifetime.ts";
-import { formatDay, formatDays } from "../goals/format-day.ts";
+import { formatDays } from "../goals/format-day.ts";
 import { useLasting } from "../lasting.ts";
 import { dayIndex, dayOfIndex, duration, longDay, plural, shortMonth, weekdayOf } from "./words.ts";
 
@@ -33,8 +30,7 @@ const NOTHING: Record<View, string> = { all: "Nothing studied", lesson: "Nothing
 
 /** The seconds at which each level of shade begins after the first: 10, 30 and 60 minutes. */
 const LEVEL_FROM = [600, 1800, 3600];
-/** The key's words for the four shades of time, from level 1; level 0 is the plain square. */
-const MINUTE_WORDS = ["Under 10", "10–29", "30–59", "60+"];
+const LEVEL_WORDS = ["0", "Under 10", "10–29", "30–59", "60+"];
 
 function levelOf(seconds: number): number {
   if (seconds <= 0) return 0;
@@ -53,30 +49,16 @@ const MONTH_ROOM = 30;
 
 const secondsOf = (d: CalendarDay | undefined, view: View): number => (d === undefined ? 0 : view === "all" ? d.seconds.lesson + d.seconds.review + d.seconds.practice : d.seconds[view]);
 
-const finishedOf = (d: CalendarDay | undefined, view: View): number => {
-  if (d === undefined) return 0;
-  if (view === "lesson") return d.lessonsFinished;
-  if (view === "review") return d.answers;
-  if (view === "practice") return d.problemsFinished;
-  return d.lessonsFinished + d.answers + d.problemsFinished;
-};
-
 function finishedWords(d: CalendarDay, activity: Activity): string | null {
   if (activity === "lesson") return d.lessonsFinished > 0 ? `${plural(d.lessonsFinished, "lesson")} finished` : null;
   if (activity === "review") return d.answers > 0 ? `${plural(d.answers, "question")} answered` : null;
   return d.problemsFinished > 0 ? `${plural(d.problemsFinished, "problem")} finished` : null;
 }
 
-/** Where a day stands in the record: before it began, in it before the app counted time, or counted. */
-type Era = "before" | "uncounted" | "counted";
-
 /** What a day held, a line each: its date, then its time and what was finished. */
-function dayLines(day: string, d: CalendarDay | undefined, view: View, era: Era): string[] {
+function dayLines(day: string, d: CalendarDay | undefined, view: View): string[] {
   const lines = [longDay(day)];
-  if (era === "before") return [...lines, "Before your library began"];
   const seconds = secondsOf(d, view);
-  if (seconds === 0 && era === "uncounted") lines.push("Time wasn't counted yet");
-  else if (seconds === 0 && finishedOf(d, view) > 0) lines.push("No time counted");
   if (d !== undefined && view === "all") {
     if (seconds > 0) lines.push(`${duration(seconds)} studying`);
     for (const a of ["lesson", "review", "practice"] as const) {
@@ -97,11 +79,9 @@ interface Props {
   today: string;
   /** The record's first day. */
   since: string;
-  /** The first day the app counted time; null before it has. */
-  countedSince: string | null;
 }
 
-export function ActivityCalendar({ days, today, since, countedSince }: Props): ReactElement {
+export function ActivityCalendar({ days, today, since }: Props): ReactElement {
   const [view, setView] = useLasting<View>("stats/calendar-view", "all");
   const [period, setPeriod] = useLasting<string>("stats/calendar-period", "last");
   const firstYear = Number(since.slice(0, 4));
@@ -110,22 +90,11 @@ export function ActivityCalendar({ days, today, since, countedSince }: Props): R
   const shown = period !== "last" && years.includes(Number(period)) ? Number(period) : "last";
 
   const todayN = dayIndex(today);
-  const sinceN = dayIndex(since);
-  // Today is always counted: the app counts time now, whether or not it has counted any yet.
-  const countedN = countedSince === null ? todayN : Math.min(dayIndex(countedSince), todayN);
   const startN = shown === "last" ? todayN - 364 : dayIndex(`${shown}-01-01`);
   const endN = shown === "last" || shown === thisYear ? todayN : dayIndex(`${shown}-12-31`);
   const firstCol = startN - weekdayOf(startN);
   const weeks = Math.floor((endN - firstCol) / 7) + 1;
-  // Days of the record before the app counted time, in view: the key then says when counting began, and the line that parts them
-  // from the counted days is drawn when those are in view too. The minutes are in the key while any counted day is.
-  const uncountedInView = sinceN < countedN && startN < countedN;
-  const partingInView = uncountedInView && countedN <= endN;
-  const countedInView = countedN <= endN;
-
   const byDay = new Map(days.map((d) => [d.day, d]));
-  const split = `cal-split-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
-  const eraOf = (n: number): Era => (n < sinceN ? "before" : n < countedN ? "uncounted" : "counted");
 
   // The room the calendar has, measured, so the squares and the number of strips follow the page's width.
   const box = useRef<HTMLDivElement | null>(null);
@@ -206,8 +175,7 @@ export function ActivityCalendar({ days, today, since, countedSince }: Props): R
     }
   };
 
-  const hotLines = hot === null ? null : dayLines(dayOfIndex(hot.n), byDay.get(dayOfIndex(hot.n)), view, eraOf(hot.n));
-  let splitShown = false;
+  const hotLines = hot === null ? null : dayLines(dayOfIndex(hot.n), byDay.get(dayOfIndex(hot.n)), view);
   const weekdayNames = [1, 3, 5].map((w) => ({ row: w, name: new Date(Date.UTC(2026, 0, 4 + w)).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" }) }));
 
   const drawStrip = (strip: { from: number; cols: number }): ReactElement => {
@@ -228,34 +196,18 @@ export function ActivityCalendar({ days, today, since, countedSince }: Props): R
       for (let row = 0; row < 7; row += 1) {
         const n = firstCol + c * 7 + row;
         if (!inRange(n)) continue;
-        const d = byDay.get(dayOfIndex(n));
-        const level = levelOf(secondsOf(d, view));
-        const untimed = level === 0 && finishedOf(d, view) > 0;
-        splitShown ||= untimed;
+        const level = levelOf(secondsOf(byDay.get(dayOfIndex(n)), view));
         const x = LABEL_W + (c - strip.from) * step;
         const y = MONTH_H + row * step;
         squares.push(
           <g key={n}>
-            <rect data-n={n} className={`cal-day cal-l${level}`} style={untimed ? { fill: `url(#${split})` } : undefined} x={x + 0.5} y={y + 0.5} width={cell - 1} height={cell - 1} rx={2.5} />
+            <rect data-n={n} className={`cal-day cal-l${level}`} x={x + 0.5} y={y + 0.5} width={cell - 1} height={cell - 1} rx={2.5} />
             {n === todayN && <rect className="cal-today" x={x - 1.5} y={y - 1.5} width={cell + 3} height={cell + 3} rx={3.5} />}
             {hot?.by === "pointer" && hot.n === n && <rect className="cal-hot" x={x - 3} y={y - 3} width={cell + 6} height={cell + 6} rx={5} />}
             {focused && keysDay === n && <rect className="cal-focus" x={x - 3} y={y - 3} width={cell + 6} height={cell + 6} rx={5} />}
           </g>,
         );
       }
-    }
-    // The line between the days before counting and the days counted runs through the gaps: down the right of the first counted day's
-    // week while that week's days are uncounted, across above that day, then down the left. It is left out where the first counted
-    // day starts a strip, since the break between the strips parts them already.
-    const partCol = Math.floor((countedN - firstCol) / 7);
-    const partRow = weekdayOf(countedN);
-    let parting: string | null = null;
-    if (partingInView && partCol >= strip.from && partCol < strip.from + strip.cols && !(partCol === strip.from && partRow === 0)) {
-      const left = LABEL_W + (partCol - strip.from) * step - GAP / 2;
-      const right = left + step;
-      const top = MONTH_H - 2;
-      const bottom = MONTH_H + 7 * step - GAP + 2;
-      parting = partRow === 0 ? `M ${left} ${top} V ${bottom}` : `M ${right} ${top} V ${MONTH_H + partRow * step - GAP / 2} H ${left} V ${bottom}`;
     }
     return (
       <svg
@@ -267,14 +219,6 @@ export function ActivityCalendar({ days, today, since, countedSince }: Props): R
         onPointerLeave={() => hot?.by === "pointer" && leavePointer()}
         aria-hidden="true"
       >
-        {strip.from === 0 && (
-          <defs>
-            <linearGradient id={split} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0.5" style={{ stopColor: "var(--l0)" }} />
-              <stop offset="0.5" style={{ stopColor: "var(--cal-untimed)" }} />
-            </linearGradient>
-          </defs>
-        )}
         {monthNames.map((m) => (
           <text key={m.col} className="cal-text" x={m.x} y={MONTH_H - 7}>
             {m.text}
@@ -285,7 +229,6 @@ export function ActivityCalendar({ days, today, since, countedSince }: Props): R
             {w.name}
           </text>
         ))}
-        {parting !== null && <path className="cal-parting" d={parting} />}
         {squares}
       </svg>
     );
@@ -336,33 +279,13 @@ export function ActivityCalendar({ days, today, since, countedSince }: Props): R
       <div className="cal-foot">
         <span className="cal-range">{formatDays(dayOfIndex(startN), dayOfIndex(endN))}</span>
         <span className="cal-key">
-          <span className="cal-key-item">
-            <i className="cal-swatch cal-l0" aria-hidden="true" />
-            No activity recorded
-          </span>
-          {splitShown && (
-            <span className="cal-key-item">
-              <i className="cal-swatch cal-swatch-untimed" aria-hidden="true" />
-              Studied, no time counted
+          <span>Minutes</span>
+          {LEVEL_WORDS.map((w, level) => (
+            <span key={w} className="cal-key-item">
+              <i className={`cal-swatch cal-l${level}`} aria-hidden="true" />
+              {w}
             </span>
-          )}
-          {countedInView && (
-            <span className="cal-key-item">
-              Minutes
-              {MINUTE_WORDS.map((w, i) => (
-                <span key={w} className="cal-key-item">
-                  <i className={`cal-swatch cal-l${i + 1}`} aria-hidden="true" />
-                  {w}
-                </span>
-              ))}
-            </span>
-          )}
-          {uncountedInView && (
-            <span className="cal-key-item">
-              {partingInView && <i className="cal-swatch-parting" aria-hidden="true" />}
-              Time counted from {formatDay(dayOfIndex(countedN))}
-            </span>
-          )}
+          ))}
         </span>
       </div>
       <p className="visually-hidden" aria-live="polite">
