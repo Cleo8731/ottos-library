@@ -71,7 +71,12 @@ const pickAnswer = z.object({
       z.object({
         text: text,
         right: z.boolean().describe("True for the one key, false for each wrong option."),
-        feedback: text.describe("Shown at once when this option is picked. For the key, why it is right; for a wrong option, the wrong idea refuted and the right one named."),
+        feedback: text.describe("Shown when the question is done. For the key, why it is right; for a wrong option, the wrong idea refuted and the right one named."),
+        hint: text
+          .optional()
+          .describe(
+            "For each wrong option (leave it out for the key): why this option is wrong, in a sentence or two, without naming or pointing to the right option. The learner gets three tries; after a wrong try this is shown under the option while they try again.",
+          ),
       }),
     )
     .min(2),
@@ -84,7 +89,7 @@ const selectAllAnswer = z.object({
       z.object({
         text: text,
         in: z.boolean().describe("True when the item belongs in the right answer."),
-        why: text.describe("Why the item is in or out."),
+        why: text.describe("Why the item is in or out, about this item alone: never name or point to another item. After a wrong try the learner sees it under each item they ticked that is out, while they try again."),
       }),
     )
     .min(3),
@@ -95,7 +100,7 @@ const orderAnswer = z.object({
   steps: z.array(text).min(3).describe("The pieces in the RIGHT order. The app shuffles them for the user."),
   feedback: z.object({
     right: text.describe("Shown when the order is right."),
-    wrong: text.describe("Shown when the order is wrong: what the right order is and why."),
+    wrong: text.describe("Shown when the question is done and the order is still wrong: what the right order is and why."),
   }),
 });
 
@@ -513,7 +518,8 @@ function buildQuestion(q: TeacherQuestion, id: string, seed: string): Question {
   const a = q.answer;
   let body: QuestionBody;
   if (a.format === "pick") {
-    const options = a.options.map((o, i) => ({ id: `o${i + 1}`, text: o.text, right: o.right, feedback: o.feedback }));
+    // A hint is kept only on a wrong option: on the key it would be shown nowhere.
+    const options = a.options.map((o, i) => ({ id: `o${i + 1}`, text: o.text, right: o.right, feedback: o.feedback, ...(o.right || o.hint === undefined ? {} : { hint: o.hint }) }));
     body = { format: "pick", options: shuffled(options, random) };
   } else if (a.format === "select_all") {
     const items = a.items.map((it, i) => ({ id: `i${i + 1}`, text: it.text, in: it.in, why: it.why }));

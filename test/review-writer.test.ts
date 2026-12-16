@@ -351,6 +351,20 @@ test("the writer's input is gathered from the database and the notes: prerequisi
   }
 });
 
+test("the writer reads only the first try of a lesson's question: a right later try still counts as a miss", async () => {
+  const f = await fixture();
+  try {
+    f.study.db
+      .prepare("INSERT INTO lessons (note_id, note_hash, written_at, study_day, author, lesson, state, answers, finished_study_day) VALUES ('cd-05', 'h', ?, '2026-11-25', '{}', ?, 'finished', ?, '2026-11-25')")
+      .run(NOW.toISOString(), JSON.stringify(SAVED_LESSON), JSON.stringify({ q1: { kind: "pick", choice: "o2", later: [{ kind: "pick", choice: "o1" }] }, q2: { kind: "idk" } }));
+    const input = gatherWriterInput({ db: f.study.db, studyDir: f.study.dir, notes: f.store }, "cd-05");
+    const first = input?.justTaught?.practice[0];
+    assert.deepEqual([first?.grade, first?.given], ["wrong", "It has no repeats"]);
+  } finally {
+    f.study.dispose();
+  }
+});
+
 test("a note's summary is its first paragraph and its traps line, with no anchors and no disputed claim", () => {
   const n = note("cd-02", "Hash map", BODY_02, { claims: [{ id: "c1", basis: { kind: "computed", detail: "x" }, status: "cited" }, { id: "c2", basis: { kind: "computed", detail: "x" }, status: "disputed" }] });
   const s = noteSummary(n);

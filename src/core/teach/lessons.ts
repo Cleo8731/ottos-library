@@ -21,7 +21,7 @@ import { classWaits } from "../librarian/in-class.ts";
 import { bylineFromJson } from "../../shared/byline.ts";
 import { isReady } from "../../shared/claims.ts";
 import type { FinishLessonResult, LearnEntry, LearnEvent, LearnList, LessonStatus, LessonView, OpenLessonResult, WriteLessonResult } from "../../shared/learn.ts";
-import { allAnswered, isResponseFor, questionsOf, type Answers, type Lesson } from "../../shared/lesson.ts";
+import { allAnswered, mergeAnswer, questionsOf, type Answers, type Lesson } from "../../shared/lesson.ts";
 import type { Note } from "../../shared/notes.ts";
 import { noteHash, readClaims, readSourceText } from "./claims-io.ts";
 import { SourceStore } from "../sources/store.ts";
@@ -280,8 +280,9 @@ export class LessonService {
   }
 
   /**
-   * Saves the user's responses. An answer once given stays (practice is answered once);
-   * a response for a question that is not in the lesson, or of the wrong shape, is dropped.
+   * Saves the user's answers. A first try once given stays: it is the answer the app counts. Later tries after a miss are added
+   * after it until the question is done (`mergeAnswer`); an answer for a question that is not in the lesson, or of the wrong
+   * shape, is dropped.
    */
   saveAnswers(lessonId: number, answers: unknown): boolean {
     const row = this.row(lessonId);
@@ -289,8 +290,8 @@ export class LessonService {
     const lesson = JSON.parse(row.lesson) as Lesson;
     const kept = JSON.parse(row.answers) as Answers;
     for (const q of questionsOf(lesson)) {
-      const given = (answers as Record<string, unknown>)[q.id];
-      if (kept[q.id] === undefined && given !== undefined && isResponseFor(q, given)) kept[q.id] = given;
+      const merged = mergeAnswer(q, kept[q.id], (answers as Record<string, unknown>)[q.id]);
+      if (merged !== undefined) kept[q.id] = merged;
     }
     this.deps.db.prepare("UPDATE lessons SET answers = ? WHERE id = ?").run(JSON.stringify(kept), lessonId);
     return true;

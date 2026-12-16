@@ -304,18 +304,34 @@
   margin-top: var(--s5);
 }
 
-/* ---- About you: the user's own paragraph, in a box as wide as a line of prose reads well ---- */
+/* ---- About you: the user's own paragraph. The box grows with the window (the user, 2026-12-15): it is as wide as the page and
+   reaches down to the page's bottom edge, as the Log's box does: the panel is a column, the tab's panel takes the height the
+   title and the tabs leave, and the box fills it. In a short window the box keeps six lines' height and the page scrolls. ---- */
+
+.panel:has(> .settings-tabpanel > .settings-about) {
+  --panel-pad-b: var(--s5);
+  display: flex;
+  flex-direction: column;
+}
+
+.panel > .settings-tabpanel:has(> .settings-about) {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+}
 
 .settings-about {
-  max-width: 720px;
+  flex: 1 1 0;
   gap: var(--s2);
 }
 
 .settings-about textarea {
   display: block;
+  flex: 1 1 0;
   width: 100%;
+  min-height: calc(6lh + 20px);
   padding: 10px 14px;
-  resize: vertical;
+  resize: none;
 }
 
 /* ---- Advanced: switches, each a checkbox with its name; a count that cannot be saved says so in red ---- */

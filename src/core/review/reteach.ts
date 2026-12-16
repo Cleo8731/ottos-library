@@ -15,7 +15,7 @@ import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { studyDayOf } from "../study-day.ts";
 import { bylineFromJson, type Byline } from "../../shared/byline.ts";
-import { isResponseFor, questionsOf, type Answers } from "../../shared/lesson.ts";
+import { mergeAnswer, questionsOf, type Answers } from "../../shared/lesson.ts";
 import type { ReteachUnitView, StoredUnit, TickedConcept } from "../../shared/probe.ts";
 import { runModelCall } from "../calls/call.ts";
 import { defineShape } from "../calls/output-shape.ts";
@@ -112,7 +112,7 @@ export const RETEACH_BRIEF = `You are the Teacher in a personal study app. The u
 - Write exactly one unit for each cause, and say which cause it is in the cause field. A concept that several ticked concepts share as their cause is one cause and so one unit: it is taught once.
 - A unit teaches its cause's concept and is aimed at what the conversation found. Start from what the user knows and what to build from. Speak directly to each misconception: show why it fails and what is true instead. Do not teach what the user already has.
 - The unit is a lesson in the app's lesson format (see the rules below), short and finishable quickly, with one clear win said in a sentence ("You will be able to ..."). A repeated miss is taught another way.
-- A unit may have practice questions where you judge they help, and none are required. Their feedback shows at once and nothing is recorded: they are help, not a test. How many to write is your judgement; the lesson's count of two to seven does not apply here. A unit with no question is fine.
+- A unit may have practice questions where you judge they help, and none are required. The learner gets up to three tries, their feedback shows once a question is done, and nothing is recorded: they are help, not a test. How many to write is your judgement; the lesson's count of two to seven does not apply here. A unit with no question is fine.
 - Order the units so that a prerequisite comes before what builds on it.
 - Do not talk about "the conversation" or "the assessment" or "your ticked rows" in the unit; teach the idea.
 
@@ -239,7 +239,10 @@ export function unitViews(db: StudyDb, r: StoredReteach): ReteachUnitView[] {
   }));
 }
 
-/** Where the user is in the re-teach and what they answered in its practice questions. An answer that does not fit its question is dropped; one given stays. */
+/**
+ * Where the user is in the re-teach and what they answered in its practice questions. An answer that does not fit its question is
+ * dropped; a first try given stays, and later tries are added after it (`mergeAnswer`).
+ */
 export function saveReteachProgress(db: StudyDb, reteachId: number, unitAt: number, answers: unknown): boolean {
   const r = reteachById(db, reteachId);
   if (r === undefined || r.state !== "written" || !Number.isInteger(unitAt) || unitAt < 0 || unitAt >= r.units.length) return false;
@@ -250,8 +253,8 @@ export function saveReteachProgress(db: StudyDb, reteachId: number, unitAt: numb
       if (typeof given !== "object" || given === null) return;
       const unitAnswers: Answers = { ...(kept[i] ?? {}) };
       for (const q of questionsOf(u.lesson)) {
-        const response = (given as Record<string, unknown>)[q.id];
-        if (unitAnswers[q.id] === undefined && response !== undefined && isResponseFor(q, response)) unitAnswers[q.id] = response;
+        const merged = mergeAnswer(q, unitAnswers[q.id], (given as Record<string, unknown>)[q.id]);
+        if (merged !== undefined) unitAnswers[q.id] = merged;
       }
       kept[i] = unitAnswers;
     });

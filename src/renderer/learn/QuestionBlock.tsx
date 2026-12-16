@@ -1,11 +1,14 @@
 // An inline question (M22.3): a practice question inside a lesson, in a format code grades
-// (choose one, choose all that apply, put in order). The feedback was written ahead with the
-// lesson, so it shows at once on answering. "I don't know" is on every question: a miss
-// that shows the answer and why. Nothing here feeds a recall record. Review's review screen shows its answered
-// questions with the same component, so it also draws a match question (a lesson never asks one) once answered.
-// A question waiting for its answer listens for the answer keys (M5): 1 to 9 pick, 0 is "I don't know", Enter checks.
+// (choose one, choose all that apply, put in order). After a wrong answer the user may try again, up to MOST_TRIES answers in
+// all (the user, 2026-12-15): a wrong pick is crossed out with its hint, a wrong tick of choose all that apply is crossed out with
+// why it does not belong (the ticks that belong stay, and a line says how many more belong), and no answer can be given twice.
+// Only the first try counts wherever the app judges what the user knows; the page still says "Right" after a later right try.
+// The feedback written ahead with the lesson shows once the question is done. "I don't know" is on every try: it ends the
+// question and shows the answer and why. Nothing here feeds a recall record. Review's review screen shows its answered questions
+// with the same component (one try, no `later`), so it also draws a match question (a lesson never asks one) once answered.
+// A question waiting for an answer listens for the answer keys (M5): 1 to 9 pick, 0 is "I don't know", Enter checks.
 import type { ReactElement } from "react";
-import { gradeResponse, type Question, type Response } from "../../shared/lesson.ts";
+import { gradeResponse, isSettled, MOST_TRIES, sameResponse, triedSoFar, triesOf, type Question, type Response, type SavedAnswer, type TriedSoFar } from "../../shared/lesson.ts";
 import { stemSaysChooseAll } from "../../shared/question-words.ts";
 import { MOST_NUMBERED, shortcutOf, useAnswerKeys } from "../answer-keys.ts";
 import { KeyChip } from "../KeyChip.tsx";
@@ -20,9 +23,9 @@ type Body<F extends Question["body"]["format"]> = Extract<Question["body"], { fo
 
 interface Props {
   question: Question;
-  /** The user's answer, or undefined while the question waits for one. */
-  response: Response | undefined;
-  onAnswer: (response: Response) => void;
+  /** The user's answer with every try so far, or undefined while the question waits for its first. */
+  response: SavedAnswer | undefined;
+  onAnswer: (answer: SavedAnswer) => void;
   index: CiteIndex;
   /** This question's place among the lesson's questions, for its label ("Question 2 of 3"). */
   number?: number;
@@ -35,26 +38,29 @@ interface Props {
 }
 
 export function QuestionBlockView({ question, response, onAnswer, index, number, total, name }: Props) {
-  const answered = response !== undefined;
-  const graded = answered ? gradeResponse(question, response) : undefined;
+  const tries = response === undefined ? [] : triesOf(response);
+  const open = !isSettled(question, response);
+  const last = tries.at(-1);
+  const graded = !open && last !== undefined ? gradeResponse(question, last) : undefined;
+  // A first try is saved with an empty list of later tries, which marks a question that gives more than one; each later try is
+  // added after the ones before.
+  const onTry = (r: Response): void => onAnswer(response === undefined ? { ...r, later: [] } : { ...response, later: [...(response.later ?? []), r] });
+  const seen = triedSoFar(question, tries);
+  const form = { question, tries, seen, several: response?.later !== undefined, open, onTry, name };
   const body = question.body;
   return (
-    <section
-      className={`lesson-block question-block role-block role-question ${graded === undefined ? "open" : graded.correct ? "right" : "missed"}`}
-      data-question={question.id}
-      aria-label="Question"
-    >
+    <section className={`lesson-block question-block role-block role-question ${graded === undefined ? "open" : graded.correct ? "right" : "missed"}`} data-question={question.id} aria-label="Question">
       <BoxLabel label={number === undefined || total === undefined ? "Question" : `Question ${number} of ${total}`} />
       <LessonMarkdown text={question.stem} />
-      {body.format === "pick" && <PickForm question={question} body={body} response={response} onAnswer={onAnswer} name={name} />}
-      {body.format === "select_all" && <SelectForm question={question} body={body} response={response} onAnswer={onAnswer} name={name} />}
-      {body.format === "order" && <OrderForm question={question} body={body} response={response} onAnswer={onAnswer} name={name} />}
-      {body.format === "match" && <MatchAnswer body={body} response={response} />}
-      {graded !== undefined && (
+      {body.format === "pick" && <PickForm {...form} body={body} />}
+      {body.format === "select_all" && <SelectForm {...form} body={body} />}
+      {body.format === "order" && <OrderForm {...form} body={body} />}
+      {body.format === "match" && <MatchAnswer body={body} response={last} />}
+      {graded !== undefined && last !== undefined && (
         <div className="question-after">
-          <Verdict correct={graded.correct} idk={graded.idk} />
-          {body.format === "pick" && <PickFeedback body={body} response={response} correct={graded.correct} />}
-          {body.format === "select_all" && <SelectFeedback body={body} response={response} />}
+          <Verdict correct={graded.correct} idk={graded.idk} onTry={tries.length} />
+          {body.format === "pick" && <PickFeedback body={body} response={last} correct={graded.correct} />}
+          {body.format === "select_all" && <SelectFeedback body={body} response={last} tickedEarlier={seen.ruledOut} />}
           {body.format === "order" && <OrderFeedback body={body} correct={graded.correct} />}
           {body.format === "match" && <MatchFeedback body={body} correct={graded.correct} />}
           {graded.idk && (
@@ -69,10 +75,25 @@ export function QuestionBlockView({ question, response, onAnswer, index, number,
   );
 }
 
-function Verdict({ correct, idk }: { correct: boolean; idk: boolean }): ReactElement {
+const TRY_WORDS = ["first", "second", "third", "fourth", "fifth"];
+
+function Verdict({ correct, idk, onTry }: { correct: boolean; idk: boolean; onTry: number }): ReactElement {
+  const right = onTry > 1 ? `Right, on your ${TRY_WORDS[onTry - 1] ?? `${onTry}th`} try.` : "Right.";
   return (
     <p className="verdict" role="status">
-      {correct ? "Right." : idk ? "No problem. Here is the answer." : "Not quite."}
+      {correct ? right : idk ? "No problem. Here is the answer." : "Not quite."}
+    </p>
+  );
+}
+
+/**
+ * The line under a question after a wrong try that leaves it open: what the try showed, and how many tries are left. Choose all
+ * that apply may still end sooner, with its answer shown, once every item that does not belong has been ticked and crossed out.
+ */
+function TryAgain({ left, more }: { left: number; more?: string }): ReactElement {
+  return (
+    <p className="try-again" role="status">
+      Not quite.{more === undefined ? "" : ` ${more}`} {left} {left === 1 ? "try" : "tries"} left.
     </p>
   );
 }
@@ -96,8 +117,15 @@ function Actions({ onCheck, canCheck, onIdk }: { onCheck: () => void; canCheck: 
 interface FormProps<F extends Question["body"]["format"]> {
   question: Question;
   body: Body<F>;
-  response: Response | undefined;
-  onAnswer: (response: Response) => void;
+  /** Every try so far, first to last. */
+  tries: readonly Response[];
+  /** What the wrong tries have shown. */
+  seen: TriedSoFar;
+  /** The question gives more than one try (a lesson's); a Review answer has one. */
+  several: boolean;
+  /** The question waits for a try. */
+  open: boolean;
+  onTry: (response: Response) => void;
   /** The app's name for the question; see Props. */
   name: string | undefined;
 }
@@ -107,50 +135,64 @@ const NONE_CHOSEN: ReadonlySet<string> = new Set();
 
 // ---- Choose one -------------------------------------------------------------------------
 
-function PickForm({ question, body, response, onAnswer, name }: FormProps<"pick">) {
-  const [choice, setChoice] = useLastingIfNamed<string | null>(name, null);
-  const locked = response !== undefined;
-  const chosen = response?.kind === "pick" ? response.choice : choice;
+function PickForm({ question, body, tries, seen, several, open, onTry, name }: FormProps<"pick">) {
+  const [picked, setPicked] = useLastingIfNamed<string | null>(name, null);
+  const last = tries.at(-1);
+  // A pick of an option crossed out by a wrong try is no pick.
+  const choice = picked !== null && seen.ruledOut.has(picked) ? null : picked;
+  const chosen = open ? choice : last?.kind === "pick" ? last.choice : null;
+  // Each wrong try crosses out a wrong option, and the question ends once only the answer is left, so the tries left are no more
+  // than the wrong options not yet crossed out.
+  const wrongLeft = body.options.filter((o) => !o.right && !seen.ruledOut.has(o.id)).length;
+  const check = (): void => {
+    if (choice === null) return;
+    onTry({ kind: "pick", choice });
+    setPicked(null);
+  };
   useAnswerKeys(
-    locked
-      ? null
-      : {
+    open
+      ? {
           option: (n) => {
             const option = body.options[n - 1];
-            if (option !== undefined) setChoice(option.id);
+            if (option !== undefined && !seen.ruledOut.has(option.id)) setPicked(option.id);
           },
-          idk: () => onAnswer({ kind: "idk" }),
-          main: () => choice !== null && onAnswer({ kind: "pick", choice }),
-        },
+          idk: () => onTry({ kind: "idk" }),
+          main: check,
+        }
+      : null,
   );
   return (
     <div className="choices" role="radiogroup">
       {body.options.map((o, i) => {
-        const state = locked ? (o.right ? "key" : o.id === chosen ? "wrong" : "") : "";
+        const out = seen.ruledOut.has(o.id);
+        const state = open ? (out ? "wrong" : "") : o.right ? "key" : out || o.id === chosen ? "wrong" : "";
+        const usable = open && !out;
+        // Once the question is done, the option of the last try has its feedback below, so its hint is not shown as well.
         return (
           <label key={o.id} className={`choice ${state} ${o.id === chosen ? "chosen" : ""}`}>
-            <input type="radio" name={`pick-${question.id}`} checked={o.id === chosen} disabled={locked} aria-keyshortcuts={!locked && i < MOST_NUMBERED ? shortcutOf(String(i + 1)) : undefined} onChange={() => setChoice(o.id)} />
+            <input type="radio" name={`pick-${question.id}`} checked={o.id === chosen} disabled={!usable} aria-keyshortcuts={usable && i < MOST_NUMBERED ? shortcutOf(String(i + 1)) : undefined} onChange={() => setPicked(o.id)} />
             <span className="choice-text">
               <LessonMarkdown text={o.text} inline />
+              {out && o.hint !== undefined && (open || o.id !== chosen) && (
+                <span className="choice-hint">
+                  <LessonMarkdown text={o.hint} inline />
+                </span>
+              )}
             </span>
             {state === "key" && <span className="choice-flag">The answer</span>}
-            {state === "wrong" && <span className="choice-flag">Your choice</span>}
-            {!locked && i < MOST_NUMBERED && <KeyChip keys={String(i + 1)} />}
+            {state === "wrong" && <span className="choice-flag">{several ? "Not this one" : "Your choice"}</span>}
+            {usable && i < MOST_NUMBERED && <KeyChip keys={String(i + 1)} />}
           </label>
         );
       })}
-      {!locked && (
-        <Actions
-          canCheck={choice !== null}
-          onCheck={() => choice !== null && onAnswer({ kind: "pick", choice })}
-          onIdk={() => onAnswer({ kind: "idk" })}        />
-      )}
+      {open && tries.length > 0 && <TryAgain left={Math.min(MOST_TRIES - tries.length, wrongLeft)} />}
+      {open && <Actions canCheck={choice !== null} onCheck={check} onIdk={() => onTry({ kind: "idk" })} />}
     </div>
   );
 }
 
-function PickFeedback({ body, response, correct }: { body: Body<"pick">; response: Response | undefined; correct: boolean }) {
-  const picked = response?.kind === "pick" ? body.options.find((o) => o.id === response.choice) : undefined;
+function PickFeedback({ body, response, correct }: { body: Body<"pick">; response: Response; correct: boolean }) {
+  const picked = response.kind === "pick" ? body.options.find((o) => o.id === response.choice) : undefined;
   const key = body.options.find((o) => o.right);
   return (
     <>
@@ -166,46 +208,60 @@ function PickFeedback({ body, response, correct }: { body: Body<"pick">; respons
 
 // ---- Choose all that apply ---------------------------------------------------------------
 
-function SelectForm({ question, body, response, onAnswer, name }: FormProps<"select_all">) {
-  const [chosen, setChosen] = useLastingIfNamed<ReadonlySet<string>>(name, NONE_CHOSEN);
-  const locked = response !== undefined;
-  const shown = response?.kind === "select_all" ? new Set(response.chosen) : chosen;
-  const toggle = (id: string): void => setChosen(withFlipped(chosen, id));
+function SelectForm({ question, body, tries, seen, open, onTry, name }: FormProps<"select_all">) {
+  const [own, setOwn] = useLastingIfNamed<ReadonlySet<string>>(name, NONE_CHOSEN);
+  const last = tries.at(-1);
+  const fixed = (id: string): boolean => seen.ruledOut.has(id) || seen.belong.has(id);
+  // While the question is open, the ticks are the items known to belong and the user's own, never a crossed-out one.
+  const ticks: ReadonlySet<string> = open ? new Set([...seen.belong, ...[...own].filter((id) => !fixed(id))]) : new Set(last?.kind === "select_all" ? last.chosen : []);
+  const given: Response = { kind: "select_all", chosen: [...ticks] };
+  const canCheck = ticks.size > 0 && !tries.some((t) => sameResponse(t, given));
+  const check = (): void => {
+    if (!canCheck) return;
+    onTry(given);
+    setOwn(NONE_CHOSEN);
+  };
+  const toggle = (id: string): void => {
+    if (!fixed(id)) setOwn((now) => withFlipped(now, id));
+  };
   useAnswerKeys(
-    locked
-      ? null
-      : {
+    open
+      ? {
           option: (n) => {
             const item = body.items[n - 1];
-            if (item !== undefined) setChosen((now) => withFlipped(now, item.id));
+            if (item !== undefined) toggle(item.id);
           },
-          idk: () => onAnswer({ kind: "idk" }),
-          main: () => chosen.size > 0 && onAnswer({ kind: "select_all", chosen: [...chosen] }),
-        },
+          idk: () => onTry({ kind: "idk" }),
+          main: check,
+        }
+      : null,
   );
   return (
     <div className="choices">
       {!stemSaysChooseAll(question.stem) && <p className="hint">Choose all that apply.</p>}
       {body.items.map((item, i) => {
-        const state = locked ? (item.in ? "key" : shown.has(item.id) ? "wrong" : "") : "";
+        const out = seen.ruledOut.has(item.id);
+        const state = open ? (out ? "wrong" : seen.belong.has(item.id) ? "key" : "") : item.in ? "key" : out || ticks.has(item.id) ? "wrong" : "";
+        const usable = open && !fixed(item.id);
         return (
-          <label key={item.id} className={`choice ${state} ${shown.has(item.id) ? "chosen" : ""}`}>
-            <input type="checkbox" checked={shown.has(item.id)} disabled={locked} aria-keyshortcuts={!locked && i < MOST_NUMBERED ? shortcutOf(String(i + 1)) : undefined} onChange={() => toggle(item.id)} />
+          <label key={item.id} className={`choice ${state} ${ticks.has(item.id) ? "chosen" : ""}`}>
+            <input type="checkbox" checked={ticks.has(item.id)} disabled={!usable} aria-keyshortcuts={usable && i < MOST_NUMBERED ? shortcutOf(String(i + 1)) : undefined} onChange={() => toggle(item.id)} />
             <span className="choice-text">
               <LessonMarkdown text={item.text} inline />
+              {open && out && (
+                <span className="choice-hint">
+                  <LessonMarkdown text={item.why} inline />
+                </span>
+              )}
             </span>
             {state === "key" && <span className="choice-flag">Belongs</span>}
             {state === "wrong" && <span className="choice-flag">Does not belong</span>}
-            {!locked && i < MOST_NUMBERED && <KeyChip keys={String(i + 1)} />}
+            {usable && i < MOST_NUMBERED && <KeyChip keys={String(i + 1)} />}
           </label>
         );
       })}
-      {!locked && (
-        <Actions
-          canCheck={chosen.size > 0}
-          onCheck={() => onAnswer({ kind: "select_all", chosen: [...chosen] })}
-          onIdk={() => onAnswer({ kind: "idk" })}        />
-      )}
+      {open && tries.length > 0 && <TryAgain left={MOST_TRIES - tries.length} more={`${seen.missing} more ${seen.missing === 1 ? "belongs" : "belong"}.`} />}
+      {open && <Actions canCheck={canCheck} onCheck={check} onIdk={() => onTry({ kind: "idk" })} />}
     </div>
   );
 }
@@ -218,16 +274,33 @@ function withFlipped(set: ReadonlySet<string>, id: string): ReadonlySet<string> 
   return next;
 }
 
-function SelectFeedback({ body, response }: { body: Body<"select_all">; response: Response | undefined }) {
-  const chosen = new Set(response?.kind === "select_all" ? response.chosen : []);
-  const gaveUp = response?.kind === "idk";
+/**
+ * Each item's mark and why, read from the last try. An item ticked on an earlier try that does not belong is marked as such,
+ * as the box above it is, though the last try left it out.
+ */
+function SelectFeedback({ body, response, tickedEarlier }: { body: Body<"select_all">; response: Response; tickedEarlier: ReadonlySet<string> }) {
+  const chosen = new Set(response.kind === "select_all" ? response.chosen : []);
+  const gaveUp = response.kind === "idk";
   return (
     <ul className="item-whys">
       {body.items.map((item) => {
         const picked = chosen.has(item.id);
-        const mark = gaveUp ? (item.in ? "It belongs" : "It does not belong") : item.in ? (picked ? "Right: it belongs" : "Missed: it belongs") : picked ? "Wrong: it does not belong" : "Rightly left out";
+        const earlier = tickedEarlier.has(item.id) && !picked;
+        const mark = earlier
+          ? "Ticked earlier: it does not belong"
+          : gaveUp
+            ? item.in
+              ? "It belongs"
+              : "It does not belong"
+            : item.in
+              ? picked
+                ? "Right: it belongs"
+                : "Missed: it belongs"
+              : picked
+                ? "Wrong: it does not belong"
+                : "Rightly left out";
         return (
-          <li key={item.id} className={gaveUp || item.in === picked ? "ok" : "off"}>
+          <li key={item.id} className={!earlier && (gaveUp || item.in === picked) ? "ok" : "off"}>
             <strong>
               <LessonMarkdown text={item.text} inline />
             </strong>
@@ -241,19 +314,25 @@ function SelectFeedback({ body, response }: { body: Body<"select_all">; response
 
 // ---- Put in order ---------------------------------------------------------------------------
 
-function OrderForm({ body, response, onAnswer, name }: FormProps<"order">) {
+function OrderForm({ body, tries, open, onTry, name }: FormProps<"order">) {
   const [order, setOrder] = useLastingIfNamed<string[]>(
     name,
     body.pieces.map((p) => p.id),
   );
-  const locked = response !== undefined;
-  const shown = response?.kind === "order" ? response.order : order;
+  const last = tries.at(-1);
+  const shown = !open && last?.kind === "order" ? last.order : order;
   const text = (id: string): string => body.pieces.find((p) => p.id === id)?.text ?? id;
-  useAnswerKeys(locked ? null : { idk: () => onAnswer({ kind: "idk" }), main: () => onAnswer({ kind: "order", order }) });
+  // An order already tried cannot be checked again; after a wrong try the pieces stay as they were, for the user to move.
+  const canCheck = !tries.some((t) => sameResponse(t, { kind: "order", order }));
+  const check = (): void => {
+    if (canCheck) onTry({ kind: "order", order });
+  };
+  useAnswerKeys(open ? { idk: () => onTry({ kind: "idk" }), main: check } : null);
   return (
     <div className="choices">
-      <OrderList order={shown} text={text} movable={!locked} onOrder={setOrder} />
-      {!locked && <Actions canCheck onCheck={() => onAnswer({ kind: "order", order })} onIdk={() => onAnswer({ kind: "idk" })} />}
+      <OrderList order={shown} text={text} movable={open} onOrder={setOrder} />
+      {open && tries.length > 0 && <TryAgain left={MOST_TRIES - tries.length} />}
+      {open && <Actions canCheck={canCheck} onCheck={check} onIdk={() => onTry({ kind: "idk" })} />}
     </div>
   );
 }

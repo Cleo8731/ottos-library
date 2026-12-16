@@ -6,7 +6,7 @@
 // (TaskHead.tsx). The screen is its own panel: a lesson page while it is read, a plain panel while it is written or waits.
 import { useState, type ReactElement, type ReactNode } from "react";
 import type { Mode } from "../../shared/api.ts";
-import type { Answers, Response } from "../../shared/lesson.ts";
+import type { Answers, SavedAnswer } from "../../shared/lesson.ts";
 import type { ReteachUnitView, ReteachView } from "../../shared/probe.ts";
 import { LessonFrame } from "../learn/LessonPage.tsx";
 import { TaskBar, TaskHead } from "../TaskHead.tsx";
@@ -36,8 +36,8 @@ function ReteachReader({ mode, footer, problem, reteachId, units, unitAt, answer
   const unit = units[at] as ReteachUnitView;
   const given = answers[at] ?? {};
 
-  function answer(questionId: string, response: Response): void {
-    const next = { ...answers, [at]: { ...given, [questionId]: response } };
+  function answer(questionId: string, saved: SavedAnswer): void {
+    const next = { ...answers, [at]: { ...given, [questionId]: saved } };
     setAnswers(next);
     void window.otto.saveReteachProgress(reteachId, at, next);
   }

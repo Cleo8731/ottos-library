@@ -98,10 +98,12 @@
   min-height: 0;
 }
 
+/* The two sides share a wider page between them: the list takes a quarter of the page's width, the lessons the rest (the user,
+   2026-12-15). On a narrow page the list keeps the least width its names need to be read. */
 .learn-left {
   flex: none;
   box-sizing: border-box;
-  width: clamp(224px, 30%, 288px);
+  width: max(224px, 25%);
   max-height: 100%;
 }
 
@@ -118,7 +120,8 @@
 }
 
 /* The courses as headings, the open course's chapters a step smaller and set in under it, highlight and all. Only the chosen
-   row has the Library's chosen fill, its name in the accent colour. Counts are in brackets right after the names. */
+   row has the Library's chosen fill, its name in the accent colour. Counts are in brackets right after the names. A long name
+   wraps onto a second line, never cut short (the user, 2026-12-15). */
 .learn-tree {
   flex: none;
   margin: 0;
@@ -132,13 +135,12 @@
   gap: var(--s1);
   box-sizing: border-box;
   width: 100%;
-  padding: 0 var(--s2) 0 var(--s3);
+  padding: var(--s1) var(--s2) var(--s1) var(--s3);
   border: 0;
   border-radius: var(--r-control);
   background: transparent;
   color: var(--ink);
   text-align: left;
-  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -167,14 +169,8 @@
   font: 500 var(--fs-2) / var(--lh-ui) var(--sans);
 }
 
-.learn-tree-name {
+.learn-tree-label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.learn-tree .count {
-  flex: none;
 }
 
 /* A little more room after the open course's chapters than between two courses. */
@@ -1443,6 +1439,21 @@
 .choice.wrong {
   border-color: var(--bad-edge);
   background: var(--bad-wash);
+}
+
+/* Under an option a wrong try crossed out: why it is wrong, without the answer, while the user tries again. */
+.choice-hint {
+  display: block;
+  margin-top: var(--s1);
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+/* After a wrong try that leaves the question open: "Not quite", what the try showed, and the tries left. */
+.try-again {
+  margin: var(--s1) 0 0;
+  color: var(--miss);
+  font-weight: 600;
 }
 
 /* A hint under a box is small text, wherever the box stands (a lesson, Review's quiz, the first run). */

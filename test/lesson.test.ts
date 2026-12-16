@@ -19,11 +19,17 @@ import {
   allAnswered,
   gradeResponse,
   isResponseFor,
+  isSettled,
+  mergeAnswer,
+  MOST_TRIES,
   questionsOf,
+  triedSoFar,
   visibleBlockCount,
   type Answers,
   type Lesson,
   type Question,
+  type Response,
+  type SavedAnswer,
 } from "../src/shared/lesson.ts";
 import { BODIES, SOURCE_TEXT, goodLesson, noteContext } from "./helpers/lesson-fixtures.ts";
 
@@ -502,6 +508,89 @@ test("the page shows blocks up to the first unanswered question, and the rest on
   assert.equal(visibleBlockCount(blocks, all), blocks.length);
   assert.equal(allAnswered(built, answers), false);
   assert.equal(allAnswered(built, all), true);
+});
+
+// ---- Tries (the user, 2026-12-15) ------------------------------------------------------------
+
+const pickRight: Response = { kind: "pick", choice: optionId(pickQ, true) };
+const [wrong1, wrong2] = (pickQ.body as Extract<Question["body"], { format: "pick" }>).options.filter((o) => !o.right).map((o): Response => ({ kind: "pick", choice: o.id }));
+const orderKey = (orderQ.body as Extract<Question["body"], { format: "order" }>).key;
+const orderTry = (...ids: string[]): Response => ({ kind: "order", order: ids });
+/** A choose-all question of five items: A and C belong, B, D and E do not. */
+const select5: Question = {
+  ...selectQ,
+  body: { format: "select_all", items: ["A", "B", "C", "D", "E"].map((id) => ({ id, text: `Item ${id}`, in: id === "A" || id === "C", why: `Why ${id}.` })) },
+};
+const ticks = (...ids: string[]): Response => ({ kind: "select_all", chosen: ids });
+
+test("an answer saved with no list of later tries was the only try: it is done, right or wrong", () => {
+  assert.equal(isSettled(pickQ, wrong1 as Response), true);
+  assert.equal(isSettled(pickQ, pickRight), true);
+  assert.equal(isSettled(pickQ, undefined), false);
+});
+
+test("a wrong first try leaves a lesson's question open; a right try, I don't know or the last try ends it", () => {
+  assert.equal(MOST_TRIES, 3);
+  assert.equal(isSettled(pickQ, { ...(wrong1 as Response), later: [] }), false);
+  assert.equal(isSettled(pickQ, { ...(wrong1 as Response), later: [pickRight] }), true);
+  assert.equal(isSettled(pickQ, { ...(wrong1 as Response), later: [{ kind: "idk" }] }), true);
+  const [a, b, c] = orderKey as [string, string, string];
+  assert.equal(isSettled(orderQ, { ...orderTry(c, b, a), later: [orderTry(b, a, c)] }), false);
+  assert.equal(isSettled(orderQ, { ...orderTry(c, b, a), later: [orderTry(b, a, c), orderTry(a, c, b)] }), true, "three tries are all");
+});
+
+test("choose one: once every wrong option is crossed out only the answer is left, so the question is done", () => {
+  assert.equal(isSettled(pickQ, { ...(wrong1 as Response), later: [wrong2 as Response] }), true, "two of three options tried, both wrong");
+});
+
+test("choose all that apply: a wrong tick is crossed out, the other ticks are known to belong, and the rest are counted", () => {
+  assert.deepEqual(triedSoFar(select5, [ticks("A", "B")]), { ruledOut: new Set(["B"]), belong: new Set(["A"]), missing: 1 });
+  assert.equal(isSettled(select5, { ...ticks("A", "B"), later: [] }), false);
+  assert.equal(isSettled(select5, { ...ticks("A"), later: [] }), false, "only a missing item: still open");
+  assert.equal(isSettled(select5, { ...ticks("A", "B", "C"), later: [] }), true, "crossing out B leaves the answer: done");
+  assert.equal(isSettled(select5, { ...ticks("A", "B"), later: [ticks("A", "D")] }), false, "C and E are left, and one of them belongs: open");
+  assert.equal(isSettled(select5, { ...ticks("A", "B"), later: [ticks("A", "D", "E")] }), true, "C is the only item left, and one more belongs: done");
+});
+
+test("saving: the first try never changes, later tries are added after it, and nothing is added once the question is done", () => {
+  const first = { ...(wrong1 as Response), later: [] };
+  assert.deepEqual(mergeAnswer(pickQ, undefined, first), first);
+  assert.equal(mergeAnswer(pickQ, undefined, { kind: "pick", choice: "o99", later: [] }), undefined, "a wrong shape is dropped");
+  assert.deepEqual(mergeAnswer(pickQ, first, { ...pickRight, later: [] }), first, "a different first try never replaces the saved one");
+  const second = { ...(wrong1 as Response), later: [pickRight] };
+  assert.deepEqual(mergeAnswer(pickQ, first, second), second);
+  assert.deepEqual(mergeAnswer(pickQ, second, { ...(wrong1 as Response), later: [pickRight, wrong2 as Response] }), second, "no try after a right one");
+  assert.deepEqual(mergeAnswer(pickQ, first, { ...(wrong1 as Response), later: [wrong1 as Response] }), first, "an option already tried cannot be given again");
+  const [a, b, c] = orderKey as [string, string, string];
+  const three = { ...orderTry(c, b, a), later: [orderTry(b, a, c), orderTry(a, c, b)] };
+  assert.deepEqual(mergeAnswer(orderQ, three, { ...three, later: [...three.later, orderTry(a, b, c)] }), three, "never past the last try");
+  assert.deepEqual(mergeAnswer(pickQ, wrong1, second), wrong1, "an answer saved as the only try stays as it is");
+});
+
+test("only the first try counts: grading a saved answer grades its first try, even when a later try was right", () => {
+  const rightLater: SavedAnswer = { ...(wrong1 as Response), later: [pickRight] };
+  const rightFirst: SavedAnswer = { ...pickRight, later: [] };
+  assert.equal(gradeResponse(pickQ, rightLater).correct, false);
+  assert.equal(gradeResponse(pickQ, rightFirst).correct, true);
+});
+
+test("the page stops at a question still open after a wrong try, and goes on once it is done", () => {
+  const blocks = built.blocks;
+  const secondQuestion = blocks.findIndex((b) => b.kind === "question" && b.question.id === "q2");
+  const firstQuestion = blocks.findIndex((b) => b.kind === "question");
+  assert.equal(visibleBlockCount(blocks, { q1: { ...(wrong1 as Response), later: [] } }), firstQuestion + 1);
+  assert.equal(visibleBlockCount(blocks, { q1: { ...(wrong1 as Response), later: [pickRight] } }), secondQuestion + 1);
+});
+
+test("a wrong option's hint is kept from the Teacher's answer, and a hint on the key is dropped", () => {
+  const lesson = goodLesson();
+  const block = lesson.blocks.find((b) => b.kind === "question" && b.answer.format === "pick");
+  assert.ok(block?.kind === "question" && block.answer.format === "pick");
+  block.answer.options = block.answer.options.map((o) => ({ ...o, hint: `Hint for ${o.text}.` }));
+  assert.deepEqual(lessonSchema.safeParse(lesson).success, true);
+  const pick = questionsOf(buildLesson(lesson, ctx))[0];
+  assert.ok(pick?.body.format === "pick");
+  for (const o of pick.body.options) assert.equal(o.hint, o.right ? undefined : `Hint for ${o.text}.`);
 });
 
 test("fixtures: the note bodies carry the anchors the claims name", () => {

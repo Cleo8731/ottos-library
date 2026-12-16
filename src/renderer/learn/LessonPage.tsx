@@ -1,5 +1,5 @@
 // A lesson as one page to scroll (M22.2). It stops at each inline question: the blocks
-// after it appear once the user answers or presses "I don't know". There is no Continue
+// after it appear once the question is done (right, out of tries, or "I don't know"). There is no Continue
 // button between blocks. The page has no top bar: beside the reading column, a left margin
 // holds the way back and an outline of the lesson so far, and a right margin holds the
 // progress. Both margins stay in view as the lesson scrolls. When the panel is too narrow
@@ -8,7 +8,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useFocusAfterAnswer } from "../answer-keys.ts";
 import type { Byline as BylineValue } from "../../shared/byline.ts";
-import { allAnswered, questionsOf, visibleBlockCount, type Answers, type Lesson, type LessonBlock, type Response } from "../../shared/lesson.ts";
+import { allAnswered, questionsOf, triesOf, visibleBlockCount, type Answers, type Lesson, type LessonBlock, type SavedAnswer } from "../../shared/lesson.ts";
 import { Byline } from "../Byline.tsx";
 import { FoldSummary } from "../Fold.tsx";
 import { ExampleBlockView, ExcerptBlockView, HeadingBlockView, RevealBlockView, TextBlockView } from "./blocks.tsx";
@@ -22,7 +22,7 @@ import { FiguresOf } from "../figures/FiguresOf.tsx";
 interface BodyProps {
   lesson: Lesson;
   answers: Answers;
-  onAnswer: (questionId: string, response: Response) => void;
+  onAnswer: (questionId: string, answer: SavedAnswer) => void;
   /** The app's name for this lesson, such as "lesson/412": a pick the user has not checked yet is kept under it and its question's id. */
   name?: string | undefined;
 }
@@ -62,7 +62,7 @@ function slotClass(block: LessonBlock): string {
   return block.level === 2 ? "lesson-slot subheading-slot" : "lesson-slot heading-slot";
 }
 
-/** The blocks the page shows now: up to and including the first question not yet answered. */
+/** The blocks the page shows now: up to and including the first question not yet done. */
 export function LessonBody(props: BodyProps) {
   const { lesson, answers } = props;
   const shown = lesson.blocks.slice(0, visibleBlockCount(lesson.blocks, answers));
@@ -187,7 +187,7 @@ interface FrameProps {
   /** Who wrote the lesson and when. */
   byline: BylineValue;
   answers: Answers;
-  onAnswer: (questionId: string, response: Response) => void;
+  onAnswer: (questionId: string, answer: SavedAnswer) => void;
   /** The line above the title that says where the user is, for a lesson that is part of a task (a re-teach). */
   where?: ReactNode;
   /** What closes the lesson: shown once the last block is in view and every question is answered. */
@@ -212,8 +212,10 @@ export function LessonFrame({ name, lesson, byline, answers, onAnswer, where, en
 
   const panel = useRef<HTMLDivElement | null>(null);
   const probe = useRef<HTMLSpanElement | null>(null);
-  // After an answer the focus goes to the next question, or to the button that ends the lesson.
-  useFocusAfterAnswer(panel, Object.keys(answers).length, '.question-block.open input:not(:disabled), .question-block.open [tabindex="0"], .lesson-end .primary:not(:disabled)');
+  // After each try the focus goes to the first question still open (the same one after a wrong try), or to the button that ends
+  // the lesson.
+  const triesGiven = Object.values(answers).reduce((n, a) => n + triesOf(a).length, 0);
+  useFocusAfterAnswer(panel, triesGiven, '.question-block.open input:not(:disabled), .question-block.open [tabindex="0"], .lesson-end .primary:not(:disabled)');
   const folded = useFoldedMargins(panel, probe);
   const [active, setActive] = useActiveAnchor(panel, landmarks);
   const go = (anchor: string): void => {
@@ -283,8 +285,8 @@ interface PageProps {
 export function LessonPage({ lessonId, lesson, byline, initialAnswers, onFinish, finishing, problem }: PageProps) {
   const [answers, setAnswers] = useState<Answers>(initialAnswers);
 
-  function answer(questionId: string, response: Response): void {
-    const next = { ...answers, [questionId]: response };
+  function answer(questionId: string, given: SavedAnswer): void {
+    const next = { ...answers, [questionId]: given };
     setAnswers(next);
     void window.otto.saveLessonAnswers(lessonId, next);
   }

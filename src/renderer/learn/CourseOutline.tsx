@@ -70,10 +70,7 @@ export function CourseOutline({ outline, at, onAt, handlers, onRevisit }: Props)
               <Fragment key={c.code}>
                 <li>
                   <button type="button" className={`learn-tree-course${chosen ? " chosen" : ""}`} aria-current={chosen ? "true" : undefined} onClick={() => onAt({ course: c.code, chapter: null })}>
-                    <span className="learn-tree-name" title={c.name}>
-                      {c.name}
-                    </span>
-                    <span className="count">({c.count})</span>
+                    <TreeLabel name={c.name} count={c.count} />
                   </button>
                 </li>
                 {open &&
@@ -82,10 +79,7 @@ export function CourseOutline({ outline, at, onAt, handlers, onRevisit }: Props)
                     return (
                       <li key={ch.key}>
                         <button type="button" className={`learn-tree-chapter${on ? " chosen" : ""}`} aria-current={on ? "true" : undefined} onClick={() => onAt({ course: c.code, chapter: ch.key })}>
-                          <span className="learn-tree-name" title={chapterName(ch)}>
-                            {chapterName(ch)}
-                          </span>
-                          <span className="count">({ch.total})</span>
+                          <TreeLabel name={chapterName(ch)} count={ch.total} />
                         </button>
                       </li>
                     );
@@ -121,6 +115,20 @@ export function CourseOutline({ outline, at, onAt, handlers, onRevisit }: Props)
         )}
       </section>
     </div>
+  );
+}
+
+/**
+ * A name in the list on the left, with its count in brackets after it. A long name wraps rather than being cut (the user,
+ * 2026-12-15); the space before the count does not break, so the count never stands alone on a line.
+ */
+function TreeLabel({ name, count }: { name: string; count: number }): ReactElement {
+  return (
+    <span className="learn-tree-label">
+      <span className="learn-tree-name">{name}</span>
+      {" "}
+      <span className="count">({count})</span>
+    </span>
   );
 }
 

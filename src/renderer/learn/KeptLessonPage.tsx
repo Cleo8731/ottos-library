@@ -5,7 +5,7 @@
 import { useState, type ReactElement } from "react";
 import type { KeptLessonView } from "../../shared/learn.ts";
 import { lessonFigures } from "../../shared/figures.ts";
-import type { Answers, Response } from "../../shared/lesson.ts";
+import type { Answers, SavedAnswer } from "../../shared/lesson.ts";
 import { FoldSummary } from "../Fold.tsx";
 import { FiguresOf } from "../figures/FiguresOf.tsx";
 import { showLibraryPage } from "../library/library-state.ts";
@@ -77,7 +77,7 @@ export function KeptLessonPage({ view, name }: { view: KeptLessonView; name: str
       lesson={view.lesson}
       byline={view.byline}
       answers={answers}
-      onAnswer={(questionId: string, response: Response) => setAnswers((now) => ({ ...now, [questionId]: response }))}
+      onAnswer={(questionId: string, given: SavedAnswer) => setAnswers((now) => ({ ...now, [questionId]: given }))}
       where={<ChangedLine view={view} />}
       endName="Finished"
       end={

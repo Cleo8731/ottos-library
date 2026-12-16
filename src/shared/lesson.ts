@@ -101,6 +101,11 @@ export interface PickOption {
   right: boolean;
   /** Shown at once when this option is picked: why the key is right, or the wrong idea refuted. */
   feedback: string;
+  /**
+   * For a wrong option of a lesson's question: why it is wrong, without naming the right option, shown under it while the user
+   * tries again. Lessons written before tries have none.
+   */
+  hint?: string;
   /** For a wrong option of a Review question: the kind of mistake it stands for. */
   lure?: LureKind;
   /** For a wrong procedure or a misconception: the error it shows, in a sentence, so the feedback can name it. */
@@ -241,8 +246,21 @@ export type Response =
   | { kind: "match"; pairs: Record<string, string> }
   | { kind: "idk" };
 
-/** The user's responses by question id. */
-export type Answers = Record<string, Response>;
+/**
+ * How many tries a lesson's question gives (the user, 2026-12-15): after a wrong answer the user may answer again, up to this
+ * many answers in all. Review's quiz gives one.
+ */
+export const MOST_TRIES = 3;
+
+/**
+ * An answer as saved: the first try, which is the answer the app counts wherever it judges what the user knows (the user,
+ * 2026-12-15), with the tries after it in `later`. The page says "Right" after a later right try, but the first try stays the
+ * answer. An answer saved before tries existed, and every Review answer, has no `later`: it was the only try.
+ */
+export type SavedAnswer = Response & { later?: Response[] };
+
+/** The user's answers by question id. */
+export type Answers = Record<string, SavedAnswer>;
 
 export interface Graded {
   correct: boolean;
@@ -293,17 +311,17 @@ export function questionsOf(lesson: Pick<Lesson, "blocks">): Question[] {
 
 /**
  * How many blocks the page shows (M22.2): everything up to and including the first
- * question not yet answered, or the whole lesson when every question is answered. The
- * page stops there; the rest appears once the user answers or presses "I don't know".
+ * question not yet done (`isSettled`), or the whole lesson when every question is done. The
+ * page stops there; the rest appears once the user gets it right, runs out of tries or presses "I don't know".
  */
 export function visibleBlockCount(blocks: readonly LessonBlock[], answers: Answers): number {
-  const stop = blocks.findIndex((b) => b.kind === "question" && answers[b.question.id] === undefined);
+  const stop = blocks.findIndex((b) => b.kind === "question" && !isSettled(b.question, answers[b.question.id]));
   return stop === -1 ? blocks.length : stop + 1;
 }
 
-/** Every inline question has an answer (or "I don't know"), so the lesson may be finished. */
+/** Every inline question is done (`isSettled`), so the lesson may be finished. */
 export function allAnswered(lesson: Pick<Lesson, "blocks">, answers: Answers): boolean {
-  return questionsOf(lesson).every((q) => answers[q.id] !== undefined);
+  return questionsOf(lesson).every((q) => isSettled(q, answers[q.id]));
 }
 
 /** A response that fits the question's format and names only options, items or pieces that exist. */
@@ -335,4 +353,100 @@ export function isResponseFor(question: Question, response: unknown): response i
     default:
       return false;
   }
+}
+
+// ---- Tries -----------------------------------------------------------------------------
+
+/** Every try of an answer, first to last. */
+export function triesOf(answer: SavedAnswer): Response[] {
+  const { later, ...first } = answer;
+  return [first as Response, ...(later ?? [])];
+}
+
+/** True when two responses give the same answer: for choose all that apply, the same items in any order. */
+export function sameResponse(a: Response, b: Response): boolean {
+  if (a.kind === "pick" && b.kind === "pick") return a.choice === b.choice;
+  if (a.kind === "select_all" && b.kind === "select_all") return new Set(a.chosen).size === new Set(b.chosen).size && a.chosen.every((id) => b.chosen.includes(id));
+  if (a.kind === "order" && b.kind === "order") return a.order.length === b.order.length && a.order.every((id, i) => id === b.order[i]);
+  if (a.kind === "match" && b.kind === "match") return Object.keys(a.pairs).length === Object.keys(b.pairs).length && Object.entries(a.pairs).every(([l, r]) => b.pairs[l] === r);
+  return a.kind === "idk" && b.kind === "idk";
+}
+
+/** What a question's wrong tries have shown the user, for the next try. */
+export interface TriedSoFar {
+  /** The options (choose one) or items (choose all that apply) the user gave that are wrong: crossed out, never given again. */
+  ruledOut: ReadonlySet<string>;
+  /** Choose all that apply: the items the user ticked that belong. Every wrong tick is crossed out, so the rest are known to belong. */
+  belong: ReadonlySet<string>;
+  /** Choose all that apply: how many items that belong the user has not ticked yet. */
+  missing: number;
+}
+
+export function triedSoFar(question: Question, tries: readonly Response[]): TriedSoFar {
+  const body = question.body;
+  const ruledOut = new Set<string>();
+  const belong = new Set<string>();
+  for (const t of tries) {
+    if (body.format === "pick" && t.kind === "pick" && !body.options.some((o) => o.id === t.choice && o.right)) ruledOut.add(t.choice);
+    if (body.format === "select_all" && t.kind === "select_all") {
+      for (const id of t.chosen) (body.items.some((i) => i.id === id && i.in) ? belong : ruledOut).add(id);
+    }
+  }
+  const missing = body.format === "select_all" ? body.items.filter((i) => i.in).length - belong.size : 0;
+  return { ruledOut, belong, missing };
+}
+
+/**
+ * True when the wrong tries leave only the right answer to give: every wrong option of a choose-one question is crossed out, or
+ * for choose all that apply every item that belongs is known, or all the items left belong. The page then shows the answer.
+ */
+function onlyKeyLeft(question: Question, tries: readonly Response[]): boolean {
+  const body = question.body;
+  const seen = triedSoFar(question, tries);
+  if (body.format === "pick") return body.options.every((o) => o.right || seen.ruledOut.has(o.id));
+  if (body.format === "select_all") {
+    const unknown = body.items.filter((i) => !seen.ruledOut.has(i.id) && !seen.belong.has(i.id)).length;
+    return seen.missing === 0 || unknown === seen.missing;
+  }
+  return false;
+}
+
+/**
+ * True when a question is done and its answer is shown: the last try is right or "I don't know", the tries are used up, or only
+ * the right answer is left to give. An answer with no `later` was the only try, so it is done.
+ */
+export function isSettled(question: Question, answer: SavedAnswer | undefined): boolean {
+  if (answer === undefined) return false;
+  if (answer.later === undefined) return true;
+  const tries = triesOf(answer);
+  const last = tries[tries.length - 1] as Response;
+  return last.kind === "idk" || gradeResponse(question, last).correct || tries.length >= MOST_TRIES || onlyKeyLeft(question, tries);
+}
+
+/**
+ * A saved answer that could have been given on the page: each try fits the question; every try before the last is a wrong answer,
+ * new, and leaves the question open; and there are at most MOST_TRIES.
+ */
+function isSavedAnswerFor(question: Question, answer: unknown): answer is SavedAnswer {
+  if (!isResponseFor(question, answer)) return false;
+  const later = (answer as { later?: unknown }).later;
+  if (later === undefined) return true;
+  if (!Array.isArray(later) || later.length > MOST_TRIES - 1 || !later.every((t) => isResponseFor(question, t))) return false;
+  const tries = triesOf(answer as SavedAnswer);
+  return tries.every((t, i) => i === 0 || (!isSettled(question, { ...(tries[0] as Response), later: tries.slice(1, i) }) && !tries.slice(0, i).some((before) => sameResponse(before, t))));
+}
+
+/**
+ * The answer to keep when the page sends one. The first try never changes once it is saved. Later tries may only be added after
+ * the ones kept, until the question is done. An answer saved with no `later` stays as it is. Anything else leaves the kept answer
+ * as it was.
+ */
+export function mergeAnswer(question: Question, kept: SavedAnswer | undefined, given: unknown): SavedAnswer | undefined {
+  if (!isSavedAnswerFor(question, given)) return kept;
+  if (kept === undefined) return given;
+  if (kept.later === undefined || given.later === undefined) return kept;
+  const keptTries = triesOf(kept);
+  const givenTries = triesOf(given);
+  const adds = givenTries.length > keptTries.length && keptTries.every((t, i) => sameResponse(t, givenTries[i] as Response));
+  return adds ? given : kept;
 }

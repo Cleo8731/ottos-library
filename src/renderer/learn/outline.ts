@@ -3,7 +3,7 @@
 // each heading is a main entry and the examples, predictions, questions and excerpts that
 // follow it are listed under it; a lesson with no headings (every lesson written before
 // headings existed) shows the flat list. A recap and the finish are main entries too.
-import { citationKey, questionsOf, type Answers, type Citation, type Lesson, type LessonBlock } from "../../shared/lesson.ts";
+import { citationKey, isSettled, questionsOf, type Answers, type Citation, type Lesson, type LessonBlock } from "../../shared/lesson.ts";
 
 export type LandmarkKind = "heading" | "example" | "reveal" | "question" | "excerpt" | "recap" | "finish";
 
@@ -77,10 +77,10 @@ export interface QuestionProgress {
   total: number;
 }
 
-/** How many of the lesson's questions have an answer (or "I don't know"), out of all of them. */
+/** How many of the lesson's questions are done (right, out of tries, or "I don't know"), out of all of them. */
 export function questionProgress(lesson: Pick<Lesson, "blocks">, answers: Answers): QuestionProgress {
   const questions = questionsOf(lesson);
-  return { answered: questions.filter((q) => answers[q.id] !== undefined).length, total: questions.length };
+  return { answered: questions.filter((q) => isSettled(q, answers[q.id])).length, total: questions.length };
 }
 
 /** The progress sentence for the right margin. */

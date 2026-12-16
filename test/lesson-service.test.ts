@@ -6,7 +6,7 @@ import { CLASS_WRITE_AHEAD, LessonService, WRITE_AHEAD, markLessonReplaced, type
 import { claimsPath } from "../src/core/notes/paths.ts";
 import { NoteStore } from "../src/core/notes/store.ts";
 import type { LearnEvent } from "../src/shared/learn.ts";
-import { questionsOf, rightResponse, type Answers, type Lesson } from "../src/shared/lesson.ts";
+import { questionsOf, rightResponse, type Answers, type Lesson, type Question } from "../src/shared/lesson.ts";
 import type { ClaimsFile } from "../src/shared/claims.ts";
 import { studyDayOf } from "../src/core/study-day.ts";
 import { assistantText, fakeQuery, resultError, resultOk } from "./helpers/fake-query.ts";
@@ -183,6 +183,29 @@ test("answers are saved as given; a changed answer, a stranger's question and a 
     // An answer, once given, stays.
     s.service.saveAnswers(lessonId, { q1: { kind: "idk" } });
     assert.deepEqual(JSON.parse((s.study.db.prepare("SELECT answers FROM lessons").get() as { answers: string }).answers).q1, answers["q1"]);
+  } finally {
+    s.study.dispose();
+  }
+});
+
+test("a lesson's question takes more tries after a miss: the first try is kept as the answer, and finishing waits until each is done", async () => {
+  const s = await setup(scriptedTeacher([goodLesson()]));
+  try {
+    const opened = await s.service.open("cd-05");
+    assert.ok(opened.ok);
+    const { lessonId, lesson } = opened.view;
+    const answers = answerAll(lesson, true);
+    const q1 = questionsOf(lesson)[0] as Question;
+    assert.ok(q1.body.format === "pick");
+    const wrong = { kind: "pick" as const, choice: q1.body.options.find((o) => !o.right)?.id as string };
+    s.service.saveAnswers(lessonId, { ...answers, q1: { ...wrong, later: [] } });
+    const early = s.service.finish(lessonId);
+    assert.ok(!early.ok, "q1 is still open after one wrong try");
+    s.service.saveAnswers(lessonId, { ...answers, q1: { ...answers["q1"], later: [] } });
+    s.service.saveAnswers(lessonId, { ...answers, q1: { ...wrong, later: [answers["q1"]] } });
+    const saved = JSON.parse((s.study.db.prepare("SELECT answers FROM lessons").get() as { answers: string }).answers);
+    assert.deepEqual(saved.q1, { ...wrong, later: [answers["q1"]] }, "the first try stays; the right second try is added after it");
+    assert.ok(s.service.finish(lessonId).ok);
   } finally {
     s.study.dispose();
   }
