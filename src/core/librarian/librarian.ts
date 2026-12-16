@@ -311,6 +311,19 @@ export class Librarian {
   }
 
   /**
+   * Ticks or unticks one concept of a course after its yes as studied before, from the course's settings (the user, 2026-12-15); the
+   * other concepts of its section stay as they are. Ticked, it starts as known once its note is written; unticked, the start a tick
+   * made is taken back unless the user has worked on the concept since (markConceptStudied).
+   */
+  setConceptStudiedBefore(subject: string, key: string, studied: boolean): void {
+    if (planRow(this.o.db, subject)?.status !== "approved") return;
+    if (!courseSections(this.o.db, subject).some((s) => s.concepts.some((c) => c.key === key))) return;
+    this.afterMarks(subject, markConceptStudied(this.o.db, subject, key, studied, this.clock).started);
+    this.changed();
+    this.kick();
+  }
+
+  /**
    * Sets whether a course made from the user's pages, after its yes, is learned in class (in-class.ts): on, its written notes start now
    * and the rest are written at once; off, the starts the user has not worked on are taken back and its concepts wait for their lessons.
    */

@@ -49,6 +49,8 @@ export interface LibrarianApi {
   setAllStudiedTicked(subject: string, ticked: boolean, part?: PlanPart): Promise<void>;
   /** Marks a section of a course after its yes as studied before, or takes the mark back (studied.ts). */
   setStudiedBefore(subject: string, section: string, studied: boolean): Promise<void>;
+  /** Marks one concept of a course after its yes as studied before, or takes the mark back; its section's other concepts stay as they are. */
+  setConceptStudiedBefore(subject: string, key: string, studied: boolean): Promise<void>;
   /** Sets whether a course made from the user's pages is learned in class, after its yes (in-class.ts). */
   setInClass(subject: string, inClass: boolean): Promise<void>;
   approvePlan(subject: string, part?: PlanPart): Promise<void>;
@@ -108,6 +110,7 @@ export const LIBRARIAN_CHANNELS = {
   setConceptStudiedTicked: "otto:set-concept-studied-ticked",
   setAllStudiedTicked: "otto:set-all-studied-ticked",
   setStudiedBefore: "otto:set-studied-before",
+  setConceptStudiedBefore: "otto:set-concept-studied-before",
   setInClass: "otto:set-in-class",
   dismissMore: "otto:dismiss-more",
   refinePlan: "otto:refine-plan",

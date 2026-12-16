@@ -329,6 +329,16 @@ export interface StudiedSectionView {
   studied: boolean;
   /** Whether some of its concepts do and some do not: the section's box shows a dash. */
   some: boolean;
+  /** Its concepts in teaching order, each with its own tick, for the course's settings. */
+  items: StudiedConceptView[];
+}
+
+/** One concept of a section in the course's settings: its name, the one idea its note holds, and whether it counts as studied before. */
+export interface StudiedConceptView {
+  key: string;
+  title: string;
+  idea: string;
+  studied: boolean;
 }
 
 export type QueueStatus = "shell" | "queued" | "writing" | "done" | "failed" | "dropped" | "existing";

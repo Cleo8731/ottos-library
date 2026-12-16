@@ -27,6 +27,7 @@ export function librarianApi(ipc: IpcRenderer): LibrarianApi {
     setConceptStudiedTicked: (subject, key, ticked, part) => ipc.invoke(CH.setConceptStudiedTicked, subject, key, ticked, part),
     setAllStudiedTicked: (subject, ticked, part) => ipc.invoke(CH.setAllStudiedTicked, subject, ticked, part),
     setStudiedBefore: (subject, section, studied) => ipc.invoke(CH.setStudiedBefore, subject, section, studied),
+    setConceptStudiedBefore: (subject, key, studied) => ipc.invoke(CH.setConceptStudiedBefore, subject, key, studied),
     setInClass: (subject, inClass) => ipc.invoke(CH.setInClass, subject, inClass),
     approvePlan: (subject, part) => ipc.invoke(CH.approvePlan, subject, part),
     planAgain: (subject, part) => ipc.invoke(CH.planAgain, subject, part),

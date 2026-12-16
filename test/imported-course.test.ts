@@ -554,9 +554,18 @@ test("the planner's Studied before marks show as ticks on the yes page; the yes 
       ["sd-02", "studied"],
     ]);
     assert.deepEqual(started.flat().sort(), ["sd-01", "sd-02"]);
+    const item = (key: string, title: string, studied: boolean) => ({ key, title, idea: `${title} is one idea that the pages teach, in one sentence.`, studied });
     assert.deepEqual(course(f, "sd").studiedSections, [
-      { title: "Caching", chapter: null, concepts: 2, keys: ["cache", "cache-eviction"], studied: true, some: false },
-      { title: "Load balancing", chapter: null, concepts: 2, keys: ["load-balancer", "consistent-hashing"], studied: false, some: false },
+      { title: "Caching", chapter: null, concepts: 2, keys: ["cache", "cache-eviction"], studied: true, some: false, items: [item("cache", "Cache", true), item("cache-eviction", "Cache eviction", true)] },
+      {
+        title: "Load balancing",
+        chapter: null,
+        concepts: 2,
+        keys: ["load-balancer", "consistent-hashing"],
+        studied: false,
+        some: false,
+        items: [item("load-balancer", "Load balancer", false), item("consistent-hashing", "Consistent hashing", false)],
+      },
     ]);
 
     // On the course's page: a section whose notes are written starts at once; taking a mark back takes back the starts it made.
@@ -662,6 +671,52 @@ test("a Studied before tick on one concept stands over its section's; a section'
         ["Load balancing", false, false],
       ],
     );
+  } finally {
+    f.dispose();
+  }
+});
+
+test("after the yes, one concept can be ticked as studied before in the course's settings: it starts as known, the rest of its section stays, and unticking it takes the start back", async () => {
+  const started: string[][] = [];
+  const f = await fixture({ imported: systemDesignPlan, note: notesFrom, savesPage: true }, { planSize: USUAL_SIZE, onConceptsStarted: (ids) => void started.push(ids) });
+  try {
+    await givePages(f, "sd", { "caching.md": CACHING, "load-balancing.md": BALANCING });
+    firstRun(f, { sd: "course" });
+    f.librarian.start();
+    await f.librarian.idle();
+    // Before the yes the course's settings have no ticks of their own, so a tick there changes nothing.
+    f.librarian.setConceptStudiedBefore("sd", "cache", true);
+    assert.deepEqual(f.study.db.prepare("SELECT key FROM studied_concepts").all(), []);
+
+    f.librarian.approve("sd");
+    await f.librarian.idle();
+    const starts = (): string[] => (f.study.db.prepare("SELECT note_id FROM concept_starts WHERE how = 'studied' ORDER BY note_id").all() as { note_id: string }[]).map((r) => r.note_id);
+    const ticks = () => course(f, "sd").studiedSections.map((s) => [s.title, s.studied, s.some, s.items.map((c) => c.studied)]);
+    assert.deepEqual(starts(), []);
+
+    // One concept of a section whose notes are written: it starts at once, and its section shows some ticked.
+    started.length = 0;
+    f.librarian.setConceptStudiedBefore("sd", "load-balancer", true);
+    assert.deepEqual(started, [["sd-03"]]);
+    assert.deepEqual(starts(), ["sd-03"]);
+    assert.deepEqual(ticks(), [
+      ["Caching", false, false, [false, false]],
+      ["Load balancing", false, true, [true, false]],
+    ]);
+
+    // A concept's own tick stands over its section's mark, either way.
+    f.librarian.setStudiedBefore("sd", "Caching", true);
+    f.librarian.setConceptStudiedBefore("sd", "cache-eviction", false);
+    await f.librarian.idle();
+    assert.deepEqual(starts(), ["sd-01", "sd-03"]);
+    assert.deepEqual(ticks()[0], ["Caching", false, true, [true, false]]);
+
+    // Unticking a concept the user has not worked on takes its start back; a key that is not in the course changes nothing.
+    f.librarian.setConceptStudiedBefore("sd", "load-balancer", false);
+    f.librarian.setConceptStudiedBefore("sd", "no-such-concept", true);
+    await f.librarian.idle();
+    assert.deepEqual(starts(), ["sd-01"]);
+    assert.deepEqual(ticks()[1], ["Load balancing", false, false, [false, false]]);
   } finally {
     f.dispose();
   }

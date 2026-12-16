@@ -442,10 +442,7 @@
   margin: 8px 0 0;
 }
 
-/* ---- Studied before (M27): the sections' ticks in a course's settings ---- */
-
 /* The heading with its "?" beside it. */
-.settings-window-section-head.studied-head,
 .settings-window-section-head.figure-words-head {
   align-items: center;
   justify-content: flex-start;
@@ -463,36 +460,26 @@
   font-size: var(--fs-2);
 }
 
-.studied-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+/* ---- Studied before (M27): the plan's yes page's table (plan-yes.css) in a course's settings, in a box of its own as Settings >
+   Models has. The window's body is what scrolls, so the table's head and the row of the section the user is in stay at its top
+   edge, going up into the body's margin, and no row scrolls through that margin above the head. ---- */
+
+.studied-box {
+  --plan-bar-h: calc(1px - var(--s4));
+  margin-top: var(--s2);
+  overflow: clip;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-bar);
+  background: var(--pop);
 }
 
-.studied-row {
-  padding: 8px 0;
-  border-top: 1px solid var(--edge);
+.studied-box tfoot tr:last-child > * {
+  border-bottom: 0;
 }
 
-.studied-row > [role="alert"] {
-  margin: 0 0 0 28px;
-  font-size: var(--fs-2);
-}
-
-/* A chapter's row stands over its sections: its name in the weight of a table's head, and its sections one step inside it, under
-   the name, by the room of a tick box and its gap. */
-.studied-chapter-name {
-  font-weight: 700;
-}
-
-.studied-inside {
-  padding-left: 28px;
-}
-
-/* How many concepts the section has, in brackets after its name. */
-.studied-count {
-  margin-left: calc(var(--s1) - 10px);
-  color: var(--ink-2);
+.studied-box + .work-error {
+  display: block;
+  margin-top: var(--s2);
 }
 
 /* The window that renames a course: its name in one field as wide as the window, over the button that saves it. */

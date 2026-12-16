@@ -8,7 +8,7 @@ import { DEFAULT_LAYOUT, LEFT_MIN, sanitizeLayout } from "../src/renderer/librar
 import { buildOutline, chapterFoldOf, isUnwritten, noteCounts, placeOf, placesOf, rowId, STATE_WORDS } from "../src/renderer/library/outline.ts";
 
 const item = (key: string, noteId: string, status: QueueStatus): QueueItemView => ({ key, noteId, title: `Note ${key}`, status, problem: null, waitingFor: [], after: [], asked: false, urgent: false });
-const section = (title: string, keys: string[], chapter: string | null = null): StudiedSectionView => ({ title, chapter, concepts: keys.length, keys, studied: false, some: false });
+const section = (title: string, keys: string[], chapter: string | null = null): StudiedSectionView => ({ title, chapter, concepts: keys.length, keys, studied: false, some: false, items: keys.map((key) => ({ key, title: `Note ${key}`, idea: "", studied: false })) });
 const course = (code: string, order: number, sections: StudiedSectionView[], queue: QueueItemView[]): SubjectCourse =>
   ({ code, name: code.toUpperCase(), order, stage: "writing", sections: [], studiedSections: sections, queue, more: null }) as unknown as SubjectCourse;
 const placed = (code: string, order: number, title: string | null): NotePlacement => ({ course: code, courseName: code.toUpperCase(), courseOrder: order, section: title });

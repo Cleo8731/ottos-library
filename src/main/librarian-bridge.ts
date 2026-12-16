@@ -197,6 +197,9 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
   ipcMain.handle(CH.setStudiedBefore, (_e, subject: unknown, section: unknown, studied: unknown) => {
     if (isText(subject, 4) && isText(section, 300) && typeof studied === "boolean") guarded(() => librarian.setStudiedBefore(subject, section, studied));
   });
+  ipcMain.handle(CH.setConceptStudiedBefore, (_e, subject: unknown, key: unknown, studied: unknown) => {
+    if (isText(subject, 4) && isText(key, 60) && typeof studied === "boolean") guarded(() => librarian.setConceptStudiedBefore(subject, key, studied));
+  });
   ipcMain.handle(CH.setInClass, (_e, subject: unknown, inClass: unknown) => {
     if (isText(subject, 4) && typeof inClass === "boolean") guarded(() => librarian.setInClass(subject, inClass));
   });

@@ -185,9 +185,18 @@ function nearestGoalDate(goals: readonly GoalSetting[], subject: string, today: 
 
 function studiedSectionsView(db: StudyDb, subject: string): StudiedSectionView[] {
   const studied = studiedConceptKeys(db, subject);
+  const ideas = new Map(conceptRows(db, subject).map((r) => [r.key, r.entry.idea] as const));
   return courseSections(db, subject).map((s) => {
     const ticked = s.concepts.filter((c) => studied.has(c.key)).length;
-    return { title: s.title, chapter: s.chapter, concepts: s.concepts.length, keys: s.concepts.map((c) => c.key), studied: ticked === s.concepts.length, some: ticked > 0 && ticked < s.concepts.length };
+    return {
+      title: s.title,
+      chapter: s.chapter,
+      concepts: s.concepts.length,
+      keys: s.concepts.map((c) => c.key),
+      studied: ticked === s.concepts.length,
+      some: ticked > 0 && ticked < s.concepts.length,
+      items: s.concepts.map((c) => ({ key: c.key, title: c.title, idea: ideas.get(c.key) ?? "", studied: studied.has(c.key) })),
+    };
   });
 }
 
