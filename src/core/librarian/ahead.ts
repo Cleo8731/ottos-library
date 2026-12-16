@@ -81,6 +81,69 @@ export function nextShells(rows: readonly ConceptRow[], count: number, forward: 
   return [...released];
 }
 
+/** One course's concept rows and its plan's forward links, for the work that looks across courses. */
+export interface CourseRows {
+  subject: string;
+  rows: readonly ConceptRow[];
+  forward: Forward;
+}
+
+/** One concept of one course. */
+export interface ConceptRef {
+  subject: string;
+  key: string;
+}
+
+/** The statuses of a note that is still to be written, and so has needs of its own that must be written first. */
+const TO_WRITE: ReadonlySet<string> = new Set(["shell", "queued"]);
+
+/**
+ * The notes that must be written before the given ones can be, followed across courses until nothing new turns up, with the given
+ * ones themselves: those whose status is in `statuses`. A note is written only after the notes it builds on (dependenciesOf), and a
+ * need on a note another course writes (a reused note, which this course holds as "existing", or a note id named among the
+ * prerequisites) is followed into the course that writes it. A row given that is "existing" stands for the row that writes its note.
+ */
+export function notesNeeded(courses: readonly CourseRows[], given: readonly ConceptRef[], statuses: readonly string[]): ConceptRef[] {
+  type At = { course: CourseRows; row: ConceptRow };
+  const writer = new Map<string, At>();
+  for (const course of courses) for (const row of course.rows) if (row.status !== "existing" && row.status !== "dropped") writer.set(row.noteId, { course, row });
+  const byKey = new Map(courses.map((c) => [c.subject, new Map(c.rows.map((r) => [r.key, r]))]));
+  const at = (course: CourseRows, key: string): At | undefined => {
+    const own = byKey.get(course.subject)?.get(key);
+    if (own === undefined) return writer.get(key);
+    return own.status === "existing" ? writer.get(own.noteId) : { course, row: own };
+  };
+  const work: At[] = given.flatMap((g) => {
+    const course = courses.find((c) => c.subject === g.subject);
+    const found = course === undefined ? undefined : at(course, g.key);
+    return found === undefined ? [] : [found];
+  });
+  const seen = new Set<string>();
+  const out: ConceptRef[] = [];
+  for (let next = work.pop(); next !== undefined; next = work.pop()) {
+    const id = `${next.course.subject}/${next.row.key}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (statuses.includes(next.row.status)) out.push({ subject: next.course.subject, key: next.row.key });
+    if (!TO_WRITE.has(next.row.status)) continue;
+    for (const dep of dependenciesOf(next.row, next.course.forward)) {
+      const need = at(next.course, dep);
+      if (need !== undefined) work.push(need);
+    }
+  }
+  return out;
+}
+
+/**
+ * The shells that queued notes wait on, in every course, each with what it needs in turn (notesNeeded). Without this, a note queued
+ * by itself, such as a concept ticked studied before, waits for ever on a shell nobody releases, and its course never finishes
+ * writing.
+ */
+export function shellsQueuedNotesNeed(courses: readonly CourseRows[]): ConceptRef[] {
+  const queued = courses.flatMap((c) => c.rows.filter((r) => r.status === "queued").map((r) => ({ subject: c.subject, key: r.key })));
+  return notesNeeded(courses, queued, ["shell"]);
+}
+
 /** A note "Write more now" can still ask for: a shell, or a note keeping-ahead queued that the user has not asked for. */
 export function askable(row: ConceptRow): boolean {
   return row.status === "shell" || (row.status === "queued" && !row.asked);

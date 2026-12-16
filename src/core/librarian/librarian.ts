@@ -30,7 +30,7 @@ import { CLAIM_ANCHOR } from "../../shared/claims.ts";
 import { withoutFigures } from "../../shared/figures.ts";
 import type { CoursePlan, Depth, PlanAddition, PlanConcept, PlanEdits, PlanPart } from "../../shared/courses.ts";
 import { DEPTHS } from "../../shared/courses.ts";
-import { nextShells, nextToAsk, pendingNotes, shellsToRelease, unwrittenNeededBy, waitingFor } from "./ahead.ts";
+import { nextShells, nextToAsk, notesNeeded, pendingNotes, shellsQueuedNotesNeed, shellsToRelease, unwrittenNeededBy, waitingFor, type CourseRows } from "./ahead.ts";
 import { importedSize, runImportedPlanner, runMorePlanner, type CourseSoFar } from "./imported.ts";
 import { libraryIndex, libraryLayout, readNoteTool } from "./library-index.ts";
 import { conceptsOf, conceptsToWrite, knownSections, tidySections } from "./plan.ts";
@@ -313,14 +313,16 @@ export class Librarian {
   /**
    * Ticks or unticks one concept of a course after its yes as studied before, from the course's settings (the user, 2026-12-15); the
    * other concepts of its section stay as they are. Ticked, it starts as known once its note is written; unticked, the start a tick
-   * made is taken back unless the user has worked on the concept since (markConceptStudied).
+   * made is taken back unless the user has worked on the concept since (markConceptStudied). Returns why the tick could not be saved, in
+   * the user's words, or null once it is saved.
    */
-  setConceptStudiedBefore(subject: string, key: string, studied: boolean): void {
-    if (planRow(this.o.db, subject)?.status !== "approved") return;
-    if (!courseSections(this.o.db, subject).some((s) => s.concepts.some((c) => c.key === key))) return;
+  setConceptStudiedBefore(subject: string, key: string, studied: boolean): string | null {
+    if (planRow(this.o.db, subject)?.status !== "approved") return "This course's plan has changed since; open the note again.";
+    if (!courseSections(this.o.db, subject).some((s) => s.concepts.some((c) => c.key === key))) return "This concept is no longer in the course.";
     this.afterMarks(subject, markConceptStudied(this.o.db, subject, key, studied, this.clock).started);
     this.changed();
     this.kick();
+    return null;
   }
 
   /**
@@ -340,14 +342,25 @@ export class Librarian {
 
   /**
    * What follows a change of "Studied before" marks (studied.ts). The notes not yet written of the concepts that now count as studied
-   * are queued, so their ideas reach Review without waiting for the user to come near them in Learn; Practice hears of the concepts
-   * the marks started.
+   * are queued, with the notes they build on, so their ideas reach Review without waiting for the user to come near them in Learn. A
+   * concept whose note another course writes (a reused note) has that course's note queued. Practice hears of the concepts the marks
+   * started.
    */
   private afterMarks(subject: string, started: readonly string[]): void {
     const studied = studiedConceptKeys(this.o.db, subject);
     const now = this.clock();
-    for (const row of conceptRows(this.o.db, subject)) if (studied.has(row.key) && row.status === "shell") setConceptState(this.o.db, subject, row.key, { status: "queued" }, now);
+    const ticked = conceptRows(this.o.db, subject)
+      .filter((r) => studied.has(r.key) && (r.status === "shell" || r.status === "existing"))
+      .map((r) => ({ subject, key: r.key }));
+    if (ticked.length > 0) for (const n of notesNeeded(this.approvedCourses(), ticked, ["shell"])) setConceptState(this.o.db, n.subject, n.key, { status: "queued" }, now);
     if (started.length > 0) this.o.onConceptsStarted?.([...started]);
+  }
+
+  /** Every approved course's concept rows and forward links, for the work that follows a note's needs across courses (ahead.ts). */
+  private approvedCourses(): CourseRows[] {
+    return planRows(this.o.db)
+      .filter((plan) => plan.status === "approved")
+      .map((plan) => ({ subject: plan.subject, rows: conceptRows(this.o.db, plan.subject), forward: plan.plan?.forwardLinks ?? [] }));
   }
 
   /**
@@ -709,20 +722,18 @@ export class Librarian {
   }
 
   /**
-   * "Write now": a shell (or a note waiting its turn) goes to the front of the writing queue. The shells it
-   * builds on are released with it and go first, because a note is written only after the notes it builds on.
-   * These come on top of the notes kept ahead, so they may pass `NOTES_AHEAD` for a while. They are marked
-   * asked, so they start past the usage stop (`mayStart`).
+   * "Write now": a shell (or a note waiting its turn) goes to the front of the writing queue. The notes it
+   * builds on, in its course or another, are released with it and go first, because a note is written only after
+   * the notes it builds on. These come on top of the notes kept ahead, so they may pass `NOTES_AHEAD` for a while.
+   * They are marked asked, so they start past the usage stop (`mayStart`).
    */
   writeNow(subject: string, key: string): void {
-    const rows = conceptRows(this.o.db, subject);
-    const row = rows.find((r) => r.key === key);
-    if (row === undefined || (row.status !== "shell" && row.status !== "queued")) return;
-    const forward = planRow(this.o.db, subject)?.plan?.forwardLinks ?? [];
+    const row = conceptRow(this.o.db, subject, key);
+    if (row === null || (row.status !== "shell" && row.status !== "queued")) return;
     const now = this.clock();
     const urgent = nextUrgent(this.o.db);
     // Shells it needs are released; a note already released is moved up with the notes it still waits for.
-    for (const k of unwrittenNeededBy(rows, key, forward, ["shell", "queued"])) setConceptState(this.o.db, subject, k, { status: "queued", urgent, asked: true }, now);
+    for (const n of notesNeeded(this.approvedCourses(), [{ subject, key }], ["shell", "queued"])) setConceptState(this.o.db, n.subject, n.key, { status: "queued", urgent, asked: true }, now);
     logEvent(this.o.db, "note_write_now", { subject, key }, this.clock);
     this.changed();
     this.kick();
@@ -840,21 +851,22 @@ export class Librarian {
    * Keeps each approved course's notes written ahead of the user: when fewer than NOTES_AHEAD of its notes are
    * written (or on their way) and not started in Learn, the next shells in teaching order are released to the
    * writing queue (ahead.ts). A course learned in class has every shell released at once: its concepts do not wait
-   * for the user in Learn. Releasing only changes a concept's status; the writing follows the usual rules.
+   * for the user in Learn. Then the shells that queued notes wait on are released too, in any course, so no queued note waits on a
+   * note nobody writes (shellsQueuedNotesNeed). Releasing only changes a concept's status; the writing follows the usual rules.
    */
   private releaseAhead(): void {
     const started = startedNoteIds(this.o.db);
     const inClass = classCourses(this.o.db);
     const now = this.clock();
     let released = 0;
-    for (const plan of planRows(this.o.db)) {
-      if (plan.status !== "approved") continue;
-      const rows = conceptRows(this.o.db, plan.subject);
-      const forward = plan.plan?.forwardLinks ?? [];
-      const keys = inClass.has(plan.subject) ? nextShells(rows, Number.POSITIVE_INFINITY, forward) : shellsToRelease(rows, started, forward);
-      for (const key of keys) setConceptState(this.o.db, plan.subject, key, { status: "queued" }, now);
+    for (const { subject, rows, forward } of this.approvedCourses()) {
+      const keys = inClass.has(subject) ? nextShells(rows, Number.POSITIVE_INFINITY, forward) : shellsToRelease(rows, started, forward);
+      for (const key of keys) setConceptState(this.o.db, subject, key, { status: "queued" }, now);
       released += keys.length;
     }
+    const needed = shellsQueuedNotesNeed(this.approvedCourses());
+    for (const { subject, key } of needed) setConceptState(this.o.db, subject, key, { status: "queued" }, now);
+    released += needed.length;
     if (released > 0) this.changed();
   }
 

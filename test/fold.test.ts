@@ -53,6 +53,7 @@ const plan = (extra: Partial<PlanPartView> = {}): PlanPartView => ({
   splits: [],
   refined: null,
   repairs: ["One repair."],
+  atYes: null,
   refine: { stage: "idle", note: null, blocked: null, files: [], addsOnly: false },
   ...extra,
 });

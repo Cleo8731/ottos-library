@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Citation, LessonBlock, Question } from "../src/shared/lesson.ts";
-import { FINISH_ANCHOR, MARGIN_MIN_PX, foldMargins, lessonLandmarks, meterFraction, progressText, questionProgress } from "../src/renderer/learn/outline.ts";
+import { FINISH_ANCHOR, MARGIN_MIN_PX, READING_LINE_PX, foldMargins, lessonLandmarks, meterFraction, progressText, questionProgress, readingAnchor } from "../src/renderer/learn/outline.ts";
 
 const none = { source: { type: "beyond" } } as const;
 const question = (id: string): Question => ({
@@ -138,4 +138,19 @@ test("the meter follows the questions, or the blocks reached when there are none
 test("the margins fold when the panel cannot hold the column and both margins", () => {
   assert.equal(foldMargins(900 + 2 * MARGIN_MIN_PX, 900), false);
   assert.equal(foldMargins(900 + 2 * MARGIN_MIN_PX - 1, 900), true);
+});
+
+test("the part being read is the last part whose top has come up to the reading line, the first before any has, the last at the bottom", () => {
+  const parts = [
+    { anchor: "overview", top: 180 },
+    { anchor: "why", top: 300 },
+    { anchor: "definition", top: 520 },
+  ];
+  assert.equal(readingAnchor(parts, false), "overview", "a page not scrolled marks its first part, though the next is close below it");
+  const scrolled = parts.map((p) => ({ ...p, top: p.top - 250 }));
+  assert.equal(readingAnchor(scrolled, false), "why", "a part counts once its top is within the reading line");
+  assert.equal(readingAnchor(parts.map((p) => ({ ...p, top: p.top - 450 })), false), "definition");
+  assert.equal(readingAnchor(parts, true), "definition", "at the bottom the last part is marked");
+  assert.equal(readingAnchor([], false), null);
+  assert.ok(READING_LINE_PX > 24, "a part pressed in the outline lands 24 px down, above the line, so it is the one marked");
 });

@@ -1,6 +1,6 @@
 // Sections studied before (M27, the user, 2026-12-06). The course planner marks each section of a plan the user has
 // already studied (for example the parts of a course an earlier exam covered), with a reason; the user can change each mark on the
-// course's page. A concept in a marked section counts as known, with no quiz: it is started on the day of the mark with no lesson
+// course's page. A note several courses hold is started once, by a mark in any of them, and stays started while any of them marks it. A concept in a marked section counts as known, with no quiz: it is started on the day of the mark with no lesson
 // (concept_starts.how = 'studied'), so Review treats it like a concept whose lesson went well (its first review comes about 16 days on,
 // sooner when a goal raises its target) and Practice lists its skill at once, starting partway up the ladder instead of on its first rung:
 // such a skill is under way, so it is in In progress, not New.
@@ -61,8 +61,27 @@ function sectionRows(db: StudyDb, subject: string, section: string): ConceptRow[
   return conceptRows(db, subject).filter((c) => keys.has(c.key) && c.status !== "dropped");
 }
 
-/** A concept's note is there to study: written by this course, or an existing note it reuses. */
-const isWritten = (row: ConceptRow): boolean => row.status === "done" || row.status === "existing";
+/** The statuses of a concept whose note has no file yet. */
+const NOT_WRITTEN = ["shell", "queued", "writing", "failed"] as const;
+
+/**
+ * A concept's note is there to study: written by this course, or an existing note it reuses that the course holding it has written.
+ * A course may reuse a note another course is still writing; its row says "existing" from the yes on.
+ */
+function isWritten(db: StudyDb, row: ConceptRow): boolean {
+  if (row.status === "done") return true;
+  if (row.status !== "existing") return false;
+  return db.prepare(`SELECT 1 FROM plan_concepts WHERE note_id = ? AND status IN (${NOT_WRITTEN.map(() => "?").join(", ")}) LIMIT 1`).get(row.noteId, ...NOT_WRITTEN) === undefined;
+}
+
+/**
+ * True when some course that holds the note counts its concept as studied before. A note several courses hold is known once: a mark
+ * in any of them starts it, and it stays started until the last of them is taken off.
+ */
+function markedAnywhere(db: StudyDb, noteId: string): boolean {
+  const holders = db.prepare("SELECT subject_code, key FROM plan_concepts WHERE note_id = ? AND status <> 'dropped'").all(noteId) as { subject_code: string; key: string }[];
+  return holders.some((h) => studiedConceptKeys(db, h.subject_code).has(h.key));
+}
 
 /** Starts a concept with no lesson, and moves its untouched skills partway up their ladders (placeEntry); true when it was not started before. */
 function startStudied(db: StudyDb, subject: string, noteId: string, at: Date): boolean {
@@ -72,13 +91,13 @@ function startStudied(db: StudyDb, subject: string, noteId: string, at: Date): b
 }
 
 /**
- * Starts a concept whose note has just been written, when it counts as studied before; returns its note id, or null when it was not
- * started now (it is not studied before, or it was started already).
+ * Starts a concept whose note has just been written, when it counts as studied before in its course or in another course that reuses
+ * the note; returns its note id, or null when it was not started now (it is not studied before, or it was started already).
  */
 export function startIfStudied(db: StudyDb, subject: string, key: string, clock: Clock = systemClock): string | null {
   const row = conceptRows(db, subject).find((c) => c.key === key);
-  if (row === undefined || !isWritten(row)) return null;
-  if (!studiedConceptKeys(db, subject).has(key)) return null;
+  if (row === undefined || !isWritten(db, row)) return null;
+  if (!markedAnywhere(db, row.noteId)) return null;
   return startStudied(db, subject, row.noteId, clock()) ? row.noteId : null;
 }
 
@@ -92,10 +111,15 @@ export function workedOn(db: StudyDb, noteId: string): boolean {
 /**
  * Takes back a start made with no lesson (`how` 'studied' or 'class'), unless the user has worked on the concept since; true when it was
  * taken back. Its skills go off the lists, back to their starting rungs (placeEntry); one the user moved by a word (Too easy, I know this)
- * stays where it is.
+ * stays where it is. A finished lesson always counts: the start stays, and from then on it is the lesson's, so no later mark moves it.
  */
 export function takeBackStart(db: StudyDb, noteId: string, how: "studied" | "class"): boolean {
   if (workedOn(db, noteId)) return false;
+  const lesson = db.prepare("SELECT id FROM lessons WHERE note_id = ? AND state = 'finished' ORDER BY finished_at LIMIT 1").get(noteId) as { id: number } | undefined;
+  if (lesson !== undefined) {
+    db.prepare("UPDATE concept_starts SET how = 'lesson', lesson_id = ? WHERE note_id = ? AND how = ?").run(lesson.id, noteId, how);
+    return false;
+  }
   db.prepare("DELETE FROM concept_starts WHERE note_id = ? AND how = ?").run(noteId, how);
   const moved = db
     .prepare(
@@ -134,10 +158,10 @@ export function markStudied(db: StudyDb, subject: string, section: string, studi
     const own = conceptMarks(db, subject);
     const rows = all.filter((row) => !own.has(row.key));
     if (studied) {
-      for (const row of rows) if (isWritten(row) && startStudied(db, subject, row.noteId, at)) started.push(row.noteId);
+      for (const row of rows) if (isWritten(db, row) && startStudied(db, subject, row.noteId, at)) started.push(row.noteId);
     } else {
       const mine = studiedStarts(db);
-      for (const { noteId } of rows) if (mine.has(noteId) && !takeBackStart(db, noteId, "studied")) kept += 1;
+      for (const { noteId } of rows) if (mine.has(noteId) && !markedAnywhere(db, noteId) && !takeBackStart(db, noteId, "studied")) kept += 1;
     }
     db.exec("COMMIT");
   } catch (e) {
@@ -166,8 +190,8 @@ export function markConceptStudied(db: StudyDb, subject: string, key: string, st
     const row = conceptRows(db, subject).find((c) => c.key === key && c.status !== "dropped");
     if (row !== undefined) {
       if (studied) {
-        if (isWritten(row) && startStudied(db, subject, row.noteId, at)) started.push(row.noteId);
-      } else if (studiedStarts(db).has(row.noteId) && !takeBackStart(db, row.noteId, "studied")) kept += 1;
+        if (isWritten(db, row) && startStudied(db, subject, row.noteId, at)) started.push(row.noteId);
+      } else if (studiedStarts(db).has(row.noteId) && !markedAnywhere(db, row.noteId) && !takeBackStart(db, row.noteId, "studied")) kept += 1;
     }
     db.exec("COMMIT");
   } catch (e) {

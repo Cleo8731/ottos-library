@@ -50,7 +50,7 @@ export interface LibrarianApi {
   /** Marks a section of a course after its yes as studied before, or takes the mark back (studied.ts). */
   setStudiedBefore(subject: string, section: string, studied: boolean): Promise<void>;
   /** Marks one concept of a course after its yes as studied before, or takes the mark back; its section's other concepts stay as they are. */
-  setConceptStudiedBefore(subject: string, key: string, studied: boolean): Promise<void>;
+  setConceptStudiedBefore(subject: string, key: string, studied: boolean): Promise<CompleteFirstRunResult>;
   /** Sets whether a course made from the user's pages is learned in class, after its yes (in-class.ts). */
   setInClass(subject: string, inClass: boolean): Promise<void>;
   approvePlan(subject: string, part?: PlanPart): Promise<void>;

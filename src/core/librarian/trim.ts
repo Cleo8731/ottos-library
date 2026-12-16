@@ -28,7 +28,7 @@ What to keep and what to cut:
 - Cut what the general note already says: the general definition, the general example, the general traps, and the general reasons the idea matters.
 - Keep what is only about the older note's own course or setting: its own facts, its own example, its own traps, and the rules and details that hold only there. Keep the note's id, its title and its place in its course.
 - The trimmed note builds on the general note. Start it so the reader knows that: its first paragraph is the course's own statement of the idea, and the general note is listed in prerequisites. Link to the general note once, as [term](id), using the id you are given.
-- Keep the note's shape (a first paragraph, **Why it matters.**, **Definition.**, **Example.**, **Traps.**, **Related.**), each part now holding only what is specific. A part with nothing specific to say is one plain sentence that points to the general note.
+- Keep the note's shape (a first paragraph, **Why it matters.**, **Definition.**, **Example.**, **Traps.**), each part now holding only what is specific. A part with nothing specific to say is one plain sentence that points to the general note.
 
 Claims. Every anchored sentence of the older note rests on a claim, listed in the request. Keep a claim (with the same basis, copied exactly) for each anchored sentence you keep. Number the anchors c1, c2, c3 in order again, and give every anchor a claim and every claim an anchor. Do not invent a quote, and do not add a claim that rests on a source the older note did not cite, unless you read it with search_sources or read_source first. A sentence you write yourself has no anchor.
 

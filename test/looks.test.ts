@@ -22,6 +22,7 @@ const ALLOWED: Record<string, string> = {
   ".lesson-outline-item[aria-current=\"location\"]::before | width, height, margin": "the dot that marks the place in a lesson's outline is drawn in Reading Room only",
   ".lesson-outline | padding-left": "room for that dot",
   ".sources-card | padding": "a note's sources are a box in Reading Room and a plain column in Glass Workbench",
+  ".note-facts | padding": "a note's Metadata is a box under the Sources' box in Reading Room, and a plain column in Glass Workbench",
   ".excerpt-block | padding": "a source's own words are a box with a bar in Reading Room and a bar alone in Glass Workbench",
   ".skipped-bar | --skipped-drop": "the notice sits midway between the page's top and the question, and the title above it is this look's type",
 };

@@ -16,11 +16,11 @@ import { HoverNote } from "../HoverNote.tsx";
 import { ColumnName, RowButton } from "../TableParts.tsx";
 import { TickBox } from "../TickBox.tsx";
 import { useWork, WorkError } from "../WorkButton.tsx";
+import { saveConceptStudied } from "../library/note-tick.ts";
+import { studiedTip } from "./studied-tip.tsx";
 import { ICON } from "../icons.tsx";
 import { chapterRuns, type ChapterRun, type StudiedSectionView, type SubjectCourse } from "../../shared/courses.ts";
 import "./plan-yes.css";
-
-const STUDIED_TIP = "A ticked concept counts as known: no lesson, Review asks about it later, and Practice starts it partway up. Its note is still written.";
 
 /** The keys of the folds: a chapter's records that it is collapsed (chapters start open), a section's that it is open (sections start closed). */
 const chapterFold = (subject: string, key: string): string => `studied-before/${subject}/collapsed-chapter/${key}`;
@@ -69,7 +69,7 @@ export function StudiedSections({ course }: { course: SubjectCourse }) {
                 {chapters.length > 0 ? "Chapter / Section / Concept" : "Section / Concept"}
               </th>
               <th scope="col" className="plan-col-tick">
-                <ColumnName name="Studied before?" about="About: Studied before" tip={STUDIED_TIP} />
+                <ColumnName name="Studied before?" about="About: Studied before" tip={studiedTip()} />
               </th>
             </tr>
           </thead>
@@ -161,7 +161,7 @@ function SectionRows({ subject, section: s, busy, tick, inChapter = false }: Row
               )}
             </th>
             <td className="plan-tick">
-              <TickBox checked={c.studied} disabled={busy} label={`Studied before: ${c.title}`} onChange={(checked) => tick(() => window.otto.setConceptStudiedBefore(subject, c.key, checked))} />
+              <TickBox checked={c.studied} disabled={busy} label={`Studied before: ${c.title}`} onChange={(checked) => tick(() => saveConceptStudied(subject, c.key, checked))} />
             </td>
           </tr>
         ))}

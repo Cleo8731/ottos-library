@@ -98,7 +98,26 @@ export function meterFraction(progress: QuestionProgress, reached: number, block
 /** The room each margin needs beside the reading column (pixels, the left one's outline is the wider need); below it the margins fold into a row above the text. */
 export const MARGIN_MIN_PX = 190;
 
-/** True when the panel is too narrow to show both margins beside a column of the given width. */
-export function foldMargins(panelWidth: number, columnWidth: number): boolean {
-  return panelWidth < columnWidth + 2 * MARGIN_MIN_PX;
+/** True when the panel is too narrow to show both margins, each `marginMin` pixels wide, beside a column of the given width. */
+export function foldMargins(panelWidth: number, columnWidth: number, marginMin = MARGIN_MIN_PX): boolean {
+  return panelWidth < columnWidth + 2 * marginMin;
+}
+
+/**
+ * How far below the top of the scrolling box a part's top must come for the outline to mark it as the part being read
+ * (pixels). A press on the outline puts a part's top 24 px down (the parts' scroll margin), above this line, so the part
+ * pressed is also the part marked. A page's head (a note's title, course line and Studied before, about 180 px) keeps the
+ * first part below it, so a page that has not been scrolled marks its first part.
+ */
+export const READING_LINE_PX = 96;
+
+/**
+ * The part being read: the last part whose top has come up to the reading line; the first part while none has; the last
+ * part once the box is scrolled to its bottom, as the last parts may be too short ever to reach the line. Each part's top is
+ * measured from the top of the box, in order down the page. Null when there are no parts.
+ */
+export function readingAnchor(parts: readonly { anchor: string; top: number }[], atBottom: boolean, line = READING_LINE_PX): string | null {
+  if (parts.length === 0) return null;
+  if (atBottom) return parts.at(-1)?.anchor ?? null;
+  return (parts.filter((p) => p.top <= line).at(-1) ?? parts[0])?.anchor ?? null;
 }

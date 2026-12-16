@@ -416,6 +416,12 @@ export function lessonPace(lessons: number, days: number): { count: number; per:
 }
 
 /** What a plan's yes page shows: the course's own, or the plan for pages added later. */
+/** What a plan's yes sets writing at once (at-yes.ts): how many notes, and how many of them are of concepts ticked studied before. */
+export interface AtYesView {
+  total: number;
+  studied: number;
+}
+
 export interface PlanPartView {
   /** The plan's summary line. */
   summary: string | null;
@@ -432,6 +438,8 @@ export interface PlanPartView {
   refined: { summary: string; dropped: string[] } | null;
   /** What the app repaired in the planner's answer, as plain sentences; null when the answer passed as it was. */
   repairs: string[] | null;
+  /** What the yes sets writing at once; null when no plan waits for its yes. */
+  atYes: AtYesView | null;
   refine: RefineView;
 }
 
@@ -512,6 +520,8 @@ export interface ShellView {
   problem: string | null;
   /** Titles of the notes it waits for before it can be written; empty when it is not waiting. */
   waitingFor: string[];
+  /** The notes it waits for that could not be written: it is not written until each is written again or dropped. */
+  failedFirst: { id: string; title: string }[];
   /** The sentence that says why nothing is being written now (a pause or the usage stop), or null. */
   held: string | null;
 }

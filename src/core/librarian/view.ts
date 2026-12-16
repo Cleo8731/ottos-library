@@ -5,6 +5,7 @@ import type { NoteStore } from "../notes/store.ts";
 import type { SourceStore } from "../sources/store.ts";
 import type {
   AdditionView,
+  AtYesView,
   ConceptMark,
   ConceptView,
   CoursePlan,
@@ -38,7 +39,8 @@ import { dayNumber } from "../review/days.ts";
 import { readGoals, type GoalSetting } from "../review/inputs.ts";
 import { timetableNeeds } from "../timetable/view.ts";
 import { ownPageIds } from "../sources/own-pages.ts";
-import { conceptsOf } from "./plan.ts";
+import { writtenAtYes } from "./at-yes.ts";
+import { conceptsOf, conceptsToWrite } from "./plan.ts";
 import { aheadCount, dependenciesOf, NOTES_AHEAD, pendingNotes, waitingFor } from "./ahead.ts";
 import { notesAtOnce } from "./at-once.ts";
 import { courseSections } from "./sections.ts";
@@ -173,6 +175,28 @@ function planPartView(
   };
 }
 
+/**
+ * What a plan's yes sets writing at once (at-yes.ts), for the line beside the yes button. A concept counts as ticked studied before as
+ * the yes page shows it (studiedTick); a plan of pages added later goes after the course's own concepts, with their marks.
+ */
+function atYesOf(db: StudyDb, subject: string, plan: CoursePlan, edits: PlanEdits, part: PlanPart, inClass: boolean): AtYesView {
+  const ticks = new Map(plan.sections.flatMap((s) => s.concepts.map((c): [string, boolean] => [c.key, studiedTick(s, c.key, edits)])));
+  const others = planRows(db)
+    .filter((p) => p.status === "approved" && p.subject !== subject)
+    .map((p) => ({ subject: p.subject, rows: conceptRows(db, p.subject), forward: p.plan?.forwardLinks ?? [] }));
+  return writtenAtYes({
+    subject,
+    before: part === "more" ? conceptRows(db, subject) : [],
+    added: conceptsToWrite(plan, edits).map((concept) => ({ concept, studied: ticks.get(concept.key) ?? false })),
+    studiedBefore: part === "more" ? studiedConceptKeys(db, subject) : new Set(),
+    // The writer waits on the course plan's own forward links, also once a later plan has its yes.
+    forward: planRow(db, subject)?.plan?.forwardLinks ?? [],
+    others,
+    started: startedNoteIds(db),
+    inClass,
+  });
+}
+
 /** A course's sections after its yes, each with whether its concepts count as studied before (studied.ts). */
 /** The nearest goal with a date ahead that is ticked for the course; a goal whose day is today leaves no day to study in. */
 function nearestGoalDate(goals: readonly GoalSetting[], subject: string, today: string): GoalDate | null {
@@ -200,9 +224,11 @@ function studiedSectionsView(db: StudyDb, subject: string): StudiedSectionView[]
   });
 }
 
-function moreView(db: StudyDb, more: MoreRow, sources: SourceStore | undefined, course: ReadonlyMap<string, string>): MoreCourse {
+function moreView(db: StudyDb, more: MoreRow, sources: SourceStore | undefined, course: ReadonlyMap<string, string>, inClass: boolean): MoreCourse {
   const ready = more.status === "ready" && more.plan !== null;
-  const part = ready ? planPartView(more.plan as CoursePlan, more.edits, sources, course, more.marks, more.repairs, splitSources(db, more.plan as CoursePlan)) : { sections: [], additions: [], unsure: [], splits: [], refined: null, repairs: null };
+  const part = ready
+    ? { ...planPartView(more.plan as CoursePlan, more.edits, sources, course, more.marks, more.repairs, splitSources(db, more.plan as CoursePlan)), atYes: atYesOf(db, more.subject, more.plan as CoursePlan, more.edits, "more", inClass) }
+    : { sections: [], additions: [], unsure: [], splits: [], refined: null, repairs: null, atYes: null };
   return {
     stage: more.status as MoreStage,
     note: more.status === "queued" && more.note === null ? plannerWaitNote(db) : more.note,
@@ -312,14 +338,18 @@ export function coursesView(db: StudyDb, sources?: SourceStore, _notes?: NoteSto
   const subjects: SubjectCourse[] = planRows(db).map((plan) => {
     const rows = all.filter((r) => r.subject === plan.subject);
     const forward = plan.plan?.forwardLinks ?? [];
-    const part = plan.status === "ready" && plan.plan !== null ? planPartView(plan.plan, plan.edits, sources, new Map(), plan.marks, plan.repairs, splitSources(db, plan.plan)) : { sections: [], additions: [], unsure: [], splits: [], refined: null, repairs: null };
+    const inClass = info.get(plan.subject)?.in_class === 1;
+    const part =
+      plan.status === "ready" && plan.plan !== null
+        ? { ...planPartView(plan.plan, plan.edits, sources, new Map(), plan.marks, plan.repairs, splitSources(db, plan.plan)), atYes: atYesOf(db, plan.subject, plan.plan, plan.edits, "course", inClass) }
+        : { sections: [], additions: [], unsure: [], splits: [], refined: null, repairs: null, atYes: null };
     const more = openMore(db, plan.subject);
     return {
       code: plan.subject,
       name: info.get(plan.subject)?.name ?? plan.subject,
       order: info.get(plan.subject)?.order ?? subjectRows.length,
       mode: info.get(plan.subject)?.mode ?? "taught",
-      inClass: info.get(plan.subject)?.in_class === 1,
+      inClass,
       stage: stageOf(plan, rows),
       note: plan.status === "queued" && plan.note === null ? plannerWaitNote(db) : plan.note,
       summary: plan.plan?.summary ?? null,
@@ -329,10 +359,10 @@ export function coursesView(db: StudyDb, sources?: SourceStore, _notes?: NoteSto
       ahead: plan.status === "approved" ? aheadCount(rows, started) : 0,
       writtenUnstarted: plan.status === "approved" ? rows.filter((r) => r.status === "done" && !started.has(r.noteId)).length : 0,
       studiedSections: plan.status === "approved" ? studiedSectionsView(db, plan.subject) : [],
-      keepAhead: info.get(plan.subject)?.in_class === 1 ? null : NOTES_AHEAD,
-      goalDate: info.get(plan.subject)?.in_class === 1 ? null : nearestGoalDate(goals, plan.subject, today),
+      keepAhead: inClass ? null : NOTES_AHEAD,
+      goalDate: inClass ? null : nearestGoalDate(goals, plan.subject, today),
       refine: refineView(db, sources, plan.subject, "course"),
-      more: more === null ? null : moreView(db, more, sources, new Map(rows.map((r) => [r.key, r.title]))),
+      more: more === null ? null : moreView(db, more, sources, new Map(rows.map((r) => [r.key, r.title])), inClass),
       materials: sources === undefined ? NO_MATERIAL_NEEDS : materialNeeds(db, sources, plan.subject, sorting),
       timetable: timetableNeeds(db, plan.subject, today),
     };

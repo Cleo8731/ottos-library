@@ -889,7 +889,9 @@ async function formulaNotes(): Promise<void> {
 
 /**
  * Figures in a sample note (the note on consistent hashing): one drawn, one not drawn yet and one that could not be drawn, so
- * the note's reader shows each state. The drawing is a figure from the drawing test of 2026-12-12, on an invented example.
+ * the note's reader shows each state. The drawing is a figure from the drawing test of 2026-12-12, on an invented example. The
+ * note is written in the note writer's order of parts (core/librarian/writer.ts), so its page shows an outline and the breaks
+ * between parts.
  */
 async function figures(): Promise<void> {
   const db = openDummy();
@@ -898,14 +900,19 @@ async function figures(): Promise<void> {
   const note = parseNote(readFileSync(notePath(studyDir, id), "utf8"));
   const example =
     "**Example.** A ring has positions 0 to 359. Server S1 is at 40, S2 at 130, S3 at 220 and S4 at 310. Key k1 at 10 belongs to S1, k2 at 75 to S2, k3 at 140 and k4 at 200 to S3, and k5 at 250 to S4. Key k6 at 330 passes 359, starts again at 0 and reaches S1 at 40.";
+  const [opening, ...rest] = note.body.trim().split("\n\n");
   const body = [
-    note.body.trim(),
+    `${opening} It holds when servers and keys are hashed onto one ring; it does not even out the load by itself.`,
+    "**Why it matters.** A cache or a database that grows one server at a time keeps almost all of its data where it is.",
+    `**Definition.** ${rest.join("\n\n")}`,
     example,
     "![The ring with four servers and six keys, each key joined to the next server clockwise](figure:f1)",
     "When S2 leaves, only the keys between S1 and S2 move, and they move to S3.",
     "![The same ring after S2 has left](figure:f2)",
     "A server with more room can take several places on the ring, so that it gets a larger share of the keys.",
     "![A ring where one server holds three places](figure:f3)",
+    "**Key insight.** A key's server depends only on its neighbours on the ring, so a change touches one stretch of it.",
+    "**Traps.**\n- Thinking the keys spread evenly by themselves. Correction: give each server several places on the ring.\n- Hashing servers and keys with different functions. Correction: both must land on the same ring.",
   ].join("\n\n");
   writeFileSync(notePath(studyDir, id), serializeNote({ ...note, body }), "utf8");
   const file: FiguresFile = {

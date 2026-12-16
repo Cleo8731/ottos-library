@@ -59,6 +59,12 @@
   border-top-color: var(--ink);
 }
 
+/* On a note page the lines between its parts are the same quiet line as the one under the title (the user, 2026-12-16), so no line
+   below the text stands out more than the first. */
+:root[data-theme="reading-room"] .reader-section.label-block {
+  border-top-color: var(--edge);
+}
+
 /* ---- The lesson's boxes ---- */
 
 /* A kind's label is small capitals in the box's colour; its title is the title font in ink. */
@@ -198,7 +204,7 @@
 
 /* ---- The Library ---- */
 
-:root[data-theme="reading-room"] .note-link {
+:root[data-theme="reading-room"] :is(.note-link, .note-step) {
   color: var(--note-link);
   text-decoration-color: color-mix(in srgb, var(--note-link) 50%, transparent);
 }
@@ -239,6 +245,41 @@
   letter-spacing: 0;
 }
 
+/* In the margin, the Metadata is a box of the Sources' shape in the page's own colours (blue is for sources), its name set as the
+   Sources' is, in ink. At the page's end, in one column, it is a group of the page like Connections: on the same quiet line, with a
+   group's heading. */
+:root[data-theme="reading-room"] .note-facts {
+  padding: var(--s4);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--raised);
+}
+
+:root[data-theme="reading-room"] :is(.note-facts, .reader-outline) h2.label {
+  font: 600 var(--fs-2) / 1.3 var(--sans);
+  letter-spacing: 0;
+}
+
+/* The note's outline stands on the same quiet line as the note page's other lines. */
+:root[data-theme="reading-room"] .reader-outline .label-block {
+  border-top-color: var(--edge);
+}
+
+@container (max-width: 1000px) {
+  :root[data-theme="reading-room"] .note-facts {
+    padding: var(--s3) 0 0;
+    border-width: 1px 0 0;
+    border-color: var(--edge);
+    border-radius: 0;
+    background: none;
+  }
+
+  :root[data-theme="reading-room"] .note-facts h2.label {
+    font: 500 var(--fs-5) / 1.2 var(--serif);
+    letter-spacing: -0.005em;
+  }
+}
+
 /* ---- The reading cue ---- */
 
 /* A saved source's number is a faint blue chip. [?] (the writer's own knowledge) and [calc] (worked out by code) are not
@@ -261,13 +302,9 @@
   color: var(--cite-ink);
 }
 
-/* A margin's small labels and a note's groups: the lesson's margin has hairlines, the note's Connections a rule in the colour of a link to a note. */
+/* A lesson margin's small labels are parted by hairlines. */
 :root[data-theme="reading-room"] .lesson-margin .label-block {
   border-top-color: var(--hair);
-}
-
-:root[data-theme="reading-room"] .reader-section.label-block {
-  border-top-color: var(--note-link);
 }
 
 /* ---- Learn: the outline marks the place with a dot and the accent, not a tinted row ---- */

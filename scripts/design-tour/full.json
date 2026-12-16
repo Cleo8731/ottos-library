@@ -167,9 +167,9 @@
   "wait": 900
  },
  {
-  "name": "library-note-why",
-  "about": "'Why this note is here' opened",
-  "js": "const d=document.querySelector('details.why'); if(d){ toMiddle(d); d.querySelector('summary').click(); await sleep(500);}",
+  "name": "library-note-metadata",
+  "about": "The note's Metadata under its Sources: the day and time it was written, the model and the effort",
+  "js": "const s=document.querySelector('.note-facts'); if(s) toMiddle(s); await sleep(400)",
   "wait": 900
  },
  {

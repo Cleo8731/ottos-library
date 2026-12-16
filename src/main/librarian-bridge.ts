@@ -168,28 +168,28 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
     }
   };
   ipcMain.handle(CH.setConceptDepth, (_e, subject: unknown, key: unknown, depth: unknown, part: unknown) => {
-    if (isText(subject, 4) && isText(key, 60) && DEPTHS.includes(depth as Depth)) guarded(() => librarian.setDepth(subject, key, depth as Depth, partOf(part)));
+    if (isText(subject, 4) && isText(key) && DEPTHS.includes(depth as Depth)) guarded(() => librarian.setDepth(subject, key, depth as Depth, partOf(part)));
   });
   ipcMain.handle(CH.setConceptDropped, (_e, subject: unknown, key: unknown, dropped: unknown, part: unknown) => {
-    if (isText(subject, 4) && isText(key, 60) && typeof dropped === "boolean") guarded(() => librarian.setDropped(subject, key, dropped, partOf(part)));
+    if (isText(subject, 4) && isText(key) && typeof dropped === "boolean") guarded(() => librarian.setDropped(subject, key, dropped, partOf(part)));
   });
   ipcMain.handle(CH.setSectionDropped, (_e, subject: unknown, section: unknown, dropped: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(section, 300) && typeof dropped === "boolean") guarded(() => librarian.setSectionDropped(subject, section, dropped, partOf(part)));
   });
   ipcMain.handle(CH.setAdditionTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
-    if (isText(subject, 4) && isText(key, 60) && typeof ticked === "boolean") guarded(() => librarian.setAdded(subject, key, ticked, partOf(part)));
+    if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setAdded(subject, key, ticked, partOf(part)));
   });
   ipcMain.handle(CH.setSplit, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
-    if (isText(subject, 4) && isText(key, 60) && typeof ticked === "boolean") guarded(() => librarian.setSplit(subject, key, ticked, partOf(part)));
+    if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setSplit(subject, key, ticked, partOf(part)));
   });
   ipcMain.handle(CH.setUnsureTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
-    if (isText(subject, 4) && isText(key, 60) && typeof ticked === "boolean") guarded(() => librarian.setUnsureTicked(subject, key, ticked, partOf(part)));
+    if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setUnsureTicked(subject, key, ticked, partOf(part)));
   });
   ipcMain.handle(CH.setStudiedTicked, (_e, subject: unknown, section: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(section, 300) && typeof ticked === "boolean") guarded(() => librarian.setStudiedTicked(subject, section, ticked, partOf(part)));
   });
   ipcMain.handle(CH.setConceptStudiedTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
-    if (isText(subject, 4) && isText(key, 60) && typeof ticked === "boolean") guarded(() => librarian.setConceptStudiedTicked(subject, key, ticked, partOf(part)));
+    if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setConceptStudiedTicked(subject, key, ticked, partOf(part)));
   });
   ipcMain.handle(CH.setAllStudiedTicked, (_e, subject: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && typeof ticked === "boolean") guarded(() => librarian.setAllStudiedTicked(subject, ticked, partOf(part)));
@@ -197,8 +197,16 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
   ipcMain.handle(CH.setStudiedBefore, (_e, subject: unknown, section: unknown, studied: unknown) => {
     if (isText(subject, 4) && isText(section, 300) && typeof studied === "boolean") guarded(() => librarian.setStudiedBefore(subject, section, studied));
   });
-  ipcMain.handle(CH.setConceptStudiedBefore, (_e, subject: unknown, key: unknown, studied: unknown) => {
-    if (isText(subject, 4) && isText(key, 60) && typeof studied === "boolean") guarded(() => librarian.setConceptStudiedBefore(subject, key, studied));
+  // A tick's save says whether it worked, so the box never shows a tick that was not kept. A plan's keys have no length of their own; the
+  // default of 200 characters only turns away what is not a key.
+  ipcMain.handle(CH.setConceptStudiedBefore, (_e, subject: unknown, key: unknown, studied: unknown): CompleteFirstRunResult => {
+    if (!isText(subject, 4) || !isText(key) || typeof studied !== "boolean") return { ok: false, reason: "The tick was not sent as a course, a concept and a yes or no." };
+    try {
+      const reason = librarian.setConceptStudiedBefore(subject, key, studied);
+      return reason === null ? { ok: true } : { ok: false, reason };
+    } catch (e) {
+      return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    }
   });
   ipcMain.handle(CH.setInClass, (_e, subject: unknown, inClass: unknown) => {
     if (isText(subject, 4) && typeof inClass === "boolean") guarded(() => librarian.setInClass(subject, inClass));
@@ -229,13 +237,13 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
     if (isText(subject, 4)) guarded(() => librarian.dismissRefine(subject, partOf(part)));
   });
   ipcMain.handle(CH.retryNote, (_e, subject: unknown, key: unknown) => {
-    if (isText(subject, 4) && isText(key, 60)) guarded(() => librarian.retryNote(subject, key));
+    if (isText(subject, 4) && isText(key)) guarded(() => librarian.retryNote(subject, key));
   });
   ipcMain.handle(CH.dropNote, (_e, subject: unknown, key: unknown) => {
-    if (isText(subject, 4) && isText(key, 60)) guarded(() => librarian.dropNote(subject, key));
+    if (isText(subject, 4) && isText(key)) guarded(() => librarian.dropNote(subject, key));
   });
   ipcMain.handle(CH.writeNow, (_e, subject: unknown, key: unknown) => {
-    if (isText(subject, 4) && isText(key, 60)) guarded(() => librarian.writeNow(subject, key));
+    if (isText(subject, 4) && isText(key)) guarded(() => librarian.writeNow(subject, key));
   });
   ipcMain.handle(CH.writeMore, (_e, subject: unknown, count: unknown, atOnce: unknown) => {
     if (isText(subject, 4) && typeof count === "number" && Number.isInteger(count) && count >= 1 && isAtOnce(atOnce)) guarded(() => librarian.writeMore(subject, count, atOnce));

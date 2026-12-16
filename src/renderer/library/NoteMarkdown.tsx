@@ -18,6 +18,7 @@ import { mathTails, mathTies } from "../math-ties.ts";
 import { claimRuns } from "./claim-runs.ts";
 import { onlyFigure } from "../figures/FiguresOf.tsx";
 import { NoteFigure } from "./NoteFigure.tsx";
+import type { NotePart } from "./note-parts.ts";
 import "katex/dist/katex.min.css";
 
 /** Where an id is found inside plain text. */
@@ -77,6 +78,11 @@ interface Props {
   figures?: readonly FigureView[];
   /** The note the figures are of; a figure is drawn only when both are given. */
   noteId?: string;
+  /**
+   * The note's parts (note-parts.ts). With two or more, each part is drawn in a section of its own, with the id the page's outline
+   * scrolls to, and a break of three dots stands between two parts (library.css).
+   */
+  parts?: readonly NotePart[];
 }
 
 /** The small superscript for a claim: its source's number, "=" for a computed one, "∴" for one reasoned from others, "?" for a disputed one. */
@@ -93,18 +99,18 @@ function refLabel(mark: ClaimMark, sourceNumbers: ReadonlyMap<string, number>): 
   }
 }
 
-export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumbers = new Map(), onClaim, activeClaim = null, inline = false, figures, noteId }: Props) {
+export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumbers = new Map(), onClaim, activeClaim = null, inline = false, figures, noteId, parts }: Props) {
   const byId = new Map(marks.map((m) => [m.id, m]));
   /** A figure's line as the figure; nothing where the note's figures were not given or the note's file does not list it. */
   const figureOf = (figureId: string): ReactNode => {
     const figure = figures?.find((f) => f.id === figureId);
     return figure === undefined || noteId === undefined ? null : <NoteFigure owner={noteId} figure={figure} />;
   };
-  // The claim fences go in first, since they are placed by positions in the note's own text; then each $ that is money gets its backslash.
-  const text = escapeMoneyDollars(withClaimRuns(body, marks));
   // Claim runs (a sentence a source backs, told apart by its number; both kinds are in ink) exist only in a note that has claims.
   const runs = marks.length === 0 ? [] : [claimRuns({ tones: new Map(marks.map((m) => [m.id, m.tone])), active: activeClaim })];
-  const drawn = (
+  // The claim fences go in first, since they are placed by positions in the text's own words; then each $ that is money gets its
+  // backslash. A part's text holds its own claims' anchors, so a part is fenced on its own.
+  const draw = (markdown: string): ReactNode => (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkMath, linkNoteIds(known), ...runs, mathTies]}
       rehypePlugins={[[rehypeKatex, { throwOnError: false }], mathTails, [rehypeHighlight, { detect: false }]]}
@@ -174,8 +180,18 @@ export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumber
         },
       }}
     >
-      {text}
+      {escapeMoneyDollars(withClaimRuns(markdown, marks))}
     </ReactMarkdown>
   );
-  return inline ? <span className="note-inline">{drawn}</span> : <div className="prose">{drawn}</div>;
+  if (inline) return <span className="note-inline">{draw(body)}</span>;
+  if (parts === undefined || parts.length < 2) return <div className="prose">{draw(body)}</div>;
+  return (
+    <div className="prose">
+      {parts.map((part) => (
+        <section key={part.anchor} id={part.anchor} className="note-part" aria-label={part.name}>
+          {draw(part.text)}
+        </section>
+      ))}
+    </div>
+  );
 }

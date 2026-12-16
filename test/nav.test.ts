@@ -3,7 +3,7 @@
 // bar opens a page (openView) or a page says where it is (reportAt).
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { goBack, goForward, navPlaces, navState, noteGesture, openView, placeIsOver, reportAt, resetNav, wantedPlace } from "../src/renderer/nav.ts";
+import { goBack, goForward, navPlaces, navState, noteGesture, openView, placeIsOver, reportAt, resetNav, stepInPlace, wantedPlace } from "../src/renderer/nav.ts";
 import { loadSidebar, setSidebarCollapsed } from "../src/renderer/sidebar-store.ts";
 import type { View } from "../src/shared/api.ts";
 
@@ -55,6 +55,35 @@ test("each press on a side bar entry adds a place, and Back and Forward move thr
   goForward();
   goForward();
   assert.deepEqual(list(), ["home", "library", "[practice]"], "Forward at the last place does nothing");
+});
+
+test("steps through a course's notes take one entry, so one Back leaves them all, and they drop the places ahead", () => {
+  press("library");
+  inPage("library", "course");
+  inPage("library", "note-1");
+  const step = (at: string): void => {
+    noteGesture();
+    stepInPlace();
+    reportAt("library", at);
+  };
+  step("note-2");
+  step("note-3");
+  assert.deepEqual(list(), ["home", "library", "library:course", "[library:note-3]"]);
+  noteGesture();
+  goBack();
+  assert.deepEqual(list(), ["home", "library", "[library:course]", "library:note-3"], "Back lands where the run began");
+  noteGesture();
+  goForward();
+  // A link in the note opens another note as a place of its own; after Back, a step leaves that link's place behind.
+  inPage("library", "linked");
+  noteGesture();
+  goBack();
+  step("note-4");
+  assert.deepEqual(list(), ["home", "library", "library:course", "[library:note-4]"]);
+  assert.equal(navState().canForward, false);
+  // A press that is not a step adds a place as before.
+  inPage("library", "other");
+  assert.deepEqual(list(), ["home", "library", "library:course", "library:note-4", "[library:other]"]);
 });
 
 test("a place inside a page is a step of its own", () => {

@@ -6,9 +6,11 @@
 //   nothing is nested under it.
 // - FloatTip: a "?" like HelpTip's, for the head of a table that stays in view while the page scrolls, and for the place to drop
 //   files (FileDrop.tsx), which stands in the middle of a page or of a narrow pane.
+// - useHoverTip: the same words for any element of a bar that stays in view, such as a note page's links to the course's previous
+//   and next notes, whose tip names the note in full.
 //
-// The words open under their owner, or over it when it is near the bottom of the window. Scrolling puts them away, since the owner
-// moves and the words would not.
+// The words open under their owner, or over it when it is near the bottom of the window. Scrolling or resizing the window puts them
+// away, since the owner moves and the words would not; so does Escape, wherever the keyboard is.
 import { CircleQuestionMark } from "lucide-react";
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -32,7 +34,7 @@ interface Owner {
 }
 
 /** Where the words are drawn, once they show, and the handlers for their owner. `rest` is how long the pointer rests before they show. */
-function useFloat(rest: number): { place: CSSProperties | null; owner: Owner } {
+function useFloat(rest: number): { place: CSSProperties | null; owner: Owner; hide: () => void } {
   const [place, setPlace] = useState<CSSProperties | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
@@ -52,13 +54,23 @@ function useFloat(rest: number): { place: CSSProperties | null; owner: Owner } {
   useEffect(() => {
     if (place === null) return undefined;
     const away = (): void => setPlace(null);
+    const escape = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") setPlace(null);
+    };
     window.addEventListener("scroll", away, true);
-    return () => window.removeEventListener("scroll", away, true);
+    window.addEventListener("resize", away);
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("scroll", away, true);
+      window.removeEventListener("resize", away);
+      window.removeEventListener("keydown", escape);
+    };
   }, [place]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   return {
     place,
+    hide,
     owner: {
       onMouseEnter: (e) => show(e.currentTarget, rest),
       onMouseLeave: hide,
@@ -110,6 +122,16 @@ export function HoverNote({ note, children, className }: NoteProps): ReactElemen
       </Words>
     </>
   );
+}
+
+/**
+ * Window-placed words for any element: spread `owner` on it, give it `aria-describedby={id}`, and draw `words` beside it. `hide`
+ * puts the words away, as a press that changes what the element leads to should.
+ */
+export function useHoverTip(tip: ReactNode): { owner: Owner; id: string; words: ReactElement; hide: () => void } {
+  const id = useId();
+  const { place, owner, hide } = useFloat(REST_MS);
+  return { owner, id, hide, words: <Words id={id} place={place}>{tip}</Words> };
 }
 
 interface TipProps {

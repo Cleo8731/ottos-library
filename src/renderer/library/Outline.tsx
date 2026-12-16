@@ -72,6 +72,7 @@ export function Outline({ courses, outline, tools, practice, at, chosen, dotOf, 
             tools={tools?.subjects.find((t) => t.subject === course.code) ?? null}
             practice={practice?.subjects.find((p) => p.subject === course.code) ?? null}
             pause={courses.pause}
+            writing={writingNow(course, courses)}
             chosen={chosen}
             dotOf={dotOf}
             {...actions}
@@ -130,6 +131,28 @@ interface ListProps extends Pick<OutlineActions, "onAt" | "onAdd"> {
 }
 
 /**
+ * Whether the app is writing one of the course's notes now, or starts one at once: a note free to start, while nothing is paused and
+ * the writer has room for one more (CoursesView.atOnce). A failed note, a note that waits on one not written, and a note that waits for
+ * another course's notes to finish turn nothing: the course's "writing" stage alone also covers those, and the mark would turn while
+ * nothing runs. A note being written turns it even in a pause, since a note the user asked for may pass the usage stop.
+ */
+function writingNow(course: SubjectCourse, courses: CoursesView): boolean {
+  if (course.queue.some((item) => item.status === "writing")) return true;
+  const writing = courses.subjects.reduce((n, c) => n + c.queue.filter((item) => item.status === "writing").length, 0);
+  return courses.pause === null && writing < courses.atOnce && course.queue.some((item) => item.status === "queued" && item.waitingFor.length === 0);
+}
+
+/** The turning mark beside work that runs, with its meaning in words for a screen reader (the icon itself is hidden from one). */
+function Working({ words }: { words: string }) {
+  return (
+    <>
+      <LoaderCircle {...ICON} size={14} className="spin" />
+      <span className="visually-hidden">{words}</span>
+    </>
+  );
+}
+
+/**
  * Every course, one line each: its colour, its name, and in brackets how many notes it has (the ones written; none before its
  * plan is confirmed). A line is washed in the colour of Home's banner for the course while the course needs the user, and
  * carries a turning mark while the app works on it; what waits is said on the course's own page, which a press opens.
@@ -159,7 +182,7 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
               tools?.subjects.find((t) => t.subject === course.code) ?? null,
               practice?.subjects.find((p) => p.subject === course.code) ?? null,
             );
-            const working = !paused && (course.stage === "planning" || course.stage === "writing" || (course.stage !== "ready" && course.more?.stage === "planning"));
+            const working = writingNow(course, courses) || (!paused && (course.stage === "planning" || (course.stage !== "ready" && course.more?.stage === "planning")));
             return (
               <li key={course.code} style={colourOf(course)}>
                 <button type="button" className="lib-course-line" data-course={course.code} data-drop-course={course.code} data-waits={waits?.kind} title={waits?.text} onClick={() => onAt({ kind: "course", code: course.code })}>
@@ -168,7 +191,7 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
                   {count !== null && <span className="lib-count">({count})</span>}
                   {waits !== null && <span className="visually-hidden">. {waits.text}</span>}
                   <span className="end">
-                    {working && <LoaderCircle {...ICON} size={14} className="spin" aria-label="The app is working on this course" />}
+                    {working && <Working words=". The app is working on this course" />}
                     <ChevronRight {...ICON} size={16} className="go" />
                   </span>
                 </button>
@@ -198,8 +221,10 @@ interface CourseProps extends OutlineActions {
   sections: readonly OutlineSection[];
   tools: SubjectToolsView | null;
   practice: SubjectPracticeView | null;
-  /** Why the app's work is paused; null while it is not. Nothing turns while it is. */
+  /** Why the app's work is paused; null while it is not. Planning does not turn while it is. */
   pause: LibrarianPause | null;
+  /** Whether one of the course's notes is being written, or starts at once (writingNow). */
+  writing: boolean;
   chosen: Chosen | null;
   dotOf: (id: string) => string;
 }
@@ -209,7 +234,7 @@ interface CourseProps extends OutlineActions {
  * do, as a line; each thing that waits for them, as a banner with the button that opens the page that answers it), then its
  * sections.
  */
-function CourseSide({ course, sections, tools, practice, pause, chosen, dotOf, ...actions }: CourseProps) {
+function CourseSide({ course, sections, tools, practice, pause, writing, chosen, dotOf, ...actions }: CourseProps) {
   const confirmed = WRITING_STAGES.has(course.stage);
   const counts = noteCounts(sections);
   const failed = failedNotes(course);
@@ -219,11 +244,11 @@ function CourseSide({ course, sections, tools, practice, pause, chosen, dotOf, .
   const more = course.stage === "ready" ? null : (course.more ?? null);
   const working: { text: string; turns: boolean }[] = [];
   if (course.stage === "queued") working.push({ text: course.note ?? "Waiting to be planned.", turns: false });
-  if (course.stage === "planning") working.push({ text: "The app is planning this course. This takes a few minutes.", turns: true });
+  if (course.stage === "planning") working.push({ text: "The app is planning this course. This takes a few minutes.", turns: !paused });
   if (more?.stage === "queued") working.push({ text: more.note ?? "New concepts for this course are waiting to be planned.", turns: false });
-  if (more?.stage === "planning") working.push({ text: "The app is planning new concepts for this course.", turns: true });
+  if (more?.stage === "planning") working.push({ text: "The app is planning new concepts for this course.", turns: !paused });
   // The count after the name is of the notes written, so the rest are said here; the mark turns while the app writes them.
-  if (counts.notYet > 0) working.push({ text: `${counts.notYet} ${counts.notYet === 1 ? "note" : "notes"} not written yet`, turns: course.stage === "writing" });
+  if (counts.notYet > 0) working.push({ text: `${counts.notYet} ${counts.notYet === 1 ? "note" : "notes"} not written yet`, turns: writing });
   const banner = (need: Need): React.ReactNode => (
     <Banner key={`${need.page}/${need.text}`} text={need.text} why={need.why} kind={need.kind} button="Open" onOpen={() => actions.onPage(course.code, need.page)} />
   );
@@ -241,7 +266,7 @@ function CourseSide({ course, sections, tools, practice, pause, chosen, dotOf, .
       <div className="lib-tree-scroll" data-course={course.code}>
         {working.map((line) => (
           <p key={line.text} className="lib-working">
-            {line.turns && !paused && <LoaderCircle {...ICON} size={14} className="spin" aria-hidden="true" />}
+            {line.turns && <LoaderCircle {...ICON} size={14} className="spin" />}
             {line.text}
           </p>
         ))}

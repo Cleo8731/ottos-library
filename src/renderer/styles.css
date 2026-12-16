@@ -569,7 +569,7 @@
   --term-mark: color-mix(in srgb, #6a3e7f 12%, transparent);
   --cite-bg: color-mix(in srgb, #38567f 11%, transparent);
   --cite-ink: #38567f; /* slate blue: a source number */
-  --note-link: #38567f; /* the same slate blue: a link from one note to another, and the rule over a note's Connections */
+  --note-link: #38567f; /* the same slate blue: a link from one note to another */
   --mark: color-mix(in srgb, #38567f 14%, var(--paper));
   --tok-kw: #211c17;
   --tok-num: #211c17;
@@ -2099,7 +2099,7 @@ input[type="radio"]:disabled:checked {
 /* ---- Text links ----
    A link or a button that looks like one: the accent colour (Reading Room: ink) in the medium weight. Glass Workbench
    underlines it on hover; Reading Room always draws a thin line under it. */
-:is(.settings-default, .practice-link, .link-button, .note-link, .item-problem a, .item-result a, .practice-holder a, .settings-tabpanel a, .first-run-card a) {
+:is(.settings-default, .practice-link, .link-button, .note-link, .note-step, .item-problem a, .item-result a, .practice-holder a, .settings-tabpanel a, .first-run-card a) {
   color: var(--link);
   font-weight: 500;
   text-decoration: var(--link-line);
@@ -2110,7 +2110,7 @@ input[type="radio"]:disabled:checked {
   transition: text-decoration-color var(--dur) var(--ease);
 }
 
-:is(.settings-default, .practice-link, .link-button, .note-link, .item-problem a, .item-result a, .practice-holder a, .settings-tabpanel a, .first-run-card a):hover:not(:disabled) {
+:is(.settings-default, .practice-link, .link-button, .note-link, .note-step, .item-problem a, .item-result a, .practice-holder a, .settings-tabpanel a, .first-run-card a):hover:not(:disabled) {
   text-decoration: underline;
   text-decoration-color: currentColor;
 }

@@ -6,11 +6,11 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { openDbFile } from "../src/core/db.ts";
 import { MIGRATIONS } from "../src/core/migrations.ts";
-import { NOTES_AHEAD, shellsToRelease } from "../src/core/librarian/ahead.ts";
+import { NOTES_AHEAD, notesNeeded, shellsQueuedNotesNeed, shellsToRelease } from "../src/core/librarian/ahead.ts";
 import { isAtOnce, notesAtOnce, WRITE_CONCURRENCY } from "../src/core/librarian/at-once.ts";
 import { Librarian } from "../src/core/librarian/librarian.ts";
 import { mergedHits, searchShells, shellNotes, shellView } from "../src/core/librarian/shells.ts";
-import { conceptRows, setPause } from "../src/core/librarian/state.ts";
+import { conceptRows, setConceptState, setPause } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import { advancedOptions, isLessonsAhead, setClassLessonsAhead, setLessonsAhead } from "../src/core/options.ts";
 import { writingMinutes, type CoursePlan, type PlanConcept } from "../src/shared/courses.ts";
@@ -114,6 +114,22 @@ test("Write now puts a shell, with the shells it builds on, at the front of the 
     assert.deepEqual(f.calls, ["write:cd-21", "write:cd-22", "write:cd-23"]);
     assert.equal(f.notes.read("cd-23")?.title, "Concept 23");
     assert.equal(statuses(f).filter((s) => s === "shell").length, 12, "the ten ahead stay, and nothing else was released");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a concept ticked as studied before is written with the shells it builds on, so its course finishes writing", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    f.calls.length = 0;
+    // c23 is the third of its chain: its note is written for the user to look over, and c21 and c22 come first.
+    f.librarian.setConceptStudiedBefore("cd", "c23", true);
+    await f.librarian.idle();
+    assert.deepEqual(f.calls, ["write:cd-21", "write:cd-22", "write:cd-23"]);
+    assert.equal(statuses(f).filter((s) => s === "queued").length, 0, "nothing is left waiting");
+    assert.equal(subject(f, "cd").stage, "ahead");
   } finally {
     f.dispose();
   }
@@ -262,6 +278,23 @@ test("a pause holds a note that was asked for, and the reader's view says so", a
   }
 });
 
+test("a note not written yet names the note that could not be written which it waits on, however far down", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    // c21 could not be written; c22 builds on it and waits its turn; c23 builds on c22, and c24 on c23. c20 is in the chain before.
+    setConceptState(f.study.db, "cd", "c21", { status: "failed", problem: "The model did not answer." }, new Date("2026-11-24T20:00:00.000Z"));
+    setConceptState(f.study.db, "cd", "c22", { status: "queued" }, new Date("2026-11-24T20:00:00.000Z"));
+    const none = new Set<string>();
+    const failedFirst = (id: string) => shellView(f.study.db, id, none)?.failedFirst.map((n) => n.id);
+    assert.deepEqual(failedFirst("cd-22"), ["cd-21"]);
+    assert.deepEqual(failedFirst("cd-24"), ["cd-21"], "two notes down the chain");
+    assert.deepEqual(failedFirst("cd-20"), []);
+  } finally {
+    f.dispose();
+  }
+});
+
 test("shells are in the graph with the plan's links, and a written note's link to a shell is drawn", async () => {
   const f = await fixture(big(25), options);
   try {
@@ -350,6 +383,62 @@ test("the ten ahead are counted from where the user is: released shells bring th
   assert.deepEqual(shellsToRelease(rows, new Set(["cd-01"]), []), ["k10", "k14", "k11"]);
   assert.deepEqual(shellsToRelease(rows, new Set(), []), ["k10"]);
   assert.deepEqual(shellsToRelease(rows, new Set(["cd-01", "cd-02", "cd-03", "cd-04"]), []), ["k10", "k14", "k11", "k12", "k13"]);
+});
+
+test("a queued note never waits on a shell: the shells it builds on are released, in its course and in a course whose note it reuses", () => {
+  const row = (subject: string, n: number, status: string, prerequisites: string[] = [], noteId = `${subject}-${String(n).padStart(2, "0")}`) => ({
+    subject,
+    key: `${subject}${n}`,
+    noteId,
+    position: n,
+    title: `${subject.toUpperCase()}${n}`,
+    depth: "Understand",
+    depthReason: "",
+    entry: { prerequisites, kindOf: null },
+    status,
+    attempts: 0,
+    problem: null,
+    urgent: 0,
+  });
+  // cd3 was queued by itself (ticked studied before); it builds on the shell cd2, which builds on the shell cd1. cd5 is queued and
+  // builds on cd3, which is queued already. cd4 reuses sd's note sd-02, a shell in sd that builds on the shell sd1.
+  const cd = [row("cd", 1, "shell"), row("cd", 2, "shell", ["cd1"]), row("cd", 3, "queued", ["cd2"]), row("cd", 4, "existing", [], "sd-02"), row("cd", 5, "queued", ["cd3", "cd4"]), row("cd", 6, "shell")] as never;
+  const sd = [row("sd", 1, "shell"), row("sd", 2, "shell", ["sd1"]), row("sd", 3, "shell")] as never;
+  const both = [
+    { subject: "cd", rows: cd, forward: [] },
+    { subject: "sd", rows: sd, forward: [] },
+  ];
+  const names = (refs: { subject: string; key: string }[]): string[] => refs.map((r) => `${r.subject}/${r.key}`).sort();
+  assert.deepEqual(names(shellsQueuedNotesNeed(both)), ["cd/cd1", "cd/cd2", "sd/sd1", "sd/sd2"]);
+  assert.deepEqual(shellsQueuedNotesNeed([{ subject: "sd", rows: sd, forward: [] }]), [], "with nothing queued, nothing is released");
+  // Ticking cd4, whose note sd writes, asks for sd's note and what it builds on; Write now on cd5 takes every note it waits for.
+  assert.deepEqual(names(notesNeeded(both, [{ subject: "cd", key: "cd4" }], ["shell"])), ["sd/sd1", "sd/sd2"]);
+  assert.deepEqual(names(notesNeeded(both, [{ subject: "cd", key: "cd5" }], ["shell", "queued"])), ["cd/cd1", "cd/cd2", "cd/cd3", "cd/cd5", "sd/sd1", "sd/sd2"]);
+});
+
+test("the shells a queued note needs are followed from course to course until nothing new turns up", () => {
+  const row = (subject: string, key: string, status: string, prerequisites: string[] = [], noteId = `${subject}-${key}`) => ({
+    subject,
+    key,
+    noteId,
+    position: 1,
+    title: key,
+    depth: "Understand",
+    depthReason: "",
+    entry: { prerequisites, kindOf: null },
+    status,
+    attempts: 0,
+    problem: null,
+    urgent: 0,
+  });
+  // Trie (queued) needs Trees, a shell, which needs Array: cd reuses it, and sd writes it, from a shell that needs Memory.
+  const cd = [row("cd", "trie", "queued", ["trees"]), row("cd", "trees", "shell", ["array"]), row("cd", "array", "existing", [], "sd-array")] as never;
+  const sd = [row("sd", "memory", "shell"), row("sd", "array", "shell", ["memory"]), row("sd", "cache", "shell")] as never;
+  const released = shellsQueuedNotesNeed([
+    { subject: "cd", rows: cd, forward: [] },
+    { subject: "sd", rows: sd, forward: [] },
+  ]);
+  assert.deepEqual(released.map((r) => `${r.subject}/${r.key}`).sort(), ["cd/trees", "sd/array", "sd/memory"]);
 });
 
 test("migration 12 turns queued concepts into shells and keeps every other row as it was", () => {

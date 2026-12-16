@@ -512,3 +512,15 @@
 .plan-table tr.is-dropped {
   color: var(--ink-2);
 }
+
+/* The facts the yes turns on, at the start of the buttons' row, one to a line: the pace and the notes written at once. */
+.plan-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.plan-at-yes {
+  margin-block: 0;
+  color: var(--ink-2);
+}

@@ -133,10 +133,10 @@ test("prerequisites must exist and form no loop; planned ones must be there; lin
     assert.match(problems({ prerequisites: [] }, { ...w.writerCtx, plannedPrerequisites: ["cd-02"] }), /planned prerequisite cd-02 is missing/);
     assert.equal(problems({ prerequisites: ["cd-02"] }, { ...w.writerCtx, plannedPrerequisites: ["cd-02"] }), "");
     assert.match(problems({ kindOf: "cd-44" }), /kindOf cd-44/);
-    const link = goodNote().body.replace("**Related.**", "**Related.** See [heaps](cd-09) and sha-256.");
+    const link = goodNote().body.replace("ask for it.", "ask for it. See [heaps](cd-09) and sha-256.");
     assert.match(problems({ body: link }), /mentions cd-09, which is not a note in the Library yet/);
     assert.doesNotMatch(problems({ body: link }), /sha-256/, "an id with another prefix is not a note id");
-    assert.equal(problems({ body: goodNote().body.replace("**Related.**", "**Related.** See [hash maps](cd-02).") }), "");
+    assert.equal(problems({ body: goodNote().body.replace("ask for it.", "ask for it. See [hash maps](cd-02).") }), "");
   } finally {
     w.study.dispose();
   }
@@ -179,8 +179,8 @@ test("a note may say more than its sources: sentences with no anchor need no cla
     const base = goodNote();
     const roomy = written({
       body: base.body.replace(
-        "**Related.**",
-        "Think of looking a word up in a dictionary: you open it near the middle and pick a side. This is the writer's own picture, and no source says it.\n\n**Related.**",
+        "**Traps.**",
+        "Think of looking a word up in a dictionary: you open it near the middle and pick a side. This is the writer's own picture, and no source says it.\n\n**Traps.**",
       ),
     });
     assert.deepEqual(writerProblems(roomy, w.writerCtx), []);

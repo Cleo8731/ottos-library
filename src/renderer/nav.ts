@@ -7,6 +7,8 @@
 // are not places of their own: a change of place during the same press takes the entry's place instead of adding one.
 // A place that is over (a finished lesson's last card) gives its entry to the place the user goes to next, and a place that can
 // no longer be shown gives it to what the page shows instead, so the list never holds a step that leads nowhere.
+// A step along a run of places (a note page's link to the course's next note) takes the entry of the place it steps from, so one
+// Back leaves the whole run; the places ahead of it go, since the user has left the way they led.
 // Kept in memory only: the list starts again each time the app opens.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { View } from "../shared/api.ts";
@@ -43,6 +45,8 @@ let reachedIn = -1;
 const lastAt = new Map<View, string>();
 /** The place shown is over (placeIsOver): the next place takes its entry. */
 let over = false;
+/** The press during which the user stepped along a run of places (stepInPlace); -1 for none. */
+let steppedIn = -1;
 let wanted: Wanted | null = null;
 let tickets = 0;
 let state: NavState = { view: START.view, canBack: false, canForward: false };
@@ -68,6 +72,18 @@ const same = (a: Place | undefined, b: Place): boolean => a !== undefined && a.v
  */
 function arrive(place: Place, inPlace: boolean): void {
   if (same(here(), place)) return;
+  if (steppedIn === gesture) {
+    steppedIn = -1;
+    entries = [...entries.slice(0, index), place];
+    if (same(entries[index - 1], place)) {
+      entries.pop();
+      index -= 1;
+    }
+    reachedIn = gesture;
+    wanted = null;
+    over = false;
+    return;
+  }
   if (inPlace || over || gesture === reachedIn) {
     entries[index] = place;
     // The entry may now say the same as the one before or after it: one of the two goes, so no step leads to where the user is.
@@ -129,6 +145,14 @@ export function placeIsOver(is = true): void {
   over = is;
 }
 
+/**
+ * Says that the place the user goes to during this press is a step along a run of places: a note page's link to the course's
+ * previous or next note. That place takes the current entry instead of adding one, and the entries ahead of it go.
+ */
+export function stepInPlace(): void {
+  steppedIn = gesture;
+}
+
 function move(by: -1 | 1): void {
   const to = entries[index + by];
   if (to === undefined) return;
@@ -181,6 +205,7 @@ export function resetNav(): void {
   gesture = 0;
   reachedIn = -1;
   over = false;
+  steppedIn = -1;
   lastAt.clear();
   wanted = null;
   tickets = 0;

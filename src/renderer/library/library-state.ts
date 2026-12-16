@@ -12,7 +12,8 @@ import { lasting, setLasting, useLasting } from "../lasting.ts";
  */
 export type LibraryPage =
   | { kind: "split" }
-  | { kind: "note"; id: string }
+  /** `course` is the course whose order the note's page follows (note-run.ts): the one the user came from. */
+  | { kind: "note"; id: string; course?: string }
   /** `mark` names a saved source whose row the course's Materials opens on (a note's source line led there). */
   | { kind: "course"; code: string; what: CoursePageKind; mark?: string }
   | { kind: "add" };
@@ -55,7 +56,7 @@ export function libraryPlace(page: LibraryPage, left: LeftAt): string {
   if (page.kind === "split" && left.kind === "list") return "";
   const open: LibraryPage =
     page.kind === "note"
-      ? { kind: "note", id: page.id }
+      ? { kind: "note", id: page.id, ...(page.course === undefined ? {} : { course: page.course }) }
       : page.kind === "course"
         ? { kind: "course", code: page.code, what: page.what, ...(page.mark === undefined ? {} : { mark: page.mark }) }
         : { kind: page.kind };

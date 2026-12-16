@@ -32,7 +32,7 @@ import { TabsBox, type TabSpec } from "../TabsBox.tsx";
 import { TickBox } from "../TickBox.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { ICON } from "../icons.tsx";
-import { DEPTHS, LESSON_MINUTES, chapterRuns, lessonPace, type AdditionView, type ChapterRun, type ConceptMark, type ConceptView, type Depth, type GoalDate, type PlanPart, type PlanPartView, type SectionView, type SplitView, type UnsureView } from "../../shared/courses.ts";
+import { DEPTHS, LESSON_MINUTES, chapterRuns, lessonPace, type AdditionView, type AtYesView, type ChapterRun, type ConceptMark, type ConceptView, type Depth, type GoalDate, type PlanPart, type PlanPartView, type SectionView, type SplitView, type UnsureView } from "../../shared/courses.ts";
 import { formatDay } from "../goals/format-day.ts";
 import { PracticeChoice } from "../practice/PracticeChoice.tsx";
 import { useSubjectPractice } from "../practice/usePractice.ts";
@@ -44,7 +44,7 @@ interface Props {
   plan: PlanPartView;
   /** Which plan of the subject this page is about. */
   part?: PlanPart;
-  /** How many notes the app keeps written ahead of the user, for the tip beside the yes button; null when every note is written at once (a course learned in class). */
+  /** How many notes the app keeps written ahead of the user; null for a course learned in class, whose notes are all written at once. */
   keepAhead: number | null;
   /** The nearest dated goal ticked for the course, for the pace line beside the yes button; null when there is none. */
   goalDate?: GoalDate | null;
@@ -180,7 +180,14 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
       <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Parts of the plan" />
       <div className="plan-end bottom-bar" data-design-rules>
         <footer className="plan-foot action-row">
-          {goalDate !== null && lessons > 0 && <Pace lessons={lessons} goal={goalDate} />}
+          {/* The facts the yes turns on stay in view with its button: the pace a goal asks for, and how many notes the yes writes at
+              once (the user, 2026-12-16), which the ticks under "Studied before?" change. */}
+          {((goalDate !== null && lessons > 0) || (plan.atYes !== null && kept > 0)) && (
+            <div className="plan-facts row-start">
+              {goalDate !== null && lessons > 0 && <Pace lessons={lessons} goal={goalDate} />}
+              {plan.atYes !== null && kept > 0 && <p className="plan-at-yes">{writtenNow(plan.atYes.total)}</p>}
+            </div>
+          )}
           <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} disabled={refining} onClick={() => void planAgain.run(() => window.otto.planAgain(subject, part))}>
             Plan again
           </WorkButton>
@@ -197,7 +204,7 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
           >
             {kept === 0 ? "Nothing to add" : part === "more" ? `Yes, add ${kept === 1 ? "this concept" : `these ${kept} concepts`}` : "Yes, start this course"}
           </WorkButton>
-          {kept > 0 && <HelpTip place="above-end" label="What happens after you confirm" tip={afterYes(kept, part, keepAhead, practised)} />}
+          {kept > 0 && <HelpTip place="above-end" label="What happens after you confirm" tip={afterYes(kept, keepAhead === null, plan.atYes, practised)} />}
         </footer>
         {planAgain.error !== null && <WorkError onRetry={() => void planAgain.run(() => window.otto.planAgain(subject, part))}>{planAgain.error}</WorkError>}
       </div>
@@ -216,7 +223,7 @@ function Pace({ lessons, goal }: { lessons: number; goal: GoalDate }) {
   // Under an hour and a half in minutes; past that in hours, to the nearest half.
   const time = minutes < 90 ? `${minutes} minutes` : `${Math.round(minutes / 30) / 2} hours`;
   return (
-    <p className="plan-pace row-start">
+    <p className="plan-pace">
       {lessons === 1 ? "1 lesson" : `${lessons} lessons`} before {formatDay(goal.dueDate)}: {pace.count} a {pace.per}, about {time}
       <HelpTip
         place="above-start"
@@ -227,18 +234,33 @@ function Pace({ lessons, goal }: { lessons: number; goal: GoalDate }) {
   );
 }
 
+const notesOf = (n: number): string => (n === 1 ? "1 note" : `${n} notes`);
+
+/** How many notes the yes writes at once, in the line beside the yes button (at-yes.ts). */
+function writtenNow(total: number): string {
+  if (total === 0) return "No notes are written until you get close to them in Learn";
+  return `${notesOf(total)} ${total === 1 ? "is" : "are"} written as soon as you confirm`;
+}
+
 /**
- * What the yes does to the concepts and their notes, for the tip beside the yes button. `practised`: the yes also has the
- * course's Practice planned.
+ * What the yes does to the concepts and their notes, for the tip beside the yes button: which notes the line beside it counts.
+ * `inClass`: every note is written at once. `practised`: the yes also has the course's Practice planned.
  */
-function afterYes(kept: number, part: PlanPart, keepAhead: number | null, practised: boolean): string {
-  const join = kept === 1 ? "This concept joins the Library" : `All ${kept} concepts join the Library at once`;
-  const notes = kept === 1 ? "Its note is" : "Their notes are";
+function afterYes(kept: number, inClass: boolean, atYes: AtYesView | null, practised: boolean): string {
+  const join = kept === 1 ? "This concept joins the Library." : `All ${kept} concepts join the Library at once.`;
   const practice = practised ? " Practice is planned beside them, and its plan comes back for you to confirm." : "";
-  if (keepAhead === null) return `${join}, and ${kept === 1 ? "its note is" : "their notes are"} written now. Each goes to Review as soon as its note is written.${practice}`;
-  if (part === "more") return `${join}. ${notes} written as you get close to ${kept === 1 ? "it" : "them"} in Learn.`;
-  if (kept <= keepAhead) return `${join}, and ${kept === 1 ? "its note is" : "their notes are"} written now.${practice}`;
-  return `${join}. The first ${keepAhead} notes are written now, the others as you get close to them in Learn.${practice}`;
+  return `${join} ${notesNow(kept, inClass, atYes)}${practice}`;
+}
+
+function notesNow(kept: number, inClass: boolean, atYes: AtYesView | null): string {
+  if (inClass) return `${kept === 1 ? "Its note is" : "Every note is"} written now, and goes to Review as soon as it is written.`;
+  if (atYes === null || atYes.total === 0) return `${kept === 1 ? "Its note is" : "Their notes are"} written as you get close to ${kept === 1 ? "it" : "them"} in Learn.`;
+  const later = atYes.total >= kept ? "" : " Every other note is written as you get close to it in Learn.";
+  if (atYes.studied === 0) return `The ${notesOf(atYes.total)} written as soon as you confirm ${atYes.total === 1 ? "is the one" : "are the ones"} your first lessons need.${later}`;
+  const rest = atYes.total - atYes.studied;
+  const ticked = `Of the ${notesOf(atYes.total)} written as soon as you confirm, ${atYes.studied} ${atYes.studied === 1 ? "is" : "are"} of concepts ticked Studied before, so Review can ask about them.`;
+  const others = rest === 0 ? "" : ` The other ${rest} ${rest === 1 ? "is a note" : "are notes"} your first lessons need, or that the ticked concepts build on.`;
+  return `${ticked}${others}${later}`;
 }
 
 /**

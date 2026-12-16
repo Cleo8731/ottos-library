@@ -1,34 +1,50 @@
 // The note reader (M30, M36): a note's text, its terms and its links, its sources, and a
 // small "why" detail that names who wrote it.
+import { SquareArrowOutUpRight } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import type { ClaimDetail, NoteClaimsView, NoteLensView, ShellView } from "../../shared/courses.ts";
 import type { FigureView } from "../../shared/figures.ts";
 import { modelName, noteByline } from "../../shared/byline.ts";
+import { EFFORT_LABEL, type EffortLevel } from "../../shared/settings.ts";
 import { incomingLinks, type GraphArgument, type Note, type NoteAuthor, type NoteGraph } from "../../shared/notes.ts";
 import { Byline } from "../Byline.tsx";
-import { FoldSummary } from "../Fold.tsx";
 import { SkipLine } from "../goals/SkipLine.tsx";
 import { HelpTip } from "../HelpTip.tsx";
+import { ICON } from "../icons.tsx";
 import { ClaimPanel } from "./ClaimPanel.tsx";
-import { NoteLenses } from "./NoteLenses.tsx";
+import { NOTE_COURSES_ANCHOR, NoteLenses } from "./NoteLenses.tsx";
 import { NoteMarkdown } from "./NoteMarkdown.tsx";
+import { noteParts } from "./note-parts.ts";
+import { otherTerms, takeHeadingFocus, type NoteRunView } from "./note-run.ts";
+import { ReaderFrame } from "./ReaderFrame.tsx";
+import type { OutlineEntry } from "../page-outline.tsx";
 import { ShellReader } from "./ShellReader.tsx";
+import { StudiedEnd, StudiedLine } from "./StudiedBefore.tsx";
 
 interface Props {
   id: string;
   graph: NoteGraph;
+  /** The note's way through the course its page follows (note-run.ts); null in a window of its own and for a note no course holds. */
+  run?: NoteRunView | null;
   onOpenNote: (id: string) => void;
   /**
    * Opens a saved source's row in the Materials of a course that has it. Given only where the Library can show that page; without it
    * a source's line is plain words.
    */
   onOpenSource?: (noteId: string, sourceId: string, courses: readonly string[]) => void;
+  /** Follows another course that holds the note; given where the page follows a course. */
+  onCourse?: (code: string) => void;
+  /** Opens the note in a window of its own; given only in the Library, not in such a window. */
+  onOpenWindow?: () => void;
 }
 
 /** A written note with its claims, or a shell (a note not written yet), or neither when no note has this id. */
 type Loaded = { id: string; note: Note | null; claims: NoteClaimsView | null; shell: ShellView | null; lenses: NoteLensView[]; figures: FigureView[] };
 
-export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
+/** The id of the Connections section, for the note's outline. */
+const CONNECTIONS_ANCHOR = "note-section-connections";
+
+export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, onCourse, onOpenWindow }: Props) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [claim, setClaim] = useState<ClaimDetail | null>(null);
   /** Counts the reloads of a shell: its writing moves on (queued, writing, written) while it is open. */
@@ -37,8 +53,12 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
   useEffect(() => {
     let current = true;
     setClaim(null);
-    void Promise.all([window.otto.getNote(id), window.otto.getNoteClaims(id), window.otto.getNoteLenses(id), window.otto.getFiguresOf(id)]).then(async ([note, claims, lenses, figures]) => {
+    const read = () => Promise.all([window.otto.getNote(id), window.otto.getNoteClaims(id), window.otto.getNoteLenses(id), window.otto.getFiguresOf(id)]);
+    void read().then(async (first) => {
+      let [note, claims, lenses, figures] = first;
       const shell = note === null ? await window.otto.getShell(id) : null;
+      // A note written between the two reads is neither a note at the first nor a shell at the second: it is read again, once.
+      if (note === null && shell === null) [note, claims, lenses, figures] = await read();
       if (current) setLoaded({ id, note, claims, shell, lenses, figures });
     });
     return () => {
@@ -56,6 +76,14 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
       stopNotes();
     };
   }, [isShell]);
+
+  // After a step that took away the link the keyboard was on (NoteRunBar), the keyboard goes to the note's title once it is shown,
+  // unless the user has put it somewhere else meanwhile.
+  useEffect(() => {
+    if (loaded?.id !== id || !takeHeadingFocus(id)) return;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    document.querySelector<HTMLElement>(".library-body.reading .reader h1")?.focus({ preventScroll: true });
+  }, [loaded, id]);
 
   // A figure is drawn after its note is saved, so its place in an open note fills in: each change to the figures is read again.
   useEffect(() => {
@@ -75,7 +103,7 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
   const titles = useMemo(() => new Map(graph.notes.map((n) => [n.id, n.title] as const)), [graph]);
 
   if (loaded === null || loaded.id !== id) return <p className="reader-status">Opening…</p>;
-  if (loaded.shell !== null) return <ShellReader shell={loaded.shell} lenses={loaded.lenses} graph={graph} onOpenNote={onOpenNote} />;
+  if (loaded.shell !== null) return <ShellReader shell={loaded.shell} lenses={loaded.lenses} graph={graph} run={run} onOpenNote={onOpenNote} onCourse={onCourse} onOpenWindow={onOpenWindow} />;
   const note = loaded.note;
   if (note === null) return <p className="reader-status">This note could not be found.</p>;
 
@@ -127,29 +155,36 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
   const sourceNumbers = new Map(note.sources.map((s, i) => [s.id, i + 1] as const));
   const sourceNames = new Map((loaded.claims?.sources ?? []).map((s) => [s.id, s] as const));
   const hasClaims = (loaded.claims?.marks.length ?? 0) > 0;
+  const parts = noteParts(note.body);
+  // The outline names the text's parts, then the sections under the text (the user, 2026-12-16). A text that does not split into
+  // parts has no outline: the sections alone are short enough to find.
+  const outline: OutlineEntry[] =
+    parts.length < 2
+      ? []
+      : [
+          ...parts.map((p) => ({ label: p.name, anchor: p.anchor })),
+          ...(loaded.lenses.length > 0 ? [{ label: "In your courses", anchor: NOTE_COURSES_ANCHOR }] : []),
+          ...(hasLinks ? [{ label: "Connections", anchor: CONNECTIONS_ANCHOR }] : []),
+        ];
 
   return (
-    <article className="reader">
+    <ReaderFrame outline={outline}>
+      {(fold) => (
+        <>
       <header className="reader-head">
-        <h1>{note.title}</h1>
+        <ReaderTitle title={note.title} onOpenWindow={onOpenWindow} />
+        <PlaceLine run={run} onCourse={onCourse} />
+        {run !== null && <StudiedLine run={run} />}
         <Byline byline={noteByline(note.author)} />
-        <p className="reader-meta">
-          <span className="label">{note.subject}</span>
-          <code>{note.id}</code>
-        </p>
-        {note.terms.length > 0 && (
-          <p className="terms">
-            <span className="muted">Terms: </span>
-            <b>{note.terms[0]}</b>
-            {note.terms.slice(1).map((t) => `, ${t}`)}
-          </p>
-        )}
+        <Terms terms={note.terms} title={note.title} />
       </header>
 
       <div className="reader-main">
+        {fold}
         <SkipLine noteId={note.id} />
         <NoteMarkdown
           body={note.body}
+          parts={parts}
           known={known}
           onOpenNote={onOpenNote}
           marks={loaded.claims?.marks ?? []}
@@ -164,10 +199,12 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
         />
         {claim !== null && <ClaimPanel detail={claim} onClose={() => setClaim(null)} known={known} onOpenNote={onOpenNote} />}
 
+        {run !== null && <StudiedEnd run={run} />}
+
         <NoteLenses lenses={loaded.lenses} />
 
         {hasLinks && (
-          <section className="reader-section label-block">
+          <section id={CONNECTIONS_ANCHOR} className="reader-section label-block">
             <h2 className="label">Connections</h2>
             <dl className="links">
               {note.prerequisites.length > 0 && (
@@ -232,23 +269,10 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
             </dl>
           </section>
         )}
-
-        <details className="why">
-          <FoldSummary>Why this note is here</FoldSummary>
-          <p>{whoWrote(note.author)}</p>
-          {note.revised.length > 0 && (
-            <ul>
-              {note.revised.map((r, i) => (
-                <li key={i}>
-                  {whoChanged(r)} {r.meaningChanged ? "The meaning changed." : "The meaning did not change."}
-                </li>
-              ))}
-            </ul>
-          )}
-        </details>
       </div>
 
-      {note.sources.length > 0 && (
+      <div className="reader-side">
+        {note.sources.length > 0 && (
         <aside className="sources-card label-block" aria-label="Sources">
           <h2 className="label with-tip">
             Sources
@@ -275,8 +299,12 @@ export function NoteReader({ id, graph, onOpenNote, onOpenSource }: Props) {
             })}
           </ol>
         </aside>
+        )}
+        <NoteFacts author={note.author} />
+      </div>
+        </>
       )}
-    </article>
+    </ReaderFrame>
   );
 }
 
@@ -287,15 +315,99 @@ function day(iso: string): string {
   return Number.isNaN(at.getTime()) ? iso : at.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
-/** The first writer, in a sentence. The job's name appears only here (PRODUCT.md). */
-function whoWrote(author: NoteAuthor): string {
-  return author.by === "the user"
-    ? `You wrote this note on ${day(author.at)}.`
-    : `The Librarian wrote this note on ${day(author.at)}, using ${modelName(author.by)}${author.effort === undefined ? "" : ` at ${author.effort} effort`}.`;
+/** The hour and minute a note was written, in the user's own clock ("8:11 PM"). */
+function time(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-function whoChanged(entry: NoteAuthor): string {
-  return entry.by === "the user"
-    ? `You changed it on ${day(entry.at)}.`
-    : `Changed on ${day(entry.at)} by ${modelName(entry.by)}${entry.effort === undefined ? "" : ` at ${entry.effort} effort`}.`;
+/**
+ * "Metadata" under the Sources (the user, 2026-12-16): when the note was first written, and by which model at which effort, one fact
+ * a line. The time is left out where the note's file has a day and no time. In one column it stands at the page's end.
+ */
+function NoteFacts({ author }: { author: NoteAuthor }): ReactElement {
+  const known = !Number.isNaN(new Date(author.at).getTime());
+  const facts: [string, string][] = [["Date", day(author.at)]];
+  if (known && author.at.includes("T")) facts.push(["Time", time(author.at)]);
+  if (author.by === "the user") facts.push(["Written by", "You"]);
+  else {
+    facts.push(["Model", modelName(author.by)]);
+    if (author.effort !== undefined) facts.push(["Effort", EFFORT_LABEL[author.effort as EffortLevel] ?? author.effort]);
+  }
+  return (
+    <section className="note-facts label-block" aria-label="Metadata">
+      <h2 className="label">Metadata</h2>
+      <dl>
+        {facts.map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}:</dt> <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+/**
+ * Where the note stands: the course the page follows, its section, and its place among the section's notes, written or not
+ * ("Coding · Trees · Note 2 of 5"). On a note several courses hold, the course is a choice, which changes the run the bar's links
+ * follow and the course its tick is for. A note not written yet carries the tag that says so here. A note no course holds has no
+ * place, and the line is left out.
+ */
+export function PlaceLine({ run, unwritten = false, onCourse }: { run: NoteRunView | null; unwritten?: boolean; onCourse?: ((code: string) => void) | undefined }) {
+  if (run === null && !unwritten) return null;
+  return (
+    <p className="reader-meta reader-place">
+      {run !== null && (
+        <span>
+          {run.courses.length > 1 && onCourse !== undefined ? (
+            // The chosen course's full name shows at the pointer, since a long one is cut to the column's width.
+            <select className="reader-course-choice" aria-label="Course this page follows" title={run.course.name} value={run.course.code} onChange={(e) => onCourse(e.target.value)}>
+              {run.courses.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="reader-course">{run.course.name}</span>
+          )}{" "}
+          · <span className="reader-section-name">{run.place.note.section}</span> · <span className="reader-position">Note {run.place.inSection} of {run.place.ofSection}</span>
+        </span>
+      )}
+      {unwritten && <span className="tag">Not written yet</span>}
+    </p>
+  );
+}
+
+/**
+ * The note's title, with the button that opens the note in a window of its own right after its last word (the user, 2026-12-16): a
+ * borderless icon, its words at the pointer. It is joined to the last word, so a long title never leaves it alone on a line. The
+ * heading's name is the title alone; the button is reached and named on its own. A note already in its own window has no button.
+ */
+export function ReaderTitle({ title, onOpenWindow }: { title: string; onOpenWindow?: (() => void) | undefined }): ReactElement {
+  if (onOpenWindow === undefined) return <h1 tabIndex={-1}>{title}</h1>;
+  const cut = title.trimEnd().lastIndexOf(" ") + 1;
+  return (
+    <h1 tabIndex={-1} aria-label={title}>
+      {title.slice(0, cut)}
+      <span className="reader-title-end">
+        {title.slice(cut).trimEnd()}
+        <button type="button" className="reader-open" title="Open in its own window" aria-label="Open in its own window" onClick={onOpenWindow}>
+          <SquareArrowOutUpRight {...ICON} size={20} />
+        </button>
+      </span>
+    </h1>
+  );
+}
+
+/** The note's other names: its terms, less the ones that only repeat its title, all in one style, since the title above already names the note. */
+export function Terms({ terms, title }: { terms: readonly string[]; title: string }) {
+  const shown = otherTerms(terms, title);
+  if (shown.length === 0) return null;
+  return (
+    <p className="terms">
+      <span className="muted">Terms: </span>
+      {shown.join(", ")}
+    </p>
+  );
 }

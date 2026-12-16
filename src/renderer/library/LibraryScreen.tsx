@@ -5,7 +5,7 @@
 // yes, its checking tools, its Practice plan, Refine the plan) and the form that adds a course open across the page too. Each of
 // these is a place in the app's list of places (nav.ts), so the title strip's back button leads out of it. What is open is kept by
 // the app (library-state.ts), so leaving the Library and coming back shows the same thing.
-import { PanelLeft, PanelRight, Plus, SquareArrowOutUpRight } from "lucide-react";
+import { PanelLeft, PanelRight, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CoursesView } from "../../shared/courses.ts";
 import type { ToolsView } from "../../shared/finder.ts";
@@ -17,7 +17,7 @@ import { CoursePage } from "../courses/CoursePage.tsx";
 import { setFolds } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { PageTitle } from "../ModeMark.tsx";
-import { usePlace } from "../nav.ts";
+import { stepInPlace, usePlace } from "../nav.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { loadPractice } from "../practice/usePractice.ts";
 import { FiguresBanner } from "./FiguresBanner.tsx";
@@ -25,11 +25,14 @@ import { FormulaPassCard } from "./FormulaPassCard.tsx";
 import { dotColor, readPalette, type GraphPalette } from "./graph/colors.ts";
 import { GraphView, type GraphHandle } from "./GraphView.tsx";
 import { DEFAULT_LAYOUT, GRAPH_MIN, LEFT_MIN, setLibraryLayout, toggleSide, useLibraryLayout } from "./layout-store.ts";
-import { libraryPlace, readLibraryPlace, useChosen, useLeftAt, useLibraryPage, type LeftAt } from "./library-state.ts";
+import { libraryPlace, readLibraryPlace, useChosen, useLeftAt, useLibraryPage, type LeftAt, type LibraryPage } from "./library-state.ts";
 import { NoteReader } from "./NoteReader.tsx";
 import { openNoteInWindow } from "./NoteWindowHost.tsx";
 import { NoteButtons, Outline } from "./Outline.tsx";
-import { buildOutline, chapterFoldOf, placeOf, rowId, type Outline as OutlineData } from "./outline.ts";
+import { NoteRunBar } from "./NoteRunBar.tsx";
+import { courseOrder, pickCourse, placeInRun, type NoteRunView, type RunNote } from "./note-run.ts";
+import { settleTicks, tickClock } from "./note-tick.ts";
+import { buildOutline, chapterFoldOf, placeOf, placesOf, rowId, type Outline as OutlineData } from "./outline.ts";
 import { SearchBox } from "./SearchBox.tsx";
 import "../courses/courses.css";
 import "../goals/goals.css";
@@ -53,6 +56,11 @@ function showRow(selector: string): void {
     const l = list.getBoundingClientRect();
     if (r.top < l.top || r.bottom > l.bottom) row.scrollIntoView({ block: "center", behavior: "smooth" });
   });
+}
+
+/** A note's page, following `course` when one holds the note. */
+function notePage(id: string, course: string | undefined): LibraryPage {
+  return course === undefined ? { kind: "note", id } : { kind: "note", id, course };
 }
 
 /** Shows a section's notes in its course's contents: the section's row is expanded, and so is the chapter it stands under. */
@@ -83,12 +91,20 @@ export function LibraryScreen({ onCourseSettings }: Props) {
       void window.otto.getLibraryGraph().then((next) => setLibrary((prev) => (prev !== null && JSON.stringify(prev) === JSON.stringify(next) ? prev : next)));
     // The courses' rows change as the Librarian works, and what waits on the user (the tools, the Practice plan) changes with them.
     // They are read together, so a course's page never sees the course without its tools or its Practice.
-    const loadCourses = (): void =>
+    // Refreshes can overlap; only the last one asked for is shown, so an older answer that comes in late never stands over a newer one.
+    // A tick saved before a refresh was asked for is in its answer, so the tick's page stops showing it as asked (note-tick.ts).
+    let latest = 0;
+    const loadCourses = (): void => {
+      const asked = ++latest;
+      const since = tickClock();
       void Promise.all([window.otto.getCourses(), window.otto.getTools(), loadPractice()]).then(([c, t, p]) => {
+        if (asked !== latest) return;
         setTools(t);
         setPractice(p);
         setCourses(c);
+        settleTicks(since);
       });
+    };
     const all = (): void => {
       loadGraph();
       loadCourses();
@@ -123,9 +139,12 @@ export function LibraryScreen({ onCourseSettings }: Props) {
     else graph.current?.showAll();
   }
 
-  /** Marks a note on both sides: the left shows its course with its section opened, and the graph brings it into view. */
+  /**
+   * Marks a note on both sides: the left shows its course with its section opened, and the graph brings it into view. A note several
+   * courses hold is marked in `course`, else in the course the user is in (courseFor).
+   */
   function mark(id: string, course: string | null = null): void {
-    const place = outline === null ? null : placeOf(outline, id, course);
+    const place = outline === null ? null : placeOf(outline, id, course ?? courseFor(id) ?? null);
     setChosen({ id, course: place?.course ?? null });
     if (place !== null && outline !== null) {
       setAt({ kind: "course", code: place.course });
@@ -135,16 +154,44 @@ export function LibraryScreen({ onCourseSettings }: Props) {
     showRow(`.lib-note-row[data-note="${CSS.escape(id)}"]${place === null ? "" : `[data-course="${CSS.escape(place.course)}"]`}`);
   }
 
-  /** A press on a note, on either side: the first marks it, a second on the marked note opens it. */
+  /**
+   * The course a note's page follows: `from`, the course the user opened it from, when that course holds it; else the course of the
+   * note page they are on, then the course the left side shows; else the note's first course. Undefined when no course holds it.
+   */
+  function courseFor(id: string, from: string | null = null): string | undefined {
+    const holders = outline === null ? [] : placesOf(outline, id).map((p) => p.course);
+    return pickCourse(holders, from, page.kind === "note" ? page.course : null, at.kind === "course" ? at.code : null) ?? undefined;
+  }
+
+  /**
+   * A press on a note, on either side: the first marks it, a second on the marked note opens it. As in openNote, the course the user is
+   * in wins over the course the note was marked in earlier.
+   */
   function pressNote(id: string, course: string | null = null): void {
-    if (chosen?.id === id && (course === null || chosen.course === null || chosen.course === course)) setPage({ kind: "note", id });
+    if (chosen?.id === id && (course === null || chosen.course === null || chosen.course === course)) setPage(notePage(id, courseFor(id, course ?? (at.kind === "course" ? null : chosen.course))));
     else mark(id, course);
   }
 
-  /** Opens a note across the page. It is marked too, so the way back shows where it sits. */
+  /**
+   * Opens a note across the page. It is marked too, so the way back shows where it sits. The course the user is in wins over the course
+   * the note was marked in earlier; the mark's course counts only when the user is in no course.
+   */
   function openNote(id: string): void {
-    if (chosen?.id !== id) setChosen({ id, course: outline === null ? null : (placeOf(outline, id)?.course ?? null) });
-    setPage({ kind: "note", id });
+    const inCourse = page.kind === "note" || at.kind === "course";
+    const course = courseFor(id, !inCourse && chosen?.id === id ? chosen.course : null);
+    if (chosen?.id !== id || (course !== undefined && chosen.course !== course)) setChosen({ id, course: course ?? null });
+    setPage(notePage(id, course));
+  }
+
+  /**
+   * A note page's step to the course's previous or next note, or to the same note in another of its courses. The step takes the
+   * Back list's entry of the note it leaves (stepInPlace), so one Back leaves the whole run. The note is marked in the course's list,
+   * so that Back shows where the run ended; only its section is opened then, not every section the run passed through.
+   */
+  function stepTo(note: Pick<RunNote, "id">, course: string): void {
+    stepInPlace();
+    setChosen({ id: note.id, course });
+    setPage({ kind: "note", id: note.id, course });
   }
 
   /** Opens a note in a window of its own. The Library goes back to its two sides: the note is in the window instead. */
@@ -184,11 +231,21 @@ export function LibraryScreen({ onCourseSettings }: Props) {
     setAt({ kind: "course", code });
     setPage({ kind: "course", code, what: "materials", mark: sourceId });
   };
+  // A search result names the place the note would open in: in the course the user is in when that course holds it.
   const wherePlace = (id: string): string => {
-    const place = outline === null ? null : placeOf(outline, id);
+    const place = outline === null ? null : placeOf(outline, id, courseFor(id) ?? null);
     const name = place === null ? undefined : courses?.subjects.find((c) => c.code === place.course)?.name;
     return place === null || name === undefined ? "" : `${name} · ${place.section}`;
   };
+
+  // The way through a course that a note's page shows: the course the page follows, held to one that holds the note.
+  const runCourses = page.kind === "note" && outline !== null && courses !== null ? placesOf(outline, page.id).flatMap((p) => courses.subjects.filter((s) => s.code === p.course)) : [];
+  const followed = page.kind === "note" ? runCourses.find((c) => c.code === pickCourse(runCourses.map((r) => r.code), page.course)) : undefined;
+  const libraryNotes = useMemo(() => (library === null ? null : { titles, unwritten: new Set(library.graph.notes.filter((n) => n.shell === true).map((n) => n.id)) }), [library, titles]);
+  const runOrder = useMemo(() => (followed === undefined ? [] : courseOrder(followed, libraryNotes)), [followed, libraryNotes]);
+  const runPlace = page.kind === "note" ? placeInRun(runOrder, page.id) : null;
+  const run: NoteRunView | null =
+    followed === undefined || runPlace === null ? null : { course: { code: followed.code, name: followed.name }, courses: runCourses.map((c) => ({ code: c.code, name: c.name })), place: runPlace };
 
   const loading = library === null || courses === null || outline === null;
   // No course and no note: the page has nothing to list and nothing to draw, so it says so once, with the one thing to do.
@@ -207,6 +264,22 @@ export function LibraryScreen({ onCourseSettings }: Props) {
   }, [library, titles, page, chosen, setPage, setChosen]);
 
   const both = layout.courses && layout.graph;
+
+  // Leaving a note's page for the two sides (Back, after a run of Previous and Next) opens the marked note's section and brings its
+  // row into view, so the list shows where the user stopped. A run that moved to another of a shared note's courses ended in that
+  // course, so the list shows that course, not the one it showed before the run.
+  const kindBefore = useRef(page.kind);
+  useEffect(() => {
+    const was = kindBefore.current;
+    kindBefore.current = page.kind;
+    if (was !== "note" || page.kind !== "split" || chosen === null) return;
+    if (at.kind === "course" && chosen.course !== null && chosen.course !== at.code) setAt({ kind: "course", code: chosen.course });
+    const place = outline === null ? null : placeOf(outline, chosen.id, chosen.course);
+    if (place !== null && outline !== null) showSection(outline, place.course, place.section);
+    showRow(`.lib-note-row[data-note="${CSS.escape(chosen.id)}"]${chosen.course === null ? "" : `[data-course="${CSS.escape(chosen.course)}"]`}`);
+    // Only the change of page matters here; the marked note is read as it is then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page.kind]);
 
   // Showing or closing a side changes the graph's room, so the graph frames itself again each time: what was in view could
   // otherwise end up outside it. It is not done when the page opens, where the graph comes back as the user left it.
@@ -232,14 +305,17 @@ export function LibraryScreen({ onCourseSettings }: Props) {
     <main className="screen library">
       <div className="panel glass library-panel">
         {/* The tool bar and the two sides follow the design rules; the note's reader and a course's pages are older parts. */}
-        {/* On the Library's own page the bar holds the page's title, as large and as far in as every other page's, so it is the
-            taller bar there. A note has a plain bar with its window button and the search. A course's page and the form that adds
-            a course have no bar: each starts with its own title. */}
+        {/* Both bars have the search in their middle (the user, 2026-12-16). On the Library's own page the bar holds the page's title
+            on its left, as large and as far in as every other page's, so it is the taller bar there, and the switch of the sides on its
+            right. A note's bar holds the previous note to the search's left and the next to its right; the search is left out where
+            the bar has no room for it on one line. A course's page and the form that adds a course have no bar: each starts with its
+            own title. */}
         {(page.kind === "split" || page.kind === "note") && (
-        <header className={page.kind === "split" ? "toolbar lib-bar" : "toolbar"} data-design-rules>
+        <header className={page.kind === "split" ? "toolbar lib-bar" : "toolbar note-bar"} data-design-rules>
           {page.kind === "split" ? (
             <>
               <PageTitle mode="library">Library</PageTitle>
+              {!nothing && search}
               {!nothing && (
                 <div className="lib-sides" role="group" aria-label="Sides shown">
                   <button type="button" aria-pressed={layout.courses} title={layout.courses ? "Close the courses" : "Show the courses"} onClick={() => toggleSide("courses")}>
@@ -252,15 +328,10 @@ export function LibraryScreen({ onCourseSettings }: Props) {
                   </button>
                 </div>
               )}
-              {!nothing && search}
             </>
           ) : (
             <>
-              <button type="button" className="quiet small lib-open-window" onClick={() => openWindow(page.id)}>
-                <SquareArrowOutUpRight {...ICON} size={16} />
-                Open in its own window
-              </button>
-              {search}
+              {run !== null ? <NoteRunBar run={run} onStep={(note) => stepTo(note, run.course.code)} search={search} /> : search}
             </>
           )}
         </header>
@@ -271,7 +342,15 @@ export function LibraryScreen({ onCourseSettings }: Props) {
           </div>
         ) : page.kind === "note" ? (
           <div className="library-body reading" key={page.id} data-design-rules>
-            <NoteReader id={page.id} graph={library.graph} onOpenNote={(id) => setPage({ kind: "note", id })} onOpenSource={openSource} />
+            <NoteReader
+              id={page.id}
+              graph={library.graph}
+              run={run}
+              onOpenNote={(id) => setPage(notePage(id, courseFor(id)))}
+              onOpenSource={openSource}
+              onCourse={(code) => stepTo({ id: page.id }, code)}
+              onOpenWindow={() => openWindow(page.id)}
+            />
           </div>
         ) : page.kind === "add" ? (
           <div className="library-body lib-page">

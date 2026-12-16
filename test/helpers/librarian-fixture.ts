@@ -113,8 +113,6 @@ export function goodNote(opts: { prerequisites?: string[]; unsavedSource?: boole
       "",
       "**Traps.**",
       "- Searching an unsorted list. Correction: sort it first, or use another method.",
-      "",
-      "**Related.** The same idea appears wherever a sorted order tells you which half to keep, which is why it is worth learning well.",
     ].join("\n"),
     claims: [
       { id: "c1", basis: { kind: "quote", source: opts.unsavedSource === true ? "web-77" : "web-01", quote: "Binary search finds an item in a sorted list by halving the range at each step." } },

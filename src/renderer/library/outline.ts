@@ -73,6 +73,9 @@ function stateOf(item: QueueItemView, recall: RecallState | undefined): NoteStat
 /** The outline of every course, in the courses' own order. A dropped concept is left out, as the course leaves it out. */
 export function buildOutline(courses: CoursesView, library: LibraryGraph): Outline {
   const held = new Set<string>();
+  // A course that reuses a note another course writes holds it as "existing"; until that course has written it, the note stands as
+  // the writing course's row does (not written yet, waiting, being written or failed), not as written.
+  const writers = new Map(courses.subjects.flatMap((c) => c.queue.filter((q) => q.status === "shell" || q.status === "queued" || q.status === "writing" || q.status === "failed").map((q) => [q.noteId, q] as const)));
   const built = courses.subjects.map((course): OutlineCourse => {
     const byKey = new Map(course.queue.map((q) => [q.key, q]));
     const sections = course.studiedSections.map((section): OutlineSection => {
@@ -80,7 +83,8 @@ export function buildOutline(courses: CoursesView, library: LibraryGraph): Outli
         const item = byKey.get(key);
         if (item === undefined || item.status === "dropped") return [];
         held.add(item.noteId);
-        return [{ id: item.noteId, title: item.title, state: stateOf(item, library.recall[item.noteId]) }];
+        const writer = item.status === "existing" ? writers.get(item.noteId) : undefined;
+        return [{ id: item.noteId, title: item.title, state: stateOf(writer ?? item, library.recall[item.noteId]) }];
       });
       // The graph names a section's region by the section the plan gives its notes (and "Other notes" for a note the plan's
       // sections do not list), so the key is read from a note's own placement.

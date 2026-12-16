@@ -67,6 +67,17 @@ test("the outline lists each course's sections in the plan's order, each note in
   assert.deepEqual(outline.loose.map((n) => `${n.id}:${n.state}`), ["aa-01:unwritten", "zz-02:never"]);
 });
 
+test("a note a course reuses from another stands as the writing course's row until that course has written it", () => {
+  // sd reuses cd-06, which cd has not written yet, and cd-04, which cd is writing.
+  const reusing: CoursesView = {
+    ...courses,
+    subjects: [courses.subjects[0]!, course("sd", 1, [section("Caching", ["x", "y", "z"])], [item("x", "sd-01", "done"), item("y", "cd-06", "existing"), item("z", "cd-04", "existing")])],
+  };
+  const sd = buildOutline(reusing, library).courses[1]!;
+  assert.deepEqual(sd.sections[0]!.notes.map((n) => `${n.id}:${n.state}`), ["sd-01:never", "cd-06:unwritten", "cd-04:writing"]);
+  assert.deepEqual(noteCounts(sd.sections), { written: 1, failed: 0, notYet: 2 });
+});
+
 test("a section carries its chapter, and a note's chapter is the one to show when the note is chosen", () => {
   const chaptered: CoursesView = {
     pause: null,

@@ -5,7 +5,7 @@
 // progress. Both margins stay in view as the lesson scrolls. When the panel is too narrow
 // for them, they fold into a slim row at the top of the column. Every lesson page has this one
 // layout (LessonFrame): a Learn lesson, a refresher, and each unit of a re-teach.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useFocusAfterAnswer } from "../answer-keys.ts";
 import type { Byline as BylineValue } from "../../shared/byline.ts";
 import { allAnswered, questionsOf, triesOf, visibleBlockCount, type Answers, type Lesson, type LessonBlock, type SavedAnswer } from "../../shared/lesson.ts";
@@ -14,10 +14,11 @@ import { FoldSummary } from "../Fold.tsx";
 import { ExampleBlockView, ExcerptBlockView, HeadingBlockView, RevealBlockView, TextBlockView } from "./blocks.tsx";
 import { LessonSources } from "./Cites.tsx";
 import { buildCiteIndex, type CiteIndex } from "./citations.ts";
-import { FINISH_ANCHOR, blockAnchor, foldMargins, lessonLandmarks, meterFraction, progressText, questionProgress, type Landmark, type QuestionProgress } from "./outline.ts";
+import { FINISH_ANCHOR, blockAnchor, lessonLandmarks, meterFraction, progressText, questionProgress, type Landmark, type QuestionProgress } from "./outline.ts";
 import { QuestionBlockView } from "./QuestionBlock.tsx";
 import { lessonFigures } from "../../shared/figures.ts";
 import { FiguresOf } from "../figures/FiguresOf.tsx";
+import { OutlineList, scrollToAnchor, useActiveAnchor, useFoldedMargins } from "../page-outline.tsx";
 
 interface BodyProps {
   lesson: Lesson;
@@ -93,78 +94,9 @@ export function LessonHeader({ lesson, byline }: { lesson: Lesson; byline: Bylin
   );
 }
 
-/** Scrolls to a landmark, without the animation when the user asks the system for less motion. */
-function scrollToAnchor(anchor: string): void {
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  document.getElementById(anchor)?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
-}
-
-/**
- * The landmark nearest the top of the scrolling panel: of the landmarks touching its top
- * third, the last in lesson order. While none touches it (plain text between two landmarks),
- * the last one found stays marked.
- */
-function useActiveAnchor(panel: RefObject<HTMLElement | null>, landmarks: readonly Landmark[]): [string | null, (anchor: string) => void] {
-  const [active, setActive] = useState<string | null>(null);
-  const key = landmarks.map((l) => l.anchor).join("|");
-  useEffect(() => {
-    const root = panel.current;
-    if (root === null || typeof IntersectionObserver === "undefined") return;
-    const anchors = key === "" ? [] : key.split("|");
-    const touching = new Set<string>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) touching.add(entry.target.id);
-          else touching.delete(entry.target.id);
-        }
-        const last = anchors.filter((a) => touching.has(a)).at(-1);
-        if (last !== undefined) setActive(last);
-      },
-      { root, rootMargin: "0px 0px -66% 0px" },
-    );
-    for (const anchor of anchors) {
-      const el = document.getElementById(anchor);
-      if (el !== null) observer.observe(el);
-    }
-    return () => observer.disconnect();
-  }, [panel, key]);
-  return [active, setActive];
-}
-
-/** True when the panel is too narrow for both margins beside the column; measured again whenever the panel or the column's width changes. */
-function useFoldedMargins(panel: RefObject<HTMLElement | null>, probe: RefObject<HTMLElement | null>): boolean {
-  const [folded, setFolded] = useState(false);
-  useLayoutEffect(() => {
-    const panelEl = panel.current;
-    const probeEl = probe.current;
-    if (panelEl === null || probeEl === null) return;
-    // The probe is as wide as the reading column is when the margins stand beside it.
-    const measure = (): void => setFolded(foldMargins(panelEl.clientWidth, probeEl.offsetWidth));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(panelEl);
-    observer.observe(probeEl);
-    return () => observer.disconnect();
-  }, [panel, probe]);
-  return folded;
-}
-
 function Outline({ landmarks, active, onGo }: { landmarks: readonly Landmark[]; active: string | null; onGo: (anchor: string) => void }) {
   if (landmarks.length === 0) return <p className="lesson-outline-empty">The outline fills as you read.</p>;
-  return (
-    <nav aria-label="Lesson outline">
-      <ol className="lesson-outline">
-        {landmarks.map((mark) => (
-          <li key={mark.anchor} className={`level-${mark.level}`}>
-            <button type="button" className={`lesson-outline-item ${mark.kind} level-${mark.level}`} aria-current={mark.anchor === active ? "location" : undefined} onClick={() => onGo(mark.anchor)}>
-              {mark.label}
-            </button>
-          </li>
-        ))}
-      </ol>
-    </nav>
-  );
+  return <OutlineList label="Lesson outline" entries={landmarks} active={active} onGo={onGo} />;
 }
 
 function Progress({ progress, fraction }: { progress: QuestionProgress; fraction: number }) {

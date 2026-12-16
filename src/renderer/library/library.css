@@ -28,6 +28,8 @@
    because the side bar can be open or folded. */
 .library-body.reading {
   container-type: inline-size;
+  /* A long note's scroll bar takes no width from the page, so the text stands where a short note's does. */
+  scrollbar-gutter: stable;
 }
 
 .reader-status {
@@ -72,12 +74,18 @@
   color: var(--blue);
 }
 
-/* A filter that differs from the start (written notes only) is marked, so a changed filter is never forgotten. */
+/* A filter that differs from the start (written notes only) is marked, so a changed filter is never forgotten. The dot's place is
+   kept while it is hidden, so the word does not move when it shows. */
 .search-filter-dot {
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--blue);
+}
+
+.search-filter-dot[data-shown="false"] {
+  visibility: hidden;
 }
 
 .search-filter-panel {
@@ -526,8 +534,12 @@
 
 /* ---- The note reader ---- */
 
-/* Wide: the text on the left and the Sources card in the right margin. Narrow: one column, the card first. */
+/* A note's page (ReaderFrame.tsx). Widest: the reading column in the middle, the outline of the note's parts in the left margin,
+   and in the right margin the Sources card with the note's Metadata under it, as a lesson's page is laid out. Narrower: the text on
+   the left and the right margin beside it, with the outline folded above the text. Narrow: one column, the card first and the
+   Metadata last. */
 .reader {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, var(--read-measure)) 15.5rem;
   grid-template-areas:
@@ -536,7 +548,7 @@
   grid-template-rows: auto 1fr;
   justify-content: center;
   column-gap: 56px;
-  padding: 44px 48px 88px;
+  padding: var(--s6) var(--s7) var(--s7);
   font-family: var(--read-font);
   font-size: var(--read-size);
 }
@@ -547,21 +559,107 @@
     grid-template-areas:
       "head"
       "side"
-      "main";
+      "main"
+      "meta";
     grid-template-rows: auto;
   }
 }
 
+/* Both margins as wide as each other, so the column stands in the middle and keeps its place from note to note, outline or none.
+   The margins hold their own space from the column. */
+.reader.wide {
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--read-measure)) minmax(0, 1fr);
+  grid-template-areas:
+    "outline head side"
+    "outline main side";
+  column-gap: 0;
+  padding-inline: 0;
+}
+
+/* An invisible box as wide as the reading measure; the page reads its width to know when the margins fit. */
+.reader-probe {
+  position: absolute;
+  width: var(--read-measure);
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* The outline in the left margin, beside the column and level with the Sources, kept in view while the note scrolls. */
+.reader-outline {
+  grid-area: outline;
+  justify-self: end;
+  align-self: start;
+  position: sticky;
+  top: 24px;
+  box-sizing: border-box;
+  width: min(100%, calc(15.5rem + var(--s4) + var(--s6)));
+  margin-top: 22px;
+  padding-inline: var(--s4) var(--s6);
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+  line-height: var(--lh-ui);
+}
+
+/* The outline folded above the text where the margins do not fit, its list as wide as in the margin. */
+.reader-outline-fold {
+  margin: 0 0 var(--s5);
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+  line-height: var(--lh-ui);
+}
+
+.reader-outline-fold .lesson-outline {
+  max-width: 15.5rem;
+}
+
+/* The title's last word and the window button after it never part across lines. */
+.reader-title-end {
+  white-space: nowrap;
+}
+
+/* "Open in its own window": a borderless icon right after the title's last word, in the quieter ink until the pointer is on it. It
+   is drawn on the title's middle, and stands a little apart from the word. */
+.reader-open {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  margin-left: var(--s2);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink-2);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.reader-open:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
 .reader-head {
   grid-area: head;
-  padding-bottom: 18px;
+  padding-bottom: var(--s4);
   border-bottom: 1px solid var(--edge);
+}
+
+.reader-head > :last-child {
+  margin-bottom: 0;
+}
+
+/* The title takes the keyboard after a step that took away the link it was on; it is not a control, so it draws no ring. */
+.reader-head h1:focus {
+  outline: none;
 }
 
 .reader-main {
   grid-area: main;
   min-width: 0;
-  padding-top: 22px;
+  padding-top: var(--s5);
 }
 
 .panel .reader h1 {
@@ -571,29 +669,97 @@
   text-wrap: balance;
 }
 
+/* "Studied before? [No | Yes]" (the user, 2026-12-16): both answers in one box, the chosen one filled. */
+.reader-studied {
+  margin-bottom: var(--s2);
+}
+
+.reader-studied .reader-meta {
+  margin-bottom: 0;
+}
+
+.studied-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+/* The two answers in the app's two-choice box (.lib-sides), thin in the line of text: 22 px, the words' 15 px with a little room
+   (the user, 2026-12-16), so the box with its border is 24 px, the least a control's height should be. Named with .lib-sides so
+   it outranks that box's own 32 px, set later in this file. */
+.lib-sides.studied-choice button {
+  min-height: 22px;
+}
+
+.reader-studied .work-error {
+  margin: var(--s2) 0 0;
+}
+
+/* "Mark this concept as studied?" after the note's text, 24 px under it and before the note's courses: the app's own tick box and
+   its words in a blue banner, the app's colour for an ask (the user, 2026-12-16), one line as tall as Home's banners. The whole
+   question can be pressed. */
+.reader-study-end {
+  margin-top: var(--s5);
+  color: var(--ink);
+  font: 500 var(--fs-2) / var(--lh-ui) var(--sans);
+}
+
+.goal-banner.reader-study-choice {
+  flex-wrap: nowrap;
+  gap: var(--s3);
+}
+
+.reader-study-choice label {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  min-height: 28px;
+  cursor: pointer;
+}
+
+.reader-study-choice label span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reader-study-end .work-error {
+  margin: var(--s2) 0 0;
+}
+
+/* The course and the section are where the note is, in ink; its place among the section's notes is quieter. */
+.reader-course,
+.reader-section-name {
+  color: var(--ink);
+}
+
+/* On a note several courses hold, the course is a small choice in the line, as tall as the line's tag, and never wider than the
+   column: a native choice is as wide as its longest course name. */
+select.reader-course-choice {
+  box-sizing: border-box;
+  max-width: 100%;
+  height: 28px;
+  min-height: 0;
+  padding: 0 var(--s2);
+  color: var(--ink);
+  font: inherit;
+}
+
+.reader-position {
+  white-space: nowrap;
+}
+
+/* Where the note stands in its course ("Trees · Note 2 of 5"): the section in ink, the place in quieter ink, and the tag of a note
+   not written yet after them. A long section name wraps; "Note 2 of 5" stays together. */
 .reader-meta {
   display: flex;
-  align-items: baseline;
-  gap: 14px;
-  margin: 0 0 14px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  margin: 0 0 var(--s2);
   color: var(--ink-2);
   font-family: var(--sans);
   font-size: var(--fs-2);
-}
-
-.reader-meta .label {
-  color: var(--ink);
-}
-
-/* A note's id (cd-05): a small tag in the code font. */
-.reader-meta code {
-  padding: 1px 6px;
-  border: 1px solid var(--edge);
-  border-radius: var(--r-small);
-  background: var(--sunk);
-  color: var(--ink);
-  font-family: var(--mono);
-  font-size: var(--fs-1);
 }
 
 .terms {
@@ -603,24 +769,27 @@
   font-size: var(--fs-3);
 }
 
-.terms b {
-  color: var(--ink);
-}
-
+/* The parts under a note's text are parted by their headings and the space before them; the only lines are the bar's and the
+   head's. */
 .reader-section {
-  margin-top: 40px;
+  margin-top: var(--s6);
   font-family: var(--sans);
   font-size: var(--fs-3);
 }
 
+/* The reader's interface parts take the interface's line, not the reading text's. */
+.reader :is(.reader-meta, .terms, .reader-section, .shell-status) {
+  line-height: var(--lh-ui);
+}
+
 .reader-section .label {
-  margin-bottom: 14px;
+  margin-bottom: var(--s3);
 }
 
 .links {
   display: grid;
   grid-template-columns: 150px 1fr;
-  gap: 10px 20px;
+  gap: var(--s3) var(--s5);
   margin: 0;
 }
 
@@ -635,7 +804,7 @@
 .links ul {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--s2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -655,35 +824,13 @@
 
 /* ---- A note that is not written yet (a shell) ---- */
 
-/* The tag beside a shell's id, in the reader and in search results: a dashed outline, as a ring is drawn in the graph. */
-.chip.not-written {
-  padding: 0 8px;
-  border-style: dashed;
-  border-color: var(--graph-shell);
-  color: var(--ink-2);
-  font-family: var(--sans);
-  font-weight: 600;
+.hit-title .tag {
+  margin-left: var(--s2);
 }
 
-.hit-meta .chip.not-written {
-  margin-right: 8px;
-}
-
-/* One column: a shell has no sources card. */
-.reader.reader-shell {
-  grid-template-columns: minmax(0, 58ch);
-  grid-template-areas:
-    "head"
-    "main";
-  grid-template-rows: auto;
-}
-
+/* A shell keeps a written note's grid, with the sources' column empty, so its text stands where a written note's does. */
 .shell-status {
-  margin: 4px 0 0;
-  padding: 14px 18px;
-  border: 1px dashed var(--graph-shell);
-  border-radius: var(--r-bar);
-  background: var(--well);
+  margin: var(--s4) 0 0;
   font-family: var(--sans);
   font-size: var(--fs-3);
 }
@@ -693,7 +840,9 @@
 }
 
 .shell-status.failed {
+  padding: 14px 18px;
   border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent);
+  border-radius: var(--r-bar);
   background: var(--bad-wash);
 }
 
@@ -713,35 +862,31 @@
   margin-top: 12px;
 }
 
+.shell-plan .label {
+  margin-bottom: var(--s3);
+}
+
 .shell-plan p {
-  margin: 0 0 12px;
+  margin: 0 0 var(--s3);
+}
+
+.shell-plan p:last-child {
+  margin-bottom: 0;
 }
 
 .shell-idea {
   font-family: var(--read-font);
   font-size: var(--read-size);
-  line-height: 1.55;
-}
-
-.why {
-  margin-top: 40px;
-  color: var(--ink-2);
-  font-family: var(--sans);
-  font-size: var(--fs-2);
-}
-
-.why summary {
-  cursor: pointer;
-}
-
-.why ul {
-  margin: 6px 0 0;
-  padding-left: 18px;
+  line-height: var(--lh-read);
 }
 
 /* ---- The Sources card ---- */
 
-.sources-card {
+/* The right margin: the Sources card, then the Metadata, kept in view while the note scrolls. */
+.reader-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
   grid-area: side;
   align-self: start;
   position: sticky;
@@ -750,16 +895,78 @@
   font-family: var(--sans);
 }
 
-@container (max-width: 1000px) {
-  .sources-card {
-    position: static;
-    margin: 18px 0 0;
-  }
+.reader.wide .reader-side {
+  justify-self: start;
+  box-sizing: border-box;
+  width: min(100%, calc(15.5rem + var(--s6) + var(--s4)));
+  padding-inline: var(--s6) var(--s4);
 }
 
-.sources-card .label {
+.sources-card {
+  grid-area: side;
+  font-family: var(--sans);
+}
+
+:is(.reader-side, .reader-outline) .label {
   margin-bottom: 12px;
   font-size: var(--fs-5);
+}
+
+/* "Date: 15 Dec 2026", one fact a line, the name in quieter ink: the same size and spacing as the Sources' lines. */
+.note-facts {
+  grid-area: meta;
+  font-family: var(--sans);
+}
+
+.note-facts dl {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  font-size: var(--fs-3);
+  line-height: 1.3;
+}
+
+.note-facts dt {
+  display: inline;
+  color: var(--ink-2);
+}
+
+.note-facts dd {
+  display: inline;
+  margin: 0;
+}
+
+/* In one column the card stands between the head and the text as one of the page's parts: the head's rule is the only line over it,
+   its name is a label like In your courses, and its "?" opens to the right, where the column has room. Reading Room keeps its box. */
+@container (max-width: 1000px) {
+  /* The margin's two parts take their own places in the column. */
+  .reader-side {
+    display: contents;
+  }
+
+  .sources-card {
+    margin: var(--s5) 0 0;
+  }
+
+  /* The Metadata ends the page, after the note's courses and links, as one of its parts, on a line like theirs. */
+  .note-facts {
+    margin-top: var(--s6);
+  }
+
+  .sources-card.label-block {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  :is(.reader-side, .reader-outline) .label {
+    font-size: var(--label-size);
+  }
+
+  .sources-card .help-tip[data-place$="end"] .help-tip-text {
+    right: auto;
+    left: 0;
+  }
 }
 
 .sources-card ol {
@@ -811,6 +1018,28 @@
 
 .prose p {
   margin: 0 0 0.85em;
+}
+
+/* A part of the note's text, or a section under it, lands a little below the top edge when the outline scrolls to it. */
+:is(.note-part, .reader-main > .reader-section) {
+  scroll-margin-top: var(--s5);
+}
+
+/* Between two parts of a note's text, three dots in the middle of the column, as a novel parts two scenes (the user, 2026-12-16).
+   They are drawn, not written: three round marks in the colour of the page's other lines. The space they stand in is the one a
+   solid line parts two sections with, 32 px over the line and 12 px under it (.reader-section.label-block), and they stand in its
+   middle, the same space over them as under them. The paragraph's own space under it is smaller and is taken into this one. */
+.note-part + .note-part::before {
+  --dot: radial-gradient(circle closest-side, var(--edge) 75%, transparent);
+  content: "";
+  display: block;
+  width: 52px;
+  height: 4px;
+  margin: calc((var(--s6) + var(--s3)) / 2) auto;
+  background:
+    var(--dot) left / 4px 4px no-repeat,
+    var(--dot) center / 4px 4px no-repeat,
+    var(--dot) right / 4px 4px no-repeat;
 }
 
 .prose h2,
@@ -1145,7 +1374,7 @@
 .note-lenses ul {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1291,9 +1520,23 @@
 /* The bar of the Library's own page holds the page's title where every other page has its own: the same type, as far from the
    panel's top and left edges. That makes it taller than a plain bar. Its other controls stand on the title's line, at the
    right. A page across the Library (a note, a course's page) keeps the plain bar, with the way back. */
+/* The Library's bar: the page's title on the left, the search in the middle and the switch of the sides on the right (the user,
+   2026-12-16). The two ends are as wide as each other, so the search stays in the middle; it takes what is left once each end has the
+   switch's width (--lib-end: the switch is 189 px wide in both looks, measured 2026-12-16), between its narrowest and 420 px. */
 .toolbar.lib-bar {
+  --lib-end: 192px;
+  container: lib-bar / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  column-gap: var(--s5);
   min-height: 0;
   padding: var(--s6) var(--page-pad-x) var(--s5);
+}
+
+.lib-bar .search {
+  grid-column: 2;
+  width: clamp(240px, calc(100cqi - 2 * var(--lib-end) - 2 * var(--s5)), 420px);
+  margin-left: 0;
 }
 
 .panel .lib-bar h1 {
@@ -1301,11 +1544,8 @@
 }
 
 .lib-bar .lib-sides {
-  margin-left: auto;
-}
-
-.lib-bar .lib-sides + .search {
-  margin-left: 0;
+  grid-column: 3;
+  justify-self: end;
 }
 
 /* The bar's controls are one height, and none of them makes the bar taller than its title does: the title then stands as far
@@ -1330,20 +1570,27 @@
   padding-block: 0;
 }
 
+/* The two-choice box's chosen side is washed; the others' words are as faint as text may be on the box, about 4.7 to 1 against
+   it, where the captions' --ink-2 is 5.8 to 7.5 (measured 2026-12-16), so which side is chosen shows at a glance (the user,
+   2026-12-16). */
 :root {
   --lib-chosen: rgb(52 78 160 / 0.1);
+  --lib-unchosen: #6d747d;
 }
 
 :root[data-theme="reading-room"] {
   --lib-chosen: rgb(40 70 60 / 0.1);
+  --lib-unchosen: #787068;
 }
 
 :root[data-theme="workbench"][data-scheme="dark"] {
   --lib-chosen: rgb(134 160 240 / 0.14);
+  --lib-unchosen: #858e99;
 }
 
 :root[data-theme="reading-room"][data-scheme="dark"] {
   --lib-chosen: rgb(114 173 143 / 0.12);
+  --lib-unchosen: #938a7c;
 }
 
 .lib-sides {
@@ -1363,8 +1610,8 @@
   padding: 0 var(--s3);
   border: 0;
   background: transparent;
-  color: var(--ink-2);
-  font: 500 var(--fs-2) / 1 var(--sans);
+  color: var(--lib-unchosen);
+  font: 400 var(--fs-2) / 1 var(--sans);
   cursor: pointer;
 }
 
@@ -1387,18 +1634,112 @@
   outline-offset: -2px;
 }
 
-/* A note across the page: "Open in its own window" stands at the right, before the search. */
-.toolbar .lib-open-window {
+/* ---- A note page's bar: the previous note, the search, the next note ----
+   The search and its filters stand in the middle of the bar, the previous note of the course to their left and the next to their
+   right (the user, 2026-12-16). The bar is one row, as tall as every page's bar, at every width, and nothing in it wraps (the user,
+   2026-12-15). The two places are as wide as each other, so the search stays in the middle, and their widths are set by the bar, not
+   by the names in them. A name longer than its place is cut, with its full words in the link's tip. The search shows only where each
+   place keeps its narrowest (--note-place); below that the two places have the bar to themselves. A note no course holds has no
+   places, and keeps its search at every width. */
+.toolbar.note-bar {
+  --note-place: 340px;
+  container: note-bar / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  column-gap: var(--s5);
+}
+
+.note-bar > .search {
+  grid-column: 2;
+}
+
+.note-bar :is(.search-input, .search-filter-button) {
+  box-sizing: border-box;
+  height: 36px;
+  min-height: 0;
+}
+
+/* A place: "Previous Note:" in plain, quieter words, then the note's name as the app's link. The next note keeps to the bar's right
+   edge, as the previous keeps to its left. */
+.note-step-place {
   display: flex;
   align-items: center;
   gap: var(--s2);
-  min-height: 32px;
-  margin-left: auto;
+  min-width: 0;
   font-size: var(--fs-2);
+  line-height: 1.45;
 }
 
-.lib-open-window + .search {
+.note-step-place.is-previous {
+  grid-column: 1;
+}
+
+/* Its own column even where the search is left out, so it keeps to the right edge. */
+.note-step-place.is-next {
+  grid-column: 3;
+  justify-content: flex-end;
+}
+
+.note-step-label {
+  flex: none;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+/* The link is as tall as most of the bar, so the pointer finds it at once. */
+.note-step {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+  min-height: 44px;
+}
+
+.note-step .swatch {
+  flex: none;
+}
+
+.note-step-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-step:focus-visible {
+  border-radius: var(--r-small);
+  outline-offset: 2px;
+}
+
+/* The search takes what the bar has left once each place has its narrowest, between its own narrowest (room for "Search your notes"
+   and Filters) and 420 px. */
+.note-bar .search {
+  width: clamp(240px, calc(100cqi - 2 * var(--note-place) - 2 * var(--s5)), 420px);
   margin-left: 0;
+}
+
+/* Filters keeps one width, its "changed" dot's place included, so the dot moves nothing: the word, its gap and the dot need 52 px. */
+.note-bar .search-filter-button {
+  justify-content: center;
+  width: 72px;
+  padding-inline: var(--s2);
+}
+
+/* The room the search needs: the two places at their narrowest, the two gaps beside the search (24 each) and the search at its
+   narrowest (240). A place's narrowest, 340 px, is "Previous Note:" (91 px in both looks, measured 2026-12-16), its gap (8) and room
+   for a name of about 37 letters (15 px Source Sans, about 6.4 px a letter). */
+@container note-bar (width < 968px) {
+  .note-bar:has(.note-step-place) .search {
+    display: none;
+  }
+}
+
+/* Under a search in the middle of its bar, the results stand in the middle too, and keep a readable width under a narrow search. */
+:is(.note-bar, .lib-bar) .search-results {
+  right: auto;
+  left: 50%;
+  width: max(100%, 360px);
+  transform: translateX(-50%);
 }
 
 /* ---- The two sides, and the line between them ---- */

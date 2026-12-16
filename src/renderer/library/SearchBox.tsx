@@ -155,7 +155,7 @@ export function SearchBox({ onShow, onOpenNote, onOpenWindow, placeOf }: Props) 
             onClick={() => setFiltersOpen((o) => !o)}
           >
             Filters
-            {changed && <span className="search-filter-dot" aria-label="(changed)" />}
+            <span className="search-filter-dot" data-shown={changed} {...(changed ? { "aria-label": "(changed)" } : { "aria-hidden": true })} />
           </button>
           {filtersOpen && (
             <div
@@ -196,7 +196,7 @@ export function SearchBox({ onShow, onOpenNote, onOpenWindow, placeOf }: Props) 
                 >
                   <span className="hit-title">
                     {hit.title}
-                    {hit.notWritten === true && <span className="chip not-written">Not written yet</span>}
+                    {hit.notWritten === true && <span className="tag">Not written yet</span>}
                   </span>
                   <span className="hit-meta">{place === "" ? hit.subject : place}</span>
                   {hit.snippet !== "" && (
