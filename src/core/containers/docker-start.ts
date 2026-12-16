@@ -12,11 +12,12 @@ export const DOCKER_DESKTOP_PATH = "C:\\Program Files\\Docker\\Docker\\Docker De
 
 /**
  * How long a start may take before the app stops waiting for it. A guard against a start that never ends, not a limit on anything the
- * user gets. Not measured on this computer yet (stopping Docker Desktop to time a start was not allowed, 2026-12-06), so 3 minutes is
- * a provisional guess. Each real start's time is logged (event `docker_started` with `seconds`, or `docker_start_failed` with
- * `seconds` and `reason`), so the guard can be set from real starts.
+ * user gets. A full start is not measured on this computer yet (stopping Docker Desktop to time a start was not allowed, 2026-12-06);
+ * waking its engine from Resource Saver took 57 s (2026-12-16). 5 minutes was the user's choice (2026-12-16), the same as the wait
+ * for a waking engine (`ENGINE_WAKE_TIMEOUT_MS`, docker.ts). Each real start's time is logged (event `docker_started` with
+ * `seconds`, or `docker_start_failed` with `seconds` and `reason`), so the guard can be set from real starts.
  */
-export const DOCKER_START_TIMEOUT_MS = 180_000;
+export const DOCKER_START_TIMEOUT_MS = 5 * 60_000;
 
 /** How often the engine is looked at while a start is waited for. */
 export const DOCKER_START_POLL_MS = 2000;

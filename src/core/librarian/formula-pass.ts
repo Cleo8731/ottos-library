@@ -88,8 +88,8 @@ export function formulaShape(before: string) {
   });
 }
 
-/** A call failure that would hit every other note too, so the run stops: anything but a refused answer, a timeout or an error. */
-const stopsTheRun = (outcome: string): boolean => outcome !== "refused_shape" && outcome !== "timeout" && outcome !== "error";
+/** A call failure that would hit every other note too, so the run stops: anything but a refused or declined answer, a timeout or an error. */
+const stopsTheRun = (outcome: string): boolean => outcome !== "refused_shape" && outcome !== "declined" && outcome !== "timeout" && outcome !== "error";
 
 export interface FormulaPassDeps {
   db: StudyDb;

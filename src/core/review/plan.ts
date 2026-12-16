@@ -48,9 +48,12 @@ export interface QuestionFailure {
   message: string;
 }
 
-/** The concepts whose question could not be written today (RD-28). A failure of an earlier day is not counted: the queue tries again. */
+/**
+ * The concepts whose question could not be written today (RD-28). A failure of an earlier day is not counted, so the queue tries
+ * again, except a declined one: the same model would decline again, so it stands until the user presses Try again.
+ */
 export function questionFailures(db: StudyDb, day: string): Map<string, QuestionFailure> {
-  const rows = db.prepare("SELECT note_id, outcome, message FROM review_question_failures WHERE study_day = ?").all(day) as { note_id: string; outcome: string; message: string }[];
+  const rows = db.prepare("SELECT note_id, outcome, message FROM review_question_failures WHERE study_day = ? OR outcome = 'declined'").all(day) as { note_id: string; outcome: string; message: string }[];
   return new Map(rows.map((r) => [r.note_id, { outcome: r.outcome, message: r.message }]));
 }
 

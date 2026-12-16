@@ -14,9 +14,9 @@ import { logEvent } from "../events.ts";
 import { defineAppTool, type AppTool, type AppToolReply } from "../calls/app-tools.ts";
 import type { JobName } from "../calls/jobs.ts";
 import { spawnRunner, type CommandRunner } from "./command-runner.ts";
-import { dockerCliOf, findDocker, type DockerCli, type DockerState } from "./docker.ts";
-import { localImageSize } from "./downloads.ts";
-import { RUN_OUTPUT_LIMIT_BYTES, runSealed, type SealedRunResult } from "./sealed-run.ts";
+import { dockerCliOf, findDocker, lookAtImage, type DockerCli, type DockerState, type EngineWait, type ImageLook } from "./docker.ts";
+import { isImageReference } from "./names.ts";
+import { RUN_OUTPUT_LIMIT_BYTES, runSealed, wakeEngine, type SealedRunResult } from "./sealed-run.ts";
 import { CODE_TESTS_TIME_LIMIT_MS, dataFileProblem, dockerFailed, projectFiles, projectFingerprint, readMarkedLines, runProject, testContractText, type DeclaredTest, type ProjectFile } from "./code-tests.ts";
 import { getFind, recordRequest } from "./finder-state.ts";
 import { LANGUAGES, indexName, isLibraryName, languageById, normalizeLibraryName, requireLanguage, type Language, type LanguageId } from "./languages.ts";
@@ -50,8 +50,11 @@ export interface CodeOffer {
  * without it (or when it says no) the call goes exactly as it did before the tool existed.
  */
 export interface CodeChecking {
-  /** The offer for this subject, or null when the engine is not running or the subject has no ready container. Never throws. */
-  offerFor(subject: string): Promise<CodeOffer | null>;
+  /**
+   * The offer for this subject, or null when the engine is not running or the subject has no ready container. Never throws.
+   * `job` is the call's job, for the log line that says why a subject with a container got no tool.
+   */
+  offerFor(subject: string, job?: JobName): Promise<CodeOffer | null>;
   /** Called after a writer's request for a library has been recorded, so the app can look it up (RD-61). Optional: without it the request waits for the next start. */
   libraryAsked?(): void;
   /** Whether Docker's program is there and its engine answers, for the code box to say why it cannot run (PD-26). Optional: without it the answer is "running". */
@@ -63,20 +66,31 @@ export interface CodeChecking {
  * still in Docker's store (the user may have removed it by hand). With no recorded container Docker is not asked.
  * Each language is offered separately: a language whose container is gone is left out, and the others stay.
  * `ensureDocker` looks at Docker and starts Docker Desktop first when it is installed but not running (the app passes the
- * starter's); without it the engine is only looked at.
+ * starter's); without it the engine is only looked at. An engine that Docker Desktop's Resource Saver has put to sleep is
+ * waited for, and woken before the offer is made (`lookAtImage`, `wakeEngine`; `wake` is for tests). A subject that has a checking
+ * container but gets no tool is logged with the reason (event `code_tool_left_out`), since the call then goes on without it.
  */
 export function dockerCodeChecking(
   db: StudyDb,
   runner: CommandRunner = spawnRunner,
   libraryAsked?: () => void,
   ensureDocker: () => Promise<DockerState> = () => findDocker(runner),
+  wake: EngineWait = {},
 ): CodeChecking {
   return {
     ...(libraryAsked === undefined ? {} : { libraryAsked }),
     async engine() {
       return (await ensureDocker()).kind;
     },
-    async offerFor(subject) {
+    async offerFor(subject, job) {
+      const leftOut = (why: string): null => {
+        try {
+          logEvent(db, "code_tool_left_out", { subject, ...(job === undefined ? {} : { job }), why });
+        } catch {
+          // The log line is a help to find out later; the call goes on without the tool either way.
+        }
+        return null;
+      };
       try {
         // For each language, the subject's current container first (the tool finder records it); the others newest first, for a subject with none recorded.
         const current = new Set(Object.values(getFind(db, subject)?.references ?? {}));
@@ -85,23 +99,32 @@ export function dockerCodeChecking(
           .reverse()
           .sort((a, b) => Number(current.has(b.reference)) - Number(current.has(a.reference)));
         if (candidates.length === 0) return null;
-        const docker = dockerCliOf(runner, await ensureDocker());
-        if (docker === null) return null;
+        const state = await ensureDocker();
+        const docker = dockerCliOf(runner, state);
+        if (docker === null) return leftOut(state.kind === "missing" ? "Docker is not installed" : "Docker's engine is not running");
+        const looks: ImageLook[] = [];
         const offered = await Promise.all(
           LANGUAGES.map(async (language): Promise<OfferedLanguage | null> => {
             for (const c of candidates.filter((x) => x.language === language.id)) {
-              if (c.recipe !== null && (await localImageSize(docker, c.reference)).present) {
-                return { language: language.id, image: c.reference, base: c.recipe.base, libraries: c.recipe.libraries };
-              }
+              if (c.recipe === null || !isImageReference(c.reference)) continue;
+              const look = await lookAtImage(docker, c.reference, wake);
+              looks.push(look);
+              if (look.kind === "present") return { language: language.id, image: c.reference, base: c.recipe.base, libraries: c.recipe.libraries };
             }
             return null;
           }),
         );
         const languages = offered.filter((o): o is OfferedLanguage => o !== null);
-        return languages.length === 0 ? null : { docker, languages };
-      } catch {
+        if (languages.length > 0) {
+          // Docker Desktop may answer the looks above from its own memory while its engine sleeps; the runs need it awake.
+          await wakeEngine(docker, languages[0]!.image);
+          return { docker, languages };
+        }
+        const unknown = looks.find((l): l is Extract<ImageLook, { kind: "unknown" }> => l.kind === "unknown");
+        return leftOut(unknown !== undefined ? unknown.said : "the code box's image is no longer in Docker");
+      } catch (e) {
         // The tool is a help, never a need: a failure to find out means the writer writes without it.
-        return null;
+        return leftOut(`the look at Docker failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
   };
@@ -454,7 +477,7 @@ export async function openCodeTool(
   /** For the item writer of a code box item: also gives the tool that runs the item's tests; the language names the contract the writer is told. */
   codeBoxLanguage?: string,
 ): Promise<OpenedCodeTool | null> {
-  const offer = (await deps.codeChecking?.offerFor(subject)) ?? null;
+  const offer = (await deps.codeChecking?.offerFor(subject, job)) ?? null;
   if (offer === null) return null;
   const runs = new CodeRuns();
   const ctx: CodeToolContext = { db: deps.db, ...(deps.clock === undefined ? {} : { clock: deps.clock }), job, subject };

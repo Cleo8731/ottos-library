@@ -205,6 +205,25 @@ test("a note that meets a passing failure is started once more by itself and the
   }
 });
 
+test("a note the model declines is started only once, and its failure names the model, its reason and where another model is chosen", async () => {
+  const f = await fixture({ note: (id) => (id === "cd-01" ? "declined" : undefined) });
+  try {
+    await planned(f);
+    f.librarian.setDropped("cd", "hash-map", true);
+    f.librarian.approve("cd");
+    await f.librarian.idle();
+    assert.deepEqual(f.calls.filter((c) => c.startsWith("write:")), ["write:cd-01"], "never sent again by itself");
+    const first = subject(f, "cd").queue[0];
+    assert.equal(first?.status, "failed");
+    assert.equal(
+      first?.problem,
+      'Opus 5.5 declined to do this: "I will not write this note." The same model will most likely decline it again. To go ahead, choose another model for Note writing in Settings > LLM, under Models by job.',
+    );
+  } finally {
+    f.dispose();
+  }
+});
+
 test("dropping a failed concept lets the notes that waited for it go on without it", async () => {
   const f = await fixture({ note: (id) => (id === "cd-01" ? "error" : undefined) });
   try {

@@ -91,6 +91,7 @@ function prompt(fileName: string, numbers: readonly number[], medium: Medium): s
 /** One sentence on why a failed call failed, for the user. */
 function whyFailed(result: { outcome: string; reason: string; outage?: Parameters<typeof describeOutage>[0] }, who: string): string {
   if (result.outage !== undefined) return describeOutage(result.outage);
+  if (result.outcome === "declined") return result.reason;
   if (result.outcome === "timeout") return `${who} took too long to answer.`;
   return `${who}'s answer could not be used.`;
 }

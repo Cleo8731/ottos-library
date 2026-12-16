@@ -22,7 +22,7 @@ import { studyDayOf } from "../study-day.ts";
 import { citationKey, type Citation, type ClaimRef, type Response } from "../../shared/lesson.ts";
 import type { ProbeMark, ProbeReply, ProbeTurnView, StoredUnit } from "../../shared/probe.ts";
 import type { LinkedSummary, PastAssessment, PastQuestion } from "../../shared/review.ts";
-import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
+import { noAnswerWords, runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import { describeOutage, type Outage } from "../calls/outage.ts";
 import { defineShape } from "../calls/output-shape.ts";
 import type { AuthorTag } from "../calls/author.ts";
@@ -685,8 +685,9 @@ export type StepFailure = { ok: false; message: string; outcome: string; outage?
 /** A plain sentence for a call that did not come to an answer: what happened, never the model's own error text alone. */
 export function describeFailure(result: Extract<CallResult<unknown>, { ok: false }>, what: string): string {
   if (result.outage !== undefined) return describeOutage(result.outage);
+  if (result.outcome === "declined") return result.reason;
   if (result.outcome === "timeout") return `${what} took too long and was stopped.`;
-  if (result.outcome === "refused_shape") return `${what} did not pass the app's checks, even after a rewrite.`;
+  if (result.outcome === "refused_shape") return noAnswerWords(result) ?? `${what} did not pass the app's checks, even after a rewrite.`;
   return `${what} could not be written: ${result.reason}`;
 }
 

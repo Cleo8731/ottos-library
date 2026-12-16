@@ -10,7 +10,7 @@
 // written. A few notes are written at a time. When the plan's usage limit is reached the
 // Librarian pauses, and tries again after the reset time (or half an hour later when the
 // reset time is not known).
-import type { CallDeps, CallResult } from "../calls/call.ts";
+import { noAnswerWords, type CallDeps, type CallResult } from "../calls/call.ts";
 import type { JobName } from "../calls/jobs.ts";
 import { providerOf } from "../calls/models.ts";
 import { describeOutage, type Outage } from "../calls/outage.ts";
@@ -1485,8 +1485,11 @@ function firstParagraph(body: string): string {
 /** A failed call, in plain words for the progress view. */
 function plainReason(outcome: string, reason: string): string {
   switch (outcome) {
+    case "declined":
+      // The call layer's sentence already names the model, its reason and where another model is chosen.
+      return reason;
     case "refused_shape":
-      return `The model's answer did not pass the app's checks, even after a rewrite (${reason.replace(/^the output was refused twice: /, "")}).`;
+      return noAnswerWords({ outcome, reason }) ?? `The model's answer did not pass the app's checks, even after a rewrite (${reason.replace(/^the output was refused twice: /, "")}).`;
     case "timeout":
       return "It took too long and was stopped.";
     default:

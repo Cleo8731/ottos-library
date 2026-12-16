@@ -5,9 +5,10 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
 import * as z from "zod/v4";
-import { runModelCall } from "../src/core/calls/call.ts";
+import { DECLINE_TOOL, runModelCall } from "../src/core/calls/call.ts";
+import { declineRule } from "../src/core/calls/declined.ts";
 import { RUN_CODE_TOOL, CodeRuns, checkedClaimProblem, codeToolRules, dockerCodeChecking, makeRunCodeTool, openCodeTool, runReply, withCodeRules, type CodeChecking, type CodeOffer } from "../src/core/containers/code-tool.ts";
-import { DockerCli } from "../src/core/containers/docker.ts";
+import { DockerCli, ENGINE_WAKE_POLL_MS, ENGINE_WAKE_TIMEOUT_MS, lookAtImage } from "../src/core/containers/docker.ts";
 import { recordContainer } from "../src/core/containers/store.ts";
 import { PYTHON } from "../src/core/containers/languages.ts";
 import { RUN_OUTPUT_LIMIT_BYTES, type SealedRunResult } from "../src/core/containers/sealed-run.ts";
@@ -197,6 +198,107 @@ test("the tool is offered only when Docker's engine runs and the subject has a r
   }
 });
 
+/** A clock that moves only when the look pauses, so a wait of minutes runs at once. */
+function fakeWait(timeoutMs?: number) {
+  let at = 0;
+  const pauses: number[] = [];
+  return {
+    pauses,
+    wait: {
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      now: () => at,
+      sleep: async (ms: number) => {
+        pauses.push(ms);
+        at += ms;
+      },
+    },
+  };
+}
+
+const UNREACHABLE: Reply = { exitCode: 1, stderr: "error during connect: Get \"http://%2F%2F.%2Fpipe%2FdockerDesktopLinuxEngine/_ping\": open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified." };
+
+test("a look at an image waits for an engine that is waking, and tells a missing image from no answer", async () => {
+  // Waking: the first two looks cannot reach the engine, the third is answered. The first look may take the whole wait.
+  let looks = 0;
+  const waking = new FakeRunner((c) => (c.args[0] === "image" ? (++looks < 3 ? UNREACHABLE : { stdout: "123456789\n" }) : undefined));
+  const w = fakeWait();
+  assert.deepEqual(await lookAtImage(new DockerCli(waking, "docker"), "otto-check/cd:abc123", w.wait), { kind: "present", sizeBytes: 123456789 });
+  assert.equal(waking.calls.length, 3);
+  assert.deepEqual(w.pauses, [ENGINE_WAKE_POLL_MS, ENGINE_WAKE_POLL_MS]);
+  assert.equal(waking.calls[0]?.options.timeoutMs, ENGINE_WAKE_TIMEOUT_MS);
+  assert.equal(ENGINE_WAKE_TIMEOUT_MS, 5 * 60_000);
+
+  // Docker answers that the image is not there: one look, no waiting.
+  const gone = new FakeRunner(() => ({ exitCode: 1, stderr: "Error response from daemon: No such image: otto-check/cd:abc123" }));
+  assert.deepEqual(await lookAtImage(new DockerCli(gone, "docker"), "otto-check/cd:abc123", fakeWait().wait), { kind: "absent" });
+  assert.equal(gone.calls.length, 1);
+
+  // An engine that never comes up: the look stops at the end of the wait and says so.
+  const asleep = new FakeRunner(() => UNREACHABLE);
+  const long = fakeWait(10_000);
+  assert.deepEqual(await lookAtImage(new DockerCli(asleep, "docker"), "otto-check/cd:abc123", long.wait), { kind: "unknown", said: "Docker's engine did not answer within 10 s" });
+  assert.equal(long.pauses.reduce((a, b) => a + b, 0), 10_000);
+
+  // A look that runs out its time while the engine wakes is no answer, not a missing image.
+  const slow = new FakeRunner(() => ({ exitCode: null, timedOut: true }));
+  assert.equal((await lookAtImage(new DockerCli(slow, "docker"), "otto-check/cd:abc123", fakeWait().wait)).kind, "unknown");
+});
+
+test("an engine that Docker Desktop says is asleep is woken before the code tool is offered; an awake one is left alone", async () => {
+  const study = tempStudy();
+  try {
+    recordContainer(study.db, { reference: "otto-check/cd:abc123", kind: "checking", recipe: { language: "python", base: BASE, libraries: LIBRARIES }, sizeBytes: 1 }, "cd", () => NOW);
+    const docker = (status: string | null) =>
+      new FakeRunner((c) => {
+        if (c.args[0] === "version") return { stdout: "29.8.0\n" };
+        if (c.args[0] === "desktop") return status === null ? { exitCode: 1, stderr: "unknown command: docker desktop" } : { stdout: JSON.stringify({ SessionID: "s", Status: status }) };
+        if (c.args[0] === "image") return { stdout: "1\n" };
+        return undefined;
+      });
+
+    const asleep = docker("stopped");
+    assert.notEqual(await dockerCodeChecking(study.db, asleep).offerFor("cd", "teacher"), null);
+    assert.deepEqual(asleep.verbs(), ["version", "image", "desktop", "create", "rm"]);
+    const create = asleep.calls.find((c) => c.args[0] === "create");
+    assert.ok(create?.args.includes("otto-check/cd:abc123") && create.args.includes("--pull") && create.args.includes("none"));
+    assert.equal(create?.options.timeoutMs, ENGINE_WAKE_TIMEOUT_MS);
+
+    for (const status of ["running", null]) {
+      const awake = docker(status);
+      assert.notEqual(await dockerCodeChecking(study.db, awake).offerFor("cd", "teacher"), null);
+      assert.deepEqual(awake.verbs(), ["version", "image", "desktop"], `Docker Desktop says ${String(status)}`);
+    }
+  } finally {
+    study.dispose();
+  }
+});
+
+test("a subject with a checking container that gets no tool is logged with the job and the reason", async () => {
+  const study = tempStudy();
+  try {
+    recordContainer(study.db, { reference: "otto-check/cd:abc123", kind: "checking", recipe: { language: "python", base: BASE, libraries: LIBRARIES }, sizeBytes: 1 }, "cd", () => NOW);
+    const leftOut = () => (study.db.prepare("SELECT data FROM events WHERE kind = 'code_tool_left_out' ORDER BY id").all() as { data: string }[]).map((r) => JSON.parse(r.data));
+
+    const stopped = new FakeRunner((c) => (c.args[0] === "version" ? { exitCode: 1, stderr: "cannot connect to the Docker daemon" } : undefined));
+    assert.equal(await dockerCodeChecking(study.db, stopped).offerFor("cd", "review_writer"), null);
+
+    const asleep = new FakeRunner((c) => (c.args[0] === "version" ? { stdout: "29.8.0\n" } : UNREACHABLE));
+    assert.equal(await dockerCodeChecking(study.db, asleep, undefined, undefined, fakeWait(10_000).wait).offerFor("cd", "teacher"), null);
+
+    // Offered: nothing is logged. A subject with no checking container is not logged either: it never had the tool.
+    const running = new FakeRunner((c) => (c.args[0] === "version" ? { stdout: "29.8.0\n" } : { stdout: "1\n" }));
+    assert.notEqual(await dockerCodeChecking(study.db, running).offerFor("cd", "teacher"), null);
+    assert.equal(await dockerCodeChecking(study.db, running).offerFor("xy", "teacher"), null);
+
+    assert.deepEqual(leftOut(), [
+      { subject: "cd", job: "review_writer", why: "Docker's engine is not running" },
+      { subject: "cd", job: "teacher", why: "Docker's engine did not answer within 10 s" },
+    ]);
+  } finally {
+    study.dispose();
+  }
+});
+
 test("a call with no decision, or a decision of no, gets no tool and no rule text", async () => {
   const study = tempStudy();
   try {
@@ -345,7 +447,7 @@ function teacherWhoRuns(lessons: readonly unknown[], run: ((ctx: ScriptContext) 
   });
 }
 
-const SYSTEM_TAIL = "\n\nGive your answer by calling the write_lesson tool, once. Do not answer in plain text.";
+const SYSTEM_TAIL = `\n\nGive your answer by calling the write_lesson tool, once. Do not answer in plain text. ${declineRule(DECLINE_TOOL)}`;
 
 async function serviceWith(query: FakeQuery, codeChecking?: CodeChecking) {
   const study = tempStudy();
@@ -370,7 +472,7 @@ test("a lesson written with the tool: the tool and the rules are offered, a clea
     assert.ok(written.ok, JSON.stringify(written));
     assert.deepEqual(decision.asked, ["cd"], "asked once, before the call, for the note's subject");
     const options = query.seen[0]?.options;
-    assert.deepEqual(options?.allowedTools?.slice(1), ["mcp__ottos__run_code", "mcp__ottos__ask_for_library"]);
+    assert.deepEqual(options?.allowedTools?.slice(1), ["mcp__ottos__run_code", "mcp__ottos__ask_for_library", "mcp__ottos__decline"]);
     const system = String(options?.systemPrompt);
     assert.ok(system.startsWith(TEACHER_SKILL), "the usual instructions come first, unchanged");
     assert.match(system, /## Running code/);
@@ -426,7 +528,7 @@ test("with no tool the Teacher's request is exactly as before: no tool, the same
       const written = await service.write("cd-05");
       assert.ok(written.ok, JSON.stringify(written));
       const options = query.seen[0]?.options;
-      assert.equal(options?.allowedTools?.length, 1, "only the output tool");
+      assert.deepEqual(options?.allowedTools?.slice(1), ["mcp__ottos__decline"], "only the output tool and the decline tool");
       assert.equal(options?.systemPrompt, `${TEACHER_SKILL}${SYSTEM_TAIL}`);
       assert.equal((study.db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'code_run'").get() as { n: number }).n, 0);
     } finally {
@@ -478,7 +580,7 @@ test("the question writer is offered the tool for its concept's subject, and a c
     const done = await writeReviewQuestion({ db: study.db, query, tempRoot: study.dir, clock: () => NOW, codeChecking: decision }, reviewInput());
     assert.ok(done.ok, JSON.stringify(done));
     assert.deepEqual(decision.asked, ["cd"]);
-    assert.deepEqual(query.seen[0]?.options.allowedTools?.slice(1), ["mcp__ottos__run_code", "mcp__ottos__ask_for_library"]);
+    assert.deepEqual(query.seen[0]?.options.allowedTools?.slice(1), ["mcp__ottos__run_code", "mcp__ottos__ask_for_library", "mcp__ottos__decline"]);
     const system = String(query.seen[0]?.options.systemPrompt);
     assert.ok(system.startsWith(REVIEW_WRITER_BRIEF));
     assert.match(system, /## Running code/);
@@ -506,8 +608,8 @@ test("the question writer's claim of checked is refused with no clean run; witho
     const plain = teacherWhoRuns([question(computed("by hand"))], null);
     const done = await writeReviewQuestion({ db: study.db, query: plain, tempRoot: study.dir }, reviewInput());
     assert.ok(done.ok);
-    assert.equal(plain.seen[0]?.options.systemPrompt, `${REVIEW_WRITER_BRIEF}\n\nGive your answer by calling the write_review_question tool, once. Do not answer in plain text.`);
-    assert.equal(plain.seen[0]?.options.allowedTools?.length, 1);
+    assert.equal(plain.seen[0]?.options.systemPrompt, `${REVIEW_WRITER_BRIEF}\n\nGive your answer by calling the write_review_question tool, once. Do not answer in plain text. ${declineRule(DECLINE_TOOL)}`);
+    assert.deepEqual(plain.seen[0]?.options.allowedTools?.slice(1), ["mcp__ottos__decline"]);
     assert.doesNotMatch(JSON.stringify(z.toJSONSchema(reviewQuestionSchema, { unrepresentable: "any" })), /"checked":/);
     assert.match(JSON.stringify(z.toJSONSchema(reviewQuestionSchemaWithCode, { unrepresentable: "any" })), /"checked":/);
     assert.equal(reviewQuestionShape(lessonCtx).schema.safeParse(question(computed("x", true))).success, false);

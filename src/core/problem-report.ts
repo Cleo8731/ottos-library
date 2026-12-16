@@ -63,6 +63,7 @@ const PLACE_OF: Record<string, string> = {
 /** How a call that did not end well is said. */
 const ENDED: Record<string, string> = {
   refused_shape: "The model gave no answer the app could use",
+  declined: "The model declined to do it",
   signed_out: "The model call failed: not signed in",
   account_problem: "The model call failed: a problem with the account",
   usage_limit: "The model call failed: the plan's usage limit was reached",

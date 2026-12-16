@@ -12,7 +12,8 @@
 //   - All of that is background work: the usage stop holds it (it waits for the window to reset and starts by itself).
 //   - What the user presses runs past the stop: opening a row whose item is not written yet (`openItem`), and "Try again" (`writeNow`).
 // A call that failed is recorded once for the study day and never started again by the queue the same day (a refusal or a timeout would
-// meet the same wall, and an outage waits for the user); one passing failure (a dropped connection) is tried once more.
+// meet the same wall, and an outage waits for the user); one passing failure (a dropped connection) is tried once more. A call the model
+// declined is not started again by the queue on any day: it waits for the user's Try again (`failureHoldsWriting`).
 import type { PlanUsage, UsageStop } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
 import { systemClock, type Clock } from "../clock.ts";
@@ -20,7 +21,7 @@ import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { studyDayOf } from "../study-day.ts";
 import { AUTOMATIC_TRIES, QUEUE_CONCURRENCY } from "../review/queue.ts";
-import { attemptsOf, bankGivenElsewhere, clearWriteFailure, itemsOfEntry, recordWriteFailure, setItemState, waitingItem, writeFailures, type ItemRow } from "./items.ts";
+import { attemptsOf, bankGivenElsewhere, clearWriteFailure, failureHoldsWriting, itemsOfEntry, recordWriteFailure, setItemState, waitingItem, writeFailures, type ItemRow } from "./items.ts";
 import { openConversationOfEntry } from "./conversation-records.ts";
 import { writeItem, type WriteItemDeps } from "./item-writer.ts";
 import { missedItemAwaitingVariant, nextItemPlan } from "./ladder.ts";
@@ -101,7 +102,7 @@ export class PracticeWriter {
     const failed = writeFailures(db);
     const todo = allEntries(db)
       .filter((e) => needsItem(db, e))
-      .filter((e) => failed.get(e.id)?.studyDay !== today);
+      .filter((e) => !failureHoldsWriting(failed.get(e.id), today));
     this.enqueue(todo.map((e) => e.id));
   }
 
@@ -261,7 +262,7 @@ export class PracticeWriter {
     let best: { id: number; order: number } | undefined;
     for (const id of [...this.pending]) {
       const e = entryById(db, id);
-      if (e === null || !needsItem(db, e) || failed.get(id)?.studyDay === today || this.inflight.has(id) || this.claimed.has(id)) {
+      if (e === null || !needsItem(db, e) || failureHoldsWriting(failed.get(id), today) || this.inflight.has(id) || this.claimed.has(id)) {
         this.pending.delete(id);
         continue;
       }

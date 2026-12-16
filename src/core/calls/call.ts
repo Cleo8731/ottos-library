@@ -14,10 +14,12 @@ import type * as z from "zod/v4";
 import type { StudyDb } from "../db.ts";
 import { systemClock, timestamp } from "../clock.ts";
 import { studyDayOf } from "../study-day.ts";
+import { logEvent } from "../events.ts";
 import { authorTag } from "./author.ts";
 import { runClaude } from "./claude-call.ts";
 import type { AppTool } from "./app-tools.ts";
 import type { AnswerTry, CallDeps, CallOutcome, CallRequest, CallResult, ToolProblem } from "./call-types.ts";
+import { describeDeclined } from "./declined.ts";
 import { runCodex } from "./codex-call.ts";
 import { runGemini } from "./gemini-call.ts";
 import { callsHang, callsSwitchedOff, NO_CALLS_MESSAGE } from "./no-calls.ts";
@@ -92,17 +94,21 @@ export async function runModelCall<S extends z.ZodObject>(deps: CallDeps, req: C
   if (mark !== undefined) await deps.usage?.callEnded(mark, ran.usage.output > 0 ? callId : null, req.job);
 
   if (ran.outcome === "ok" && ran.accepted !== undefined) {
-    return { ok: true, value: ran.accepted.value, author: authorTag(setting, () => endedAt), callId, toolUses: ran.toolUses };
+    // An answer another model gave after Claude's safety check stopped the job's model is tagged with the model that wrote it.
+    if (ran.fallback !== undefined) logEvent(deps.db, "model_refusal_fallback", { job: req.job, callId, ...ran.fallback }, clock);
+    const writer = ran.fallback === undefined ? setting : { ...setting, model: ran.fallback.to };
+    return { ok: true, value: ran.accepted.value, author: authorTag(writer, () => endedAt), callId, toolUses: ran.toolUses };
   }
   const kept = ran.outcome === "refused_shape" ? ran.refused : undefined;
   return {
     ok: false,
     outcome: ran.outcome as Exclude<CallOutcome, "ok">,
-    reason: ran.reason,
+    reason: ran.declined === undefined ? ran.reason : describeDeclined(ran.declined, setting.model, req.job),
     ...(ran.outage === undefined ? {} : { outage: ran.outage }),
     callId,
     toolUses: ran.toolUses,
     ...(kept === undefined ? {} : { refused: kept }),
+    ...(ran.declined === undefined ? {} : { declined: ran.declined }),
   };
 }
 

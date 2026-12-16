@@ -1683,4 +1683,18 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 54,
+    name: "Lessons a model declined to write",
+    sql: `
+      -- A concept whose lesson the teacher's model declined to write (call outcome "declined", calls/declined.ts), with the
+      -- sentence the page showed. Writing ahead skips it, because the same model would decline again; the user's own ask (opening
+      -- the lesson, Write lesson) still tries, and a lesson written for the concept takes its row away (teach/lessons.ts).
+      CREATE TABLE lesson_declines (
+        note_id TEXT PRIMARY KEY,
+        declined_at TEXT NOT NULL,
+        message TEXT NOT NULL
+      );
+    `,
+  },
 ];

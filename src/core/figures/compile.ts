@@ -4,7 +4,7 @@
 // holds it is added to the tools and the figure is compiled again (more-tools.ts).
 import type { DockerCli } from "../containers/docker.ts";
 import { SCRATCH_DIR, type RunKind } from "../containers/languages.ts";
-import { runSealed } from "../containers/sealed-run.ts";
+import { runSealed, wakeEngine } from "../containers/sealed-run.ts";
 import { debianPackageOf, missingFiles, type MoreResult } from "./more-tools.ts";
 import { cleanSvg } from "./svg.ts";
 import { FIGURE_FILE, FIGURE_STEPS, TEX_FAILED_LINE, figureDocument, figureTextProblems, texProblem } from "./tex.ts";
@@ -44,6 +44,7 @@ export function sealedCompiler(docker: () => Promise<DockerCli | null>, bring?: 
       const cli = await docker();
       if (cli === null) return { ok: false, problems: ["Docker is not running, so the figure could not be compiled."], unavailable: true };
       const once = (): ReturnType<typeof runSealed> => runSealed(cli, { image: FIGURE_TOOLS.reference, code: figureDocument(tikz), language: TEX_RUN });
+      await wakeEngine(cli, FIGURE_TOOLS.reference);
       let run = await once();
       // A container that stalls looks like a figure that never ends: one of 68 probe compiles ran into the time limit while this
       // computer was busy, where each takes about a second (2026-12-13). A second run tells the two apart before the figure

@@ -13,7 +13,7 @@
 //    yes card, and `addRequest` rebuilds the language's checking container with the library added.
 //
 // A failed call shows on the card with Try again; nothing here starts again by itself.
-import type { CallDeps } from "../calls/call.ts";
+import { noAnswerWords, type CallDeps } from "../calls/call.ts";
 import { describeOutage } from "../calls/outage.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
@@ -78,7 +78,10 @@ function checkLibraryIn(network: RegistryNetwork, language: Language, name: stri
 /** What a call that did not work comes to, in plain words for the card. */
 function failureText(result: { outcome: string; reason: string; outage?: Parameters<typeof describeOutage>[0] }): string {
   if (result.outage !== undefined) return `${describeOutage(result.outage)} Press Try again when that is fixed.`;
+  if (result.outcome === "declined") return result.reason;
   if (result.outcome === "timeout") return "The tool finder took too long and was stopped. Press Try again.";
+  const none = noAnswerWords(result);
+  if (none !== null) return `${none} Press Try again.`;
   if (result.outcome === "refused_shape") return `The tool finder's answer did not pass the app's checks, even after a rewrite (${result.reason.replace(/^the output was refused twice: /, "")}). Press Try again.`;
   return `The tool finder's call failed (${result.reason}). Press Try again.`;
 }

@@ -4,6 +4,8 @@
 // writer reading the kept assessments. The Teacher and the question writer are faked.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { DECLINE_TOOL } from "../src/core/calls/call.ts";
+import { declineRule } from "../src/core/calls/declined.ts";
 import { openDbFile, migrate } from "../src/core/db.ts";
 import { MIGRATIONS } from "../src/core/migrations.ts";
 import { NoteStore } from "../src/core/notes/store.ts";
@@ -961,7 +963,7 @@ const checkedUnit = (): Record<string, unknown> =>
       ...(unit()["blocks"] as Record<string, unknown>[]).slice(2),
     ],
   });
-const SYSTEM_TAIL = "\n\nGive your answer by calling the write_reteach tool, once. Do not answer in plain text.";
+const SYSTEM_TAIL = `\n\nGive your answer by calling the write_reteach tool, once. Do not answer in plain text. ${declineRule(DECLINE_TOOL)}`;
 
 test("the re-teach gets run_code when the first cause's subject has a container, and a clean run lets its worked-out line say checked", async () => {
   const runner = new FakeRunner((c) => (c.args[0] === "run" ? { stdout: "1024\n", exitCode: 0 } : undefined));
@@ -985,7 +987,7 @@ test("the re-teach gets run_code when the first cause's subject has a container,
     assert.equal(r.state, "reading");
     if (r.state !== "reading") return;
     assert.deepEqual(asked, ["cd"], "asked once, for the first cause's subject");
-    assert.deepEqual(seenReteach[0]?.tools, ["mcp__ottos__run_code", "mcp__ottos__ask_for_library"]);
+    assert.deepEqual(seenReteach[0]?.tools, ["mcp__ottos__run_code", "mcp__ottos__ask_for_library", "mcp__ottos__decline"]);
     assert.ok(seenReteach[0]?.system.startsWith(RETEACH_SYSTEM), "the usual instructions come first, unchanged");
     assert.match(seenReteach[0]?.system ?? "", /run_code/);
     assert.match(seenReteach[0]?.system ?? "", /sympy 1\.13\.3/);
@@ -1005,7 +1007,7 @@ test("with no code tool the re-teach's instructions and tools are exactly as bef
     await toConversation(plain);
     await plain.sessions.idle();
     assert.equal(none[0]?.system, `${RETEACH_SYSTEM}${SYSTEM_TAIL}`);
-    assert.deepEqual(none[0]?.tools, []);
+    assert.deepEqual(none[0]?.tools, ["mcp__ottos__decline"]);
     const r = reteachViewOf(plain.sessions.view());
     const text = r.state === "reading" ? r.units[0]?.lesson.blocks.find((b) => b.kind === "text") : undefined;
     assert.deepEqual(text?.kind === "text" ? text.source : null, { type: "computed", how: "2**10 = 1024" }, "the claim never reaches the lesson");

@@ -98,7 +98,48 @@ export interface CallRequest<S extends z.ZodObject> {
   stream?: { field: string; onText: (soFar: string) => void };
 }
 
-export type CallOutcome = "ok" | "refused_shape" | "signed_out" | "account_problem" | "usage_limit" | "unreachable" | "timeout" | "error";
+/**
+ * "declined": the model would not do the job, by its own choice or because its provider's safety check stopped the answer
+ * (`Declined`). Unlike "error", it is never started again by itself: the same request to the same model is declined again.
+ */
+export type CallOutcome = "ok" | "refused_shape" | "declined" | "signed_out" | "account_problem" | "usage_limit" | "unreachable" | "timeout" | "error";
+
+/**
+ * A model that would not do the job (outcome "declined"). Only a Claude call reports one: the Agent SDK names a safety check's
+ * stop, and the model can call the decline tool. Codex and Gemini are held to the answer's JSON schema (`--output-schema`,
+ * `--json-schema`), so their model cannot say it declines, and what their refusals look like has not been seen.
+ */
+export interface Declined {
+  /** "check": the provider's safety check stopped the answer; "model": the model declined through the decline tool. */
+  by: "check" | "model";
+  /** The model's own sentence, or the safety check's explanation; null when none was given. */
+  why: string | null;
+  /** The safety check's category ("bio", "cyber" and so on), when it named one. */
+  category: string | null;
+}
+
+/** A call whose model was stopped by Claude's safety check and that Claude Code then answered with another model (the SDK's model_refusal_fallback). */
+export interface Fallback {
+  from: string;
+  to: string;
+  category: string | null;
+}
+
+/** The tool a Claude call offers beside its output tool, for a model that will not do the job (claude-call.ts). */
+export const DECLINE_TOOL = "decline";
+
+/** The reason of a "refused_shape" call whose model gave no answer at all, as opposed to answers the checks refused. */
+export const NO_ANSWER = "the model gave no answer";
+
+/**
+ * For a "refused_shape" call whose model gave no answer at all: a sentence for the screen, with what the model wrote instead
+ * (often why it would not answer). Null for a call whose answers the checks refused.
+ */
+export function noAnswerWords(result: { outcome: string; reason: string }): string | null {
+  if (result.outcome !== "refused_shape" || !result.reason.startsWith(NO_ANSWER)) return null;
+  const wrote = /wrote instead: "([\s\S]*)"$/.exec(result.reason)?.[1];
+  return wrote === undefined ? "The model gave no answer." : `The model gave no answer and wrote instead: "${wrote}"`;
+}
 
 /** How many times the model called each tool, by tool name, for the main thread. */
 export type ToolUses = Record<string, number>;
@@ -120,6 +161,8 @@ export type CallResult<T> =
       toolUses: ToolUses;
       /** Only for outcome "refused_shape": the last answer, when it has the output's shape. A caller may repair it; notes and lessons ignore it. */
       refused?: RefusedAnswer<T>;
+      /** Only for outcome "declined"; `reason` is then a sentence for the screen that names the model, its reason and the user's choices. */
+      declined?: Declined;
     };
 
 /** The same result with its answer (the accepted one, or the refused one) turned into another form. */
@@ -174,4 +217,8 @@ export interface Ran<T> {
   /** Why the call did not come to "ok"; empty for "ok". */
   reason: string;
   outage?: Outage;
+  /** Only for outcome "declined". */
+  declined?: Declined;
+  /** Set when the answer came from another model after Claude's safety check stopped the one the job is set to. */
+  fallback?: Fallback;
 }

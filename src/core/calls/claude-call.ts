@@ -8,12 +8,14 @@
 // - The model gives its answer by calling one tool with a fixed shape; code checks the
 //   input before anything uses it (R23). A bad shape goes back to the model once for a
 //   rewrite; a second bad shape is a refusal.
+// - A model that will not do the job calls the decline tool instead, and a stop by Claude's
+//   safety check is read from the SDK's messages; both end the call as "declined" (declined.ts).
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSdkMcpServer, query, tool, type Options, type SDKPartialAssistantMessage, type SDKResultMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import type * as z from "zod/v4";
+import * as z from "zod/v4";
 import { cleanEnv } from "./env.ts";
 import { withPackedClaude } from "./sign-in.ts";
 import { systemClock } from "../clock.ts";
@@ -23,7 +25,8 @@ import { noteMessage, outageOf, type CallFacts, type Outage } from "./outage.ts"
 import type { ResolvedSetting } from "./settings.ts";
 import { usageOf, ZERO_USAGE } from "./usage.ts";
 import { replyContent } from "./app-tools.ts";
-import { DEFAULT_TIMEOUT_MS, MAX_TRIES, MCP_SERVER, WEB_SEARCH_TOOL, type AnswerTry, type CallDeps, type CallOutcome, type CallRequest, type ImageFile, type Ran, type ToolUses } from "./call-types.ts";
+import { DECLINE_TOOL, DEFAULT_TIMEOUT_MS, MAX_TRIES, MCP_SERVER, NO_ANSWER, WEB_SEARCH_TOOL, type AnswerTry, type CallDeps, type CallOutcome, type CallRequest, type Declined, type ImageFile, type Ran, type ToolUses } from "./call-types.ts";
+import { declinedOf, declineRule, noteCheck, type CheckFacts } from "./declined.ts";
 
 /** The parts of a user message this layer builds: attached PDFs, pictures and files read as text, then the request's text. */
 type ContentBlock =
@@ -62,6 +65,8 @@ interface ToolState<T> {
   lastParsed?: T;
   /** The shape was refused on every try. */
   refused: boolean;
+  /** The model called the decline tool, with its sentence. */
+  declined?: string;
 }
 
 function toolReply(text: string, how: "error" | "continue" | "end", images?: readonly ImageFile[]): CallToolResult {
@@ -104,7 +109,7 @@ function outputStreamer(toolName: string, stream: NonNullable<CallRequest<z.ZodO
 export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: CallRequest<S>, setting: ResolvedSetting): Promise<Ran<z.infer<S>>> {
   type T = z.infer<S>;
   const toolName = req.shape.name;
-  const system = `${req.system}\n\nGive your answer by calling the ${toolName} tool, once. Do not answer in plain text.`;
+  const system = `${req.system}\n\nGive your answer by calling the ${toolName} tool, once. Do not answer in plain text. ${declineRule(DECLINE_TOOL)}`;
   if (setting.effort === "ultra") throw new Error("Claude's models do not offer the effort \"ultra\"");
 
   const clock = deps.clock ?? systemClock;
@@ -147,6 +152,11 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
         state.refused = true;
         return toolReply("Refused again. Stop; the answer is dropped.", "end");
       }),
+      tool(DECLINE_TOOL, `Use only in place of ${toolName}, when you will not do this task at all because it goes against your usage policies or safety rules.`, { why: z.string().describe("One sentence: what you will not do, and why.") }, async (input) => {
+        if (state.accepted !== undefined || state.refused || state.declined !== undefined) return toolReply("The answer is already settled. Stop.", "end");
+        state.declined = input.why;
+        return toolReply("Noted. Stop.", "end");
+      }),
     ],
   });
 
@@ -173,7 +183,7 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
     plugins: [],
     mcpServers: { [MCP_SERVER]: server },
     strictMcpConfig: true,
-    allowedTools: [`mcp__${MCP_SERVER}__${toolName}`, ...appTools.map((t) => `mcp__${MCP_SERVER}__${t.name}`), ...(req.webSearch === true ? [WEB_SEARCH_TOOL] : [])],
+    allowedTools: [`mcp__${MCP_SERVER}__${toolName}`, ...appTools.map((t) => `mcp__${MCP_SERVER}__${t.name}`), ...(req.webSearch === true ? [WEB_SEARCH_TOOL] : []), `mcp__${MCP_SERVER}__${DECLINE_TOOL}`],
     permissionMode: "dontAsk",
     permissionPrompts: "none",
     systemPrompt: system,
@@ -189,6 +199,7 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
   };
 
   let facts: CallFacts = {};
+  let check: CheckFacts = {};
   const texts: string[] = [];
   const toolUses: ToolUses = {};
   let result: SDKResultMessage | undefined;
@@ -198,6 +209,7 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
   try {
     for await (const m of q) {
       facts = noteMessage(facts, m);
+      check = noteCheck(check, m);
       if (m.type === "stream_event" && m.parent_tool_use_id === null) streamer?.(m.event);
       if (m.type === "rate_limit_event") deps.usage?.noteEvent(m.rate_limit_info);
       if (m.type === "assistant" && m.parent_tool_use_id === null) {
@@ -234,11 +246,19 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
   let outcome: CallOutcome;
   let reason = "";
   let outage: Outage | undefined;
+  let declined: Declined | undefined;
   if (state.accepted !== undefined) {
     outcome = "ok";
+  } else if (state.declined !== undefined) {
+    outcome = "declined";
+    declined = { by: "model", why: state.declined, category: null };
+    reason = `the model declined: ${state.declined}`;
   } else if (state.refused) {
     outcome = "refused_shape";
     reason = `the output was refused twice: ${state.problems.join("; ")}`;
+  } else if ((declined = declinedOf(check, error)) !== undefined) {
+    outcome = "declined";
+    reason = `Claude's safety check stopped the answer${declined.category === null ? "" : ` (category ${declined.category})`}${error === undefined ? "" : `: ${error}`}`;
   } else if (timedOut) {
     outcome = "timeout";
     reason = `the call took longer than ${timeoutMs} ms and was stopped`;
@@ -250,7 +270,11 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
     reason = error;
   } else {
     outcome = "refused_shape";
-    reason = state.tries > 0 ? `the rewrite never came: ${state.problems.join("; ")}` : `the model did not give its answer through the ${toolName} tool`;
+    const wrote = texts.join(" ").trim();
+    reason =
+      state.tries > 0
+        ? `the rewrite never came: ${state.problems.join("; ")}`
+        : `${NO_ANSWER}: it did not give its answer through the ${toolName} tool${wrote === "" ? "" : `, and wrote instead: "${wrote}"`}`;
   }
 
   const { usage, models } = result === undefined ? { usage: ZERO_USAGE, models: [] } : usageOf(result.modelUsage);
@@ -268,5 +292,7 @@ export async function runClaude<S extends z.ZodObject>(deps: CallDeps, req: Call
     outcome,
     reason,
     ...(outage === undefined ? {} : { outage }),
+    ...(declined === undefined ? {} : { declined }),
+    ...(outcome === "ok" && check.fallback !== undefined ? { fallback: check.fallback } : {}),
   };
 }

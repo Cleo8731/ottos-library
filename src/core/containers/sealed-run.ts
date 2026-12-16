@@ -6,7 +6,7 @@
 // A language that must write its code to a file, compile it or run it from a file (RD-64) gets one more
 // scratch space, /work, where programs may run; every other seal is the same for every language.
 import { randomBytes } from "node:crypto";
-import type { DockerCli } from "./docker.ts";
+import { ENGINE_WAKE_TIMEOUT_MS, desktopEngineStatus, type DockerCli } from "./docker.ts";
 import { PYTHON, SCRATCH_DIR, runCommand, usesScratch, type RunKind } from "./languages.ts";
 import { isImageReference } from "./names.ts";
 
@@ -120,6 +120,26 @@ export function sealedRunArgs(name: string, image: string, language: RunKind = P
 }
 
 const newName = (): string => `otto-run-${randomBytes(6).toString("hex")}`;
+
+/**
+ * Wakes Docker's engine when Docker Desktop's Resource Saver has put it to sleep, so that the runs that follow are timed on their
+ * code and never on the wake (57 s measured 2026-12-16, against a Python run's 20 s). Called where the app decides to run: before
+ * a call that gets the code tool, before Practice's code box runs, before a figure is drawn. Docker Desktop says whether the engine
+ * is asleep without waking it; when it is, an empty container is made from `image` (nothing runs in it) and removed, and Docker
+ * answers the making once the engine is up, within `ENGINE_WAKE_TIMEOUT_MS`. Never throws: a wake that fails leaves the runs to go
+ * as they would have.
+ */
+export async function wakeEngine(docker: DockerCli, image: string, containerName: () => string = newName): Promise<void> {
+  try {
+    const status = await desktopEngineStatus(docker);
+    if (status === null || status === "running" || !isImageReference(image)) return;
+    const name = containerName();
+    await docker.run(["create", "--name", name, "--label", `${SEALED_RUN_LABEL}=1`, "--network", "none", "--pull", "never", image, "sh"], { timeoutMs: ENGINE_WAKE_TIMEOUT_MS });
+    await docker.run(["rm", "--force", name], { timeoutMs: CLEANUP_TIMEOUT_MS });
+  } catch {
+    // The wake is a help: without it the first run may run out of time while the engine wakes, as before.
+  }
+}
 
 /** Runs code in a sealed container and reports what came out. Does not ask Docker for anything but this run and its cleanup. */
 export async function runSealed(docker: DockerCli, request: SealedRunRequest, containerName: () => string = newName): Promise<SealedRunResult> {

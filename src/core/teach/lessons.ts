@@ -11,7 +11,7 @@ import { systemClock, timestamp } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { studyDayOf } from "../study-day.ts";
-import { runModelCall, type QueryFn } from "../calls/call.ts";
+import { noAnswerWords, runModelCall, type QueryFn } from "../calls/call.ts";
 import { describeOutage } from "../calls/outage.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
@@ -340,8 +340,8 @@ export class LessonService {
   /**
    * Writes the lessons the user will open next, in the background (so they rarely wait): the first entries of the list in the courses
    * the app teaches (as many as the setting, `WRITE_AHEAD` by default), and the first in courses learned in class (their own
-   * setting, `CLASS_WRITE_AHEAD`, none by default), that have no lesson. One run at a time; a failure stops the run (the user sees it when they
-   * open the lesson, not before).
+   * setting, `CLASS_WRITE_AHEAD`, none by default), that have no lesson and none the model declined. One run at a time; a failure stops
+   * the run (the user sees it when they open the lesson, not before).
    */
   prepareAhead(): Promise<void> {
     this.preparing ??= (async () => {
@@ -350,8 +350,10 @@ export class LessonService {
       const inClass = inClassOnly(this.deps.db, entries.map((e) => e.id));
       const taught = entries.filter((e) => !inClass.has(e.id)).slice(0, this.deps.ahead?.() ?? WRITE_AHEAD);
       const fromClass = entries.filter((e) => inClass.has(e.id)).slice(0, this.deps.aheadInClass?.() ?? CLASS_WRITE_AHEAD);
+      // A lesson the model declined is not sent again by itself; the user's own ask still tries it.
+      const declined = new Set((this.deps.db.prepare("SELECT note_id FROM lesson_declines").all() as { note_id: string }[]).map((r) => r.note_id));
       for (const entry of entries.filter((e) => taught.includes(e) || fromClass.includes(e))) {
-        if (entry.status !== "none") continue;
+        if (entry.status !== "none" || declined.has(entry.id)) continue;
         // Nothing is written ahead while the usage stop holds; a lesson the user asks for is still written.
         if ((await this.usageStop()) !== null) break;
         const written = await this.ensureLesson(entry.id);
@@ -566,11 +568,19 @@ export class LessonService {
     );
     if (!result.ok) {
       if (result.outage !== undefined) return fail(describeOutage(result.outage));
+      if (result.outcome === "declined") {
+        // Kept so that writing ahead does not send it again (`prepareAhead`); the call layer's sentence names the model and the way on.
+        db.prepare("INSERT INTO lesson_declines (note_id, declined_at, message) VALUES (?, ?, ?) ON CONFLICT (note_id) DO UPDATE SET declined_at = excluded.declined_at, message = excluded.message").run(noteId, timestamp(this.clock()), result.reason);
+        return fail(result.reason);
+      }
       if (result.outcome === "timeout") return fail("Writing the lesson took too long and was stopped. Try again.");
+      const none = noAnswerWords(result);
+      if (none !== null) return fail(`${none} Try again; the details are in the log.`);
       if (result.outcome === "refused_shape") return fail("The lesson did not pass the app's checks, even after a rewrite. Try again; the details are in the log.");
       return fail(`The lesson could not be written: ${result.reason}`);
     }
 
+    db.prepare("DELETE FROM lesson_declines WHERE note_id = ?").run(noteId);
     const lesson = buildLesson(result.value, ctx);
     const at = this.clock();
     const saved = db

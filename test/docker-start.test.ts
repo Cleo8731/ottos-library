@@ -81,20 +81,20 @@ test("without Docker Desktop's own program the Docker command line opens it", as
   assert.deepEqual(r.launched, [{ program: "docker", args: ["desktop", "start", "--detach"] }]);
 });
 
-test("an engine that never answers fails the start at the guard, with the words that name the 3 minutes", async () => {
+test("an engine that never answers fails the start at the guard, with the words that name the 5 minutes", async () => {
   const r = rig([STOPPED]);
   const state = await r.starter.ensure();
   assert.equal(state.kind, "stopped");
   const status = r.starter.status();
-  assert.deepEqual(status, { state: "failed", reason: "Docker Desktop did not finish starting within 3 minutes. Open it from the Start menu and wait until it says it is running, then try again." });
+  assert.deepEqual(status, { state: "failed", reason: "Docker Desktop did not finish starting within 5 minutes. Open it from the Start menu and wait until it says it is running, then try again." });
   assert.equal(dockerStartTimedOutReason(), status.state === "failed" ? status.reason : "");
-  assert.equal(DOCKER_START_TIMEOUT_MS, 180_000);
+  assert.equal(DOCKER_START_TIMEOUT_MS, 300_000);
   assert.deepEqual(
     r.statuses.map((s) => s.state),
     ["starting", "failed"],
   );
   assert.equal(r.logged[0]?.kind, "docker_start_failed");
-  assert.deepEqual(r.logged[0]?.data, { seconds: 180, reason: "timed_out" });
+  assert.deepEqual(r.logged[0]?.data, { seconds: 300, reason: "timed_out" });
 });
 
 test("a program that cannot be launched fails the start at once", async () => {

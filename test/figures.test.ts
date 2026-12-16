@@ -186,7 +186,7 @@ test("a figure is compiled in the sealed container, and each way it can end is t
   const ok = new FakeRunner(() => ({ stdout: SVG }));
   const compiled = await sealedCompiler(docker(ok)).compile(TIKZ);
   assert.ok(compiled.ok && compiled.widthPt === 68.69);
-  const run = ok.calls[0];
+  const run = ok.calls.find((c) => c.args[0] === "run");
   assert.ok(run !== undefined);
   const flag = (name: string): string | undefined => run.args[run.args.indexOf(name) + 1];
   assert.equal(flag("--network"), "none");
@@ -213,6 +213,10 @@ test("a figure is compiled in the sealed container, and each way it can end is t
   let runs = 0;
   const stalled = await sealedCompiler(docker(new FakeRunner((call) => (call.args[0] !== "run" ? {} : ++runs === 1 ? { timedOut: true, exitCode: null } : { stdout: SVG })))).compile(TIKZ);
   assert.ok(stalled.ok, "a container that stalled once does not cost the figure");
+  // An engine that Docker Desktop says is asleep is woken first, so the compile's minute is TeX's alone.
+  const asleep = new FakeRunner((call) => (call.args[0] === "desktop" ? { stdout: JSON.stringify({ Status: "stopped" }) } : { stdout: SVG }));
+  assert.ok((await sealedCompiler(docker(asleep)).compile(TIKZ)).ok);
+  assert.deepEqual(asleep.verbs(), ["desktop", "create", "rm", "run"]);
   const unsafe = await sealedCompiler(docker(new FakeRunner(() => ({ stdout: SVG.replace("<defs>", "<script/><defs>") })))).compile(TIKZ);
   assert.ok(!unsafe.ok && /a <script> element/.test(unsafe.problems[0] ?? ""));
 
@@ -360,7 +364,7 @@ test("a figure that misses a file gets the package that holds it, and is compile
   // The first compile misses chessboard.sty; the second, a font of another Debian package; the third compiles.
   const replies = [MISSING_STY, `${TEX_FAILED_LINE}\n! Font U/rsfs/m/n/10=rsfs10 at 10.0pt not loadable: Metric (TFM) file not found.\n`, SVG];
   const brought: string[] = [];
-  const compiled = await sealedCompiler(docker(new FakeRunner(() => ({ stdout: replies.shift() ?? SVG }))), (name) => (brought.push(name), Promise.resolve({ ok: true }))).compile(chess);
+  const compiled = await sealedCompiler(docker(new FakeRunner((call) => (call.args[0] === "desktop" ? undefined : { stdout: replies.shift() ?? SVG }))), (name) => (brought.push(name), Promise.resolve({ ok: true }))).compile(chess);
   assert.ok(compiled.ok);
   assert.deepEqual(brought, ["texlive-games", "texlive-fonts-recommended"]);
 

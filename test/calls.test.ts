@@ -117,7 +117,7 @@ test("the call runs in the app's own clean setup, on its job's model and effort"
     assert.deepEqual(options.tools, []);
     assert.equal(options.strictMcpConfig, true);
     assert.equal(options.persistSession, false);
-    assert.deepEqual(options.allowedTools, ["mcp__ottos__give_answer"]);
+    assert.deepEqual(options.allowedTools, ["mcp__ottos__give_answer", "mcp__ottos__decline"]);
     assert.ok(folderDuringCall.startsWith(study.dir), "the working folder is under the temp root");
     assert.equal(existsSync(folderDuringCall), false, "the working folder is removed after the call");
     assert.equal(fake.closed, 1);
@@ -418,7 +418,7 @@ test("a call may add web search and the app's own tools, and nothing else", asyn
 
     const options = fake.seen[0]?.options;
     assert.deepEqual(options?.tools, ["WebSearch"]);
-    assert.deepEqual(options?.allowedTools, ["mcp__ottos__give_answer", "mcp__ottos__look_up", "WebSearch"]);
+    assert.deepEqual(options?.allowedTools, ["mcp__ottos__give_answer", "mcp__ottos__look_up", "WebSearch", "mcp__ottos__decline"]);
     assert.deepEqual(options?.settingSources, []);
     assert.equal(options?.strictMcpConfig, true);
 
@@ -426,7 +426,7 @@ test("a call may add web search and the app's own tools, and nothing else", asyn
     const plain = fakeQuery(async ({ callTool }) => (await callTool(GOOD), [resultOk()]));
     await runModelCall(at(study, plain), request);
     assert.deepEqual(plain.seen[0]?.options.tools, []);
-    assert.deepEqual(plain.seen[0]?.options.allowedTools, ["mcp__ottos__give_answer"]);
+    assert.deepEqual(plain.seen[0]?.options.allowedTools, ["mcp__ottos__give_answer", "mcp__ottos__decline"]);
   } finally {
     study.dispose();
   }

@@ -248,6 +248,14 @@ export interface WriteFailure {
   message: string;
 }
 
+/**
+ * Whether a failed write keeps the queue from writing the entry by itself: one that failed today waits for the next study day, and
+ * one the model declined waits for the user's Try again, because the same model would decline again.
+ */
+export function failureHoldsWriting(failure: WriteFailure | undefined, today: string): boolean {
+  return failure !== undefined && (failure.studyDay === today || failure.outcome === "declined");
+}
+
 export function writeFailures(db: StudyDb): Map<number, WriteFailure> {
   const rows = db.prepare("SELECT entry_id, study_day, outcome, message FROM practice_item_failures").all() as { entry_id: number; study_day: string; outcome: string; message: string }[];
   return new Map(rows.map((r) => [r.entry_id, { entryId: r.entry_id, studyDay: r.study_day, outcome: r.outcome, message: r.message }]));

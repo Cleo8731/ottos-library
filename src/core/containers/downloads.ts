@@ -3,7 +3,7 @@
 // Everything lands in Docker's store: nothing is written into the app's folder or the study folder.
 import type { StudyDb } from "../db.ts";
 import { systemClock, type Clock } from "../clock.ts";
-import type { DockerCli } from "./docker.ts";
+import { lookAtImage, type DockerCli, type EngineWait } from "./docker.ts";
 import { isLibraryName, languageById, type Language, type LanguageId } from "./languages.ts";
 import { containerSlug, isImageReference, isVersion, parseHubImage, shortHash } from "./names.ts";
 import { forgetContainer, getContainer, recordContainer, type CheckingRecipe, type PinnedLibrary } from "./store.ts";
@@ -21,7 +21,7 @@ export const BUILD_IDLE_TIMEOUT_MS = 10 * 60_000;
 /** The most output kept of a pull or a build, for the error message. A guard; a build prints a few hundred lines. */
 export const PROGRESS_OUTPUT_BYTES = 1024 * 1024;
 
-/** How long a quick look or a removal may take. Docker answered `docker version` in 0.22 s on 2026-11-30. */
+/** How long a removal may take. Docker answered `docker version` in 0.22 s on 2026-11-30. */
 const QUICK_TIMEOUT_MS = 30_000;
 
 export interface Progress {
@@ -38,13 +38,14 @@ export type DownloadResult =
 
 const lastLine = (text: string): string => text.trim().split(/\r?\n/).filter((l) => l.trim() !== "").at(-1) ?? "";
 
-/** The size Docker reports on disk for an image in its store, or null when the image is not there. */
-export async function localImageSize(docker: DockerCli, reference: string): Promise<{ present: boolean; sizeBytes: number | null }> {
+/**
+ * The size Docker reports on disk for an image in its store, or null when the image is not there. An engine that Docker
+ * Desktop's Resource Saver has put to sleep is waited for (`lookAtImage`); a look Docker never answers counts as not there.
+ */
+export async function localImageSize(docker: DockerCli, reference: string, wait: EngineWait = {}): Promise<{ present: boolean; sizeBytes: number | null }> {
   if (!isImageReference(reference)) return { present: false, sizeBytes: null };
-  const result = await docker.run(["image", "inspect", "--format", "{{.Size}}", reference], { timeoutMs: QUICK_TIMEOUT_MS });
-  if (result.exitCode !== 0 || result.timedOut) return { present: false, sizeBytes: null };
-  const size = Number.parseInt(result.stdout.trim(), 10);
-  return { present: true, sizeBytes: Number.isSafeInteger(size) && size >= 0 ? size : null };
+  const look = await lookAtImage(docker, reference, wait);
+  return look.kind === "present" ? { present: true, sizeBytes: look.sizeBytes } : { present: false, sizeBytes: null };
 }
 
 /** A layer line from `docker pull` without a terminal: "3f9c1a2b4d5e: Pull complete". */

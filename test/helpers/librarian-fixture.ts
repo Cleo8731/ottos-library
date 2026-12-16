@@ -127,7 +127,7 @@ export interface Behaviour {
   /** The answer to a plan call; return null to make the call fail like an outage. */
   plan?: (subject: string, n: number) => CoursePlan | "limit" | "error";
   /** The answer to a writer call for a note id, given how many times it has been called. */
-  note?: (noteId: string, n: number, prompt: string) => Record<string, unknown> | "limit" | "error" | undefined;
+  note?: (noteId: string, n: number, prompt: string) => Record<string, unknown> | "limit" | "error" | "declined" | undefined;
   /** When true a writer call waits a moment before answering (to look at what runs together). */
   hold?: boolean;
   /** A usage limit comes without a reset time. */
@@ -254,6 +254,7 @@ export async function fixture(behaviour: Behaviour = {}, options: Partial<Librar
         const answer = behaviour.note?.(noteId, bump(`note:${noteId}`), ctx.prompt) ?? goodNote({ prerequisites: planned, title: noteId });
         if (answer === "limit") return limit();
         if (answer === "error") return [resultError("something odd")];
+        if (answer === "declined") return (await ctx.callAppTool("decline", { why: "I will not write this note." }), [resultOk()]);
         const reply = await ctx.callTool(answer);
         if (reply.isError) await ctx.callTool(answer);
         return [resultOk({ "claude-opus-5-5": { inputTokens: 100, outputTokens: 50, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } })];

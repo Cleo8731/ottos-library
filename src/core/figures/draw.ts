@@ -9,7 +9,7 @@
 // learner asked when having one figure drawn again. A figure drawn again starts from its earlier TikZ and picture.
 import * as z from "zod/v4";
 import type { AuthorTag } from "../calls/author.ts";
-import { runModelCall, type CallDeps } from "../calls/call.ts";
+import { noAnswerWords, runModelCall, type CallDeps } from "../calls/call.ts";
 import type { Outage } from "../calls/outage.ts";
 import { defineShape } from "../calls/output-shape.ts";
 import type { Claim } from "../../shared/claims.ts";
@@ -196,7 +196,8 @@ export async function drawFigure(deps: DrawDeps, ctx: FigureContext, request: Fi
   const failure = (result: { outcome: string; reason: string; outage?: Outage }): DrawResult => {
     if (result.outage !== undefined) return { ok: false, kind: "outage", text: result.reason, outage: result.outage };
     if (result.outcome === "error") return { ok: false, kind: "passing", text: result.reason };
-    return { ok: false, kind: "failed", text: result.outcome === "timeout" ? "Drawing it took too long, so it was stopped." : result.outcome === "refused_shape" ? "The figure writer's drawing did not compile, twice." : result.reason };
+    // A declined call's reason is the call layer's sentence, which names the model and where another is chosen.
+    return { ok: false, kind: "failed", text: result.outcome === "timeout" ? "Drawing it took too long, so it was stopped." : result.outcome === "refused_shape" ? (noAnswerWords(result) ?? "The figure writer's drawing did not compile, twice.") : result.reason };
   };
 
   const { again } = drawWith;

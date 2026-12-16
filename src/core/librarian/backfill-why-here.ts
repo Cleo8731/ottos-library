@@ -254,9 +254,9 @@ export async function backfillWhyHere(deps: BackfillDeps, options: BackfillOptio
       },
     );
     if (!result.ok) {
-      const refused = result.outcome === "refused_shape";
+      const refused = result.outcome === "refused_shape" || result.outcome === "declined";
       report({ subject: s.code, name: s.name, status: refused ? "refused" : "failed", reason: result.reason, callId: result.callId });
-      // A refused answer is this subject's own problem; any other failure (a limit, a sign-in problem, a timeout) would hit the next subject too.
+      // A refused or declined answer is this subject's own problem; any other failure (a limit, a sign-in problem, a timeout) would hit the next subject too.
       if (!refused) break;
       continue;
     }
