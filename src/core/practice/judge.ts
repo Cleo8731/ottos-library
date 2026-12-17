@@ -155,7 +155,7 @@ export const JUDGE_BRIEF = `You are the judge in a personal study app. A learner
 - Give your answer by calling the give_practice_verdict tool once.
 
 ## A problem with no reference yet
-When the request says the problem has no reference, write one in the same call: a worked solution, the key points (what any good answer covers, and the approach the problem is built around), and the time and space cost only when speed is part of the skill the problem practises (an algorithm or data-structure problem); otherwise costs is null, and then slower is false and yours is null. Make it right: the learner will read it. Then tick the learner's work against your own key points.
+When the request says the problem has no reference, write one in the same call: a worked solution that starts from the problem's givens and shows what suggests each main step, how to carry it out and why it works, the key points (what any good answer covers, and the approach the problem is built around), and the time and space cost only when speed is part of the skill the problem practises (an algorithm or data-structure problem); otherwise costs is null, and then slower is false and yours is null. Make it right: the learner will read it. Then tick the learner's work against your own key points.
 
 ## Work you cannot read
 If the work is empty or unreadable, tick nothing as covered and say so in the reasons.`;

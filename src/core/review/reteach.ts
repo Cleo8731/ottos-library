@@ -112,6 +112,7 @@ export const RETEACH_BRIEF = `You are the Teacher in a personal study app. The u
 - Write exactly one unit for each cause, and say which cause it is in the cause field. A concept that several ticked concepts share as their cause is one cause and so one unit: it is taught once.
 - A unit teaches its cause's concept and is aimed at what the conversation found. Start from what the user knows and what to build from. Speak directly to each misconception: show why it fails and what is true instead. Do not teach what the user already has.
 - The unit is a lesson in the app's lesson format (see the rules below), short and finishable quickly, with one clear win said in a sentence ("You will be able to ..."). A repeated miss is taught another way.
+- A unit's questions may use what the unit teaches and also what the conversation found the user knows and can build from.
 - A unit may have practice questions where you judge they help, and none are required. The learner gets up to three tries, their feedback shows once a question is done, and nothing is recorded: they are help, not a test. How many to write is your judgement; the lesson's count of two to seven does not apply here. A unit with no question is fine.
 - Order the units so that a prerequisite comes before what builds on it.
 - Do not talk about "the conversation" or "the assessment" or "your ticked rows" in the unit; teach the idea.
@@ -137,7 +138,7 @@ export const PRACTICE_RETEACH_BRIEF = RETEACH_BRIEF.replace(
   .replace("Do not talk about \"the conversation\" or \"the assessment\" or \"your ticked rows\" in the unit; teach the idea.", "Do not talk about \"the conversation\" or \"the assessment\" or \"the item\" in the unit; teach the idea.");
 
 const WHAT_TO_WRITE = `## What to write in each field
-- units: one for each cause. In each: cause (its number), win (one sentence, "You will be able to ..."), goalLine (one line tying the concept to one of the user's goals when the tie is real, otherwise an empty string), taught (a short line for later teaching: the picture or running example you used, in the user's terms; a record, never a source), and blocks (the unit, in order; kinds: heading, text with an optional role and title, example, reveal, question, excerpt).
+- units: one for each cause. In each: cause (its number), win (one sentence, "You will be able to ..."), goalLine (one line tying the concept to one of the user's goals when the tie is real, otherwise an empty string), taught (a short record for later teaching: what the unit explained and showed how to do, saying what was given and what was found from it, then the example in a few words; a record, never a source), and blocks (the unit, in order; kinds: heading, text with an optional role and title, example, reveal, question, excerpt).
 `;
 
 export const RETEACH_SYSTEM = `${RETEACH_BRIEF}${SKILL_HARD_RULES}${SKILL_LAYOUT}${SKILL_QUESTIONS}${WHAT_TO_WRITE}`;

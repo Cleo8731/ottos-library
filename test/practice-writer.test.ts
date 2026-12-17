@@ -300,6 +300,8 @@ test("a bank problem two skills' ladders both name is given as itself once: the 
   );
   try {
     await approvePlan(r);
+    // Both concepts are started first, since the problem uses both (partners.ts); only Binary search's section is planned now.
+    startConcept(r, "cd-03");
     startConcept(r, "cd-02");
     r.planner.conceptStarted("cd-02");
     await r.planner.idle();

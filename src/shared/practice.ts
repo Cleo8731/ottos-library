@@ -149,6 +149,8 @@ export interface ItemSpec {
   checks: Check[];
   /** For an item done on an outside site: whether its answer is code (true) or words, a number or a worked answer (false). Absent when the planner did not say, which counts as code. */
   codeAnswer?: boolean | null;
+  /** For an outside problem: the course's other concepts its answer needs, by key. Absent in a ladder planned before the field. */
+  alsoUses?: string[] | null;
 }
 
 export interface RungSpec {

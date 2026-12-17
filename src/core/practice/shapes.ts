@@ -101,7 +101,7 @@ export const step1Schema = z.object({
         title: z.string().min(2),
         url: z.string().describe("The problem's own web address."),
         summary: z.string().min(8).describe("What it asks, in one line."),
-        skills: z.array(z.string()).min(1).describe("The keys of the course's concepts it uses."),
+        skills: z.array(z.string()).min(1).describe("The keys of the course's concepts it uses, every one needed to find its answer."),
         difficulty: z.number().int().min(1).max(5).describe("Your guess at its difficulty, from 1 (easiest) to 5 (hardest)."),
         needsFigure: z.boolean().describe("True when the problem needs a figure."),
       }),
@@ -256,6 +256,11 @@ export const itemSchema = z.object({
     .nullable()
     .optional()
     .describe("For an item done on an outside site: true when the answer the learner reports is code (a programming problem), false when it is words, a number or a worked answer (a language exercise, a science or maths problem). Otherwise null."),
+  alsoUses: z
+    .array(z.string())
+    .nullable()
+    .optional()
+    .describe('For an "outside" problem: the keys of the course\'s other concepts needed to find its answer, besides this entry\'s own (empty when none). Otherwise null: a bank problem\'s concepts are in the bank, and a written problem\'s are chosen when it is written.'),
 });
 
 export const step2Schema = z.object({
@@ -289,6 +294,8 @@ export interface Step2Context {
   allowed: Allowed;
   /** The normalized addresses of the subject's sources. */
   sourceUrls: ReadonlySet<string>;
+  /** The keys of the subject's concepts, which an outside problem's alsoUses names; without it they are not checked. */
+  conceptKeys?: ReadonlySet<string>;
 }
 
 interface AnswerEntry {
@@ -350,6 +357,7 @@ export function step2Problems(answer: { entries: readonly AnswerEntry[] }, ctx: 
           if ((item.name ?? "").trim() === "" || n === null) problems.push(`${at}: an outside problem needs its name and its web address.`);
           else if (ctx.brokenUrls.has(n)) problems.push(`${at}: the link ${item.url} is marked broken; never use it.`);
           if (item.workspace !== "outside_site") problems.push(`${at}: an outside problem is done on its site, so the workspace is outside_site.`);
+          for (const k of item.alsoUses ?? []) if (ctx.conceptKeys !== undefined && !ctx.conceptKeys.has(k)) problems.push(`${at}: alsoUses names "${k}", which is not a concept of this course.`);
         } else {
           if ((item.like ?? "").trim().length < 10) problems.push(`${at}: a written problem needs "like", saying what it should be like.`);
           if (item.workspace === "outside_site") problems.push(`${at}: a problem the app writes cannot be done on an outside site.`);

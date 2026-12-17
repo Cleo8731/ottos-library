@@ -33,7 +33,7 @@ const problemSchema = z.object({
   statement: z.string().min(1).describe("The problem exactly as the file words it: every word, number and symbol, with its parts (a), (b) together. Copy it; never reword, shorten or correct it. Do not copy the '=== Page N ===' lines."),
   solution: z.string().nullable().describe("The file's own solution for this problem (an answer, a worked solution or a marking scheme entry), copied exactly as the file words it. null when the file has none. Never write a solution yourself."),
   summary: z.string().min(8).describe("What it asks, in one plain line."),
-  skills: z.array(z.string()).describe("The keys of the course's concepts it uses. Empty when no concept fits."),
+  skills: z.array(z.string()).describe("The keys of the course's concepts it uses, every one needed to find its answer. Empty when no concept fits."),
   difficulty: z.number().int().min(1).max(5).describe("Your guess at its difficulty, from 1 (easiest) to 5 (hardest)."),
   needsFigure: z.boolean().describe("True when the problem cannot be done without a picture the text does not give in full: a graph, a diagram, a drawn table or a figure."),
   figurePage: z.number().int().nullable().describe("For a PDF, when needsFigure is true: the page that shows the figure (usually the problem's own page). Otherwise null."),
@@ -247,7 +247,7 @@ What you do:
 3. Give a problem's solution only when the file holds one for it (an answer at the back, a worked solution, a marking scheme), copied exactly as the file words it. When the file has none, give null. Never write a solution yourself: the app writes its own reference later and marks it as its own.
 4. A file that holds only solutions gives no new problems. Where a solution answers a problem that is already in the bank, list it by that problem's key under "solutions"; do the same for a solution you find in this file for a problem that is already in the bank. Say sure: false when the solution only may answer that problem, and the learner is asked. Where a solution answers a problem that is neither in this file nor in the bank (an answer key given before its exam), list it under "keptSolutions": the app keeps it until the problem comes.
 5. The request may list solutions kept from earlier files. For each kept solution that answers a problem of this file, say so under "keptMatches", with sure: true only when its number and its content both fit the problem. Leave out a kept solution that answers nothing here.
-6. For each problem name the concepts of the course it uses (by key; none when no concept fits), your guess at its difficulty from 1 to 5, and whether it needs a figure: a graph, a diagram, a drawn table or a picture the text does not give in full. For a PDF give the page that shows the figure.
+6. For each problem name the concepts of the course it uses (by key; none when no concept fits), including every concept needed to find its answer even when the problem does not name the method, your guess at its difficulty from 1 to 5, and whether it needs a figure: a graph, a diagram, a drawn table or a picture the text does not give in full. For a PDF give the page that shows the figure.
 7. Write the file's summary and each problem's title and one-line summary in plain everyday words.
 
 The text you are given is what the app could read of the file. A PDF's text has "=== Page N ===" lines that the app added to show where each page starts; they are not part of the file's words, so never copy them into a statement or a solution.

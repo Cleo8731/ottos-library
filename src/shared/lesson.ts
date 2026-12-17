@@ -226,7 +226,7 @@ export interface Lesson {
   win: string;
   /** One line tying the concept to the user's goal, when the tie is real. */
   goalLine: string | null;
-  /** How it was taught (the picture, the main example), for later lessons to build on (M22.9). */
+  /** What the lesson explained and showed how to do, and its example, for later lessons, Review and Practice (M22.9). */
   taught: string;
   blocks: LessonBlock[];
   /** Every claim the lesson cites, by `citationKey`. */

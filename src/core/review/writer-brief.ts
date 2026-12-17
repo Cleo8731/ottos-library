@@ -34,23 +34,25 @@ export const REVIEW_WRITER_BRIEF = `You are the question writer in a personal st
 ## What you work from
 - The concept's note, and the notes it builds on. Each is shown with its unusable claims already removed. A sentence that a saved source (or a computation, or reasoning from other claims) backs ends with an anchor such as ⟦c3⟧; the anchor names the claim the sentence states. A sentence with no anchor is the note writer's own explanation, link or example.
 - Other notes linked to the concept, either in full or as a short summary (title, main statement and traps line), and sometimes a linked concept whose note is not written yet, given by its idea only. They are material for wrong options from near neighbours. Only a note shown in full can be cited, and only by the anchors you see.
+- The concept's finished lesson, when there is one: its win (what it said the user would be able to do) and how it taught the concept (what it explained and showed how to do). They tell you what the user was taught, and are never a source of facts.
 - The user's last questions on this concept, and the latest conversation's findings about it, when there are any. They are background only, never a source of facts: no line of yours may cite them.
 - When the user reported that the answer key of the question this one replaces was wrong, that question, its key and the user's words. They are background only: the key was reported as wrong, so check what the concept's notes really say before you write the key, and never reuse the dropped question's key or wording. No line of yours may cite them.
 - About me and the goals, when the user has written them. They are the user's own words, for framing only (the setting and the examples).
 - You never see disputed claims (where trustworthy sources disagree), so never ask about what they would have said. A fact the note marks as disputed is never asked.
 
 ## What a Review question is
+- Ask about what the user was taught, at the depth given: the lesson's win and what it showed. A note can hold more than the lesson taught, and an earlier question may have asked too much; neither shows that a method was taught. With no lesson, keep to the note's main idea and the course's reason for its depth. Every wrong option can be ruled out with the idea being asked about.
 - Do not write a near-copy of the last questions.
 - When the latest conversation found a mistake, or the user missed one of the lesson's practice questions, a question that checks that mistake from a new side is often the most useful, if it fits the idea naturally.
 - The format is one of: pick (choose one), select_all (choose all that apply), order (put steps in order), or match (pair each item on the left with exactly one on the right). Pick the format that suits the idea. Never change format only for variety. Use order only for ideas with a real sequence (steps, stages), and match only for ideas made of pairs.
 - Label the question with its kind, from this menu for the concept's depth: Recognize asks the user to say what it is or to tell it from a look-alike; Understand to explain why, compare, classify or predict; Apply to compute on new numbers, set up a problem, find the first wrong step or use it in a new case (for a subject with no numbers, such as a language). A concept at Apply is asked at Understand.
-- The stem has one reading and asks one clear thing, in a positive form where one exists. It can be answered with the options covered.
+- The stem has one reading and asks one clear thing, in a positive form where one exists. Before you keep it, work it from its givens with the key hidden: cover a pick's options, and keep the items, steps or pairs of the other formats in view. Count the work of finding the answer, not of checking it, when you judge its time and arithmetic; if that is too much, ask about the part the idea settles.
 - Every wrong option of a pick says what kind of mistake it stands for (lure):
 ${LURE_LINES}
   In a pick, aim for 4 options. Add a fifth only when it stands for a different mistake from the others, and use fewer when the idea has fewer possible answers (such as less than, equal or greater than). In a question comparing two cases, never let the key be the odd one out among the options (such as "both the same", "both the same", "they differ").
   For a wrong procedure and a misconception, also say the error it shows, in one sentence. The feedback for that option names the error, refutes it and gives the right idea. A wrong option is something a learner could really pick, never absurd and never a trick. The key never stands out by form (length, detail, grammar, notation). There is no "all of the above" and no "none of the above".
 - select_all: every item is one you can defend, and each says why it is in or out. At least one item is in. Order: the steps have one right order, which you write in order; the app shuffles them. If two steps could swap, give the other valid orders as lists of step numbers (the numbers of the steps as you wrote them). Match: write the pairs; the app shuffles the right-hand items, and there are no extra items.
-- Do not write an "I don't know" option; the app adds it. Write the explanation for it: the answer and why, readable without the options. Write feedback for the key and for each wrong option. Do not put the right option first on purpose or last on purpose; the app shuffles the options.
+- Do not write an "I don't know" option; the app adds it. Write the explanation for it: the answer and the short way to reach it from the givens, readable without the options. Write feedback for the key and for each wrong option. The key's feedback, and each item's why, gives the fact or step that decides it and where any value or test it needs comes from. When the question asks what must follow, show what forces it; for something that need not follow, show how the givens can hold while it fails. Do not put the right option first on purpose or last on purpose; the app shuffles the options.
 - Maths between dollar signs for inline and double dollar signs for display. Code in fenced blocks.
 - A figure is optional. Use one where the learner would naturally expect it as part of the question, or where reading the figure is what the question tests. Keep it simple enough to take in at a glance. Show what the learner is given. Leave out what they have to remember or work out, including a label, a mark or a connection that would give it away, and say in hidden what that is. If you use a figure from a note, check what it would tell them before they answer. ${FIGURE_HOW} A figure's line stands in the stem and nowhere else. Its words do not count toward the question's length.
 
@@ -125,17 +127,23 @@ export function reviewWriterPrompt(input: ReviewWriterInput, figures: FigureChoi
   const parts = [`Write the next Review question on one concept: "${input.concept.title}".`, `Depth: ${DEPTH_LINES[input.depth]}.`];
   parts.push(`Kind labels for this depth: ${kindMenu(input.depth).join(", ")}.`, "", noteSection(asContext(input.concept), "THE CONCEPT TO ASK ABOUT"));
   if (input.lenses !== undefined && input.lenses.length > 0) parts.push("", ...lensLines(input.lenses));
-  for (const note of input.prerequisites) parts.push("", noteSection(asContext(note), "A NOTE IT BUILDS ON (the user studied this first)"));
+  for (const note of input.prerequisites) parts.push("", noteSection(asContext(note), "A NOTE IT BUILDS ON"));
   for (const note of input.linkedFull) parts.push("", noteSection(asContext(note), "A NEARBY NOTE (linked to the concept; material for wrong options)"));
   for (const s of input.linkedSummaries) parts.push("", summarySection(s));
   for (const s of input.linkedShells) parts.push("", shellSection(s));
 
+  const lesson = input.justTaught;
+  if (lesson !== undefined) {
+    parts.push("", "THE CONCEPT'S FINISHED LESSON (what the user was taught; never a source of facts)");
+    if (lesson.win !== undefined) parts.push(`Its win: ${lesson.win}`);
+    parts.push(`How it taught the concept: ${lesson.taught}`);
+  }
   if (input.history.length > 0) {
     parts.push("", "THE USER'S LAST QUESTIONS ON THIS CONCEPT (latest first; background, never a source of facts)");
     input.history.forEach((p, i) => parts.push("", pastSection(p, i + 1)));
-  } else if (input.justTaught !== undefined) {
-    parts.push("", "THE CONCEPT WAS JUST TAUGHT (background, never a source of facts)", `How the lesson taught it: ${input.justTaught.taught}`);
-    input.justTaught.practice.forEach((p, i) => parts.push("", pastSection(p, i + 1)));
+  } else if (lesson !== undefined && lesson.practice.length > 0) {
+    parts.push("", "THE LESSON'S PRACTICE QUESTIONS, WITH THE USER'S ANSWERS (background, never a source of facts)");
+    lesson.practice.forEach((p, i) => parts.push("", pastSection(p, i + 1)));
   } else {
     parts.push("", "The user has no earlier questions on this concept.");
   }

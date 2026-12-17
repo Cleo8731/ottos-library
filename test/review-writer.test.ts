@@ -298,9 +298,14 @@ test("the brief and the request carry the design's own lines, keep the history a
   assert.match(prompt, /Binary search finds a value in a sorted array\.⟦c1⟧/);
   assert.doesNotMatch(prompt, /always the fastest search/, "the disputed claim is never shown");
   assert.match(prompt, /About me \(the user's words\): I code in Python\./);
-  // Just out of its lesson: the lesson's practice and its "taught" line stand where the history would.
-  const fresh = reviewWriterPrompt(plainInput({ justTaught: { taught: "Told as guessing a number.", practice: [past] } }));
-  assert.match(fresh, /How the lesson taught it: Told as guessing a number\./);
+  // Just out of its lesson: the lesson's win and "taught" line, and its practice where the history would stand.
+  const fresh = reviewWriterPrompt(plainInput({ justTaught: { win: "You will be able to narrow a sorted array.", taught: "Told as guessing a number.", practice: [past] } }));
+  assert.match(fresh, /THE CONCEPT'S FINISHED LESSON[^\n]*\nIts win: You will be able to narrow a sorted array\.\nHow it taught the concept: Told as guessing a number\./);
+  assert.match(fresh, /THE LESSON'S PRACTICE QUESTIONS/);
+  // Later, with a Review history: the win and "taught" line stay, the lesson's practice gives way to the history.
+  const later = reviewWriterPrompt(plainInput({ history: [past], justTaught: { win: "You will be able to narrow a sorted array.", taught: "Told as guessing a number.", practice: [] } }));
+  assert.match(later, /How it taught the concept: Told as guessing a number\.[\s\S]*THE USER'S LAST QUESTIONS ON THIS CONCEPT/);
+  assert.doesNotMatch(later, /THE LESSON'S PRACTICE QUESTIONS/);
   assert.match(reviewWriterPrompt(plainInput()), /The user has no earlier questions on this concept\./);
   assert.match(reviewWriterPrompt(plainInput({ aboutMe: "", goal: "" })), /About me: the user has not written it yet\.[\s\S]*Goals: the user has not set any\./);
 });
@@ -323,16 +328,25 @@ test("the writer's input is gathered from the database and the notes: prerequisi
     assert.deepEqual(input.linkedShells, [{ id: "cd-07", title: "Bit tricks", idea: "Using bit operations to do small jobs quickly." }]);
     assert.deepEqual(input.history, []);
     assert.equal(input.justTaught?.taught, "Told as guessing a number.");
+    assert.equal(input.justTaught?.win, "You will be able to say how binary search narrows a sorted array.");
     assert.deepEqual(input.justTaught?.practice.map((p) => [p.stem, p.grade, p.given]), [["What must be true of the array?", "wrong", "It has no repeats"], ["Which are true?", "idk", null], ["Order the steps.", "wrong", null]]);
     assert.equal(input.assessment?.text, "Found a gap.");
     assert.equal(input.aboutMe, "I code in Python.");
     assert.equal(input.goal, "Pass the interview (by 2027-01-14)");
 
-    // With a Review history, the lesson's practice is not given.
+    // With a Review history, the lesson's win and "taught" line are still given, its practice is not.
     const history = [describePastQuestion(questionsOf(lesson)[0] as Question, { kind: "pick", choice: "o1" }, "2026-11-27")];
     const later = gatherWriterInput({ db: f.study.db, studyDir: f.study.dir, notes: f.store }, "cd-05", { history });
     assert.equal(later?.history.length, 1);
-    assert.equal(later?.justTaught, undefined);
+    assert.equal(later?.justTaught?.taught, "Told as guessing a number.");
+    assert.deepEqual(later?.justTaught?.practice, []);
+
+    // A lesson written for a lower depth than the course plans now give keeps Review at the depth it taught.
+    f.study.db.prepare("UPDATE lessons SET depth = 'Reference' WHERE note_id = 'cd-05'").run();
+    assert.equal(gatherWriterInput({ db: f.study.db, studyDir: f.study.dir, notes: f.store }, "cd-05")?.depth, "Reference");
+    f.study.db.prepare("UPDATE lessons SET depth = 'Apply' WHERE note_id = 'cd-05'").run();
+    assert.equal(gatherWriterInput({ db: f.study.db, studyDir: f.study.dir, notes: f.store }, "cd-05")?.depth, "Recognize", "a deeper lesson leaves the plan's depth");
+    f.study.db.prepare("UPDATE lessons SET depth = NULL WHERE note_id = 'cd-05'").run();
 
     // "Summaries of linked notes" on: other linked notes come short, prerequisites stay in full.
     assert.equal(summariesOfLinkedNotes(f.study.db), false, "off by default");

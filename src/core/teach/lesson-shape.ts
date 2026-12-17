@@ -192,7 +192,7 @@ function buildSchemas(withChecked: boolean) {
   const lessonSchema = z.object({
     win: text.describe('The one clear win, one sentence: "You will be able to ...".'),
     goalLine: z.string().describe("One line tying this concept to one of the user's goals when the tie is real, otherwise an empty string."),
-    taught: text.describe("A short record of how it was taught (the picture, the running example), for later lessons."),
+    taught: text.describe("A short record of what the lesson explained and showed how to do (what was given, what was found from it), and the example it used."),
     blocks: z
       .array(lessonBlockSchema)
       .min(3)

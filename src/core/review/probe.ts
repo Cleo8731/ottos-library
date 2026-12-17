@@ -383,6 +383,7 @@ const PROBE_TURN_RULES = `## A turn
   - "go_on": no question; use it when the explanation is all the turn needs (the user presses Go on).
   - "assessment": the end of the conversation (see below).
 - The user's answers are evidence, not grades. Never score them or say "correct" like a marker; respond to what they show. When the user pressed "I don't know", take that as information too.
+- Being able to check an answer does not show that the user can find it. If finding it mattered and that is still unclear, ask how they would start, with the answer hidden.
 
 `;
 

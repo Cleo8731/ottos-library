@@ -14,8 +14,9 @@ import type { ItemSpec } from "../../shared/practice.ts";
 import { plannedSections } from "../librarian/sections.ts";
 import { filterSectionKey, sourceLine, type GoalGroup, type HomePractice, type PracticeHeld, type PracticeList, type PracticePageOptions, type PracticePageView, type PracticeRow, type PracticeSort, type PracticeWaitingSection, type RowState } from "../../shared/practice-lists.ts";
 import { entryConceptKeys, nearestGoal } from "./goal-scope.ts";
-import { attemptsOf, bankGivenElsewhere, itemsOfEntry, waitingItem, writeFailures, type ItemRow } from "./items.ts";
-import { missedItemAwaitingVariant, nextItemPlan, topRung } from "./ladder.ts";
+import { waitingItem, writeFailures, type ItemRow } from "./items.ts";
+import { topRung, type ItemPlan } from "./ladder.ts";
+import { nextPlanOf, waitsForSkill } from "./partners.ts";
 import { EFFECTIVE_COUNTED_AS } from "./regrades.ts";
 import { openConversationOfEntry } from "./conversation-records.ts";
 import { savedConversation } from "./conversation.ts";
@@ -177,9 +178,9 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
     // Where the next item is done: the waiting item, or the place on the ladder it will be written for.
     let workspace: ItemSpec["workspace"] | null = waiting?.content.workspace ?? null;
     let url: string | null = waiting?.content.url ?? null;
+    let plan: ItemPlan | null = null;
     if (workspace === null && rungs.length > 0) {
-      const entryItems = itemsOfEntry(db, entry.id);
-      const plan = nextItemPlan(entry, rungs, entryItems, missedItemAwaitingVariant(entry, rungs, entryItems, attemptsOf(db, entry.id)), bankGivenElsewhere(db, entry.id));
+      plan = nextPlanOf(db, entry);
       if (plan !== null) {
         workspace = plan.spec.workspace;
         url = plan.spec.origin === "outside" ? plan.spec.url : null;
@@ -193,8 +194,10 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
       note = run === null || run.status === "planned" ? null : run.note;
     } else if (waiting === null) {
       const talking = openConversationOfEntry(db, entry.id);
-      state = talking !== null ? "in_conversation" : failure !== null ? "write_failed" : writerHeld && deps.writer?.isWriting(entry.id) !== true ? "paused" : "being_written";
-      note = failure?.message ?? null;
+      const needs = talking === null ? waitsForSkill(db, entry, plan) : null;
+      state =
+        talking !== null ? "in_conversation" : needs !== null ? "waiting_for_skill" : failure !== null ? "write_failed" : writerHeld && deps.writer?.isWriting(entry.id) !== true ? "paused" : "being_written";
+      note = needs ?? failure?.message ?? null;
     }
 
     const covering = goalsCovering(targets.goals, subject, entryConceptKeys(entry), today);

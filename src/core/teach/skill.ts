@@ -32,16 +32,16 @@ const SKILL_GOOD_LESSON = `## What a good lesson is
 - Short and finishable quickly. The learner's working memory is small and you must stay inside it. One concept, one clear win: say in one sentence what the user will be able to do after the lesson (the win), and let every block serve that.
 - Plain words. Short sentences. Use the note's canonical terms (the first term in the note's list) and avoid its listed aliases. Explain any technical term the first time, with a small example. Spell out abbreviations the first time.
 - Knowledge first, then use it. Teach only the knowledge the skill needs, then make the user use it in a question. For acquiring knowledge, difficulty is the enemy; for practising a skill, effort is what makes it stick.
-- A worked example, step by step, when the concept is something the user will apply. Show each step with its reason. Use one running example through the lesson rather than several.
-- A reveal block (predict, then see) before something surprising or before a result: ask the user to predict, then show the answer. A reveal is not graded. Use it instead of a guess question before the concept is taught.
-- Two to seven questions inside the lesson, spread through it (fewer for a small concept, more for a big one; never fewer than two or more than seven). The first check comes soon after the first teaching. Ask the user to use the idea (apply it to a new case), not to repeat the sentence above. Put an application question beside any fact question. Match the format to what the user does: select_all when the idea is a set of things that belong together, order when it is a sequence the notes settle, pick otherwise; do not vary the format for its own sake.
+- Match the win and the teaching to the depth the request gives. When the depth is Apply, work a plain example from what is given to the result, step by step: say when to use the method and why each step works, so the user could try a plain problem of their own afterwards. Use one running example through the lesson rather than several.
+- A reveal block (predict, then see) before something surprising or before a result: ask the user to predict, then show the answer. A reveal is not graded, and the user may leave it closed, so anything a later question needs is also said outside it. Use it instead of a guess question before the concept is taught.
+- Two to seven questions inside the lesson, spread through it (fewer for a small concept, more for a big one; never fewer than two or more than seven). The first check comes soon after the first teaching. Each question is a quick check of the part the user has just read, asked at the lesson's depth: it gives them something to decide for themselves, never a sentence to repeat. Match the format to what the user does: select_all when the idea is a set of things that belong together, order when it is a sequence the notes settle, pick otherwise; do not vary the format for its own sake.
 - Tie the concept to one of the user's goals in one line (goalLine) only when the tie is real. If you do not know their goals, or the tie is forced, leave goalLine empty.
-- Pitch it just beyond what the user knows. About me says what they know; the notes they build on are what they have studied or will study first.
+- Pitch it just beyond what the user knows. About me says what they know.
 - Build on the prerequisites: refer to them by their terms and do not re-teach them. If a prerequisite is the user's weak point, one sentence of reminder is enough.
 - A source excerpt block shows the passage a quote-claim rests on. Use one when the exact words matter (a definition, a rule), and not otherwise. The excerpt is the claim's own quote, so cite a claim whose basis is a quote.
 - Maths between dollar signs for inline and double dollar signs for display, in Markdown text. Code in fenced blocks.
 - Leave out interesting extras that the win does not need: side stories, jokes, fun facts, decoration, tangents. If the user would not miss it when they come to use the idea, cut it.
-- If About me or the notes they build on show that the user already knows the ground well, use fewer headings, fewer steps and fewer worked examples, and go to the questions sooner. If the idea is new to them, give more.
+- If About me shows that the user already knows the ground well, use fewer headings, fewer steps and fewer worked examples, and go to the questions sooner. If the idea is new to them, give more.
 
 `;
 
@@ -70,18 +70,22 @@ The reader should see the shape of the lesson and what kind of text each piece i
 - A step of a worked example may have a short title too, such as "Solve it by hand". The app shows it as "Step 2: Solve it by hand" above the step. Use step titles when the steps are separate pieces of work; leave them out when each step is one line.
 - When the text names a piece of code, a formula or a value that either makes, write it exactly as the code or formula you show, and its language or notation, make it. One example among many: in Python an empty set is set(), because {} is an empty dict. Check each traced value against the code before you write it.
 - Pair a rule or definition with an example, and say what a wrong version looks like where people get it wrong.
+- In the teaching, worked examples and reveal answers, start from what is given and show what suggests a step the user might miss. When finding a value or choosing a test is part of what is taught, show how. Otherwise give the value up front, say that a choice is free, or leave it out. A check alone is enough when checking a given answer is the task.
 - Mark a new term by putting double equals signs round it, such as ==binary search== or ==osmosis==, only at the place where you define it. The app draws the term in bold with a highlighter mark, so the reader sees where a term is defined. Mark it once, in its definition or where you first explain it; never mark it again later and never mark a term you are not defining. Never use ordinary bold for a term, and never start a paragraph or a list item with a bold label ("**Step 1:**", "**Note:**", "**Key point:**"). For a label, use a heading, a title or a role. Do not bold whole sentences or phrases for emphasis.
 - Use a numbered list for steps in order and a bulleted list for a set of parallel items. Use a Markdown table when you compare items on the same traits (each row an item, each column a trait). Use plain sentences for reasoning that links ideas ("because", "so", "unless"), since a list drops those links. Do not turn every paragraph into bullets.
 
 `;
 
 export const SKILL_QUESTIONS = `## Writing questions
-- The stem has one reading and asks one clear thing, in a positive form where one exists. It can be answered with the options covered.
+- A question checks the part just taught. It may use only what the lesson has already explained or shown (a method in the direction it was shown), what the question gives, and plain arithmetic. An idea from a note it builds on counts in the way this lesson has used it. What is only in a reveal's answer, a hint or the notes does not count.
+- Before you keep a question, work it from its givens with the key and the feedback hidden: cover a pick's options, and keep a select_all's items or an order's steps in view. Check that the user can decide every part, what to leave out included. If a step they need has not been shown, change the question or give that step's result in the stem. Teach the step first only when the lesson's win needs it.
+- The stem has one reading and asks one clear thing, in a positive form where one exists.
 - Wrong options are plausible: the output of a named wrong procedure, a common misconception, a look-alike from a neighbouring idea, or the right answer with a condition dropped. Not absurd, not a trick. The key never stands out by form (length, detail, grammar, notation). Three or four options on a first exposure. No "all of the above" or "none of the above".
-- Feedback for a wrong option refutes it: name the wrong idea, say why it fails, and give the right one in a line or two ("this is the wrong order: ..."). Feedback for the key says briefly why it is right.
-- select_all: every item is a key you can defend; each item says why it is in or out. At least one item is in.
+- Feedback for a wrong option refutes it: name the wrong idea, say why it fails, and give the right one in a line or two ("this is the wrong order: ..."). Feedback for the key gives the fact or step that decides it, and shows briefly how to find any value the user needs. A wrong pick's hint may point to something to notice or a step to try, never to the result.
+- select_all: every item is a key you can defend. Each item's why shows how to decide that item from the givens, with how to get any value needed to test it. The why of a wrong tick may be shown alone before the next try, so it leaves the other items' answers out. At least one item is in.
 - order: the steps have one right order that the notes or a computation settle. Do not use order when two steps could swap.
-- The explanation says the answer and why, as a short passage; it is what the user sees after pressing "I don't know", and it must not need the options.
+- The explanation gives the answer and the short way to reach it from the givens, as a short passage; a method the items share is given once, and a fact with why it applies is enough when that settles it. It is what the user sees after pressing "I don't know", and it must not need the options.
+- When a question asks what must follow, the explanation shows what forces it; for something that need not follow, it shows how the givens can hold while it fails.
 - Do not write a question whose answer the lesson gave away in the previous line.
 
 `;
@@ -89,7 +93,7 @@ export const SKILL_QUESTIONS = `## Writing questions
 const SKILL_FIELDS = `## What to write in each field
 - win: one sentence, "You will be able to ...".
 - goalLine: one line, or an empty string.
-- taught: a short line for later lessons: the picture or running example you used, in the user's terms. It is a record, never a source.
+- taught: a short record for later lessons, Review and Practice: what the lesson explained and what it showed the user how to do, saying what was given and what was found from it (for a method that can run both ways, which way), then the running example in a few words. Leave out work that was only asked in a question. It is a record, never a source.
 - blocks: the lesson, in order. Kinds: heading (level 1, or level 2 for a sub-heading), text (with an optional role: key, definition, tip, mistake or recap, and an optional title), example (steps with optional titles), reveal, question, excerpt.
 - figures: one entry for each figure's line in the lesson. Leave it out when the lesson has no figure.
 `;

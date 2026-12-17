@@ -126,6 +126,8 @@ test("the lesson that goes deeper is written for the asking course with the earl
     assert.ok(opened.ok);
     const prompt = teacher.seen[0]?.prompt ?? "";
     assert.match(prompt, /Course: Algorithms\. Depth in this course: Apply\./);
+    assert.match(prompt, /What this depth asks of the lesson's questions: The user should use it on unseen problems: ask them to carry out what the lesson showed on a new case/, "the lesson's own depth says what its questions ask");
+    assert.doesNotMatch(prompt, /What this depth asks[^\n]*explain how and why/, "only the lesson's own depth is given");
     assert.match(prompt, /THIS LESSON GOES DEEPER\nThe user has finished a lesson on this note already, at the depth Understand, written for Coding\. This lesson takes the idea to Apply, the depth Algorithms needs\./);
     assert.match(prompt, /Binary search halves a sorted range each step\./, "the earlier lesson is given as the user saw it");
     assert.match(prompt, /The same note is part of these courses too: Coding\./);

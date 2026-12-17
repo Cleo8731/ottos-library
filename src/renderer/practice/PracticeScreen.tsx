@@ -6,7 +6,7 @@
 // title row: the card in view picks the schedule shown on the lists, which lifts its next skill to the top of its list with a soft glow in
 // the schedule's colour (Schedules.tsx). The lists keep one order, the best next first (the Sort menu is set aside for now, the user
 // 2026-12-07).
-import { ChevronDown, ChevronRight, CirclePause, ListFilter, LoaderCircle, MessageCircle, TriangleAlert } from "lucide-react";
+import { ChevronDown, ChevronRight, CirclePause, Hourglass, ListFilter, LoaderCircle, MessageCircle, TriangleAlert } from "lucide-react";
 import { chapterRuns } from "../../shared/courses.ts";
 import { ICON } from "../icons.tsx";
 import { PageTitle } from "../ModeMark.tsx";
@@ -775,6 +775,12 @@ function Row({ row, actions, aim }: { row: PracticeRow; actions: RowActions; /**
           <span className="tag" data-tone="wait" title={notOpenReason("being_written") ?? undefined}>
             <LoaderCircle {...ICON} size={13} className="spin" />
             Being written
+          </span>
+        )}
+        {row.state === "waiting_for_skill" && (
+          <span className="tag" data-tone="wait" title={row.note ?? notOpenReason("waiting_for_skill") ?? undefined}>
+            <Hourglass {...ICON} size={13} />
+            Waits for a skill
           </span>
         )}
         {row.state === "paused" && (

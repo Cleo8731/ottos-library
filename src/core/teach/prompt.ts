@@ -4,6 +4,7 @@
 import { teacherText, usableClaimIds } from "../../shared/claims.ts";
 import type { LessonLearner } from "./learner-context.ts";
 import type { EarlierLesson, LessonContext, LessonLens, NoteContext } from "./lesson-shape.ts";
+import type { Depth } from "../../shared/courses.ts";
 import { NO_FIGURES, figuresSection } from "../figures/asks.ts";
 
 /** The claims of a note the Teacher may cite, as one line: "c1 (quote), c2 (computed)". */
@@ -25,15 +26,27 @@ export function noteSection(note: NoteContext, heading: string): string {
   ].join("\n");
 }
 
+/**
+ * What each depth asks of a lesson's questions, in the meanings the planner and Review use (the user, 2026-12-16: a lesson question
+ * is a quick check of the part just read, at the concept's depth). Only the lesson's own depth goes in its request.
+ */
+const LESSON_DEPTH: Record<Depth, string> = {
+  Reference: "The user only needs to know where to look it up: ask them to say what it is or tell it from a look-alike.",
+  Recognize: "The user should say what it is and tell it from look-alikes: ask them to identify it or tell it from a look-alike.",
+  Understand: "The user should explain how and why: ask them to explain why, compare, classify or predict in a new case, with the reasoning the lesson gave.",
+  Apply: "The user should use it on unseen problems: ask them to carry out what the lesson showed on a new case (compute, set a problem up, or find the first wrong step).",
+};
+
 /** The course the lesson is written for: its name, the depth and why, and why the idea matters there (SN-3). */
 function lensSection(lens: LessonLens): string[] {
   return [
     "THE COURSE THIS LESSON IS FOR",
     `Course: ${lens.course}. Depth in this course: ${lens.depth}. ${lens.depthReason.trim()}`,
+    `What this depth asks of the lesson's questions: ${LESSON_DEPTH[lens.depth]}`,
     lens.whyHere === null
       ? "Why the idea matters in this course: no line was written for this course, so work from the goals below."
       : `Why the idea matters in this course (the course's own line; frame the lesson by it): ${lens.whyHere}`,
-    "The note is written in a general form. Teach what the note says; use this course to choose the setting, the examples and what to stress.",
+    "The note is written in a general form. Use this course's depth and its reason to choose the win, and teach the parts of the note that serve it; use this course to choose the setting, the examples and what to stress.",
     ...(lens.otherCourses.length === 0 ? [] : [`The same note is part of these courses too: ${lens.otherCourses.join(", ")}. Do not make the lesson fit only this one.`]),
   ];
 }
@@ -57,7 +70,7 @@ export function lessonPrompt(ctx: LessonContext, learner: LessonLearner): string
     return note === undefined ? [] : [note];
   });
   const parts = [`Write the lesson on one concept: "${ctx.concept.title}".`, "", noteSection(ctx.concept, "THE CONCEPT TO TEACH")];
-  for (const note of prerequisites) parts.push("", noteSection(note, "A NOTE IT BUILDS ON (the user studies this first; do not re-teach it)"));
+  for (const note of prerequisites) parts.push("", noteSection(note, "A NOTE IT BUILDS ON (do not re-teach it)"));
   const missing = ctx.concept.prerequisites.filter((id) => !ctx.notes.has(id));
   if (missing.length > 0) parts.push("", `Prerequisites with no note you can use yet: ${missing.join(", ")}. Do not rely on them.`);
   if (ctx.lens !== undefined) parts.push("", ...lensSection(ctx.lens));

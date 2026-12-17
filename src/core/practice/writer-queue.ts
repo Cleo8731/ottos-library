@@ -21,10 +21,10 @@ import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { studyDayOf } from "../study-day.ts";
 import { AUTOMATIC_TRIES, QUEUE_CONCURRENCY } from "../review/queue.ts";
-import { attemptsOf, bankGivenElsewhere, clearWriteFailure, failureHoldsWriting, itemsOfEntry, recordWriteFailure, setItemState, waitingItem, writeFailures, type ItemRow } from "./items.ts";
+import { clearWriteFailure, failureHoldsWriting, itemsOfEntry, recordWriteFailure, setItemState, waitingItem, writeFailures, type ItemRow } from "./items.ts";
 import { openConversationOfEntry } from "./conversation-records.ts";
 import { writeItem, type WriteItemDeps } from "./item-writer.ts";
-import { missedItemAwaitingVariant, nextItemPlan } from "./ladder.ts";
+import { nextPlanOf, waitsForSkill } from "./partners.ts";
 import { isListed, syncNew } from "./rules.ts";
 import { allEntries, entryById, rungsOf, type EntryRow } from "./store.ts";
 
@@ -59,12 +59,14 @@ const defaultSchedule: NonNullable<WriterQueueOptions["schedule"]> = (run, ms) =
 };
 
 /**
- * Whether an entry needs an item now: it is on a list, its ladder is planned, it has no waiting item, and no probing conversation about it is
- * open (the item is written when the conversation and the re-teach end, so it can use the new assessment, PD-17, PD-19).
+ * Whether an entry needs an item now: it is on a list, its ladder is planned, it has no waiting item, no probing conversation about it is
+ * open (the item is written when the conversation and the re-teach end, so it can use the new assessment, PD-17, PD-19), and its next
+ * problem does not wait for a skill the user has not started (partners.ts; `rescan` looks again when a concept is started).
  */
 function needsItem(db: StudyDb, e: EntryRow): boolean {
   if (e.kind === "rehearsal" || !isListed(e)) return false;
-  return rungsOf(db, e.id).length > 0 && waitingItem(db, e.id) === null && openConversationOfEntry(db, e.id) === null;
+  if (rungsOf(db, e.id).length === 0 || waitingItem(db, e.id) !== null || openConversationOfEntry(db, e.id) !== null) return false;
+  return waitsForSkill(db, e, nextPlanOf(db, e)) === null;
 }
 
 export class PracticeWriter {
@@ -323,9 +325,11 @@ export class PracticeWriter {
       const waiting = waitingItem(db, entryId);
       if (waiting !== null) return { entryId, ok: true, itemId: waiting.id };
       const items = itemsOfEntry(db, entryId);
-      const rungs = rungsOf(db, entryId);
-      const plan = nextItemPlan(entry, rungs, items, missedItemAwaitingVariant(entry, rungs, items, attemptsOf(db, entryId)), bankGivenElsewhere(db, entryId));
+      const plan = nextPlanOf(db, entry);
       if (plan === null) return { entryId, ok: false, message: "Its ladder is not planned yet.", outage: false };
+      // A problem that needs a skill the user has not started is not written; it is not a failure, so nothing is recorded.
+      const waits = waitsForSkill(db, entry, plan);
+      if (waits !== null) return { entryId, ok: false, message: waits, outage: false };
       const result = await writeItem(
         { db, studyDir: this.o.studyDir, notes: this.o.notes, clock: this.clock, call: { ...this.o.call, ...(this.o.usage === undefined ? {} : { usage: this.o.usage }) }, ...(this.o.page === undefined ? {} : { page: this.o.page }), ...(this.o.figures === undefined ? {} : { figures: this.o.figures }) },
         entry,

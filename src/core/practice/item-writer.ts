@@ -34,7 +34,8 @@ import { attemptsOf, insertItem, type AttemptRow, type ItemRow } from "./items.t
 import type { ItemPlan } from "./ladder.ts";
 import { readPageTool } from "./page-tool.ts";
 import { PageReads } from "./shapes.ts";
-import { bankOf, brokenOf, entryByKey, hostOf, rungsOf, sourcesOf, type BankRow, type EntryRow } from "./store.ts";
+import { bankOf, brokenOf, courseConcepts, entryByKey, hostOf, rungsOf, sourcesOf, type BankRow, type EntryRow } from "./store.ts";
+import { partnerSkills, recordedNeeds } from "./partners.ts";
 import { markWeakAnswered, weakForWriter, type WeakForWriter } from "./weak.ts";
 import { WORKSPACE_LABEL } from "../../shared/practice.ts";
 import { itemFigures } from "../../shared/figures.ts";
@@ -81,6 +82,11 @@ export const itemOutputSchema = z.object({
     })
     .nullable()
     .describe("For an item done in the code box: its parts. Otherwise null."),
+  alsoUses: z
+    .array(text)
+    .nullable()
+    .optional()
+    .describe("For a mixed problem you write: the keys of the other skills its answer needs, each one from the list of skills the learner has started. Otherwise null."),
   figures: figureAsksSchema,
 });
 
@@ -105,6 +111,8 @@ export interface ItemCheckContext {
   servesSaved?: boolean;
   /** Which figures the item may use; without it, none. */
   figures?: FigureChoices;
+  /** For a mixed problem the app writes: the keys of the other skills it may draw on. When there are some, it must name the ones it uses. */
+  mixedOffers?: readonly string[];
 }
 
 /** The bases an item's checks allow (PD-18): each check's key has its own way of being trusted. */
@@ -167,6 +175,13 @@ export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[
       ctx.figures ?? NO_FIGURES,
     ),
   );
+
+  const offers = ctx.mixedOffers ?? [];
+  if (offers.length > 0) {
+    const named = out.alsoUses ?? [];
+    if (named.length === 0) problems.push(`alsoUses: this is a mixed problem, so it uses at least one other skill the learner has started. Name the ones its answer needs, by key: ${offers.join(", ")}.`);
+    for (const k of named) if (!offers.includes(k)) problems.push(`alsoUses: "${k}" is not one of the skills the learner has started. Use only these: ${offers.join(", ")}.`);
+  }
 
   if (ctx.readFrom !== null) {
     const host = hostOf(ctx.readFrom);
@@ -236,6 +251,10 @@ export interface PracticeWriterInput {
   assessment: PastAssessment | null;
   /** What a capstone's judge found weak in this skill and no item has answered yet (PD-39); empty for an item stored before slice 2. */
   weak: WeakForWriter[];
+  /** The skill's finished lesson: its win and what it explained and showed how to do. Absent when there is none, and in an item stored before the field. */
+  lesson?: { win?: string; taught: string } | null;
+  /** For a mixed problem the app writes: the other skills it may draw on, those the learner has started. Absent for any other item. */
+  availableSkills?: { key: string; title: string }[];
   aboutMe: string;
   goal: string;
   broken: { problems: { key: string; title: string; url: string | null; reason: string }[]; links: { url: string; reason: string }[] };
@@ -248,20 +267,24 @@ export const PRACTICE_WRITER_BRIEF = `You are the item writer in a personal stud
 
 ## What you work from
 - The skill's note, and the notes it builds on (for a capstone, the notes of the skills it needs). Each is shown with its unusable claims already removed. A sentence that a saved source backs ends with an anchor such as ⟦c3⟧. You do not cite anything: an item has no citations. The notes tell you what the idea is.
-- The place of the item on the skill's ladder: its rung and kind, and what the planner said about it (where its problem comes from, what it should be like, the insight it needs, the item it varies). Plain: the skill shown plainly. Varied: the same idea in a new setting or with new numbers. Harder: more steps, an edge case and, when the subject has such limits (code or numbers), a tighter limit. Disguised: the skill is not named and the problem does not look like the plain one. Mixed: the skill together with earlier skills, unnamed.
+- The place of the item on the skill's ladder: its rung and kind, and what the planner said about it (where its problem comes from, what it should be like, the insight it needs, the item it varies). Plain: the skill shown plainly. Varied: the same idea in a new setting or with new numbers. Harder: more steps, an edge case and, when the subject has such limits (code or numbers), a tighter limit. Disguised: the skill is not named and the problem does not look like the plain one. Mixed: the skill together with one or more earlier skills, unnamed in the problem.
 - Sometimes a problem of the problem bank, or an outside problem. Sometimes the item it is a variant of. A problem of the learner's own files (a past exam, a problem set) comes with its words exactly as the file has them, its solution when the file has one, and sometimes the picture of the page that shows its figure.
+- What the skill's lesson showed, when the learner has finished it: its win and what it explained and showed how to do. It tells you what the learner was taught, and is never a source of facts.
+- For a mixed problem you write, the other skills the learner has started, by key and title.
 - The user's last items on this skill with how each went, the latest conversation's findings about the skill, About me and the goals. They are background only.
 - Problems and links marked broken. You never pick or use them.
 
 ## What you write
 - The statement is one problem, complete: it states every condition the answer depends on, and it has one reading. It does not teach the idea: the user has a Study button for the note. It does not name the method when the rung is disguised or mixed.
+- Before you keep a problem you write, work it from its statement as the learner will see it. Check that they can find the answer with the skill at this rung and the other skills open to them: what the skill's lesson showed, the notes it builds on and, for a mixed problem, the skills listed for it. A plain first problem is within reach after the lesson; a harder rung may ask for more steps, a less familiar setting and choosing and combining methods for themselves.
+- For a mixed problem you write, use at least one of the other skills listed for it, and name in alsoUses every one its answer needs. Keep the names of the methods out of the statement.
 - A problem on an outside site: read its page with read_page and give the statement as the page gives it. Never write an outside problem's statement from memory: code checks that you read the page in this call.
-- A variant keeps the idea and changes the surface: new numbers, a new setting, the question turned around. It is a new problem, never a copy. When a number is the answer, work out the new answer again: with run_code, from the problem's own new figures, and print the result.
+- A variant keeps the idea and changes the surface: new numbers or a new setting. It gives the same kind of information and asks for the same kind of work, so never turn the question around, even when the planner's words suggest it. It is a new problem, never a copy. When a number is the answer, work out the new answer again: with run_code, from the problem's own new figures, and print the result.
 - A problem of the learner's own files that is served as itself is the learner's problem, not yours: the app puts its saved words into the item, so you write the nudge, the key points and the key for it. When the file gave a solution, that is the reference (basis source_solution). When it gave none, the reference is yours: it is the app's own, and the learner is told so. A problem the learner's file only models is a model: write a new problem on its idea, never a copy.
 - A figure is optional in a problem you write. Use one where it belongs naturally in the problem, especially where someone doing this kind of work would expect to be given one. Give the learner the information the problem supplies. Leave them the work the problem asks them to do. If drawing a construction, choosing a layout or finding a value is part of the work, keep that part out of the figure they are given, and say in hidden what that is. For a new version of a problem, use its new values and conditions throughout the figure. A worked solution may have its own figure showing the completed work. ${FIGURE_HOW} A figure's line stands in the statement or in the reference solution, and nowhere else. A problem of an outside site, and a problem of the learner's own files that is served as itself, keeps its own material and has no figure of yours.
 - The minutes are an honest estimate for this user on this rung.
 - The first nudge says what to notice and never the method or the answer.
-- The reference solution is a worked solution. The key points are what any good answer covers, one short sentence each. For open work (a design, an essay, a case analysis) they are what any good answer covers, not one right answer: a different answer that covers them is as good.
+- The reference solution is a worked solution. Start from the problem's givens and show what suggests each main step, how to carry it out and why it works. Show one sound approach, and keep the key points open to other sound ones; a check of the answer may follow the working. The key points are what any good answer covers, one short sentence each. For open work (a design, an essay, a case analysis) they are what any good answer covers, not one right answer: a different answer that covers them is as good.
 - The answer key is only for an item whose checks include answer_key: the value, the set of values or the short exact answer, as plain strings. Numbers are written as numbers (with a decimal point where needed), without units, unless the unit is part of the answer.
 - An item done in the app (typed, or on paper) whose checks include answer_key asks the learner for a final answer, which the app compares alone with the key. End the statement by saying what form that final answer takes: its unit, how to round it, and, for several values, that they are separated by commas (for example "Give the amount in dollars, to the nearest cent."). The key is written in exactly that form.
 - A capstone is a whole piece of work that needs the skills together, such as an essay, a proof, a program or a design: its statement gives the requirements, the size of the task where that matters, and what must be decided, and it does not say which skills to use. Its key points are what any good answer covers (the parts, the choices and the reasons for them), not one right answer.
@@ -293,7 +316,7 @@ const RUNG_LINE: Record<string, string> = {
   varied: "varied (the same idea in a new setting or with new numbers)",
   harder: "harder (more steps, an edge case and, when the subject has such limits, a tighter limit)",
   disguised: "disguised (the skill is not named and the problem does not look like the plain one)",
-  mixed: "mixed (the skill together with earlier skills, unnamed)",
+  mixed: "mixed (the skill together with one or more earlier skills, unnamed in the problem)",
 };
 
 const asContext = (n: WriterNote): NoteContext => n;
@@ -347,7 +370,16 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
 
   if (input.concept !== null) parts.push("", noteSection(asContext(input.concept), "THE SKILL"));
   for (const n of input.needs) parts.push("", noteSection(asContext(n), "A SKILL THE CAPSTONE NEEDS"));
-  for (const n of input.prerequisites) parts.push("", noteSection(asContext(n), "A NOTE IT BUILDS ON (the user studied this first)"));
+  for (const n of input.prerequisites) parts.push("", noteSection(asContext(n), "A NOTE IT BUILDS ON"));
+  if (input.lesson != null) {
+    parts.push("", "WHAT THE SKILL'S LESSON SHOWED (what the learner was taught; never a source of facts)");
+    if (input.lesson.win !== undefined) parts.push(`Its win: ${input.lesson.win}`);
+    parts.push(`How it taught the skill: ${input.lesson.taught}`);
+  }
+  if (input.availableSkills !== undefined) {
+    parts.push("", "THE OTHER SKILLS THIS MIXED PROBLEM MAY USE (the learner has started these)");
+    parts.push(input.availableSkills.length === 0 ? "None: the course has no earlier skill, so write the problem from this skill alone, at this rung's difficulty." : input.availableSkills.map((s) => `- ${s.key}: ${s.title}`).join("\n"));
+  }
 
   if (input.recent.length > 0) {
     parts.push("", "THE LEARNER'S LAST ITEMS ON THIS ENTRY (latest first; background, never a source of facts)");
@@ -459,6 +491,18 @@ function recentItems(items: readonly ItemRow[], attempts: readonly AttemptRow[])
   });
 }
 
+/**
+ * The other skills a mixed problem the app writes may draw on: the earlier skills the user has started, and for a variant also the skills
+ * the item it varies used (started already when it was written).
+ */
+function mixedSkills(db: StudyDb, entry: EntryRow, plan: ItemPlan): { key: string; title: string }[] {
+  const skills = partnerSkills(db, entry);
+  if (plan.variantOf === null) return skills;
+  const titles = new Map(courseConcepts(db, entry.subject ?? "").map((c) => [c.key, c.title]));
+  const kept = recordedNeeds(db, entry, plan.variantOf).flatMap((key) => (skills.some((s) => s.key === key) || !titles.has(key) ? [] : [{ key, title: titles.get(key) as string }]));
+  return [...kept, ...skills];
+}
+
 /** The writer's input for one item, or the reason it cannot be gathered (a note that is not ready). */
 export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: ItemPlan, items: readonly ItemRow[], read: Readability): { ok: true; input: PracticeWriterInput } | { ok: false; message: string } {
   const { db } = deps;
@@ -469,12 +513,15 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
   const bankRow = bankProblemOf(plan.spec, bank);
   let concept: WriterNote | null = null;
   let prerequisites: WriterNote[] = [];
+  let lesson: { win?: string; taught: string } | null = null;
   const needs: WriterNote[] = [];
   if (entry.kind === "skill") {
     const gathered = entry.noteId === null ? null : gatherWriterInput({ db, studyDir: deps.studyDir, notes: deps.notes }, entry.noteId);
     if (gathered === null) return { ok: false, message: "The skill's note could not be read, or it has no claims file yet." };
     concept = gathered.concept;
     prerequisites = gathered.prerequisites;
+    const taught = gathered.justTaught;
+    if (taught !== undefined) lesson = { ...(taught.win === undefined ? {} : { win: taught.win }), taught: taught.taught };
   } else {
     for (const key of entry.needs) {
       const skill = entryByKey(db, subject, key);
@@ -491,6 +538,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
   const assessment = latestEntryAssessment(db, entry);
   const learner = lessonLearner(db);
   const wanted = plan.spec.workspace === "code_box" ? (entry.recipe?.codeLanguage ?? null) : null;
+  const availableSkills = entry.kind === "skill" && rung?.kind === "mixed" && plan.spec.origin === "written" ? mixedSkills(deps.db, entry, plan) : undefined;
   return {
     ok: true,
     input: {
@@ -523,6 +571,8 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
       recent: recentItems(items, attempts),
       assessment: assessment ?? null,
       weak: weakForWriter(db, entry.id),
+      lesson,
+      ...(availableSkills === undefined ? {} : { availableSkills }),
       aboutMe: learner.aboutMe,
       goal: learner.goal,
       broken: brokenOf(db, subject),
@@ -575,6 +625,7 @@ function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { s
     code,
     // Only an outside item's report asks for its answer; the field says whether that answer is code.
     ...(plan.spec.workspace === "outside_site" && out.codeAnswer !== null ? { codeAnswer: out.codeAnswer } : {}),
+    ...(out.alsoUses == null || out.alsoUses.length === 0 ? {} : { alsoUses: [...out.alsoUses] }),
     ...(from.source === null ? {} : { source: from.source }),
     ...(from.figure === null ? {} : { figure: from.figure }),
   };
@@ -636,6 +687,7 @@ export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: Item
     runs: code?.runs,
     tests: code?.tests,
     servesSaved: input.bank?.asItself === true,
+    ...(input.availableSkills === undefined ? {} : { mixedOffers: input.availableSkills.map((s) => s.key) }),
   };
   const bankRow = bankProblemOf(plan.spec, bankOf(db, entry.subject ?? ""));
   const attachments = await figureAttachments(deps.studyDir, bankRow);

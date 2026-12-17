@@ -99,7 +99,7 @@ const runFileSchema = z.strictObject({
       z.strictObject({
         note: z.string().min(1),
         history: z.array(pastQuestion).optional(),
-        justTaught: z.strictObject({ taught: z.string(), practice: z.array(pastQuestion) }).optional(),
+        justTaught: z.strictObject({ win: z.string().optional(), taught: z.string(), practice: z.array(pastQuestion) }).optional(),
         assessment: z.strictObject({ date: z.string(), text: z.string() }).optional(),
       }),
     )
@@ -219,10 +219,14 @@ export async function runReviewWriterTest(options: RunOptions): Promise<RunSumma
       for (const concept of options.input.concepts) {
         const base = gatherWriterInput({ db, studyDir: copy, notes }, concept.note, { history: concept.history ?? [], ...(concept.assessment === undefined ? {} : { assessment: concept.assessment }) });
         if (base === null) throw new Error(`The note ${concept.note} is not in the study folder, or has no claims file yet.`);
-        // A made-up lesson practice replaces the real one, and is given only when there is no history.
-        const { justTaught: lessonPractice, ...rest } = base;
-        const taught = concept.justTaught ?? lessonPractice;
-        const input: ReviewWriterInput = { ...rest, ...(base.history.length === 0 && taught !== undefined ? { justTaught: taught } : {}) };
+        // A made-up finished lesson replaces the real one. Its win and "taught" line are given with every question, its practice only
+        // when there is no history.
+        const { justTaught: realLesson, ...rest } = base;
+        const taught = concept.justTaught ?? realLesson;
+        const input: ReviewWriterInput = {
+          ...rest,
+          ...(taught === undefined ? {} : { justTaught: { ...taught, practice: base.history.length === 0 ? taught.practice : [] } }),
+        };
 
         for (const m of options.input.models) {
           saveSetting(db, "review_writer", m.id, m.effort);

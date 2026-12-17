@@ -373,6 +373,7 @@ The note's shape (every note reads the same way). Write plain, exact words for a
 - A first paragraph: the main statement, with its scope (when it holds and when it does not).
 - **Why it matters.** One or two sentences on why the idea matters in general, for anyone who learns this subject. Never tie it to the learner's goals, to one course or to who the learner is. It has no anchor.
 - **Definition.** The definition. Then **Example.** a worked example, a general one unless the idea only exists in one field. Use the sources' own example where they have one. A made-up example is allowed; mark it "(made-up example)", use no real names, dates or statistics, and give every number in it as a computed claim.
+- Work the example from what is given, and show what suggests a step someone new to the idea might miss. When finding a value or choosing a test is part of the idea, show how; say when a choice is free; when the example checks a given answer, say what the check settles.
 - For a pattern: **Key insight.** the one thing to notice that shows the pattern applies and why it works.
 - **Traps.** The common mistakes, a list, each as "Mistake. Correction: ...".
 - The note holds one idea, plus a code block or table if the idea needs one. If what you wrote covers more than that one idea, cut it down to the one idea the plan gave you, and leave out what a learner can do without. Small notes linked by prerequisites are better than one large note. Code goes in fenced blocks with the language named.

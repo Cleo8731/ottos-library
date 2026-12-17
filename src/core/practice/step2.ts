@@ -94,14 +94,16 @@ A ladder is an entry's problems in order, rung by rung. The rungs go from plain 
 - varied: the same idea in a new setting or with new numbers.
 - harder: more steps, an edge case and, when the subject has such limits (code or numbers), a tighter time or space limit.
 - disguised: the skill is not named and the problem does not look like the plain one.
-- mixed: the skill together with earlier skills, unnamed.
+- mixed: the skill together with one or more earlier skills, unnamed in the problem. Leave this rung out when the skill has no useful combination with an earlier one.
 Rungs are levels of one skill. A skill needs only the rungs it really has; a small skill may have two, a large one six. Passing the top rung masters the skill.
 
 Each item names where its problem comes from:
 - "bank": a problem of the problem bank (give its key). The bank's problems are ordered by your own sense of difficulty, not the source's order. A problem of the learner's own files is served as itself, word for word, with its figure when it has one; give it the rung its difficulty and skills fit. When its file has no solution for it, the app writes the reference and marks it as its own. A problem that needs a figure the app could not keep cannot be served as itself: use it only as a model for written problems.
 - "outside": a problem on an outside site that is not in the bank, by its name and web address. Use read_page and WebSearch to find real ones. Name only a problem you saw. If the app cannot read a site, you may still name a problem on it from what a search shows.
-- "written": the app writes the problem later. Say what it should be like: its setting, its size, what it asks. It may be modelled on a bank problem (give the key in modelledOn): a new problem with new numbers, a new setting or the question turned around, which is how the learner's own problems also serve the rungs after the plain one. It may instead vary an earlier item of this ladder (give its place as "rung.item", counting from 1).
+- "written": the app writes the problem later. Say what it should be like: its setting, its size, what it asks. It may be modelled on a bank problem (give the key in modelledOn): a new problem with new numbers or a new setting, which is how the learner's own problems also serve the rungs after the plain one. It may instead vary an earlier item of this ladder (give its place as "rung.item", counting from 1).
 Each item also names the insight it needs: what the learner must notice or know.
+
+A problem gives the same kind of information and asks for the same kind of work as the skill it practises: never turn a question around to make a new one. Judge which skills a problem needs from the work of finding its answer. For a mixed problem the app writes, say only what it should be like: the other skills are chosen when it is written, from the ones the learner has started by then. For an outside problem, name in alsoUses the course's other concepts its answer needs (the bank already lists a bank problem's). A problem waits until the learner has started every concept it needs.
 
 Each item says where the learner works (its workspace) and how the work is checked (its checks). Both must come from the entry's recipe. A problem on an outside site is done on that site (outside_site). A problem the app writes is never done on an outside site.
 
@@ -142,6 +144,10 @@ export function step2Prompt(input: Step2Input): string {
     }
     lines.push(e.phase === "new" ? "    results so far: none yet" : `    results so far: ${e.phase}, on rung ${e.rung}`);
   }
+  // The concepts up to this section's last entry, by key, for an outside problem's alsoUses.
+  const last = Math.max(...entries.flatMap((e) => (e.kind === "skill" ? [byKey.get(e.conceptKey ?? "")?.position ?? 0] : [])), 0);
+  const earlier = input.allConcepts.filter((c) => c.position <= last);
+  if (earlier.length > 0) lines.push("", "The course's concepts up to this section, in teaching order (name them by key in alsoUses):", ...earlier.map((c) => `- ${c.key}: ${c.title}`));
   lines.push("", "The sources the learner has ticked:");
   const sources = input.sources.filter((s) => s.ticked);
   lines.push(sources.length === 0 ? "(None.)" : sources.map((s) => `- ${s.url} (${s.title}): ${s.offers}${s.checksAnswers === true ? " It checks answers itself." : ""} The app ${s.canRead === "yes" ? "can" : s.canRead === "no" ? "cannot" : "may not be able to"} read its pages.`).join("\n"));
@@ -184,6 +190,7 @@ export async function runStep2(deps: Step2Deps, input: Step2Input): Promise<Call
       brokenUrls: new Set([...input.broken.problems.flatMap((p) => (p.url === null ? [] : (normalizeUrl(p.url) ?? []))), ...input.broken.links.flatMap((l) => normalizeUrl(l.url) ?? [])]),
       allowed: input.allowed,
       sourceUrls: new Set(input.sources.flatMap((s) => normalizeUrl(s.url) ?? [])),
+      conceptKeys: new Set(input.allConcepts.map((c) => c.key)),
     }),
     webSearch: true,
     tools: [readPageTool(reads, deps.page), ...(code?.tools ?? [])],

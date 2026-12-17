@@ -93,6 +93,8 @@ export interface ItemContent {
    * so such an item asks for code as it always did.
    */
   codeAnswer?: boolean;
+  /** For a mixed problem the app wrote: the course's other skills its answer needs, by key. Absent in any other item. */
+  alsoUses?: string[];
 }
 
 /** Whether an outside item's answer is code (the report then asks for code); an item that does not say counts as code. */
@@ -128,7 +130,9 @@ export type RowState =
   /** The entry has no ladder yet, and its section's ladders are being planned now. */
   | "ladder_planning"
   /** The entry has no ladder yet, and the usage stop holds the planning of its section's ladders: Plan it now, or Resume now. */
-  | "ladder_paused";
+  | "ladder_paused"
+  /** The next problem also needs a skill the user has not started: it is written once they start it. The row's note says which. */
+  | "waiting_for_skill";
 
 /**
  * True for the states whose row opens: a written item, or one the user's press writes now (a failed write, or an item waiting for a
@@ -149,6 +153,8 @@ export function notOpenReason(state: RowState): string | null {
       return "Its ladder is being planned.";
     case "ladder_paused":
       return "The usage stop has paused the planning of its ladder.";
+    case "waiting_for_skill":
+      return "Its next problem also needs a skill you have not started yet.";
     default:
       return null;
   }

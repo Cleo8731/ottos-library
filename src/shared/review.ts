@@ -60,8 +60,10 @@ export interface PastQuestion {
   given: string | null;
 }
 
-/** For a concept just out of its lesson: how it was taught, and its practice questions with the user's answers. */
+/** The concept's latest finished lesson: its win and how it was taught, and (before the first Review question only) its practice questions with the user's answers. */
 export interface JustTaught {
+  /** What the lesson said the user would be able to do. Absent in a made-up record of a test run. */
+  win?: string;
   taught: string;
   practice: PastQuestion[];
 }
@@ -111,7 +113,7 @@ export interface ReviewWriterInput {
   linkedShells: LinkedShell[];
   /** The user's last answered Review questions on the concept, latest first. */
   history: PastQuestion[];
-  /** For a concept just out of its lesson (no Review history yet): the lesson's practice and its "taught" line. */
+  /** The concept's latest finished lesson: its win and "taught" line always, its practice only while there is no Review history. */
   justTaught?: JustTaught;
   /** The concept's latest probing assessment, when one exists. */
   assessment?: PastAssessment;
@@ -154,7 +156,7 @@ export interface ReviewRunConcept {
    * questions and "taught" line instead.
    */
   history?: PastQuestion[];
-  /** Made-up lesson practice, for a concept just out of its lesson. It replaces the copy's own lesson, and is given only when there is no history. */
+  /** A made-up finished lesson. It replaces the copy's own lesson; its practice is given only when there is no history. */
   justTaught?: JustTaught;
   /** A made-up probing assessment. */
   assessment?: PastAssessment;

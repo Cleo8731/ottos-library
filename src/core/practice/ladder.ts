@@ -1,6 +1,8 @@
 // Which item an entry's next item is (PD-17, PD-19): after a miss, a variant of the item that was missed; otherwise the first item of the
 // entry's rung that has not been written yet, or, when every item of the rung has been used, a variant of the latest one. A pure function
-// of the ladder, the entry's items and its attempts, so the item writer and the Practice page read the same answer.
+// of the ladder, the entry's items and its attempts, so the item writer and the Practice page read the same answer. A bank or outside
+// problem that also needs a concept the user has not started is replaced, on any rung but a mixed one, by a problem the app writes on
+// the same idea (partners.ts; on a mixed rung the other skill is the point, so the problem waits instead).
 import type { ItemSpec, Recipe } from "../../shared/practice.ts";
 import type { AttemptRow, ItemRow } from "./items.ts";
 import type { EntryRow, RungRow } from "./store.ts";
@@ -72,6 +74,19 @@ function modelledSpec(spec: ItemSpec, recipe: Recipe | null): ItemSpec {
 }
 
 /**
+ * A spec for a bank or outside problem that also needs a concept the user has not started: a problem the app writes on the same idea,
+ * with only what the user has started, in the app.
+ */
+function startedOnlySpec(spec: ItemSpec, recipe: Recipe | null): ItemSpec {
+  const base = spec.workspace === "outside_site" ? writtenVariantSpec(spec, recipe) : { ...spec, origin: "written" as const, bank: null, name: null, url: null, modelledOn: spec.origin === "bank" ? spec.bank : spec.modelledOn };
+  return {
+    ...base,
+    alsoUses: null,
+    like: `A new problem on the same idea as "${spec.name ?? spec.bank ?? "the planned problem"}", which also needs a concept the learner has not started; use only this skill and what it builds on: ${spec.insight}`,
+  };
+}
+
+/**
  * The item whose variant the entry's next item is (PD-11, PD-19): the entry's latest result that counts is a miss (Give up too) on the rung it
  * works at now, and no variant of that item is waiting or done. A pass or a pass after hints answers the miss, and a contest that turned the
  * miss into a pass does too (`attempts` count as their latest changed regrade says). A result after Study or for nothing leaves it standing.
@@ -90,9 +105,17 @@ export function missedItemAwaitingVariant(entry: EntryRow, rungs: readonly RungR
 /**
  * The entry's next item, or null when its ladder is not planned. `missed` is the item a variant is due for (`missedItemAwaitingVariant`).
  * `givenElsewhere` holds the bank problems other skills were already given as themselves (`bankGivenElsewhere`): a rung that names one gets
- * a new problem modelled on it, so the user never meets the same problem under two skills.
+ * a new problem modelled on it, so the user never meets the same problem under two skills. `needsUnstarted` says whether a bank or outside
+ * problem also needs a concept the user has not started (`unstartedNeeds`).
  */
-export function nextItemPlan(entry: EntryRow, rungs: readonly RungRow[], items: readonly ItemRow[], missed: ItemRow | null = null, givenElsewhere: ReadonlySet<string> = new Set()): ItemPlan | null {
+export function nextItemPlan(
+  entry: EntryRow,
+  rungs: readonly RungRow[],
+  items: readonly ItemRow[],
+  missed: ItemRow | null = null,
+  givenElsewhere: ReadonlySet<string> = new Set(),
+  needsUnstarted: (spec: ItemSpec) => boolean = () => false,
+): ItemPlan | null {
   if (rungs.length === 0) return null;
   const number = workingRung(entry, rungs);
   const rung = rungs.find((r) => r.number === number);
@@ -108,7 +131,8 @@ export function nextItemPlan(entry: EntryRow, rungs: readonly RungRow[], items: 
   if (free >= 0) {
     const spec = rung.items[free] as ItemSpec;
     const repeat = spec.origin === "bank" && spec.bank !== null && givenElsewhere.has(spec.bank);
-    return { rung: number, slot: free + 1, spec: repeat ? modelledSpec(spec, entry.recipe) : spec, kind: "ladder", variantOf: null };
+    const early = rung.kind !== "mixed" && spec.origin !== "written" && needsUnstarted(spec);
+    return { rung: number, slot: free + 1, spec: repeat ? modelledSpec(spec, entry.recipe) : early ? startedOnlySpec(spec, entry.recipe) : spec, kind: "ladder", variantOf: null };
   }
   // Every item of the rung is used: a variant of the latest one that is not set aside, so the user always has a next item.
   const last = [...items].reverse().find((i) => i.rung === number && !unusable(i));
