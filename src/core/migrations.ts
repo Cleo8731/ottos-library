@@ -1697,4 +1697,21 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 55,
+    name: "Time spent reading a note, for Stats",
+    sql: `
+      -- Reading a written note counts as study time too (the user, 2026-12-16), as the activity 'reading'. SQLite cannot change a
+      -- table's CHECK, so the table is made again with the new list and its rows copied over.
+      CREATE TABLE activity_time_new (
+        study_day TEXT NOT NULL,
+        activity TEXT NOT NULL CHECK (activity IN ('lesson', 'review', 'practice', 'reading')),
+        seconds INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (study_day, activity)
+      );
+      INSERT INTO activity_time_new (study_day, activity, seconds) SELECT study_day, activity, seconds FROM activity_time;
+      DROP TABLE activity_time;
+      ALTER TABLE activity_time_new RENAME TO activity_time;
+    `,
+  },
 ];

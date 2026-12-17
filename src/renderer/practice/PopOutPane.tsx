@@ -8,11 +8,12 @@
 // (an empty page of the same origin), so the pop-out runs no script of its own. It is given the app's style sheets and a copy of the
 // attributes on the app's root (the theme, the text size), kept in step while it is open.
 import { SquareArrowDownLeft, SquareArrowOutUpRight } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { POP_OUT_PREFIX } from "../../shared/pop-out.ts";
 import { BarSlotProvider, useBarSlot } from "../BottomBar.tsx";
 import { HostWindowProvider, type Host } from "../host-window.ts";
+import { useScrollPlace } from "../scroll-place.ts";
 
 export type Side = "problem" | "work";
 
@@ -70,10 +71,15 @@ interface Props {
   onPopOut: () => void;
   /** The side is asked back, by its button in the pop-out or by the pop-out being closed. */
   onBringBack: () => void;
+  /**
+   * What a side that scrolls shows, so it keeps where it was scrolled to (scroll-place.ts): Back and Forward, and the side bar, bring
+   * the problem back where it was read, and a new problem starts at its top.
+   */
+  place?: string;
   children: ReactNode;
 }
 
-export function PopOutPane({ side, className, popOut, title, what, withBar = false, onPopOut, onBringBack, children }: Props): ReactElement {
+export function PopOutPane({ side, className, popOut, title, what, withBar = false, onPopOut, onBringBack, place, children }: Props): ReactElement {
   const [container] = useState(() => document.createElement("div"));
   container.className = className;
   /** Where the container sits in the item's layout, and where it sits in the pop-out. */
@@ -121,6 +127,10 @@ export function PopOutPane({ side, className, popOut, title, what, withBar = fal
     const place = popOut !== null ? away : dock;
     if (place !== null && container.parentNode !== place) place.append(container);
   });
+
+  // The container scrolls; its place is put back once it stands in the item's layout, after the effect above has moved it there.
+  const box = useMemo(() => ({ current: container }), [container]);
+  useScrollPlace(box, dock === null ? null : (place ?? null));
 
   const content = (
     <HostWindowProvider value={(popOut as Host | null) ?? window}>

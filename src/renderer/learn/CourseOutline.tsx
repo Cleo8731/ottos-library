@@ -5,6 +5,7 @@
 // Each side scrolls by itself, so the chosen chapter stays in view beside its lessons and names them; the right side has no title.
 import { Fragment, type ReactElement } from "react";
 import type { LearnOutline, OutlineChapter, OutlineCourse, OutlineLesson } from "../../shared/learn.ts";
+import { KeptScroll } from "../KeptScroll.tsx";
 import { Act, DeeperTag, EntryAction, FinishedTick, LessonTags, shortDate, type LessonHandlers } from "./LessonActions.tsx";
 
 /** What Course outline shows: a course (its chapters' table), or one chapter of it (by the chapter's key). */
@@ -61,7 +62,8 @@ export function CourseOutline({ outline, at, onAt, handlers, onRevisit }: Props)
   const chapter = at.chapter === null ? null : (course.chapters.find((c) => c.key === at.chapter) ?? null);
   return (
     <div className="learn-split">
-      <nav className="tray learn-scroll learn-left" aria-label="Courses and chapters">
+      {/* Each list keeps where it was scrolled to (KeptScroll): the left one while the user chooses chapters, the right one for each course and chapter. */}
+      <KeptScroll as="nav" place="learn/outline/courses" keep className="tray learn-scroll learn-left" aria-label="Courses and chapters">
         <ul className="tray-card learn-tree">
           {outline.courses.map((c) => {
             const open = c.code === course.code;
@@ -89,7 +91,7 @@ export function CourseOutline({ outline, at, onAt, handlers, onRevisit }: Props)
             );
           })}
         </ul>
-      </nav>
+      </KeptScroll>
       <section className="learn-right" aria-labelledby="learn-right-name">
         {/* The list on the left names what this side shows; a screen reader still needs a name for it. */}
         <h2 id="learn-right-name" className="visually-hidden">
@@ -98,7 +100,7 @@ export function CourseOutline({ outline, at, onAt, handlers, onRevisit }: Props)
         {chapter === null ? (
           <CourseTable course={course} onChapter={(key) => onAt({ course: course.code, chapter: key })} />
         ) : (
-          <div className="tray learn-scroll learn-cards">
+          <KeptScroll place={`learn/outline/${course.code}/${chapter.key}`} keep className="tray learn-scroll learn-cards">
             {chapter.sections.map((section, i) => (
               <section key={`${i}-${section.title}`} className="tray-card learn-card" aria-labelledby={`learn-section-${i}`}>
                 <h3 id={`learn-section-${i}`} className="learn-band">
@@ -111,7 +113,7 @@ export function CourseOutline({ outline, at, onAt, handlers, onRevisit }: Props)
                 </ul>
               </section>
             ))}
-          </div>
+          </KeptScroll>
         )}
       </section>
     </div>
@@ -135,7 +137,7 @@ function TreeLabel({ name, count }: { name: string; count: number }): ReactEleme
 /** A course's chapters: how far the user is in each, and its next lesson. A row opens its chapter. */
 function CourseTable({ course, onChapter }: { course: OutlineCourse; onChapter: (key: string) => void }): ReactElement {
   return (
-    <div className="tray learn-scroll learn-cards">
+    <KeptScroll place={`learn/outline/${course.code}`} keep className="tray learn-scroll learn-cards">
       <div className="tray-card learn-card">
         <table className="learn-table">
           <thead>
@@ -162,7 +164,7 @@ function CourseTable({ course, onChapter }: { course: OutlineCourse; onChapter: 
           </tbody>
         </table>
       </div>
-    </div>
+    </KeptScroll>
   );
 }
 

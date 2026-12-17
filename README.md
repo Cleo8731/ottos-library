@@ -4,7 +4,7 @@ A Windows desktop study app for one person: you name a subject and your goals, a
 
 You give it a subject, such as "System design", and any course material you already have: HTML, Markdown, text, PDF, Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) files, or a zip or folder of them. The app plans the course as a list of concepts and shows the plan for your yes. It then writes a note for each concept, with numbered sources, and a lesson with questions. From your answers it works out each day which concepts to review and which problems to practise. You spend your study time recalling and solving, instead of making flashcards and choosing problems yourself.
 
-Windows 11 (x64) · needs Git and a claude.ai plan that includes Claude Code · one person, one computer · v0.29.1, experimental
+Windows 11 (x64) · needs Git and a claude.ai plan that includes Claude Code · one person, one computer · v0.30.0, experimental
 
 [Install](#install) · [Build it from source](#build-it-from-source) · [Your data](#your-data) · [Limits](#limits) · [Report a problem](#report-a-problem)
 
@@ -22,11 +22,11 @@ Windows 11 (x64) · needs Git and a claude.ai plan that includes Claude Code · 
 - **Review:** short quizzes on the concepts that are due, in pick-an-answer formats (one answer, select all, match, order). After the quiz you mark what was unclear, and a conversation or a short re-teach follows. Due days come from FSRS, a model of how fast you forget each concept.
 - **Practice:** problems for each skill, from easy to hard, one step at a time. A skill's problems start once you finish its lesson, or, in a course learned in class, once its note is written (with your class's timetable: once the class has covered the skill's topic). You answer in the app, or on an outside site such as LeetCode and then report back. In the app, code goes in a code box, and a written answer can be typed, written by hand on the app's pad, or uploaded as photos, screenshots or files (PDF, Excel, PowerPoint, CSV or text) of work done elsewhere; the judge reads a workbook's formulas as well as its numbers. A judge reads your answer and decides whether you move up. For a goal with a date, a practice schedule sets out which skills to practise on which days, and up to which step. Each schedule has a card in the Practice page's title row, with a bar for today's practice; the arrows beside the cards pick the schedule shown on the lists, and its next skill glows in the schedule's colour.
 - **Goals:** each goal has a kind (Exam, Interview or Other) and an optional date. A goal with a date gets more reviews as the date gets closer.
-- **Stats:** numbers about all your studying since your library began. A calendar shows your study time day by day, for all activity or for Learn, Review or Practice alone, beside your streaks and the time spent in lessons, Review and Practice. Review shows how often you recall a note on later days, beside what the memory model expected. Two pie charts sort your notes by how Review stands with them and by depth. There are counts of lessons, Review answers, Practice problems, notes and their words, and the model calls made, with their tokens, by model and by job. Study time is counted from version 0.26.0; the other numbers are worked out from the study record, so they include what came before.
+- **Stats:** numbers about all your studying since your library began. A calendar shows your study time day by day, for all activity or for Learn, Review, Practice or the Library alone, each day shaded against your average study day, beside your streaks, that average and the time spent in lessons, Review, Practice and reading notes. Review shows how often you recall a note on later days, beside what the memory model expected. Two pie charts sort your notes by how Review stands with them and by depth. There are counts of lessons, Review answers, Practice problems, notes and their words, and the model calls made, with their tokens, by model and by job. Study time is counted from version 0.26.0, and time reading notes from version 0.30.0; the other numbers are worked out from the study record, so they include what came before.
 - **Theme:** two looks, Reading Room and Glass Workbench, each light or dark (**Same as Windows** follows the Windows setting), at one of three sizes that scale the whole app.
 
 ## Install
-1. Open the [latest release](https://github.com/Cleo8731/ottos-library/releases/latest) and download `OttosLibrary-Setup-0.29.1.exe` from its **Assets**.
+1. Open the [latest release](https://github.com/Cleo8731/ottos-library/releases/latest) and download `OttosLibrary-Setup-0.30.0.exe` from its **Assets**.
 2. Open the downloaded file. Windows SmartScreen shows **Windows protected your PC**, because the installer is not code-signed. Select **More info**, then **Run anyway**.
 3. The installer asks no questions. When it finishes, the app opens on its first run (below).
 
@@ -53,7 +53,7 @@ npm install
 npm run dist
 ```
 
-`npm run dist` writes the installer to `dist\OttosLibrary-Setup-0.29.1.exe` and an unpacked copy of the app to `dist\win-unpacked`. It publishes nothing.
+`npm run dist` writes the installer to `dist\OttosLibrary-Setup-0.30.0.exe` and an unpacked copy of the app to `dist\win-unpacked`. It publishes nothing.
 
 ## The first run
 1. The app checks for Git. If Git is missing, it shows **Install Git**, which installs Git for Windows through `winget`, Windows' own package manager.

@@ -3,12 +3,13 @@
 
 /* The colour each chart is drawn in. Glass Workbench's modes have no colours, so its charts are all in the chart blue. Reading Room
    draws the calendar's Learn, Review and Practice and the pie of Review status in their modes' colours, and what belongs to no mode
-   (All activity, the depths) in the chart blue. */
+   (All activity, the Library's reading, the depths) in the chart blue. */
 .lifetime-screen {
   --st-all: var(--chart);
   --st-lesson: var(--chart);
   --st-review: var(--chart);
   --st-practice: var(--chart);
+  --st-reading: var(--chart);
   --st-depth: var(--chart);
 }
 

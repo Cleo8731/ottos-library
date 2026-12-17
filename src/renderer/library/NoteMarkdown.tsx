@@ -184,7 +184,14 @@ export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumber
     </ReactMarkdown>
   );
   if (inline) return <span className="note-inline">{draw(body)}</span>;
-  if (parts === undefined || parts.length < 2) return <div className="prose">{draw(body)}</div>;
+  // The text's paragraphs are named in its group when a place in the page is kept (scroll-place.ts), so the outline folded above
+  // the text in a narrow window does not change their names.
+  if (parts === undefined || parts.length < 2)
+    return (
+      <div className="prose" data-scroll-group="text">
+        {draw(body)}
+      </div>
+    );
   return (
     <div className="prose">
       {parts.map((part) => (

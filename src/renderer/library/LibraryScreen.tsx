@@ -34,6 +34,7 @@ import { courseOrder, pickCourse, placeInRun, type NoteRunView, type RunNote } f
 import { settleTicks, tickClock } from "./note-tick.ts";
 import { buildOutline, chapterFoldOf, placeOf, placesOf, rowId, type Outline as OutlineData } from "./outline.ts";
 import { SearchBox } from "./SearchBox.tsx";
+import { KeptScroll } from "../KeptScroll.tsx";
 import "../courses/courses.css";
 import "../goals/goals.css";
 import "./library.css";
@@ -353,11 +354,11 @@ export function LibraryScreen({ onCourseSettings }: Props) {
             />
           </div>
         ) : page.kind === "add" ? (
-          <div className="library-body lib-page">
+          <KeptScroll place="library/add" className="library-body lib-page">
             <AddCourse existing={courses.subjects.map((s) => ({ code: s.code, name: s.name }))} onDone={backToSplit} />
-          </div>
+          </KeptScroll>
         ) : page.kind === "course" ? (
-          <div className="library-body lib-page" key={`${page.code}/${page.what}`}>
+          <KeptScroll place={`library/page/${page.code}/${page.what}`} className="library-body lib-page" key={`${page.code}/${page.what}`}>
             {openCourse !== null && (
               <CoursePage
                 course={openCourse}
@@ -372,7 +373,7 @@ export function LibraryScreen({ onCourseSettings }: Props) {
                 }}
               />
             )}
-          </div>
+          </KeptScroll>
         ) : nothing ? (
           <div className="library-body">
             <PageMessage title="Your library has no notes yet.">

@@ -8,6 +8,7 @@ import { SIZES, SIZE_ORDER, type SizeId } from "../size-prefs.ts";
 import { loadSize, saveSize } from "../size-store.ts";
 import { SCHEMES, SCHEME_ORDER, THEMES, THEME_ORDER, type SchemeChoice, type ThemeId } from "../theme-prefs.ts";
 import { loadScheme, loadTheme, saveScheme, saveTheme } from "../theme-store.ts";
+import { KeptScroll } from "../KeptScroll.tsx";
 import "./theme.css";
 import { PageTitle } from "../ModeMark.tsx";
 
@@ -39,7 +40,7 @@ export function ThemeScreen() {
   const [size, setSize] = useState<SizeId>(loadSize);
   return (
     <main className="screen theme-screen">
-      <div className="panel panel-pad glass" data-design-rules>
+      <KeptScroll place="theme" className="panel panel-pad glass" data-design-rules="">
         <PageTitle mode="theme">Theme</PageTitle>
         {/* The page's title names this first group, so the group has no heading of its own. */}
         <section className="tray-section" aria-label="Theme">
@@ -94,7 +95,7 @@ export function ThemeScreen() {
             />
           </div>
         </section>
-      </div>
+      </KeptScroll>
     </main>
   );
 }

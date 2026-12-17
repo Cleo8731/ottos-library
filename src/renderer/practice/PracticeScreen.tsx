@@ -27,6 +27,7 @@ import { PracticeConversationScreen } from "./PracticeConversation.tsx";
 import { ResultScreen } from "./ResultScreen.tsx";
 import { ResumeNowButton } from "../ResumeNow.tsx";
 import { useActivity } from "../lifetime/time-count.ts";
+import { KeptScroll } from "../KeptScroll.tsx";
 import "./practice-page.css";
 
 // ---- What the user last picked, kept in the window's storage (a convenience: storage may be missing) ----------------
@@ -132,7 +133,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
   const load = useCallback((): void => {
     if (!hasPage()) return;
     const { filter: f } = latest.current;
-    void window.otto.getPracticePage({ sort: "best", subjects: f.subjects.length === 0 ? null : f.subjects, sections: f.sections.length === 0 ? null : f.sections }).then((v) => {
+    void window.otto.getPracticePage(pageQuery(f)).then((v) => {
       // A load for choices that have changed since is not shown.
       if (latest.current.filter === f) setView(v);
     });
@@ -279,8 +280,12 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
     }
     if (to.startsWith(ITEM_PLACE)) {
       const entryId = Number(to.slice(ITEM_PLACE.length));
-      const state = states.current.get(entryId);
-      return state !== undefined && rowOpens(state) && openRow(entryId);
+      // A side bar press that comes back to an item asks before the rows are read: they are read first, so a row whose item is not
+      // written is not opened (opening it would ask for one to be written).
+      return (async () => {
+        const state = view === null ? rowStates(await window.otto.getPracticePage(pageQuery(latest.current.filter))).get(entryId) : states.current.get(entryId);
+        return state !== undefined && rowOpens(state) && openRow(entryId);
+      })();
     }
     goPage(to === "" ? "lists" : (to.slice(PAGE_PLACE.length) as Page));
     return true;
@@ -385,7 +390,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
   };
   return (
     <main className="screen practice-page" data-sched={shown?.color}>
-      <div className="panel panel-pad glass" data-design-rules>
+      <KeptScroll place={`practice/${page}`} className="panel panel-pad glass" data-design-rules="">
         {/* The title at the left, the filter at the right, and on the lists the schedule cards between them (the user, 2026-12-08). */}
         <header className="practice-head">
           <PageTitle mode="practice">Practice</PageTitle>
@@ -457,7 +462,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
             )}
           </>
         )}
-      </div>
+      </KeptScroll>
     </main>
   );
 }
@@ -719,6 +724,11 @@ export function Ladder({ rung, of, mastered, aim }: { rung: number; of: number; 
       ))}
     </span>
   );
+}
+
+/** What the page is read with: the rows the filter keeps, best first. */
+function pageQuery(f: PracticeFilter): Parameters<typeof window.otto.getPracticePage>[0] {
+  return { sort: "best", subjects: f.subjects.length === 0 ? null : f.subjects, sections: f.sections.length === 0 ? null : f.sections };
 }
 
 /** Every row's state on the page, by entry. */

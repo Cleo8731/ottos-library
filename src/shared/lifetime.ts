@@ -2,7 +2,7 @@
 // fun. Every number is worked out when the page opens, from what the record keeps already (its log of events, its model calls,
 // its answers and its notes), so it counts from the record's first day and moves with the record when it is saved and opened
 // elsewhere. The one thing the record did not keep before is the time spent doing something (a lesson, a Review quiz, a Practice
-// problem); that is counted from version 0.26.0 on (core/lifetime.ts).
+// problem); that is counted from version 0.26.0 on (core/lifetime.ts), and the time spent reading a note from version 0.30.0 on.
 import type { Depth } from "./courses.ts";
 
 export interface DayCount {
@@ -34,8 +34,11 @@ export interface JobTally {
   tokens: number;
 }
 
-/** What the window counts time for: a lesson open, a Review quiz under way, a Practice problem open. */
-export const ACTIVITIES = ["lesson", "review", "practice"] as const;
+/**
+ * What the window counts time for: a lesson open, a Review quiz under way, a Practice problem open, a written note open (reading,
+ * which counts as studying too: the user, 2026-12-16).
+ */
+export const ACTIVITIES = ["lesson", "review", "practice", "reading"] as const;
 export type Activity = (typeof ACTIVITIES)[number];
 
 /** One study day of the calendars: the seconds spent on each activity and the things finished. Only days with something in them are listed. */
@@ -89,7 +92,7 @@ export interface LifetimeView {
     sinceStart: number;
     /** Days on which the app was open. */
     opened: number;
-    /** Days on which something was studied: time spent on a lesson, Review or Practice, or a lesson, an answer or a problem finished. */
+    /** Days on which something was studied: days with time spent on a lesson, Review, Practice or reading a note. */
     studied: number;
     longestStreak: number;
     /** The run of study days that ends today, or yesterday when nothing is studied yet today. */
@@ -106,10 +109,10 @@ export interface LifetimeView {
     favouritePage: { view: string; count: number } | null;
   };
   time: {
-    /** Seconds spent on each activity, and the three added up. */
+    /** Seconds spent on each activity, and all of them added up. */
     seconds: Record<Activity, number>;
     studying: number;
-    /** The day with the most time spent on the three activities together. */
+    /** The day with the most time spent on the activities together. */
     bestDay: { day: string; seconds: number } | null;
   };
   /** Every study day with time counted, oldest first. */

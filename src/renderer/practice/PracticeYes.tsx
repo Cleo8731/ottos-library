@@ -126,7 +126,7 @@ export function PracticeYes({ subject, practice, yes }: Props) {
         </p>
       )}
       {yes.toolsNote !== null && <p className="practice-yes-note">{yes.toolsNote}</p>}
-      <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Parts of the Practice plan" />
+      <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Parts of the Practice plan" place={`practice-yes/${subject}`} />
       <div className="plan-end bottom-bar" data-design-rules>
         <footer className="plan-foot action-row">
           {waitingOnFiles && (

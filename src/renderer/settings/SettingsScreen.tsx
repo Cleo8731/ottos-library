@@ -17,6 +17,7 @@ import { InstallationSection } from "./InstallationSection.tsx";
 import { ModelsByJob, ModelsByJobView, type ModelsByJobProps } from "./ModelsByJob.tsx";
 import { StudyRecordSection } from "./StudyRecordSection.tsx";
 import { BylineSwitch } from "./BylineSwitch.tsx";
+import { KeptScroll } from "../KeptScroll.tsx";
 import "./settings.css";
 import { PageTitle } from "../ModeMark.tsx";
 
@@ -243,7 +244,8 @@ export function SettingsScreen() {
 
   return (
     <main className="screen settings">
-      <div className="panel panel-pad glass" data-design-rules>
+      {/* Each tab keeps its own place (KeptScroll). */}
+      <KeptScroll place={`settings/${tab}`} className="panel panel-pad glass" data-design-rules="">
         <PageTitle mode="settings">Settings</PageTitle>
         <SettingsTabRow tab={tab} onPick={pick} />
         {/* Only the open tab is drawn; each section reads what it shows when it opens. */}
@@ -264,7 +266,7 @@ export function SettingsScreen() {
           {tab === "installation" && <InstallationSection />}
           {tab === "log" && <LogSection />}
         </div>
-      </div>
+      </KeptScroll>
     </main>
   );
 }

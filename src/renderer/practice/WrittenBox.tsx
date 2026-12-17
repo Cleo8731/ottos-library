@@ -25,6 +25,7 @@ import { emptyInk, hasInk, InkPad, renderInkPages } from "./InkPad.tsx";
 import { answerJudged, useJudgedHere } from "./judged.ts";
 import { PhotoList, usePhotos } from "./Photos.tsx";
 import { useKept } from "./use-kept.ts";
+import { KeptScroll } from "../KeptScroll.tsx";
 
 interface Props {
   item: ItemScreen;
@@ -154,7 +155,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   ];
 
   return (
-    <section className={`item-answer item-written ${paper ? "on-paper" : "typed"}`} aria-label={paper || asks ? "Your work" : "Your answer"} onPaste={photos.onPaste} onDrop={photos.onDrop} onDragOver={(e) => e.preventDefault()}>
+    <KeptScroll as="section" place={`practice/work/${id}`} className={`item-answer item-written ${paper ? "on-paper" : "typed"}`} aria-label={paper || asks ? "Your work" : "Your answer"} onPaste={photos.onPaste} onDrop={photos.onDrop} onDragOver={(e) => e.preventDefault()}>
       <div className="item-work-tabs" role="tablist" aria-label={`How you hand in your ${paper || asks ? "work" : "answer"}`}>
         {tabs.map((t) => (
           <button key={t.id} type="button" role="tab" id={`item-tab-${t.id}`} aria-controls={`item-panel-${t.id}`} aria-selected={tab === t.id} className="item-work-tab" onClick={() => setTab(t.id)}>
@@ -222,6 +223,6 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
           </div>
         </div>
       )}
-    </section>
+    </KeptScroll>
   );
 }

@@ -15,6 +15,7 @@ import { RenameCourse } from "../courses/RenameCourse.tsx";
 import { useFold } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { canResumeNow, ResumeNowButton } from "../ResumeNow.tsx";
+import { KeptScroll } from "../KeptScroll.tsx";
 import { TreeOpener } from "../Tree.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { REGION_COLOUR_COUNT } from "./graph/colors.ts";
@@ -86,13 +87,13 @@ export function Outline({ courses, outline, tools, practice, at, chosen, dotOf, 
               <span className="lib-count">({looseCount(outline.loose)})</span>
             </h2>
           </div>
-          <div className="lib-tree-scroll">
+          <TreeScroll place="library/loose">
             <ul className="tree lib-tree">
               {outline.loose.map((note) => (
                 <NoteRow key={note.id} note={note} course={null} chosen={chosen?.id === note.id} dot={dotOf(note.id)} {...actions} />
               ))}
             </ul>
-          </div>
+          </TreeScroll>
         </>
       ) : (
         <CourseList courses={courses} outline={outline} tools={tools} practice={practice} onAt={actions.onAt} onAdd={actions.onAdd} />
@@ -171,7 +172,7 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
           Add a course
         </button>
       </div>
-      <div className="lib-tree-scroll">
+      <TreeScroll place="library/courses">
         {courses.pause !== null && <PauseNotice pause={courses.pause} />}
         {courses.subjects.length === 0 && <p className="lib-none">Add a course to start: the app plans it, and its notes appear here and in the graph.</p>}
         <ul className="lib-list">
@@ -211,7 +212,7 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
             </li>
           )}
         </ul>
-      </div>
+      </TreeScroll>
     </>
   );
 }
@@ -263,7 +264,7 @@ function CourseSide({ course, sections, tools, practice, pause, writing, chosen,
         </h2>
         <CourseMenu course={course} onPage={actions.onPage} onCourseSettings={actions.onCourseSettings} />
       </div>
-      <div className="lib-tree-scroll" data-course={course.code}>
+      <TreeScroll place={`library/course/${course.code}`} course={course.code}>
         {working.map((line) => (
           <p key={line.text} className="lib-working">
             {line.turns && <LoaderCircle {...ICON} size={14} className="spin" />}
@@ -291,8 +292,21 @@ function CourseSide({ course, sections, tools, practice, pause, writing, chosen,
             )}
           </ul>
         )}
-      </div>
+      </TreeScroll>
     </>
+  );
+}
+
+/**
+ * A list of the courses' side that scrolls by itself. It keeps where it was scrolled to (scroll-place.ts): for each visit, and past
+ * the visit, so a long course opened again shows the chapter the user was at. `course` marks the list of one course, for the rows
+ * brought into view (LibraryScreen's showRow) and for files dropped on it.
+ */
+function TreeScroll({ place, course, children }: { place: string; course?: string; children: React.ReactNode }) {
+  return (
+    <KeptScroll place={place} keep className="lib-tree-scroll" data-course={course}>
+      {children}
+    </KeptScroll>
   );
 }
 

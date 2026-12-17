@@ -121,3 +121,18 @@ export function readingAnchor(parts: readonly { anchor: string; top: number }[],
   if (atBottom) return parts.at(-1)?.anchor ?? null;
   return (parts.filter((p) => p.top <= line).at(-1) ?? parts[0])?.anchor ?? null;
 }
+
+/**
+ * Where an unfinished lesson opens when no place is kept for it, as after the app was opened again: at the open question when the
+ * user has tried it already, so its feedback shows; else at the first block after the last question finished, the first passage
+ * not yet read (the end, when that question was the lesson's last block); else at its top, null. A place the user scrolled to in
+ * this run of the app wins over it (LessonFrame).
+ */
+export function resumeAnchor(blocks: readonly LessonBlock[], answers: Answers): string | null {
+  const open = blocks.findIndex((b) => b.kind === "question" && !isSettled(b.question, answers[b.question.id]));
+  const openBlock = blocks[open];
+  if (openBlock?.kind === "question" && answers[openBlock.question.id] !== undefined) return blockAnchor(open);
+  const done = blocks.slice(0, open === -1 ? blocks.length : open).findLastIndex((b) => b.kind === "question" && isSettled(b.question, answers[b.question.id]));
+  if (done === -1) return null;
+  return done + 1 < blocks.length ? blockAnchor(done + 1) : FINISH_ANCHOR;
+}

@@ -12,6 +12,7 @@ import { answerJudged, useJudgedHere } from "./judged.ts";
 import { PhotoList, usePhotos } from "./Photos.tsx";
 import { useKept } from "./use-kept.ts";
 import { REPORT_OUTCOMES, REPORT_OUTCOME_LABEL, reportOutcomeHelp, reportWorkWords, type ItemScreen, type ReportOutcome } from "../../shared/practice-item.ts";
+import { KeptScroll } from "../KeptScroll.tsx";
 
 interface Props {
   item: ItemScreen;
@@ -77,7 +78,7 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
   const cannotJudge = !statementPasted && (outcome === "site_pass" || outcome === "done") && !needsCode;
 
   return (
-    <section className="item-report" aria-label="Report back" onPaste={photos.onPaste}>
+    <KeptScroll as="section" place={`practice/report/${id}`} className="item-report" aria-label="Report back" onPaste={photos.onPaste}>
       <fieldset className="item-outcomes" disabled={busy}>
         <legend className="label">How did it go?</legend>
         {REPORT_OUTCOMES.map((o) => (
@@ -142,6 +143,6 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
           </div>
         </div>
       )}
-    </section>
+    </KeptScroll>
   );
 }

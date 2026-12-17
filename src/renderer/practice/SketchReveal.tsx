@@ -8,6 +8,7 @@ import { Byline } from "../Byline.tsx";
 import { LessonMarkdown } from "../learn/LessonMarkdown.tsx";
 import { itemFigures } from "../../shared/figures.ts";
 import { FiguresOf } from "../figures/FiguresOf.tsx";
+import { KeptScroll } from "../KeptScroll.tsx";
 
 interface Props {
   itemId: number;
@@ -42,7 +43,7 @@ export function SketchReveal({ itemId, reveal, initial, onFinished }: Props): Re
   }
 
   return (
-    <section className="item-reveal" aria-label="The reference answer">
+    <KeptScroll as="section" place={`practice/reveal/${itemId}`} className="item-reveal" aria-label="The reference answer">
       <h3>The reference answer</h3>
       <Byline byline={reveal.byline} />
       <div className="item-reveal-design">
@@ -75,6 +76,6 @@ export function SketchReveal({ itemId, reveal, initial, onFinished }: Props): Re
           {busy ? "Saving…" : "Finish"}
         </button>
       </InBottomBar>
-    </section>
+    </KeptScroll>
   );
 }

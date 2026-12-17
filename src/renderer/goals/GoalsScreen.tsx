@@ -6,6 +6,7 @@ import "../settings/settings.css";
 import { GoalsView } from "./GoalsView.tsx";
 import { useGoalsPage } from "./use-goals-page.ts";
 import { PageTitle } from "../ModeMark.tsx";
+import { KeptScroll } from "../KeptScroll.tsx";
 
 export function GoalsScreen() {
   const { page, problem, saved, actions } = useGoalsPage();
@@ -13,7 +14,7 @@ export function GoalsScreen() {
   if (page === null) return null;
   return (
     <main className="screen goals-screen">
-      <div className="panel panel-pad glass" data-design-rules>
+      <KeptScroll place="goals" className="panel panel-pad glass" data-design-rules="">
         {/* "Saved." or the reason a change was refused stands at the right of the title, so it never moves the page. */}
         <header className="goals-head">
           <PageTitle mode="goals">Goals</PageTitle>
@@ -22,7 +23,7 @@ export function GoalsScreen() {
           </div>
         </header>
         <GoalsView page={page} showTargets={showTargets} actions={actions} />
-      </div>
+      </KeptScroll>
     </main>
   );
 }

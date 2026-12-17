@@ -50,7 +50,7 @@ export function ShellReader({ shell, lenses, graph, run, onOpenNote, onCourse, o
   const hasLinks = shell.prerequisites.length > 0 || shell.kindOf !== null || neededFor.length > 0;
 
   return (
-    <ReaderFrame outline={[]} className="reader-shell">
+    <ReaderFrame place={`shell/${shell.id}`} outline={[]} className="reader-shell">
       {() => (
         <>
       <header className="reader-head">

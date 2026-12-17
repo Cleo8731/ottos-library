@@ -16,7 +16,7 @@ import { LessonFrame } from "./LessonPage.tsx";
 /** Opens a note in the Library. */
 function openNote(id: string): void {
   showLibraryPage({ kind: "note", id });
-  openView("library");
+  openView("library", "target");
 }
 
 /** "Monday, December 8, 2026". */

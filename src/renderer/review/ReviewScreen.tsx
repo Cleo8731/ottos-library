@@ -16,6 +16,7 @@ import { EndCard } from "./EndCard.tsx";
 import { QuizView, SkippedBar } from "./QuizView.tsx";
 import { ReteachScreen } from "./Reteach.tsx";
 import { ReviewScreenView } from "./ReviewRows.tsx";
+import { KeptScroll } from "../KeptScroll.tsx";
 import "../learn/learn.css";
 import "./review.css";
 
@@ -177,7 +178,8 @@ export function ReviewScreen({ intent, onHome }: Props): ReactElement {
   const ownHead = view?.kind === "conversation";
   return (
     <main className="screen review">
-      <div className="panel panel-pad glass review-panel" data-design-rules>
+      {/* The page keeps where it was scrolled to for each question and each sitting's answers, and a new one starts at its top (KeptScroll). */}
+      <KeptScroll place={reviewPlace(view)} className="panel panel-pad glass review-panel" data-design-rules="">
         {/* The title row. The "Skipped" notice sits at its right, out of the page's flow, so it does not push the question down.
             A conversation is a page of its own, with its own head (TaskHead.tsx), so the row steps aside. */}
         {!ownHead && (
@@ -207,7 +209,22 @@ export function ReviewScreen({ intent, onHome }: Props): ReactElement {
           </p>
         )}
         {body()}
-      </div>
+      </KeptScroll>
     </main>
   );
+}
+
+/** What Review's page shows, for the place it is scrolled to: one question, one sitting's answers, the conversation, the end. */
+function reviewPlace(view: ReviewView | null): string | null {
+  if (view === null) return null;
+  switch (view.kind) {
+    case "quiz":
+      return `review/${view.sessionId}/question/${view.number}`;
+    case "review":
+    case "conversation":
+    case "reteach":
+      return `review/${view.sessionId}/${view.kind}`;
+    default:
+      return `review/${view.kind}`;
+  }
 }

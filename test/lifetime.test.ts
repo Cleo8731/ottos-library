@@ -3,7 +3,11 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
+import { DatabaseSync } from "node:sqlite";
+import { migrate } from "../src/core/db.ts";
 import { countActivity, lifetimeView, streaks } from "../src/core/lifetime.ts";
+import { MIGRATIONS } from "../src/core/migrations.ts";
+import { LEAST_AVERAGE_MINUTES, shadeBounds, shadeOf, shadeWords } from "../src/renderer/lifetime/shades.ts";
 import type { LifetimeView } from "../src/shared/lifetime.ts";
 import type { StudyDb } from "../src/core/db.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
@@ -63,15 +67,51 @@ test("the window's time is added by the day and the activity; a report adds at m
     countActivity(db, "lesson", 14.6, clock);
     countActivity(db, "library", 15, clock);
     countActivity(db, "lesson", -5, clock);
+    countActivity(db, "reading", 12, clock);
     const rows = db.prepare("SELECT activity, seconds FROM activity_time ORDER BY activity").all() as { activity: string; seconds: number }[];
-    assert.deepEqual(rows.map((x) => [x.activity, x.seconds]), [["lesson", 15], ["review", 60]]);
+    assert.deepEqual(rows.map((x) => [x.activity, x.seconds]), [["lesson", 15], ["reading", 12], ["review", 60]]);
     const view = lifetimeView(db, clock);
-    assert.deepEqual(view.time.seconds, { lesson: 15, review: 60, practice: 0 });
-    assert.equal(view.time.studying, 75);
-    assert.deepEqual(view.calendar.map((d) => [d.day, d.seconds.lesson, d.seconds.review]), [["2026-12-14", 15, 60]]);
+    assert.deepEqual(view.time.seconds, { lesson: 15, review: 60, practice: 0, reading: 12 });
+    assert.equal(view.time.studying, 87, "reading a note counts as studying");
+    assert.deepEqual(view.calendar.map((d) => [d.day, d.seconds.lesson, d.seconds.review, d.seconds.reading]), [["2026-12-14", 15, 60, 12]]);
   } finally {
     study.dispose();
   }
+});
+
+test("a record from before reading was counted keeps its time when the list of activities grows", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    migrate(db, MIGRATIONS.filter((m) => m.version <= 54));
+    db.prepare("INSERT INTO activity_time (study_day, activity, seconds) VALUES ('2026-12-14', 'lesson', 300), ('2026-12-15', 'review', 45)").run();
+    assert.throws(() => db.prepare("INSERT INTO activity_time (study_day, activity, seconds) VALUES ('2026-12-15', 'reading', 1)").run());
+    migrate(db, MIGRATIONS);
+    db.prepare("INSERT INTO activity_time (study_day, activity, seconds) VALUES ('2026-12-15', 'reading', 30)").run();
+    const rows = db.prepare("SELECT study_day, activity, seconds FROM activity_time ORDER BY study_day, activity").all() as { study_day: string; activity: string; seconds: number }[];
+    assert.deepEqual(rows.map((x) => [x.study_day, x.activity, x.seconds]), [["2026-12-14", "lesson", 300], ["2026-12-15", "reading", 30], ["2026-12-15", "review", 45]]);
+    assert.throws(() => db.prepare("INSERT INTO activity_time (study_day, activity, seconds) VALUES ('2026-12-15', 'library', 1)").run(), "the list still turns away what is not an activity");
+  } finally {
+    db.close();
+  }
+});
+
+test("the calendar's shades follow the average day with time: half of it, the average and one and a half times it, in minutes the key can say", () => {
+  const min = (m: number): number => m * 60;
+  // Days of 20, 40 and 60 minutes average 40; a day without time is left out of the average.
+  const bounds = shadeBounds([min(20), 0, min(40), min(60)]);
+  assert.deepEqual(bounds, [20, 40, 60]);
+  assert.deepEqual(shadeWords(bounds), ["0", "Under 20", "20–39", "40–59", "60+"]);
+  assert.deepEqual([0, min(19.9), min(20), min(39.9), min(40), min(59), min(60), min(240)].map((s) => shadeOf(s, bounds)), [0, 1, 2, 2, 3, 3, 4, 4]);
+  // From 15 minutes up a bound is rounded to 5, so the key reads in round numbers: an average of 37 minutes gives 20, 35 and 55.
+  assert.deepEqual(shadeBounds([min(37)]), [20, 35, 55]);
+  // An average under LEAST_AVERAGE_MINUTES is taken as that, and so is a record with no time yet: a short first day is not painted dark.
+  assert.equal(LEAST_AVERAGE_MINUTES, 10);
+  assert.deepEqual(shadeBounds([min(2), min(4)]), [5, 10, 15]);
+  assert.deepEqual(shadeBounds([]), [5, 10, 15]);
+  assert.equal(shadeOf(min(3), shadeBounds([min(3)])), 1);
+  // A long average moves every shade: a day of an hour is light beside days of three hours.
+  assert.deepEqual(shadeBounds([min(180)]), [90, 180, 270]);
+  assert.equal(shadeOf(min(60), shadeBounds([min(180)])), 1);
 });
 
 test("a calendar day holds its time and what was finished, and a day studied is one with study time; the old count of time on a page is not read", () => {
@@ -86,7 +126,7 @@ test("a calendar day holds its time and what was finished, and a day studied is 
     event(db, "lesson_finished", "2026-12-14");
     const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
     assert.equal(view.days.studied, 1, "a lesson finished with no time counted does not make a day studied");
-    assert.deepEqual(view.calendar, [{ day: "2026-12-14", seconds: { lesson: 0, review: 0, practice: 300 }, lessonsFinished: 2, answers: 0, problemsFinished: 0 }], "nor a day of the calendar");
+    assert.deepEqual(view.calendar, [{ day: "2026-12-14", seconds: { lesson: 0, review: 0, practice: 300, reading: 0 }, lessonsFinished: 2, answers: 0, problemsFinished: 0 }], "nor a day of the calendar");
     assert.deepEqual(view.time.bestDay, { day: "2026-12-14", seconds: 300 });
   } finally {
     study.dispose();
@@ -215,6 +255,10 @@ test("the page draws each section as a heading over its tray, the cards one numb
     const html = r.html(createElement(mod.Stats, { view }));
     for (const title of ["Study activity", "Learn", "Review", "Practice", "Library", "App use", "Models"]) assert.match(html, new RegExp(`<h2 class="tray-head">${title}`));
     assert.match(html, /<button type="button" aria-pressed="true">All activity<\/button>/, "the day's lesson time gives the calendar a day, so it is drawn with its views");
+    assert.match(html, /<button type="button" aria-pressed="false">Library<\/button>/, "reading notes has a view of its own");
+    assert.match(html, /<span class="stat-figure">0 min<\/span><span class="stat-label">Reading notes<\/span>/);
+    const key = [...html.matchAll(/<span class="cal-key-item"><i [^>]*><\/i>([^<]*)<\/span>/g)].map((m) => m[1]);
+    assert.deepEqual(key, ["0", "Under 5", "5–9", "10–14", "15+"], "one day of 10 minutes is the average day, and the key says each shade's minutes");
     assert.match(html, /Notes <span class="count">\(2\)<\/span>/);
     assert.match(html, /<th scope="row" class="plan-name"><i class="pie-swatch"[^>]*><\/i>Not started<\/th><td class="num">2<\/td><td class="num">100%<\/td>/);
     assert.match(html, /No answers on later days yet\./);

@@ -34,6 +34,7 @@ import { watchPageRoom } from "./page-room.ts";
 import { PageMessage } from "./PageMessage.tsx";
 import { useSidebarCollapsed } from "./sidebar-store.ts";
 import { SIDEBAR_FOOT, SIDEBAR_MODES, SIDEBAR_UPPER, VIEW_INFO } from "./views.ts";
+import { KeptScroll } from "./KeptScroll.tsx";
 
 /**
  * The pages that have settings of their own, each with its settings window's body. Their settings are never on the page itself:
@@ -118,12 +119,13 @@ export function App() {
   // Back and forward lead to a place as it was, not to what a button on another page once asked of it.
   useEffect(() => onHistoryMove(forgetPurpose), []);
 
-  const open = openView;
+  /** Opens a page on what a button chose (a lesson, a problem, a course's page): the page shows that, not where it was left. */
+  const open = (view: View): void => openView(view, "target");
 
-  /** A place chosen from the side bar. */
+  /** A place chosen from the side bar: the page comes back as it was left. */
   function goTo(next: View): void {
     forgetPurpose();
-    open(next);
+    openView(next, "return");
   }
 
   function openReview(intent?: OpenReviewOptions): void {
@@ -208,7 +210,7 @@ export function App() {
         <SettingsScreen />
       ) : (
         <main className="screen">
-          <div className="panel panel-pad glass" key={view} data-design-rules>
+          <KeptScroll place={view} className="panel panel-pad glass" key={view} data-design-rules="">
             <PageTitle mode={view}>{current.label}</PageTitle>
             {/* Home, top to bottom: "Needs you", with the questions about goals whose date has passed and a banner for each course that needs the user (they ask something, so they come first), the four boxes (HOME_BOXES' order), then the rest. */}
             {view === "home" && <HomeAttention onOpenCourse={openCourse} />}
@@ -229,7 +231,7 @@ export function App() {
               </PageMessage>
             )}
             {view === "home" && <BackupNotice />}
-          </div>
+          </KeptScroll>
         </main>
       )}
       {settingsFor !== null && Settings !== undefined && (

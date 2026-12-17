@@ -12,6 +12,7 @@ import { useLasting, useUntilSeen } from "../lasting.ts";
 import { PageTitle } from "../ModeMark.tsx";
 import { placeIsOver, usePlace } from "../nav.ts";
 import { PageMessage } from "../PageMessage.tsx";
+import { KeptScroll } from "../KeptScroll.tsx";
 import "../library/library.css";
 import { CourseOutline, startingPlace, type OutlineAt } from "./CourseOutline.tsx";
 import { KeptLessonPage } from "./KeptLessonPage.tsx";
@@ -332,9 +333,9 @@ export function LearnScreen({ start }: LearnProps = {}) {
         {!loaded ? (
           <p className="learn-muted">Loading…</p>
         ) : view === "next" ? (
-          <div className="learn-body learn-next">
+          <KeptScroll place="learn/next" keep className="learn-body learn-next">
             <NextLessons list={list} outline={outline} handlers={handlers} onOutline={showOutline} />
-          </div>
+          </KeptScroll>
         ) : view === "outline" ? (
           shownAt === null ? (
             <PageMessage title="No course has a plan yet." />

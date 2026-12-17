@@ -284,7 +284,7 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
             })}
           </div>
         )}
-        <PopOutPane side="problem" className="item-side" popOut={popOuts.problem} title={`${item.title}: the problem`} what="the problem" onPopOut={() => popOut("problem")} onBringBack={() => bringBack("problem")}>
+        <PopOutPane side="problem" className="item-side" place={`practice/item/${item.itemId}`} popOut={popOuts.problem} title={`${item.title}: the problem`} what="the problem" onPopOut={() => popOut("problem")} onBringBack={() => bringBack("problem")}>
           <>
             <h2 className="item-title">{item.title}</h2>
 

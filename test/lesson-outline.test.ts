@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Citation, LessonBlock, Question } from "../src/shared/lesson.ts";
-import { FINISH_ANCHOR, MARGIN_MIN_PX, READING_LINE_PX, foldMargins, lessonLandmarks, meterFraction, progressText, questionProgress, readingAnchor } from "../src/renderer/learn/outline.ts";
+import { FINISH_ANCHOR, MARGIN_MIN_PX, READING_LINE_PX, blockAnchor, foldMargins, lessonLandmarks, meterFraction, progressText, questionProgress, readingAnchor, resumeAnchor } from "../src/renderer/learn/outline.ts";
 
 const none = { source: { type: "beyond" } } as const;
 const question = (id: string): Question => ({
@@ -153,4 +153,13 @@ test("the part being read is the last part whose top has come up to the reading 
   assert.equal(readingAnchor(parts, true), "definition", "at the bottom the last part is marked");
   assert.equal(readingAnchor([], false), null);
   assert.ok(READING_LINE_PX > 24, "a part pressed in the outline lands 24 px down, above the line, so it is the one marked");
+});
+
+test("an unfinished lesson opened again starts at the first passage not yet read", () => {
+  assert.equal(resumeAnchor(blocks, {}), null, "nothing answered: the top");
+  assert.equal(resumeAnchor(blocks, { q1: { kind: "pick", choice: "a" } }), blockAnchor(4), "the block after the last question finished");
+  assert.equal(resumeAnchor(blocks, { q1: { kind: "pick", choice: "a" }, q2: { kind: "pick", choice: "a" } }), FINISH_ANCHOR, "the last block was a question: the end");
+  const two: Question = { ...question("qa"), body: { format: "pick", options: [{ id: "a", text: "A", right: true, feedback: "Yes." }, { id: "b", text: "B", right: false, feedback: "No." }, { id: "c", text: "C", right: false, feedback: "No." }] } };
+  const tried: LessonBlock[] = [{ kind: "text", text: "Intro", ...none }, { kind: "question", question: two }, { kind: "text", text: "More", ...none }];
+  assert.equal(resumeAnchor(tried, { qa: { kind: "pick", choice: "b", later: [] } }), blockAnchor(1), "a question tried and still open: its feedback shows");
 });

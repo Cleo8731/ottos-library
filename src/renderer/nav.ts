@@ -9,6 +9,9 @@
 // no longer be shown gives it to what the page shows instead, so the list never holds a step that leads nowhere.
 // A step along a run of places (a note page's link to the course's next note) takes the entry of the place it steps from, so one
 // Back leaves the whole run; the places ahead of it go, since the user has left the way they led.
+// Each entry also keeps where the boxes of its page were scrolled to (scroll-place.ts), so Back and Forward lead back to the same
+// passage, and two visits to one note each keep their own. A side bar press that returns to a page brings back its last screen, with
+// the places its boxes had then. A press that chose what to show (Home's Start, a course's banner) brings back nothing.
 // Kept in memory only: the list starts again each time the app opens.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { View } from "../shared/api.ts";
@@ -33,9 +36,29 @@ export interface Wanted {
   ticket: number;
 }
 
+/**
+ * Where a box was scrolled to: its pixels from the top, and the block of the page at its top with how far past that block's top
+ * the box was (scroll-place.ts). A box at its very top keeps the pixels alone.
+ */
+export interface ScrollPos {
+  top: number;
+  anchor?: string;
+  offset?: number;
+}
+
+/** An entry of the list: a place, and where each box of it was scrolled to, under the name of what the box showed. */
+interface Entry extends Place {
+  scroll: Map<string, ScrollPos>;
+}
+
+/** How a page of the side bar is opened: back to where it was (a press on its entry), or on a thing a button chose to show. */
+export type Opening = "return" | "target";
+
 const START: Place = { view: "home", at: "" };
 
-let entries: Place[] = [START];
+const entry = (place: Place, scroll = new Map<string, ScrollPos>()): Entry => ({ view: place.view, at: place.at, scroll });
+
+let entries: Entry[] = [entry(START)];
 let index = 0;
 /** How many presses and key strokes the user has made (noteGesture). */
 let gesture = 0;
@@ -43,6 +66,10 @@ let gesture = 0;
 let reachedIn = -1;
 /** Where each page was when it last said so: a press on its side bar entry opens it there. */
 const lastAt = new Map<View, string>();
+/** The entry each page was last shown in, for the places of its boxes when a side bar press returns to it. */
+const lastEntry = new Map<View, Entry>();
+/** The press during which the user moved back or forward, or returned to a page from the side bar; -1 for none. */
+let returnedIn = -1;
 /** The place shown is over (placeIsOver): the next place takes its entry. */
 let over = false;
 /** The press during which the user stepped along a run of places (stepInPlace); -1 for none. */
@@ -53,12 +80,13 @@ let state: NavState = { view: START.view, canBack: false, canForward: false };
 const listeners = new Set<() => void>();
 const moveListeners = new Set<() => void>();
 
-function here(): Place {
-  return entries[index] ?? START;
+function here(): Entry {
+  return entries[index] ?? entries[0] ?? entry(START);
 }
 
 function tell(): void {
   const { view } = here();
+  lastEntry.set(view, here());
   const next = { view, canBack: index > 0, canForward: index < entries.length - 1 };
   if (next.view !== state.view || next.canBack !== state.canBack || next.canForward !== state.canForward) state = next;
   for (const listener of listeners) listener();
@@ -74,7 +102,8 @@ function arrive(place: Place, inPlace: boolean): void {
   if (same(here(), place)) return;
   if (steppedIn === gesture) {
     steppedIn = -1;
-    entries = [...entries.slice(0, index), place];
+    // The step keeps the entry's places: the note stepped to is another name, so it opens at its top, and the course's list keeps its own.
+    entries = [...entries.slice(0, index), entry(place, here().scroll)];
     if (same(entries[index - 1], place)) {
       entries.pop();
       index -= 1;
@@ -85,15 +114,20 @@ function arrive(place: Place, inPlace: boolean): void {
     return;
   }
   if (inPlace || over || gesture === reachedIn) {
-    entries[index] = place;
+    // The entry keeps its places: what a page showed on the way (Learn's lists while the lesson opens) keeps the lesson's.
+    const places = here().scroll;
+    entries[index] = entry(place, places);
     // The entry may now say the same as the one before or after it: one of the two goes, so no step leads to where the user is.
     if (same(entries[index - 1], place)) {
       entries.splice(index, 1);
       index -= 1;
+      // The entry that stays takes the places of the visit the user is in, on top of its own: Practice, come back to by Back,
+      // shows its lists on the way to the problem, and the problem's place is the visit's.
+      for (const [name, pos] of places) here().scroll.set(name, pos);
     }
     if (same(entries[index + 1], place)) entries.splice(index + 1, 1);
   } else {
-    entries = [...entries.slice(0, index + 1), place];
+    entries = [...entries.slice(0, index + 1), entry(place)];
     index += 1;
     reachedIn = gesture;
     // The user went somewhere new by themself: nothing is asked of the page any more.
@@ -105,7 +139,7 @@ function arrive(place: Place, inPlace: boolean): void {
 /** Asks the page of `place` to show it. */
 function ask(place: Place): void {
   tickets += 1;
-  wanted = { ...place, ticket: tickets };
+  wanted = { view: place.view, at: place.at, ticket: tickets };
 }
 
 /** The user pressed a button or a key. The app's window calls this before the press is acted on. */
@@ -114,17 +148,26 @@ export function noteGesture(): void {
 }
 
 /**
- * Opens a page of the side bar where it last was. A press on the entry of the page already shown leads to that page's own first
- * screen, since that is the one place the entry can still lead to.
+ * Opens a page of the side bar. A press on its entry (`return`) brings the page back to its last screen, which the page is asked to
+ * show, with its boxes scrolled as they were then. A button that chose what the page shows (`target`) asks nothing of it: the page
+ * shows that thing, at its top. A press on the entry of the page already shown leads to that page's own first screen, since that is
+ * the one place the entry can still lead to.
  */
-export function openView(view: View): void {
+export function openView(view: View, how: Opening): void {
   const now = here();
   if (view === now.view && now.at === "") return;
   const first = view === now.view;
-  const place = { view, at: first ? "" : (lastAt.get(view) ?? "") };
+  const last = lastAt.get(view);
+  const place = { view, at: first ? "" : (last ?? "") };
   arrive(place, false);
   wanted = null;
   if (first) ask(place);
+  else if (how === "return" && last !== undefined) {
+    // A copy, so scrolling on this visit leaves the older visit's places as they were.
+    here().scroll = new Map(lastEntry.get(view)?.scroll);
+    returnedIn = gesture;
+    ask(place);
+  }
   tell();
 }
 
@@ -160,6 +203,7 @@ function move(by: -1 | 1): void {
   over = false;
   // What the page says while it finds its way to the place belongs to this move.
   reachedIn = gesture;
+  returnedIn = gesture;
   ask(to);
   for (const listener of moveListeners) listener();
   tell();
@@ -190,7 +234,26 @@ export function navState(): NavState {
 
 /** The places kept and which one is shown, for a test. */
 export function navPlaces(): { entries: readonly Place[]; index: number } {
-  return { entries, index };
+  return { entries: entries.map(({ view, at }) => ({ view, at })), index };
+}
+
+/**
+ * Whether what a page shows now comes back from where the user was: they moved back or forward, or pressed the side bar entry of a
+ * page they had left, and have pressed nothing since. A box scrolls to its place in the entry only then; what the user opens by
+ * themself starts at its top.
+ */
+export function isReturn(): boolean {
+  return returnedIn === gesture;
+}
+
+/** Where the box that showed `name` was scrolled to in the entry shown, if it was. */
+export function scrollOf(name: string): ScrollPos | undefined {
+  return here().scroll.get(name);
+}
+
+/** Keeps where the box that shows `name` is scrolled to, in the entry shown. */
+export function keepScroll(name: string, pos: ScrollPos): void {
+  here().scroll.set(name, pos);
 }
 
 /** The place a move through the list last asked for, or null when the last change of place was not such a move. */
@@ -200,13 +263,15 @@ export function wantedPlace(): Wanted | null {
 
 /** Forgets every place, as when the app opens. */
 export function resetNav(): void {
-  entries = [START];
+  entries = [entry(START)];
   index = 0;
   gesture = 0;
   reachedIn = -1;
+  returnedIn = -1;
   over = false;
   steppedIn = -1;
   lastAt.clear();
+  lastEntry.clear();
   wanted = null;
   tickets = 0;
   state = { view: START.view, canBack: false, canForward: false };

@@ -11,6 +11,7 @@ import { Byline } from "../Byline.tsx";
 import { SkipLine } from "../goals/SkipLine.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { ICON } from "../icons.tsx";
+import { useActivity } from "../lifetime/time-count.ts";
 import { ClaimPanel } from "./ClaimPanel.tsx";
 import { NOTE_COURSES_ANCHOR, NoteLenses } from "./NoteLenses.tsx";
 import { NoteMarkdown } from "./NoteMarkdown.tsx";
@@ -101,6 +102,8 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
 
   const known = useMemo(() => new Set(graph.notes.map((n) => n.id)), [graph]);
   const titles = useMemo(() => new Map(graph.notes.map((n) => [n.id, n.title] as const)), [graph]);
+  // A written note on show is being read, which Stats counts as study time; a note not written yet is not.
+  useActivity(loaded !== null && loaded.id === id && loaded.note !== null ? "reading" : null);
 
   if (loaded === null || loaded.id !== id) return <p className="reader-status">Opening…</p>;
   if (loaded.shell !== null) return <ShellReader shell={loaded.shell} lenses={loaded.lenses} graph={graph} run={run} onOpenNote={onOpenNote} onCourse={onCourse} onOpenWindow={onOpenWindow} />;
@@ -167,8 +170,10 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
           ...(hasLinks ? [{ label: "Connections", anchor: CONNECTIONS_ANCHOR }] : []),
         ];
 
+  // The note and the version of its text: a note written again since opens at its title.
+  const place = `note/${note.id}/${note.revised.at(-1)?.at ?? note.author.at}`;
   return (
-    <ReaderFrame outline={outline}>
+    <ReaderFrame place={place} outline={outline}>
       {(fold) => (
         <>
       <header className="reader-head">

@@ -10,6 +10,7 @@ import { useLasting } from "../lasting.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { RowState } from "../TableParts.tsx";
 import { dayDate, shortDate, todayStudyDay } from "./LessonActions.tsx";
+import { KeptScroll } from "../KeptScroll.tsx";
 
 interface Props {
   history: readonly HistoryEntry[];
@@ -71,7 +72,8 @@ export function LessonHistory({ history, courses, onOpen }: Props): ReactElement
       {days.length === 0 ? (
         <p className="learn-none">No finished lesson matches.</p>
       ) : (
-        <div className="tray learn-scroll learn-cards">
+        // A search or a filter is a new list, which starts at its top; the whole list keeps its place past the visit (KeptScroll).
+        <KeptScroll place={`learn/history/${course ?? ""}/${from}/${to}/${words}`} keep={words === ""} className="tray learn-scroll learn-cards">
           {days.map(({ day, entries }) => (
             <section key={day} className="tray-card learn-card" aria-labelledby={`learn-day-${day}`}>
               <h3 id={`learn-day-${day}`} className="learn-band">
@@ -95,7 +97,7 @@ export function LessonHistory({ history, courses, onOpen }: Props): ReactElement
               </ul>
             </section>
           ))}
-        </div>
+        </KeptScroll>
       )}
     </div>
   );

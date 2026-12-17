@@ -4,9 +4,10 @@
 //
 // The time spent doing something is the one thing the record did not keep. From version 0.26.0 the window counts it (the user,
 // 2026-12-15, in place of the time on each page counted from 0.21.0): every TIME_TICK_SECONDS, while a lesson is open, a Review
-// quiz is under way or a Practice problem is open, and the window is in front, is not hidden and has had a key, a press, a scroll
-// or a move of the pointer in the last IDLE_AFTER_SECONDS, it adds the seconds since its last report to that activity. The main
-// process takes at most twice the tick from one report, a guard against a report that counts a gap twice.
+// quiz is under way, a Practice problem is open or a written note is open (from 0.30.0; the user, 2026-12-16: reading counts as
+// studying), and the window it is in is in front, is not hidden and has had a key, a press, a scroll or a move of the pointer in
+// the last IDLE_AFTER_SECONDS, it adds the seconds since its last report to that activity. The main process takes at most twice
+// the tick from one report, a guard against a report that counts a gap twice.
 import { modelName } from "../shared/byline.ts";
 import { DEPTHS, type Depth } from "../shared/courses.ts";
 import {
@@ -88,7 +89,7 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
   const since = firstAt === undefined ? null : studyDayOf(new Date(firstAt));
 
   // ---- Days: when something was studied ----
-  // A day studied is one with time spent on a lesson, Review or Practice: a day of the calendar (the user, 2026-12-15).
+  // A day studied is one with study time: a day of the calendar (the user, 2026-12-15).
   const activityRows = db.prepare("SELECT study_day, activity, seconds FROM activity_time").all() as { study_day: string; activity: Activity; seconds: number }[];
   const byDay = new Map<string, number>();
   for (const r of activityRows) byDay.set(r.study_day, (byDay.get(r.study_day) ?? 0) + r.seconds);
@@ -105,7 +106,7 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
   const favourite = db.prepare("SELECT json_extract(data, '$.view') AS view, COUNT(*) AS n FROM events WHERE kind = 'view_opened' GROUP BY view ORDER BY n DESC, view LIMIT 1").get() as { view: string | null; n: number } | undefined;
 
   // ---- Time ----
-  const seconds: Record<Activity, number> = { lesson: 0, review: 0, practice: 0 };
+  const seconds = noTime();
   for (const r of activityRows) seconds[r.activity] += r.seconds;
   const bestDay = [...byDay].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
 
@@ -159,7 +160,7 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
     },
     time: {
       seconds,
-      studying: seconds.lesson + seconds.review + seconds.practice,
+      studying: ACTIVITIES.reduce((sum, a) => sum + seconds[a], 0),
       bestDay: bestDay === undefined ? null : { day: bestDay[0], seconds: bestDay[1] },
     },
     calendar,
@@ -215,6 +216,11 @@ export function lifetimeView(db: StudyDb, clock: Clock = systemClock): LifetimeV
 
 // ---- The calendars ----
 
+/** No time on any activity. */
+function noTime(): Record<Activity, number> {
+  return Object.fromEntries(ACTIVITIES.map((a) => [a, 0])) as Record<Activity, number>;
+}
+
 /** Every study day with time counted, oldest first: the seconds of each activity and what was finished that day. A day with something
  *  finished but no time (only before the app counted time) is left out, so the calendar holds only days with study time (the user,
  *  2026-12-15). */
@@ -224,7 +230,7 @@ function calendarDays(db: StudyDb, activityRows: readonly { study_day: string; a
     if (r.seconds <= 0) continue;
     let day = days.get(r.study_day);
     if (day === undefined) {
-      day = { day: r.study_day, seconds: { lesson: 0, review: 0, practice: 0 }, lessonsFinished: 0, answers: 0, problemsFinished: 0 };
+      day = { day: r.study_day, seconds: noTime(), lessonsFinished: 0, answers: 0, problemsFinished: 0 };
       days.set(r.study_day, day);
     }
     day.seconds[r.activity] += r.seconds;

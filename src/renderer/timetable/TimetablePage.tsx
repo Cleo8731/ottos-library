@@ -100,7 +100,7 @@ export function TimetablePage({ subject }: { subject: string }) {
   return (
     <div className="timetable">
       <Asks subject={subject} view={view} />
-      <TabsBox tabs={tabs} shown={chosen} onShow={setChosen} label="Parts of the timetable" />
+      <TabsBox tabs={tabs} shown={chosen} onShow={setChosen} label="Parts of the timetable" place={`timetable/${subject}`} />
       <Foot subject={subject} view={view} />
     </div>
   );

@@ -3,14 +3,14 @@
 // bar opens a page (openView) or a page says where it is (reportAt).
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { goBack, goForward, navPlaces, navState, noteGesture, openView, placeIsOver, reportAt, resetNav, stepInPlace, wantedPlace } from "../src/renderer/nav.ts";
+import { goBack, goForward, isReturn, keepScroll, navPlaces, navState, noteGesture, openView, placeIsOver, reportAt, resetNav, scrollOf, stepInPlace, wantedPlace } from "../src/renderer/nav.ts";
 import { loadSidebar, setSidebarCollapsed } from "../src/renderer/sidebar-store.ts";
 import type { View } from "../src/shared/api.ts";
 
 /** One press on a side bar entry. */
 function press(view: View): void {
   noteGesture();
-  openView(view);
+  openView(view, "return");
 }
 
 /** One press inside a page that leads to another place of it. */
@@ -99,7 +99,7 @@ test("a place inside a page is a step of its own", () => {
 
 test("the pages one press passes through are not places: Home's Start opens Learn and then the lesson, and Back leads to Home", () => {
   noteGesture();
-  openView("learn");
+  openView("learn", "target");
   reportAt("learn", "");
   reportAt("learn", "lesson:7");
   assert.deepEqual(list(), ["home", "[learn:lesson:7]"]);
@@ -152,12 +152,90 @@ test("a side bar entry opens its page where it last was, and a press on the entr
   press("home");
   press("library");
   assert.deepEqual(list(), ["home", "library", "library:course:cd", "home", "[library:course:cd]"]);
-  assert.equal(wantedPlace(), null);
+  assert.deepEqual(wantedPlace(), { view: "library", at: "course:cd", ticket: 1 }, "the page is asked to show its last screen again");
   press("library");
   assert.deepEqual(list(), ["home", "library", "library:course:cd", "home", "library:course:cd", "[library]"]);
-  assert.deepEqual(wantedPlace(), { view: "library", at: "", ticket: 1 }, "the page is asked for its first screen");
+  assert.deepEqual(wantedPlace(), { view: "library", at: "", ticket: 2 }, "the page is asked for its first screen");
   press("library");
   assert.equal(navPlaces().entries.length, 6, "a press on the entry of a page at its first screen changes nothing");
+});
+
+test("a button that chose what a page shows asks nothing of it, and brings back no place", () => {
+  press("learn");
+  inPage("learn", "lesson:7");
+  keepScroll("lesson/7", { top: 400 });
+  press("home");
+  noteGesture();
+  openView("learn", "target");
+  assert.equal(wantedPlace(), null, "Home's Start opens the lesson it chose, not the one left");
+  assert.equal(isReturn(), false);
+  assert.equal(scrollOf("lesson/7"), undefined);
+});
+
+test("each visit keeps where its boxes were scrolled to, so Back and Forward lead to the same passage of each", () => {
+  press("library");
+  inPage("library", "note:trees");
+  keepScroll("note/trees", { top: 900, anchor: "example#2", offset: 30 });
+  inPage("library", "note:recursion");
+  assert.equal(isReturn(), false, "a note opened by the user starts at its top");
+  assert.equal(scrollOf("note/trees"), undefined);
+  keepScroll("note/recursion", { top: 300 });
+  inPage("library", "note:trees");
+  keepScroll("note/trees", { top: 100 });
+  noteGesture();
+  goBack();
+  assert.equal(isReturn(), true);
+  assert.deepEqual(scrollOf("note/recursion"), { top: 300 });
+  noteGesture();
+  goBack();
+  assert.deepEqual(scrollOf("note/trees"), { top: 900, anchor: "example#2", offset: 30 }, "the first visit's place");
+  noteGesture();
+  goForward();
+  noteGesture();
+  goForward();
+  assert.deepEqual(scrollOf("note/trees"), { top: 100 }, "the second visit's place");
+  noteGesture();
+  assert.equal(isReturn(), false, "a press after the move is the user's own");
+  assert.equal(navPlaces().entries.length, 5, "scrolling adds no place");
+});
+
+test("a side bar press that returns to a page brings back its boxes' places, and scrolling then leaves the older visit's alone", () => {
+  press("learn");
+  inPage("learn", "lesson:7");
+  keepScroll("lesson/7", { top: 1200 });
+  press("library");
+  press("learn");
+  assert.equal(isReturn(), true);
+  assert.deepEqual(scrollOf("lesson/7"), { top: 1200 });
+  // What Learn shows while the lesson opens again takes the entry, which keeps the lesson's place.
+  reportAt("learn", "");
+  reportAt("learn", "lesson:7");
+  assert.deepEqual(scrollOf("lesson/7"), { top: 1200 });
+  keepScroll("lesson/7", { top: 50 });
+  noteGesture();
+  goBack();
+  noteGesture();
+  goBack();
+  assert.deepEqual(scrollOf("lesson/7"), { top: 1200 }, "the first visit keeps its own place");
+});
+
+test("a page come back to by Back that shows its first screen on the way keeps the visit's places", () => {
+  press("practice");
+  inPage("practice", "item:7");
+  keepScroll("practice/item/7", { top: 80 });
+  press("home");
+  noteGesture();
+  goBack();
+  // Practice opens at its lists before the problem is read again, which says the same as the entry before.
+  reportAt("practice", "");
+  reportAt("practice", "item:7");
+  assert.deepEqual(scrollOf("practice/item/7"), { top: 80 });
+});
+
+test("a page not visited yet is not asked to show anything when its side bar entry is pressed", () => {
+  press("practice");
+  assert.equal(wantedPlace(), null);
+  assert.equal(isReturn(), false);
 });
 
 test("a page that is not shown does not move the list", () => {

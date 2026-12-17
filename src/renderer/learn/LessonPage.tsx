@@ -14,11 +14,21 @@ import { FoldSummary } from "../Fold.tsx";
 import { ExampleBlockView, ExcerptBlockView, HeadingBlockView, RevealBlockView, TextBlockView } from "./blocks.tsx";
 import { LessonSources } from "./Cites.tsx";
 import { buildCiteIndex, type CiteIndex } from "./citations.ts";
-import { FINISH_ANCHOR, blockAnchor, lessonLandmarks, meterFraction, progressText, questionProgress, type Landmark, type QuestionProgress } from "./outline.ts";
+import { FINISH_ANCHOR, blockAnchor, lessonLandmarks, meterFraction, progressText, questionProgress, resumeAnchor, type Landmark, type QuestionProgress } from "./outline.ts";
 import { QuestionBlockView } from "./QuestionBlock.tsx";
 import { lessonFigures } from "../../shared/figures.ts";
 import { FiguresOf } from "../figures/FiguresOf.tsx";
 import { OutlineList, scrollToAnchor, useActiveAnchor, useFoldedMargins } from "../page-outline.tsx";
+import { useScrollPlace } from "../scroll-place.ts";
+
+/**
+ * The blocks a place in a lesson is told by (scroll-place.ts): its title's block, each block of the lesson and each paragraph of a
+ * block's text, and its end.
+ */
+const LESSON_ANCHORS = ".lesson-head, .lesson-slot, .lesson-slot .lesson-prose > *, .lesson-end";
+
+/** How far under the page's top a block stands when an unfinished lesson opens at it: as far as an outline press puts it (learn.css). */
+const RESUME_MARGIN_PX = 24;
 
 interface BodyProps {
   lesson: Lesson;
@@ -128,6 +138,11 @@ interface FrameProps {
   endName?: string | undefined;
   /** What follows the lesson on this mode's page, after everything else in the column. */
   foot?: ReactNode;
+  /**
+   * An unfinished lesson the user comes back to: where it was read is kept past the visit, so Resume and Home's Continue bring back
+   * the passage, and without one it opens at the first passage not yet read (resumeAnchor).
+   */
+  resume?: boolean;
 }
 
 /**
@@ -135,7 +150,7 @@ interface FrameProps {
  * middle, the outline in the left margin, and the progress in the right margin. The margins fold into a slim row at the top of the
  * column when the panel is too narrow for them. The way out of a lesson is the title strip's back button.
  */
-export function LessonFrame({ name, lesson, byline, answers, onAnswer, where, end, endName, foot }: FrameProps) {
+export function LessonFrame({ name, lesson, byline, answers, onAnswer, where, end, endName, foot, resume = false }: FrameProps) {
   const reached = visibleBlockCount(lesson.blocks, answers);
   const complete = allAnswered(lesson, answers);
   const endShown = reached === lesson.blocks.length && complete;
@@ -144,6 +159,17 @@ export function LessonFrame({ name, lesson, byline, answers, onAnswer, where, en
 
   const panel = useRef<HTMLDivElement | null>(null);
   const probe = useRef<HTMLSpanElement | null>(null);
+  // Where the lesson was read is kept (scroll-place.ts): Back and Forward bring back each visit's, and an unfinished lesson keeps its own.
+  useScrollPlace(panel, name, {
+    anchors: LESSON_ANCHORS,
+    keep: resume ? `scroll/${name}` : undefined,
+    start: resume
+      ? () => {
+          const anchor = resumeAnchor(lesson.blocks, answers);
+          return anchor === null ? null : { top: 0, anchor, offset: -RESUME_MARGIN_PX };
+        }
+      : undefined,
+  });
   // After each try the focus goes to the first question still open (the same one after a wrong try), or to the button that ends
   // the lesson.
   const triesGiven = Object.values(answers).reduce((n, a) => n + triesOf(a).length, 0);
@@ -152,7 +178,7 @@ export function LessonFrame({ name, lesson, byline, answers, onAnswer, where, en
   const [active, setActive] = useActiveAnchor(panel, landmarks);
   const go = (anchor: string): void => {
     setActive(anchor);
-    scrollToAnchor(anchor);
+    scrollToAnchor(panel.current, anchor);
   };
 
   const meter = <Progress progress={progress} fraction={meterFraction(progress, reached, lesson.blocks.length)} />;
@@ -227,6 +253,7 @@ export function LessonPage({ lessonId, lesson, byline, initialAnswers, onFinish,
     <FiguresOf owner={lessonFigures(lessonId)}>
       <LessonFrame
         name={`lesson/${lessonId}`}
+        resume
         lesson={lesson}
         byline={byline}
         answers={answers}

@@ -177,7 +177,7 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
   return (
     <div className="plan">
       {plan.refined !== null && <RefineSummary subject={subject} part={part} refined={plan.refined} />}
-      <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Parts of the plan" />
+      <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Parts of the plan" place={`plan/${subject}/${part}`} />
       <div className="plan-end bottom-bar" data-design-rules>
         <footer className="plan-foot action-row">
           {/* The facts the yes turns on stay in view with its button: the pace a goal asks for, and how many notes the yes writes at

@@ -38,10 +38,14 @@ export function OutlineList({ label, entries, active, onGo }: { label: string; e
   );
 }
 
-/** Scrolls to a part, without the animation when the user asks the system for less motion. */
-export function scrollToAnchor(anchor: string): void {
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  document.getElementById(anchor)?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+/**
+ * Scrolls the box to a part, without the animation when the user asks the system for less motion. The part is looked for in the
+ * box's own window: a note in a window of its own has the same ids as the same note in the app's.
+ */
+export function scrollToAnchor(box: HTMLElement | null, anchor: string): void {
+  const doc = box?.ownerDocument ?? document;
+  const reduce = (doc.defaultView ?? window).matchMedia("(prefers-reduced-motion: reduce)").matches;
+  doc.getElementById(anchor)?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
 }
 
 /**
@@ -57,13 +61,15 @@ export function useActiveAnchor(scroller: RefObject<HTMLElement | null>, entries
     const root = scroller.current;
     if (root === null || typeof IntersectionObserver === "undefined") return;
     const anchors = key === "" ? [] : key.split("|");
+    // The parts are looked for in the box's own window, as in scrollToAnchor.
+    const doc = root.ownerDocument;
     const mark = (): void => {
       if (chosen.current) return;
       // The bottom counts only on a page that scrolls, and within 2 px of it, as the box's height may have a fraction.
       const atBottom = root.scrollTop > 0 && root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
       const boxTop = root.getBoundingClientRect().top;
       const parts = anchors.flatMap((anchor) => {
-        const el = document.getElementById(anchor);
+        const el = doc.getElementById(anchor);
         return el === null ? [] : [{ anchor, top: el.getBoundingClientRect().top - boxTop }];
       });
       const reading = readingAnchor(parts, atBottom);
@@ -71,9 +77,9 @@ export function useActiveAnchor(scroller: RefObject<HTMLElement | null>, entries
     };
     // Scrolling moves the parts; the observer also hears a part move in or out of view without a scroll (a figure that
     // finishes loading pushes the text down), and it reports every part once at the start.
-    const observer = new IntersectionObserver(mark, { root });
+    const observer = new (doc.defaultView ?? window).IntersectionObserver(mark, { root });
     for (const anchor of anchors) {
-      const el = document.getElementById(anchor);
+      const el = doc.getElementById(anchor);
       if (el !== null) observer.observe(el);
     }
     const release = (): void => {

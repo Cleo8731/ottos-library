@@ -139,7 +139,7 @@ export function MaterialsPage({ subject, mark }: Props): ReactElement {
   return (
     <div className="materials">
       <Asks subject={subject} view={view} />
-      <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Kinds of material" />
+      <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Kinds of material" place={`materials/${subject}`} />
     </div>
   );
 }

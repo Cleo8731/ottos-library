@@ -65,7 +65,7 @@ export const DESIGN_FOLDERS: readonly DesignFolder[] = [
   },
   {
     name: "stats",
-    about: "The full folder with thirteen months of invented history for Stats: time on lessons, Review and Practice on most days, finished lessons, and four concepts with older starts and answers far apart (young, mature and relearning notes)",
+    about: "The full folder with thirteen months of invented history for Stats: time on lessons, Review, Practice and reading notes on most days, finished lessons, and four concepts with older starts and answers far apart (young, mature and relearning notes)",
     calls: "1",
     steps: [own("first-run-all"), seed("seed-dev"), seed("seed-review"), seed("seed-practice"), own("full-extras"), own("learn-history"), own("stats-history")],
   },

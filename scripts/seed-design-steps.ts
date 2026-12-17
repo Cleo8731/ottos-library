@@ -1028,7 +1028,7 @@ function scheduleArchived(): void {
 }
 
 /**
- * Months of invented history for Stats: time on lessons, Review and Practice on most days of the last thirteen months, with gaps and busy
+ * Months of invented history for Stats: time on lessons, Review, Practice and reading notes on most days of the last thirteen months, with gaps and busy
  * weeks; a finished lesson on some of those days; and four started concepts given an older start and answers far apart, so the
  * Library's memory breakdown has young, mature and relearning notes and the retention table has every period, with a predicted recall
  * on every answer, as the app keeps. Numbers come from a fixed
@@ -1054,6 +1054,7 @@ function statsHistory(): void {
     if (random() < 0.85) addTime.run(day, "review", Math.round(scale * 600 + random() * 600));
     if (random() < 0.45) addTime.run(day, "practice", Math.round(scale * 1200 + random() * 1500));
     if (random() < 0.35) finished.run(`${day}T18:00:00Z`, day);
+    if (random() < 0.4) addTime.run(day, "reading", Math.round(scale * 400 + random() * 800));
   }
   const answer = db.prepare(
     "INSERT INTO review_answers (note_id, study_day, shown_at, submitted_at, planned_minutes, time_factors, outcome, predicted_recall) VALUES (?, ?, ?, ?, 1, '{}', ?, ?)",

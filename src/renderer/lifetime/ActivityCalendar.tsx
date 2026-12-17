@@ -1,7 +1,8 @@
 // Stats' calendar of study time (the user, 2026-12-15; drawn with Astra, docs/reviews/stats-consult/): a square for each day, the
-// weeks as columns from Sunday to Saturday, shaded by the time spent that day. One calendar has four views, All activity, Learn,
-// Review and Practice, so a month can be read across them without the eye leaving it. The shade is time, not a count, since a lesson,
-// an answer and a problem are not the same size; its five levels are fixed minutes, so a shade means the same in every view and year.
+// weeks as columns from Sunday to Saturday, shaded by the time spent that day. One calendar has five views, All activity, Learn,
+// Review, Practice and Library (reading notes), so a month can be read across them without the eye leaving it. The shade is time, not
+// a count, since a lesson, an answer and a problem are not the same size. It is measured against the user's own average day in the
+// view shown (shades.ts), and the key says each shade's minutes.
 //
 // It shows the last 365 days, or a calendar year once the record spans more than one; this year's weeks end with today. It is one
 // strip of weeks while a square can stay LEAST_CELL pixels across in the room it has, and two strips otherwise. Every day of the period
@@ -10,9 +11,10 @@
 // regains focus.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from "react";
 import { createPortal } from "react-dom";
-import type { Activity, CalendarDay } from "../../shared/lifetime.ts";
+import { ACTIVITIES, type Activity, type CalendarDay } from "../../shared/lifetime.ts";
 import { formatDays } from "../goals/format-day.ts";
 import { useLasting } from "../lasting.ts";
+import { shadeBounds, shadeOf, shadeWords } from "./shades.ts";
 import { dayIndex, dayOfIndex, duration, longDay, plural, shortMonth, weekdayOf } from "./words.ts";
 
 type View = "all" | Activity;
@@ -22,21 +24,12 @@ const VIEWS: { id: View; label: string }[] = [
   { id: "lesson", label: "Learn" },
   { id: "review", label: "Review" },
   { id: "practice", label: "Practice" },
+  { id: "reading", label: "Library" },
 ];
 
-const ACTIVITY_NAME: Record<Activity, string> = { lesson: "Learn", review: "Review", practice: "Practice" };
-const TIME_IN: Record<Activity, string> = { lesson: "in lessons", review: "in Review", practice: "in Practice" };
-const NOTHING: Record<View, string> = { all: "Nothing studied", lesson: "Nothing in Learn", review: "Nothing in Review", practice: "Nothing in Practice" };
-
-/** The seconds at which each level of shade begins after the first: 10, 30 and 60 minutes. */
-const LEVEL_FROM = [600, 1800, 3600];
-const LEVEL_WORDS = ["0", "Under 10", "10–29", "30–59", "60+"];
-
-function levelOf(seconds: number): number {
-  if (seconds <= 0) return 0;
-  const above = LEVEL_FROM.filter((s) => seconds >= s).length;
-  return above + 1;
-}
+const ACTIVITY_NAME: Record<Activity, string> = { lesson: "Learn", review: "Review", practice: "Practice", reading: "Library" };
+const TIME_IN: Record<Activity, string> = { lesson: "in lessons", review: "in Review", practice: "in Practice", reading: "reading notes" };
+const NOTHING: Record<View, string> = { all: "Nothing studied", lesson: "Nothing in Learn", review: "Nothing in Review", practice: "Nothing in Practice", reading: "No notes read" };
 
 // Sizes in pixels.
 const LABEL_W = 34;
@@ -47,12 +40,13 @@ const LEAST_CELL = 12;
 /** The room a month's name needs before the next one, so they never run into each other. */
 const MONTH_ROOM = 30;
 
-const secondsOf = (d: CalendarDay | undefined, view: View): number => (d === undefined ? 0 : view === "all" ? d.seconds.lesson + d.seconds.review + d.seconds.practice : d.seconds[view]);
+const secondsOf = (d: CalendarDay | undefined, view: View): number => (d === undefined ? 0 : view === "all" ? ACTIVITIES.reduce((sum, a) => sum + d.seconds[a], 0) : d.seconds[view]);
 
 function finishedWords(d: CalendarDay, activity: Activity): string | null {
   if (activity === "lesson") return d.lessonsFinished > 0 ? `${plural(d.lessonsFinished, "lesson")} finished` : null;
   if (activity === "review") return d.answers > 0 ? `${plural(d.answers, "question")} answered` : null;
-  return d.problemsFinished > 0 ? `${plural(d.problemsFinished, "problem")} finished` : null;
+  if (activity === "practice") return d.problemsFinished > 0 ? `${plural(d.problemsFinished, "problem")} finished` : null;
+  return null;
 }
 
 /** What a day held, a line each: its date, then its time and what was finished. */
@@ -61,7 +55,7 @@ function dayLines(day: string, d: CalendarDay | undefined, view: View): string[]
   const seconds = secondsOf(d, view);
   if (d !== undefined && view === "all") {
     if (seconds > 0) lines.push(`${duration(seconds)} studying`);
-    for (const a of ["lesson", "review", "practice"] as const) {
+    for (const a of ACTIVITIES) {
       const parts = [d.seconds[a] > 0 ? duration(d.seconds[a]) : null, finishedWords(d, a)].filter((p): p is string => p !== null);
       if (parts.length > 0) lines.push(`${ACTIVITY_NAME[a]}: ${parts.join(", ")}`);
     }
@@ -95,6 +89,7 @@ export function ActivityCalendar({ days, today, since }: Props): ReactElement {
   const firstCol = startN - weekdayOf(startN);
   const weeks = Math.floor((endN - firstCol) / 7) + 1;
   const byDay = new Map(days.map((d) => [d.day, d]));
+  const bounds = shadeBounds(days.map((d) => secondsOf(d, view)));
 
   // The room the calendar has, measured, so the squares and the number of strips follow the page's width.
   const box = useRef<HTMLDivElement | null>(null);
@@ -196,7 +191,7 @@ export function ActivityCalendar({ days, today, since }: Props): ReactElement {
       for (let row = 0; row < 7; row += 1) {
         const n = firstCol + c * 7 + row;
         if (!inRange(n)) continue;
-        const level = levelOf(secondsOf(byDay.get(dayOfIndex(n)), view));
+        const level = shadeOf(secondsOf(byDay.get(dayOfIndex(n)), view), bounds);
         const x = LABEL_W + (c - strip.from) * step;
         const y = MONTH_H + row * step;
         squares.push(
@@ -280,8 +275,8 @@ export function ActivityCalendar({ days, today, since }: Props): ReactElement {
         <span className="cal-range">{formatDays(dayOfIndex(startN), dayOfIndex(endN))}</span>
         <span className="cal-key">
           <span>Minutes</span>
-          {LEVEL_WORDS.map((w, level) => (
-            <span key={w} className="cal-key-item">
+          {shadeWords(bounds).map((w, level) => (
+            <span key={level} className="cal-key-item">
               <i className={`cal-swatch cal-l${level}`} aria-hidden="true" />
               {w}
             </span>

@@ -2,10 +2,12 @@
 // The page it stands on does not scroll: the page's title, the row of tabs and the buttons under the box stay where they are, and
 // the chosen tab scrolls inside the box, which is as tall as its content up to the room the page leaves it (the user, 2026-12-14).
 // A table inside the box keeps its head at the box's top (plan-yes.css). Each tab keeps its place: every tab stays on the page
-// while another is shown, so what was typed in it is still there, and the box goes back to where that tab was scrolled to. A
-// course plan's yes page, a Practice plan's, a course's Materials and its Timetable are built from it.
-import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+// while another is shown, so what was typed in it is still there, and the box goes back to where that tab was scrolled to, also
+// after the user has left the page and come back (scroll-place.ts). A course plan's yes page, a Practice plan's, a course's
+// Materials and its Timetable are built from it.
+import { useId, useRef, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import "./courses/plan-yes.css";
+import { useScrollPlace } from "./scroll-place.ts";
 
 export interface TabSpec<T extends string> {
   id: T;
@@ -28,31 +30,26 @@ interface Props<T extends string> {
   onShow: (id: T) => void;
   /** What the tabs are, for a screen reader: "Parts of the plan". */
   label: string;
+  /** What the page is, with its course, so each tab's place is its own: "plan/la/course". */
+  place: string;
 }
 
-export function TabsBox<T extends string>({ tabs, shown, onShow, label }: Props<T>): ReactElement {
+export function TabsBox<T extends string>({ tabs, shown, onShow, label, place }: Props<T>): ReactElement {
   const tabsId = useId();
   const tabId = (id: T): string => `${tabsId}-tab-${id}`;
   const panelId = (id: T): string => `${tabsId}-panel-${id}`;
   const box = useRef<HTMLDivElement>(null);
 
-  // Where the box was scrolled to in each tab, for as long as the page is open, so a tab is as the user left it. A tab not seen
-  // yet starts at its top.
-  const places = useRef(new Map<T, number>());
-  function show(to: T): void {
-    if (box.current !== null) places.current.set(shown, box.current.scrollTop);
-    onShow(to);
-  }
-  useLayoutEffect(() => {
-    if (box.current !== null) box.current.scrollTop = places.current.get(shown) ?? 0;
-  }, [shown]);
+  // Where the box was scrolled to in each tab, kept past the page, so a tab is as the user left it. A tab not seen yet starts at its top.
+  const tabPlace = `tabs/${place}/${shown}`;
+  useScrollPlace(box, tabPlace, { keep: `scroll/${tabPlace}` });
 
   function onKey(e: KeyboardEvent): void {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const at = tabs.findIndex((t) => t.id === shown);
     const to = tabs[(at + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length]?.id ?? shown;
-    show(to);
+    onShow(to);
     document.getElementById(tabId(to))?.focus();
   }
 
@@ -62,7 +59,7 @@ export function TabsBox<T extends string>({ tabs, shown, onShow, label }: Props<
         <div className="plan-tabs-row">
           <div className="settings-tabs" role="tablist" aria-label={label} onKeyDown={onKey}>
             {tabs.map((t) => (
-              <button key={t.id} type="button" role="tab" id={tabId(t.id)} className="settings-tab plan-tab" aria-selected={t.id === shown} aria-controls={panelId(t.id)} tabIndex={t.id === shown ? 0 : -1} onClick={() => show(t.id)}>
+              <button key={t.id} type="button" role="tab" id={tabId(t.id)} className="settings-tab plan-tab" aria-selected={t.id === shown} aria-controls={panelId(t.id)} tabIndex={t.id === shown ? 0 : -1} onClick={() => onShow(t.id)}>
                 {t.label}
                 {t.count !== undefined && <span className="plan-count">({t.count})</span>}
                 {t.mark}
