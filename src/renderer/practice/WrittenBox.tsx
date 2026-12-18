@@ -30,7 +30,7 @@ import { PhotoList, usePhotos } from "./Photos.tsx";
 import { useKept } from "./use-kept.ts";
 import { useSaveBeforeRead } from "./flush.ts";
 import { FormulaText } from "./FormulaText.tsx";
-import { putFormula, WritingTools, type WritingField } from "./WritingTools.tsx";
+import { WritingTools, type WritingActions, type WritingField } from "./WritingTools.tsx";
 import { holdsFormula } from "../../shared/markdown-dollars.ts";
 import { KeptScroll } from "../KeptScroll.tsx";
 
@@ -69,6 +69,8 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   const [stuckJudge, setStuckJudge] = useLasting<string | null>(`practice-box/${id}/stuck`, item.work.judgeFailure);
   const area = useRef<HTMLTextAreaElement>(null);
   const finalBox = useRef<HTMLInputElement>(null);
+  /** The writing tools, for Alt+= to open their Formula window. */
+  const tools = useRef<WritingActions>(null);
   /** The field the learner last wrote in, which Symbols and Formula put their text in: the work's text box until another is chosen. */
   const lastField = useRef<"work" | "final">("work");
   const field = useCallback((): WritingField | null => (lastField.current === "final" ? finalBox.current : null) ?? area.current, []);
@@ -141,11 +143,11 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     else setProblem({ reason: result.reason, how: "submit" });
   }
 
-  /** Alt+= starts a formula, as in a word processor; not while a word is being composed with an input method. */
+  /** Alt+= opens Formula's window, as in a word processor; not while a word is being composed with an input method. */
   function formulaKey(e: KeyboardEvent<WritingField>): void {
     if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "=" && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      putFormula(e.currentTarget);
+      tools.current?.formula();
     }
   }
 
@@ -168,7 +170,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     <>
       <div className="writing-tools">
         {mic.control}
-        <WritingTools field={field} disabled={busy} preview={preview} onPreview={setPreviewChoice} />
+        <WritingTools field={field} disabled={busy} preview={preview} onPreview={setPreviewChoice} actions={tools} />
       </div>
       <textarea
         id="item-answer"

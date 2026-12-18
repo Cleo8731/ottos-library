@@ -1,14 +1,17 @@
 // The tools over a written item's text box, beside Speak: Symbols (a searchable picker of symbols to put in at the cursor), Formula
-// (a formula between $ signs, written in LaTeX and drawn as it is typed; also Alt+=) and Preview (the work with its formulas drawn,
-// under the box). Symbols and Formula put their text in the field the learner was last writing in: the work's text box, or the final
-// answer's. Nothing typed is ever changed by itself: a symbol or a formula goes in only when the learner picks it, and each one is a
-// single step that Ctrl+Z takes back. The picker opens in the window the box is in, the app's own or a pop-out.
+// (a window where a formula is built as it is drawn, put in as LaTeX between $ signs; also Alt+=) and Preview (the work with its
+// formulas drawn, under the box). Symbols and Formula put their text in the field the learner was last writing in: the work's text box,
+// or the final answer's. Nothing typed is ever changed by itself: a symbol or a formula goes in only when the learner picks it, and each
+// one is a single step that Ctrl+Z takes back. The picker and the formula window open in the window the box is in, the app's own or a
+// pop-out.
 import { Eye, Omega, Radical } from "lucide-react";
-import { useEffect, useRef, useState, type ReactElement, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactElement, type Ref, type RefObject } from "react";
 import { insideFormula } from "../../shared/markdown-dollars.ts";
 import { findSymbols, symbolText, type SymbolEntry } from "../../shared/symbols.ts";
 import { ICON } from "../icons.tsx";
 import { Popover } from "../materials/Popover.tsx";
+import { FormulaEditor } from "./FormulaEditor.tsx";
+import { formulaSpot, type FormulaSpot } from "./formula-source.ts";
 
 /** A field the writing tools put text in: the work's text box, or the final answer's one-line box. */
 export type WritingField = HTMLTextAreaElement | HTMLInputElement;
@@ -25,17 +28,18 @@ export function putInBox(box: WritingField, text: string, back = 0): void {
   box.setSelectionRange(end - back, end - back);
 }
 
-/**
- * A formula at the cursor: the selection between $ signs, with any spaces around it kept outside them, or an empty pair with the cursor
- * between them. Inside a formula already it does nothing, so no pair is put inside another.
- */
-export function putFormula(box: WritingField): void {
+/** Where Formula's window writes in a field (formulaSpot), read when the window opens, with the field itself. */
+type FormulaPlace = FormulaSpot & { box: WritingField };
+
+/** The place Formula's window writes to in `box`, and the LaTeX it opens on. */
+function formulaPlace(box: WritingField): FormulaPlace {
   const start = box.selectionStart ?? 0;
-  if (insideFormula(box.value, start)) return;
-  const chosen = box.value.slice(start, box.selectionEnd ?? start);
-  const core = chosen.trim();
-  if (core === "") putInBox(box, `${chosen}$$`, 1);
-  else putInBox(box, `${/^\s*/.exec(chosen)?.[0] ?? ""}$${core}$${/\s*$/.exec(chosen)?.[0] ?? ""}`);
+  return { box, ...formulaSpot(box.value, start, box.selectionEnd ?? start) };
+}
+
+/** What the tools can be asked to do from outside them: Alt+= in a field opens Formula's window. */
+export interface WritingActions {
+  formula: () => void;
 }
 
 interface Props {
@@ -45,11 +49,35 @@ interface Props {
   /** Whether the drawn work shows under the box. */
   preview: boolean;
   onPreview: (shown: boolean) => void;
+  actions?: Ref<WritingActions>;
 }
 
-export function WritingTools({ field, disabled, preview, onPreview }: Props): ReactElement {
+export function WritingTools({ field, disabled, preview, onPreview, actions }: Props): ReactElement {
   const [picking, setPicking] = useState(false);
   const symbolsButton = useRef<HTMLButtonElement>(null);
+  const formulaButton = useRef<HTMLButtonElement>(null);
+  /** Where the open formula window writes, and the LaTeX it opened on; null while it is shut. */
+  const [formula, setFormula] = useState<FormulaPlace | null>(null);
+
+  function openFormula(): void {
+    const el = field();
+    if (el === null || disabled) return;
+    setPicking(false);
+    setFormula(formulaPlace(el));
+  }
+  useImperativeHandle(actions, () => ({ formula: openFormula }));
+
+  /** The formula goes where the window was opened from, as one step of the box's undo; an empty one puts nothing in. */
+  function insertFormula(tex: string): void {
+    const place = formula;
+    setFormula(null);
+    if (place === null) return;
+    const { box } = place;
+    box.focus();
+    if (tex === "") return;
+    box.setSelectionRange(place.start, place.end);
+    putInBox(box, `${place.before}${tex}${place.after}`);
+  }
 
   /** A picked symbol goes in at the cursor of the field the learner was writing in (symbolText). */
   function put(sym: SymbolEntry): void {
@@ -77,15 +105,15 @@ export function WritingTools({ field, disabled, preview, onPreview }: Props): Re
         Symbols
       </button>
       <button
+        ref={formulaButton}
         type="button"
         className="quiet"
+        aria-expanded={formula !== null}
         disabled={disabled}
-        title="A formula in LaTeX, between $ signs, drawn in Preview (Alt+=)"
+        title="Build a formula as it is drawn; it goes in as LaTeX between $ signs (Alt+=)"
+        // The cursor stays in the box, so the window knows where the formula goes.
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => {
-          const el = field();
-          if (el !== null) putFormula(el);
-        }}
+        onClick={() => (formula === null ? openFormula() : setFormula(null))}
       >
         <Radical {...ICON} size={16} />
         Formula
@@ -102,6 +130,7 @@ export function WritingTools({ field, disabled, preview, onPreview }: Props): Re
         Preview
       </button>
       {picking && <SymbolPicker anchor={symbolsButton} onPick={put} onClose={() => setPicking(false)} back={field} />}
+      {formula !== null && <FormulaEditor anchor={formulaButton} initial={formula.tex} onInsert={insertFormula} onClose={() => setFormula(null)} back={() => formula.box} />}
     </>
   );
 }

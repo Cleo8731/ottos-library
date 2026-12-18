@@ -507,3 +507,103 @@
   border-color: var(--hair-strong);
   background: var(--hover);
 }
+
+/* Formula's window (FormulaEditor.tsx): MathLive's math field across the box, at a size a formula is easy to build at, with Cancel and
+   Insert under it. The field looks like the app's other fields; MathLive's keyboard button stands at its right end. */
+.formula-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  width: 420px;
+  padding: var(--s2);
+}
+
+.formula-editor .button-row {
+  justify-content: flex-end;
+}
+
+math-field.formula-field {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: 8px 10px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+  color: var(--ink);
+  font-size: 1.35rem;
+  --caret-color: var(--ink);
+  --selection-background-color: var(--blue-edge);
+  --contains-highlight-background-color: var(--hover);
+  --placeholder-color: var(--ink-2);
+}
+
+math-field.formula-field:focus-within,
+math-field.formula-field:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-wash);
+  outline: none;
+}
+
+/* MathLive's menu, opened from the field, drawn as the app's own menus are (materials.css, .pop-menu): the pop-up's paper, ink, a hover
+   fill and an edge; its groups are parted by a gap, with no line, since most of them hold one item. MathLive reads these from the field. */
+math-field.formula-field {
+  --ui-font-family: var(--sans);
+  --ui-font-size: var(--fs-2);
+  --ui-menu-bg: var(--pop);
+  --ui-menu-text: var(--ink);
+  --ui-menu-bg-hover: var(--hover);
+  --ui-menu-text-hover: var(--ink);
+  --ui-menu-bg-active: var(--hover);
+  --ui-menu-text-active: var(--ink);
+  --ui-menu-bg-active-muted: var(--press);
+  --ui-menu-text-active-muted: var(--ink);
+  --ui-menu-shadow: 0 0 0 1px var(--hair-strong), var(--pop-shadow);
+  --ui-menu-divider: transparent;
+}
+
+/* The field's buttons for MathLive's keyboard and menu, in the app's ink rather than MathLive's own blue and grey. */
+math-field.formula-field::part(virtual-keyboard-toggle),
+math-field.formula-field::part(menu-toggle) {
+  color: var(--ink-soft);
+}
+
+math-field.formula-field::part(virtual-keyboard-toggle):hover,
+math-field.formula-field::part(menu-toggle):hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* MathLive's on-screen keyboard: its small second labels, the squares that stand for a slot, and its chosen tab take the app's accent,
+   which reads on its keys in every look (MathLive's own blue is faint on its dark keys). */
+.ML__keyboard {
+  --keyboard-accent-color: var(--blue);
+}
+
+/* MathLive's own greys suit Glass Workbench's cool glass; in Reading Room its tray and keys are the room's warm paper instead: the tray
+   is the room around the page, a key is raised paper, and a key that does something (shift, delete, the arrows) is a pressed one. */
+:root[data-theme="reading-room"] .ML__keyboard {
+  --keyboard-background: var(--canvas);
+  --keyboard-border: var(--edge);
+  --keyboard-horizontal-rule: var(--hair);
+  --keyboard-toolbar-text: var(--ink-2);
+  --keyboard-toolbar-text-active: var(--ink);
+  --keyboard-toolbar-background-hover: var(--hover);
+  --keycap-background: var(--raised);
+  --keycap-background-hover: var(--hover);
+  --keycap-border: var(--hair);
+  --keycap-border-bottom: var(--edge);
+  --keycap-text: var(--ink);
+  --keycap-secondary-background: var(--press);
+  --keycap-secondary-background-hover: color-mix(in srgb, var(--press), var(--ink) 10%);
+  --keycap-secondary-border: var(--hair);
+  --keycap-secondary-border-bottom: var(--edge);
+  --keycap-secondary-text: var(--ink);
+}
+
+/* In a popped-out side, MathLive's keyboard and menu would open in the app's own window, so the field there has no buttons for them. */
+math-field.formula-field.no-keyboard::part(virtual-keyboard-toggle),
+math-field.formula-field.no-keyboard::part(menu-toggle) {
+  display: none;
+}

@@ -23,10 +23,12 @@ interface Props {
   role?: "menu" | "dialog";
   /** Where Escape puts the keyboard back: the field the box puts text in, when it has one; the button otherwise. */
   refocus?: () => HTMLElement | null;
+  /** Parts drawn elsewhere that belong to the box, by a CSS selector (a formula editor's on-screen keyboard): a press on them keeps it open. */
+  alsoInside?: string;
   children: ReactNode;
 }
 
-export function Popover({ anchor, align = "start", onClose, className, label, role = "dialog", refocus, children }: Props): ReactElement {
+export function Popover({ anchor, align = "start", onClose, className, label, role = "dialog", refocus, alsoInside, children }: Props): ReactElement {
   const box = useRef<HTMLDivElement>(null);
   const host = useHostWindow();
   // Drawn out of sight first, so its size is known before it is placed.
@@ -44,8 +46,9 @@ export function Popover({ anchor, align = "start", onClose, className, label, ro
   }, [anchor, align, host]);
 
   useEffect(() => {
-    const onDown = (e: MouseEvent): void => {
+    const onDown = (e: PointerEvent): void => {
       const at = e.target as Node;
+      if (alsoInside !== undefined && at instanceof host.Element && at.closest(alsoInside) !== null) return;
       if (box.current?.contains(at) !== true && anchor.current?.contains(at) !== true) onClose();
     };
     const onKey = (e: KeyboardEvent): void => {
@@ -59,17 +62,19 @@ export function Popover({ anchor, align = "start", onClose, className, label, ro
       const at = e.target as Node | null;
       if (anchor.current !== null && typeof at?.contains === "function" && at.contains(anchor.current)) onClose();
     };
-    host.document.addEventListener("mousedown", onDown);
+    // A press is read as it starts, before anything under it can act: a menu inside the box (a formula editor's) takes its item away as
+    // it is pressed, and a later "mouse down" would then land on the page behind, as if pressed outside.
+    host.document.addEventListener("pointerdown", onDown, true);
     host.document.addEventListener("keydown", onKey);
     host.addEventListener("scroll", onScroll, true);
     host.addEventListener("resize", onClose);
     return () => {
-      host.document.removeEventListener("mousedown", onDown);
+      host.document.removeEventListener("pointerdown", onDown, true);
       host.document.removeEventListener("keydown", onKey);
       host.removeEventListener("scroll", onScroll, true);
       host.removeEventListener("resize", onClose);
     };
-  }, [anchor, onClose, host, refocus]);
+  }, [anchor, onClose, host, refocus, alsoInside]);
 
   return createPortal(
     <div ref={box} className={`pop-box${className === undefined ? "" : ` ${className}`}`} role={role} aria-label={label} style={place}>

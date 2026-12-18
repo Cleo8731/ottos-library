@@ -206,6 +206,26 @@ export function undoubleTex(text: string): string {
   return out;
 }
 
+/**
+ * The formula the place `at` is inside, by the same rules that draw it: where it starts and ends in the text (its $ signs included),
+ * its opening and closing signs ($ or $$), and its LaTeX. Null when `at` is not inside a formula.
+ */
+export function formulaAround(text: string, at: number): { start: number; end: number; open: string; close: string; tex: string } | null {
+  if (!insideFormula(text, at)) return null;
+  // Inside a formula, its own $ signs are the nearest ones that no backslash escapes, before and after the place.
+  const isSign = (i: number): boolean => text[i] === "$" && text[i - 1] !== "\\";
+  let inner = at - 1;
+  while (inner >= 0 && !isSign(inner)) inner--;
+  let after = at;
+  while (after < text.length && !isSign(after)) after++;
+  if (inner < 0 || after >= text.length) return null;
+  let start = inner;
+  while (start > 0 && text[start - 1] === "$") start--;
+  let end = after;
+  while (end < text.length && text[end] === "$") end++;
+  return { start, end, open: text.slice(start, inner + 1), close: text.slice(after, end), tex: text.slice(inner + 1, after) };
+}
+
 /** True when the typed text holds at least one formula. */
 export const holdsFormula = (text: string): boolean => text.includes("$") && learnerPieces(text).some((p) => p.kind === "formula");
 

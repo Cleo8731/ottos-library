@@ -1,6 +1,6 @@
 {
   "name": "ottos-library",
-  "version": "0.34.0",
+  "version": "0.35.0",
   "private": true,
   "description": "Otto's Library: a personal study app",
   "type": "module",
@@ -60,6 +60,7 @@
     "electron-updater": "6.8.11",
     "katex": "0.19.1",
     "lucide-react": "1.79.0",
+    "mathlive": "0.111.4",
     "parse5": "8.1.1",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438",
