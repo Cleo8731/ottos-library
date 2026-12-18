@@ -114,7 +114,7 @@ export interface WorkView {
   hints: HintRecord[];
   /** The user's code or work, pasted. For an item that asks for a final answer, this is the work shown (the final answer is `finalAnswer`). */
   code: string;
-  /** The one-line final answer an item with an answer key asks for, compared alone with the key; empty when none is typed. */
+  /** The final answer an item with an answer key asks for, compared alone with the key; it may hold several lines. Empty when none is given. */
   finalAnswer: string;
   /** The site's result pasted, and the user's own words. */
   words: string;
@@ -134,6 +134,9 @@ export interface WorkView {
   /** The key points ticked in the reveal, as numbers counted from 0. */
   ticks: number[];
 }
+
+/** The heading of a problem on a disguised or mixed rung, whose skill's name it must not show. */
+export const HIDDEN_SKILL_TITLE = "Practice problem";
 
 /** Where a skill's note can be read beside the item: the skill's own, or the notes of the skills a capstone needs. */
 export interface StudyNote {
@@ -178,10 +181,14 @@ export interface ItemScreen {
   studyNotes: StudyNote[];
   /** A design problem done on paper: besides a verdict from typed work or a photo, the user may press Finish and tick the reference's key points themselves (PD-5 check 5, PD-27). */
   offersTicks: boolean;
-  /** The item has an answer key and is answered in the app: the screen asks for a one-line final answer beside Submit, and the work is "show your work". */
+  /** The item has an answer key and is answered in the app: the screen has a Final answer tab beside the work's tabs, and the work is "show your work". */
   asksFinalAnswer: boolean;
   /** An item that asks for a final answer is also marked on how the learner got there (its checks include the judge), so showing the work is needed, not optional. */
   marksWork: boolean;
+  /** How to enter the final answer in the app, shown on the Final answer tab, apart from the problem; null when nothing needs saying. */
+  handIn: string | null;
+  /** For an item that marks the method: the part of the work to show; null when the item asks for none, or names none (an older item). */
+  showWork: string | null;
   /** The reference design and its key points, only once Finish was pressed; never sent before, so it cannot be read early. */
   reveal: Reveal | null;
   work: WorkView;

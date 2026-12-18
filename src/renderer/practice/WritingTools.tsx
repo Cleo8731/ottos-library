@@ -1,8 +1,7 @@
-// The tools over a written item's text box, beside Speak: Symbols (a searchable picker of symbols to put in at the cursor), Formula
-// (a window where a formula is built as it is drawn, put in as LaTeX between $ signs; also Alt+=), Table (a window of cells, put in as
-// a table block, answer-table.ts) and Preview (the work with its formulas and tables drawn, under the box). Symbols and Formula put
-// their text in the field the learner was last writing in: the work's text box, or the final answer's; a table goes in the work's,
-// since the final answer is one line. Nothing typed is ever changed by itself: a symbol, a formula or a table goes in only when the
+// The tools over a written item's text box, beside Speak, and over its final answer's box: Symbols (a searchable picker of symbols to
+// put in at the cursor), Formula (a window where a formula is built as it is drawn, put in as LaTeX between $ signs; also Alt+=), Table
+// (a window of cells, put in as a table block, answer-table.ts) and Preview (the text with its formulas and tables drawn, under the
+// box). Each set of tools puts its text in its own box. Nothing typed is ever changed by itself: a symbol, a formula or a table goes in only when the
 // learner picks it, and each one is a single step that Ctrl+Z takes back. The picker and the windows open in the window the box is in,
 // the app's own or a pop-out.
 import { Eye, Omega, Radical, Table } from "lucide-react";
@@ -17,7 +16,7 @@ import { TableEditor } from "./TableEditor.tsx";
 import { tableSpot, tableText, type TableSpot } from "./table-source.ts";
 import { emptyTable, type AnswerTable } from "../../shared/answer-table.ts";
 
-/** A field the writing tools put text in: the work's text box, or the final answer's one-line box. */
+/** A field the writing tools put text in: the work's text box, or the final answer's box. */
 export type WritingField = HTMLTextAreaElement | HTMLInputElement;
 
 /**
@@ -47,9 +46,9 @@ export interface WritingActions {
 }
 
 interface Props {
-  /** The field the tools put text in: the one the learner was last writing in. */
+  /** The box the tools put symbols and formulas in. */
   field: () => WritingField | null;
-  /** The work's text box, which a table goes in. */
+  /** The box a table goes in: the same box, for the work's tools and the final answer's. */
   workBox: () => HTMLTextAreaElement | null;
   disabled: boolean;
   /** Whether the drawn work shows under the box. */

@@ -2,7 +2,7 @@
 // record. Neither reads a model or changes anything.
 import type { StudyDb } from "../db.ts";
 import { BASIS_LABEL, answersWithCode, sourceLine, type ItemContent } from "../../shared/practice-lists.ts";
-import type { ImageView, ItemScreen, JudgeRecord, PointView, ReferenceState, ResultView, StudyNote, WeakView, WorkView } from "../../shared/practice-item.ts";
+import { HIDDEN_SKILL_TITLE, type ImageView, type ItemScreen, type JudgeRecord, type PointView, type ReferenceState, type ResultView, type StudyNote, type WeakView, type WorkView } from "../../shared/practice-item.ts";
 import type { ConversationOffer } from "../../shared/practice-conversation.ts";
 import { asksFinalAnswer } from "./answer-key.ts";
 import { conversationFor } from "./conversation-records.ts";
@@ -49,6 +49,12 @@ function studyNotes(db: StudyDb, entry: EntryRow): StudyNote[] {
   });
 }
 
+/**
+ * A disguised or mixed rung asks the learner to recognise which method a problem needs, so its problem must not be headed by the skill's
+ * name (Astra's answer-tools consult, 2026-12-18). The skill's name comes back on the result screen, once the work is handed in.
+ */
+const hidesSkill = (kind: string | undefined): boolean => kind === "disguised" || kind === "mixed";
+
 /** The item screen for an opened item. */
 export function itemScreen(db: StudyDb, entry: EntryRow, item: ItemRow): ItemScreen {
   const subject = entry.subject ?? "";
@@ -59,14 +65,17 @@ export function itemScreen(db: StudyDb, entry: EntryRow, item: ItemRow): ItemScr
   // A code box opens with the item's starting file until the user has typed something of their own.
   const starter = item.content.workspace === "code_box" ? (item.content.code?.starter ?? "") : "";
   if (view.code === "" && starter !== "") view.code = starter;
+  const rungs = rungsOf(db, entry.id);
+  const asks = asksFinalAnswer(item.content);
+  const marks = asks && item.content.checks.includes("judge");
   return {
     entryId: entry.id,
     itemId: item.id,
     subject,
-    title: entry.title,
+    title: hidesSkill(rungs.find((r) => r.number === item.rung)?.kind) ? HIDDEN_SKILL_TITLE : entry.title,
     phase: entry.phase,
     rung: entry.rung,
-    rungCount: topRung(rungsOf(db, entry.id)),
+    rungCount: topRung(rungs),
     workspace: item.content.workspace,
     codeAnswer: answersWithCode(item.content),
     where: whereText(item.content.workspace, item.content.url, siteNames(db)(subject)),
@@ -83,8 +92,10 @@ export function itemScreen(db: StudyDb, entry: EntryRow, item: ItemRow): ItemScr
     codeBox: codeBoxView(item.content),
     studyNotes: studyNotes(db, entry),
     offersTicks: offersTicks(item),
-    asksFinalAnswer: asksFinalAnswer(item.content),
-    marksWork: asksFinalAnswer(item.content) && item.content.checks.includes("judge"),
+    asksFinalAnswer: asks,
+    marksWork: marks,
+    handIn: asks ? (item.content.handIn ?? null) : null,
+    showWork: marks ? (item.content.showWork ?? null) : null,
     reveal,
     work: view,
   };

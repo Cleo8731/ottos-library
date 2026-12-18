@@ -26,6 +26,7 @@ import type { CallAttachment } from "../calls/call-types.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { PastAssessment, WriterNote } from "../../shared/review.ts";
 import type { ItemSpec } from "../../shared/practice.ts";
+import { onlyMatrixCells } from "../../shared/final-answer.ts";
 import { ANSWER_KINDS, type AnswerKindName, type Basis, type CodeParts, type ItemContent, type ItemSource } from "../../shared/practice-lists.ts";
 import { compareFinal, isNumericKey } from "./answer-key.ts";
 import { fileSourcesOf, fromText, whereInFile } from "./files-store.ts";
@@ -81,6 +82,14 @@ export const itemOutputSchema = z.object({
     .nullable()
     .default(null)
     .describe("When the item is done in the app (typed, or on paper) and its checks include answer_key: what kind of answer the key is, whether other answers are right too, and the form asked for. The judge reads the learner's final answer by it. Otherwise null."),
+  handIn: text
+    .nullable()
+    .default(null)
+    .describe("When the item is done in the app (typed, or on paper) and its checks include answer_key: how to enter the final answer in the app, in one short line, only where the answer box alone does not make it plain (a matrix, a table, several labelled values). Never a requirement of the subject (that stays in the statement), and never an example that uses this problem's values. Null when nothing needs saying, and for every other item."),
+  showWork: text
+    .nullable()
+    .default(null)
+    .describe("When the item is done in the app and its checks include both answer_key and judge: the part of the method the learner must show besides the final answer, in a short line that the statement also asks for (\"how conservation of energy gives the speed at B\"). Null for every other item."),
   basis: z.enum(WRITER_BASES).describe("What the key rests on: source_solution (the solution the source gave for the problem served as itself), code_run (a value you worked out with run_code in this call, printed as the last line of a run that finished cleanly), tests_passed (the code box's reference solution passed every declared test when you ran exactly these files with run_tests), outside_site (the outside site's own judge checks the work; the item has no key of its own), writer_answer (your own working; it will be shown as 'the writer's answer, not checked'), key_points (open work: the key points are the key)."),
   code: z
     .object({
@@ -151,13 +160,14 @@ export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[
     if (out.answerKey === null || out.answerKey.length === 0) problems.push('answerKey: the item\'s checks include answer_key, so give the answer key.');
   } else if (out.answerKey !== null) problems.push("answerKey: this item has no answer_key check, so answerKey must be null.");
   problems.push(...answerKindProblems(out, ctx));
+  problems.push(...handInProblems(out, ctx));
 
   const allowed = allowedBases(checks, ctx.hasSourceSolution);
   if (!allowed.includes(out.basis)) problems.push(`basis: "${out.basis}" does not fit this item. For its checks (${checks.join(", ")}) use one of: ${allowed.join(", ")}.`);
   // A number, fraction or quantity is something code can work out, so with the tool in this call the writer's own answer is not enough for
   // one (PD-18, PD-19).
   if (out.basis === "writer_answer" && ctx.runs !== undefined && out.answerKey !== null && calculableKey(out.answerKey, out.answerKind?.kind ?? null)) {
-    problems.push('basis: the answer key is a number, a fraction or a quantity, which code can work out. Work it out with run_code in this call and use the basis "code_run". "writer_answer" is only for an answer code cannot work out.');
+    problems.push('basis: the answer key is a number, a fraction, a quantity or a matrix of numbers, which code can work out. Work it out with run_code in this call and use the basis "code_run". "writer_answer" is only for an answer code cannot work out.');
   }
   if (out.basis === "code_run") {
     const claim = checkedClaimProblem(ctx.runs, "basis");
@@ -222,6 +232,9 @@ export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[
  * not: the writer checks those with SymPy where it can, as the brief says, but the key stays its own answer.
  */
 export function calculableKey(key: readonly string[], kind: AnswerKindName | null): boolean {
+  // A matrix of numbers is worked out like a number: its cells by code, and the LaTeX printed from them (Astra's answer-tools consult,
+  // 2026-12-18).
+  if (key.length === 1 && numericGrid(key[0] as string)) return true;
   if (kind === null) return isNumericKey(key);
   if (kind !== "number" && kind !== "quantity" && kind !== "values_in_order" && kind !== "values_any_order") return false;
   return key.every((entry) => {
@@ -229,6 +242,12 @@ export function calculableKey(key: readonly string[], kind: AnswerKindName | nul
     const body = kind === "quantity" ? t.replace(/\s*[A-Za-zµ°Ω][A-Za-z0-9µ°Ω/^·*²³ ]*$/, "") : t;
     return /\d/.test(body) && /^[\d\s.,+\-$/()%]+$/.test(body);
   });
+}
+
+/** Whether a key is one matrix whose every cell is a plain number, a fraction or a sign: "3", "-1", "1/2", "0.25". */
+function numericGrid(entry: string): boolean {
+  const cells = onlyMatrixCells(entry);
+  return cells !== null && cells.flat().every((c) => /\d/.test(c) && /^[+-]?\s*(?:\d+(?:\.\d+)?(?:\s*\/\s*\d+)?|\\[dt]?frac\{-?\d+\}\{\d+\})$/.test(c.replace(/^-\s*/, "-")));
 }
 
 /** Whether the statement is the writer's own: neither a problem's saved words nor a page it was read from. */
@@ -256,56 +275,80 @@ function printedAs(line: string, key: readonly string[]): boolean {
 function printedKeyProblem(runs: CodeRuns, key: readonly string[]): string | null {
   if (runs.lastLines.some((line) => printedAs(line, key))) return null;
   const lines = runs.lastLines.map((l) => (l === "" ? "(nothing)" : `"${l}"`)).join(", ");
-  return `basis: the basis is "code_run", but no run in this call that finished cleanly printed the key "${key.join(", ")}" as its last line (the last lines of your clean runs: ${lines}). Work the answer out from the finished problem's own givens, print it exactly as the learner should type it as the last line, and give that line as the key.`;
+  return `basis: the basis is "code_run", but no run in this call that finished cleanly printed the key "${key.join(", ")}" as its last line (the last lines of your clean runs: ${lines}). Work the answer out from the finished problem's own givens, print it as the last line, and give that line as the key.`;
 }
 
 const WORD_NUMBER: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
 
 /**
- * How many decimal places the last line of a statement asks the final answer to be rounded to, or null when it says nothing plain about it:
- * no such words, two different numbers, significant figures, rounding along the way (each step, every payment), which may be about
- * another value than the final answer, or a least precision ("to at least 2 decimal places"), which a key with more places meets.
+ * How many decimal places the form of a final answer asks it to be rounded to (the writer's answerKind.form, "a decimal rounded to 3
+ * decimal places"), or null when it says nothing plain about it: no such words, two different numbers, significant figures, rounding
+ * along the way (each step, every payment), which may be about another value than the final answer, or a least precision ("to at least 2
+ * decimal places"), which a key with more places meets. Only its last line is read.
  */
-export function statedDecimalPlaces(statement: string): number | null {
-  const last = statement.split("\n").map((l) => l.trim()).filter((l) => l !== "").at(-1) ?? "";
+export function statedDecimalPlaces(form: string): number | null {
+  const last = form.split("\n").map((l) => l.trim()).filter((l) => l !== "").at(-1) ?? "";
   if (/significant|\beach\b|\bevery\b|intermediate|along the way|at least|or more|minimum|at most|or fewer|up to/i.test(last)) return null;
   const found = [...last.matchAll(/\b(\d+|zero|one|two|three|four|five|six)\s+decimal\s+places?\b/gi)].map((m) => WORD_NUMBER[(m[1] as string).toLowerCase()] ?? Number(m[1]));
   return new Set(found).size === 1 ? (found[0] as number) : null;
 }
 
-/** Whether an item asks for a one-line final answer: it is done in the app, typed or on paper, and its checks include the answer key. */
-const asksOneLine = (spec: { workspace: string; checks: readonly string[] }): boolean => (spec.workspace === "text_box" || spec.workspace === "paper") && spec.checks.includes("answer_key");
+/** Whether an item asks for a final answer: it is done in the app, typed or on paper, and its checks include the answer key. */
+const asksFinal = (spec: { workspace: string; checks: readonly string[] }): boolean => (spec.workspace === "text_box" || spec.workspace === "paper") && spec.checks.includes("answer_key");
+
+/** Whether an item asks for a final answer and marks the method too, so the part of the work to show must be named. */
+const marksMethod = (spec: { workspace: string; checks: readonly string[] }): boolean => asksFinal(spec) && spec.checks.includes("judge");
 
 /**
  * The problems with what the writer says the key is (fair judging, the user, 2026-12-18): it is given for an item that asks for a
- * one-line final answer, and several entries, which are all needed in any order, are of the kind that says so. One given for any other
- * item is not kept (contentOf), so it is no problem.
+ * final answer, and several entries, which are all needed in any order, are of the kind that says so. One given for any other item is
+ * not kept (contentOf), so it is no problem.
  */
 function answerKindProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
-  if (!asksOneLine(ctx.spec)) return [];
-  if (out.answerKind == null) return ["answerKind: this item asks for a one-line final answer, so say what kind of answer the key is, whether other answers are right too, and the form asked for."];
+  if (!asksFinal(ctx.spec)) return [];
+  if (out.answerKind == null) return ["answerKind: this item asks for a final answer, so say what kind of answer the key is, whether other answers are right too, and the form asked for."];
   const entries = out.answerKey?.length ?? 0;
   if (entries > 1 && out.answerKind.kind !== "values_any_order") return [`answerKind: the key has ${entries} entries, which means every one is needed, in any order, so its kind is values_any_order. For values in a set order, give one entry, such as (2, 3).`];
   if (entries === 1 && out.answerKind.kind === "values_any_order") return ["answerKind: values_any_order is for a key of several entries, one for each value. Give each value as an entry of its own, or use another kind."];
   return [];
 }
 
-/** The problems with the form of an answer key: the learner can type it on one line, the app's own comparison accepts it, and its precision is the one the statement asks for. */
+/**
+ * The problems with how to hand in the answer and what work to show (the user, 2026-12-18: the submission format apart from the problem):
+ * handIn only for an item that asks for a final answer, and never holding one of the key's values, which would give the answer away;
+ * showWork exactly for an item that asks for a final answer and marks the method too.
+ */
+function handInProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
+  const problems: string[] = [];
+  const handIn = out.handIn ?? null;
+  const showWork = out.showWork ?? null;
+  if (handIn !== null) {
+    if (!asksFinal(ctx.spec)) problems.push("handIn: this item asks for no final answer, so handIn must be null.");
+    else {
+      const shown = (out.answerKey ?? []).map((k) => k.trim()).filter((k) => /\d/.test(k) && handIn.includes(k));
+      if (shown.length > 0) problems.push(`handIn: it shows the key's value "${shown[0]}". Say only how to enter an answer, with an example that uses none of this problem's values, or leave handIn null.`);
+    }
+  }
+  if (marksMethod(ctx.spec) && showWork === null) problems.push("showWork: this item marks the method as well as the final answer, so name the part of the work the learner must show, as the statement asks for it.");
+  if (!marksMethod(ctx.spec) && showWork !== null) problems.push("showWork: this item does not mark the method, so showWork must be null.");
+  return problems;
+}
+
+/** The problems with the form of an answer key: the app's own comparison accepts it, and its precision is the one its form asks for. */
 function keyFormProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   const key = out.answerKey as string[];
-  if (key.some((k) => /[\r\n]/.test(k))) return ["answerKey: an entry has a line break. The learner types the final answer on one line, so give each value as one line of plain text."];
   const typed = key.join(", ");
   if (compareFinal({ workspace: "text_box", checks: ["answer_key"], answerKey: key, answerKind: out.answerKind ?? null }, typed, false) !== "right") {
     return [`answerKey: the app cannot match your own key, typed as "${typed}". Check its punctuation and separators. For several values in any order, give one entry for each value, with no comma, semicolon or "and" inside an entry; for an ordered answer, give one entry.`];
   }
   const ws = ctx.spec.workspace;
   if (!writesOwn(ctx) || (ws !== "text_box" && ws !== "paper") || key.length !== 1) return [];
-  const places = statedDecimalPlaces(out.statement);
+  const places = statedDecimalPlaces(out.answerKind?.form ?? "");
   const value = (key[0] as string).trim();
   if (places === null || !/^[+-]?\d+(?:\.\d+)?$/.test(value)) return [];
   const written = value.includes(".") ? (value.split(".")[1] as string).length : 0;
   if (written === places) return [];
-  return [`answerKey: the key "${value}" has ${written} decimal ${written === 1 ? "place" : "places"}, but the statement's last line asks for ${places}. Work out the rounded result and write the key with ${places} decimal ${places === 1 ? "place" : "places"}${places > 0 ? ", keeping a trailing zero where there is one" : ""}.`];
+  return [`answerKey: the key "${value}" has ${written} decimal ${written === 1 ? "place" : "places"}, but its form asks for ${places}. Work out the rounded result and write the key with ${places} decimal ${places === 1 ? "place" : "places"}${places > 0 ? ", keeping a trailing zero where there is one" : ""}.`];
 }
 
 /** The output shape for one item. */
@@ -420,11 +463,14 @@ Do this as you write. The learner gets the finished problem and the worked refer
 
 ## A final answer
 - The answer key is only for an item whose checks include answer_key; otherwise it is null. It is a value, the complete set of values asked for, or a short exact answer, each as a plain string.
-- An item done in the app (typed, or on paper) whose checks include answer_key asks the learner for a one-line final answer, which the app checks against the key. In a problem you write, end the statement with a line of its own that says exactly what to type in that box. For a numerical final answer, say where it matters which unit, how to round it and whether to type the unit. Say "decimal places" or "significant figures", never only "places" or "digits". Say whether to round only at the end or at each step, and how to round an exact half where that changes the answer. Never show an example answer that uses this problem's values.
-- Give the key in exactly the form the learner is asked to type. Usually ask for the number alone, in a stated unit. Write a number with a decimal point where needed, without grouping commas, and to the full precision asked for, trailing zeros included (12.30 for 2 decimal places). When finding or giving the unit is part of the work, keep that.
-- Several entries in the key mean that every one is needed, in any order: ask for them separated by commas. Never put other spellings or other forms of one answer in separate entries. For an ordered answer (a point, a sequence) give one entry and say its plain-text form, such as (x, y). Use a short exact answer only where the learner can tell which word or notation to give.
+- An item done in the app (typed, or on paper) whose checks include answer_key asks the learner for a final answer, which the app checks against the key. The learner gives it on a tab of its own, apart from the problem, in a box that takes several lines, formulas, tables and matrices.
+- The statement is the problem as it would stand on a sheet of paper: what is given, what to find, and every requirement of the subject that the answer must meet. For a numerical final answer, say where it matters which unit and how to round it. Say "decimal places" or "significant figures", never only "places" or "digits". Say whether to round only at the end or at each step, and how to round an exact half where that changes the answer. The statement never says how to type or enter the answer in the app.
+- handIn says how to enter the answer in the app, in one short line, only where the box alone does not make it plain: a matrix, a table or several labelled values. Use a neutral example that shares nothing with this problem ("Enter a matrix with Formula or Table."). It never adds a requirement: the judge takes any clear way of entering the right answer. Leave it null for a number, a quantity, a word or a formula.
+- Give the key in the form the problem asks for. Usually ask for a number in a stated unit. Write a number with a decimal point where needed, without grouping commas, and to the full precision asked for, trailing zeros included (12.30 for 2 decimal places). When finding or giving the unit is part of the work, keep that.
+- Several entries in the key mean that every one is needed, in any order. Never put other spellings or other forms of one answer in separate entries. For an ordered answer (a point, a sequence) give one entry in the plain form a person would write it, such as (2, 3). For a matrix or a table give one entry in LaTeX (a bmatrix or an array). Use a short exact answer only where the learner can tell which word or notation to give.
 - The app accepts the key's answer written another correct way (1/2 for 0.5, 2x + x^2 for x^2 + 2x, 5 m/s for 18 km/h) unless the statement asks for one form: then an answer in another form is wrong. So say the form only where it matters to the work (a rounding, a unit, expanded or factorised, an order), and say it plainly.
-- In answerKind, say what kind of answer the key is, whether the problem has other right answers, and the form the statement asks for (null when any correct form is right). Say several is true only for a problem that asks for one of several right answers, and say so in the statement ("Give one prime number between 10 and 20"). Then check that your key meets every condition the statement sets. A problem you write otherwise has exactly one right answer: rule out any answer you did not intend.
+- In answerKind, say what kind of answer the key is, whether the problem has other right answers, and the form the statement asks for (null when any correct form is right). The form holds only requirements of the subject that the statement sets; how the app enters an answer (its boxes, separators, line breaks) is never a form. Say several is true only for a problem that asks for one of several right answers, and say so in the statement ("Give one prime number between 10 and 20"). Then check that your key meets every condition the statement sets. A problem you write otherwise has exactly one right answer: rule out any answer you did not intend.
+- When the checks include both answer_key and judge, the problem marks part of the method as well as the final answer: a part a correct answer could leave unshown, such as a derivation, a justification or a check the problem asks for. Ask for that part in the statement, name the same part in showWork, and tie the key points to it. For any other item showWork is null, and the learner hands in the finished answer once, with any working optional.
 
 ## The reference and the key points
 - The reference is a worked solution. Start from the problem's givens. Show what suggests each main step, how to carry it out and why it works. Show one sound approach through to the result asked for. A check of the answer may follow the working.
@@ -444,7 +490,7 @@ Do this as you write. The learner gets the finished problem and the worked refer
 ## What the key rests on (the basis)
 Every item names what its key rests on. Use the one the request allows that says what you actually did:
 - source_solution: the problem is served as itself and its source gave the solution. Check that the solution answers this very problem and part, with these givens and this figure. Give it as the reference, and take any key from it in the form the problem asks for.
-- code_run: you worked the answer out with run_code in this call. When the key is a number, a fraction, a quantity or a set of numbers and you have run_code, use this basis: compute an exact answer exactly (Python's fractions module for a fraction), and a rounded one at full precision before rounding where the problem says. Write code that takes the inputs from the finished problem, with its units and conventions, and works the answer out from them, keeping enough precision and rounding where the problem says. Never write code that only prints the answer you chose. Print the complete key exactly as the learner should type it (several entries joined by a comma and a space) as the last line of a run that finishes cleanly: code checks that the key is that line. Then compare the code's inputs and steps with the statement and the reference.
+- code_run: you worked the answer out with run_code in this call. When the key is a number, a fraction, a quantity or a set of numbers and you have run_code, use this basis: compute an exact answer exactly (Python's fractions module for a fraction), and a rounded one at full precision before rounding where the problem says. Write code that takes the inputs from the finished problem, with its units and conventions, and works the answer out from them, keeping enough precision and rounding where the problem says. Never write code that only prints the answer you chose. Print the complete key exactly as you give it (several entries joined by a comma and a space) as the last line of a run that finishes cleanly: code checks that the key is that line. A matrix of numbers is worked out the same way: compute its entries, then print the LaTeX of the matrix from them, on one line. Then compare the code's inputs and steps with the statement and the reference.
 - tests_passed: for a code box item, the reference solution passed every declared test in run_tests in this call, with exactly the files you give.
 - outside_site: the checks include outside_verdict. The site decides whether the work is right, and the item has no key of its own. Base the reference and any key points on the actual problem and its constraints.
 - writer_answer: the answer rests on your own working. Use it for an answer code cannot work out and print (a short exact conclusion, a diagnosis, an example in words), for an expression or an equation, or for any answer when you have no run_code. For an expression or an equation, when run_code offers Python with SymPy, check your key with it: simplify the difference between your key and an expression you derive another way, or put values in, or check that an equation's solutions satisfy it. Establish what forces the answer and what rules out the strongest rival. Know whether the answer is possible, must be true, is the only one, or is the best by a stated measure, and make the question ask for that. For a number without run_code, check it against the givens by another relation, a bound or another check that could show a mistake: reading the same working again is not a check. If a problem you write still allows an answer you did not intend, change it before you give a key. For a problem that asks for one of several right answers, check that your example meets every condition. The learner is told this answer is the writer's, not checked.
@@ -491,13 +537,13 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
   if ((s.workspace === "text_box" || s.workspace === "paper") && s.checks.includes("answer_key")) {
     parts.push(
       s.checks.includes("judge")
-        ? "- The learner types a one-line final answer, which the app checks against your answer key, and the judge reads their working too."
-        : "- The learner types a one-line final answer, which the app checks against your answer key. Showing their working is optional.",
+        ? "- The learner gives a final answer on its own tab, which the app checks against your answer key, and the judge marks the part of their working named in showWork."
+        : "- The learner gives a final answer on its own tab, which the app checks against your answer key. Their working is optional, so showWork is null.",
     );
     parts.push(
       fixed
         ? "- The problem's own words stay as they are. Give the key for the answer those words ask for, in the form they ask for."
-        : '- End the statement with a line of its own that says exactly what to type in that box, for example "Enter the balance in dollars as a number only, rounded to 2 decimal places at the end."',
+        : "- The statement holds the problem and its requirements, and never how to enter the answer in the app: that goes in handIn, only where the box does not make it plain.",
     );
   }
   if (input.recipeReason !== null) parts.push(`- Why the skill is practised this way: ${input.recipeReason}`);
@@ -816,7 +862,9 @@ function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { s
     keyPoints: out.keyPoints,
     costs: out.costs,
     answerKey: out.answerKey,
-    ...(out.answerKind == null || !asksOneLine(plan.spec) ? {} : { answerKind: out.answerKind }),
+    ...(out.answerKind == null || !asksFinal(plan.spec) ? {} : { answerKind: out.answerKind }),
+    ...(out.handIn == null || !asksFinal(plan.spec) ? {} : { handIn: out.handIn }),
+    ...(out.showWork == null || !marksMethod(plan.spec) ? {} : { showWork: out.showWork }),
     code,
     // Only an outside item's report asks for its answer; the field says whether that answer is code.
     ...(plan.spec.workspace === "outside_site" && out.codeAnswer !== null ? { codeAnswer: out.codeAnswer } : {}),

@@ -106,6 +106,36 @@ test("code compares several values entry by entry, in the key's order, or in any
   assert.equal(compareFinal(keyed(["2", "3"], anyOrder), "2", false), "judge", "a value missing");
   assert.equal(compareFinal(keyed(["1.0", "1.04"], anyOrder), "1.04, 1.0", false), "right");
   assert.equal(compareFinal(keyed(["1", "2"], null), "2, 1", false), "right", "an item from before the kinds was told any order");
+  // A number with its thousands marked is one value, never the values its commas part.
+  assert.equal(compareFinal(keyed(["1", "0"], anyOrder), "1,000", false), "judge", "1,000 is not the values 1 and 0");
+  assert.equal(compareFinal(keyed(["1000", "5"], anyOrder), "1000, 5", false), "right");
+});
+
+test("line breaks in a final answer count: an answer on lines matches a key on lines, and never a key on one line for sure", () => {
+  const text = { kind: "text", several: false, form: null } as const;
+  assert.equal(compareFinal(keyed(["1 2\n3 4"], text), "1 2\n3 4", false), "right");
+  assert.equal(compareFinal(keyed(["1 2\n3 4"], text), "  1  2 \n\n 3 4\n", false), "right", "spaces at the ends and empty lines do not count");
+  assert.equal(compareFinal(keyed(["1 2 3 4"], text), "1 2\n3 4", false), "judge", "the judge reads an answer set out on lines");
+});
+
+test("the item screen hides the skill's name on a disguised or mixed rung, and gives the line on entering the answer and the work to show", async () => {
+  const m = await keyedItem(["answer_key", "judge"]);
+  try {
+    const entry = entryByKey(db(m.r), "cd", "two-pointers")!;
+    const item = itemById(db(m.r), m.itemId)!;
+    db(m.r).prepare("UPDATE practice_items SET content = json_set(content, '$.handIn', 'Enter a matrix with Formula or Table.', '$.showWork', 'how the pointers meet') WHERE id = ?").run(m.itemId);
+    let screen = itemScreen(db(m.r), entry, itemById(db(m.r), m.itemId)!);
+    assert.deepEqual([screen.title, screen.handIn, screen.showWork], [entry.title, "Enter a matrix with Formula or Table.", "how the pointers meet"]);
+    db(m.r).prepare("UPDATE practice_rungs SET kind = 'disguised' WHERE entry_id = ? AND number = ?").run(entry.id, item.rung);
+    screen = itemScreen(db(m.r), entry, itemById(db(m.r), m.itemId)!);
+    assert.equal(screen.title, "Practice problem");
+    // An item that does not mark the method shows no work to show, whatever its content holds.
+    db(m.r).prepare("UPDATE practice_items SET content = json_set(content, '$.checks', json('[\"answer_key\"]')) WHERE id = ?").run(m.itemId);
+    screen = itemScreen(db(m.r), entry, itemById(db(m.r), m.itemId)!);
+    assert.deepEqual([screen.handIn, screen.showWork], ["Enter a matrix with Formula or Table.", null]);
+  } finally {
+    m.r.dispose();
+  }
 });
 
 test("code calls a final answer wrong only for two plain numbers to the same places on a problem with one right number answer and no work", () => {
@@ -153,12 +183,14 @@ test("Submit refuses an empty final answer, and refuses no shown work when the m
   try {
     m.d.saveWork(m.itemId, { code: "Some working." });
     const noAnswer = await m.d.submit(m.itemId);
-    assert.deepEqual(noAnswer, { ok: false, reason: "Write your final answer in the box beside Submit.", saved: false });
+    assert.deepEqual(noAnswer, { ok: false, reason: "Give your final answer first, on the Final answer tab.", saved: false });
     m.d.saveWork(m.itemId, { code: "", finalAnswer: "   " });
     assert.equal((await m.d.submit(m.itemId)).ok, false, "spaces are no answer");
     m.d.saveWork(m.itemId, { finalAnswer: "1157.63" });
     const noWork = await m.d.submit(m.itemId);
     assert.deepEqual(noWork, { ok: false, reason: "Show your work too: this problem is marked on how you got the answer as well as the answer.", saved: false });
+    db(m.r).prepare("UPDATE practice_items SET content = json_set(content, '$.showWork', 'how the yearly interest builds up.') WHERE id = ?").run(m.itemId);
+    assert.deepEqual(await m.d.submit(m.itemId), { ok: false, reason: "Show your work too: this problem marks how the yearly interest builds up.", saved: false });
     assert.equal(judgeCalls(m.r), 0);
     assert.equal(attemptsOf(db(m.r), entryByKey(db(m.r), "cd", "two-pointers")!.id).length, 0);
   } finally {
@@ -423,6 +455,13 @@ test("the judge's request has a section for the final answer, and the brief says
     assert.match(right, /wentWrong empty/);
     assert.doesNotMatch(judgePrompt(ctx, "reference_only"), /FINAL ANSWER/);
     assert.match(JUDGE_BRIEF, /final answer/);
+    assert.match(JUDGE_BRIEF, /How the app let the learner enter the answer is never part of the form/);
+    // The part of the work the problem marks, and the line on entering the answer, which is a help and never a form.
+    assert.doesNotMatch(right, /The problem asks the learner to show/);
+    db(m.r).prepare("UPDATE practice_items SET content = json_set(content, '$.showWork', 'how the interest builds up', '$.handIn', 'Enter the amount alone.') WHERE id = ?").run(m.itemId);
+    const named = judgePrompt(itemContext(db(m.r), m.itemId)!, "judge");
+    assert.match(named, /The problem asks the learner to show, besides the final answer: how the interest builds up/);
+    assert.match(named, /How the app asked for the answer to be entered \(a help, never a requirement of form\): Enter the amount alone\./);
   } finally {
     m.r.dispose();
   }
@@ -530,6 +569,9 @@ test("a hint is shown the final answer the learner has typed so far, marked as n
   }
 });
 
-test("the item writer is told to end a keyed in-app statement by saying what form the final answer takes", () => {
-  assert.match(PRACTICE_WRITER_BRIEF, /final answer[^\n]*unit, how to round it/);
+test("the item writer keeps the subject's requirements in the statement and how to enter the answer apart, in handIn", () => {
+  assert.match(PRACTICE_WRITER_BRIEF, /For a numerical final answer, say where it matters which unit and how to round it\./);
+  assert.match(PRACTICE_WRITER_BRIEF, /The statement never says how to type or enter the answer in the app\./);
+  assert.match(PRACTICE_WRITER_BRIEF, /handIn says how to enter the answer in the app[^\n]*It never adds a requirement/);
+  assert.match(PRACTICE_WRITER_BRIEF, /how the app enters an answer \(its boxes, separators, line breaks\) is never a form/);
 });

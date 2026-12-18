@@ -1,4 +1,4 @@
-// The answer key (PD-5 check 1, fair judging: the user, 2026-12-18): what code may settle alone of a learner's one-line final answer.
+// The answer key (PD-5 check 1, fair judging: the user, 2026-12-18): what code may settle alone of a learner's final answer.
 // Code is sure only of the answer that is the key as written, or the same plain number to the same decimal places; it calls an answer
 // wrong only for two plain numbers that differ, on a problem with one right answer and no work shown. Every other answer goes to the
 // judge, which decides it by meaning (`judge.ts`).
@@ -26,8 +26,8 @@ export interface FinalAnswerItem {
 }
 
 /**
- * Whether an item asks the learner for a one-line final answer, compared alone with the key: it is answered in the app by typing or on
- * paper, its checks include the answer key, and it has a key. The work (typed text, handwriting, photos) is then "show your work".
+ * Whether an item asks the learner for a final answer, compared alone with the key: it is answered in the app by typing or on paper, its
+ * checks include the answer key, and it has a key. The work (typed text, handwriting, photos) is then "show your work".
  */
 export function asksFinalAnswer(content: FinalAnswerItem): boolean {
   return (content.workspace === "text_box" || content.workspace === "paper") && content.checks.includes("answer_key") && content.answerKey !== null && content.answerKey.length > 0;
@@ -38,10 +38,21 @@ export function asksFinalAnswer(content: FinalAnswerItem): boolean {
 /** What code says of a final answer: right or wrong when it is sure, and otherwise that the judge decides. */
 export type FinalByCode = "right" | "wrong" | "judge";
 
-/** The text compared for a sure match: trimmed, with each run of spaces made one space. Nothing else changes: capitals, marks and words count. */
+/**
+ * The text compared for a sure match: each line trimmed, each run of spaces in a line made one space, and empty lines left out. The line
+ * breaks that stay count, since in some answers a line carries meaning (a row, a step), so an answer split over lines never matches a key
+ * on one line for sure: the judge reads it. Nothing else changes: capitals, marks and words count.
+ */
 function exact(text: string): string {
-  return text.trim().replace(/\s+/g, " ");
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\s+/g, " "))
+    .filter((line) => line !== "")
+    .join("\n");
 }
+
+/** A plain number whose thousands are marked with commas ("1,000", "12,345.6"): one value, never values parted by its commas. */
+const GROUPED_NUMBER = /^[+-]?\$?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
 
 /**
  * A plain decimal number as code compares it, or null for anything else: a sign, digits (thousands may be marked with commas), and a
@@ -87,7 +98,7 @@ export function compareFinal(content: FinalAnswerItem, finalAnswer: string, work
   } else {
     // Several values: in the key's order always; in any order unless the kind says the order matters (an item from before the kinds was
     // told "in any order"). An empty entry ("2,,3") is kept, so it never matches.
-    const given = answer.split(SEPARATOR).map((g) => g.trim());
+    const given = GROUPED_NUMBER.test(answer) ? [answer] : answer.split(SEPARATOR).map((g) => g.trim());
     const anyOrder = kind === null || kind.kind === "values_any_order";
     const same = (a: string, k: string): boolean => sureSame(a, k, numeric);
     if (given.length === key.length && (given.every((g, i) => same(g, key[i] as string)) || (anyOrder && pairsUpWith(given, key, same)))) return "right";

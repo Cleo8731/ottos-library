@@ -29,7 +29,7 @@ export const recipeSchema = z.object({
   checks: z
     .array(z.enum(CHECKS))
     .min(1)
-    .describe("How the work is judged: answer_key (on text_box or paper: a one-line final answer checked against the key by its meaning; alone it counts only the final answer, with judge the working is marked too), tests (the user's code run against tests in a container; needs code_box), outside_verdict (the outside site's own verdict, which the user passes on; needs outside_site), judge (a model scores the work against key points), ticks (the user ticks which key points their work had; only where nothing else can read the work, such as paper)."),
+    .describe("How the work is judged: answer_key (on text_box or paper: a final answer, given on a tab of its own, checked against the key by its meaning; alone it counts only the final answer, with judge a named part of the working is marked too), tests (the user's code run against tests in a container; needs code_box), outside_verdict (the outside site's own verdict, which the user passes on; needs outside_site), judge (a model scores the work against key points), ticks (the user ticks which key points their work had; only where nothing else can read the work, such as paper)."),
   codeLanguage: z.string().nullable().describe("The language of the code box, by its id (for example python), when workspaces has code_box; otherwise null."),
   microphone: z.boolean().describe("True when the user may speak the answer into the text box (needs text_box)."),
   sources: z.array(z.string()).describe("The addresses of the sources (from your sources list) whose problems the items come from. Empty when the app writes every problem itself."),
@@ -362,8 +362,8 @@ export function step2Problems(answer: { entries: readonly AnswerEntry[] }, ctx: 
         if (item.workspace === "code_box" && !item.checks.includes("tests")) problems.push(`${at}: an item done in the code box is checked by tests, so its checks must include "tests".`);
         if (item.checks.includes("outside_verdict") && item.workspace !== "outside_site") problems.push(`${at}: the check "outside_verdict" needs the workspace outside_site.`);
         if (item.checks.includes("ticks") && item.workspace !== "paper") problems.push(`${at}: the check "ticks" needs the workspace paper (the work stays on paper and the learner ticks the reference's key points).`);
-        // A key is read only beside a one-line final answer, which only text_box and paper ask for (fair judging).
-        if (item.checks.includes("answer_key") && item.workspace !== "text_box" && item.workspace !== "paper") problems.push(`${at}: the check "answer_key" needs the workspace text_box or paper, where the learner types a one-line final answer.`);
+        // A key is read only beside a final answer given in the app, which only text_box and paper ask for (fair judging).
+        if (item.checks.includes("answer_key") && item.workspace !== "text_box" && item.workspace !== "paper") problems.push(`${at}: the check "answer_key" needs the workspace text_box or paper, where the learner gives a final answer in the app.`);
         if (item.origin === "bank") {
           const row = item.bank === null ? undefined : ctx.bank.get(item.bank);
           if (item.bank === null || row === undefined) problems.push(`${at}: "bank" must name a problem key from the bank list; "${item.bank ?? ""}" is not one.`);

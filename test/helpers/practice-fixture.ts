@@ -107,8 +107,10 @@ export function goodItem(over: Answer = {}): Answer {
     costs: null,
     codeAnswer: null,
     answerKey: null,
-    // What the key is, for an item that asks for a one-line final answer; the app keeps it only for such an item.
+    // What the key is, for an item that asks for a final answer; the app keeps it only for such an item.
     answerKind: { kind: "number", several: false, form: null },
+    handIn: null,
+    showWork: null,
     basis: "key_points",
     code: null,
     ...over,

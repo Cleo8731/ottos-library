@@ -330,7 +330,7 @@ export class PracticeDoing {
 
   /**
    * Submit, for an item answered in the app: the work (typed text, handwritten pages, photos and files) is saved before any call. An item with an
-   * answer key asks for a one-line final answer, compared alone with the key by code (all or nothing); the work is then the work shown, which
+   * answer key asks for a final answer, compared alone with the key by code (all or nothing); the work is then the work shown, which
    * the judge reads for where it first went wrong when the answer is wrong, and for key points when the item's checks list the judge
    * (PD-5, PD-27). A code box item with tests has them run on its code, every test, hidden ones too: a test
    * that fails is "not yet" at once, with no model asked; with every test passed, the judge reads the approach when the item's checks list
@@ -346,9 +346,9 @@ export class PracticeDoing {
     const typed = (w?.code ?? "").trim() !== "";
     const photos = isWritten(c.workspace) && (w?.images.length ?? 0) > 0;
     if (asksFinalAnswer(c)) {
-      if ((w?.finalAnswer ?? "").trim() === "") return { ...failed("Write your final answer in the box beside Submit."), saved: false };
+      if ((w?.finalAnswer ?? "").trim() === "") return { ...failed("Give your final answer first, on the Final answer tab."), saved: false };
       // A problem marked on how the answer was reached needs the way shown; one marked on its answer alone may be submitted with no work.
-      if (c.checks.includes("judge") && !typed && !photos) return { ...failed("Show your work too: this problem is marked on how you got the answer as well as the answer."), saved: false };
+      if (c.checks.includes("judge") && !typed && !photos) return { ...failed(c.showWork != null ? `Show your work too: this problem marks ${c.showWork.replace(/[.]$/, "")}.` : "Show your work too: this problem is marked on how you got the answer as well as the answer."), saved: false };
     } else if (!typed && !photos) return { ...failed(c.workspace === "paper" ? "Write your work on the pad, type it or upload a photo or file of it first." : c.workspace === "text_box" ? "Type your answer, write it on the pad or upload a photo or file of it first." : "Type your answer first."), saved: false };
     if (hasTests(c) && !typed) return { ...failed("Write your code first."), saved: false };
     patchWork(this.o.db, itemId, { reportedAt: timestamp(this.clock()), judgeFailure: null }, this.o.clock);

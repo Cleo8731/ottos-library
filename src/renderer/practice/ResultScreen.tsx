@@ -23,6 +23,7 @@ import { resultChangedAway, resultSeen } from "./judged.ts";
 import { TestResults } from "./TestResults.tsx";
 import { WorkText } from "./WorkText.tsx";
 import { FormulaText } from "./FormulaText.tsx";
+import { standsAsBlock } from "../../shared/final-answer.ts";
 import { itemFigures } from "../../shared/figures.ts";
 import { FiguresOf } from "../figures/FiguresOf.tsx";
 import "./item.css";
@@ -323,15 +324,33 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
           then, for a wrong answer with work shown, where the judge found the work first went wrong. */}
       {result.finalAnswer !== null && (
         <div className={`item-final-result ${result.keyMatched === true ? "hit" : result.keyMatched === false ? "missed" : ""}`.trim()}>
-          <p>
-            You answered <strong className="item-final-text">{result.finalAnswer.trim() === "" ? "nothing" : <FormulaText text={result.finalAnswer} inline />}</strong>
-            {result.keyMatched === true && result.finalWhy === null && ", which matches the key."}
-            {(result.keyMatched === false || result.finalWhy !== null) && result.answerKey !== null && (
-              <>
-                . The key is <strong className="item-final-text"><FormulaText text={result.answerKey.join(", ")} inline /></strong>.
-              </>
-            )}
-          </p>
+          {standsAsBlock(result.finalAnswer) || (result.answerKey !== null && standsAsBlock(result.answerKey.join(", "))) ? (
+            // An answer or key of several lines, or a matrix or a table, stands on lines of its own under its name.
+            <dl className="item-final-blocks">
+              <dt>You answered</dt>
+              <dd className="item-final-text">
+                <FormulaText text={result.finalAnswer} />
+              </dd>
+              {(result.keyMatched === false || result.finalWhy !== null) && result.answerKey !== null && (
+                <>
+                  <dt>The key</dt>
+                  <dd className="item-final-text">
+                    <FormulaText text={result.answerKey.join(", ")} />
+                  </dd>
+                </>
+              )}
+            </dl>
+          ) : (
+            <p>
+              You answered <strong className="item-final-text">{result.finalAnswer.trim() === "" ? "nothing" : <FormulaText text={result.finalAnswer} inline />}</strong>
+              {result.keyMatched === true && result.finalWhy === null && ", which matches the key."}
+              {(result.keyMatched === false || result.finalWhy !== null) && result.answerKey !== null && (
+                <>
+                  . The key is <strong className="item-final-text"><FormulaText text={result.answerKey.join(", ")} inline /></strong>.
+                </>
+              )}
+            </p>
+          )}
           {result.finalWhy !== null && <LessonMarkdown text={`The judge found it ${result.keyMatched === true ? "right" : "wrong"}: ${result.finalWhy}`} />}
         </div>
       )}

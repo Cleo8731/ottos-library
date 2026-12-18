@@ -249,23 +249,39 @@
   margin-top: 0;
 }
 
-/* The final answer box (an item with an answer key): its name, then a one-line box. In a narrow window the name hides and the box says it. */
-.item-final {
-  display: flex;
-  align-items: center;
+/* The final answer given, while another tab than Final answer is open (an item with an answer key): its name, then the answer in short,
+   in a field's frame, since pressing it opens the answer to change it. In a narrow window the name hides. */
+.item-final-chip {
+  display: inline-flex;
+  align-items: baseline;
   gap: 8px;
-  margin: 0;
+  box-sizing: border-box;
+  max-width: 20rem;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+  color: var(--ink);
+  font: inherit;
+  line-height: 38px;
+}
+
+.item-final-chip:hover {
+  border-color: var(--blue-edge);
+}
+
+.item-final-chip > .item-final-name {
+  flex: none;
   font-weight: 600;
 }
 
-.item-final input {
-  box-sizing: border-box;
-  width: 13rem;
-  height: 40px;
-  padding: 0 12px;
-  /* The label's weight is for its name only: the answer typed in the box is plain text. */
-  font-weight: 400;
+.item-final-short {
+  min-width: 0;
+  overflow: hidden;
   font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @container (max-width: 820px) {
@@ -802,6 +818,25 @@
 .item-final-result > p,
 .item-final-result > .lesson-prose > p {
   margin: 0;
+}
+
+/* An answer or a key that needs lines of its own: each under its name, in the small label face. */
+.item-final-blocks {
+  margin: 0;
+}
+
+.item-final-blocks > dt {
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+.item-final-blocks > dd {
+  margin: 2px 0 0;
+}
+
+.item-final-blocks > dd + dt {
+  margin-top: var(--s3);
 }
 
 /* The judge's reason under the answer and the key, when the judge decided the final answer. */

@@ -176,7 +176,8 @@ export const FINAL_ANSWER_RULES = `- The answer key is your reference, not the o
 - When you are not sure the final answer is right, it is wrong. An answer that cannot be read or whose meaning is unclear is wrong. So is a hedged answer, even one that names a single value ("probably 6", "6?"), and one that offers competing answers where the problem asks for one ("x = 2 or x = 3"). A problem that asks for several values (both roots of an equation) needs all of them, and only them. There is no third verdict.
 - Take the problem as clear and its key as right. A final answer whose value differs from the key's is wrong, unless the problem has several right answers and it is another of them, or the problem allows more precision than the key shows ("to at least 2 decimal places") and the answer rounds to the key.
 - Decide from the final answer alone. Work that reaches the right answer does not make a wrong final answer right, and a mistake in the work does not make a right final answer wrong.
-- Words around the answer do not matter ("The area is 3.14 cm²" for 3.14) unless they change what it says or the problem asked for the number alone and the words are the unit it did not ask for.`;
+- Words around the answer do not matter ("The area is 3.14 cm²" for 3.14) unless they change what it says or the problem asked for the number alone and the words are the unit it did not ask for.
+- How the app let the learner enter the answer is never part of the form: a matrix as LaTeX, as a table or as rows, values parted by commas or by lines, a formula drawn or typed. Any clear way of writing the right answer is right.`;
 
 export const JUDGE_BRIEF = `You are the judge in a personal study app. A learner worked on one practice problem. You read their work beside the problem's key points and say which points the work covers.
 
@@ -243,6 +244,8 @@ export function judgePrompt(ctx: ItemContext, mode: JudgeMode, skills: readonly 
     parts.push("", heading, work.code.trim() === "" ? (typedInApp ? "(nothing typed)" : "(none pasted)") : asTyped(work.code));
     if (final !== undefined) {
       const marked = c.checks.includes("judge");
+      if (marked && c.showWork != null) parts.push("", `The problem asks the learner to show, besides the final answer: ${c.showWork}`);
+      if (c.handIn != null) parts.push("", `How the app asked for the answer to be entered (a help, never a requirement of form): ${c.handIn}`);
       parts.push("", "THE LEARNER'S FINAL ANSWER", work.finalAnswer.trim(), "", "THE ANSWER KEY", ...keyLines(c));
       if (final.byCode === "right") parts.push("", "Code found the final answer is the key's answer, so it is right. Leave finalAnswer null and wentWrong empty, and judge the work shown by the key points.");
       else {

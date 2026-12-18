@@ -200,7 +200,7 @@ const problemsOf = (o: ItemOutput, c: ItemCheckContext): string => checkItemOutp
 test("the item's checks: its key rests on what its checks allow, a clean run backs a worked-out value, and an outside page is read in the call", () => {
   assert.equal(problemsOf(out(), ctx()), "");
   // An answer-key check needs a key and a basis for it; the writer's own answer is allowed and is shown as not checked.
-  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
+  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key"] } });
   assert.match(problemsOf(out(), keyed), /answerKey: the item's checks include answer_key/);
   assert.match(problemsOf(out({ answerKey: ["4"] }), keyed), /basis: "key_points" does not fit/);
   assert.equal(problemsOf(out({ answerKey: ["4"], basis: "writer_answer" }), keyed), "");
@@ -671,7 +671,7 @@ test("a problem whose figure cannot be drawn is written once more without one", 
 // ---- What a key must be: printed by its code, typed on one line, matched by the app, to the precision asked ---------------------
 
 test("a code_run key is the last line some clean run of the call printed; order and spaces around commas do not matter, digits do", () => {
-  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
+  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key"] } });
   const ran = (...lines: string[]): CodeRuns => {
     const runs = new CodeRuns();
     runs.attempted = lines.length;
@@ -688,20 +688,32 @@ test("a code_run key is the last line some clean run of the call printed; order 
   assert.match(problemsOf(withKey(["1157.63"]), { ...keyed, runs: ran("") }), /\(nothing\)/);
 });
 
-test("a key the learner cannot type on one line, or that the app cannot match as typed, is sent back", () => {
-  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
+test("a key the app cannot match as written is sent back; a key of several lines is kept, since a final answer may have lines", () => {
+  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key"] } });
   const mine = (answerKey: string[]) => out({ answerKey, basis: "writer_answer" });
-  assert.match(problemsOf(mine(["x = 1\ny = 2"]), keyed), /an entry has a line break/);
+  assert.equal(problemsOf(mine(["x = 1\ny = 2"]), keyed), "");
+  assert.equal(problemsOf(mine(["$\\begin{bmatrix} 1 & 0 \\\\ 0 & 1 \\end{bmatrix}$"]), keyed), "", "a matrix in LaTeX is one entry");
   assert.match(problemsOf(mine(["2,3", "4"]), keyed), /the app cannot match your own key, typed as "2,3, 4"/);
-  assert.match(problemsOf(mine(["x = 1\ry = 2"]), keyed), /an entry has a line break/, "a lone carriage return too");
   assert.equal(problemsOf(mine(["(2,3)"]), keyed), "", "an ordered answer is one entry");
   assert.equal(problemsOf(mine(["salt and pepper"]), keyed), "", "one entry may hold any words");
 });
 
-test("an item that asks for a one-line final answer says what kind of answer its key is, and several entries are values in any order", () => {
-  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
+test("how to enter the answer is kept apart from the problem, never gives a key's value away, and the work to show is named exactly when it is marked", () => {
+  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key"] } });
+  const marked = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
+  const item = (over: Record<string, unknown>) => out({ answerKey: ["12"], basis: "writer_answer", ...over });
+  assert.equal(problemsOf(item({ handIn: "Enter a matrix with Formula or Table." }), keyed), "");
+  assert.match(problemsOf(item({ handIn: "Type 12 in the box." }), keyed), /handIn: it shows the key's value "12"/);
+  assert.match(problemsOf(out({ handIn: "Type it in." }), ctx()), /handIn: this item asks for no final answer/);
+  assert.match(problemsOf(item({}), marked), /showWork: this item marks the method as well as the final answer/);
+  assert.equal(problemsOf(item({ showWork: "how the halving gives the count" }), marked), "");
+  assert.match(problemsOf(item({ showWork: "the steps" }), keyed), /showWork: this item does not mark the method/);
+});
+
+test("an item that asks for a final answer says what kind of answer its key is, and several entries are values in any order", () => {
+  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key"] } });
   const item = (answerKey: string[], answerKind: unknown) => out({ answerKey, answerKind, basis: "writer_answer" });
-  assert.match(problemsOf(item(["4"], null), keyed), /answerKind: this item asks for a one-line final answer/);
+  assert.match(problemsOf(item(["4"], null), keyed), /answerKind: this item asks for a final answer, so say what kind/);
   assert.equal(problemsOf(item(["4"], { kind: "number", several: false, form: null }), keyed), "");
   assert.match(problemsOf(item(["2", "3"], { kind: "number", several: false, form: null }), keyed), /the key has 2 entries.*values_any_order/);
   assert.equal(problemsOf(item(["2", "3"], { kind: "values_any_order", several: false, form: null }), keyed), "");
@@ -711,18 +723,21 @@ test("an item that asks for a one-line final answer says what kind of answer its
   assert.equal(problemsOf(out({ answerKind: null }), ctx()), "");
 });
 
-test("a key's decimal places are the ones the statement's last line asks for, when it says so plainly", () => {
-  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
-  const asked = "A deposit of $1,000 earns 5% a year, added once a year, for 3 years. What is the balance?\nEnter the balance in dollars as a number only, rounded to 2 decimal places at the end.";
-  const item = (answerKey: string[], statement = asked) => out({ statement, answerKey, basis: "writer_answer" });
+test("a key's decimal places are the ones its form asks for, when it says so plainly", () => {
+  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key"] } });
+  const asked = "A deposit of $1,000 earns 5% a year, added once a year, for 3 years. What is the balance in dollars, rounded to 2 decimal places at the end?";
+  const form = "a number in dollars, rounded to 2 decimal places at the end";
+  const item = (answerKey: string[], f: string | null = form) => out({ statement: asked, answerKey, answerKind: { kind: "number", several: false, form: f }, basis: "writer_answer" });
   assert.equal(problemsOf(item(["1157.63"]), keyed), "");
-  assert.match(problemsOf(item(["1157.6"]), keyed), /the key "1157\.6" has 1 decimal place, but the statement's last line asks for 2/);
-  assert.match(problemsOf(item(["1158"]), keyed), /has 0 decimal places, but the statement's last line asks for 2/);
-  // Not checked: a problem served in its own words, significant figures, rounding along the way, several values, words.
+  assert.match(problemsOf(item(["1157.6"]), keyed), /the key "1157\.6" has 1 decimal place, but its form asks for 2/);
+  assert.match(problemsOf(item(["1158"]), keyed), /has 0 decimal places, but its form asks for 2/);
+  // Not checked: a problem served in its own words, a form that says nothing of it, significant figures, rounding along the way,
+  // several values, words.
   assert.equal(problemsOf(item(["1157.6"]), { ...keyed, servesSaved: true }), "");
-  assert.equal(problemsOf(item(["1157.6"], asked.replace("2 decimal places", "5 significant figures")), keyed), "");
-  assert.equal(problemsOf(item(["36"], `${asked.split("\n")[0]}\nRound each payment to 2 decimal places, and enter how many payments there are.`), keyed), "");
-  assert.equal(problemsOf({ ...item(["1157.6", "2"]), answerKind: { kind: "values_any_order", several: false, form: null } }, keyed), "");
+  assert.equal(problemsOf(item(["1157.6"], null), keyed), "");
+  assert.equal(problemsOf(item(["1157.6"], form.replace("2 decimal places", "5 significant figures")), keyed), "");
+  assert.equal(problemsOf(item(["36"], "the number of payments, each rounded to 2 decimal places"), keyed), "");
+  assert.equal(problemsOf({ ...item(["1157.6", "2"]), answerKind: { kind: "values_any_order", several: false, form } }, keyed), "");
   assert.equal(problemsOf(item(["about a thousand"]), keyed), "");
   assert.deepEqual(
     ["to two decimal places.", "to 3 decimal places", "to 1 decimal place.", "to the nearest cent.", "2 decimal places, or 3 decimal places", "Line one: 2 decimal places.\nLast line."].map(statedDecimalPlaces),
@@ -768,15 +783,17 @@ test("the request names the bases the item may use, whether run_code is there, a
   const withTool = practiceWriterPrompt(input, NO_FIGURES, true);
   assert.match(withTool, /- The basis to use: code_run or writer_answer\./);
   assert.match(withTool, /- You have run_code in this call\./);
-  assert.match(withTool, /and the judge reads their working too\./);
-  assert.match(withTool, /- End the statement with a line of its own that says exactly what to type in that box/);
+  assert.match(withTool, /and the judge marks the part of their working named in showWork\./);
+  assert.match(withTool, /- The statement holds the problem and its requirements, and never how to enter the answer in the app: that goes in handIn/);
+  const unmarked = practiceWriterPrompt({ ...input, spec: { ...input.spec, checks: ["answer_key"] } }, NO_FIGURES, true);
+  assert.match(unmarked, /Their working is optional, so showWork is null\./);
   const without = practiceWriterPrompt(input, NO_FIGURES, false);
   assert.match(without, /- The basis to use: writer_answer\./);
   assert.match(without, /- There is no run_code in this call, so the key rests on your own working\./);
-  // A problem kept in its own words keeps them: no new last line, and no new figure.
+  // A problem kept in its own words keeps them, and no new figure.
   const fixed = practiceWriterPrompt({ ...input, readFrom: "https://docs.example/list/p1" }, NO_FIGURES, true);
   assert.match(fixed, /- The problem's own words stay as they are\. Give the key for the answer those words ask for/);
-  assert.doesNotMatch(fixed, /End the statement with a line of its own/);
+  assert.doesNotMatch(fixed, /The statement holds the problem and its requirements/);
   assert.match(fixed, /FIGURES\nThe problem keeps its own material\. Ask for no new figure\./);
   // It ends by asking for the problem to be read beside the working and the key.
   assert.match(withTool, /read the problem the learner will get beside your working and your key, and correct anything that disagrees\. Then give the finished item by calling write_practice_item once\.$/);

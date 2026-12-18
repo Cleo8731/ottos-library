@@ -88,6 +88,19 @@ export interface ItemContent {
    * answer, and several values in its key may come in any order, as the writer was told then.
    */
   answerKind?: AnswerKind | null;
+  /**
+   * For an item that asks for a final answer: how to enter it in the app, where the answer's own box does not make that plain (the user,
+   * 2026-12-18: the part about the submission format is kept apart from the problem). It holds only the app's way of entering the answer,
+   * never a requirement of the subject (a rounding or a unit stays in the statement). Absent or null when nothing needs saying, and in an
+   * item written before the field.
+   */
+  handIn?: string | null;
+  /**
+   * For an item that asks for a final answer and marks the method too (its checks include the judge): the part of the work the learner
+   * must show, in a short line ("how conservation of energy gives the speed"). Absent or null for any other item, and in an item written
+   * before the field (it then asks for the work in general words).
+   */
+  showWork?: string | null;
   code: CodeParts | null;
   /** For an item that is, or is modelled on, a problem of the user's own files: where it came from. Absent in an item written before practice files. */
   source?: ItemSource | null;

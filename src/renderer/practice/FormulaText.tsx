@@ -3,6 +3,9 @@
 // table). A formula KaTeX cannot draw, such as one still being typed, shows its own LaTeX in the error colour, so the learner sees where
 // it breaks. A table's cells are drawn the same way, each on its own.
 import katex from "katex";
+// KaTeX's chemistry extension draws \ce{...} (a formula, a reaction) here, in a final answer and in the problem's own text, which shares
+// this copy of KaTeX (Astra's answer-tools consult, 2026-12-18).
+import "katex/contrib/mhchem";
 import { useMemo, type ReactElement } from "react";
 import type { AnswerTable } from "../../shared/answer-table.ts";
 import { learnerPieces, type Piece } from "../../shared/markdown-dollars.ts";

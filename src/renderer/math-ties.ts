@@ -11,6 +11,9 @@
 // with its citation numbers (lesson-markdown-plugins.ts, cite-keep), so it does not wrap: it runs past the edge only in a column
 // narrower than itself (a 229-pixel formula, at column widths up to 246 pixels). Letting it wrap there put the numbers alone on the
 // next line at 31 of the widths, the fault cite-keep exists to stop.
+// Every Markdown text that draws formulas (a lesson, a note, a source, a problem's statement) loads this file, so KaTeX's chemistry
+// extension is loaded here for all of them: \ce{...} draws a formula or a reaction (Astra's answer-tools consult, 2026-12-18).
+import "katex/contrib/mhchem";
 import type { Element, ElementContent, Root as HtmlRoot } from "hast";
 import type { Parent, Root, RootContent } from "mdast";
 

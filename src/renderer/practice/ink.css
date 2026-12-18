@@ -35,6 +35,39 @@
   color: var(--ink);
 }
 
+/* Final answer, first in the row and always there (the user, 2026-12-18): its mark and name in blue, the colour of what the app asks of
+   the user, so it reads at a glance as the one answer the problem asks for. A hairline parts it from the three tabs of the work. Its
+   state tag says Empty until an answer is given. */
+.item-final-tab,
+.item-final-tab:hover:not(:disabled),
+.item-final-tab[aria-selected="true"] {
+  color: var(--blue);
+}
+
+.item-final-tab > svg {
+  align-self: center;
+}
+
+/* The tag stands in the line of the name without making the tab taller, so the row does not move when it goes. */
+.item-final-tab > .tag {
+  align-self: center;
+  margin-block: -4px;
+  margin-left: 2px;
+}
+
+.item-final-tab + .item-work-tab {
+  position: relative;
+}
+
+.item-final-tab + .item-work-tab::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  bottom: 11px;
+  left: calc(var(--s5) / -2);
+  border-left: 1px solid var(--hair-strong);
+}
+
 /* How much a tab holds ("2 pages", "1 photo"), so work on the hidden tab is never forgotten when the user submits. */
 .item-work-count {
   color: var(--ink-2);
@@ -534,17 +567,60 @@
   scrollbar-gutter: stable;
 }
 
-/* A final answer that holds a formula, drawn under the work: its name in the small label face, then the answer. */
-.work-preview-final {
+/* ---- The Final answer tab: how to enter the answer, the answer's box with its tools, its drawn preview, and the work, folded ---- */
+
+/* The item's line on how to enter the answer in the app, apart from the problem (the user, 2026-12-18), in the face of the line that
+   says what the work is for on the other tabs. */
+.item-hand-in {
+  flex: none;
+  margin: 2px 0 8px;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+/* The answer's box starts about two lines tall and grows with what is written, up to about half the pane; past that it scrolls inside. */
+.item-answer.item-written > .item-tab-final > textarea.written.item-final-box {
+  flex: none;
+  min-height: 4.5rem;
+  max-height: 45%;
+  field-sizing: content;
+  overflow-y: auto;
+  resize: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.item-tab-final > .writing-tools {
+  flex: none;
+}
+
+.item-tab-final > .work-preview {
+  flex: none;
   margin: var(--s2) 0 0;
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--well);
 }
 
-.work-preview-final:first-child {
-  margin-top: 0;
+/* The work typed on Text box, to read while answering: folded, unless the problem marks the method, and in a quiet well that scrolls
+   inside past a few lines, with its scroll bar in a lane of its own. */
+.item-final-work {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: var(--s4) 0 0;
 }
 
-.work-preview-final > .label {
-  margin-right: var(--s2);
+.item-final-work > .lesson-prose {
+  min-height: 0;
+  margin: var(--s2) 0 0;
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--well);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 /* The symbol picker: a search that stays at the top over the groups, each a row of symbols that wraps; the groups scroll under it,

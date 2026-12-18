@@ -577,7 +577,7 @@ test("a PDF's problem is shown as plain text: its dollar signs, stars and line b
 
 // ---- Variants: a number is worked out by running code ----------------------------------------------------------------
 
-const numericSpec = (over: Partial<ItemCheckContext["spec"]> = {}): ItemCheckContext["spec"] => ({ origin: "written", bank: null, name: null, url: null, like: "A variant with new numbers.", insight: "Notice the order.", varies: null, modelledOn: "exam-q1", workspace: "text_box", checks: ["answer_key", "judge"], ...over });
+const numericSpec = (over: Partial<ItemCheckContext["spec"]> = {}): ItemCheckContext["spec"] => ({ origin: "written", bank: null, name: null, url: null, like: "A variant with new numbers.", insight: "Notice the order.", varies: null, modelledOn: "exam-q1", workspace: "text_box", checks: ["answer_key"], ...over });
 const ctxOf = (over: Partial<ItemCheckContext> = {}): ItemCheckContext => ({ spec: numericSpec(), readFrom: null, hasSourceSolution: false, codeLanguage: null, reads: new PageReads(), runs: undefined, ...over });
 const out = (over: Answer = {}): ItemOutput => goodItem({ answerKey: ["11"], ...over }) as unknown as ItemOutput;
 const problemsFor = (o: ItemOutput, c: ItemCheckContext): string => checkItemOutput(o, c).join(" | ");
@@ -595,7 +595,7 @@ test("a number's key is worked out by running code: the basis is accepted only w
   assert.match(problemsFor(out({ basis: "code_run" }), ctxOf({ runs: failed })), /none of the code you ran/);
   assert.match(problemsFor(out({ basis: "code_run" }), ctxOf({ runs: new CodeRuns() })), /did not run any code/);
   // A number is something code can work out, so the writer's own answer is refused when the tool was offered.
-  assert.match(problemsFor(out({ basis: "writer_answer" }), ctxOf({ runs: clean })), /the answer key is a number, a fraction or a quantity, which code can work out/);
+  assert.match(problemsFor(out({ basis: "writer_answer" }), ctxOf({ runs: clean })), /the answer key is a number, a fraction, a quantity or a matrix of numbers, which code can work out/);
   // Without a checking container there is no run: the writer's own answer stands, shown as not checked.
   assert.equal(problemsFor(out({ basis: "writer_answer" }), ctxOf({ runs: undefined })), "");
   assert.match(problemsFor(out({ basis: "code_run" }), ctxOf({ runs: undefined })), /did not run any code/);
@@ -608,6 +608,11 @@ test("a number's key is worked out by running code: the basis is accepted only w
   assert.equal(calculableKey(["x^2 + 2x"], "expression"), false);
   assert.equal(calculableKey(["2√3"], "number"), false);
   assert.equal(calculableKey(["about a thousand"], "number"), false);
+  // A matrix of numbers is worked out by code too, whatever kind it is said to be; one with a letter in it, or with words around it, is not.
+  assert.equal(calculableKey(["$\\begin{bmatrix} 3 & -2 \\\\ -1 & 5 \\end{bmatrix}$"], "text"), true);
+  assert.equal(calculableKey(["\\left[\\begin{array}{rr|r} 1 & 1/2 & \\frac{3}{4} \\\\ 0 & 1 & -2 \\end{array}\\right]"], "text"), true);
+  assert.equal(calculableKey(["$\\begin{bmatrix} a & 0 \\\\ 0 & 1 \\end{bmatrix}$"], "expression"), false);
+  assert.equal(calculableKey(["$A = \\begin{bmatrix} 1 \\end{bmatrix}$"], "text"), false);
   // A served problem with the file's solution rests on that solution only.
   assert.match(problemsFor(out({ basis: "code_run" }), ctxOf({ hasSourceSolution: true, runs: clean })), /does not fit/);
   assert.equal(problemsFor(out({ basis: "source_solution" }), ctxOf({ hasSourceSolution: true, runs: clean })), "");
@@ -624,7 +629,7 @@ test("a variant of a bank problem is written like any item: its new number comes
   const keyed = (): Answer => goodItem({ statement: "A sorted list holds 4,000 numbers. At most how many comparisons does a halving search need? Give the number.", answerKey: ["12"], basis: "code_run" });
   const spec = (r: PracticeRig) => {
     const e = entryByKey(db(r), "cd", "two-pointers")!;
-    db(r).prepare("UPDATE practice_rungs SET items = ? WHERE entry_id = ?").run(JSON.stringify([{ origin: "written", bank: null, name: null, url: null, like: "A variant of the bank problem with a longer list.", insight: "Notice the order.", varies: null, modelledOn: "exam-q1", workspace: "text_box", checks: ["answer_key", "judge"] }]), e.id);
+    db(r).prepare("UPDATE practice_rungs SET items = ? WHERE entry_id = ?").run(JSON.stringify([{ origin: "written", bank: null, name: null, url: null, like: "A variant of the bank problem with a longer list.", insight: "Notice the order.", varies: null, modelledOn: "exam-q1", workspace: "text_box", checks: ["answer_key"] }]), e.id);
     db(r).prepare("UPDATE practice_items SET state = 'withdrawn' WHERE entry_id = ? AND state IN ('written', 'served', 'started')").run(e.id);
     return e.id;
   };

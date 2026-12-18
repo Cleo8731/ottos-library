@@ -6,14 +6,15 @@
 // hint aimed at what the user wrote). The right pane is the workspace: the code box (CodeBox), the text box, pad and files (WrittenBox),
 // the reference to tick for a design kept on paper (SketchReveal), or for an outside item the report (ReportForm). The bar
 // (the user, 2026-12-10) holds Report at its left (a problem that is broken) and, together at its right, Skip (I already know this, or Too hard, I
-// give up), an item's final answer box, and the workspace's own Submit or Finish; Report and Skip each open a small window
+// give up), an item's final answer in short (while its Final answer tab is not open), and the workspace's own Submit or Finish; Report
+// and Skip each open a small window
 // (ItemWindows.tsx). Teach me is not here: it appears on the result screen after Give up.
 // Each pane can be popped out into a window of its own and brought back (PopOutPane.tsx); the side left behind takes the whole width, under
 // a line that says where the other side is.
 // Hints the user asked for are kept with the attempt, so they are listed again when the item reopens.
 // Everything the user types is kept as they go, so leaving the item and coming back finds it as it was.
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import type { HintRecord, ItemScreen, Reveal } from "../../shared/practice-item.ts";
+import { HIDDEN_SKILL_TITLE, type HintRecord, type ItemScreen, type Reveal } from "../../shared/practice-item.ts";
 import { SquareArrowOutUpRight } from "lucide-react";
 import { BarSlotProvider } from "../BottomBar.tsx";
 import { FoldSummary } from "../Fold.tsx";
@@ -307,7 +308,7 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
             })}
           </div>
         )}
-        <PopOutPane side="problem" className="item-side" place={`practice/item/${item.itemId}`} popOut={popOuts.problem} title={`${item.title}: the problem`} what="the problem" onPopOut={() => popOut("problem")} onBringBack={() => bringBack("problem")}>
+        <PopOutPane side="problem" className="item-side" place={`practice/item/${item.itemId}`} popOut={popOuts.problem} title={item.title === HIDDEN_SKILL_TITLE ? "The problem" : `${item.title}: the problem`} what="the problem" onPopOut={() => popOut("problem")} onBringBack={() => bringBack("problem")}>
           <>
             <h2 className="item-title">{item.title}</h2>
 
@@ -426,7 +427,7 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
           </>
         </PopOutPane>
 
-        <PopOutPane side="work" className="item-work" popOut={popOuts.work} title={`${item.title}: your work`} what="your work" withBar onPopOut={() => popOut("work")} onBringBack={() => bringBack("work")}>
+        <PopOutPane side="work" className="item-work" popOut={popOuts.work} title={item.title === HIDDEN_SKILL_TITLE ? "Your work" : `${item.title}: your work`} what="your work" withBar onPopOut={() => popOut("work")} onBringBack={() => bringBack("work")}>
           {item.workspace === "code_box" && <CodeBox item={item} onFinished={onFinished} />}
           {(item.workspace === "text_box" || item.workspace === "paper") && reveal === null && <WrittenBox item={item} onFinished={onFinished} onRevealed={setReveal} />}
           {reveal !== null && <SketchReveal itemId={item.itemId} reveal={reveal} initial={item.work.ticks} onFinished={onFinished} />}
