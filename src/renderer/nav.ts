@@ -156,6 +156,31 @@ export function noteGesture(): void {
 export function openView(view: View, how: Opening): void {
   const now = here();
   if (view === now.view && now.at === "") return;
+  if (view !== now.view && askToLeave(() => showView(view, how))) return;
+  showView(view, how);
+}
+
+/** The page shown has a check to run before the user leaves it (Settings, with changes not applied): `go` leaves, once it may. */
+let leaveCheck: ((go: () => void) => boolean) | null = null;
+
+/**
+ * Sets the check the page shown runs before the user leaves it for another page, by the side bar, Back or Forward. It returns true
+ * when it took the move over, to run `go` itself once the user has answered, or never. Returns the way to take the check away.
+ */
+export function setLeaveCheck(check: (go: () => void) => boolean): () => void {
+  leaveCheck = check;
+  return () => {
+    if (leaveCheck === check) leaveCheck = null;
+  };
+}
+
+/** True when the page's check took the move over. */
+function askToLeave(go: () => void): boolean {
+  return leaveCheck !== null && leaveCheck(go);
+}
+
+function showView(view: View, how: Opening): void {
+  const now = here();
   const first = view === now.view;
   const last = lastAt.get(view);
   const place = { view, at: first ? "" : (last ?? "") };
@@ -210,11 +235,18 @@ function move(by: -1 | 1): void {
 }
 
 export function goBack(): void {
-  move(-1);
+  step(-1);
 }
 
 export function goForward(): void {
-  move(1);
+  step(1);
+}
+
+/** A move back or forward that leaves the page shown asks the page's check first. */
+function step(by: -1 | 1): void {
+  const to = entries[index + by];
+  if (to !== undefined && to.view !== here().view && askToLeave(() => move(by))) return;
+  move(by);
 }
 
 /** Runs `then` each time the user moves back or forward, before the page changes. Returns the way to stop. */

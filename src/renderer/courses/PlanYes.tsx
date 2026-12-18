@@ -37,6 +37,7 @@ import { formatDay } from "../goals/format-day.ts";
 import { PracticeChoice } from "../practice/PracticeChoice.tsx";
 import { useSubjectPractice } from "../practice/usePractice.ts";
 import { RefineArea } from "./RefineArea.tsx";
+import { DEPTH_TIP } from "./depth-tip.tsx";
 import "./plan-yes.css";
 
 interface Props {
@@ -114,12 +115,13 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
   const unticked = concepts.filter((c) => !c.dropped && c.split !== null && !c.split.ticked).length;
   // What the yes writes: the concepts kept that the Library does not have yet, less the splits the user unticked, and the additions ticked.
   const kept = concepts.filter((c) => !c.dropped && c.existingNote === null).length - unticked + ticked;
-  // The lessons the plan asks for: a concept ticked "Studied before" starts as known, and a note the Library has is not taught again.
-  const lessons = concepts.filter((c) => !c.dropped && !c.studied && c.existingNote === null).length - unticked + ticked;
+  // The lessons the plan asks for: a concept ticked "Studied before" starts as known, and a note the Library has is taught again only by a
+  // lesson that goes deeper, when this course asks more of it than its lessons taught.
+  const lessons = concepts.filter((c) => !c.dropped && !c.studied && (c.existingNote === null || c.deeper)).length - unticked + ticked;
   const refining = plan.refine.stage === "refining";
   // Practice is made of the concepts at Apply depth, and is planned after the yes unless the user switches it off here.
   const practice = useSubjectPractice(subject);
-  const applies = concepts.some((c) => !c.dropped && c.depth === "Apply");
+  const applies = concepts.some((c) => !c.dropped && c.depth === "Apply") || plan.additions.some((a) => a.ticked && a.depth === "Apply");
   const practised = part === "course" && practice !== null && practice.settings.on && applies;
   // The first time the plan is shown, the app chooses how the course is practised: the Practice tab shows the ways it ticked and the
   // sites it added, as settings the user can change (practice/suggest.ts). The main process makes the call once.
@@ -295,25 +297,6 @@ function RefineSummary({ subject, part, refined }: { subject: string; part: Plan
 }
 
 // ---- Parts of a table ------------------------------------------------------------------------------
-
-/** The four depths, for the "?" in the Depth column's head. */
-const DEPTH_TIP = (
-  <>
-    <span className="tip-line">How far the course takes a concept.</span>
-    <span className="tip-line">
-      <b>Reference:</b> you look it up when you need it. Review never asks about it.
-    </span>
-    <span className="tip-line">
-      <b>Recognize:</b> you can say what it is.
-    </span>
-    <span className="tip-line">
-      <b>Understand:</b> you can explain how and why.
-    </span>
-    <span className="tip-line">
-      <b>Apply:</b> you can use it on new problems.
-    </span>
-  </>
-);
 
 function DepthSelect({ title, value, onChange }: { title: string; value: Depth; onChange: (depth: Depth) => void }) {
   return (
@@ -532,7 +515,7 @@ function ConceptRow({ subject, part, concept: c }: { subject: string; part: Plan
         </HoverNote>
         <StateTag state={state} />
       </th>
-      <td className="plan-depth">{!inLibrary && !c.dropped && <DepthSelect title={c.title} value={c.depth} onChange={(depth) => void window.otto.setConceptDepth(subject, c.key, depth, part)} />}</td>
+      <td className="plan-depth">{!c.dropped && <DepthSelect title={c.title} value={c.depth} onChange={(depth) => void window.otto.setConceptDepth(subject, c.key, depth, part)} />}</td>
       <td className="plan-tick">{!c.dropped && <TickBox checked={c.studied} label={`Studied before: ${c.title}`} onChange={(checked) => void window.otto.setConceptStudiedTicked(subject, c.key, checked, part)} />}</td>
       <td className="plan-tick">{!inLibrary && <TickBox checked={c.dropped} label={`Drop ${c.title}`} onChange={(checked) => void window.otto.setConceptDropped(subject, c.key, checked, part)} />}</td>
     </tr>

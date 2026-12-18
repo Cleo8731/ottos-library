@@ -64,6 +64,13 @@
   margin-left: var(--s3);
 }
 
+/* Minutes that cannot be saved say so in red under the box, as a number that cannot be saved does in Settings. */
+.daily-review-time .problem {
+  margin: var(--s2) 0 0;
+  color: var(--bad);
+  font-size: var(--fs-2);
+}
+
 .review-minutes-needed .daily-review-time {
   margin-top: var(--s4);
 }

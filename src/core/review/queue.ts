@@ -269,7 +269,10 @@ export class QuestionQueue {
     }
   }
 
-  /** The pending concept that is due soonest and still needs a question; the others that no longer do are dropped. */
+  /**
+   * The pending concept that is due soonest and still needs a question; the others that no longer do are dropped. A concept whose waiting
+   * question is out of date needs one too: a lesson that goes deeper asks for its next question at the new level as soon as it is finished.
+   */
   private takeNext(): string | undefined {
     if (this.pending.size === 0) return undefined;
     const today = studyDayOf(this.clock());
@@ -278,7 +281,8 @@ export class QuestionQueue {
     let best: { noteId: string; due: string; rank: number } | undefined;
     for (const noteId of [...this.pending]) {
       const c = schedules.get(noteId);
-      if (c === undefined || failed.has(noteId) || currentReviewQuestion(this.o.db, noteId) !== undefined || this.inflight.has(noteId) || this.claimed.has(noteId)) {
+      const waiting = currentReviewQuestion(this.o.db, noteId) !== undefined && outOfDateQuestions(this.o.db, this.o.studyDir, [noteId]).length === 0;
+      if (c === undefined || failed.has(noteId) || waiting || this.inflight.has(noteId) || this.claimed.has(noteId)) {
         this.pending.delete(noteId);
         continue;
       }

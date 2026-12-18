@@ -256,6 +256,7 @@ export function LearnScreen({ start }: LearnProps = {}) {
           lessonId={lesson.lessonId}
           lesson={lesson.lesson}
           byline={lesson.byline}
+          depth={lesson.depth}
           initialAnswers={lesson.answers}
           onFinish={() => void finish(page.noteId, lesson)}
           finishing={finishing}

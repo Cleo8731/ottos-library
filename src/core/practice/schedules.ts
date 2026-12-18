@@ -44,7 +44,7 @@ import { topRung } from "./ladder.ts";
 import { whereText, siteNames } from "./lists.ts";
 import { fakeScheduleAnswer, runScheduleCall, type ScheduleAnswer, type SchedulerEntry, type SchedulerInput } from "./schedule-call.ts";
 import { fewestMinutes, fitDays, minutesDone, studyDaysBefore, unitsOf, wontFitLines, type FitEntry } from "./schedule-fit.ts";
-import { allEntries, rungsOf, sectionRun, type EntryRow } from "./store.ts";
+import { allEntries, rungsOf, sectionRun, skillOpening, type EntryRow } from "./store.ts";
 
 /**
  * The minutes a lesson is counted at when the plan has no estimate for it (a concept that needed no lesson when the plan was made, such
@@ -349,7 +349,7 @@ export class PracticeSchedules {
     const today = studyDayOf(this.clock());
     const learner = learnerContext(db);
     const names = new Map((learner?.subjects ?? []).map((s) => [s.code, s.name]));
-    const started = new Set((db.prepare("SELECT note_id FROM concept_starts").all() as { note_id: string }[]).map((r) => r.note_id));
+    const opening = skillOpening(db);
     const inClass = classCourses(db);
     const siteName = siteNames(db);
     const ideas = new Map<string, string>();
@@ -380,8 +380,9 @@ export class PracticeSchedules {
           return { key, title: need?.title ?? key, entryId: idOfKey.get(`${subject}\u0000${key}`) ?? null, mastered: need?.phase === "mastered" };
         }),
         studiedBefore: e.conceptKey !== null ? (studiedConcepts.get(subject)?.has(e.conceptKey) ?? false) : e.section !== null && (studiedSections.get(subject)?.has(e.section) ?? false),
-        // A course learned in class needs no lessons (the user, 2026-12-07).
-        lessonNeeded: e.kind === "skill" && e.noteId !== null && !started.has(e.noteId) && !inClass.has(subject),
+        // A skill waits for its lesson until it opens, a note taught at a shallower depth for another course for the lesson that takes it to
+        // Apply. A course learned in class needs no lessons (the user, 2026-12-07).
+        lessonNeeded: e.kind === "skill" && e.noteId !== null && !inClass.has(subject) && opening(subject, e.noteId) === null,
         phase: e.phase,
         rung: e.rung,
         rungs: rungs.map((r) => {
@@ -449,7 +450,7 @@ export class PracticeSchedules {
   private fitEntries(plan: StoredPlan, level: GoalLevel): FitEntry[] {
     const db = this.o.db;
     const names = new Map((learnerContext(db)?.subjects ?? []).map((s) => [s.code, s.name]));
-    const started = new Set((db.prepare("SELECT note_id FROM concept_starts").all() as { note_id: string }[]).map((r) => r.note_id));
+    const opening = skillOpening(db);
     const inClass = classCourses(db);
     const byId = new Map(allEntries(db).map((e) => [e.id, e]));
     const out: FitEntry[] = [];
@@ -458,7 +459,7 @@ export class PracticeSchedules {
       if (e === undefined || e.subject === null) continue;
       const rungCount = topRung(rungsOf(db, e.id));
       if (rungCount === 0) continue;
-      const lessonDue = e.kind === "skill" && e.noteId !== null && !started.has(e.noteId) && !inClass.has(e.subject);
+      const lessonDue = e.kind === "skill" && e.noteId !== null && !inClass.has(e.subject) && opening(e.subject, e.noteId) === null;
       out.push({
         entryId: e.id,
         kind: e.kind === "capstone" ? "capstone" : "skill",

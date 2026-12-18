@@ -23,7 +23,7 @@ import { dayNumber } from "../review/days.ts";
 import { afterRating, recallOn, startMemory, type ConceptMemory, type Rating } from "../review/memory.ts";
 import type { WeakNaming } from "../../shared/practice-item.ts";
 import { attemptById, attemptsOf, insertAttempt, insertWord, itemById, markWordUndone, setAttemptAfter, setAttemptChoice, setAttemptWeak, setItemSpare, setItemState, unstart, waitingItem, withdrawWaiting, wordById, type CountedAs } from "./items.ts";
-import { allEntries, entryByKey, entryById, patchEntry, rungsOf, type EntryRow, type TwoPass } from "./store.ts";
+import { allEntries, entryByKey, entryById, patchEntry, rungsOf, skillOpening, type EntryRow, type TwoPass } from "./store.ts";
 import { currentPracticeFit } from "./theta.ts";
 import { memoryFromClimb } from "./upkeep.ts";
 import { topRung } from "./ladder.ts";
@@ -66,9 +66,9 @@ export function atomically<T>(db: StudyDb, change: () => T): T {
 // ---- Joining the New list (PD-8, PD-9) ------------------------------------------------------------------
 
 /**
- * Entries join New: a skill as soon as its concept is started (`concept_starts`), a capstone once every skill it needs is mastered. An
- * entry that has joined stays: a capstone stays open when one of its skills is later sent back down (PD-9). Returns the entries that
- * joined now, so the item writer can write their first items.
+ * Entries join New: a skill once it opens (its concept is started and was taught at Apply, `skillOpening`), on the day it opened, a
+ * capstone once every skill it needs is mastered. An entry that has joined stays: a capstone stays open when one of its skills is later
+ * sent back down (PD-9). Returns the entries that joined now, so the item writer can write their first items.
  */
 export function syncNew(deps: RulesDeps): number[] {
   const { db } = deps;
@@ -76,12 +76,12 @@ export function syncNew(deps: RulesDeps): number[] {
   const today = studyDayOf(clock());
   const waiting = allEntries(db).filter((e) => e.phase === "new" && e.joinedNewDay === null);
   if (waiting.length === 0) return [];
-  const startedOn = new Map((db.prepare("SELECT note_id, study_day FROM concept_starts").all() as { note_id: string; study_day: string }[]).map((r) => [r.note_id, r.study_day]));
+  const opening = skillOpening(db);
   const phaseOf = new Map(allEntries(db).map((e) => [`${e.subject}\u0000${e.key}`, e.phase]));
   const joined: number[] = [];
   for (const e of waiting) {
     let day: string | null = null;
-    if (e.kind === "skill") day = e.noteId === null ? null : (startedOn.get(e.noteId) ?? null);
+    if (e.kind === "skill") day = e.noteId === null || e.subject === null ? null : opening(e.subject, e.noteId);
     else if (e.needs.length > 0 && e.needs.every((k) => phaseOf.get(`${e.subject}\u0000${k}`) === "mastered")) day = today;
     if (day === null) continue;
     patchEntry(db, e.id, { joinedNewDay: day });

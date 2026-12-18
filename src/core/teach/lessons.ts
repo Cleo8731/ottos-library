@@ -26,6 +26,7 @@ import type { Note } from "../../shared/notes.ts";
 import type { LadderOfferPlace } from "../../shared/practice.ts";
 import { aheadPicks, isEligibleNew, nextAfterFinish } from "../../shared/learn-next.ts";
 import { noteHash, readClaims, readSourceText } from "./claims-io.ts";
+import { deepestTaught, type Taught } from "./taught.ts";
 import { SourceStore } from "../sources/store.ts";
 import { openCodeTool, withCodeRules, type CodeChecking } from "../containers/code-tool.ts";
 import type { SourceName } from "../../shared/claim-marks.ts";
@@ -94,26 +95,6 @@ interface LessonRow {
 const ROW_FIELDS = "id, note_id, note_hash, lesson, state, opened_at, answers, author, written_at, course, depth";
 
 type Written = { ok: true; lessonId: number } | { ok: false; message: string };
-
-/** The deepest finished lesson on a note, among those written for a depth. */
-interface Taught {
-  lessonId: number;
-  course: string | null;
-  depth: Depth;
-}
-
-/** The deepest finished lesson on each note that was written for a depth (`noteId` narrows it to one note), by note id. */
-export function deepestTaught(db: StudyDb, noteId?: string): Map<string, Taught> {
-  const rows = db
-    .prepare(`SELECT id, note_id, course, depth FROM lessons WHERE state = 'finished' AND depth IS NOT NULL${noteId === undefined ? "" : " AND note_id = ?"} ORDER BY id`)
-    .all(...(noteId === undefined ? [] : [noteId])) as { id: number; note_id: string; course: string | null; depth: Depth }[];
-  const taught = new Map<string, Taught>();
-  for (const r of rows) {
-    const known = taught.get(r.note_id);
-    if (known === undefined || isDeeper(r.depth, known.depth)) taught.set(r.note_id, { lessonId: r.id, course: r.course, depth: r.depth });
-  }
-  return taught;
-}
 
 /** A concept whose finished lesson a course now needs taken deeper: what was taught, and the course that asks more. */
 interface Owed {
@@ -453,6 +434,7 @@ export class LessonService {
       // A kept lesson holds the name its course had when it was written; the page shows the name that course has now.
       lesson: { ...lesson, subject: courseName(this.deps.db, row.course) ?? this.deps.notes.read(row.note_id)?.subject ?? lesson.subject },
       byline: bylineFromJson(row.author, row.written_at),
+      depth: row.depth,
       answers: JSON.parse(row.answers) as Answers,
     };
   }

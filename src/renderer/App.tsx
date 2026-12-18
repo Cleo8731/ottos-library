@@ -24,7 +24,7 @@ import { ReviewScreen } from "./review/ReviewScreen.tsx";
 import { SettingsScreen } from "./settings/SettingsScreen.tsx";
 import { ThemeScreen } from "./theme/ThemeScreen.tsx";
 import { BackupNotice } from "./BackupNotice.tsx";
-import { SettingsWindow } from "./SettingsWindow.tsx";
+import { ApplyingWindow } from "./applying.tsx";
 import { DropHost } from "./inbox/DropHost.tsx";
 import { FrameButtons } from "./FrameButtons.tsx";
 import { ICON, VIEW_ICON } from "./icons.tsx";
@@ -235,9 +235,10 @@ export function App() {
         </main>
       )}
       {settingsFor !== null && Settings !== undefined && (
-        <SettingsWindow title={`${VIEW_INFO[settingsFor].label} settings`} onClose={() => setSettingsFor(null)}>
+        // A page's settings wait for Apply at the window's foot, and closing it with a change not applied asks first (applying.tsx).
+        <ApplyingWindow title={`${VIEW_INFO[settingsFor].label} settings`} onClose={() => setSettingsFor(null)}>
           <Settings />
-        </SettingsWindow>
+        </ApplyingWindow>
       )}
       {/* Files dropped anywhere on the window are given to a course; the app asks which one when the place does not say. */}
       <DropHost />

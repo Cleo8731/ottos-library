@@ -173,8 +173,8 @@ export function passageChanges(lesson: Lesson, notes: NoteStore): PassageChange[
 
 /** A finished lesson to read again, or null when there is no such finished lesson. */
 export function keptLesson(db: StudyDb, studyDir: string, notes: NoteStore, lessonId: number): KeptLessonView | null {
-  const row = db.prepare("SELECT id, note_id, note_hash, lesson, answers, author, written_at, finished_at, course FROM lessons WHERE id = ? AND state = 'finished'").get(lessonId) as
-    | { id: number; note_id: string; note_hash: string; lesson: string; answers: string; author: string; written_at: string; finished_at: string | null; course: string | null }
+  const row = db.prepare("SELECT id, note_id, note_hash, lesson, answers, author, written_at, finished_at, course, depth FROM lessons WHERE id = ? AND state = 'finished'").get(lessonId) as
+    | { id: number; note_id: string; note_hash: string; lesson: string; answers: string; author: string; written_at: string; finished_at: string | null; course: string | null; depth: Depth | null }
     | undefined;
   if (row === undefined) return null;
   const kept = JSON.parse(row.lesson) as Lesson;
@@ -183,6 +183,7 @@ export function keptLesson(db: StudyDb, studyDir: string, notes: NoteStore, less
   return {
     lesson,
     byline: bylineFromJson(row.author, row.written_at),
+    depth: row.depth,
     answers: JSON.parse(row.answers) as Answers,
     finishedAt: row.finished_at ?? row.written_at,
     lessonId: row.id,
@@ -200,6 +201,7 @@ export function keptReteachUnit(db: StudyDb, notes: NoteStore, reteachId: number
   return {
     lesson: { ...stored.lesson, subject: notes.read(stored.noteId)?.subject ?? stored.lesson.subject },
     byline: r.byline,
+    depth: null,
     answers: r.answers[unit] ?? {},
     finishedAt: finishedAt ?? "",
     lessonId: null,

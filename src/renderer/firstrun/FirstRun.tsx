@@ -17,7 +17,7 @@ import { GoalKindPicker } from "../goals/GoalKind.tsx";
 import { GOALS_MAX, firstRunTooLong } from "../../shared/input-caps.ts";
 import { ProviderPart } from "../providers/Providers.tsx";
 import { ModelsByJob } from "../settings/ModelsByJob.tsx";
-import { SettingsWindow } from "../SettingsWindow.tsx";
+import { ApplyingWindow } from "../applying.tsx";
 import { DAILY_REVIEW_ABOUT, MinutesInput } from "../review/DailyReviewTime.tsx";
 import { SubjectsEditor } from "../subjects/SubjectsEditor.tsx";
 import { WorkButton, WorkError } from "../WorkButton.tsx";
@@ -114,9 +114,9 @@ export function FirstRun({ onDone }: Props) {
             Models by job
           </button>
           {modelsOpen && (
-            <SettingsWindow title="Models by job" size="wide" onClose={() => setModelsOpen(false)}>
+            <ApplyingWindow title="Models by job" size="wide" onClose={() => setModelsOpen(false)}>
               <ModelsByJob heading={false} />
-            </SettingsWindow>
+            </ApplyingWindow>
           )}
         </section>
         <section className="first-part" aria-label="About you">

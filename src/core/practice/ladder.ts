@@ -106,7 +106,7 @@ export function missedItemAwaitingVariant(entry: EntryRow, rungs: readonly RungR
  * The entry's next item, or null when its ladder is not planned. `missed` is the item a variant is due for (`missedItemAwaitingVariant`).
  * `givenElsewhere` holds the bank problems other skills were already given as themselves (`bankGivenElsewhere`): a rung that names one gets
  * a new problem modelled on it, so the user never meets the same problem under two skills. `needsUnstarted` says whether a bank or outside
- * problem also needs a concept the user has not started (`unstartedNeeds`).
+ * problem also needs a concept the user has not learned (`unlearnedNeeds`).
  */
 export function nextItemPlan(
   entry: EntryRow,

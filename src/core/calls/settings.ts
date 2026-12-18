@@ -6,7 +6,7 @@
 import type { StudyDb } from "../db.ts";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import { defaultSetting, groupOfJob, JOB_INFO, limitOf, SETTINGS_JOBS, type JobName, type JobSetting, type SettingsJob } from "./jobs.ts";
-import { isProviderName, type JobGroupId, type JobLimit } from "../../shared/settings.ts";
+import { isProviderName, PROVIDERS, type JobGroupId, type JobLimit } from "../../shared/settings.ts";
 import { EFFORTS, findModel, isEffort, isModelId, MODELS_KNOWN, providerOf, type Effort, type ModelChoice, type Provider } from "./models.ts";
 import { offeredModels } from "./offered.ts";
 
@@ -68,7 +68,7 @@ function currentDefault(db: StudyDb, job: JobName, provider: Provider = defaultP
   return defaultSetting(job, provider, offeredModels(db, provider).models);
 }
 
-/** The model and effort a call for this job runs on now. */
+/** The model and effort a call for this job runs on now. settingsView works the same out for every job, for the screen. */
 export function resolveSetting(db: StudyDb, job: JobName): ResolvedSetting {
   const base = currentDefault(db, job);
   const chosen = savedChoice(db, job) ?? { model: base.model, effort: base.effort };
@@ -90,14 +90,24 @@ export interface JobChoiceView {
   defaultEffort: Effort;
   /** What the chosen model cannot do for this job, or null (limitOf, jobs.ts). */
   limit: JobLimit | null;
+  /** The same for a model of each provider that has a limit for this job, so the screen's tag follows a choice not yet applied. */
+  limitOn: Partial<Record<Provider, JobLimit>>;
 }
 
-export function settingsView(db: StudyDb): JobChoiceView[] {
-  const provider = defaultProvider(db);
+export function settingsView(db: StudyDb, provider: Provider = defaultProvider(db)): JobChoiceView[] {
+  // Under another default provider than the saved one (the table while a change of provider waits for Apply), a job keeps only a
+  // choice of that provider's own models, as setDefaultProvider would leave it.
+  const moving = provider !== defaultProvider(db);
   return SETTINGS_JOBS.map((job) => {
-    const now = resolveSetting(db, job);
     const base = currentDefault(db, job, provider);
-    return { job, ...JOB_INFO[job], group: groupOfJob(job), model: now.model, effort: now.effort, defaultModel: base.model, defaultEffort: base.effort, limit: limitOf(job, now.provider) };
+    const saved = savedChoice(db, job);
+    const now = saved !== undefined && (!moving || providerOf(saved.model) === provider) ? saved : { model: base.model, effort: base.effort };
+    const limitOn: Partial<Record<Provider, JobLimit>> = {};
+    for (const p of PROVIDERS) {
+      const limit = limitOf(job, p);
+      if (limit !== null) limitOn[p] = limit;
+    }
+    return { job, ...JOB_INFO[job], group: groupOfJob(job), model: now.model, effort: now.effort, defaultModel: base.model, defaultEffort: base.effort, limit: limitOf(job, providerOf(now.model)), limitOn };
   });
 }
 

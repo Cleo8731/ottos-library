@@ -28,6 +28,14 @@ export function saveGraphSettings(settings: GraphSettings): GraphSettings {
   return clean;
 }
 
+/**
+ * Shows settings on an open graph without keeping them: the Library settings window's change while it waits for Apply, and the kept
+ * settings again on Discard (applying.tsx).
+ */
+export function showGraphSettings(settings: GraphSettings): void {
+  window.dispatchEvent(new CustomEvent<GraphSettings>(GRAPH_SETTINGS_CHANGED, { detail: sanitizeSettings(settings) }));
+}
+
 /** Puts every setting back to its default and remembers that. */
 export function resetGraphSettings(): GraphSettings {
   return saveGraphSettings({ ...DEFAULT_SETTINGS });

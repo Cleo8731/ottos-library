@@ -30,6 +30,7 @@ const concept = (key: string, extra: Partial<ConceptView> = {}): ConceptView => 
   dropped: false,
   studied: false,
   existingNote: null,
+  deeper: false,
   prerequisites: [],
   neededBy: [],
   fromPages: [],

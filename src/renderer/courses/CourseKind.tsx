@@ -1,9 +1,9 @@
 // "Who teaches this course" in the settings of a course made from the user's pages, after its yes (M27): the app, with lessons (taught
 // from the user's material), or the user's class (learned in class). The user picks it when adding the subject and can change it here. In
 // class, every note is written at once and each concept goes to Review and Practice as soon as its note is written; with the app, each
-// concept waits for its lesson in Learn.
+// concept waits for its lesson in Learn. A change waits for Apply in the settings window (applying.tsx).
 import type { SubjectCourse } from "../../shared/courses.ts";
-import { useWork, WorkError } from "../WorkButton.tsx";
+import { useDraft } from "../applying.tsx";
 import "../subjects/subjects.css";
 
 const CHOICES = [
@@ -19,16 +19,22 @@ const CHOICES = [
   },
 ] as const;
 
-export function CourseKind({ course }: { course: SubjectCourse }) {
-  const work = useWork(`course-kind/${course.code}`);
+export function CourseKind({ course, reload }: { course: SubjectCourse; reload?: () => Promise<void> }) {
+  const [inClass, setInClass, problem] = useDraft(`course/${course.code}/kind`, course.inClass, {
+    name: `Who teaches ${course.name}`,
+    save: async (on) => {
+      await window.otto.setInClass(course.code, on);
+      await reload?.();
+    },
+  });
   if (course.mode !== "course") return null;
   return (
     <section className="settings-window-section" aria-labelledby="course-kind-title">
       <h3 id="course-kind-title">Who teaches this course</h3>
       <div className="mode-choice kind-choice" role="radiogroup" aria-labelledby="course-kind-title">
         {CHOICES.map((c) => (
-          <label key={c.title} className={`mode-option${course.inClass === c.inClass ? " chosen" : ""}`}>
-            <input type="radio" name={`kind-${course.code}`} checked={course.inClass === c.inClass} disabled={work.working} onChange={() => void work.run(() => window.otto.setInClass(course.code, c.inClass))} />
+          <label key={c.title} className={`mode-option${inClass === c.inClass ? " chosen" : ""}`}>
+            <input type="radio" name={`kind-${course.code}`} checked={inClass === c.inClass} onChange={() => setInClass(c.inClass)} />
             <span>
               <b>{c.title}</b>
               <span className="muted">{c.text}</span>
@@ -37,7 +43,7 @@ export function CourseKind({ course }: { course: SubjectCourse }) {
         ))}
       </div>
       <p className="muted studied-help">Moving a course to the app takes back the concepts you have not answered or practised yet: they wait for their lessons again. What you have worked on stays.</p>
-      {work.error !== null && <WorkError>{work.error}</WorkError>}
+      {problem !== null && <p className="settings-problem">{problem}</p>}
     </section>
   );
 }

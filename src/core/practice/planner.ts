@@ -18,6 +18,7 @@ import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { classCourses, learnerContext } from "../learner.ts";
 import { planRow } from "../librarian/state.ts";
+import { conceptsToWrite } from "../librarian/plan.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { Allowed, LadderOfferPlace, LadderOfferState, PracticePlanAnswer, PracticeEdits, PracticeResult, Recipe } from "../../shared/practice.ts";
 import { withdrawUnstarted } from "./items.ts";
@@ -260,7 +261,9 @@ export class PracticePlanner {
     const db = this.o.db;
     const course = planRow(db, subject);
     if (course?.status !== "ready" || course.plan === null) return;
-    if (!course.plan.sections.some((s) => s.concepts.some((c) => c.depth === "Apply"))) return;
+    // The plan as the yes would keep it: the concepts not dropped, at the depths the user chose.
+    const kept = new Map(conceptsToWrite(course.plan, course.edits).map((c) => [c.key, c] as const));
+    if (![...kept.values()].some((c) => c.depth === "Apply")) return;
     if (!practiceWanted(db, subject) || suggestStatus(db, subject) !== null) return;
     const settings = getSettings(db, subject);
     if (settings.updatedAt !== null) return;
@@ -269,7 +272,7 @@ export class PracticePlanner {
     if (learner === null || info === undefined) return;
     const startedAt = startSuggestion(db, subject, this.clock);
     this.changed();
-    const plan = course.plan;
+    const plan = { ...course.plan, sections: course.plan.sections.map((s) => ({ ...s, concepts: s.concepts.flatMap((c) => kept.get(c.key) ?? []) })) };
     this.track(
       runSuggest(this.callDeps(), { learner, subject: info, plan, words: settings.words })
         .then((result) => {

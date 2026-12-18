@@ -79,6 +79,8 @@ export interface LessonView {
   lesson: Lesson;
   /** Who wrote the lesson and when, for the line under its title. */
   byline: Byline;
+  /** The depth the lesson was written for, shown beside its course; null for a note no plan held. */
+  depth: Depth | null;
   /** What the user has answered so far. */
   answers: Answers;
 }
@@ -174,6 +176,8 @@ export interface PassageChange {
 export interface KeptLessonView {
   lesson: Lesson;
   byline: Byline;
+  /** The depth the lesson was written for; null for a re-teach unit or a note no plan held. */
+  depth: Depth | null;
   answers: Answers;
   /** When it was finished, ISO 8601 in UTC. */
   finishedAt: string;

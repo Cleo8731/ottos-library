@@ -2,9 +2,12 @@
 // which every plan and every written text is shaped by. LLM holds every choice about the models: the default provider with each
 // provider's state and sign-in, which model, at what effort, does each job (R12), whether a text names the model that wrote it, and
 // the usage stop. Checking code, Microphone, Advanced, Study record (save and replace the whole study record as a zip) and
-// Installation (the app's version and its updates) are the other tabs. Every change is saved as it is made.
+// Installation (the app's version and its updates) are the other tabs. A change on any tab waits for Apply, at the page's foot
+// (applying.tsx, the user, 2026-12-17); leaving the page with one not applied asks first.
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import { PROVIDER_LABEL, type ProviderName, type UsageCostView, type UsageState } from "../../shared/settings.ts";
+import { Applying, ApplyBar, useApplyScope, useDraft } from "../applying.tsx";
+import { setLeaveCheck } from "../nav.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { effortAfterModelChange, useModelSettings } from "../model-settings.ts";
 import { ProviderPart, providersInUse } from "../providers/Providers.tsx";
@@ -52,20 +55,34 @@ function resetText(iso: string | null): string {
   return `resets ${at.toLocaleString([], sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "long", hour: "numeric", minute: "2-digit" })}`;
 }
 
+/** The two percents of the usage stop as typed. */
+export interface UsageTyped {
+  five: string;
+  weekly: string;
+}
+
+/** Why the typed percents cannot be saved, in the words of the check in plan-usage.ts, or null. */
+export function usageTypedProblem(typed: UsageTyped): string | null {
+  const bad = (text: string): boolean => {
+    const n = Number(text);
+    return text.trim() === "" || !Number.isFinite(n) || n < 1 || n > 100;
+  };
+  if (bad(typed.five)) return "Enter a number from 1 to 100 for the 5-hour window.";
+  if (bad(typed.weekly)) return "Enter a number from 1 to 100 for the weekly windows.";
+  return null;
+}
+
 interface UsageViewProps {
   usage: UsageState;
-  /** What the last save did, in a sentence, or why it was refused. */
-  saved: string | null;
-  problem: string | null;
-  onSave: (fiveHour: number, weekly: number) => void;
+  /** The percents as typed: what waits for Apply, or the saved ones. */
+  typed: UsageTyped;
+  onType: (typed: UsageTyped) => void;
   onReadNow: () => void;
 }
 
 /** The usage stop: its two percents, the newest readings with their reset times, and what one call of each kind uses. */
-export function UsageView({ usage, saved, problem, onSave, onReadNow }: UsageViewProps) {
-  const [five, setFive] = useState(String(usage.limits.fiveHour));
-  const [weekly, setWeekly] = useState(String(usage.limits.weekly));
-  const changed = Number(five) !== usage.limits.fiveHour || Number(weekly) !== usage.limits.weekly;
+export function UsageView({ usage, typed, onType, onReadNow }: UsageViewProps) {
+  const problem = usageTypedProblem(typed);
   // With one provider in use its name is said once, in the heading; with several, each window's line names its own.
   const one = usage.providers.length === 1 ? (usage.providers[0] as ProviderName) : null;
   const unread = usage.providers.filter((p) => !usage.windows.some((w) => w.provider === p) && !usage.problems.some((x) => x.provider === p));
@@ -81,18 +98,15 @@ export function UsageView({ usage, saved, problem, onSave, onReadNow }: UsageVie
       <div className="settings-usage-fields">
         <div className="settings-field">
           <label htmlFor="usage-five">Stop starting new work at (% of the 5-hour window)</label>
-          <input id="usage-five" type="number" min={1} max={100} step="any" value={five} onChange={(e) => setFive(e.target.value)} />
+          <input id="usage-five" type="number" min={1} max={100} step="any" value={typed.five} onChange={(e) => onType({ ...typed, five: e.target.value })} />
         </div>
         <div className="settings-field">
           <label htmlFor="usage-weekly">and at (% of any weekly window)</label>
-          <input id="usage-weekly" type="number" min={1} max={100} step="any" value={weekly} onChange={(e) => setWeekly(e.target.value)} />
+          <input id="usage-weekly" type="number" min={1} max={100} step="any" value={typed.weekly} onChange={(e) => onType({ ...typed, weekly: e.target.value })} />
         </div>
-        <button type="button" className="primary" disabled={!changed} onClick={() => onSave(Number(five), Number(weekly))}>
-          Save
-        </button>
       </div>
       <div className="settings-status" role="status">
-        {problem !== null ? <p className="settings-problem">{problem}</p> : saved !== null ? <p>{saved}</p> : null}
+        {problem !== null && <p className="settings-problem">{problem}</p>}
       </div>
       <h3 className="settings-usage-sub">Your usage now</h3>
       {usage.windows.length > 0 && (
@@ -147,8 +161,18 @@ export function UsageView({ usage, saved, problem, onSave, onReadNow }: UsageVie
 
 function UsageSection() {
   const [usage, setUsage] = useState<UsageState | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const savedTyped: UsageTyped = { five: String(usage?.limits.fiveHour ?? ""), weekly: String(usage?.limits.weekly ?? "") };
+  const [typed, setTyped] = useDraft<UsageTyped>("llm/usage", savedTyped, {
+    name: "Usage stop",
+    same: (a, b) => Number(a.five) === Number(b.five) && Number(a.weekly) === Number(b.weekly) && a.five.trim() !== "" && a.weekly.trim() !== "",
+    invalid: usageTypedProblem,
+    save: async (t) => {
+      const r = await window.otto.saveUsageLimits(Number(t.five), Number(t.weekly));
+      if (!r.ok) return r.reason;
+      setUsage(r.state);
+      return null;
+    },
+  });
   // Which providers the jobs run on decides whose usage is shown, so it is read again when a job moves to another provider.
   const settings = useModelSettings();
   const inUse = settings === null ? "" : providersInUse(settings).join(",");
@@ -156,27 +180,7 @@ function UsageSection() {
     void window.otto.getUsage().then(setUsage);
   }, [inUse]);
   if (usage === null) return null;
-  return (
-    // Keyed by the saved percents, so the fields show what is saved after a save.
-    <UsageView
-      key={`${usage.limits.fiveHour}/${usage.limits.weekly}`}
-      usage={usage}
-      saved={saved}
-      problem={problem}
-      onSave={(fiveHour, weekly) =>
-        void window.otto.saveUsageLimits(fiveHour, weekly).then((r) => {
-          if (!r.ok) {
-            setProblem(r.reason);
-            return;
-          }
-          setProblem(null);
-          setSaved("Saved.");
-          setUsage(r.state);
-        })
-      }
-      onReadNow={() => void window.otto.readUsageNow().then(setUsage)}
-    />
-  );
+  return <UsageView usage={usage} typed={typed} onType={setTyped} onReadNow={() => void window.otto.readUsageNow().then(setUsage)} />;
 }
 
 /** The tabs of Settings, in the row's order. */
@@ -235,7 +239,30 @@ export function SettingsTabRow({ tab, onPick }: { tab: SettingsTab; onPick: (tab
 let lastTab: SettingsTab = "about";
 
 export function SettingsScreen() {
+  return (
+    <Applying name="Settings">
+      <SettingsPage />
+    </Applying>
+  );
+}
+
+/** Leaving the page by the side bar, Back or Forward asks first while a change waits for Apply. */
+function useAskBeforeLeaving(): void {
+  const scope = useApplyScope();
+  const holds = (scope?.changes.length ?? 0) > 0;
+  const leave = scope?.leave;
+  useEffect(() => {
+    if (!holds || leave === undefined) return undefined;
+    return setLeaveCheck((go) => {
+      leave(go);
+      return true;
+    });
+  }, [holds, leave]);
+}
+
+function SettingsPage() {
   const [tab, setTab] = useState<SettingsTab>(lastTab);
+  useAskBeforeLeaving();
 
   const pick = useCallback((next: SettingsTab) => {
     lastTab = next;
@@ -266,6 +293,7 @@ export function SettingsScreen() {
           {tab === "installation" && <InstallationSection />}
           {tab === "log" && <LogSection />}
         </div>
+        <ApplyBar className="bottom-bar" />
       </KeptScroll>
     </main>
   );

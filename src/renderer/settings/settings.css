@@ -535,3 +535,21 @@
 .settings-install-status .settings-problem {
   color: var(--bad);
 }
+
+/* Apply and Discard at the foot of the page (applying.tsx): the panel is a column whose tabs' box takes the room left over, so on a
+   short tab the bar stands at the panel's bottom, as a window's buttons do, and on a long one it stays in view while the tab
+   scrolls under it. No fade over the rows above it: a faded field reads as one that cannot be used. */
+.screen.settings > .panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.screen.settings .settings-tabpanel {
+  flex: 1 0 auto;
+}
+
+.screen.settings .apply-bar {
+  --bar-fade: 0px;
+  margin-top: var(--s5);
+  padding: var(--s3) 0 var(--s4);
+}

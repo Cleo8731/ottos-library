@@ -9,14 +9,15 @@
 // Home (the user, 2026-12-12). Nothing is asked for a provider no job is set to. What each tool said is kept above the pages
 // (lasting.ts), so the three pages show the same state, and show it at once.
 import { TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, type ReactElement } from "react";
 import { PROVIDER_LABEL, PROVIDERS, providerOfModel, TOOL_LABEL, TOOL_SIGN_IN, type ProviderName, type SettingsState, type ToolInfo, type ToolProvider, type ToolState } from "../../shared/settings.ts";
 import type { SignInView } from "../../shared/sign-in.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { SignInCardView } from "../home/SignInCard.tsx";
 import { ICON } from "../icons.tsx";
 import { setLasting, useLasting } from "../lasting.ts";
-import { saveDefaultProvider, takeModelSettings, useModelSettings } from "../model-settings.ts";
+import { useDraft } from "../applying.tsx";
+import { PROVIDER_DRAFT, saveDefaultProvider, takeModelSettings, useModelSettings } from "../model-settings.ts";
 import { ConnectedSignInControls, useSignIn } from "../signin/SignInControls.tsx";
 import { RowState } from "../TableParts.tsx";
 import "../goals/goals.css";
@@ -257,25 +258,28 @@ export function ProviderPart({ waits, headingClass }: PartProps): ReactElement |
   const state = useModelSettings();
   const signIn = useSignIn();
   const { tools, again, recount } = useTools();
-  const [problem, setProblem] = useState<string | null>(null);
-  if (state === null) return null;
-  const inUse = providersInUse(state);
-  const states: Record<ProviderName, ToolState> = { claude: stateOf("claude", signIn, tools), codex: stateOf("codex", signIn, tools), gemini: stateOf("gemini", signIn, tools) };
-  const pick = (provider: ProviderName): void => {
-    setProblem(null);
-    void saveDefaultProvider(provider).then((result) => {
-      if (!result.ok) setProblem(result.reason);
+  // In Settings the choice waits for Apply, before the jobs' own changes (applying.tsx); on the welcome page it is saved at once.
+  const [provider, pick, problem] = useDraft<ProviderName>(PROVIDER_DRAFT, state?.defaultProvider ?? "claude", {
+    name: "Provider",
+    order: 0,
+    save: async (p) => {
+      const result = await saveDefaultProvider(p);
       // The jobs moved, so what each tool lacks for them is counted again.
       recount();
-    });
-  };
+      return result.ok ? null : result.reason;
+    },
+  });
+  if (state === null) return null;
+  // The banners say what the jobs need as they run now; a waiting change of provider shows in the table under it.
+  const inUse = providersInUse(state);
+  const states: Record<ProviderName, ToolState> = { claude: stateOf("claude", signIn, tools), codex: stateOf("codex", signIn, tools), gemini: stateOf("gemini", signIn, tools) };
   return (
     <>
       <h2 className={headingClass}>
         Provider
         <HelpTip label="About: the provider" tip={PROVIDER_ABOUT} />
       </h2>
-      <ProviderChoiceView value={state.defaultProvider} states={states} inUse={inUse} onPick={pick} />
+      <ProviderChoiceView value={provider} states={states} inUse={inUse} onPick={pick} />
       {problem !== null && (
         <p className="provider-problem" role="alert">
           {problem}

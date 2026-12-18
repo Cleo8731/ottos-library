@@ -4,6 +4,7 @@
 import { ArrowDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { UpdateView } from "../../shared/updates.ts";
+import { beforeClosingTheApp } from "../applying.tsx";
 import { SettingsWindow } from "../SettingsWindow.tsx";
 import "./updates.css";
 
@@ -110,7 +111,8 @@ export function UpdateWindow({ view, onClose }: { view: UpdateView; onClose: () 
           <button type="button" className="quiet" disabled={pressed} onClick={onClose}>
             Not now
           </button>
-          <button type="button" className="primary" disabled={busy} onClick={() => void window.otto.installUpdate()}>
+          {/* Updating closes the app, so a settings change not applied is asked about first. */}
+          <button type="button" className="primary" disabled={busy} onClick={() => beforeClosingTheApp(() => void window.otto.installUpdate())}>
             {view.phase === "downloading" ? "Downloading…" : view.phase === "installing" ? "Installing…" : "Update now"}
           </button>
         </div>

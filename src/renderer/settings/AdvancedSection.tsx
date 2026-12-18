@@ -3,9 +3,10 @@
 // 0 in courses learned in class), whether Practice ladders are planned automatically (on by default), and whether the retention
 // targets' numbers show beside their words (off by default).
 // What each choice does is behind the question mark beside its name; a field says something in view only when what
-// was typed cannot be saved.
+// was typed cannot be saved. Each change waits for Apply (applying.tsx).
 import { useEffect, useState } from "react";
 import type { AdvancedOptions } from "../../shared/settings.ts";
+import { useDraft } from "../applying.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { setShowTargets } from "../retention-targets.ts";
 
@@ -31,41 +32,46 @@ function AheadField({ id, name, tip, text, onChange }: { id: string; name: strin
   );
 }
 
+/** A count's text is the same as the saved count when it says the same number. */
+const sameCount = (a: string, b: string): boolean => isCount(a) && isCount(b) && Number(a) === Number(b);
+const countProblem = (text: string): string | null => (isCount(text) ? null : "Enter a whole number from 0 up.");
+
 export function AdvancedSection() {
   const [options, setOptions] = useState<AdvancedOptions | null>(null);
-  // Each field's own text, so it can be empty or half typed; a whole number from 0 up is saved at once.
-  const [ahead, setAhead] = useState("");
-  const [classAhead, setClassAhead] = useState("");
   useEffect(() => {
-    void window.otto.getAdvanced().then((o) => {
-      setOptions(o);
-      setAhead(String(o.lessonsAhead));
-      setClassAhead(String(o.classLessonsAhead));
-    });
+    void window.otto.getAdvanced().then(setOptions);
   }, []);
+  // Each count is its field's own text, so it can be empty or half typed while it waits.
+  const [ahead, setAhead] = useDraft("advanced/ahead", String(options?.lessonsAhead ?? ""), {
+    name: "Lessons written ahead",
+    same: sameCount,
+    invalid: countProblem,
+    save: async (text) => setOptions(await window.otto.setLessonsAhead(Number(text))),
+  });
+  const [classAhead, setClassAhead] = useDraft("advanced/class-ahead", String(options?.classLessonsAhead ?? ""), {
+    name: "Lessons written ahead in courses learned in class",
+    same: sameCount,
+    invalid: countProblem,
+    save: async (text) => setOptions(await window.otto.setClassLessonsAhead(Number(text))),
+  });
+  const [targets, setTargets] = useDraft("advanced/targets", options?.showRetentionTargets ?? false, {
+    name: "Show retention targets",
+    save: async (on) => {
+      const o = await window.otto.setShowRetentionTargets(on);
+      setOptions(o);
+      setShowTargets(o.showRetentionTargets);
+    },
+  });
+  const [autoLadders, setAutoLadders] = useDraft("advanced/auto-ladders", options?.autoLadders ?? true, {
+    name: "Plan practice ladders automatically",
+    save: async (on) => setOptions(await window.otto.setAutoLadders(on)),
+  });
   if (options === null) return null;
-  function changeAhead(text: string): void {
-    setAhead(text);
-    if (isCount(text)) void window.otto.setLessonsAhead(Number(text)).then(setOptions);
-  }
-  function changeClassAhead(text: string): void {
-    setClassAhead(text);
-    if (isCount(text)) void window.otto.setClassLessonsAhead(Number(text)).then(setOptions);
-  }
   return (
     <>
       <div className="settings-named settings-targets">
         <label className="settings-switch">
-          <input
-            type="checkbox"
-            checked={options.showRetentionTargets}
-            onChange={(e) =>
-              void window.otto.setShowRetentionTargets(e.target.checked).then((o) => {
-                setOptions(o);
-                setShowTargets(o.showRetentionTargets);
-              })
-            }
-          />
+          <input type="checkbox" checked={targets} onChange={(e) => setTargets(e.target.checked)} />
           <b>Show retention targets</b>
         </label>
         <HelpTip
@@ -78,18 +84,18 @@ export function AdvancedSection() {
         name="Lessons written ahead"
         tip="In the courses the app teaches. When you open Learn, the app writes this many of the next lessons in the background, so they are ready when you get to them. Each costs one call to the model even if you never take it. Default 2."
         text={ahead}
-        onChange={changeAhead}
+        onChange={setAhead}
       />
       <AheadField
         id="class-lessons-ahead"
         name="Lessons written ahead in courses learned in class"
         tip="Default 0: your class teaches these courses, so their concepts reach Review and Practice without a lesson. A lesson written ahead costs one call to the model even if you never take it."
         text={classAhead}
-        onChange={changeClassAhead}
+        onChange={setClassAhead}
       />
       <div className="settings-named settings-auto-ladders">
         <label className="settings-switch">
-          <input type="checkbox" checked={options.autoLadders} onChange={(e) => void window.otto.setAutoLadders(e.target.checked).then(setOptions)} />
+          <input type="checkbox" checked={autoLadders} onChange={(e) => setAutoLadders(e.target.checked)} />
           <b>Plan practice ladders automatically</b>
         </label>
         <HelpTip

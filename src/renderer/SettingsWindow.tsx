@@ -18,9 +18,11 @@ interface Props {
   size?: "small" | "wide";
   /** The field the keyboard starts in, where the window is one field to fill in (a course's new name). Without it the window itself takes the focus. */
   startAt?: RefObject<HTMLElement | null>;
+  /** What stands at the window's foot, under the part that scrolls: a settings window's Apply and Discard (applying.tsx). */
+  foot?: ReactNode;
 }
 
-export function SettingsWindow({ title, onClose, children, size, startAt }: Props) {
+export function SettingsWindow({ title, onClose, children, size, startAt, foot }: Props) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = box.current;
@@ -50,6 +52,7 @@ export function SettingsWindow({ title, onClose, children, size, startAt }: Prop
         </button>
       </header>
       <div className="settings-window-body">{children}</div>
+      {foot !== undefined && <div className="settings-window-foot">{foot}</div>}
       {/* The page behind a modal dialog cannot be pressed, the window's own buttons included, so the dialog holds a set
           of its own at the same place: the window can still be minimised, maximised and closed. */}
       <WindowButtons />

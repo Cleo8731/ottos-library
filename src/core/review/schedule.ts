@@ -11,6 +11,7 @@ import type { Depth } from "../../shared/courses.ts";
 import type { Priority } from "../../shared/review.ts";
 import { highestDepth } from "../librarian/lenses.ts";
 import { planRanks } from "../teach/order.ts";
+import { askedDepth, deepestTaught } from "../teach/taught.ts";
 import { dayNumber, dayString } from "./days.ts";
 import { currentFit } from "./fit.ts";
 import { goalsCovering, readGoals, readStudyTime, readSubjects, limitFor, type GoalSetting, type SubjectSetting } from "./inputs.ts";
@@ -29,7 +30,10 @@ export interface ConceptInfo {
   subjects: string[];
   /** The plan's key for the note in each course that holds it, by course code; a goal that covers only part of a course ticks concepts by this key (PD-41). */
   keys: Record<string, string>;
-  /** The highest depth any of those courses gives the note (Reference, Recognize, Understand, then Apply). */
+  /**
+   * The depth Review asks the note at: the highest any of those courses gives it (Reference, Recognize, Understand, then Apply), never
+   * deeper than its lessons taught (`askedDepth`). A note asked at Reference is not scheduled.
+   */
   depth: Depth;
   /** Its place in teaching order, the tie-break inside a subject's share (planRanks). */
   teachingRank: number;
@@ -37,11 +41,12 @@ export interface ConceptInfo {
 
 /**
  * The started concepts with their courses and depth. A note held by several courses has one record: every course that holds
- * it (rows not dropped; a note every course dropped keeps its dropped rows), and the highest depth among them (SN-9). A concept
- * with no plan entry takes its subject from its id's prefix and Understand as its depth.
+ * it (rows not dropped; a note every course dropped keeps its dropped rows), and the highest depth among them (SN-9), kept to what its
+ * lessons taught. A concept with no plan entry takes its subject from its id's prefix and Understand as its depth.
  */
 export function loadConceptInfos(db: StudyDb): Map<string, ConceptInfo> {
   const ranks = planRanks(db);
+  const taught = deepestTaught(db);
   const rows = db
     .prepare(
       `SELECT cs.note_id AS note_id, pc.subject_code AS subject, pc.key AS key, pc.depth AS depth, pc.title AS title, pc.status AS status
@@ -65,7 +70,7 @@ export function loadConceptInfos(db: StudyDb): Map<string, ConceptInfo> {
         subject: subjects[0] ?? prefix,
         subjects: subjects.length > 0 ? subjects : [prefix],
         keys: Object.fromEntries(used.flatMap((r) => (r.subject === null || r.key === null ? [] : [[r.subject, r.key] as const]))),
-        depth: highestDepth(used.flatMap((r) => (r.depth === null ? [] : [r.depth]))) ?? "Understand",
+        depth: askedDepth(highestDepth(used.flatMap((r) => (r.depth === null ? [] : [r.depth]))) ?? "Understand", taught.get(noteId)?.depth ?? null),
         teachingRank: ranks.get(noteId) ?? Number.POSITIVE_INFINITY,
       };
       return [noteId, info];
@@ -155,7 +160,7 @@ interface Pending {
 }
 
 /**
- * The schedule of every started concept that is scheduled: not in an Off subject, not at the Reference depth, in
+ * The schedule of every started concept that is scheduled: not in an Off subject, not asked at the Reference depth, in
  * a subject the user has. A due day that is missing or was worked out for another basis is worked out now, in
  * teaching order, and kept; the others are used as they are.
  */

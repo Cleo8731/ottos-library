@@ -239,6 +239,8 @@ export interface ConceptView {
   studied: boolean;
   /** The note the Library already has for it, or null. */
   existingNote: string | null;
+  /** For a note the Library has: whether the depth asked here goes deeper than its finished lessons taught, so a lesson that goes deeper is owed. */
+  deeper: boolean;
   /** Titles of the concepts to study first. */
   prerequisites: string[];
   /** Titles of the concepts that need this one (dropping it removes the link). */
@@ -333,11 +335,12 @@ export interface StudiedSectionView {
   items: StudiedConceptView[];
 }
 
-/** One concept of a section in the course's settings: its name, the one idea its note holds, and whether it counts as studied before. */
+/** One concept of a section in the course's settings: its name, the one idea its note holds, its depth in this course, and whether it counts as studied before. */
 export interface StudiedConceptView {
   key: string;
   title: string;
   idea: string;
+  depth: Depth;
   studied: boolean;
 }
 

@@ -24,7 +24,7 @@ after(async () => {
 });
 
 const item = (key: string, noteId: string, status: QueueStatus): QueueItemView => ({ key, noteId, title: `Note ${key}`, status, problem: null, waitingFor: [], after: [], asked: false, urgent: false });
-const section = (title: string, keys: string[], chapter: string | null = null): StudiedSectionView => ({ title, chapter, concepts: keys.length, keys, studied: false, some: false, items: keys.map((key) => ({ key, title: `Note ${key}`, idea: "", studied: false })) });
+const section = (title: string, keys: string[], chapter: string | null = null): StudiedSectionView => ({ title, chapter, concepts: keys.length, keys, studied: false, some: false, items: keys.map((key) => ({ key, title: `Note ${key}`, idea: "", depth: "Understand" as const, studied: false })) });
 const course = (code: string, name: string, order: number, over: Partial<SubjectCourse>): SubjectCourse =>
   ({ code, name, order, stage: "writing", sections: [], studiedSections: [], queue: [], more: null, note: null, materials: NO_MATERIAL_NEEDS, timetable: NO_TIMETABLE_NEEDS, ...over }) as unknown as SubjectCourse;
 const note = (id: string, shell = false) => ({ id, title: `Title ${id}`, subject: "x", term: id, ...(shell ? { shell: true as const } : {}) });

@@ -557,9 +557,22 @@ export function planShape(ctx: PlanCheckContext) {
   });
 }
 
+/** The reason a depth the user chose carries, in place of the planner's. */
+export const CHOSEN_DEPTH_REASON = "The learner chose this depth.";
+
 /**
- * The concepts to write for a plan once the user has said yes, in teaching order: the plan's
- * own concepts that were not dropped, and the recommended additions the user ticked. A ticked
+ * A concept of a plan with the user's depth choice on the yes page applied. The planner's reason was for its own depth, so a depth the
+ * user chose carries a reason that says so: the writers are told to use a depth's reason, and the planner's reason for Recognize would
+ * contradict an Apply the user chose (the user, 2026-12-17). Choosing the planner's depth again brings its reason back.
+ */
+export function withDepthChoice<C extends Pick<PlanConcept, "key" | "depth" | "depthReason">>(c: C, edits: Partial<Pick<PlanEdits, "depth">>): C {
+  const chosen = edits.depth?.[c.key];
+  return chosen === undefined || chosen === c.depth ? c : { ...c, depth: chosen, depthReason: CHOSEN_DEPTH_REASON };
+}
+
+/**
+ * The concepts to write for a plan once the user has said yes, in teaching order, each with the depth the user chose (`withDepthChoice`):
+ * the plan's own concepts that were not dropped, and the recommended additions the user ticked. A ticked
  * addition is placed just before the first concept that needs it (after any ticked addition it
  * needs itself); one that nothing needs comes last. An addition left unticked is not written,
  * and the concepts that listed it as a prerequisite go on without it.
@@ -568,7 +581,11 @@ export function planShape(ctx: PlanCheckContext) {
  * split is not made (SN-8). What named it as a prerequisite or as its parent idea names the older note
  * instead, so the plan goes on as a reuse of that note (Move B).
  */
-export function conceptsToWrite(plan: CoursePlan, edits: Pick<PlanEdits, "dropped" | "added" | "unsplit">): PlanConcept[] {
+export function conceptsToWrite(plan: CoursePlan, edits: Pick<PlanEdits, "dropped" | "added" | "unsplit"> & Partial<Pick<PlanEdits, "depth">>): PlanConcept[] {
+  return keptInOrder(plan, edits).map((c) => withDepthChoice(c, edits));
+}
+
+function keptInOrder(plan: CoursePlan, edits: Pick<PlanEdits, "dropped" | "added" | "unsplit">): PlanConcept[] {
   const dropped = new Set(edits.dropped);
   const unsplit = new Set(edits.unsplit ?? []);
   const ticked = new Map((plan.additions ?? []).filter((a) => edits.added.includes(a.key)).map((a): [string, PlanConcept] => [a.key, a]));

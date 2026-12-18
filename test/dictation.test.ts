@@ -484,7 +484,7 @@ test("a box with the microphone shows a Speak button beside its text, and Settin
   const unset = rendering.html(createElement(DictationView, { status: { keySet: false } }));
   assert.match(unset, /settings-codex problem/);
   assert.match(unset, /<input id="deepgram-key" type="password"/);
-  assert.match(unset, />Save</);
+  assert.ok(!/>Save</.test(unset), "the key waits for the page's Apply, not a Save of its own");
   assert.match(unset, /Member permission/);
   assert.match(unset, /kept locked on this computer and never shown again/);
   assert.ok(!/>Replace</.test(unset));
@@ -495,16 +495,14 @@ test("a box with the microphone shows a Speak button beside its text, and Settin
   assert.ok(dictationStatusMessage({ keySet: true, source: "settings" }).text.length > 0);
 });
 
-test("Settings > Microphone shows that a key is being checked, the reason a key was refused, and the box again after Replace", async () => {
+test("Settings > Microphone holds the box still while a key is checked, says why a key was refused, and shows the box again after Replace", async () => {
   const { DictationView } = await rendering.load<{ DictationView: ComponentType<Record<string, unknown>> }>("src/renderer/settings/DictationSection.tsx");
   const checking = rendering.html(createElement(DictationView, { status: { keySet: false }, draft: "abc", checking: true }));
-  assert.match(checking, /Checking…/);
-  assert.match(checking, /type="submit" class="primary" disabled=""/);
+  assert.match(checking, /<input id="deepgram-key" type="password" autoComplete="off" spellCheck="false" disabled=""/);
   const refused = rendering.html(createElement(DictationView, { status: { keySet: false }, draft: "abc", problem: "Deepgram refused the key." }));
   assert.match(refused, /role="alert">Deepgram refused the key\./);
-  assert.ok(!/Checking…/.test(refused));
-  const empty = rendering.html(createElement(DictationView, { status: { keySet: false }, draft: "  " }));
-  assert.match(empty, /type="submit" class="primary" disabled=""/, "Save waits for something to be pasted");
+  const pasted = rendering.html(createElement(DictationView, { status: { keySet: true, source: "settings" }, draft: "abc" }));
+  assert.match(pasted, /<input id="deepgram-key"/, "a key pasted and not applied keeps the box open");
   const replacing = rendering.html(createElement(DictationView, { status: { keySet: true, source: "settings" }, replacing: true }));
   assert.match(replacing, /<input id="deepgram-key" type="password"/);
   assert.match(replacing, />Cancel</);

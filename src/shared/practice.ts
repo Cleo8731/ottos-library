@@ -462,3 +462,25 @@ export const PRACTICE_CHANNELS = {
   setEntryRecipe: "otto:set-entry-recipe",
   setEntryStart: "otto:set-entry-start",
 } as const;
+
+/** A web address as one comparable form: lower-case host, no "www.", no fragment, no trailing slash. Null when it is not an http(s) address. */
+export function normalizeUrl(address: string): string | null {
+  try {
+    const u = new URL(address.trim());
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    u.hash = "";
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    const path = u.pathname.replace(/\/+$/, "");
+    return `${u.protocol}//${host}${u.port === "" ? "" : `:${u.port}`}${path}${u.search}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Why a link cannot be added to a course's list, in the words the main process uses, or null. */
+export function linkProblem(url: string, listed: readonly string[]): string | null {
+  const wanted = normalizeUrl(url);
+  if (wanted === null) return "That is not a web address. It must start with https://.";
+  if (listed.some((u) => normalizeUrl(u) === wanted)) return "This link is already in the list.";
+  return null;
+}

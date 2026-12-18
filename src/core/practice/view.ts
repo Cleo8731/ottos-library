@@ -177,7 +177,10 @@ export function practiceView(db: StudyDb, planner?: PlannerState): PracticeView 
   const reading = new Set(unfinishedFiles(db).map((f) => f.subject));
   const subjects = (learner?.subjects ?? []).map((s): SubjectPracticeView => {
     const course = planRow(db, s.code);
-    const plan = getPlan(db, s.code);
+    const skills = applyConcepts(db, s.code).length;
+    // "Nothing to practise" was true when it was recorded; a course that has a skill since (a refine added one) has no plan yet.
+    const stored = getPlan(db, s.code);
+    const plan = stored?.status === "none" && skills > 0 ? null : stored;
     const settings = getSettings(db, s.code);
     const { allowed } = allowedFor(db, s.code);
     const links = sourcesOf(db, s.code).filter((x) => x.origin === "user");
@@ -187,7 +190,7 @@ export function practiceView(db: StudyDb, planner?: PlannerState): PracticeView 
     let stage: PracticeStage;
     if (!approved) stage = "idle";
     else if (plan === null) {
-      if (applyConcepts(db, s.code).length === 0) stage = "none";
+      if (skills === 0) stage = "none";
       else if (!wanted) stage = "off";
       // Practice is planned after the tool finder, and after the course's files that hold problems are read.
       else if (getFind(db, s.code)?.status === "finding" || reading.has(s.code)) stage = "waiting";

@@ -1,12 +1,12 @@
 // Settings > About you (M2): the paragraph the user wrote about themselves at the first run, for them to change.
 // The app reads it with every course plan, note, lesson, question and problem it writes, so it must be able to follow
-// the user's life. A change is saved as it is typed, as the other settings are: there is no Save button. Words too
-// long to save are refused with a plain message, never cut, and are kept above the page until they fit.
+// the user's life. A change waits for Apply, as the other settings do (applying.tsx). Words too long to save are refused with a
+// plain message, never cut, and Apply waits until they fit.
 import { useEffect, useState } from "react";
 import { ABOUT_ME_EXAMPLE } from "../../shared/first-run.ts";
 import { aboutMeTooLong } from "../../shared/input-caps.ts";
+import { useDraft } from "../applying.tsx";
 import { HelpTip } from "../HelpTip.tsx";
-import { useLasting } from "../lasting.ts";
 
 /** The tab's content: the question, what the answer is used for behind its question mark, and the box. */
 export function AboutYouView({ text, onChange }: { text: string; onChange?: (text: string) => void }) {
@@ -31,24 +31,22 @@ export function AboutYouView({ text, onChange }: { text: string; onChange?: (tex
 }
 
 export function AboutYouSection() {
-  // Words too long to save are not in the study record, so they are kept above the page: coming back shows them again.
-  const [unsaved, setUnsaved] = useLasting<string | null>("settings/about-you-unsaved", null);
-  // Null while the saved words are being read.
-  const [text, setText] = useState<string | null>(unsaved);
+  // The saved words, read when the tab opens; null until then.
+  const [saved, setSaved] = useState<string | null>(null);
   useEffect(() => {
-    if (unsaved === null) void window.otto.getAboutMe().then(setText);
-    // Read once, when the tab opens: after that the box holds the newest words.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void window.otto.getAboutMe().then(setSaved);
   }, []);
-  if (text === null) return null;
-  function change(next: string): void {
-    setText(next);
-    if (aboutMeTooLong(next) !== null) {
-      setUnsaved(next);
-      return;
-    }
-    setUnsaved(null);
-    void window.otto.setAboutMe(next);
-  }
-  return <AboutYouView text={text} onChange={change} />;
+  // Words not applied wait in the page's scope, so they are still there after a visit to another tab.
+  const [text, setText] = useDraft("about", saved ?? "", {
+    name: "About you",
+    invalid: aboutMeTooLong,
+    save: async (next) => {
+      const result = await window.otto.setAboutMe(next);
+      if (!result.ok) return result.reason;
+      setSaved(next);
+      return null;
+    },
+  });
+  if (saved === null) return null;
+  return <AboutYouView text={text} onChange={setText} />;
 }

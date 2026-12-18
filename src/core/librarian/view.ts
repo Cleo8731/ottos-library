@@ -40,7 +40,9 @@ import { readGoals, type GoalSetting } from "../review/inputs.ts";
 import { timetableNeeds } from "../timetable/view.ts";
 import { ownPageIds } from "../sources/own-pages.ts";
 import { writtenAtYes } from "./at-yes.ts";
-import { conceptsOf, conceptsToWrite } from "./plan.ts";
+import { conceptsOf, conceptsToWrite, withDepthChoice } from "./plan.ts";
+import { isDeeper } from "./lenses.ts";
+import { deepestTaught, type Taught } from "../teach/taught.ts";
 import { aheadCount, dependenciesOf, NOTES_AHEAD, pendingNotes, waitingFor } from "./ahead.ts";
 import { notesAtOnce } from "./at-once.ts";
 import { courseSections } from "./sections.ts";
@@ -99,6 +101,7 @@ function planPartView(
   marks: RefineMarks | null = null,
   repairs: PlanRepairs | null = null,
   older: ReadonlyMap<string, { title: string; course: string }> = new Map(),
+  taught: ReadonlyMap<string, Taught> = new Map(),
 ): Pick<PlanPartView, "sections" | "additions" | "unsure" | "splits" | "refined" | "repairs"> {
   const markOf = (key: string): ConceptMark | null => (marks === null ? null : marks.added.includes(key) ? "new" : marks.changed.includes(key) ? "changed" : null);
   const all = conceptsOf(plan);
@@ -109,6 +112,7 @@ function planPartView(
   const fixed = new Set(repairs?.fixed ?? []);
   const unsplit = new Set(edits.unsplit ?? []);
   const splitOf = (c: PlanConcept): ConceptView["split"] => ((c.splitFrom ?? null) === null ? null : { from: c.splitFrom as string, ticked: !unsplit.has(c.key) });
+  const withEditsOf = <C extends PlanConcept>(c: C): C => withDepthChoice(c, edits);
   // A concept is written unless it was dropped; an addition only if it was ticked.
   const written = [...all.filter((c) => !dropped.has(c.key)), ...additions.filter((a) => edits.added.includes(a.key))];
   return {
@@ -119,17 +123,18 @@ function planPartView(
       chapter: s.chapter ?? null,
       studied: ticks.length > 0 && ticks.every((t) => t),
       studiedSome: ticks.some((t) => t) && !ticks.every((t) => t),
-      concepts: s.concepts.map((c): ConceptView => ({
+      concepts: s.concepts.map(withEditsOf).map((c): ConceptView => ({
         key: c.key,
         title: c.title,
         idea: c.idea,
         kind: c.kind,
         keyInsight: c.keyInsight ?? null,
-        depth: edits.depth[c.key] ?? c.depth,
+        depth: c.depth,
         depthReason: c.depthReason,
         dropped: dropped.has(c.key),
         studied: studiedTick(s, c.key, edits),
         existingNote: c.existingNote,
+        deeper: c.existingNote !== null && isDeeper(c.depth, taught.get(c.existingNote)?.depth ?? c.depth),
         prerequisites: c.prerequisites.map((p) => titles.get(p) ?? p),
         neededBy: written.filter((o) => o.prerequisites.includes(c.key)).map((o) => o.title),
         fromPages: pageNames(c, sources),
@@ -140,13 +145,13 @@ function planPartView(
       })),
       };
     }),
-    additions: additions.map((a): AdditionView => ({
+    additions: additions.map(withEditsOf).map((a): AdditionView => ({
       key: a.key,
       title: a.title,
       idea: a.idea,
       kind: a.kind,
       keyInsight: a.keyInsight ?? null,
-      depth: edits.depth[a.key] ?? a.depth,
+      depth: a.depth,
       depthReason: a.depthReason,
       reason: a.reason,
       ticked: edits.added.includes(a.key),
@@ -197,7 +202,6 @@ function atYesOf(db: StudyDb, subject: string, plan: CoursePlan, edits: PlanEdit
   });
 }
 
-/** A course's sections after its yes, each with whether its concepts count as studied before (studied.ts). */
 /** The nearest goal with a date ahead that is ticked for the course; a goal whose day is today leaves no day to study in. */
 function nearestGoalDate(goals: readonly GoalSetting[], subject: string, today: string): GoalDate | null {
   const dated = goals.filter((g) => !g.done && g.dueDate !== null && g.dueDate > today && g.subjects.includes(subject));
@@ -207,9 +211,10 @@ function nearestGoalDate(goals: readonly GoalSetting[], subject: string, today: 
   return { name: nearest.name, dueDate, days: dayNumber(dueDate) - dayNumber(today) };
 }
 
+/** A course's sections after its yes, each concept with its depth in this course and whether it counts as studied before (studied.ts). */
 function studiedSectionsView(db: StudyDb, subject: string): StudiedSectionView[] {
   const studied = studiedConceptKeys(db, subject);
-  const ideas = new Map(conceptRows(db, subject).map((r) => [r.key, r.entry.idea] as const));
+  const rows = new Map(conceptRows(db, subject).map((r) => [r.key, r] as const));
   return courseSections(db, subject).map((s) => {
     const ticked = s.concepts.filter((c) => studied.has(c.key)).length;
     return {
@@ -219,7 +224,10 @@ function studiedSectionsView(db: StudyDb, subject: string): StudiedSectionView[]
       keys: s.concepts.map((c) => c.key),
       studied: ticked === s.concepts.length,
       some: ticked > 0 && ticked < s.concepts.length,
-      items: s.concepts.map((c) => ({ key: c.key, title: c.title, idea: ideas.get(c.key) ?? "", studied: studied.has(c.key) })),
+      items: s.concepts.map((c) => {
+        const row = rows.get(c.key) as ConceptRow;
+        return { key: c.key, title: c.title, idea: row.entry.idea, depth: row.depth, studied: studied.has(c.key) };
+      }),
     };
   });
 }
@@ -227,7 +235,7 @@ function studiedSectionsView(db: StudyDb, subject: string): StudiedSectionView[]
 function moreView(db: StudyDb, more: MoreRow, sources: SourceStore | undefined, course: ReadonlyMap<string, string>, inClass: boolean): MoreCourse {
   const ready = more.status === "ready" && more.plan !== null;
   const part = ready
-    ? { ...planPartView(more.plan as CoursePlan, more.edits, sources, course, more.marks, more.repairs, splitSources(db, more.plan as CoursePlan)), atYes: atYesOf(db, more.subject, more.plan as CoursePlan, more.edits, "more", inClass) }
+    ? { ...planPartView(more.plan as CoursePlan, more.edits, sources, course, more.marks, more.repairs, splitSources(db, more.plan as CoursePlan), deepestTaught(db)), atYes: atYesOf(db, more.subject, more.plan as CoursePlan, more.edits, "more", inClass) }
     : { sections: [], additions: [], unsure: [], splits: [], refined: null, repairs: null, atYes: null };
   return {
     stage: more.status as MoreStage,
@@ -341,7 +349,7 @@ export function coursesView(db: StudyDb, sources?: SourceStore, _notes?: NoteSto
     const inClass = info.get(plan.subject)?.in_class === 1;
     const part =
       plan.status === "ready" && plan.plan !== null
-        ? { ...planPartView(plan.plan, plan.edits, sources, new Map(), plan.marks, plan.repairs, splitSources(db, plan.plan)), atYes: atYesOf(db, plan.subject, plan.plan, plan.edits, "course", inClass) }
+        ? { ...planPartView(plan.plan, plan.edits, sources, new Map(), plan.marks, plan.repairs, splitSources(db, plan.plan), deepestTaught(db)), atYes: atYesOf(db, plan.subject, plan.plan, plan.edits, "course", inClass) }
         : { sections: [], additions: [], unsure: [], splits: [], refined: null, repairs: null, atYes: null };
     const more = openMore(db, plan.subject);
     return {

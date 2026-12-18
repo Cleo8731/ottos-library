@@ -3,8 +3,9 @@
 // writing of its notes (Write more now, a note that could not be written), the user's own instructions for its figures and the
 // tools that check code answers. How the course
 // is practised is set in the Practice settings window (PracticeSettings.tsx). It reads the courses itself and again whenever
-// they change, so a change made here shows at once.
-import { useEffect, useState } from "react";
+// they change. A setting waits for Apply at the window's foot (applying.tsx), and Apply reads the courses again before it is done,
+// so the rows never show the old value for a moment. A change to one course still waits after the drop-down picks another.
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CoursesView } from "../../shared/courses.ts";
 import type { ToolsView } from "../../shared/finder.ts";
 import { WRITING_STAGES } from "./course-needs.ts";
@@ -28,16 +29,21 @@ interface Loaded {
 
 export function CourseSettings({ course: picked, onPick }: Props) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const live = useRef(true);
+  const reload = useCallback(async (): Promise<void> => {
+    const [courses, tools] = await Promise.all([window.otto.getCourses(), window.otto.getTools()]);
+    if (live.current) setLoaded({ courses, tools });
+  }, []);
   useEffect(() => {
-    let current = true;
-    const load = (): void => void Promise.all([window.otto.getCourses(), window.otto.getTools()]).then(([courses, tools]) => current && setLoaded({ courses, tools }));
+    live.current = true;
+    const load = (): void => void reload();
     load();
     const stops = [window.otto.onCoursesChanged(load), window.otto.onInboxChanged(load)];
     return () => {
-      current = false;
+      live.current = false;
       stops.forEach((stop) => stop());
     };
-  }, []);
+  }, [reload]);
 
   const withSettings = (loaded?.courses.subjects ?? []).filter((c) => WRITING_STAGES.has(c.stage));
   const course = withSettings.find((c) => c.code === picked) ?? withSettings[0];
@@ -59,13 +65,13 @@ export function CourseSettings({ course: picked, onPick }: Props) {
         </label>
       )}
       {withSettings.length === 1 && <p className="course-pick-one">{course.name}</p>}
-      <CourseKind course={course} />
-      <StudiedSections course={course} />
+      <CourseKind course={course} reload={reload} />
+      <StudiedSections course={course} reload={reload} />
       <section className="settings-window-section" aria-labelledby="writing-title">
         <h3 id="writing-title">Writing notes</h3>
         <Progress course={course} pause={loaded.courses.pause} atOnce={loaded.courses.atOnce} />
       </section>
-      <FigureWords course={course.code} />
+      <FigureWords course={course.code} courseName={course.name} />
       {tools !== null && (
         <section className="settings-window-section" aria-label="Checking code answers">
           <ToolsCard tools={tools} docker={loaded.tools?.docker ?? null} />

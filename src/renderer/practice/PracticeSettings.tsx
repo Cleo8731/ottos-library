@@ -1,8 +1,8 @@
 // The Practice settings window's body: one course's Practice settings, with a drop-down that picks the course, as the Courses tab
 // of the Library settings window has. The side bar's three dots beside Practice open it. A course is listed once its plan has had
 // its yes; a course whose Practice is off shows the form that sets Practice up. The course picked is kept by the app, so the
-// window opens where it was left. It reads the courses and Practice itself and again whenever they change, so a change made
-// here shows at once.
+// window opens where it was left. It reads the courses and Practice itself and again whenever they change. A change waits for Apply at
+// the window's foot (applying.tsx), and still waits after the drop-down picks another course.
 import { useEffect, useState } from "react";
 import type { CoursesView } from "../../shared/courses.ts";
 import type { PracticeView } from "../../shared/practice.ts";
@@ -56,7 +56,7 @@ export function PracticeSettings() {
         <p className="course-pick-one">{shown.course.name}</p>
       )}
       {/* The key gives each course its own boxes, so words typed for one course never show under another. */}
-      <PracticeCard key={shown.course.code} practice={shown.practice} inWindow />
+      <PracticeCard key={shown.course.code} practice={shown.practice} courseName={shown.course.name} inWindow />
     </div>
   );
 }

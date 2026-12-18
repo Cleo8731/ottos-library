@@ -1,8 +1,10 @@
 // Settings > Microphone (M20.3): the Deepgram key that the microphone in Practice's boxes and in the conversation needs. The key is
-// pasted into a box here, checked with Deepgram and kept locked on this computer. It is never shown again; the section only says
-// that one is saved, and offers to replace or remove it.
+// pasted into a box here and waits for Apply, as every setting does (applying.tsx); Apply checks it with Deepgram and keeps it locked
+// on this computer. It is never shown again; the section only says that one is saved, and offers to replace or remove it. Remove
+// is done at once, as a button's work is.
 import { useEffect, useState } from "react";
-import { dictationStatusMessage, type DictationStatus, type SaveKeyResult } from "../../shared/dictation.ts";
+import { dictationStatusMessage, type DictationStatus } from "../../shared/dictation.ts";
+import { useApplyScope, useDraft } from "../applying.tsx";
 
 interface ViewProps {
   /** Null while it is being read. */
@@ -12,22 +14,22 @@ interface ViewProps {
   onDraft?: (text: string) => void;
   /** True while the pasted key is being checked with Deepgram. */
   checking?: boolean;
-  /** Why the last save did not work, in plain words. */
+  /** Why the last save did not work, in plain words, where no Apply bar says it. */
   problem?: string | null;
   /** True after Replace: a saved key shows the box again. */
   replacing?: boolean;
-  onSave?: () => void;
   onReplace?: () => void;
   onCancelReplace?: () => void;
   onRemove?: () => void;
 }
 
 /** The section's content for a given state. */
-export function DictationView({ status, draft = "", onDraft, checking = false, problem = null, replacing = false, onSave, onReplace, onCancelReplace, onRemove }: ViewProps) {
+export function DictationView({ status, draft = "", onDraft, checking = false, problem = null, replacing = false, onReplace, onCancelReplace, onRemove }: ViewProps) {
   if (status === null) return <p className="settings-codex">Looking for the Deepgram key…</p>;
   const message = dictationStatusMessage(status);
   const saved = status.keySet && status.source === "settings";
-  const showBox = !saved || replacing;
+  // A key pasted and not applied keeps the box open, also after a visit to another tab.
+  const showBox = !saved || replacing || draft !== "";
   return (
     <>
       <div role="status">
@@ -35,7 +37,7 @@ export function DictationView({ status, draft = "", onDraft, checking = false, p
       </div>
       {saved && (
         <div className="settings-key-buttons">
-          <button type="button" className="quiet" disabled={checking || replacing} onClick={onReplace}>
+          <button type="button" className="quiet" disabled={checking || showBox} onClick={onReplace}>
             Replace
           </button>
           <button type="button" className="quiet" disabled={checking} onClick={onRemove}>
@@ -44,21 +46,12 @@ export function DictationView({ status, draft = "", onDraft, checking = false, p
         </div>
       )}
       {showBox && (
-        <form
-          className="settings-key-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            onSave?.();
-          }}
-        >
+        <div className="settings-key-form">
           <div className="settings-field">
             <label htmlFor="deepgram-key">Deepgram key</label>
             <div className="settings-key-row">
               <input id="deepgram-key" type="password" autoComplete="off" spellCheck={false} value={draft} disabled={checking} onChange={(e) => onDraft?.(e.target.value)} aria-describedby="deepgram-key-help" />
-              <button type="submit" className="primary" disabled={checking || draft.trim() === ""}>
-                {checking ? "Checking…" : "Save"}
-              </button>
-              {replacing && (
+              {saved && (
                 <button type="button" className="quiet" disabled={checking} onClick={onCancelReplace}>
                   Cancel
                 </button>
@@ -77,7 +70,7 @@ export function DictationView({ status, draft = "", onDraft, checking = false, p
             </a>
             , with Member permission. It is kept locked on this computer and never shown again.
           </p>
-        </form>
+        </div>
       )}
     </>
   );
@@ -85,32 +78,22 @@ export function DictationView({ status, draft = "", onDraft, checking = false, p
 
 export function DictationSection() {
   const [status, setStatus] = useState<DictationStatus | null>(null);
-  const [draft, setDraft] = useState("");
-  const [checking, setChecking] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
+  const checking = useApplyScope()?.applying ?? false;
   useEffect(() => {
     void window.otto.getDictationStatus().then(setStatus);
   }, []);
-
-  async function save(): Promise<void> {
-    setChecking(true);
-    setProblem(null);
-    let result: SaveKeyResult;
-    try {
-      result = await window.otto.saveDictationKey(draft);
-    } finally {
-      setChecking(false);
-    }
-    if (result.ok) {
-      // The pasted text is dropped from the window as soon as it is kept.
-      setDraft("");
+  const [draft, setDraft, problem] = useDraft("microphone/key", "", {
+    name: "Deepgram key",
+    same: (a, b) => a.trim() === b.trim(),
+    save: async (key) => {
+      const result = await window.otto.saveDictationKey(key);
+      if (!result.ok) return result.message;
       setReplacing(false);
       setStatus(result.status);
-    } else {
-      setProblem(result.message);
-    }
-  }
+      return null;
+    },
+  });
 
   return (
     <DictationView
@@ -120,18 +103,13 @@ export function DictationSection() {
       checking={checking}
       problem={problem}
       replacing={replacing}
-      onSave={() => void save()}
-      onReplace={() => {
-        setReplacing(true);
-        setProblem(null);
-      }}
+      onReplace={() => setReplacing(true)}
       onCancelReplace={() => {
         setReplacing(false);
         setDraft("");
-        setProblem(null);
       }}
       onRemove={() => {
-        setProblem(null);
+        setDraft("");
         void window.otto.removeDictationKey().then(setStatus);
       }}
     />

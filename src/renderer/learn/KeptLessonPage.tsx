@@ -76,6 +76,7 @@ export function KeptLessonPage({ view, name }: { view: KeptLessonView; name: str
       name={name}
       lesson={view.lesson}
       byline={view.byline}
+      depth={view.depth}
       answers={answers}
       onAnswer={(questionId: string, given: SavedAnswer) => setAnswers((now) => ({ ...now, [questionId]: given }))}
       where={<ChangedLine view={view} />}

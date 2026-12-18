@@ -9,8 +9,10 @@
 // page) shows the settings as a form to fill in, which "Set up Practice" ends: this is the way back in.
 //
 // In the Practice settings window the part is that window's cards: how Practice stands and the settings in the first, the ladders
-// in the second. The window's title names it, so it has no heading of its own there.
+// in the second. The window's title names it, so it has no heading of its own there. There the settings wait for Apply
+// (applying.tsx), and a button that plans from them (Set up Practice, Try again, Plan Practice again) applies them first.
 import type { SubjectPracticeView } from "../../shared/practice.ts";
+import { useApplyFirst } from "../applying.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { PracticeLadders } from "./PracticeLadders.tsx";
@@ -19,10 +21,11 @@ import { PracticeYes } from "./PracticeYes.tsx";
 import "./practice.css";
 
 /** `inWindow`: the part stands in the Practice settings window, which points to the course's page for a plan that waits. */
-export function PracticeCard({ practice, inWindow = false }: { practice: SubjectPracticeView; inWindow?: boolean }) {
+export function PracticeCard({ practice, inWindow = false, courseName }: { practice: SubjectPracticeView; inWindow?: boolean; courseName?: string }) {
   const { stage, subject, settings } = practice;
   const setUp = useWork(`practice-set-up/${subject}`);
-  const start = (): void => void setUp.run(() => window.otto.setUpPractice(subject));
+  const applyFirst = useApplyFirst();
+  const start = (): void => applyFirst(() => void setUp.run(() => window.otto.setUpPractice(subject)));
   if (stage === "idle") return null;
   if (stage === "ready" && practice.yes !== null && !inWindow) return <PracticeYes subject={subject} practice={practice} yes={practice.yes} />;
   // The settings are a form to send while Practice is not set up, and a thing to change once it is.
@@ -60,7 +63,7 @@ export function PracticeCard({ practice, inWindow = false }: { practice: Subject
           {setUp.error !== null && <WorkError onRetry={start}>{setUp.error}</WorkError>}
         </div>
       )}
-      {(form || stage === "failed" || stage === "ready" || stage === "approved") && <PracticeSetup subject={subject} settings={settings} />}
+      {(form || stage === "failed" || stage === "ready" || stage === "approved") && <PracticeSetup subject={subject} settings={settings} {...(courseName === undefined ? {} : { courseName })} />}
       {form && (
         <>
           {/* The form's end: the button that steps aside, then the one that goes on, at the right (styles.css, .action-row). */}

@@ -450,7 +450,7 @@ export class Librarian {
         if (split) splits.push({ concept: c, noteId });
         insertConcept(
           this.o.db,
-          { subject, key: c.key, noteId, position: firstPosition + i, title: c.title, depth: edits.depth[c.key] ?? c.depth, depthReason: c.depthReason, entry: c, status: existing ? "existing" : "shell" },
+          { subject, key: c.key, noteId, position: firstPosition + i, title: c.title, depth: c.depth, depthReason: c.depthReason, entry: c, status: existing ? "existing" : "shell" },
           now,
         );
       });

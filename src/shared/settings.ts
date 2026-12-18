@@ -86,6 +86,8 @@ export interface JobSettingView {
   defaultEffort: EffortLevel;
   /** What the chosen model cannot do for this job, or null: a word tag for the job's row, and the sentence behind it. */
   limit: JobLimit | null;
+  /** What a model of each provider cannot do for this job, for the providers with a limit: the row's tag follows a model chosen but not yet applied. */
+  limitOn?: Partial<Record<ProviderName, JobLimit>>;
 }
 
 /** A real limit of a provider's models for one kind of job, said where that job's model is chosen. */
@@ -198,6 +200,8 @@ export interface SettingsApi {
    * a job they set to one of this provider's models keeps it.
    */
   setDefaultProvider(provider: ProviderName): Promise<SaveSettingResult>;
+  /** The settings as they would be with `provider` the default, saving nothing: Settings shows it while the change waits for Apply. */
+  previewDefaultProvider(provider: ProviderName): Promise<SettingsState>;
   /** Saves the model and effort for a job; the next call for the job uses them. */
   saveJobSetting(job: string, model: string, effort: EffortLevel): Promise<SaveSettingResult>;
   /** Puts a job back on its default. */
@@ -230,6 +234,7 @@ export const SETTINGS_CHANNELS = {
   getToolInfo: "otto:get-tool-info",
   readClaudeModels: "otto:read-claude-models",
   setDefaultProvider: "otto:set-default-provider",
+  previewDefaultProvider: "otto:preview-default-provider",
   saveJobSetting: "otto:save-job-setting",
   resetJobSetting: "otto:reset-job-setting",
   getUsage: "otto:get-usage",

@@ -16,7 +16,7 @@ const section = (title: string, keys: string[], studied: string[] = []): Studied
   keys,
   studied: false,
   some: false,
-  items: keys.map((key) => ({ key, title: `Concept ${key}`, idea: "", studied: studied.includes(key) })),
+  items: keys.map((key) => ({ key, title: `Concept ${key}`, idea: "", depth: "Understand" as const, studied: studied.includes(key) })),
 });
 const course = (code: string, sections: StudiedSectionView[], queue: QueueItemView[]): SubjectCourse => ({ code, studiedSections: sections, queue }) as unknown as SubjectCourse;
 

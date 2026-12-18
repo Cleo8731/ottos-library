@@ -2,6 +2,7 @@
 // for a newer version stands, Check now, and Update now while an update is offered. The rules are in src/shared/updates.ts.
 import { useState } from "react";
 import type { UpdateView } from "../../shared/updates.ts";
+import { useDraft } from "../applying.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { UpdateWindow, useUpdates } from "../updates/Updates.tsx";
 
@@ -26,6 +27,8 @@ export function updateStatus(view: UpdateView): string {
 export function InstallationSection() {
   const view = useUpdates();
   const [open, setOpen] = useState(false);
+  // The switch waits for Apply (applying.tsx); the buttons below do their work at once.
+  const [auto, setAuto] = useDraft("installation/auto", view?.auto ?? false, { name: "Update automatically", save: (on) => window.otto.setAutoUpdates(on).then(() => undefined) });
   if (view === undefined) return null;
   return (
     <>
@@ -35,7 +38,7 @@ export function InstallationSection() {
       </p>
       <div className="settings-named settings-targets">
         <label className="settings-switch">
-          <input type="checkbox" checked={view.auto} onChange={(e) => void window.otto.setAutoUpdates(e.target.checked)} />
+          <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
           <b>Update automatically</b>
         </label>
         <HelpTip

@@ -1,6 +1,7 @@
-// "Studied before" in a course's settings after its yes (M27): the plan's yes page's table (PlanYes.tsx, plan-yes.css) with its one
-// column of ticks (the user, 2026-12-15). A chapter is a heading row over its sections, a section a sub-heading row, and its concepts
-// rows set inside it, each with a tick of its own. A section's box shows a dash when only some of its concepts are ticked; ticking it
+// "Concepts" in a course's settings after its yes (M27): the plan's yes page's table (PlanYes.tsx, plan-yes.css) with each concept's
+// depth in this course, shown and not changed here (the user, 2026-12-17), and one column of "Studied before" ticks (the user,
+// 2026-12-15). A chapter is a heading row over its sections, a section a sub-heading row, and its concepts rows set inside it, each
+// with a tick of its own. A section's box shows a dash when only some of its concepts are ticked; ticking it
 // ticks them all and clears their own ticks. A chapter's box ticks every section of the chapter (the user, 2026-12-12), and the last
 // row's box every section of the course. The course planner ticks the sections the user's own words show they have studied (an exam on
 // only the last part of a course means the earlier parts were studied).
@@ -10,14 +11,20 @@
 //
 // Chapters start open and sections closed, so the table first shows the rows the course is laid out in, one line each, and a section
 // opens to its concepts. What is open is kept by stable keys (a chapter's key, a section's title), so a refresh never moves it.
+//
+// The ticks wait for Apply in the settings window (applying.tsx): the change is kept as the ticks each concept should end with, and
+// Apply saves each section the fewest ways that give them: a section all ticked or all unticked as a section, a mixed one by its
+// concepts' own ticks.
+import { useRef } from "react";
 import { ChevronRight } from "lucide-react";
 import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
 import { HoverNote } from "../HoverNote.tsx";
 import { ColumnName, RowButton } from "../TableParts.tsx";
 import { TickBox } from "../TickBox.tsx";
-import { useWork, WorkError } from "../WorkButton.tsx";
+import { useDraft } from "../applying.tsx";
 import { saveConceptStudied } from "../library/note-tick.ts";
 import { studiedTip } from "./studied-tip.tsx";
+import { DEPTH_TIP } from "./depth-tip.tsx";
 import { ICON } from "../icons.tsx";
 import { chapterRuns, type ChapterRun, type StudiedSectionView, type SubjectCourse } from "../../shared/courses.ts";
 import "./plan-yes.css";
@@ -26,13 +33,47 @@ import "./plan-yes.css";
 const chapterFold = (subject: string, key: string): string => `studied-before/${subject}/collapsed-chapter/${key}`;
 const sectionFold = (subject: string, title: string): string => `studied-before/${subject}/open-section/${title}`;
 
-/** What a tick does: runs one change at a time, so each is saved before the next is asked for, and keeps a failure to show under the table. */
-type Tick = (change: () => Promise<void>) => void;
+/** The ticks the user set and has not applied: each changed concept's key, with whether it should count as studied before. */
+type Wanted = Readonly<Record<string, boolean>>;
 
-export function StudiedSections({ course }: { course: SubjectCourse }) {
-  const sections = course.studiedSections;
+/** What a tick does: sets these concepts to `checked`. */
+type Tick = (keys: readonly string[], checked: boolean) => void;
+
+/** The sections with the waiting ticks in place, so every row, count and dash shows what Apply would leave. */
+export function withWanted(sections: readonly StudiedSectionView[], wanted: Wanted): StudiedSectionView[] {
+  return sections.map((s) => {
+    const items = s.items.map((c) => ({ ...c, studied: wanted[c.key] ?? c.studied }));
+    const ticked = items.filter((c) => c.studied).length;
+    return { ...s, items, studied: ticked === items.length, some: ticked > 0 && ticked < items.length };
+  });
+}
+
+/** Saves the waiting ticks, section by section, against the course as it is now. */
+export async function saveWanted(subject: string, sections: readonly StudiedSectionView[], wanted: Wanted): Promise<void> {
+  for (const s of sections) {
+    const changed = s.items.filter((c) => c.key in wanted && wanted[c.key] !== c.studied);
+    if (changed.length === 0) continue;
+    const after = s.items.map((c) => wanted[c.key] ?? c.studied);
+    if (after.every(Boolean)) await window.otto.setStudiedBefore(subject, s.title, true);
+    else if (!after.some(Boolean)) await window.otto.setStudiedBefore(subject, s.title, false);
+    else for (const c of changed) await saveConceptStudied(subject, c.key, wanted[c.key] ?? c.studied);
+  }
+}
+
+export function StudiedSections({ course, reload }: { course: SubjectCourse; reload?: () => Promise<void> }) {
   const subject = course.code;
-  const work = useWork(`studied-before/${subject}`);
+  // The course as last read, for Apply, which may come after the tab has closed.
+  const latest = useRef(course.studiedSections);
+  latest.current = course.studiedSections;
+  const [wanted, setWanted, problem] = useDraft<Wanted>(`course/${subject}/studied`, {}, {
+    name: `Studied before (${course.name})`,
+    same: (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]),
+    save: async (next) => {
+      await saveWanted(subject, latest.current, next);
+      await reload?.();
+    },
+  });
+  const sections = withWanted(course.studiedSections, wanted);
   const runs = chapterRuns(sections);
   const chapters = runs.filter((r) => r.chapter !== null);
   const chapterIds = chapters.map((r) => chapterFold(subject, r.key));
@@ -40,7 +81,16 @@ export function StudiedSections({ course }: { course: SubjectCourse }) {
   const collapsedChapters = useOpenCount(chapterIds);
   const openSections = useOpenCount(sectionIds);
   if (sections.length === 0) return null;
-  const tick: Tick = (change) => void work.run(change);
+  // A tick that puts a concept back as it is saved takes it out of the change, so ticking and unticking leaves nothing to apply.
+  const tick: Tick = (keys, checked) => {
+    const saved = new Map(course.studiedSections.flatMap((s) => s.items.map((c) => [c.key, c.studied] as const)));
+    const next: Record<string, boolean> = { ...wanted };
+    for (const key of keys) {
+      if (saved.get(key) === checked) delete next[key];
+      else next[key] = checked;
+    }
+    setWanted(next);
+  };
   // Expanded once any section shows its concepts. Expand all opens every chapter and section; Collapse all closes them all.
   const expanded = openSections > 0 && collapsedChapters < chapterIds.length;
   const toggleAll = (): void => {
@@ -50,13 +100,10 @@ export function StudiedSections({ course }: { course: SubjectCourse }) {
   const groups = chapters.length > 0 ? "chapters and sections" : "sections";
   const all = sections.flatMap((s) => s.items);
   const studied = all.filter((c) => c.studied).length;
-  const tickAll = async (checked: boolean): Promise<void> => {
-    for (const s of sections) await window.otto.setStudiedBefore(subject, s.title, checked);
-  };
   return (
-    <section className="settings-window-section" aria-labelledby="studied-title">
+    <section className="settings-window-section" aria-labelledby="concepts-title">
       <header className="settings-window-section-head">
-        <h3 id="studied-title">Studied before</h3>
+        <h3 id="concepts-title">Concepts</h3>
       </header>
       <div className="studied-box">
         <table className="plan-table grouped">
@@ -68,6 +115,9 @@ export function StudiedSections({ course }: { course: SubjectCourse }) {
                 </button>
                 {chapters.length > 0 ? "Chapter / Section / Concept" : "Section / Concept"}
               </th>
+              <th scope="col" className="plan-col-depth">
+                <ColumnName name="Depth" tip={DEPTH_TIP} />
+              </th>
               <th scope="col" className="plan-col-tick">
                 <ColumnName name="Studied before?" about="About: Studied before" tip={studiedTip()} />
               </th>
@@ -75,9 +125,9 @@ export function StudiedSections({ course }: { course: SubjectCourse }) {
           </thead>
           {runs.map((run) =>
             run.chapter === null ? (
-              run.sections.map((s) => <SectionRows key={s.title} subject={subject} section={s} busy={work.working} tick={tick} />)
+              run.sections.map((s) => <SectionRows key={s.title} subject={subject} section={s} tick={tick} />)
             ) : (
-              <ChapterRows key={`chapter/${run.key}`} subject={subject} run={run} busy={work.working} tick={tick} />
+              <ChapterRows key={`chapter/${run.key}`} subject={subject} run={run} tick={tick} />
             ),
           )}
           <tfoot>
@@ -85,33 +135,30 @@ export function StudiedSections({ course }: { course: SubjectCourse }) {
               <th scope="row" className="plan-name">
                 All sections<span className="plan-count">({all.length})</span>
               </th>
+              <td className="plan-depth" />
               <td className="plan-tick">
-                <TickBox checked={studied === all.length} some={studied > 0} disabled={work.working} label="Studied before: every concept" onChange={(checked) => tick(() => tickAll(checked))} />
+                <TickBox checked={studied === all.length} some={studied > 0} label="Studied before: every concept" onChange={(checked) => tick(all.map((c) => c.key), checked)} />
               </td>
             </tr>
           </tfoot>
         </table>
       </div>
-      {work.error !== null && <WorkError>{work.error}</WorkError>}
+      {problem !== null && <p className="settings-problem">{problem}</p>}
     </section>
   );
 }
 
 interface RowsProps {
   subject: string;
-  busy: boolean;
   tick: Tick;
 }
 
 /** A chapter: a heading row with the number of its concepts, then its sections, set inside it. Its box sets the boxes of all its sections. */
-function ChapterRows({ subject, run, busy, tick }: RowsProps & { run: ChapterRun<StudiedSectionView> }) {
+function ChapterRows({ subject, run, tick }: RowsProps & { run: ChapterRun<StudiedSectionView> }) {
   const [collapsed, toggle] = useFold(chapterFold(subject, run.key));
   const name = run.again ? `${run.chapter} (continued)` : (run.chapter ?? "");
   const items = run.sections.flatMap((s) => s.items);
   const studied = items.filter((c) => c.studied).length;
-  const tickAll = async (checked: boolean): Promise<void> => {
-    for (const s of run.sections) await window.otto.setStudiedBefore(subject, s.title, checked);
-  };
   return (
     <>
       <tbody>
@@ -122,18 +169,19 @@ function ChapterRows({ subject, run, busy, tick }: RowsProps & { run: ChapterRun
               <span className="plan-count">({items.length})</span>
             </RowButton>
           </th>
+          <td className="plan-depth" />
           <td className="plan-tick">
-            <TickBox checked={studied === items.length} some={studied > 0} disabled={busy} label={`Studied before: all of the chapter ${name}`} onChange={(checked) => tick(() => tickAll(checked))} />
+            <TickBox checked={studied === items.length} some={studied > 0} label={`Studied before: all of the chapter ${name}`} onChange={(checked) => tick(items.map((c) => c.key), checked)} />
           </td>
         </tr>
       </tbody>
-      {!collapsed && run.sections.map((s) => <SectionRows key={s.title} subject={subject} section={s} busy={busy} tick={tick} inChapter />)}
+      {!collapsed && run.sections.map((s) => <SectionRows key={s.title} subject={subject} section={s} tick={tick} inChapter />)}
     </>
   );
 }
 
 /** A section: a sub-heading row with the number of its concepts, then, once opened, a row for each concept with its own box. */
-function SectionRows({ subject, section: s, busy, tick, inChapter = false }: RowsProps & { section: StudiedSectionView; inChapter?: boolean }) {
+function SectionRows({ subject, section: s, tick, inChapter = false }: RowsProps & { section: StudiedSectionView; inChapter?: boolean }) {
   const [open, toggle] = useFold(sectionFold(subject, s.title));
   return (
     <tbody className={inChapter ? "in-chapter" : undefined}>
@@ -144,8 +192,9 @@ function SectionRows({ subject, section: s, busy, tick, inChapter = false }: Row
             <span className="plan-count">({s.concepts})</span>
           </RowButton>
         </th>
+        <td className="plan-depth" />
         <td className="plan-tick">
-          <TickBox checked={s.studied} some={s.some} disabled={busy} label={`Studied before: all of ${s.title}`} onChange={(checked) => tick(() => window.otto.setStudiedBefore(subject, s.title, checked))} />
+          <TickBox checked={s.studied} some={s.some} label={`Studied before: all of ${s.title}`} onChange={(checked) => tick(s.items.map((c) => c.key), checked)} />
         </td>
       </tr>
       {open &&
@@ -160,8 +209,9 @@ function SectionRows({ subject, section: s, busy, tick, inChapter = false }: Row
                 </HoverNote>
               )}
             </th>
+            <td className="plan-depth">{c.depth}</td>
             <td className="plan-tick">
-              <TickBox checked={c.studied} disabled={busy} label={`Studied before: ${c.title}`} onChange={(checked) => tick(() => saveConceptStudied(subject, c.key, checked))} />
+              <TickBox checked={c.studied} label={`Studied before: ${c.title}`} onChange={(checked) => tick([c.key], checked)} />
             </td>
           </tr>
         ))}

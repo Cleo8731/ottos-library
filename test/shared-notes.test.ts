@@ -11,7 +11,7 @@ import { addSubject as addCourse, subjectProblem } from "../src/core/learner.ts"
 import { subjectCodeFor } from "../src/shared/subject-codes.ts";
 import { libraryIndex, indexLine, readNoteTool } from "../src/core/librarian/library-index.ts";
 import { lensesOf } from "../src/core/librarian/lenses.ts";
-import { conceptsToWrite, libraryChecks, planProblems, type PlanCheckContext } from "../src/core/librarian/plan.ts";
+import { CHOSEN_DEPTH_REASON, conceptsToWrite, libraryChecks, planProblems, type PlanCheckContext } from "../src/core/librarian/plan.ts";
 import { repairedPlan } from "../src/core/librarian/repair.ts";
 import { conceptRows, insertConcept, startedNoteIds } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
@@ -122,6 +122,36 @@ test("a second course reuses a written note (Move A) and adds a note of its own 
     assert.deepEqual(f.notes.read("sd-01")?.prerequisites, ["cd-01"]);
     assert.equal((await f.notes.history("cd-01")).length, 1);
     assert.equal(sdView(f).stage, "done");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("the yes page shows a reused note's depth and lets the user change it; a depth they chose carries its own reason", async () => {
+  const f = await codingWritten({ plan: (subject) => (subject === "sd" ? planOf([concept("hash-map-sd", "Hash map", { existingNote: "cd-01", passages: [] })]) : planFor()) });
+  try {
+    await addSystemDesign(f);
+    // Coding's lesson on cd-01 taught it at Understand.
+    f.study.db
+      .prepare(
+        `INSERT INTO lessons (note_id, note_hash, written_at, study_day, author, lesson, state, opened_at, answers, finished_at, finished_study_day, course, depth)
+         VALUES ('cd-01', 'h', 'x', '2026-12-10', '{}', '{}', 'finished', 'x', '{}', 'x', '2026-12-10', 'cd', 'Understand')`,
+      )
+      .run();
+    const row = () => sdView(f).sections[0]?.concepts[0];
+    assert.deepEqual([row()?.depth, row()?.deeper], ["Understand", false], "asked at what was taught: no lesson is owed");
+    f.librarian.setDepth("sd", "hash-map-sd", "Apply");
+    assert.deepEqual([row()?.depth, row()?.depthReason, row()?.deeper], ["Apply", CHOSEN_DEPTH_REASON, true], "a deeper depth owes a lesson that goes deeper");
+    f.librarian.setDepth("sd", "hash-map-sd", "Understand");
+    assert.equal(row()?.depthReason, "The course uses it.", "the planner's depth brings its reason back");
+    f.librarian.setDepth("sd", "hash-map-sd", "Apply");
+    f.librarian.approve("sd");
+    await f.librarian.idle();
+    assert.deepEqual(
+      conceptRows(f.study.db, "sd").map((r) => [r.depth, r.depthReason]),
+      [["Apply", CHOSEN_DEPTH_REASON]],
+      "the writers are not told the planner's reason for the depth it suggested",
+    );
   } finally {
     f.dispose();
   }

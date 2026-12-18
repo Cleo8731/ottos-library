@@ -2,6 +2,7 @@
 // the buttons that plan its ladders. A concept added after the plan shows the way the app proposed for it, with a menu that changes it.
 // An entry not yet tried shows the rung it starts on, with a menu that changes it. Shown in the Practice settings window and on the
 // course's Practice page once the Practice plan has had its yes.
+import { useApplyFirst, useDraft } from "../applying.tsx";
 import { Fold } from "../Fold.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { RowState, type RowTone } from "../TableParts.tsx";
@@ -46,6 +47,7 @@ function SectionLadders({ practice, section }: { practice: SubjectPracticeView; 
   const missing = section.entries.some((e) => e.rungs === null);
   const planMissing = useWork(`ladders-missing/${practice.subject}/${section.section}`);
   const planAll = useWork(`ladders-all/${practice.subject}/${section.section}`);
+  const applyFirst = useApplyFirst();
   const planFailure = planMissing.error ?? planAll.error;
   const state = STATE[section.status];
   return (
@@ -67,13 +69,13 @@ function SectionLadders({ practice, section }: { practice: SubjectPracticeView; 
       <div className="button-row">
         {/* Plan it now plans only the entries that have no ladder; Plan this section again plans every entry of the section again. */}
         {missing && (
-          <WorkButton className="quiet small" working={busy || planMissing.working} workingLabel="Planning…" failed={planMissing.error !== null} doneLabel="Started" disabled={planAll.working} onClick={() => void planMissing.run(() => window.otto.planPracticeSection(subject, section.section, "missing"))}>
+          <WorkButton className="quiet small" working={busy || planMissing.working} workingLabel="Planning…" failed={planMissing.error !== null} doneLabel="Started" disabled={planAll.working} onClick={() => applyFirst(() => void planMissing.run(() => window.otto.planPracticeSection(subject, section.section, "missing")))}>
             Plan it now
           </WorkButton>
         )}
         {missing && <HelpTip label="About: Plan it now" tip={PLAN_IT_NOW_ABOUT} />}
         {(!missing || section.entries.some((e) => e.rungs !== null)) && (
-          <WorkButton className="quiet small" working={(busy && !missing) || planAll.working} workingLabel="Planning…" failed={planAll.error !== null} doneLabel="Started" disabled={busy || planMissing.working} onClick={() => void planAll.run(() => window.otto.planPracticeSection(subject, section.section, "all"))}>
+          <WorkButton className="quiet small" working={(busy && !missing) || planAll.working} workingLabel="Planning…" failed={planAll.error !== null} doneLabel="Started" disabled={busy || planMissing.working} onClick={() => applyFirst(() => void planAll.run(() => window.otto.planPracticeSection(subject, section.section, "all")))}>
             Plan this section again
           </WorkButton>
         )}
@@ -149,11 +151,17 @@ function EntryLadder({ practice, entry }: { practice: SubjectPracticeView; entry
  */
 function EntryStart({ subject, entry, start, rungs }: { subject: string; entry: EntryLadderView; start: EntryStartView; rungs: readonly RungView[] }) {
   const id = `start-${subject}-${entry.key}`;
-  const changed = start.rung !== start.suggested;
+  // In the Practice settings window the start waits for Apply (applying.tsx); on the course's page it is saved at once. The app's
+  // suggestion is saved as no choice of the user's.
+  const [rung, setRung] = useDraft(`practice/${subject}/start/${entry.key}`, start.rung, {
+    name: `Starts on: ${entry.title}`,
+    save: (n) => window.otto.setEntryStart(subject, entry.key, n === start.suggested ? null : n),
+  });
+  const changed = rung !== start.suggested;
   return (
     <p className="ladder-start">
       <label htmlFor={id}>Starts on</label>
-      <select id={id} value={start.rung} onChange={(e) => void window.otto.setEntryStart(subject, entry.key, Number(e.target.value))}>
+      <select id={id} value={rung} onChange={(e) => setRung(Number(e.target.value))}>
         {rungs.map((r) => (
           <option key={r.number} value={r.number}>
             Rung {r.number}, {RUNG_KIND_LABEL[r.kind]}
@@ -163,7 +171,7 @@ function EntryStart({ subject, entry, start, rungs }: { subject: string; entry: 
       {start.reason !== "" && <HelpTip label={`Why ${entry.title} starts on rung ${start.suggested}`} tip={start.reason} />}
       {changed && <RowState tone="changed">Changed</RowState>}
       {changed && (
-        <button type="button" className="link-button" title={`Back to rung ${start.suggested}`} onClick={() => void window.otto.setEntryStart(subject, entry.key, null)}>
+        <button type="button" className="link-button" title={`Back to rung ${start.suggested}`} onClick={() => setRung(start.suggested)}>
           Default
         </button>
       )}

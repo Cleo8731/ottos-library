@@ -67,6 +67,15 @@ interface Prepared {
   joinedAt: string;
 }
 
+/**
+ * When an entry joined New, for its order there: a skill's concept start (a time), unless the skill opened on a later day (the lesson that
+ * took it to Apply), when that day; a capstone's day. A day sorts before any time on that day and after every time on the days before.
+ */
+function joinedAt(started: string | undefined, joinedDay: string | null): string {
+  if (started === undefined) return joinedDay ?? "";
+  return joinedDay !== null && joinedDay > started.slice(0, 10) ? joinedDay : started;
+}
+
 /** "on the course site", "in the app", "in the code box", "on paper": where an item is done, for a row. */
 export function whereText(workspace: ItemSpec["workspace"], url: string | null, siteName: (host: string) => string | null): string {
   if (workspace === "outside_site") {
@@ -254,7 +263,7 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
       trouble,
       sortDay: lastDay ?? entry.joinedNewDay ?? entry.masteredDay ?? today,
       priorityPlace: priority === undefined ? PRIORITIES.length : PRIORITIES.indexOf(priority),
-      joinedAt: (entry.noteId === null ? undefined : startedAt.get(entry.noteId)) ?? entry.joinedNewDay ?? "",
+      joinedAt: joinedAt(entry.noteId === null ? undefined : startedAt.get(entry.noteId), entry.joinedNewDay),
     });
   }
   return { today, items };

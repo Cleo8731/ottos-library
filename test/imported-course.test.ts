@@ -544,6 +544,8 @@ test("the planner's Studied before marks show as ticks on the yes page; the yes 
     f.librarian.setStudiedTicked("sd", "Load balancing", false);
     f.librarian.setStudiedTicked("sd", "Nothing", true);
     assert.deepEqual(planRow(f.study.db, "sd")?.edits.studied, { "Load balancing": false });
+    // A depth changed on the yes page is the depth the course's settings show.
+    f.librarian.setDepth("sd", "consistent-hashing", "Apply");
 
     f.librarian.approve("sd");
     await f.librarian.idle();
@@ -554,7 +556,7 @@ test("the planner's Studied before marks show as ticks on the yes page; the yes 
       ["sd-02", "studied"],
     ]);
     assert.deepEqual(started.flat().sort(), ["sd-01", "sd-02"]);
-    const item = (key: string, title: string, studied: boolean) => ({ key, title, idea: `${title} is one idea that the pages teach, in one sentence.`, studied });
+    const item = (key: string, title: string, studied: boolean, depth = "Understand") => ({ key, title, idea: `${title} is one idea that the pages teach, in one sentence.`, depth, studied });
     assert.deepEqual(course(f, "sd").studiedSections, [
       { title: "Caching", chapter: null, concepts: 2, keys: ["cache", "cache-eviction"], studied: true, some: false, items: [item("cache", "Cache", true), item("cache-eviction", "Cache eviction", true)] },
       {
@@ -564,7 +566,7 @@ test("the planner's Studied before marks show as ticks on the yes page; the yes 
         keys: ["load-balancer", "consistent-hashing"],
         studied: false,
         some: false,
-        items: [item("load-balancer", "Load balancer", false), item("consistent-hashing", "Consistent hashing", false)],
+        items: [item("load-balancer", "Load balancer", false), item("consistent-hashing", "Consistent hashing", false, "Apply")],
       },
     ]);
 

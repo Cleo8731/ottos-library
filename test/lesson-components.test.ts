@@ -353,6 +353,15 @@ test("the lesson's head names the win and, when there is one, the goal line", ()
   assert.match(withGoal, /For your goal: It is asked in interviews\./);
 });
 
+test("the lesson's head says the depth the lesson was written for beside its course, with the depths behind a \"?\"; none when it has no depth", () => {
+  const byline = { by: "model", model: "claude-opus-5-5", at: "2026-12-02T10:00:00.000Z" };
+  const deep = render(LessonHeader, { lesson, byline, depth: "Apply" });
+  assert.match(deep, new RegExp(`<b>${lesson.subject}</b><span class="muted"> · Apply</span>`));
+  assert.match(deep, /aria-label="About: depth"/);
+  const none = render(LessonHeader, { lesson, byline, depth: null });
+  assert.doesNotMatch(none, /·|About: depth/);
+});
+
 test("the lesson's head shows no byline until the user turns it on in Settings", () => {
   const named = render(LessonHeader, { lesson, byline: { by: "model", model: "claude-opus-5-5", at: "2026-12-02T10:00:00.000Z" } });
   assert.match(named, /<h1>Binary search<\/h1>/);

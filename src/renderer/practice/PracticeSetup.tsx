@@ -3,14 +3,17 @@
 // look the same wherever they are set: the Practice tab of a course plan's yes page (before the course's yes), the Settings tab
 // of the Practice plan's yes page, and the course's Practice part (PracticeCard.tsx).
 //
-// Every change is saved as it is made. The Practice planner reads the settings when it plans, so what is set before the
-// course's yes is in the first Practice plan.
+// On the yes pages every change is saved as it is made, since the yes reads them. In the Practice settings window a change waits
+// for Apply (applying.tsx), Add and Remove in the links' table too, and the window asks before it closes with one not applied. The
+// Practice planner reads the settings when it plans, so what is set before the course's yes is in the first Practice plan. A file's
+// uses are set in the menu Materials has, with its own Save.
 //
 // The part is a form: each of its parts is named by a label, as the fields of Refine are, with what needs explaining behind a
 // "?". The links and the files are tables, drawn with the parts of a plan's table and of the course's Materials. Each "?" places
 // its words against the window (FloatTip), since the form stands in boxes that clip and in a narrow window that scrolls.
 import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useApplyScope, useDraft, useDrafts } from "../applying.tsx";
 import { FloatTip } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
 import { useLibraryPage } from "../library/library-state.ts";
@@ -20,7 +23,7 @@ import { ColumnName, RowState } from "../TableParts.tsx";
 import { TickBox } from "../TickBox.tsx";
 import { REFINE_MAX } from "../../shared/input-caps.ts";
 import { mayRead, type MaterialFile, type MaterialsView } from "../../shared/materials.ts";
-import type { LinkView, PracticeSettingsView } from "../../shared/practice.ts";
+import { linkProblem, type LinkView, type PracticeSettingsView } from "../../shared/practice.ts";
 import "./practice.css";
 
 /** The four ways of working the user can allow, each with the line that says what it is. */
@@ -36,10 +39,20 @@ interface Props {
   settings: PracticeSettingsView;
   /** False where the page lists the course's files with problems itself (the Practice plan's yes page has a tab for them). */
   files?: boolean;
+  /** The course's name, which a change waiting for Apply is called by in the question about leaving. */
+  courseName?: string;
 }
 
+type Way = (typeof WAYS)[number]["key"];
+
 /** The whole of a course's Practice settings: the ways, the user's words, the links and the files. */
-export function PracticeSetup({ subject, settings, files = true }: Props) {
+export function PracticeSetup({ subject, settings, files = true, courseName }: Props) {
+  const of = courseName === undefined ? "" : ` (${courseName})`;
+  const scope = useApplyScope();
+  const ways = useDrafts<boolean>(`practice/${subject}/way`, (key) => settings[key as Way], {
+    name: (key) => `Ways to practise: ${WAYS.find((w) => w.key === key)?.name ?? key}${of}`,
+    save: (on, key) => window.otto.setPracticeSwitch(subject, key as Way, on),
+  });
   return (
     <div className="setup" data-design-rules>
       <section className="setup-part" aria-labelledby={`setup-ways-${subject}`}>
@@ -48,7 +61,7 @@ export function PracticeSetup({ subject, settings, files = true }: Props) {
           {WAYS.map((w) => (
             <li key={w.key}>
               <label className="setup-way">
-                <TickBox checked={settings[w.key]} label={w.name} onChange={(checked) => void window.otto.setPracticeSwitch(subject, w.key, checked)} />
+                <TickBox checked={ways.value(w.key)} label={w.name} onChange={(checked) => ways.set(w.key, checked)} />
                 {w.name}
               </label>
               <FloatTip label={`About: ${w.name}`} tip={w.tip} />
@@ -57,11 +70,9 @@ export function PracticeSetup({ subject, settings, files = true }: Props) {
         </ul>
         {settings.codeBoxProblem !== null && <p className="setup-note">{settings.codeBoxProblem}</p>}
       </section>
-      <section className="setup-part">
-        <Words subject={subject} saved={settings.words} />
-      </section>
+      <section className="setup-part">{scope === null ? <Words subject={subject} saved={settings.words} /> : <DraftWords subject={subject} saved={settings.words} of={of} />}</section>
       <section className="setup-part" aria-labelledby={`setup-links-${subject}`}>
-        <Links subject={subject} links={settings.links} />
+        {scope === null ? <Links subject={subject} links={settings.links} /> : <DraftLinks subject={subject} links={settings.links} of={of} />}
       </section>
       {files && (
         <section className="setup-part" aria-labelledby={`setup-files-${subject}`}>
@@ -113,6 +124,23 @@ function Words({ subject, saved }: { subject: string; saved: string }) {
     timer.current = setTimeout(save, 600);
   }
 
+  return <WordsBox subject={subject} text={text} onChange={change} onBlur={save} problem={problem} />;
+}
+
+/** The words in the Practice settings window, where they wait for Apply. */
+function DraftWords({ subject, saved, of }: { subject: string; saved: string; of: string }) {
+  const [text, setText] = useDraft(`practice/${subject}/words`, saved, {
+    name: `How you want to practise${of}`,
+    save: async (words) => {
+      const result = await window.otto.setPracticeWords(subject, words);
+      return result.ok ? null : result.reason;
+    },
+  });
+  return <WordsBox subject={subject} text={text} onChange={setText} problem={null} />;
+}
+
+/** The box for the words, with its label and what a save answered. */
+function WordsBox({ subject, text, onChange, onBlur, problem }: { subject: string; text: string; onChange: (text: string) => void; onBlur?: () => void; problem: string | null }) {
   const id = `setup-words-${subject}`;
   return (
     <div className="setup-words">
@@ -121,13 +149,167 @@ function Words({ subject, saved }: { subject: string; saved: string }) {
           How do you want to practise this course?
         </label>
       </p>
-      <textarea id={id} rows={2} maxLength={REFINE_MAX} value={text} onChange={(e) => change(e.target.value)} onBlur={save} placeholder="For example: prefer my textbook's problems where they fit; vocabulary can be short exercises in the app" />
+      <textarea id={id} rows={2} maxLength={REFINE_MAX} value={text} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} placeholder="For example: prefer my textbook's problems where they fit; vocabulary can be short exercises in the app" />
       {problem !== null && (
         <p className="problem" role="alert">
           {problem}
         </p>
       )}
     </div>
+  );
+}
+
+/** The links in the Practice settings window as they would be after Apply: those removed, the new lines, and those added. */
+interface LinksWanted {
+  removed: readonly number[];
+  lines: Readonly<Record<number, string>>;
+  added: readonly { url: string; line: string }[];
+}
+
+const NO_LINK_CHANGE: LinksWanted = { removed: [], lines: {}, added: [] };
+
+/** True when the links would be as they are saved. */
+const noLinkChange = (w: LinksWanted, links: readonly LinkView[]): boolean =>
+  w.removed.length === 0 && w.added.length === 0 && Object.entries(w.lines).every(([id, line]) => links.find((l) => l.id === Number(id))?.line === line);
+
+/** Saves the links as wanted: the removals, then the lines, then the new links, each refusal said in the user's words. */
+async function saveLinks(subject: string, wanted: LinksWanted): Promise<string | null> {
+  for (const id of wanted.removed) await window.otto.removePracticeLink(subject, id);
+  for (const [id, line] of Object.entries(wanted.lines)) {
+    if (wanted.removed.includes(Number(id))) continue;
+    const result = await window.otto.setPracticeLinkLine(subject, Number(id), line);
+    if (!result.ok) return result.reason;
+  }
+  for (const link of wanted.added) {
+    const result = await window.otto.addPracticeLink(subject, link.url, link.line);
+    if (!result.ok) return `${link.url}: ${result.reason}`;
+  }
+  return null;
+}
+
+/**
+ * The links in the Practice settings window: the same table, where Add, Remove and a changed line wait for Apply. A link not yet
+ * applied is a row of its own at the table's end, with the Added tag.
+ */
+function DraftLinks({ subject, links, of }: { subject: string; links: readonly LinkView[]; of: string }) {
+  const [wanted, setWanted] = useDraft<LinksWanted>(`practice/${subject}/links`, NO_LINK_CHANGE, {
+    name: `Links${of}`,
+    same: (a) => noLinkChange(a, links),
+    save: (w) => saveLinks(subject, w),
+  });
+  const [url, setUrl] = useState("");
+  const [line, setLine] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const kept = links.filter((l) => !wanted.removed.includes(l.id));
+  const listed = [...kept.map((l) => l.url), ...wanted.added.map((a) => a.url)];
+
+  function add(): void {
+    const refused = linkProblem(url, listed);
+    setProblem(refused);
+    if (refused !== null) return;
+    setWanted({ ...wanted, added: [...wanted.added, { url: url.trim(), line }] });
+    setUrl("");
+    setLine("");
+  }
+
+  return (
+    <>
+      <PartName id={`setup-links-${subject}`} name="Links" count={listed.length} tip="Practice sites and problem lists you want used. The app also looks for sites itself, unless your words say otherwise." />
+      <div className="setup-table">
+        <table className="plan-table setup-links">
+          <LinksHead />
+          <tbody>
+            {kept.map((l) => (
+              <LinkRowView
+                key={l.id}
+                link={l}
+                line={wanted.lines[l.id] ?? l.line}
+                onLine={(next) => setWanted({ ...wanted, lines: { ...wanted.lines, [l.id]: next } })}
+                onRemove={() => setWanted({ ...wanted, removed: [...wanted.removed, l.id] })}
+              />
+            ))}
+            {wanted.added.map((a, i) => (
+              <LinkRowView
+                key={`added/${a.url}`}
+                link={{ url: a.url, canRead: "unknown" }}
+                added
+                line={a.line}
+                onLine={(next) => setWanted({ ...wanted, added: wanted.added.map((x, j) => (j === i ? { ...x, line: next } : x)) })}
+                onRemove={() => setWanted({ ...wanted, added: wanted.added.filter((_, j) => j !== i) })}
+              />
+            ))}
+            <AddRow url={url} line={line} onUrl={setUrl} onLine={setLine} onAdd={add} />
+          </tbody>
+        </table>
+      </div>
+      {problem !== null && (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The links' table head: the link, the line about it, and the column of Add and Remove. */
+function LinksHead() {
+  return (
+    <thead>
+      <tr>
+        <th scope="col" className="plan-col-name">
+          Link
+        </th>
+        <th scope="col">
+          <ColumnName name="About it" tip={'A line that tells the planner more about the link, for example "I have a free account" or "only the free problems".'} />
+        </th>
+        <th scope="col" className="plan-col-tick">
+          <span className="visually-hidden">Add or remove</span>
+        </th>
+      </tr>
+    </thead>
+  );
+}
+
+/** The table's last row, which adds a link. */
+function AddRow({ url, line, onUrl, onLine, onAdd }: { url: string; line: string; onUrl: (url: string) => void; onLine: (line: string) => void; onAdd: () => void }) {
+  return (
+    <tr className="setup-add-row">
+      <td className="plan-name">
+        <input type="url" aria-label="A link to add" value={url} placeholder="https://" onChange={(e) => onUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && url.trim() !== "" && onAdd()} />
+      </td>
+      <td>
+        <input type="text" aria-label="A line about the link to add" value={line} maxLength={REFINE_MAX} onChange={(e) => onLine(e.target.value)} onKeyDown={(e) => e.key === "Enter" && url.trim() !== "" && onAdd()} />
+      </td>
+      <td className="plan-tick">
+        <button type="button" className="quiet small" disabled={url.trim() === ""} onClick={onAdd}>
+          Add
+        </button>
+      </td>
+    </tr>
+  );
+}
+
+/** One link's row: the address, the line about it, and Remove. */
+function LinkRowView({ link, line, added = false, onLine, onBlur, onRemove, problem = null }: { link: Pick<LinkView, "url" | "canRead">; line: string; added?: boolean; onLine: (line: string) => void; onBlur?: () => void; onRemove: () => void; problem?: string | null }) {
+  return (
+    <tr>
+      <th scope="row" className="plan-name">
+        <a href={link.url} target="_blank" rel="noreferrer" className="name">
+          {link.url}
+        </a>
+        {added && <RowState tone="changed">Added</RowState>}
+        {link.canRead === "no" && <RowState tone="due">The app cannot read it</RowState>}
+        {problem !== null && <span className="problem"> {problem}</span>}
+      </th>
+      <td>
+        <input type="text" aria-label={`A line about ${link.url}`} value={line} maxLength={REFINE_MAX} onChange={(e) => onLine(e.target.value)} onBlur={onBlur} />
+      </td>
+      <td className="plan-tick">
+        <button type="button" className="setup-remove" aria-label={`Remove ${link.url}`} title="Remove" onClick={onRemove}>
+          <X {...ICON} size={16} />
+        </button>
+      </td>
+    </tr>
   );
 }
 
@@ -150,39 +332,15 @@ function Links({ subject, links }: { subject: string; links: readonly LinkView[]
     <>
       <PartName id={`setup-links-${subject}`} name="Links" count={links.length} tip="Practice sites and problem lists you want used. The app also looks for sites itself, unless your words say otherwise." />
       <div className="setup-table">
-      <table className="plan-table setup-links">
-        <thead>
-          <tr>
-            <th scope="col" className="plan-col-name">
-              Link
-            </th>
-            <th scope="col">
-              <ColumnName name="About it" tip={'A line that tells the planner more about the link, for example "I have a free account" or "only the free problems".'} />
-            </th>
-            <th scope="col" className="plan-col-tick">
-              <span className="visually-hidden">Add or remove</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {links.map((l) => (
-            <LinkRow key={l.id} subject={subject} link={l} />
-          ))}
-          <tr className="setup-add-row">
-            <td className="plan-name">
-              <input type="url" aria-label="A link to add" value={url} placeholder="https://" onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && url.trim() !== "" && void add()} />
-            </td>
-            <td>
-              <input type="text" aria-label="A line about the link to add" value={line} maxLength={REFINE_MAX} onChange={(e) => setLine(e.target.value)} onKeyDown={(e) => e.key === "Enter" && url.trim() !== "" && void add()} />
-            </td>
-            <td className="plan-tick">
-              <button type="button" className="quiet small" disabled={url.trim() === ""} onClick={() => void add()}>
-                Add
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+        <table className="plan-table setup-links">
+          <LinksHead />
+          <tbody>
+            {links.map((l) => (
+              <LinkRow key={l.id} subject={subject} link={l} />
+            ))}
+            <AddRow url={url} line={line} onUrl={setUrl} onLine={setLine} onAdd={() => void add()} />
+          </tbody>
+        </table>
       </div>
       {problem !== null && (
         <p className="problem" role="alert">
@@ -201,25 +359,7 @@ function LinkRow({ subject, link }: { subject: string; link: LinkView }) {
     const result = await window.otto.setPracticeLinkLine(subject, link.id, line);
     setProblem(result.ok ? null : result.reason);
   }
-  return (
-    <tr>
-      <th scope="row" className="plan-name">
-        <a href={link.url} target="_blank" rel="noreferrer" className="name">
-          {link.url}
-        </a>
-        {link.canRead === "no" && <RowState tone="due">The app cannot read it</RowState>}
-        {problem !== null && <span className="problem"> {problem}</span>}
-      </th>
-      <td>
-        <input type="text" aria-label={`A line about ${link.url}`} value={line} maxLength={REFINE_MAX} onChange={(e) => setLine(e.target.value)} onBlur={() => void save()} />
-      </td>
-      <td className="plan-tick">
-        <button type="button" className="setup-remove" aria-label={`Remove ${link.url}`} title="Remove" onClick={() => void window.otto.removePracticeLink(subject, link.id)}>
-          <X {...ICON} size={16} />
-        </button>
-      </td>
-    </tr>
-  );
+  return <LinkRowView link={link} line={line} onLine={setLine} onBlur={() => void save()} onRemove={() => void window.otto.removePracticeLink(subject, link.id)} problem={problem} />;
 }
 
 /** Whether a file of the course serves Practice: it holds problems, their solutions or a marking guide, or a problem needs it. */

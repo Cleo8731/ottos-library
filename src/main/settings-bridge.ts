@@ -15,11 +15,13 @@ import { usageState } from "../core/calls/usage-view.ts";
 import { logEvent } from "../core/events.ts";
 import { advancedOptions, isLessonsAhead, setAutoLadders, setClassLessonsAhead, setLessonsAhead, setShowRetentionTargets } from "../core/options.ts";
 import {
+  isProviderName,
   nameFromModelId,
   providerOfModel,
   SETTINGS_CHANNELS as CH,
   type AdvancedOptions,
   type ModelOption,
+  type ProviderName,
   type SaveSettingResult,
   type SaveUsageLimitsResult,
   type SettingsState,
@@ -69,8 +71,9 @@ export function registerSettingsBridge(
     const lists = allOffered(db);
     return [...lists.claude.models, ...lists.codex.models, ...lists.gemini.models];
   };
-  const state = (): SettingsState => {
-    const jobs = settingsView(db);
+  /** The settings as the screen shows them; under `provider`, as they would be once it is the default (nothing is saved). */
+  const state = (provider: ProviderName = defaultProvider(db)): SettingsState => {
+    const jobs = settingsView(db, provider);
     const models = offered();
     const have = new Set(models.map((m) => m.id));
     // A model a job is set to and no list offers keeps its name, so the job's row can say what it is on.
@@ -79,7 +82,7 @@ export function registerSettingsBridge(
       const known = MODELS_KNOWN.find((m) => m.id === id);
       return known !== undefined ? option(known) : { id, label: nameOf(id), provider: providerOfModel(id), efforts: ["low", "medium", "high", "xhigh", "max"] };
     });
-    return { jobs, models: models.map(option), notOffered, defaultProvider: defaultProvider(db) };
+    return { jobs, models: models.map(option), notOffered, defaultProvider: provider };
   };
 
   // Claude is asked through the Agent SDK, which starts Claude Code for a moment; one ask at a time, and an answer is kept for half a minute.
@@ -157,6 +160,8 @@ export function registerSettingsBridge(
     judgedAgain(attempt(() => saveSetting(db, job, model, effort, undefined, offered()), job, { model, effort })),
   );
   ipcMain.handle(CH.resetJobSetting, (_event, job: unknown): SaveSettingResult => judgedAgain(attempt(() => resetSetting(db, job), job, { reset: true })));
+  // The table while a change of provider waits for Apply in Settings: where each job would move, with nothing saved.
+  ipcMain.handle(CH.previewDefaultProvider, (_event, provider: unknown): SettingsState => (isProviderName(provider) ? state(provider) : state()));
   ipcMain.handle(CH.setDefaultProvider, (_event, provider: unknown): SaveSettingResult => {
     const result = attempt(() => setDefaultProvider(db, provider), "", { defaultProvider: provider });
     // The jobs may now run on another plan, whose usage the stop judges.

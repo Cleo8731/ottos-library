@@ -9,8 +9,10 @@ import { getFind } from "../containers/finder-state.ts";
 import { conceptRows, type ConceptRow } from "../librarian/state.ts";
 import { OTHER_SECTION, sectionOfConcepts } from "../librarian/sections.ts";
 import { languageById } from "../containers/languages.ts";
+import { classCourses } from "../learner.ts";
+import { deepestTaught, skillOpenDay, startsOf } from "../teach/taught.ts";
 import type { ConceptMemory } from "../review/memory.ts";
-import type { Account, Allowed, CanRead, FileRef, PlanBankProblem, PlanSource, PracticeEdits, PracticePlanAnswer, Recipe, RungSpec } from "../../shared/practice.ts";
+import { normalizeUrl, type Account, type Allowed, type CanRead, type FileRef, type PlanBankProblem, type PlanSource, type PracticeEdits, type PracticePlanAnswer, type Recipe, type RungSpec } from "../../shared/practice.ts";
 
 // ---- Switches and words (PD-12) -----------------------------------------------------------------
 
@@ -259,19 +261,8 @@ const sourceFromRaw = (r: RawSource): SourceRow => ({
   brokenReason: r.broken_reason,
 });
 
-/** A web address as one comparable form: lower-case host, no "www.", no fragment, no trailing slash. Null when it is not an http(s) address. */
-export function normalizeUrl(address: string): string | null {
-  try {
-    const u = new URL(address.trim());
-    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-    u.hash = "";
-    const host = u.hostname.toLowerCase().replace(/^www\./, "");
-    const path = u.pathname.replace(/\/+$/, "");
-    return `${u.protocol}//${host}${u.port === "" ? "" : `:${u.port}`}${path}${u.search}`;
-  } catch {
-    return null;
-  }
-}
+// The comparable form of a web address lives in shared/, so the Practice settings window can check a link before it is applied.
+export { normalizeUrl };
 
 /** The host of an address without "www.", or null. */
 export function hostOf(address: string): string | null {
@@ -729,4 +720,26 @@ export function applyConcepts(db: StudyDb, subject: string): CourseConcept[] {
 /** The ids of the notes the user has started. */
 export function startedNotes(db: StudyDb): Set<string> {
   return new Set((db.prepare("SELECT note_id FROM concept_starts").all() as { note_id: string }[]).map((r) => r.note_id));
+}
+
+/**
+ * When a course's skill opens for Practice: the study day, or null while it waits for its concept's start or for the lesson that takes it
+ * to Apply (`skillOpenDay`). Loaded once; the same test decides when a skill joins New, which skills a mixed problem may use, and whether a
+ * dated schedule still waits for a lesson.
+ */
+export function skillOpening(db: StudyDb): (subject: string, noteId: string) => string | null {
+  const starts = startsOf(db);
+  const taught = deepestTaught(db);
+  const inClass = classCourses(db);
+  return (subject, noteId) => skillOpenDay(starts.get(noteId), taught.get(noteId), inClass.has(subject));
+}
+
+/**
+ * The notes of a course's concepts a problem may ask the user to use: a skill's (an Apply concept's) once it has opened, any other
+ * concept's once it is started.
+ */
+export function readyNotes(db: StudyDb, subject: string): Set<string> {
+  const started = startedNotes(db);
+  const opening = skillOpening(db);
+  return new Set(courseConcepts(db, subject).filter((c) => (c.depth === "Apply" ? opening(subject, c.noteId) !== null : started.has(c.noteId))).map((c) => c.noteId));
 }

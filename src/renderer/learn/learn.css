@@ -973,20 +973,33 @@
   line-height: var(--lh-title);
 }
 
+/* The course and the depth the lesson was written for: the app's words about the lesson, in Body (the course in a word that matters,
+   the depth as the quieter half of the line), with the depth's "?" beside it. */
 .lesson-subject {
-  margin-bottom: 18px;
-  font-size: 1em;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 18px;
+  font-family: var(--sans);
+  font-size: var(--fs-3);
+  line-height: var(--lh-ui);
+}
+
+.lesson-subject b {
+  font-weight: 600;
+}
+
+.lesson-subject .muted {
+  white-space: pre;
 }
 
 .lesson-win {
   margin: 0 0 8px;
 }
 
+/* The Teacher's words, like the win above it: reading text (design-rules.md, "Two voices"). */
 .lesson-goal {
   margin: 0;
-  font-family: var(--sans);
-  font-size: var(--fs-3);
-  line-height: var(--lh-ui);
 }
 
 .lesson-body {

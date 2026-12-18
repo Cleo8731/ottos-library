@@ -13,13 +13,13 @@ import type { Note } from "../../shared/notes.ts";
 import { questionsOf, type Answers, type Lesson } from "../../shared/lesson.ts";
 import type { Depth } from "../../shared/courses.ts";
 import type { JustTaught, KeyMistake, LinkedShell, PastAssessment, PastQuestion, ReviewWriterInput, WriterNote } from "../../shared/review.ts";
-import { highestDepth, isDeeper, lensesOf, type Lens } from "../librarian/lenses.ts";
-import { DEPTHS } from "../../shared/courses.ts";
+import { highestDepth, lensesOf, type Lens } from "../librarian/lenses.ts";
 import { shellView } from "../librarian/shells.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { summariesOfLinkedNotes } from "../options.ts";
 import { readClaims } from "../teach/claims-io.ts";
 import { lessonLearner, type LessonLearner } from "../teach/learner-context.ts";
+import { askedDepth, deepestTaught } from "../teach/taught.ts";
 import { describePastQuestion } from "./past.ts";
 import { noteSummary } from "./note-summary.ts";
 
@@ -60,35 +60,33 @@ export function linkedIds(note: Note): string[] {
   return [...new Set(ids)].filter((id) => id !== note.id);
 }
 
-/**
- * The depth Review asks at: the course plans' depth, but never deeper than the finished lesson taught (a course added later can ask
- * more of a shared note; until its deeper lesson is finished, Review keeps to what was taught).
- */
-function reviewDepth(planned: Depth, taughtAt: Depth | null): Depth {
-  return taughtAt !== null && isDeeper(planned, taughtAt) ? taughtAt : planned;
-}
-
 /** The concept's depth from the course plans: the highest any course that holds it gives it (SN-9); Understand for a note no plan holds. */
 function depthOf(lenses: readonly Lens[]): Depth {
   return highestDepth(lenses.map((l) => l.depth)) ?? DEPTH_WHEN_UNKNOWN;
 }
 
 /**
+ * The depth Review asks the concept at now: what its courses ask, never deeper than its lessons taught (`askedDepth`). The question writer
+ * is given it, and a waiting question written at another level is out of date (`freshness.ts`).
+ */
+export function reviewDepthOf(db: StudyDb, noteId: string, lenses: readonly Lens[] = lensesOf(db, noteId)): Depth {
+  return askedDepth(depthOf(lenses), deepestTaught(db, noteId).get(noteId)?.depth ?? null);
+}
+
+/**
  * The concept's latest finished lesson: its win and its "taught" line, given with every Review question so the writer keeps to what
  * the lesson taught (the user, 2026-12-16), and its practice questions with the user's answers, given only before the first Review
- * question (`withPractice`), since the Review history takes their place after that. Also the depth the lesson was written for, when
- * it was saved.
+ * question (`withPractice`), since the Review history takes their place after that.
  */
-function finishedLesson(db: StudyDb, noteId: string, withPractice: boolean): { taught: JustTaught; depth: Depth | null } | undefined {
-  const row = db.prepare("SELECT lesson, answers, finished_study_day, depth FROM lessons WHERE note_id = ? AND state = 'finished' ORDER BY id DESC LIMIT 1").get(noteId) as
-    | { lesson: string; answers: string; finished_study_day: string | null; depth: string | null }
+function finishedLesson(db: StudyDb, noteId: string, withPractice: boolean): JustTaught | undefined {
+  const row = db.prepare("SELECT lesson, answers, finished_study_day FROM lessons WHERE note_id = ? AND state = 'finished' ORDER BY id DESC LIMIT 1").get(noteId) as
+    | { lesson: string; answers: string; finished_study_day: string | null }
     | undefined;
   if (row === undefined) return undefined;
   const lesson = JSON.parse(row.lesson) as Lesson;
   const answers = JSON.parse(row.answers) as Answers;
   const practice = withPractice ? questionsOf(lesson).map((q) => describePastQuestion(q, answers[q.id], row.finished_study_day ?? "")) : [];
-  const depth = (DEPTHS as readonly string[]).includes(row.depth ?? "") ? (row.depth as Depth) : null;
-  return { taught: { win: lesson.win, taught: lesson.taught, practice }, depth };
+  return { win: lesson.win, taught: lesson.taught, practice };
 }
 
 /** The writer's input for one concept, or null when the concept's note is missing or not ready (no claims file). */
@@ -124,14 +122,14 @@ export function gatherWriterInput(deps: WriterInputDeps, noteId: string, extras:
   const lenses = lensesOf(deps.db, noteId);
   return {
     concept,
-    depth: reviewDepth(depthOf(lenses), lesson?.depth ?? null),
+    depth: reviewDepthOf(deps.db, noteId, lenses),
     ...(lenses.length === 0 ? {} : { lenses: lenses.map((l) => ({ subject: l.subject, course: l.subjectName, depth: l.depth, depthReason: l.depthReason, whyHere: l.whyHere })) }),
     prerequisites,
     linkedFull,
     linkedSummaries,
     linkedShells,
     history,
-    ...(lesson === undefined ? {} : { justTaught: lesson.taught }),
+    ...(lesson === undefined ? {} : { justTaught: lesson }),
     ...(extras.assessment === undefined ? {} : { assessment: extras.assessment }),
     ...(extras.keyMistake === undefined ? {} : { keyMistake: extras.keyMistake }),
     aboutMe: learner.aboutMe,

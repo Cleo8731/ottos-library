@@ -258,3 +258,36 @@ dialog.settings-window .settings-window-head h2 {
   padding: var(--s5) var(--s6) var(--s6);
   background: var(--pop);
 }
+
+/* ---- Apply and Discard (applying.tsx) ---- */
+
+/* A settings window's foot: Apply and Discard under the part that scrolls, with a line over them, on the window's own surface. */
+.settings-window-foot {
+  flex: none;
+  padding: var(--s3) var(--s4) var(--s3) var(--s6);
+  border-top: 1px solid var(--edge);
+  background: var(--pop);
+}
+
+/* Why a change was not applied, at the bar's left; the buttons keep their place at the right. */
+.apply-bar .apply-said {
+  min-width: 0;
+}
+
+.apply-bar .apply-said p {
+  margin: 0;
+}
+
+/* The question about leaving with changes not applied: the names of the changes, then Cancel, Discard and Apply. */
+.leave-question p {
+  margin: 0 0 var(--s2);
+}
+
+.leave-question ul {
+  margin: 0 0 var(--s5);
+  padding-left: 1.25em;
+}
+
+.leave-question li + li {
+  margin-top: var(--s1);
+}

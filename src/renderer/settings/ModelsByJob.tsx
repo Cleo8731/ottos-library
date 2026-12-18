@@ -1,20 +1,19 @@
 // Models by job (R12): one table with a row for each job, under its mode's name, where the user picks the model and how hard it
-// thinks. Settings > LLM shows it under its heading; the welcome page opens it in a window (the user, 2026-12-10). Every change is saved as
-// it is made, through model-settings.ts, so
-// both places and every model menu show the same choice.
-import { useCallback, useState, type ReactElement } from "react";
-import { EFFORT_LABEL, JOB_GROUPS, PROVIDER_LABEL, PROVIDERS, type EffortLevel, type JobSettingView, type ModelOption, type SettingsState } from "../../shared/settings.ts";
+// thinks. Settings > LLM shows it under its heading; the welcome page opens it in a window (the user, 2026-12-10). In both a change
+// waits for Apply (applying.tsx); it is saved through model-settings.ts, so both places and every model menu show the same choice.
+import { type ReactElement } from "react";
+import { EFFORT_LABEL, JOB_GROUPS, PROVIDER_LABEL, PROVIDERS, providerOfModel, type EffortLevel, type JobSettingView, type ModelOption, type SettingsState } from "../../shared/settings.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { HoverNote } from "../HoverNote.tsx";
-import { effortAfterModelChange, labelOfModel, resetJobModel, saveJobModel, useModelSettings } from "../model-settings.ts";
+import { useDrafts } from "../applying.tsx";
+import { effortAfterModelChange, labelOfModel, saveJobModel, useModelsShown } from "../model-settings.ts";
 import { RowState } from "../TableParts.tsx";
 import "./settings.css";
 import "../courses/plan-yes.css";
 
 export interface ModelsByJobProps {
   state: SettingsState;
-  /** What the last change did, in a sentence. */
-  saved: string | null;
+  /** Why the last change was refused, where no Apply bar says it. */
   problem: string | null;
   onChange: (job: JobSettingView, model: string, effort: EffortLevel) => void;
   onReset: (job: JobSettingView) => void;
@@ -85,16 +84,16 @@ function JobRow({ job, models, notOffered, onChange, onReset }: { job: JobSettin
 }
 
 /** The table for a given state; the part below loads and saves. */
-export function ModelsByJobView({ state, saved, problem, onChange, onReset, heading = true }: ModelsByJobProps): ReactElement {
-  const said = problem !== null ? <p className="settings-problem">{problem}</p> : saved !== null ? <p>{saved}</p> : null;
+export function ModelsByJobView({ state, problem, onChange, onReset, heading = true }: ModelsByJobProps): ReactElement {
+  const said = problem !== null ? <p className="settings-problem">{problem}</p> : null;
   return (
     <>
-      {/* What the last change did stands at the heading's right, so it never moves the table. */}
+      {/* Why a change was refused stands at the heading's right, so it never moves the table. */}
       {heading && (
         <div className="settings-head-row">
           <h2 className="settings-heading">
             Models by job
-            <HelpTip label="About: Models by job" tip="A change applies from the job's next call. Work already running finishes on the model it started with." />
+            <HelpTip label="About: Models by job" tip="An applied change counts from the job's next call. Work already running finishes on the model it started with." />
           </h2>
           <div className="settings-status" role="status">
             {said}
@@ -140,27 +139,48 @@ export function ModelsByJobView({ state, saved, problem, onChange, onReset, head
   );
 }
 
-/** The table on the app's one copy of the model settings. */
+interface Choice {
+  model: string;
+  effort: EffortLevel;
+}
+
+/**
+ * The table on the app's one copy of the model settings, with each job's change waiting for Apply. A job's Default is a change like
+ * any other: back to the default model and effort, which the main process stores as no choice. The table stands on the settings as
+ * Apply would leave them under a waiting change of provider (useModelsShown).
+ */
 export function ModelsByJob({ heading }: { heading?: boolean }): ReactElement | null {
-  const state = useModelSettings();
-  const [saved, setSaved] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const finish = useCallback((result: Awaited<ReturnType<typeof window.otto.saveJobSetting>>) => {
-    if (!result.ok) {
-      setProblem(result.reason);
-      return;
-    }
-    setProblem(null);
-    setSaved("Saved.");
-  }, []);
+  const state = useModelsShown();
+  const byJob = new Map(state?.jobs.map((j) => [j.job, j]));
+  const drafts = useDrafts<Choice>(
+    "llm/job",
+    (key) => {
+      const job = byJob.get(key);
+      return { model: job?.model ?? "", effort: job?.effort ?? "high" };
+    },
+    {
+      name: (key) => `Models by job: ${byJob.get(key)?.label ?? key}`,
+      same: (a, b) => a.model === b.model && a.effort === b.effort,
+      save: async (choice, key) => {
+        const result = await saveJobModel(key, choice.model, choice.effort);
+        return result.ok ? null : result.reason;
+      },
+    },
+  );
   if (state === null) return null;
+  const shown: SettingsState = {
+    ...state,
+    jobs: state.jobs.map((j) => {
+      const choice = drafts.value(j.job);
+      return { ...j, ...choice, limit: j.limitOn === undefined ? j.limit : (j.limitOn[providerOfModel(choice.model)] ?? null) };
+    }),
+  };
   return (
     <ModelsByJobView
-      state={state}
-      saved={saved}
-      problem={problem}
-      onChange={(job, model, effort) => void saveJobModel(job.job, model, effort).then(finish)}
-      onReset={(job) => void resetJobModel(job.job).then(finish)}
+      state={shown}
+      problem={drafts.problem}
+      onChange={(job, model, effort) => drafts.set(job.job, { model, effort })}
+      onReset={(job) => drafts.set(job.job, { model: job.defaultModel, effort: job.defaultEffort })}
       {...(heading === undefined ? {} : { heading })}
     />
   );

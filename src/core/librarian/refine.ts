@@ -25,7 +25,7 @@ import { studyDayOf } from "../study-day.ts";
 import type { CoursePlan, PlanAddition, PlanConcept, PlanEdits, PlanRepairs, RefineMarks } from "../../shared/courses.ts";
 import { gapLines, type GapSetting } from "./gap-material.ts";
 import { PLACING_RULE, SHARED_RULES, soFarConceptLines, type CourseSoFar } from "./imported.ts";
-import { importedPlanOf, importedPlanSchema, libraryChecks, planProblems, planRunawayProblems, planSchema, taughtMoreSchema, conceptsOf, type PlanCheckContext } from "./plan.ts";
+import { importedPlanOf, importedPlanSchema, libraryChecks, planProblems, planRunawayProblems, planSchema, taughtMoreSchema, conceptsOf, withDepthChoice, type PlanCheckContext } from "./plan.ts";
 import type { AppTool } from "../calls/app-tools.ts";
 import { MOVES_RULES, libraryLines } from "./library-index.ts";
 import { PATTERN_RULE, SECTIONS_RULE, type LibraryIndexEntry } from "./planner.ts";
@@ -101,7 +101,8 @@ const ADD_RULES = `How you add:
 - If the input brings nothing the course lacks, say so in the summary and leave the sections empty. That is a good answer, not a failure.`;
 
 /** The concept as the planner reads it in the current plan: the plan's fields, with the learner's depth choice applied. */
-function conceptJson(c: PlanConcept, edits: PlanEdits, extra: Record<string, unknown> = {}): Record<string, unknown> {
+function conceptJson(planned: PlanConcept, edits: PlanEdits, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const c = withDepthChoice(planned, edits);
   return {
     key: c.key,
     title: c.title,
@@ -109,7 +110,7 @@ function conceptJson(c: PlanConcept, edits: PlanEdits, extra: Record<string, unk
     terms: c.terms,
     kind: c.kind,
     ...(c.keyInsight === undefined ? {} : { keyInsight: c.keyInsight }),
-    depth: edits.depth[c.key] ?? c.depth,
+    depth: c.depth,
     depthReason: c.depthReason,
     prerequisites: c.prerequisites,
     kindOf: c.kindOf,

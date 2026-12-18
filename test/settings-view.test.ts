@@ -31,7 +31,7 @@ function screen(setup: (db: Parameters<typeof saveSetting>[0]) => void, props: R
   try {
     setup(study.db);
     const none = (): void => undefined;
-    return r.html(createElement(SettingsView, { state: { jobs: settingsView(study.db), models, notOffered: [], defaultProvider: defaultProvider(study.db) }, saved: null, problem: null, onChange: none, onReset: none, ...props }));
+    return r.html(createElement(SettingsView, { state: { jobs: settingsView(study.db), models, notOffered: [], defaultProvider: defaultProvider(study.db) }, problem: null, onChange: none, onReset: none, ...props }));
   } finally {
     study.dispose();
   }
@@ -87,15 +87,15 @@ test("the jobs are the rows of one table, in view under the group names Library,
   }
 });
 
-test("with another default provider every job shows that provider's model as its own default, and the last change is shown", () => {
-  const onChatGpt = screen((db) => setDefaultProvider(db, "codex"), { saved: "Saved." });
+test("with another default provider every job shows that provider's model as its own default", () => {
+  const onChatGpt = screen((db) => setDefaultProvider(db, "codex"));
   // Fable's jobs go to the newest Astra, Opus's to the newest Sol, Sonnet's and Haiku's to the newest Terra.
   assert.match(onChatGpt, /<select id="model-course_planner"[^>]*>[\s\S]*?<option value="gpt-6.2-astra" selected="">/);
   assert.match(onChatGpt, /<select id="model-teacher"[^>]*>[\s\S]*?<option value="gpt-6.2-sol" selected="">/);
   assert.match(onChatGpt, /<select id="model-pdf_reader"[^>]*>[\s\S]*?<option value="gpt-6.1-terra" selected="">/);
   assert.match(onChatGpt, /<select id="model-goal_scope"[^>]*>[\s\S]*?<option value="gpt-6.1-terra" selected="">/);
   assert.ok(!onChatGpt.includes(">Changed<"), "a provider's own model for a job is that job's default");
-  assert.match(onChatGpt, /Saved\./);
+  assert.ok(!onChatGpt.includes("Saved."), "nothing says a change was saved");
   assert.ok(!onChatGpt.includes("research helpers"), "no line says how one provider plans");
   // What ChatGPT's models cannot do for one job is said on that job's row, and on no other.
   const rowOf = (job: string): string => onChatGpt.split("<tr").find((part) => part.includes(`id="model-${job}"`)) ?? "";
@@ -105,13 +105,13 @@ test("with another default provider every job shows that provider's model as its
   const onGemini = screen((db) => setDefaultProvider(db, "gemini"));
   assert.match(onGemini, /<select id="model-course_planner"[^>]*>[\s\S]*?<option value="gemini-4-neon" selected="">Gemini 4 Neon<\/option>/);
   assert.match(onGemini, /<select id="model-pdf_reader"[^>]*>[\s\S]*?<option value="gemini-4-hydrogen" selected="">Gemini 4 Hydrogen<\/option>/);
-  // In a window the table has no heading of its own, and the saved line stands under it.
+  // In a window the table has no heading of its own, and why a change was refused stands under it; nothing says a change was saved.
   const study = tempStudy();
   try {
     const none = (): void => undefined;
-    const bare = r.html(createElement(ModelsByJobView, { state: { jobs: settingsView(study.db), models, notOffered: [], defaultProvider: "claude" }, saved: "Saved.", problem: null, onChange: none, onReset: none, heading: false }));
+    const bare = r.html(createElement(ModelsByJobView, { state: { jobs: settingsView(study.db), models, notOffered: [], defaultProvider: "claude" }, problem: "Refused.", onChange: none, onReset: none, heading: false }));
     assert.ok(!bare.includes("settings-heading"));
-    assert.match(bare, /<\/table><\/div><div class="settings-said" role="status"><p>Saved\.<\/p>/);
+    assert.match(bare, /<\/table><\/div><div class="settings-said" role="status"><p class="settings-problem">Refused\.<\/p>/);
   } finally {
     study.dispose();
   }
@@ -134,18 +134,24 @@ test("the usage section shows the two percents, the newest readings with their r
       { job: "teacher", label: "A lesson", noun: ["lesson", "lessons"], calls: 1, fiveHour: { calls: 1, percent: 2 }, weekly: null },
     ],
   };
-  const html = r.html(createElement(mod.UsageView, { usage, saved: null, problem: null, onSave: none, onReadNow: none }));
+  const typed = { five: "90", weekly: "97" };
+  const html = r.html(createElement(mod.UsageView, { usage, typed, onType: none, onReadNow: none }));
   assert.match(html, /Claude usage/);
   assert.match(html, /Stop starting new work at \(% of the 5-hour window\)/);
   assert.match(html, /id="usage-five"[^>]*value="90"/);
   assert.match(html, /id="usage-weekly"[^>]*value="97"/);
+  // The percents wait for the page's Apply: the section has no Save of its own, and says so only when what is typed cannot be saved.
+  assert.ok(!/>Save</.test(html));
+  assert.ok(!html.includes("settings-problem"));
+  const bad = r.html(createElement(mod.UsageView, { usage, typed: { five: "150", weekly: "97" }, onType: none, onReadNow: none }));
+  assert.match(bad, /Enter a number from 1 to 100 for the 5-hour window\./);
   assert.match(html, /5-hour window<\/strong>: 54% used, resets /);
   assert.match(html, /reset time not known/);
   assert.match(html, /A note uses about 0\.4% of your 5-hour window and too little to measure yet in your weekly window/);
   assert.match(html, /from 12 (<!-- -->)?notes/);
   assert.match(html, /A lesson uses about 2% of your 5-hour window/);
   // With nothing read yet and no costs, the screen says so and shows no cost figures.
-  const empty = r.html(createElement(mod.UsageView, { usage: { ...usage, windows: [], costs: [] }, saved: null, problem: null, onSave: none, onReadNow: none }));
+  const empty = r.html(createElement(mod.UsageView, { usage: { ...usage, windows: [], costs: [] }, typed, onType: none, onReadNow: none }));
   assert.match(empty, /has not read your Claude usage yet/);
   assert.ok(!empty.includes("What one call uses"));
   // With jobs on two plans the heading names neither, each window's line names its own, and a plan that could not be read says why.
@@ -155,7 +161,7 @@ test("the usage section shows the two percents, the newest readings with their r
     providers: ["claude", "codex", "gemini"],
     problems: [{ provider: "gemini", text: "Gemini's usage could not be read: Antigravity is not installed" }],
   };
-  const both = r.html(createElement(mod.UsageView, { usage: two, saved: null, problem: null, onSave: none, onReadNow: none }));
+  const both = r.html(createElement(mod.UsageView, { usage: two, typed, onType: none, onReadNow: none }));
   assert.match(both, />Usage</);
   assert.match(both, /Claude, 5-hour window<\/strong>: 54% used/);
   assert.match(both, /ChatGPT, weekly window<\/strong>: 29% used/);
@@ -233,7 +239,7 @@ test("the model menu names the model a job runs on, from the app's one copy of t
     store.setLasting("settings/models", lacking, null);
     assert.ok(menu().includes('<span class="model-menu-name">Gemini 4 Neon</span>'));
     const none = (): void => undefined;
-    const table = r.html(createElement(ModelsByJobView, { state: lacking, saved: null, problem: null, onChange: none, onReset: none }));
+    const table = r.html(createElement(ModelsByJobView, { state: lacking, problem: null, onChange: none, onReset: none }));
 const row = (job: string): string => table.split("<tr").find((part) => part.includes(`id="model-${job}"`)) ?? "";
     assert.match(row("teacher"), /<span class="tag row-state" data-tone="bad">Not offered<\/span>/);
     assert.match(row("teacher"), /<select id="model-teacher"[^>]*><option value="gemini-4-neon" selected="">Gemini 4 Neon<\/option>/);
@@ -250,7 +256,7 @@ test("Settings > About you is one question over a box with the user's words; wha
   assert.match(html, /<label for="about-you">What should the app know about you\?<\/label>/);
   assert.match(html, /<textarea id="about-you"[^>]*>I am a nurse\.<\/textarea>/);
   assert.match(html, /role="tooltip"[^>]*>The app reads this each time/);
-  // A change is saved as it is typed: there is no button, and nothing says it was saved.
+  // A change waits for the page's Apply: the tab has no button of its own, and nothing says it was saved.
   assert.ok(!/<button[^>]*class="primary"/.test(html));
   assert.ok(!html.includes('role="alert"'));
   const long = r.html(createElement(mod.AboutYouView, { text: "a".repeat(5001) }));
@@ -274,4 +280,25 @@ test("Settings > Log is a terminal's log: oldest at the top, each line the time,
   assert.equal(r.html(createElement(mod.LogView, { problems: null })), "");
   // The time is written as a log writes it, in the reader's own zone.
   assert.match(mod.logTime("2026-03-04T12:00:00.000Z"), /^2026-03-0[45] \d\d:\d\d:00$/);
+});
+
+test("while a change of provider waits for Apply, the table shows each job as the change would leave it, and nothing is saved", () => {
+  const study = tempStudy();
+  try {
+    // A job set to a Claude model by hand, one set to a ChatGPT model, and the rest on their defaults.
+    saveSetting(study.db, "teacher", "claude-sonnet-5-5", "high");
+    saveSetting(study.db, "pdf_reader", "gpt-6.2-astra", "high");
+    const preview = settingsView(study.db, "codex");
+    assert.equal(defaultProvider(study.db), "claude", "the preview saves nothing");
+    assert.equal(settingsView(study.db).find((j) => j.job === "teacher")?.model, "claude-sonnet-5-5");
+    // What the preview shows is what the change does once it is applied.
+    setDefaultProvider(study.db, "codex");
+    assert.deepEqual(preview, settingsView(study.db));
+    assert.equal(preview.find((j) => j.job === "pdf_reader")?.model, "gpt-6.2-astra", "a choice of the new provider's own models stays");
+    // Each row carries what a model of each provider cannot do for its job, so its tag follows a model picked and not yet applied.
+    assert.ok(preview.find((j) => j.job === "probe")?.limitOn.codex !== undefined);
+    assert.equal(preview.find((j) => j.job === "probe")?.limitOn.claude, undefined);
+  } finally {
+    study.dispose();
+  }
 });

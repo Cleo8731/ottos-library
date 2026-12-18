@@ -8,6 +8,7 @@ export function settingsApi(ipc: IpcRenderer): SettingsApi {
     getToolInfo: (provider, fresh) => ipc.invoke(CH.getToolInfo, provider, fresh === true),
     readClaudeModels: (fresh) => ipc.invoke(CH.readClaudeModels, fresh === true),
     setDefaultProvider: (provider) => ipc.invoke(CH.setDefaultProvider, provider),
+    previewDefaultProvider: (provider) => ipc.invoke(CH.previewDefaultProvider, provider),
     saveJobSetting: (job, model, effort) => ipc.invoke(CH.saveJobSetting, job, model, effort),
     resetJobSetting: (job) => ipc.invoke(CH.resetJobSetting, job),
     getUsage: () => ipc.invoke(CH.getUsage),

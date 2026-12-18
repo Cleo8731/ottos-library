@@ -36,6 +36,8 @@ test("a job runs on its default until the user chooses; the choice is kept in th
       defaultModel: "claude-opus-5-5",
       defaultEffort: "high",
       limit: null,
+      // Note writing has nothing a provider's models cannot do, so no row tag follows a model picked and not yet applied.
+      limitOn: {},
     });
 
     // Choosing again replaces the choice; choosing the default is the same as having none.

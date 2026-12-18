@@ -235,6 +235,10 @@ test("a subject with no Apply concepts gets no Practice, with no call, and its c
     assert.equal(getPlan(r.f.study.db, "cd")?.status, "none");
     assert.equal(r.calls.length, 0);
     assert.equal(subjectView(r).stage, "none");
+
+    // A skill arrives later (here written straight into the course, as a refine's yes would add one): the course is offered Practice.
+    r.f.study.db.prepare("UPDATE plan_concepts SET depth = 'Apply' WHERE subject_code = 'cd' AND key = 'binary-search'").run();
+    assert.equal(subjectView(r).stage, "offer");
   } finally {
     r.dispose();
   }

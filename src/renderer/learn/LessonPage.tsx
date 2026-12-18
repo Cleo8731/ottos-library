@@ -10,6 +10,9 @@ import { useFocusAfterAnswer } from "../answer-keys.ts";
 import type { Byline as BylineValue } from "../../shared/byline.ts";
 import { allAnswered, questionsOf, triesOf, visibleBlockCount, type Answers, type Lesson, type LessonBlock, type SavedAnswer } from "../../shared/lesson.ts";
 import { Byline } from "../Byline.tsx";
+import { FloatTip } from "../HoverNote.tsx";
+import { LESSON_DEPTH_TIP } from "../courses/depth-tip.tsx";
+import type { Depth } from "../../shared/courses.ts";
 import { FoldSummary } from "../Fold.tsx";
 import { ExampleBlockView, ExcerptBlockView, HeadingBlockView, RevealBlockView, TextBlockView } from "./blocks.tsx";
 import { LessonSources } from "./Cites.tsx";
@@ -91,13 +94,26 @@ export function LessonBody(props: BodyProps) {
   );
 }
 
-/** The lesson's title block. Its title is the page's one title, on a lesson page and on a re-teach alike. */
-export function LessonHeader({ lesson, byline }: { lesson: Lesson; byline: BylineValue }) {
+/**
+ * The lesson's title block. Its title is the page's one title, on a lesson page and on a re-teach alike. Under it, in the app's voice, the
+ * course and the depth the lesson was written for (the user, 2026-12-17): the depth saved with the lesson, so a lesson read again from
+ * History, or a lesson that goes deeper, says its own. Then, in the Teacher's voice, what the user will be able to do and why it matters
+ * for their goal.
+ */
+export function LessonHeader({ lesson, byline, depth = null }: { lesson: Lesson; byline: BylineValue; depth?: Depth | null }) {
   return (
     <header className="lesson-head">
       <h1>{lesson.conceptTitle}</h1>
       <Byline byline={byline} />
-      <p className="label lesson-subject">{lesson.subject}</p>
+      <p className="lesson-subject">
+        <b>{lesson.subject}</b>
+        {depth !== null && (
+          <>
+            <span className="muted"> · {depth}</span>
+            <FloatTip label="About: depth" tip={LESSON_DEPTH_TIP} />
+          </>
+        )}
+      </p>
       <p className="lesson-win">{lesson.win}</p>
       {lesson.goalLine !== null && <p className="lesson-goal">For your goal: {lesson.goalLine}</p>}
     </header>
@@ -128,6 +144,8 @@ interface FrameProps {
   lesson: Lesson;
   /** Who wrote the lesson and when. */
   byline: BylineValue;
+  /** The depth the lesson was written for; null when it has none (a re-teach, a note no plan held). */
+  depth?: Depth | null;
   answers: Answers;
   onAnswer: (questionId: string, answer: SavedAnswer) => void;
   /** The line above the title that says where the user is, for a lesson that is part of a task (a re-teach). */
@@ -150,7 +168,7 @@ interface FrameProps {
  * middle, the outline in the left margin, and the progress in the right margin. The margins fold into a slim row at the top of the
  * column when the panel is too narrow for them. The way out of a lesson is the title strip's back button.
  */
-export function LessonFrame({ name, lesson, byline, answers, onAnswer, where, end, endName, foot, resume = false }: FrameProps) {
+export function LessonFrame({ name, lesson, byline, depth = null, answers, onAnswer, where, end, endName, foot, resume = false }: FrameProps) {
   const reached = visibleBlockCount(lesson.blocks, answers);
   const complete = allAnswered(lesson, answers);
   const endShown = reached === lesson.blocks.length && complete;
@@ -205,7 +223,7 @@ export function LessonFrame({ name, lesson, byline, answers, onAnswer, where, en
             </div>
           )}
           {where}
-          <LessonHeader lesson={lesson} byline={byline} />
+          <LessonHeader lesson={lesson} byline={byline} depth={depth} />
           <LessonBody name={name} lesson={lesson} answers={answers} onAnswer={onAnswer} />
           {endShown && (
             <div className="lesson-end" id={FINISH_ANCHOR}>
@@ -231,6 +249,8 @@ interface PageProps {
   lesson: Lesson;
   /** Who wrote the lesson and when. */
   byline: BylineValue;
+  /** The depth the lesson was written for. */
+  depth: Depth | null;
   /** What the user answered before; a reopened lesson continues from here. */
   initialAnswers: Answers;
   onFinish: () => void;
@@ -240,7 +260,7 @@ interface PageProps {
 }
 
 /** A Learn lesson: the lesson's page, with its answers saved as they are given and Finish at its end. */
-export function LessonPage({ lessonId, lesson, byline, initialAnswers, onFinish, finishing, problem }: PageProps) {
+export function LessonPage({ lessonId, lesson, byline, depth, initialAnswers, onFinish, finishing, problem }: PageProps) {
   const [answers, setAnswers] = useState<Answers>(initialAnswers);
 
   function answer(questionId: string, given: SavedAnswer): void {
@@ -256,6 +276,7 @@ export function LessonPage({ lessonId, lesson, byline, initialAnswers, onFinish,
         resume
         lesson={lesson}
         byline={byline}
+        depth={depth}
         answers={answers}
         onAnswer={answer}
         end={

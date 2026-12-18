@@ -89,7 +89,7 @@ test("a bank problem waits until every concept it uses is started", async () => 
     await r.planner.idle();
     await r.writer.idle();
     assert.equal(itemsOfEntry(db(r), entry(r, "two-pointers").id).length, 0, "the problem the app cannot read is not made either");
-    assert.match(rowOf(r, "two-pointers")?.note ?? "", /Its next problem also uses “Binary search”\. It opens once you start that concept\./);
+    assert.match(rowOf(r, "two-pointers")?.note ?? "", /Its next problem also uses “Binary search”\. It opens once you learn that concept\./);
     assert.equal((await r.writer.openItem(entry(r, "two-pointers").id)).ok, false, "a press does not open it");
     startConcept(r, "cd-02");
     r.writer.rescan();
