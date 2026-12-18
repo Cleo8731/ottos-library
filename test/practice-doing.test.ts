@@ -12,7 +12,6 @@ import { PracticeDoing } from "../src/core/practice/doing.ts";
 import { MAX_IMAGE_BYTES, MODEL_SIDE, imageForModel, imageTypeOf } from "../src/core/practice/images.ts";
 import { itemScreen, resultView } from "../src/core/practice/item-screen.ts";
 import { attemptsOf, itemById, itemsOfEntry, patchItemContent, waitingItem } from "../src/core/practice/items.ts";
-import { matchesKey } from "../src/core/practice/answer-key.ts";
 import { checkContest } from "../src/core/practice/contest.ts";
 import { checkJudgeOutput, speedCounts, type JudgeOutput } from "../src/core/practice/judge.ts";
 import { reportOutcomeHelp, reportWorkWords } from "../src/shared/practice-item.ts";
@@ -267,14 +266,33 @@ test("This problem is broken sets the item aside with its reason, marks the prob
     assert.notEqual(replacement.id, id);
     assert.equal(replacement.rung, 1, "for the same rung");
     assert.equal(r.calls.at(-1), "item:Binary search:1", "written at once, with a call");
-    // The writer is given the broken list, so it never picks the problem again.
+    // The writer is given the broken list, so it never picks the problem again; an outside problem is not the app's own to replace.
     assert.match(r.model.seen.at(-1)!.prompt, /PROBLEMS AND LINKS MARKED BROKEN[\s\S]*LeetCode Premium only/);
+    assert.doesNotMatch(r.model.seen.at(-1)!.prompt, /THE PROBLEM THIS ONE REPLACES/);
     assert.equal(d.doing.broken(id, "again").ok, false, "a set-aside item cannot be set aside twice");
     // The reason is optional.
     const next = replacement.id;
     assert.equal(d.doing.broken(next, "  ").ok, true);
     assert.equal(itemById(db(r), next)!.stateReason, "marked broken");
     await r.writer.idle();
+  } finally {
+    r.dispose();
+  }
+});
+
+test("the writer of a replacement for the app's own problem is given that problem and the learner's reason, to check its new one for the fault", async () => {
+  const r = await rig();
+  try {
+    const d = makeDoing(r);
+    const id = textItem(r);
+    const statement = itemById(db(r), id)!.content.statement as string;
+    assert.deepEqual(d.doing.broken(id, "It never says whether the list may hold repeats."), { ok: true });
+    await r.writer.idle();
+    const replacement = waitingItem(db(r), entry(r, "two-pointers").id)!;
+    assert.notEqual(replacement.id, id);
+    const prompt = r.model.seen.at(-1)!.prompt;
+    assert.ok(prompt.includes(`THE PROBLEM THIS ONE REPLACES\n${statement}\nThe learner marked it broken. Their reason: It never says whether the list may hold repeats.`));
+    assert.deepEqual((replacement.input as { replaces?: unknown }).replaces, { statement, reason: "It never says whether the list may hold repeats." }, "the stored input keeps what the writer was given");
   } finally {
     r.dispose();
   }
@@ -911,7 +929,7 @@ test("an answer-key item is compared by code, all or nothing, with no judge call
   try {
     const d = makeDoing(r);
     let id = textItem(r);
-    reshape(r, id, { checks: ["answer_key"], answerKey: ["4"] });
+    reshape(r, id, { checks: ["answer_key"], answerKey: ["4"], answerKind: { kind: "number", several: false, form: null } });
     d.doing.saveWork(id, { code: "Each step halves 12, so 12 to 6 to 3 to 2 to 1.", finalAnswer: "4" });
     assert.equal((await d.doing.submit(id)).ok, true);
     assert.equal(judgeCalls(r), 0, "the key alone decides");
@@ -923,7 +941,7 @@ test("an answer-key item is compared by code, all or nothing, with no judge call
     r.writer.afterResult(entry(r, "two-pointers").id);
     await r.writer.idle();
     id = waitingItem(db(r), entry(r, "two-pointers").id)!.id;
-    reshape(r, id, { checks: ["answer_key"], answerKey: ["4"] });
+    reshape(r, id, { checks: ["answer_key"], answerKey: ["4"], answerKind: { kind: "number", several: false, form: null } });
     d.doing.saveWork(id, { finalAnswer: "5" });
     assert.equal((await d.doing.submit(id)).ok, true);
     attempt = attemptsOf(db(r), entry(r, "two-pointers").id).at(-1)!;
@@ -946,7 +964,7 @@ test("an item whose checks list both the key and the judge: a right final answer
     d.doing.saveWork(id, { code: "Each step halves the range.", finalAnswer: "4" });
     await d.doing.submit(id);
     assert.equal(judgeCalls(r), 1, "the key matched, so the judge read the working");
-    assert.match(r.model.seen.at(-1)!.prompt, /final answer MATCHED the key/);
+    assert.match(r.model.seen.at(-1)!.prompt, /Code found the final answer is the key's answer/);
     const attempt = attemptsOf(db(r), entry(r, "two-pointers").id)[0]!;
     assert.deepEqual([attempt.countedAs, resultView(db(r), attempt.id)!.keyMatched], ["miss", true]);
   } finally {
@@ -999,16 +1017,3 @@ test("Submit is only for an item done in the app, and Report back only for an ou
   }
 });
 
-test("the answer key comparison: whole numbers exactly, decimals to the key places, a set in any order, a worked answer by its last line", () => {
-  assert.equal(matchesKey("4", ["4"]), true);
-  assert.equal(matchesKey("4.0", ["4"]), true);
-  assert.equal(matchesKey("4.2", ["4"]), false);
-  assert.equal(matchesKey("0.333", ["0.33"]), true);
-  assert.equal(matchesKey("0.34", ["0.33"]), false);
-  assert.equal(matchesKey("The wall clock reads 12 hours.", ["12"]), false, "a sentence is not a final answer");
-  assert.equal(matchesKey("Work:\n6 + 6\nx = 12", ["12"]), true);
-  assert.equal(matchesKey("Paris", ["paris"]), true);
-  assert.equal(matchesKey("3, 1, 2", ["1", "2", "3"]), true);
-  assert.equal(matchesKey("1 and 2", ["1", "2", "3"]), false);
-  assert.equal(matchesKey("", ["1"]), false);
-});

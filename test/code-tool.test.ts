@@ -134,6 +134,11 @@ test("run_code runs the code in the subject's container, notes each run, and log
     assert.equal(failed.isError, true);
     assert.deepEqual({ attempted: failRuns.attempted, succeeded: failRuns.succeeded }, { attempted: 1, succeeded: 0 });
     assert.equal((study.db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'code_run'").get() as { n: number }).n, 2);
+    // A clean run's last printed line is kept, so a key can be matched to it; a failed run's is not. A new call forgets them all.
+    assert.deepEqual(runs.lastLines, ["1024"]);
+    assert.deepEqual(failRuns.lastLines, []);
+    runs.clear();
+    assert.deepEqual({ attempted: runs.attempted, succeeded: runs.succeeded, lastLines: runs.lastLines }, { attempted: 0, succeeded: 0, lastLines: [] });
 
     // Empty code is turned away before Docker is asked.
     const before = runner.calls.length;
@@ -329,6 +334,11 @@ test("the passage says: use it only by choice, no internet and no files, the pin
   assert.match(text, /set "checked" to true/);
   assert.match(text, /Never set it for working you did not run, or whose run failed/);
   assert.match(codeToolRules({ languages: [{ language: "python", image: "x", base: BASE, libraries: [] }] }), /no extra libraries/);
+  // The Practice item writer's basis rules say when it must run code, and its items have no "checked" field.
+  const practice = codeToolRules({ languages: [{ language: "python", image: "x", base: BASE, libraries: LIBRARIES }] }, "practice_writer");
+  assert.match(practice, /The basis rules above say when you must use it\./);
+  assert.match(practice, /A run that failed is no basis for a key\./);
+  assert.doesNotMatch(practice, /no check requires it|"checked"/);
 });
 
 // ---- "Checked" is held to the runs of the call ---------------------------------------------------------------------------

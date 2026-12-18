@@ -21,6 +21,8 @@ import { WorkButton, WorkError } from "../WorkButton.tsx";
 import { Figure } from "./Figure.tsx";
 import { resultChangedAway, resultSeen } from "./judged.ts";
 import { TestResults } from "./TestResults.tsx";
+import { WorkText } from "./WorkText.tsx";
+import { FormulaText } from "./FormulaText.tsx";
 import { itemFigures } from "../../shared/figures.ts";
 import { FiguresOf } from "../figures/FiguresOf.tsx";
 import "./item.css";
@@ -83,20 +85,35 @@ function PagePicture({ itemId, image, number }: { itemId: number; image: ImageVi
   );
 }
 
-/** The user's handwritten pages, and under them what the judge read from them, word for word. */
-function HandwrittenPages({ result }: { result: ResultView }): ReactElement {
+/** True when the attempt handed in work the result screen can show: typed work, an outside problem's words, or handwritten pages. */
+const showsWork = (result: ResultView): boolean => result.typed !== null || result.words !== null || result.handwritten.length > 0;
+
+/**
+ * The work as the user handed it in: what they typed (words as typed, or code), an outside problem's words, and their handwritten pages
+ * with, under them, what the judge read from them, so a misread is easy to spot.
+ */
+function YourWork({ result }: { result: ResultView }): ReactElement {
   return (
-    <section className="result-handwritten" aria-label="Your handwritten pages">
-      <h3>Your pages</h3>
-      <ol className="result-handwritten-pages">
-        {result.handwritten.map((im, i) => (
-          <PagePicture key={im.id} itemId={result.itemId} image={im} number={i + 1} />
-        ))}
-      </ol>
+    <section className="result-yours" aria-label="Your work">
+      <h3>Your work</h3>
+      {result.typed !== null && <WorkText text={result.typed.text} as={result.typed.as} language={result.typed.language} />}
+      {result.words !== null && (
+        <>
+          <h4 className="label">The site's result, or your own words</h4>
+          <WorkText text={result.words} as="text" />
+        </>
+      )}
+      {result.handwritten.length > 0 && (
+        <ol className="result-handwritten-pages">
+          {result.handwritten.map((im, i) => (
+            <PagePicture key={im.id} itemId={result.itemId} image={im} number={i + 1} />
+          ))}
+        </ol>
+      )}
       {result.read !== null && (
         <div className="result-read">
           <h4>What the judge read</h4>
-          <pre>{result.read}</pre>
+          <WorkText text={result.read} as="text" />
         </div>
       )}
     </section>
@@ -105,7 +122,7 @@ function HandwrittenPages({ result }: { result: ResultView }): ReactElement {
 
 export function ResultScreen({ result, onNext, onDone, onChange, onConversation }: Props): ReactElement {
   const [showReference, setShowReference] = useState(!result.hideReference);
-  // The handwritten pages stand beside the reference only where both can be read: on a narrower page, one under the other.
+  // The work handed in stands beside the reference only where both can be read: on a narrower page, one under the other.
   const stacked = usePageNarrowerThan(940);
   // The calls a result starts (a conversation, a contested verdict, a reference) go on when the user leaves the result, and the words
   // they have written but not sent are theirs: the app keeps both, by the attempt (lasting.ts).
@@ -279,9 +296,11 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
   // The conversation's button: Find what went wrong after a miss, Teach me after Give up; it comes first except after a pass with hints (P-5, P-14).
   const offer = result.conversation;
   const conversationFirst = offer.first;
+  // While a contest is with the judge, no conversation starts: it would work from a verdict that may be about to change.
+  const waitForContest = asking ? "The judge is reading your contest." : undefined;
   const conversationButton =
     offer.label === null || offer.started === "ended" ? null : (
-      <WorkButton className={conversationFirst ? "primary" : "quiet"} working={starting === "own"} workingLabel="Opening the conversation…" tick={false} disabled={starting !== null} onClick={() => void startConversation(null)}>
+      <WorkButton className={conversationFirst ? "primary" : "quiet"} working={starting === "own"} workingLabel="Opening the conversation…" tick={false} disabled={starting !== null || asking} title={waitForContest} onClick={() => void startConversation(null)}>
         {offer.started === "open" ? "Continue the conversation" : offer.label}
       </WorkButton>
     );
@@ -300,18 +319,21 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
       {result.detail !== null && <p className="item-detail">{result.detail}</p>}
       {result.originalVerdict !== null && <p className="item-detail muted">The first verdict was: {result.originalVerdict}.</p>}
 
-      {/* An item with an answer key: the final answer the user gave beside the key, then, for a wrong answer with work shown, where the
-          judge found the work first went wrong. */}
+      {/* An item with an answer key: the final answer the user gave beside the key, with the judge's reason when the judge decided it,
+          then, for a wrong answer with work shown, where the judge found the work first went wrong. */}
       {result.finalAnswer !== null && (
-        <p className={`item-final-result ${result.keyMatched === true ? "hit" : result.keyMatched === false ? "missed" : ""}`.trim()}>
-          You answered <strong>{result.finalAnswer}</strong>
-          {result.keyMatched === true && ", which matches the key."}
-          {result.keyMatched === false && result.answerKey !== null && (
-            <>
-              . The key is <strong>{result.answerKey.join(", ")}</strong>.
-            </>
-          )}
-        </p>
+        <div className={`item-final-result ${result.keyMatched === true ? "hit" : result.keyMatched === false ? "missed" : ""}`.trim()}>
+          <p>
+            You answered <strong className="item-final-text">{result.finalAnswer.trim() === "" ? "nothing" : <FormulaText text={result.finalAnswer} inline />}</strong>
+            {result.keyMatched === true && result.finalWhy === null && ", which matches the key."}
+            {(result.keyMatched === false || result.finalWhy !== null) && result.answerKey !== null && (
+              <>
+                . The key is <strong className="item-final-text"><FormulaText text={result.answerKey.join(", ")} inline /></strong>.
+              </>
+            )}
+          </p>
+          {result.finalWhy !== null && <LessonMarkdown text={`The judge found it ${result.keyMatched === true ? "right" : "wrong"}: ${result.finalWhy}`} />}
+        </div>
       )}
       {result.wentWrong !== null && (
         <section className="item-went-wrong" aria-label="Where it went wrong">
@@ -322,11 +344,12 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
 
       {result.score !== null && result.points.length > 0 && (
         <section className="item-score" aria-label="The score">
+          {/* Beside a final answer the points mark the working, which passes only with the answer right too, so the line says both. */}
           <p className="item-score-line">
             <strong>
-              {covered} of {result.points.length} key points
+              {covered} of {result.points.length} key points{result.finalAnswer !== null && " in your working"}
             </strong>{" "}
-            <span className="muted">({percent(result.score)}; 80% passes)</span>
+            <span className="muted">({percent(result.score)}; {result.finalAnswer !== null ? "the working needs 80%, and the final answer must be right" : "80% passes"})</span>
           </p>
           <div className="item-meter" role="img" aria-label={`${percent(result.score)} of the key points`}>
             <span style={{ width: percent(result.score) }} />
@@ -429,7 +452,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
                 {w.listed && w.phase !== "mastered" && !w.wentBack && <p className="muted">It counts in this skill's recent trouble, and its next item aims at this.</p>}
                 {w.canFind && w.found !== "ended" && w.findingId !== null && (
                   <div className="button-row">
-                    <WorkButton className="quiet" working={starting === w.findingId} workingLabel="Opening the conversation…" tick={false} disabled={starting !== null} onClick={() => void startConversation(w.findingId)}>
+                    <WorkButton className="quiet" working={starting === w.findingId} workingLabel="Opening the conversation…" tick={false} disabled={starting !== null || asking} title={waitForContest} onClick={() => void startConversation(w.findingId)}>
                       {w.found === "open" ? "Continue the conversation" : "Find what went wrong"}
                     </WorkButton>
                   </div>
@@ -513,9 +536,9 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
         </p>
       )}
 
-      {/* With handwritten pages, the pages and the reference stand side by side, so the user can check their working step by step. */}
-      <div className={result.handwritten.length > 0 ? `result-compare${stacked ? "" : " side-by-side"}` : "result-single"}>
-        {result.handwritten.length > 0 && <HandwrittenPages result={result} />}
+      {/* The work handed in and the reference stand side by side, so the user can check their working step by step. */}
+      <div className={showsWork(result) ? `result-compare${stacked ? "" : " side-by-side"}` : "result-single"}>
+        {showsWork(result) && <YourWork result={result} />}
         <section className="item-reference" aria-label="The reference solution">
           <h3>The reference solution</h3>
           {result.referenceState === "have" && <Byline byline={result.referenceByline} />}

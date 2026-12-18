@@ -175,6 +175,9 @@ test("Too easy passes the rung on the user's word, keeps the unused item as a sp
     assert.deepEqual([entry(r, key).phase, entry(r, key).rung], ["climbing", 2]);
     assert.equal(attemptsOf(r.f.study.db, entry(r, key).id).length, 0, "the user's word is not a result");
     assert.deepEqual(wordsOf(r.f.study.db, entry(r, key).id).map((w) => [w.kind, w.rung, w.itemId]), [["too_easy", 1, unused.id]]);
+    // A judgement of the spare that comes back after the move counts nothing, so the entry never moves up twice for one answer.
+    assert.throws(() => recordResult(deps(r), { itemId: unused.id, outcome: "pass" }), /You moved on from this problem/);
+    assert.equal(entry(r, key).rung, 2);
     r.writer.enqueue([entry(r, key).id]);
     await r.writer.idle();
     assert.equal(waiting(r, key).rung, 2, "the next rung's item was written");

@@ -593,6 +593,10 @@ test("Practice's briefs are about a practice item, Review's briefs are as they w
   assert.match(checkContest(out({}), { points: 0, speed: true })[0]!, /answer key only/);
   assert.deepEqual(checkContest(out({ passes: true }), { points: 0, speed: true }), []);
   assert.deepEqual(checkContest({ ...out({}), decision: "keep" }, { points: 3, speed: true }), []);
+  // A final answer counted wrong: a change says it is right, and marked work passes its points too.
+  assert.match(checkContest(out({}), { points: 0, speed: false, final: true })[0]!, /final answer was counted wrong/);
+  assert.deepEqual(checkContest(out({ passes: true }), { points: 0, speed: false, final: true }), []);
+  assert.match(checkContest(out({ verdicts: [1, 2, 3].map((point) => ({ point, covered: true, why: "w" })) }), { points: 3, speed: false, final: true })[0]!, /final answer was counted wrong/);
   void ladderStep;
 });
 

@@ -30,6 +30,7 @@ import { PopOutPane, openPopOut, type Side } from "./PopOutPane.tsx";
 import { ReportForm } from "./ReportForm.tsx";
 import { SketchReveal } from "./SketchReveal.tsx";
 import { WrittenBox } from "./WrittenBox.tsx";
+import { saveBeforeRead } from "./flush.ts";
 import { itemFigures } from "../../shared/figures.ts";
 import { FiguresOf } from "../figures/FiguresOf.tsx";
 import "./item.css";
@@ -95,6 +96,8 @@ interface HintBoxProps {
   stuck: string;
   onStuck: (text: string) => void;
   busy: null | "hint" | "nudge";
+  /** The work is being checked: no hint is asked for until it is done. */
+  locked: boolean;
   /** Why the last hint asked for could not be written. */
   failure: string | null;
   onAsk: () => void;
@@ -104,7 +107,7 @@ interface HintBoxProps {
  * Ask for help (PD-24): the box "Where are you stuck?" for a hint aimed at what the user wrote, with the microphone to say it instead. It
  * is its own component so a recording ends with the box.
  */
-function HintBox({ stuck, onStuck, busy, failure, onAsk }: HintBoxProps): ReactElement {
+function HintBox({ stuck, onStuck, busy, locked, failure, onAsk }: HintBoxProps): ReactElement {
   const area = useRef<HTMLTextAreaElement>(null);
   const mic = useMicrophone(area, onStuck, { disabled: busy !== null });
   return (
@@ -115,7 +118,7 @@ function HintBox({ stuck, onStuck, busy, failure, onAsk }: HintBoxProps): ReactE
       <textarea id="item-stuck" ref={area} rows={3} value={stuck} placeholder="Say what you have tried and where it stops." onChange={(e) => onStuck(e.target.value)} />
       {mic.control}
       <div className="button-row">
-        <WorkButton className="primary" working={busy === "hint"} workingLabel="Writing a hint…" failed={failure !== null} disabled={busy !== null || mic.busy || stuck.trim() === ""} onClick={onAsk}>
+        <WorkButton className="primary" working={busy === "hint"} workingLabel="Writing a hint…" failed={failure !== null} disabled={busy !== null || locked || mic.busy || stuck.trim() === ""} onClick={onAsk}>
           Ask
         </WorkButton>
       </div>
@@ -148,6 +151,10 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
   noteWinRef.current = noteWin;
   /** The small window open over the item, if any: Skip or Report. */
   const [window_, setWindow] = useState<null | "skip" | "report">(null);
+  // The workspace's work being checked (its Submit, the same key the workspace keeps): Skip and Report wait until it is done, so the
+  // result always belongs to the problem and the rung it was handed in on. Running a code box's example tests is not a submission.
+  const [workBusy] = useLasting<unknown>(`practice-box/${item.itemId}/busy`, false);
+  const checking = workBusy !== false && workBusy !== null && workBusy !== "run";
   /** Done was pressed on a sketch kept on paper: the reference is shown and the key points are ticked (PD-27). */
   const [reveal, setReveal] = useState<Reveal | null>(item.reveal);
   /** The right end of the bar: the workspace's Submit or Finish (and a final answer box) are put into it by the boxes. */
@@ -209,11 +216,20 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
     setProblem(null);
     setHelpProblem(null);
     setBusy("hint");
-    const result = await window.otto.askPracticeHint(item.itemId, stuck);
+    const unsaved = await saveBeforeRead(item.itemId);
+    if (unsaved !== null) {
+      setBusy(null);
+      setHelpProblem({ for: "hint", reason: unsaved });
+      return;
+    }
+    const asked = stuck;
+    const result = await window.otto.askPracticeHint(item.itemId, asked);
     setBusy(null);
     if (result.ok) {
       setHints((h) => [...h, result.hint]);
-      setStuck("");
+      // The box empties only if it still holds the question that was answered (the kept copy is the latest, even after the user left
+      // the item): words typed while the hint was written stay.
+      if (loadStuck(item.itemId) === asked) setStuck("");
     } else setHelpProblem({ for: "hint", reason: result.reason });
   }
 
@@ -242,6 +258,13 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
   // A failed Give up or report closes its window, so the reason shows on the item screen.
   async function giveUp(): Promise<void> {
     setProblem(null);
+    // The work as it stands now, handwritten pages included, is what the result and Teach me show, so it is saved first.
+    const unsaved = await saveBeforeRead(item.itemId);
+    if (unsaved !== null) {
+      setWindow(null);
+      setProblem(unsaved);
+      return;
+    }
     const result = await window.otto.givePracticeUp(item.itemId);
     if (result.ok) onFinished(result.attemptId);
     else {
@@ -366,7 +389,7 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
                 <ul className="item-stuck-list">
                   {item.studyNotes.length > 0 && (
                     <li>
-                      <button type="button" className="item-stuck-link" title="Opens the skill's note in a window of its own" onClick={() => void study()}>
+                      <button type="button" className="item-stuck-link" title="Opens the skill's note in a window of its own" disabled={checking} onClick={() => void study()}>
                         Reading the relevant Library Note
                         <SquareArrowOutUpRight size={15} aria-hidden="true" />
                       </button>
@@ -374,7 +397,7 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
                   )}
                   {!hints.some((h) => h.kind === "nudge") && (
                     <li>
-                      <WorkButton className="item-stuck-link" working={busy === "nudge"} workingLabel="Getting the hint…" failed={helpProblem?.for === "nudge"} tick={false} disabled={busy !== null} onClick={() => void nudge()}>
+                      <WorkButton className="item-stuck-link" working={busy === "nudge"} workingLabel="Getting the hint…" failed={helpProblem?.for === "nudge"} tick={false} disabled={busy !== null || checking} onClick={() => void nudge()}>
                         Get a pre-written hint
                       </WorkButton>
                     </li>
@@ -386,7 +409,7 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
                   </li>
                 </ul>
                 {helpProblem?.for === "nudge" && <WorkError onRetry={() => void nudge()}>{helpProblem.reason}</WorkError>}
-                {helpOpen && <HintBox stuck={stuck} onStuck={setStuck} busy={busy} failure={helpProblem?.for === "hint" ? helpProblem.reason : null} onAsk={() => void ask()} />}
+                {helpOpen && <HintBox stuck={stuck} onStuck={setStuck} busy={busy} locked={checking} failure={helpProblem?.for === "hint" ? helpProblem.reason : null} onAsk={() => void ask()} />}
                 {hints.length > 0 && (
                   <ol className="item-hints" aria-label="Your hints so far">
                     {hints.map((h, i) => (
@@ -414,14 +437,14 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
         <div className="item-bar">
           <div className="item-bar-start">
             {reveal === null && (
-              <button type="button" className="item-bar-link item-report-link" onClick={() => setWindow("report")}>
+              <button type="button" className="item-bar-link item-report-link" disabled={checking} title={checking ? "Your work is being checked." : undefined} onClick={() => setWindow("report")}>
                 Report
               </button>
             )}
           </div>
           <div className="item-bar-end">
             {reveal === null && (
-              <button type="button" className="item-bar-link item-skip-link" onClick={() => setWindow("skip")}>
+              <button type="button" className="item-bar-link item-skip-link" disabled={checking} title={checking ? "Your work is being checked." : undefined} onClick={() => setWindow("skip")}>
                 Skip
               </button>
             )}

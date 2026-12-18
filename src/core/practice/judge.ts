@@ -8,22 +8,27 @@
 // pasted problem there is no reference yet, so the judge's one call also writes the reference solution, its key points and, when speed is
 // part of the skill, its cost (PD-25); the same call with no work writes only the reference (Give up). For a capstone the judge is given
 // the subject's Practice skills and may name the ones the work used badly, from that list only (PD-39).
+// A final answer that code cannot settle alone (`compareFinal`) is decided by the judge, by its meaning, in the same call that reads the
+// work: right only when it is sure, wrong otherwise, with no third verdict (fair judging, the user, 2026-12-18). It may run code to make
+// sure, when the subject has a checking container; Docker is made ready only when it asks (`openCodeTool`, later).
 // The judge follows the user's press and runs past the usage stop (PD-33).
 import * as z from "zod/v4";
 import { runModelCall } from "../calls/call.ts";
 import { defineShape } from "../calls/output-shape.ts";
 import type { StudyDb } from "../db.ts";
 import type { JudgeRecord, PointView, WeakNaming } from "../../shared/practice-item.ts";
-import { answersWithCode } from "../../shared/practice-lists.ts";
+import { ANSWER_KIND_WORDS, answersWithCode, type ItemContent } from "../../shared/practice-lists.ts";
 import type { CodeTestsRecord } from "../containers/code-tests.ts";
 import { testsText } from "./code-item.ts";
-import { finalAnswerMatched } from "./answer-key.ts";
+import { openCodeTool, withCodeRules } from "../containers/code-tool.ts";
+import { asksFinalAnswer, compareFinal, numbersDiffer } from "./answer-key.ts";
 import { callDeps, type DoingDeps } from "./hints.ts";
-import { addedInWords, figureAttachments, isWritten, itemContext, pictureNoun, problemText, typedWhere, workAttachments, type ItemContext } from "./item-context.ts";
+import { addedInWords, asTyped, figureAttachments, isWritten, itemContext, pictureNoun, problemText, typedWhere, workAttachments, type ItemContext } from "./item-context.ts";
 import { patchItemContent, setItemReferenceBasis } from "./items.ts";
 import { passesByKeyPoints } from "./rules.ts";
 import { entriesOf, rungsOf } from "./store.ts";
-import { pagesOf, photosOf } from "./work.ts";
+import { hasShownWork, pagesOf, photosOf } from "./work.ts";
+import { undoubleTex } from "../../shared/markdown-dollars.ts";
 
 const text = z.string().trim().min(1);
 const costs = z.object({ time: text.describe('A time cost such as "O(n log n)".'), space: text.describe('A space cost such as "O(1)".') });
@@ -33,6 +38,15 @@ export const judgeSchema = z.object({
     .string()
     .default("")
     .describe("Only when the request says the learner wrote pages by hand: first write out here what you read from those pages, faithfully, as the learner wrote it, with any maths in LaTeX between $ signs. Otherwise an empty string."),
+  finalAnswer: z
+    .object({
+      readAs: text.describe("The learner's final answer as you read it, with any maths in LaTeX between $ signs."),
+      verdict: z.enum(["right", "wrong"]).describe('"right" only when you are sure the final answer answers the problem correctly, in a form the problem allows. "wrong" otherwise, and whenever you are not sure.'),
+      why: text.describe("One short sentence to the learner that they can check: for a right answer, how it is the key's answer or another right answer; for a wrong one, what is wrong with it."),
+    })
+    .nullable()
+    .default(null)
+    .describe("Only when the request asks you to decide the learner's final answer: your decision, by the rules for deciding a final answer. Otherwise null."),
   reference: z
     .object({
       solution: text.describe("A worked reference solution a learner can read, step by step, with its code when the problem is a coding problem."),
@@ -43,14 +57,14 @@ export const judgeSchema = z.object({
     .describe("Only when the request says the problem has no reference yet: write it here. Otherwise null."),
   verdicts: z
     .array(z.object({ point: z.number().int().min(1).describe("The key point's number in the list, from 1."), covered: z.boolean().describe("True when the learner's work covers this point."), why: text.describe("One short sentence of reason, to the learner.") }))
-    .describe("One entry for every key point, in order. Empty when the request says there is no work to read."),
-  reasons: z.string().describe("Your reasons overall, to the learner, in a few plain sentences: what the work did well and what it missed. Empty when there is no work to read."),
+    .describe("When the request asks you to tick the key points: one entry for every key point, in order. Empty otherwise."),
+  reasons: z.string().describe("When the request asks you to tick the key points: your reasons overall, to the learner, in a few plain sentences: what the work did well and what it missed. Empty otherwise."),
   yours: costs.nullable().describe("The time and space cost of the learner's approach as you read it from their code; null when you cannot tell or the problem has no costs."),
   slower: z.boolean().describe("True only when speed is part of this problem's skill (the reference has costs) and the learner's approach has a worse time or space cost than the reference's, in a way the problem's intended approach is meant to avoid. False otherwise, always false when the problem has no costs, and false when you cannot tell."),
   wentWrong: z
     .string()
     .default("")
-    .describe("Only when the request says the learner's final answer did not match the answer key: one to three plain sentences, to the learner, naming the first step in their shown work where it went wrong and what was wrong there. Otherwise an empty string."),
+    .describe("Only when you decide the learner's final answer is wrong and work was shown beside it: one to three plain sentences, to the learner. Name the first step in their shown work where it went wrong and what was wrong there, when you see one. When you see none, say plainly what is wrong with the answer itself (it was copied wrongly from the work, its form is not the one asked for). Never invent a mistake. Otherwise an empty string."),
   weak: z
     .array(
       z.object({
@@ -87,10 +101,14 @@ export interface JudgeCheckContext {
   /** The work includes handwritten pages, so the judge must write out what it read from them. */
   pages?: boolean;
   /**
-   * For an item that asks for a final answer: whether code found it matching the key. When false, `wentWrong` is required; otherwise
-   * (true, or absent for an item that asks for none) it must be empty.
+   * For an item that asks for a final answer: "right" when code found it is the key's answer, so finalAnswer stays null; "decide" when the
+   * judge decides it, so finalAnswer is required, and wentWrong too when it is wrong. Absent for an item that asks for none.
    */
-  finalAnswerMatched?: boolean;
+  final?: "right" | "decide";
+  /** A final answer was given with no work beside it: there is nothing to tick, so verdicts stay empty, and the decision's why says what is wrong. */
+  noWork?: boolean;
+  /** Work was shown beside a final answer the judge decides, but the item does not mark it: it is read only for where a wrong answer went wrong, so verdicts stay empty. */
+  unmarked?: boolean;
 }
 
 /**
@@ -114,13 +132,21 @@ export function checkJudgeOutput(out: JudgeOutput, ctx: JudgeCheckContext): stri
   }
   problems.push(...weakProblems(out, ctx.skills));
   if (ctx.pages === true && out.read.trim() === "") problems.push("read: the learner wrote pages by hand, so first write out what you read from them.");
-  if (points > 0) {
+  if (ctx.noWork === true) {
+    if (out.verdicts.length > 0) problems.push("verdicts: no work was shown beside the final answer, so leave verdicts empty.");
+  } else if (ctx.unmarked === true) {
+    if (out.verdicts.length > 0) problems.push("verdicts: the work shown is not marked, so leave verdicts empty.");
+  } else if (points > 0) {
     const seen = new Set(out.verdicts.map((v) => v.point));
     if (out.verdicts.length !== points || seen.size !== points || [...seen].some((n) => n < 1 || n > points)) problems.push(`verdicts: give exactly one verdict for each of the ${points} key points, numbered 1 to ${points}.`);
   }
-  if (ctx.finalAnswerMatched === false && out.wentWrong.trim() === "") problems.push("wentWrong: the learner's final answer did not match the answer key, so name the first step in their work where it went wrong and what was wrong there.");
-  if (ctx.finalAnswerMatched !== false && out.wentWrong.trim() !== "") problems.push("wentWrong: the learner's final answer did not need explaining as wrong, so wentWrong must be empty.");
-  if (out.reasons.trim() === "") problems.push("reasons: give your reasons overall.");
+  if (ctx.final === "decide" && out.finalAnswer === null) problems.push("finalAnswer: decide whether the learner's final answer is right, by the rules for deciding a final answer.");
+  if (ctx.final !== "decide" && out.finalAnswer !== null) problems.push(ctx.final === "right" ? "finalAnswer: code already found the final answer right, so finalAnswer must be null." : "finalAnswer: this problem asks for no final answer, so finalAnswer must be null.");
+  const wrong = ctx.final === "decide" && out.finalAnswer?.verdict === "wrong";
+  // With no work shown, the decision's why already says what is wrong, and wentWrong is not asked for.
+  if (wrong && ctx.noWork !== true && out.wentWrong.trim() === "") problems.push("wentWrong: you decided the final answer is wrong, so say where it went wrong, or, when you see no wrong step, what is wrong with the answer itself.");
+  if (!wrong && out.wentWrong.trim() !== "") problems.push("wentWrong: the final answer is not wrong, so wentWrong must be empty.");
+  if (ctx.noWork !== true && ctx.unmarked !== true && out.reasons.trim() === "") problems.push("reasons: give your reasons overall.");
   if (out.slower && speedCounts(out, ctx) && out.yours === null) problems.push("yours: when the approach is slower, give the cost of the learner's approach.");
   return problems;
 }
@@ -141,29 +167,47 @@ function weakProblems(out: JudgeOutput, skills: readonly WeakCandidate[] | undef
   return problems;
 }
 
+/**
+ * How a final answer is decided by meaning, the same for the judge and for a contest of its verdict (fair judging, the user, 2026-12-18):
+ * right when the judge is sure it answers the problem, in a form the problem allows; wrong otherwise, with no third verdict.
+ */
+export const FINAL_ANSWER_RULES = `- The answer key is your reference, not the only answer you accept. The final answer is right when you are sure it answers the problem correctly: the key's answer written another way (50% for 0.5, 2x + x^2 for x^2 + 2x, 5 m/s for 18 km/h, "six" for 6), or, only where the request says the problem has several right answers, another right answer.
+- The form matters only where the problem asks for one: a rounding, a number of decimal places or significant figures, a unit, a way of writing it (as a decimal, as a fraction in lowest terms, expanded, factorised), an order. Where it asks for one, an answer in another form is wrong even when its value is right. Where it asks for none, any correct form is right. The problem's own words count as asking: "expand" asks for an expanded form, and a chemical symbol or formula is written with its capitals.
+- When you are not sure the final answer is right, it is wrong. An answer that cannot be read or whose meaning is unclear is wrong. So is a hedged answer, even one that names a single value ("probably 6", "6?"), and one that offers competing answers where the problem asks for one ("x = 2 or x = 3"). A problem that asks for several values (both roots of an equation) needs all of them, and only them. There is no third verdict.
+- Take the problem as clear and its key as right. A final answer whose value differs from the key's is wrong, unless the problem has several right answers and it is another of them, or the problem allows more precision than the key shows ("to at least 2 decimal places") and the answer rounds to the key.
+- Decide from the final answer alone. Work that reaches the right answer does not make a wrong final answer right, and a mistake in the work does not make a right final answer wrong.
+- Words around the answer do not matter ("The area is 3.14 cm²" for 3.14) unless they change what it says or the problem asked for the number alone and the words are the unit it did not ask for.`;
+
 export const JUDGE_BRIEF = `You are the judge in a personal study app. A learner worked on one practice problem. You read their work beside the problem's key points and say which points the work covers.
 
 ## How you judge
 - Judge the work you are given, never the learner. Be fair and exact: a key point is covered when the work does or says what the point asks for, in any form that is correct. A point the work only gestures at is not covered.
 - The key points are what any good answer covers. For open work (a design, an essay, a case analysis) they are not one right answer: a different design or argument that covers them passes, and one that follows the reference but leaves a point out does not. For a coding problem, covering the approach matters: the work must use the approach the problem is built around, or one as good.
-- You tick every key point, one verdict for each, with a short reason. Code works out the score from your ticks; you never give a score.
-- For a problem done on an outside site, the site has already checked that the work is correct (or the learner says so). The work is code for a coding problem and the learner's answer (words, numbers, a worked solution) for any other. For a problem done in the app's code box with tests, the tests were run on the learner's code in a sealed box and every one passed. Either way, do not re-judge correctness line by line: judge the approach (for work that is not code, the way the learner got to the answer), and the key points about it. Say "slower" only when the request gives the reference's cost and the learner's approach has a worse time or space cost than that. When the request says speed is not part of this skill, never say slower.
+- When the request asks you to tick the key points, tick every one, one verdict for each, with a short reason. Code works out the score from your ticks; you never give a score.
+- For a problem done on an outside site, the work is code for a coding problem and the learner's answer (words, numbers, a worked solution) for any other. When the site accepted the work, it has checked that the work is correct. For a problem done in the app's code box with tests, the tests were run on the learner's code in a sealed box and every one passed. In those two cases, do not re-judge correctness line by line: judge the approach (for work that is not code, the way the learner got to the answer), and the key points about it. When the learner reports a problem done on a site with no check, nothing has checked the work: judge whether it is correct as well as its approach. Say "slower" only when the request gives the reference's cost and the learner's approach has a worse time or space cost than that. When the request says speed is not part of this skill, never say slower.
 - Your reasons and verdicts are shown to the learner. When the approach is slower, say only that a faster approach exists and what each cost is. Do not name or describe the faster approach: the learner is meant to find it.
 - Screenshots and photos may be attached: they are part of the learner's work. Read them for code, results, handwriting and sketches (boxes, arrows, labels). A photo of paper or a whiteboard is read as the learner drew it. When a photo is too blurry or cut off to read a point, say so in that point's reason and do not count the point as covered. Files of the work may be attached too, such as a spreadsheet of the working: a PDF comes as itself, and any other file as its text under a heading with its name (a spreadsheet comes cell by cell: each cell's address and the value it last saved, then its formula in brackets when it has one, which shows how the learner reached the number). They are part of the learner's work in the same way.
 - When the request lists the subject's skills, the work is a capstone: a whole piece of work that uses many skills. Besides ticking the key points, name in weak each listed skill the work used badly (a wrong idea, a missing step, a skill left out that the problem needed). Name a skill only from the list, by its key, with the rung of its ladder whose demand the work failed to meet and one sentence why. Name none when the work used the skills well. A capstone passed on its key points may still name a weak skill.
-- When the request gives the learner's final answer and says whether it matched the answer key, code has already compared them: never re-decide that. The work shown beside the final answer is judged by the key points as usual. When the final answer did not match, find in the shown work the first step where it went wrong, and say in wentWrong what was wrong there.
+- When the request gives the learner's final answer, it either says code found it right, and then it is right, or asks you to decide it, by the rules below. It says too whether to tick the key points: only work the problem marks is ticked. Work the problem does not mark is read only to find where a wrong final answer went wrong: give it no ticks and no reasons, and do not judge it otherwise.
 - Give your answer by calling the give_practice_verdict tool once.
+
+## Deciding a final answer
+When the request asks you to decide the learner's final answer, decide whether it is right by what it means, not by how it is written:
+${FINAL_ANSWER_RULES}
+- In readAs, write the final answer as you read it. In why, give the learner one reason they can check.
+- When the final answer is wrong and work was shown beside it, say in wentWrong where it went wrong: the first wrong step in the work shown, when you see one. When you see none, say plainly what is wrong with the answer itself (it was copied wrongly from the work, its form is not the one asked for). Never invent a mistake in work that has none. With no work shown, leave wentWrong empty: your why says what is wrong.
 
 ## A problem with no reference yet
 When the request says the problem has no reference, write one in the same call: a worked solution that starts from the problem's givens and shows what suggests each main step, how to carry it out and why it works, the key points (what any good answer covers, and the approach the problem is built around), and the time and space cost only when speed is part of the skill the problem practises (an algorithm or data-structure problem); otherwise costs is null, and then slower is false and yours is null. Make it right: the learner will read it. Then tick the learner's work against your own key points.
 
 ## Work you cannot read
-If the work is empty or unreadable, tick nothing as covered and say so in the reasons.`;
+If the work you are asked to tick is empty or unreadable, tick nothing as covered and say so in the reasons.`;
 
-const MODE_LINE: Record<JudgeMode, string> = {
-  judge: "Read the learner's work beside the key points, and tick each point.",
-  reference_only: "The learner gave up or did not solve it, so there is no work to read. Write only the reference (reference), leave verdicts empty and reasons empty, yours null and slower false.",
-};
+/** The request's last line: what this call is to do. */
+function modeLine(mode: JudgeMode, ticks: boolean): string {
+  if (mode === "reference_only") return "The learner gave up or did not solve it, so there is no work to read. Write only the reference (reference), leave verdicts empty and reasons empty, yours null and slower false.";
+  return ticks ? "Read the learner's work beside the key points, and tick each point." : "Decide the learner's final answer. Tick no key points.";
+}
 
 /** What a request says when the item has no costs: speed is not part of its skill, so "slower" can never be true. */
 export const SPEED_NOT_PART = "Speed is not part of this skill: the problem has no cost, so never say the approach is slower. Leave slower false.";
@@ -172,6 +216,9 @@ export const SPEED_NOT_PART = "Speed is not part of this skill: the problem has 
 export function judgePrompt(ctx: ItemContext, mode: JudgeMode, skills: readonly WeakCandidate[] = [], tests: CodeTestsRecord | null = null): string {
   const { item, entry, work } = ctx;
   const c = item.content;
+  const final = mode === "judge" ? finalOf(c, work) : undefined;
+  // The key points are ticked unless the judge decides a final answer beside work the item does not mark, or beside none.
+  const ticks = mode === "judge" && !untickedOf(c, final);
   const parts: string[] = [
     `The learner worked on a problem for the skill "${entry.title}" in ${ctx.subjectName}, on rung ${entry.rung} of ${ctx.rungCount}.`,
     `The insight the problem is built to teach: ${item.spec.insight}`,
@@ -183,7 +230,7 @@ export function judgePrompt(ctx: ItemContext, mode: JudgeMode, skills: readonly 
   ];
   if (c.reference !== null) {
     parts.push("THE REFERENCE SOLUTION", c.reference, "");
-    parts.push("THE KEY POINTS (tick each by its number)", ...c.keyPoints.map((p, i) => `${i + 1}. ${p}`));
+    parts.push(ticks ? "THE KEY POINTS (tick each by its number)" : "THE KEY POINTS (for reference only: tick none)", ...c.keyPoints.map((p, i) => `${i + 1}. ${p}`));
     parts.push("", c.costs !== null ? `The reference's cost: time ${c.costs.time}, space ${c.costs.space}.` : `${SPEED_NOT_PART} Leave yours null.`);
   } else {
     parts.push("This problem has no reference yet. Write it in the reference field: the solution, its key points and, only when speed is part of the skill, its cost. With no cost, slower is false.");
@@ -192,21 +239,25 @@ export function judgePrompt(ctx: ItemContext, mode: JudgeMode, skills: readonly 
     // A problem done in the app has no report: the learner typed an answer, and that is all there is.
     if (work.outcome !== null) parts.push("", "WHAT THE LEARNER REPORTED", `Outcome: ${work.outcome === "site_pass" ? "the site accepted the work" : work.outcome === "done" ? "done, on a site with no check" : work.outcome === "after_solution" ? "passed after looking at the solution" : "not solved"}.`);
     const typedInApp = isWritten(c.workspace);
-    const final = finalAnswerMatched(c, work.finalAnswer);
     const heading = final !== undefined ? "THE WORK THE LEARNER SHOWED (typed; may be empty)" : c.workspace === "text_box" ? (work.images.length > 0 ? "THE LEARNER'S ANSWER, TYPED (the rest is in the pictures or files attached; may be empty)" : "THE LEARNER'S ANSWER (typed)") : c.workspace === "paper" ? "WHAT THE LEARNER TYPED (words beside the photos or files; may be empty)" : answersWithCode(c) ? "THE LEARNER'S CODE OR WORK" : "THE LEARNER'S ANSWER OR WORK";
-    parts.push("", heading, work.code.trim() === "" ? (typedInApp ? "(nothing typed)" : "(none pasted)") : work.code.trim());
+    parts.push("", heading, work.code.trim() === "" ? (typedInApp ? "(nothing typed)" : "(none pasted)") : asTyped(work.code));
     if (final !== undefined) {
-      parts.push(
-        "",
-        "THE LEARNER'S FINAL ANSWER",
-        work.finalAnswer.trim(),
-        `The answer key: ${(c.answerKey ?? []).join(", ")}. Code compared the two: the final answer ${final ? "MATCHED" : "did NOT match"} the key.`,
-        final
-          ? "The final answer is right, so judge the work shown beside it by the key points, and leave wentWrong empty."
-          : "The final answer is wrong. Find in the work shown the first step where it went wrong, and say in wentWrong, plainly and to the learner, what was wrong there. Still tick each key point by the work shown.",
-      );
+      const marked = c.checks.includes("judge");
+      parts.push("", "THE LEARNER'S FINAL ANSWER", work.finalAnswer.trim(), "", "THE ANSWER KEY", ...keyLines(c));
+      if (final.byCode === "right") parts.push("", "Code found the final answer is the key's answer, so it is right. Leave finalAnswer null and wentWrong empty, and judge the work shown by the key points.");
+      else {
+        parts.push(
+          "",
+          `Code could not settle whether the final answer is right${numbersDiffer(c, work.finalAnswer) ? " (as plain numbers, it and the key differ)" : ""}. Decide it in finalAnswer, by the rules for deciding a final answer.`,
+          final.noWork
+            ? "No work was shown beside it: leave verdicts, reasons and wentWrong empty. When the answer is wrong, your why says what is wrong."
+            : marked
+              ? "The work shown is marked too: tick each key point by it. When the final answer is wrong, say in wentWrong where it went wrong."
+              : "The work shown is not marked: read it only to find where a wrong final answer went wrong, and say that in wentWrong. Leave verdicts and reasons empty.",
+        );
+      }
     }
-    if (work.outcome !== null || work.words.trim() !== "") parts.push("", "THE LEARNER'S WORDS AND THE SITE'S RESULT", work.words.trim() === "" ? "(none)" : work.words.trim());
+    if (work.outcome !== null || work.words.trim() !== "") parts.push("", "THE LEARNER'S WORDS AND THE SITE'S RESULT", work.words.trim() === "" ? "(none)" : asTyped(work.words));
     const photos = photosOf(work.images);
     const pages = pagesOf(work.images);
     if (photos.length > 0) parts.push("", isWritten(c.workspace) ? `The learner added ${addedInWords(photos, "a photo")} to show their ${c.workspace === "paper" ? "paper work" : "work"}; ${photos.length === 1 ? "it is" : "they are"} attached.` : "The learner added screenshots; they are attached.");
@@ -222,8 +273,39 @@ export function judgePrompt(ctx: ItemContext, mode: JudgeMode, skills: readonly 
       for (const s of skills) parts.push(`- ${s.key}: ${s.title}; ${s.rungs.length === 0 ? "rung 1 (its ladder is not planned yet)" : s.rungs.map((k, i) => `${i + 1} ${k}`).join(", ")}`);
     }
   }
-  parts.push("", MODE_LINE[mode]);
+  parts.push("", modeLine(mode, ticks));
   return parts.join("\n");
+}
+
+/** Whether the key points go unticked: the judge decides a final answer beside no work, or beside work the item does not mark. */
+function untickedOf(c: ItemContent, final: ReturnType<typeof finalOf>): boolean {
+  return final !== undefined && final.byCode !== "right" && (final.noWork || !c.checks.includes("judge"));
+}
+
+/** How code settled an item's final answer before the judge, and whether work was shown beside it; undefined for an item that asks for none or has none typed. */
+function finalOf(c: ItemContent, work: { code: string; images: readonly unknown[]; finalAnswer: string } | null): { byCode: "right" | "judge"; noWork: boolean } | undefined {
+  if (work === null || !asksFinalAnswer(c) || work.finalAnswer.trim() === "") return undefined;
+  const shown = hasShownWork(work);
+  // Code's sure "wrong" never comes here (Submit counts it with no call), so anything not right is the judge's to decide.
+  return { byCode: compareFinal(c, work.finalAnswer, shown) === "right" ? "right" : "judge", noWork: !shown };
+}
+
+/** The key as the judge reads it: its values, then what kind of answer it is (`kindLines`). */
+function keyLines(c: ItemContent): string[] {
+  return [(c.answerKey ?? []).join(", "), ...kindLines(c)];
+}
+
+/**
+ * What kind of answer the key is, whether other answers are right too, and the form asked for, as the judge and a contest read them. An
+ * item written before answer kinds says nothing of them, so the judge reads them from the problem's own words.
+ */
+export function kindLines(c: Pick<ItemContent, "answerKind">): string[] {
+  const kind = c.answerKind ?? null;
+  if (kind === null) return ["The kind of answer and the form are not given: read them from the problem's own words, including whether it has several right answers."];
+  const lines = [`The answer is ${ANSWER_KIND_WORDS[kind.kind]}.`];
+  if (kind.several) lines.push("The problem has several right answers: the key is one of them, and any other right answer is right too.");
+  lines.push(kind.form === null ? "The problem asks for no particular form: any correct form is right." : `The form the problem asks for: ${kind.form}.`);
+  return lines;
 }
 
 export type JudgeOutcome =
@@ -234,6 +316,14 @@ export type JudgeOutcome =
  * Runs the judge for an item. A reference it writes (for a pasted problem) is kept on the item, as the app's own, with the site's check as
  * the key (PD-18). In `reference_only` mode there is no work to read and the record is null.
  */
+/** Why the judge did not run when some of the work could not be read, naming each file. */
+export function unreadWork(names: readonly string[]): string {
+  const quoted = names.map((n) => `"${n}"`).join(", ");
+  return names.length === 1
+    ? `${quoted} could not be read. Take it off and add it again, or type that part of your work.`
+    : `These could not be read: ${quoted}. Take them off and add them again, or type that part of your work.`;
+}
+
 export async function runJudge(deps: DoingDeps, itemId: number, mode: JudgeMode, tests: CodeTestsRecord | null = null): Promise<JudgeOutcome> {
   const ctx = itemContext(deps.db, itemId);
   if (ctx === null) return { ok: false, reason: "That item is not there any more." };
@@ -241,21 +331,25 @@ export async function runJudge(deps: DoingDeps, itemId: number, mode: JudgeMode,
   if (c.reference === null && c.statement === null) return { ok: false, reason: "Paste the problem's statement first: without it there is nothing to judge the work against." };
   const existing = c.reference === null ? [] : c.keyPoints;
   const referenceCosts = c.costs !== null;
-  const work = mode === "judge" ? await workAttachments(deps.studyDir, ctx.work, pictureNoun(c.workspace)) : [];
+  const missing: string[] = [];
+  const work = mode === "judge" ? await workAttachments(deps.studyDir, ctx.work, pictureNoun(c.workspace), missing) : [];
   // The problem's own figure goes first, so the judge reads the work against the problem as the user saw it.
   const attachments = [...(await figureAttachments(deps.studyDir, ctx.item)), ...work];
-  // Photos or files that cannot be read are not work the judge could read: say so now rather than have it score nothing as a miss.
-  if (mode === "judge" && work.length === 0 && (ctx.work?.images.length ?? 0) > 0 && (ctx.work?.code ?? "").trim() === "" && (ctx.work?.words ?? "").trim() === "") {
-    return { ok: false, reason: "The photos or files you added could not be read. Take them off and add them again, or type your work." };
-  }
-  const finalMatched = mode === "judge" ? finalAnswerMatched(c, ctx.work?.finalAnswer ?? "") : undefined;
+  // A photo, file or page that cannot be read is work the judge would not see: say which, now, rather than judge the work without it.
+  if (missing.length > 0) return { ok: false, reason: unreadWork(missing) };
+  const final = mode === "judge" ? finalOf(c, ctx.work) : undefined;
+  const unticked = mode === "judge" && untickedOf(c, final);
+  const check: JudgeCheckContext = { existing, mode, referenceCosts, ...(final === undefined ? {} : { final: final.byCode === "right" ? "right" : "decide", ...(final.noWork ? { noWork: true } : unticked ? { unmarked: true } : {}) }) };
   const pages = mode === "judge" && pagesOf(ctx.work?.images ?? []).length > 0;
   const skills = mode === "judge" && ctx.entry.kind === "capstone" ? weakCandidates(deps.db, ctx.entry.subject ?? "") : [];
+  // A final answer the judge decides may be made sure by running code; the tool is offered from the study record, and Docker is made ready only at a first run.
+  const code = check.final === "decide" ? await openCodeTool({ db: deps.db, ...(deps.clock === undefined ? {} : { clock: deps.clock }), ...(deps.call?.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, ctx.entry.subject ?? "", "practice_judge", undefined, true) : null;
   const result = await runModelCall(callDeps(deps), {
     job: "practice_judge",
-    system: JUDGE_BRIEF,
+    system: withCodeRules(JUDGE_BRIEF, code),
     prompt: judgePrompt(ctx, mode, skills, tests),
-    shape: defineShape({ name: "give_practice_verdict", description: "Give the verdict. Call it once.", schema: judgeSchema, extraChecks: (v) => checkJudgeOutput(v, { existing, mode, referenceCosts, ...(pages ? { pages } : {}), ...(finalMatched === undefined ? {} : { finalAnswerMatched: finalMatched }), ...(skills.length === 0 ? {} : { skills }) }) }),
+    shape: defineShape({ name: "give_practice_verdict", description: "Give the verdict. Call it once.", schema: judgeSchema, extraChecks: (v) => checkJudgeOutput(v, { ...check, ...(pages ? { pages } : {}), ...(skills.length === 0 ? {} : { skills }) }) }),
+    ...(code === null ? {} : { tools: code.tools }),
     ...(attachments.length === 0 ? {} : { attachments }),
   });
   if (!result.ok) return { ok: false, reason: result.reason };
@@ -266,15 +360,21 @@ export async function runJudge(deps: DoingDeps, itemId: number, mode: JudgeMode,
     setItemReferenceBasis(deps.db, itemId, "outside_site", "app", result.author);
   }
   if (mode === "reference_only") return { ok: true, record: null, score: null };
-  const keyPoints = existing.length > 0 ? existing : (out.reference?.keyPoints ?? []);
+  // With no work beside a final answer, or work the item does not mark, nothing is ticked: no points are shown and there is no score.
+  const keyPoints = unticked ? [] : existing.length > 0 ? existing : (out.reference?.keyPoints ?? []);
   const byNumber = new Map(out.verdicts.map((v) => [v.point, v]));
-  const points: PointView[] = keyPoints.map((p, i) => ({ text: p, covered: byNumber.get(i + 1)?.covered === true, why: byNumber.get(i + 1)?.why ?? "" }));
-  const score = points.length === 0 ? 0 : points.filter((p) => p.covered).length / points.length;
+  // Every text the screens draw is kept with its inline formulas' doubled backslashes made single (undoubleTex).
+  const points: PointView[] = keyPoints.map((p, i) => ({ text: p, covered: byNumber.get(i + 1)?.covered === true, why: undoubleTex(byNumber.get(i + 1)?.why ?? "") }));
+  const decided = check.final === "decide" && out.finalAnswer !== null ? { verdict: out.finalAnswer.verdict, readAs: undoubleTex(out.finalAnswer.readAs.trim()), why: undoubleTex(out.finalAnswer.why.trim()) } : null;
+  // Unticked work has no reasons of its own; with no work shown, the decision's why says what is wrong and wentWrong is dropped.
+  const reasons = unticked ? "" : undoubleTex(out.reasons.trim());
+  const wentWrong = check.noWork === true ? "" : undoubleTex(out.wentWrong.trim());
+  const score = unticked ? null : points.length === 0 ? 0 : points.filter((p) => p.covered).length / points.length;
   const weak: WeakNaming[] = out.weak.map((w) => ({ key: w.skill, rung: w.rung, why: w.why }));
   // Speed counts only when the reference has costs: otherwise the judge's "slower" and "yours" are dropped here, once, so every caller
   // (Report back, Submit, a contest, the result screen) sees a record that can never fail correct work for its speed.
   const speed = speedCounts(out, { existing, referenceCosts });
-  return { ok: true, score, record: { points, reasons: out.reasons.trim(), yours: speed ? out.yours : null, slower: speed && out.slower, weak, ...(pages && out.read.trim() !== "" ? { read: out.read.trim() } : {}), ...(finalMatched === false && out.wentWrong.trim() !== "" ? { wentWrong: out.wentWrong.trim() } : {}), author: result.author, callId: result.callId } };
+  return { ok: true, score, record: { points, reasons, yours: speed ? out.yours : null, slower: speed && out.slower, weak, ...(pages && out.read.trim() !== "" ? { read: undoubleTex(out.read.trim()) } : {}), ...(decided === null ? {} : { final: decided }), ...(decided?.verdict === "wrong" && wentWrong !== "" ? { wentWrong } : {}), author: result.author, callId: result.callId } };
 }
 
 /** The subject's skills a capstone's judge may name weak (PD-39): its Practice entries of kind skill, each with its ladder's rung kinds. */

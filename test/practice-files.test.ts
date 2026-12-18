@@ -17,7 +17,7 @@ import { CodeRuns, type CodeChecking, type CodeOffer } from "../src/core/contain
 import { DockerCli } from "../src/core/containers/docker.ts";
 import { PART_CHARS, fileReadProblems, fileReadSchema, pagesOfText, partsOf, problemsOf, type FileReadContext } from "../src/core/practice/file-reader.ts";
 import { bankOfFile, fileSourcesOf, fileIndexOf, keptSolutions, usableBank } from "../src/core/practice/files-store.ts";
-import { checkItemOutput, type ItemCheckContext, type ItemOutput } from "../src/core/practice/item-writer.ts";
+import { calculableKey, checkItemOutput, type ItemCheckContext, type ItemOutput } from "../src/core/practice/item-writer.ts";
 import { itemScreen, resultView } from "../src/core/practice/item-screen.ts";
 import { insertAttempt, itemsOfEntry, waitingItem, writeFailures } from "../src/core/practice/items.ts";
 import { practicePage } from "../src/core/practice/lists.ts";
@@ -513,7 +513,7 @@ test("a bank problem with no solution in its file gets a reference the app write
     const entry = entryByKey(db(r), "cd", "binary-search")!;
     const item = waitingItem(db(r), entry.id)!;
     assert.deepEqual([item.referenceBy, item.basis, item.content.statement], ["app", "key_points", Q1]);
-    assert.match(r.model.seen.at(-1)?.prompt ?? "", /It has no solution of its own: write the reference yourself\. It is the app's own, not the source's\./);
+    assert.match(r.model.seen.at(-1)?.prompt ?? "", /Its source gives no solution: write the reference yourself\. It is the app's own, not the source's\./);
     const attempt = insertAttempt(db(r), { itemId: item.id, entryId: entry.id, studyDay: "2026-11-24", phase: "climbing", rung: 1, recallBefore: null, score: 1, verdict: "Passed", countedAs: "pass", movedFsrs: false, rating: null, memoryBefore: null, rungAfter: 1, phaseAfter: "climbing" });
     const result = resultView(db(r), attempt)!;
     assert.deepEqual([result.referenceBy, result.sourceAs, result.source], ["app", "itself", 'from "Search exam 2024", Question 1']);
@@ -586,6 +586,7 @@ test("a number's key is worked out by running code: the basis is accepted only w
   const clean = new CodeRuns();
   clean.attempted = 1;
   clean.succeeded = 1;
+  clean.lastLines.push("11");
   const failed = new CodeRuns();
   failed.attempted = 1;
   // With the tool and a clean run, the key rests on the run.
@@ -594,12 +595,19 @@ test("a number's key is worked out by running code: the basis is accepted only w
   assert.match(problemsFor(out({ basis: "code_run" }), ctxOf({ runs: failed })), /none of the code you ran/);
   assert.match(problemsFor(out({ basis: "code_run" }), ctxOf({ runs: new CodeRuns() })), /did not run any code/);
   // A number is something code can work out, so the writer's own answer is refused when the tool was offered.
-  assert.match(problemsFor(out({ basis: "writer_answer" }), ctxOf({ runs: clean })), /the answer key is a number, which code can work out/);
+  assert.match(problemsFor(out({ basis: "writer_answer" }), ctxOf({ runs: clean })), /the answer key is a number, a fraction or a quantity, which code can work out/);
   // Without a checking container there is no run: the writer's own answer stands, shown as not checked.
   assert.equal(problemsFor(out({ basis: "writer_answer" }), ctxOf({ runs: undefined })), "");
   assert.match(problemsFor(out({ basis: "code_run" }), ctxOf({ runs: undefined })), /did not run any code/);
   // An answer that is not a number may rest on the writer's own answer even with the tool.
   assert.equal(problemsFor(out({ answerKey: ["the right pointer"], basis: "writer_answer" }), ctxOf({ runs: clean })), "");
+  // By its kind, a fraction, a quantity or an ordered pair is worked out too; an expression is checked with SymPy but stays the writer's.
+  assert.equal(calculableKey(["1/4"], "number"), true);
+  assert.equal(calculableKey(["18 km/h"], "quantity"), true);
+  assert.equal(calculableKey(["(2, 3)"], "values_in_order"), true);
+  assert.equal(calculableKey(["x^2 + 2x"], "expression"), false);
+  assert.equal(calculableKey(["2√3"], "number"), false);
+  assert.equal(calculableKey(["about a thousand"], "number"), false);
   // A served problem with the file's solution rests on that solution only.
   assert.match(problemsFor(out({ basis: "code_run" }), ctxOf({ hasSourceSolution: true, runs: clean })), /does not fit/);
   assert.equal(problemsFor(out({ basis: "source_solution" }), ctxOf({ hasSourceSolution: true, runs: clean })), "");
@@ -642,7 +650,7 @@ test("a variant of a bank problem is written like any item: its new number comes
     assert.deepEqual([item.basis, item.referenceBy, item.content.answerKey], ["code_run", "app", ["12"]]);
     assert.deepEqual([item.content.source?.as, item.content.source?.where], ["model", "Question 1"], "the file is named as the model, not as the problem's source");
     assert.equal(item.content.figure, undefined);
-    assert.match(clean.model.seen.at(-1)?.prompt ?? "", /It is modelled on the bank problem exam-q1\./);
+    assert.match(clean.model.seen.at(-1)?.prompt ?? "", /It is modelled on the bank problem exam-q1: write a new problem and its own solution\./);
     assert.match(clean.model.seen.at(-1)?.prompt ?? "", /A PROBLEM OF THE PROBLEM BANK \[exam-q1\]/);
   } finally {
     clean.dispose();

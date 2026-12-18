@@ -11,6 +11,7 @@ import { usePressed, WorkButton, WorkError } from "../WorkButton.tsx";
 import { answerJudged, useJudgedHere } from "./judged.ts";
 import { PhotoList, usePhotos } from "./Photos.tsx";
 import { useKept } from "./use-kept.ts";
+import { useSaveBeforeRead } from "./flush.ts";
 import { REPORT_OUTCOMES, REPORT_OUTCOME_LABEL, reportOutcomeHelp, reportWorkWords, type ItemScreen, type ReportOutcome } from "../../shared/practice-item.ts";
 import { KeptScroll } from "../KeptScroll.tsx";
 
@@ -33,6 +34,9 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
   const images = photos.images;
   // The judge's call goes on when the user leaves the problem, so the app keeps how it stands, by the problem (lasting.ts).
   const [busy, setBusy] = useLasting(`practice-box/${id}/busy`, false);
+  // A hint being written for this problem (ItemView.tsx keeps it under this name): the work is handed in after it, so the hint is part
+  // of the attempt it belongs to.
+  const [hinting] = useLasting<null | "hint" | "nudge">(`practice-item/${id}/help`, null);
   useJudgedHere(id, onFinished);
   const press = usePressed<"report" | "again" | "skip" | "nothing">(`report/${item.itemId}`, busy);
   const [problem, setProblem] = useUntilSeen<string | null>(`practice-box/${id}/problem`, null);
@@ -42,8 +46,13 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
   const wordsBox = useRef<HTMLTextAreaElement>(null);
   const mic = useMicrophone(wordsBox, setWords, { disabled: busy });
 
-  useKept(code, item.work.code, (v) => void window.otto.savePracticeWork(id, { code: v }));
-  useKept(words, item.work.words, (v) => void window.otto.savePracticeWork(id, { words: v }));
+  const keepCode = useKept(code, item.work.code, (v) => window.otto.savePracticeWork(id, { code: v }));
+  const keepWords = useKept(words, item.work.words, (v) => window.otto.savePracticeWork(id, { words: v }));
+  // A hint reads the saved report: what was typed a moment ago is saved first.
+  useSaveBeforeRead(id, async () => {
+    await Promise.all([keepCode(), keepWords(), photos.settled()]);
+    return null;
+  });
 
   function choose(next: ReportOutcome): void {
     setOutcome(next);
@@ -61,7 +70,7 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
     press.press(how);
     setBusy(true);
     // The latest words and the time spent reach the record before the report does; the minutes come from the time spent alone.
-    await window.otto.savePracticeWork(id, { outcome, code, words, seconds: secondsSoFar(), minutes: null, ...(how === "skip" ? { skipCheck: true } : {}) });
+    await Promise.all([window.otto.savePracticeWork(id, { outcome, code, words, seconds: secondsSoFar(), minutes: null, ...(how === "skip" ? { skipCheck: true } : {}) }), photos.settled()]);
     const result = how === "report" ? await window.otto.reportPracticeBack(id) : await window.otto.retryPracticeJudge(id, how);
     setBusy(false);
     if (result.ok) {
@@ -78,7 +87,7 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
   const cannotJudge = !statementPasted && (outcome === "site_pass" || outcome === "done") && !needsCode;
 
   return (
-    <KeptScroll as="section" place={`practice/report/${id}`} className="item-report" aria-label="Report back" onPaste={photos.onPaste}>
+    <KeptScroll as="section" place={`practice/report/${id}`} className="item-report" aria-label="Report back" onPaste={busy ? undefined : photos.onPaste}>
       <fieldset className="item-outcomes" disabled={busy}>
         <legend className="label">How did it go?</legend>
         {REPORT_OUTCOMES.map((o) => (
@@ -96,7 +105,7 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
         <>
           <div className={`item-evidence${needsCode && askedForCode ? " asked" : ""}`}>
             <label htmlFor="item-code">{needsCode ? wording.askedLabel : wording.label}</label>
-            <textarea id="item-code" className={item.codeAnswer ? "code" : undefined} rows={item.codeAnswer ? 9 : 5} spellCheck={!item.codeAnswer} value={code} placeholder={wording.placeholder} onChange={(e) => setCode(e.target.value)} />
+            <textarea id="item-code" className={item.codeAnswer ? "code" : undefined} rows={item.codeAnswer ? 9 : 5} spellCheck={!item.codeAnswer} value={code} placeholder={wording.placeholder} disabled={busy} onChange={(e) => setCode(e.target.value)} />
             {needsCode && askedForCode && (
               <p className="muted">
                 {wording.nothingPasted}{" "}
@@ -109,18 +118,18 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
           </div>
           <div className="item-evidence">
             <label htmlFor="item-words">The site's result, or your own words</label>
-            <textarea id="item-words" ref={wordsBox} rows={3} value={words} placeholder='For example "Accepted" or "Score 18 of 20", or how you thought about it.' onChange={(e) => setWords(e.target.value)} />
+            <textarea id="item-words" ref={wordsBox} rows={3} value={words} placeholder='For example "Accepted" or "Score 18 of 20", or how you thought about it.' disabled={busy} onChange={(e) => setWords(e.target.value)} />
             {mic.control}
           </div>
           <div className="item-evidence">
-            <PhotoList itemId={id} photos={photos} pick="Screenshots" hint="A picture on the clipboard can be pasted anywhere on this form." />
+            <PhotoList itemId={id} photos={photos} pick="Screenshots" hint="A picture on the clipboard can be pasted anywhere on this form." disabled={busy} />
           </div>
           {cannotJudge && <p className="muted">The problem's statement is not pasted, so the judge has nothing to read your work against. Paste it on the left, or {wording.skipInSentence}.</p>}
         </>
       )}
 
       <InBottomBar>
-        <WorkButton className="primary" working={press.working("report")} workingLabel={outcome === "site_pass" || outcome === "done" ? "Checking…" : "Saving…"} tick={false} disabled={busy || mic.busy || outcome === null} onClick={() => void submit()}>
+        <WorkButton className="primary" working={press.working("report")} workingLabel={outcome === "site_pass" || outcome === "done" ? "Checking…" : "Saving…"} tick={false} disabled={busy || mic.busy || outcome === null || hinting !== null} title={hinting !== null ? "A hint is being written." : undefined} onClick={() => void submit()}>
           Submit
         </WorkButton>
       </InBottomBar>

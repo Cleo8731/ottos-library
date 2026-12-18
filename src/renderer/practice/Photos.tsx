@@ -4,7 +4,7 @@
 // time) or dropped on the box, saved as taken, shown as small tiles (a picture as itself, another file as its kind's icon) and taken off
 // one at a time. No limit is set on how many.
 import { File as FileIcon, FileSpreadsheet, FileText, Presentation, type LucideIcon } from "lucide-react";
-import { useEffect, useState, type ClipboardEvent, type DragEvent, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactElement } from "react";
 import { MAX_IMAGE_BYTES, type ImageView } from "../../shared/practice-item.ts";
 import { FileDrop } from "../FileDrop.tsx";
 
@@ -12,7 +12,8 @@ import { FileDrop } from "../FileDrop.tsx";
 const FILE_ICON: Record<NonNullable<ImageView["kind"]>, LucideIcon> = { pdf: FileText, sheet: FileSpreadsheet, slides: Presentation, text: FileText };
 
 /** A saved picture as a thumbnail, or another file as its icon and kind, with its name and a Remove button. */
-export function Thumb({ itemId, image, onRemove }: { itemId: number; image: ImageView; onRemove: () => void }): ReactElement {
+/** A tile of one picture or file; with no `onRemove` (the work is being checked) it has no Remove. */
+export function Thumb({ itemId, image, onRemove }: { itemId: number; image: ImageView; onRemove?: (() => void) | undefined }): ReactElement {
   const [src, setSrc] = useState<string | null>(null);
   const picture = image.kind === undefined;
   useEffect(() => {
@@ -43,9 +44,11 @@ export function Thumb({ itemId, image, onRemove }: { itemId: number; image: Imag
       <span className="item-thumb-name" title={image.name}>
         {image.name}
       </span>
-      <button type="button" className="quiet small" onClick={onRemove}>
-        Remove
-      </button>
+      {onRemove !== undefined && (
+        <button type="button" className="quiet small" onClick={onRemove}>
+          Remove
+        </button>
+      )}
     </li>
   );
 }
@@ -56,6 +59,8 @@ export interface PhotoHandlers {
   /** Adds the files, one by one, in the order given. */
   addFiles: (files: Iterable<File>) => void;
   remove: (imageId: number) => Promise<void>;
+  /** Waits until every file being added or taken off is saved, so a submission hands in all of them. */
+  settled: () => Promise<void>;
   /** A picture (or, where files are taken, any file) on the clipboard is added; text on it goes into the box as usual. */
   onPaste: (e: ClipboardEvent) => void;
   onDrop: (e: DragEvent) => void;
@@ -76,30 +81,38 @@ export function usePhotos(itemId: number, initial: ImageView[], defaultName: str
   const [images, setImages] = useState<ImageView[]>(() => addedOnly(initial));
   const [problem, setProblem] = useState<string | null>(null);
   const takes = (f: File): boolean => anyFile || isPictureFile(f);
+  // Every add and remove joins one chain: each save numbers the file from the ones already kept, and Submit waits for the chain's end.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const enqueue = (step: () => Promise<void>): Promise<void> => {
+    const next = queue.current.then(step, step);
+    queue.current = next.catch(() => undefined);
+    return next;
+  };
 
-  async function add(name: string, bytes: Uint8Array): Promise<void> {
-    setProblem(null);
-    const result = await window.otto.addPracticeImage(itemId, name, bytes);
+  async function add(name: string, file: File): Promise<void> {
+    const result = await window.otto.addPracticeImage(itemId, name, new Uint8Array(await file.arrayBuffer()));
     if (result.ok) setImages(addedOnly(result.images));
     else setProblem(result.reason);
   }
 
-  // The files are added one after another: each save numbers the file from the ones already kept.
+  // A new batch clears the last batch's message; a file that fails in this batch keeps its message after the files that follow it.
   function addFiles(files: Iterable<File>): void {
     const list = [...files].filter(takes);
-    void (async () => {
-      for (const f of list) await add(f.name === "" ? defaultName : f.name, new Uint8Array(await f.arrayBuffer()));
-    })();
+    if (list.length === 0) return;
+    setProblem(null);
+    for (const f of list) void enqueue(() => add(f.name === "" ? defaultName : f.name, f));
   }
 
   return {
     images,
     problem,
     addFiles,
-    remove: async (imageId) => {
-      const result = await window.otto.removePracticeImage(itemId, imageId);
-      if (result.ok) setImages(addedOnly(result.images));
-    },
+    remove: (imageId) =>
+      enqueue(async () => {
+        const result = await window.otto.removePracticeImage(itemId, imageId);
+        if (result.ok) setImages(addedOnly(result.images));
+      }),
+    settled: () => queue.current,
     onPaste: (e) => {
       const files = [...e.clipboardData.files].filter((f) => (anyFile ? true : f.type.startsWith("image/")));
       if (files.length === 0) return;
@@ -123,23 +136,25 @@ interface ListProps {
   hint: string;
   /** Any readable file is taken, not pictures only. */
   files?: boolean;
+  /** The work is being checked: nothing is added or taken off until it is done. */
+  disabled?: boolean;
 }
 
 /** The largest file the box takes, as its "?" says it. */
 const BIGGEST = `The biggest the app takes is ${MAX_IMAGE_BYTES / 1_000_000} MB.`;
 
 /** The box that takes an item's pictures and files (FileDrop.tsx), and their tiles under it. */
-export function PhotoList({ itemId, photos, pick, hint, files = false }: ListProps): ReactElement {
+export function PhotoList({ itemId, photos, pick, hint, files = false, disabled = false }: ListProps): ReactElement {
   return (
     <div className="item-photos">
       <span className="field-label">{pick}</span>
-      <FileDrop
+      {!disabled && <FileDrop
         what={files ? "files" : "pictures"}
         tip={`${hint} ${BIGGEST}`}
         // With files, the picker shows every file and the main process says which it cannot read, with what to save it as.
         accept={files ? undefined : "image/png,image/jpeg,image/webp,image/gif"}
         onFiles={(given) => photos.addFiles(given)}
-      />
+      />}
       {photos.problem !== null && (
         <p className="practice-problem" role="alert">
           {photos.problem}
@@ -148,7 +163,7 @@ export function PhotoList({ itemId, photos, pick, hint, files = false }: ListPro
       {photos.images.length > 0 && (
         <ul className="item-thumbs">
           {photos.images.map((im) => (
-            <Thumb key={im.id} itemId={itemId} image={im} onRemove={() => void photos.remove(im.id)} />
+            <Thumb key={im.id} itemId={itemId} image={im} onRemove={disabled ? undefined : () => void photos.remove(im.id)} />
           ))}
         </ul>
       )}

@@ -1,8 +1,11 @@
 // A small box of choices that opens at a button and is drawn against the window, not inside the page, so the box around a table
-// never cuts it off. It opens under its button, or over it when there is too little room below; a press outside it, Escape, or a
-// scroll of the page puts it away. A file's "Used for" menu and its three dots use it.
+// never cuts it off. It opens under its button, or over it when there is too little room below (held by its lower edge then, so a
+// box that grows or shrinks, such as a search's results, stays against the button); a press outside it, Escape, or a scroll that
+// moves the button puts it away. A file's "Used for" menu and its three dots use it, and so does the symbol picker over a Practice
+// item's text box. It is drawn in, and listens to, the window its button is in: the app's own, or a pop-out (host-window.ts).
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { useHostWindow } from "../host-window.ts";
 
 /** The gap between the button and the box, and between the box and the window's edge, in pixels. */
 const GAP = 6;
@@ -18,11 +21,14 @@ interface Props {
   label: string;
   /** "menu" for a list of actions; a dialog otherwise. */
   role?: "menu" | "dialog";
+  /** Where Escape puts the keyboard back: the field the box puts text in, when it has one; the button otherwise. */
+  refocus?: () => HTMLElement | null;
   children: ReactNode;
 }
 
-export function Popover({ anchor, align = "start", onClose, className, label, role = "dialog", children }: Props): ReactElement {
+export function Popover({ anchor, align = "start", onClose, className, label, role = "dialog", refocus, children }: Props): ReactElement {
   const box = useRef<HTMLDivElement>(null);
+  const host = useHostWindow();
   // Drawn out of sight first, so its size is known before it is placed.
   const [place, setPlace] = useState<CSSProperties>({ left: 0, top: 0, visibility: "hidden" });
 
@@ -31,11 +37,11 @@ export function Popover({ anchor, align = "start", onClose, className, label, ro
     const b = box.current?.getBoundingClientRect();
     if (a === undefined || b === undefined) return;
     const wanted = align === "start" ? a.left : a.right - b.width;
-    const left = Math.max(GAP, Math.min(wanted, window.innerWidth - b.width - GAP));
-    const below = window.innerHeight - a.bottom - GAP;
-    const top = b.height + GAP <= below || a.top < b.height + 2 * GAP ? a.bottom + GAP : a.top - GAP - b.height;
-    setPlace({ left, top: Math.max(GAP, Math.min(top, window.innerHeight - b.height - GAP)) });
-  }, [anchor, align]);
+    const left = Math.max(GAP, Math.min(wanted, host.innerWidth - b.width - GAP));
+    const below = host.innerHeight - a.bottom - GAP;
+    if (b.height + GAP <= below || a.top < b.height + 2 * GAP) setPlace({ left, top: Math.max(GAP, Math.min(a.bottom + GAP, host.innerHeight - b.height - GAP)) });
+    else setPlace({ left, bottom: host.innerHeight - a.top + GAP });
+  }, [anchor, align, host]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent): void => {
@@ -45,28 +51,30 @@ export function Popover({ anchor, align = "start", onClose, className, label, ro
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== "Escape") return;
       onClose();
-      anchor.current?.focus();
+      (refocus?.() ?? anchor.current)?.focus();
     };
-    // The page moved under the box, which would be left behind: a scroll inside the box itself is not that.
+    // Only a scroll that moves the button would leave the box behind: the page's, or that of a pane the button is in. A scroll inside
+    // the box, or in a text box beside the button, is not that.
     const onScroll = (e: Event): void => {
-      if (box.current?.contains(e.target as Node) !== true) onClose();
+      const at = e.target as Node | null;
+      if (anchor.current !== null && typeof at?.contains === "function" && at.contains(anchor.current)) onClose();
     };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onClose);
+    host.document.addEventListener("mousedown", onDown);
+    host.document.addEventListener("keydown", onKey);
+    host.addEventListener("scroll", onScroll, true);
+    host.addEventListener("resize", onClose);
     return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onClose);
+      host.document.removeEventListener("mousedown", onDown);
+      host.document.removeEventListener("keydown", onKey);
+      host.removeEventListener("scroll", onScroll, true);
+      host.removeEventListener("resize", onClose);
     };
-  }, [anchor, onClose]);
+  }, [anchor, onClose, host, refocus]);
 
   return createPortal(
     <div ref={box} className={`pop-box${className === undefined ? "" : ` ${className}`}`} role={role} aria-label={label} style={place}>
       {children}
     </div>,
-    document.body,
+    host.document.body,
   );
 }

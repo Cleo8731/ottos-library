@@ -93,14 +93,20 @@ export function mathParts(md: string): { prose: string; formulas: Formula[]; cod
   return parts;
 }
 
-/** Text already escaped, with no fenced code: the prose with each formula taken out into `formulas`. */
-function splitFormulas(text: string, formulas: Formula[]): string {
+/** Text already escaped, with no fenced code: the prose with each formula taken out into `formulas`. With `pieces`, the text is also
+ * cut there into its words as written (a money \\$ as a plain $) and its formulas, in order. */
+function splitFormulas(text: string, formulas: Formula[], pieces?: Piece[]): string {
   let prose = "";
+  let words = "";
+  const add = (s: string): void => {
+    prose += s;
+    words += s;
+  };
   let i = 0;
   while (i < text.length) {
     const c = text[i];
     if (c === "\\") {
-      prose += text[i + 1] === "$" ? "$" : text.slice(i, i + 2);
+      add(text[i + 1] === "$" ? "$" : text.slice(i, i + 2));
       i += 2;
       continue;
     }
@@ -108,7 +114,7 @@ function splitFormulas(text: string, formulas: Formula[]): string {
       const n = runLength(text, i, "`");
       const close = nextRun(text, i + n, "`", n);
       const end = close === -1 ? i + n : close + n;
-      prose += text.slice(i, end);
+      add(text.slice(i, end));
       i = end;
       continue;
     }
@@ -127,20 +133,81 @@ function splitFormulas(text: string, formulas: Formula[]): string {
         }
       }
       if (close === -1) {
-        prose += text.slice(i, i + n);
+        add(text.slice(i, i + n));
         i += n;
         continue;
       }
-      formulas.push({ tex: text.slice(i + n, close), display: n > 1 });
+      const formula = { tex: text.slice(i + n, close), display: n > 1 };
+      formulas.push(formula);
+      if (words !== "") pieces?.push({ kind: "words", text: words });
+      pieces?.push({ kind: "formula", ...formula });
+      words = "";
       prose += " ";
       i = close + n;
       continue;
     }
-    prose += c;
+    add(c as string);
     i++;
   }
+  if (words !== "") pieces?.push({ kind: "words", text: words });
   return prose;
 }
+
+/** A piece of a learner's typed text: words exactly as typed, or a formula with its LaTeX and whether it is display maths ($$). */
+export type Piece = { kind: "words"; text: string } | ({ kind: "formula" } & Formula);
+
+/**
+ * A learner's typed text cut into its words and its formulas, by the same rules as a lesson's maths: a formula is between $ signs (or
+ * $$ signs, for one on its own line), money is not a formula ("$725.00 to buy a $1,000 bond"), and code (a code span, a fenced block)
+ * holds none. Nothing else in the text is read: the words keep every character, line break and space as typed, Markdown's marks
+ * included, so the screens draw the formulas and show the rest as it was written.
+ */
+export function learnerPieces(text: string): Piece[] {
+  const pieces: Piece[] = [];
+  blocks(escapeMoneyDollars(text)).forEach((b, n) => {
+    if (n > 0) pieces.push({ kind: "words", text: "\n" });
+    if (b.kind === "code") pieces.push({ kind: "words", text: b.lines.join("\n") });
+    else splitFormulas(b.text, [], pieces);
+  });
+  // Neighbouring words are one piece.
+  return pieces.reduce<Piece[]>((out, p) => {
+    const last = out.at(-1);
+    if (p.kind === "words" && last?.kind === "words") out[out.length - 1] = { kind: "words", text: last.text + p.text };
+    else out.push(p);
+    return out;
+  }, []);
+}
+
+/** A character no learner types, put at the cursor to see whether the cursor is inside a formula. */
+const CURSOR = "\uE000";
+
+/** True when the place `at` in a learner's typed text is inside a formula, by the same rules that draw it. */
+export function insideFormula(text: string, at: number): boolean {
+  return learnerPieces(text.slice(0, at) + CURSOR + text.slice(at)).some((p) => p.kind === "formula" && p.tex.includes(CURSOR));
+}
+
+/**
+ * A model's text with each doubled backslash before a command name in an inline formula made single: "$3x^2\\ln x$" becomes
+ * "$3x^2\ln x$". A model sometimes escapes the backslashes in its tool call's text twice, and KaTeX then draws a line break and the
+ * command's letters as plain letters. A line break has no use in an inline formula except between the rows of a matrix or an aligned
+ * block, so a formula with \begin is left as it is; so is a display formula ($$), and a third backslash (\\\text is a line break and
+ * then \text).
+ */
+export function undoubleTex(text: string): string {
+  if (!text.includes("\\\\")) return text;
+  const doubled = /(?<!\\)\\\\(?=[A-Za-z])/g;
+  const places = [...text.matchAll(doubled)].map((m) => m.index);
+  let out = text;
+  // From the end, so each place found is still where it was.
+  for (const at of places.reverse()) {
+    const marked = out.slice(0, at) + CURSOR + out.slice(at);
+    if (learnerPieces(marked).some((p) => p.kind === "formula" && !p.display && p.tex.includes(CURSOR) && !p.tex.includes("\\begin"))) out = out.slice(0, at) + out.slice(at + 1);
+  }
+  return out;
+}
+
+/** True when the typed text holds at least one formula. */
+export const holdsFormula = (text: string): boolean => text.includes("$") && learnerPieces(text).some((p) => p.kind === "formula");
 
 const isSpace = (c: string | undefined): boolean => c === undefined || c === " " || c === "\t" || c === "\n" || c === "\r";
 const isDigit = (c: string | undefined): boolean => c !== undefined && c >= "0" && c <= "9";
@@ -180,9 +247,12 @@ function formulaEnd(text: string, open: number): number {
     }
     if (c === "\n" && /^\n[ \t]*\n/.test(text.slice(i, i + 64))) return -1;
     if (c === "$") {
-      // The first $ after the opening one decides: it ends the formula or nothing does.
+      // The first $ after the opening one decides: it ends the formula or nothing does. A space before it ends nothing, except the space
+      // that closes a command's name ("$\pi $", as the symbol picker puts it in). A $ before a digit, a spreadsheet's cell ("=$A2*$B2")
+      // or a name in capitals ("$HOME/$USER") is not a formula's end either.
       if (runLength(text, i, "$") !== 1) return -1;
-      return isSpace(text[i - 1]) || isDigit(text[i + 1]) ? -1 : i;
+      const spaced = isSpace(text[i - 1]) && !/\\[A-Za-z]+ $/.test(text.slice(open + 1, i));
+      return spaced || isDigit(text[i + 1]) || /^(?:[A-Za-z]{1,3}\$?\d|[A-Z_]{2,})/.test(text.slice(i + 1, i + 8)) ? -1 : i;
     }
     i++;
   }

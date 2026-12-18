@@ -430,6 +430,17 @@ export function markProblemBroken(db: StudyDb, id: number, reason: string, clock
   db.prepare("UPDATE practice_bank SET broken_reason = ?, broken_at = ? WHERE id = ?").run(reason, timestamp(clock()), id);
 }
 
+/**
+ * Marks the bank problem or outside link an item came from broken (PD-24), so the item writer and every later section call are given it and
+ * never pick it. An outside link not yet in the bank is saved there first. An item the app wrote from nothing has no source to mark.
+ */
+export function markSourceBroken(db: StudyDb, subject: string, spec: { origin: string; bank: string | null; url: string | null; name?: string | null }, item: { url: string | null; name?: string | null }, reason: string, clock: Clock = systemClock): void {
+  const row = bankRowOf(db, subject, spec, item.url);
+  const key = row !== null ? null : spec.origin === "outside" && spec.url !== null ? saveLadderProblem(db, subject, spec.name ?? item.name ?? spec.url, spec.url, clock) : null;
+  const target = row ?? (key === null ? null : bankRowOf(db, subject, { bank: key, url: null }, null));
+  if (target !== null) markProblemBroken(db, target.id, reason, clock);
+}
+
 /** The problems, and the whole links, the user marked broken (PD-24); the item writer and every section call are given the list. */
 export function brokenOf(db: StudyDb, subject: string): { problems: { key: string; title: string; url: string | null; reason: string }[]; links: { url: string; reason: string }[] } {
   return {

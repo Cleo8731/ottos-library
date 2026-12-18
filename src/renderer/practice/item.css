@@ -799,6 +799,16 @@
   background: var(--pop);
 }
 
+.item-final-result > p,
+.item-final-result > .lesson-prose > p {
+  margin: 0;
+}
+
+/* The judge's reason under the answer and the key, when the judge decided the final answer. */
+.item-final-result > .lesson-prose {
+  margin-top: 4px;
+}
+
 .item-final-result.hit {
   border-color: var(--good-edge);
   background: var(--good-wash);

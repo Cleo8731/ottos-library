@@ -13,7 +13,7 @@ import type { CodeTestsRecord } from "../containers/code-tests.ts";
 import type { ContestResult } from "../../shared/practice-conversation.ts";
 import { codeBoxStatus, hasTests, runItemTests, testsView, type CodeRunDeps } from "./code-item.ts";
 import { contestVerdict } from "./contest.ts";
-import { asksFinalAnswer, matchesKey } from "./answer-key.ts";
+import { asksFinalAnswer, compareFinal } from "./answer-key.ts";
 import { askHint, showNudge, type DoingDeps, type HintOutcome } from "./hints.ts";
 import { deleteImage, imageTypeOf, readImage, saveImage } from "./images.ts";
 import { isWritten, itemContext, type ItemContext } from "./item-context.ts";
@@ -22,8 +22,8 @@ import { itemScreen, offersTicks, resultView } from "./item-screen.ts";
 import { attemptById, itemById, patchItemContent, referenceByline } from "./items.ts";
 import { judgedPass, runJudge } from "./judge.ts";
 import { backToRung, chooseAfterHints, PracticeRefused, recordResult, setItemAside, type ResultEffect } from "./rules.ts";
-import { bankRowOf, entryById, markProblemBroken, saveLadderProblem, setBankStatement } from "./store.ts";
-import { imageViews, isPicture, pagesOf, patchWork, photosOf, workOf, type ImageRef, type WorkRow } from "./work.ts";
+import { bankRowOf, entryById, markSourceBroken, setBankStatement } from "./store.ts";
+import { hasShownWork, imageViews, isPicture, pagesOf, patchWork, photosOf, workOf, type ImageRef, type WorkRow } from "./work.ts";
 import type { PracticeWriter } from "./writer-queue.ts";
 
 export interface DoingOptions extends DoingDeps {
@@ -39,6 +39,9 @@ const failed = (reason: string): { ok: false; reason: string } => ({ ok: false, 
 const gone = "That item is not there any more.";
 /** The verdict of an answer that does not match the key. */
 const KEY_MISS = "Not yet: the answer does not match the key";
+/** The verdicts of a final answer the judge decided (fair judging, the user, 2026-12-18). */
+const FINAL_WRONG = "Not yet: the answer is wrong";
+const FINAL_RIGHT = "Passed: the answer is right";
 
 /**
  * True when the report holds what the approach is judged from: the code or a screenshot of it for a coding item, and for any other
@@ -48,7 +51,6 @@ const hasEvidence = (w: WorkRow, codeAnswer: boolean): boolean => w.code.trim() 
 /** True when the work holds anything the judge can read. */
 const hasAnyWork = (w: WorkRow): boolean => w.code.trim() !== "" || w.images.length > 0 || w.words.trim() !== "";
 /** True when the work shown beside a final answer holds anything the judge can read: typed text, photos, files or handwritten pages. */
-const hasShownWork = (w: WorkRow): boolean => w.code.trim() !== "" || w.images.length > 0;
 
 export class PracticeDoing {
   private readonly o: DoingOptions;
@@ -253,12 +255,7 @@ export class PracticeDoing {
     } catch (e) {
       return this.refusal(e);
     }
-    const subject = ctx.entry.subject ?? "";
-    const spec = ctx.item.spec;
-    const row = bankRowOf(this.o.db, subject, spec, ctx.item.content.url);
-    const key = row !== null ? null : spec.origin === "outside" && spec.url !== null ? saveLadderProblem(this.o.db, subject, spec.name ?? ctx.item.content.name ?? spec.url, spec.url, this.clock) : null;
-    const target = row ?? (key === null ? null : bankRowOf(this.o.db, subject, { bank: key, url: null }, null));
-    if (target !== null) markProblemBroken(this.o.db, target.id, why, this.clock);
+    markSourceBroken(this.o.db, ctx.entry.subject ?? "", ctx.item.spec, ctx.item.content, why, this.clock);
     logEvent(this.o.db, "practice_item_broken", { itemId, entryId: ctx.entry.id, reason: why }, this.clock);
     void this.o.writer
       .writeNow([ctx.entry.id])
@@ -276,7 +273,7 @@ export class PracticeDoing {
     return w.minutes ?? (w.seconds > 0 ? Math.max(1, Math.round(w.seconds / 60)) : null);
   }
 
-  private finish(ctx: ItemContext, how: { outcome: "pass" | "miss" | "gave_up" | "nothing"; verdict: string; score?: number | null; judge?: unknown; keyMatched?: boolean; ticks?: PointView[]; tests?: CodeTestsRecord }): ReportResult {
+  private finish(ctx: ItemContext, how: { outcome: "pass" | "miss" | "gave_up" | "nothing"; verdict: string; score?: number | null; judge?: unknown; keyMatched?: boolean; finalBy?: "code" | "judge"; ticks?: PointView[]; tests?: CodeTestsRecord }): ReportResult {
     const w = ctx.work;
     let effect: ResultEffect;
     try {
@@ -290,7 +287,7 @@ export class PracticeDoing {
           score: how.score ?? null,
           verdict: how.verdict,
           minutes: this.minutesOf(w),
-          work: w === null ? null : { code: w.code, words: w.words, images: w.images.map((i) => i.file), ...(asksFinalAnswer(ctx.item.content) ? { finalAnswer: w.finalAnswer } : {}), ...(how.keyMatched === undefined ? {} : { keyMatched: how.keyMatched }), ...(how.ticks === undefined ? {} : { ticks: how.ticks }) },
+          work: w === null ? null : { code: w.code, words: w.words, images: w.images.map((i) => i.file), ...(asksFinalAnswer(ctx.item.content) ? { finalAnswer: w.finalAnswer } : {}), ...(how.keyMatched === undefined ? {} : { keyMatched: how.keyMatched }), ...(how.finalBy === undefined ? {} : { finalBy: how.finalBy }), ...(how.ticks === undefined ? {} : { ticks: how.ticks }) },
           hintRecords: w?.hints ?? [],
           outcomeReported: w?.outcome ?? null,
           ...(how.judge === undefined ? {} : { judge: how.judge }),
@@ -415,20 +412,16 @@ export class PracticeDoing {
     if (how === "nothing") return this.finish(ctx, { outcome: "nothing", verdict: "Counted for nothing" });
     const c = ctx.item.content;
     if (hasTests(c)) return this.settleCode(itemId, ctx, w);
-    // An item that asks for a final answer compares it alone with the key; the work beside it is shown to the judge (PD-5).
+    // An item that asks for a final answer (fair judging, the user, 2026-12-18): code settles it alone only when it is sure; otherwise the
+    // judge decides it by meaning, reading the work beside it. Work the item marks is also read by its key points.
     if (asksFinalAnswer(c)) {
-      const matched = matchesKey(w.finalAnswer, c.answerKey as string[]);
-      if (!matched && !hasShownWork(w)) return this.finish(ctx, { outcome: "miss", verdict: KEY_MISS, keyMatched: false });
-      if (matched && !c.checks.includes("judge")) return this.finish(ctx, { outcome: "pass", verdict: "Passed: the answer matches the key", keyMatched: true });
-      return this.judgeAndFinish(itemId, ctx, w, matched);
+      const byCode = compareFinal(c, w.finalAnswer, hasShownWork(w));
+      if (byCode === "wrong") return this.finish(ctx, { outcome: "miss", verdict: KEY_MISS, keyMatched: false, finalBy: "code" });
+      if (byCode === "right" && !c.checks.includes("judge")) return this.finish(ctx, { outcome: "pass", verdict: "Passed: the answer matches the key", keyMatched: true, finalBy: "code" });
+      return this.judgeAndFinish(itemId, ctx, w, byCode === "right" ? true : "decide");
     }
-    // The answer key is compared by code, all or nothing (PD-5).
-    const keyed = c.workspace !== "code_box" && c.checks.includes("answer_key") && c.answerKey !== null && c.answerKey.length > 0 && w.code.trim() !== "";
-    const keyMatched = keyed ? matchesKey(w.code, c.answerKey as string[]) : undefined;
-    const judged = !keyed || c.checks.includes("judge");
-    if (keyMatched === false) return this.finish(ctx, { outcome: "miss", verdict: KEY_MISS, keyMatched });
-    if (!judged) return this.finish(ctx, { outcome: "pass", verdict: "Passed: the answer matches the key", ...(keyMatched === undefined ? {} : { keyMatched }) });
-    return this.judgeAndFinish(itemId, ctx, w, keyMatched);
+    // Any other item (an answer with no key, a code box with no tests) is read by the judge by its key points.
+    return this.judgeAndFinish(itemId, ctx, w, undefined);
   }
 
   /**
@@ -454,7 +447,8 @@ export class PracticeDoing {
     const ctx = this.open(itemId);
     if (ctx === null) return { ...failed(gone), saved: false };
     if (ctx.work?.reportedAt == null) return { ...failed("There is no report to judge yet."), saved: false };
-    if (ctx.item.content.workspace !== "outside_site") return how === "skip" ? { ...failed("There is no site verdict to count alone."), saved: true } : this.settleInApp(itemId, how);
+    // Work done in the app is checked as Submit checks it, since it may have changed since the judge failed (a final answer taken out).
+    if (ctx.item.content.workspace !== "outside_site") return how === "skip" ? { ...failed("There is no site verdict to count alone."), saved: true } : how === "again" ? this.submit(itemId) : this.settleInApp(itemId, how);
     return this.settle(itemId, how);
   }
 
@@ -463,9 +457,10 @@ export class PracticeDoing {
     const ctx = this.open(itemId);
     const w = ctx?.work ?? null;
     if (ctx === null || w === null || w.outcome === null) return { ...failed(gone), saved: false };
+    // Count nothing is the user's own press, so it counts nothing whatever the report now says.
+    if (how === "nothing") return this.finish(ctx, { outcome: "nothing", verdict: "Counted for nothing" });
     if (w.outcome === "after_solution") return this.finish(ctx, { outcome: "miss", verdict: "Passed after looking at the solution: not yet" });
     if (w.outcome === "not_solved") return this.finish(ctx, { outcome: "miss", verdict: "Not solved: not yet" });
-    if (how === "nothing") return this.finish(ctx, { outcome: "nothing", verdict: "Counted for nothing" });
     if (w.outcome === "site_pass") {
       if (how === "skip" || w.skipCheck) {
         patchWork(this.o.db, itemId, { skipCheck: true }, this.o.clock, false);
@@ -480,10 +475,15 @@ export class PracticeDoing {
     return this.judgeAndFinish(itemId, ctx, w, undefined);
   }
 
-  /** Reads the work with the judge (or uses the answer it already gave for this very work) and counts it. */
-  private async judgeAndFinish(itemId: number, ctx: ItemContext, w: WorkRow, keyMatched: boolean | undefined, tests?: CodeTestsRecord): Promise<ReportResult> {
-    // An answer the judge already gave for this very work is used again, never asked for twice.
+  /**
+   * Reads the work with the judge (or uses the answer it already gave for this very work) and counts it. `final` is what is known of the
+   * final answer: true when code found it right, "decide" when the judge decides it, undefined for an item that asks for none.
+   */
+  private async judgeAndFinish(itemId: number, ctx: ItemContext, w: WorkRow, final: true | "decide" | undefined, tests?: CodeTestsRecord): Promise<ReportResult> {
+    // An answer the judge already gave for this very work is used again, never asked for twice; one kept from before the judge decided
+    // final answers has no decision to read, so it is asked again.
     let kept = w.judge;
+    if (kept !== null && final === "decide" && kept.record?.final === undefined) kept = null;
     if (kept === null) {
       const judged = await runJudge(this.o, itemId, "judge", tests ?? null);
       this.changed();
@@ -496,14 +496,20 @@ export class PracticeDoing {
     }
     const record = kept.record;
     const score = kept.score ?? 0;
-    // A final answer that did not match the key is a miss whatever the work scored: the judge only says where the work went wrong.
-    const pass = keyMatched !== false && record !== null && judgedPass(score, record.slower);
+    // A wrong final answer is a miss whatever the work scored: the judge only says where the work went wrong. A right one passes on its
+    // own unless the item marks the work, which then needs its key points too; working the item does not mark never fails a right answer.
+    const right = final === "decide" ? record?.final?.verdict === "right" : final;
+    const marked = final === undefined || ctx.item.content.checks.includes("judge");
+    const byPoints = record !== null && judgedPass(score, record.slower);
+    const pass = right !== false && (marked ? byPoints : right === true);
     const hit = record?.points.filter((p) => p.covered).length ?? 0;
     const total = record?.points.length ?? 0;
     const after = tests === undefined ? "" : "every test passed, but ";
-    const verdict = keyMatched === false ? KEY_MISS : pass ? `Passed: ${tests === undefined ? "" : "every test, and "}${hit} of ${total} key points` : record?.slower === true ? `Not yet: ${after}a slower approach than the reference` : `Not yet: ${after}${hit} of ${total} key points`;
+    const verdict =
+      right === false ? FINAL_WRONG : !marked ? FINAL_RIGHT : pass ? `Passed: ${tests === undefined ? "" : "every test, and "}${hit} of ${total} key points` : record?.slower === true ? `Not yet: ${after}a slower approach than the reference` : `Not yet: ${after}${hit} of ${total} key points`;
     // The context is read again: the judge may have written the reference onto the item.
-    return this.finish(itemContext(this.o.db, itemId) ?? ctx, { outcome: pass ? "pass" : "miss", verdict, score, judge: record, ...(keyMatched === undefined ? {} : { keyMatched }), ...(tests === undefined ? {} : { tests }) });
+    // Work the item does not mark has no score: its ticks, if any were kept from before, count for nothing.
+    return this.finish(itemContext(this.o.db, itemId) ?? ctx, { outcome: pass ? "pass" : "miss", verdict, score: marked ? score : null, judge: record, ...(right === undefined ? {} : { keyMatched: right, finalBy: final === "decide" ? "judge" : "code" }), ...(tests === undefined ? {} : { tests }) });
   }
 
   // ---- The result screen -----------------------------------------------------------------------------------------

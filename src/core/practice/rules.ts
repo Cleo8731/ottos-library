@@ -211,6 +211,9 @@ export function recordResult(deps: RulesDeps, input: ResultInput): ResultEffect 
     if (item.state === "finished" || item.state === "set_aside" || item.state === "withdrawn") refuse("That item is finished already.");
     const entry = entryById(db, item.entryId) ?? refuse("That entry is not there any more.");
     if (!isListed(entry)) refuse("That entry has not joined the lists yet.");
+    // An item kept as a spare when the user moved up (I already know this) counts only when its rung is the entry's again, so a judgement
+    // that comes back after the move never moves the entry a second time.
+    if (item.spare && item.rung !== entry.rung) refuse("You moved on from this problem while it was being checked, so its result does not count.");
     const day = studyDayOf(clock());
     const countedAs = countOf(input);
     const upkeep = entry.phase === "mastered";

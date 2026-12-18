@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { PlanUsage } from "../src/core/calls/plan-usage.ts";
 import { CodeRuns } from "../src/core/containers/code-tool.ts";
 import { itemsOfEntry, waitingItem, writeFailures } from "../src/core/practice/items.ts";
-import { allowedBases, checkItemOutput, readabilityOf, type ItemCheckContext, type ItemOutput } from "../src/core/practice/item-writer.ts";
+import { allowedBases, checkItemOutput, practiceWriterPrompt, readabilityOf, statedDecimalPlaces, type ItemCheckContext, type ItemOutput, type PracticeWriterInput } from "../src/core/practice/item-writer.ts";
+import { NO_FIGURES } from "../src/core/figures/asks.ts";
 import { practicePage } from "../src/core/practice/lists.ts";
 import { PageReads } from "../src/core/practice/shapes.ts";
 import { recordResult, tooEasy } from "../src/core/practice/rules.ts";
@@ -209,6 +210,7 @@ test("the item's checks: its key rests on what its checks allow, a clean run bac
   runs.attempted = 2;
   assert.match(problemsOf(out({ answerKey: ["4"], basis: "code_run" }), { ...keyed, runs }), /none of the code you ran/);
   runs.succeeded = 1;
+  runs.lastLines.push("4");
   assert.equal(problemsOf(out({ answerKey: ["4"], basis: "code_run" }), { ...keyed, runs }), "");
   // The source's own solution only when the problem came with one.
   assert.match(problemsOf(out({ basis: "source_solution" }), ctx()), /does not fit/);
@@ -225,12 +227,16 @@ test("the item's checks: its key rests on what its checks allow, a clean run bac
   const parts = { language: "python", testProgram: "print('PASS one')", exampleTests: ["one"], hiddenTests: [], dataFiles: [] };
   assert.match(problemsOf(out({ basis: "tests_passed", code: parts, costs: { time: "O(n)", space: "O(1)" } }), boxed), /no code run|did not run any code/);
   assert.match(problemsOf(out({ code: parts }), ctx()), /code must be null/);
-  // An outside problem's page must have been read in this call.
+  // An outside problem's own page must have been read in this call: another page of the same site is not enough.
   const outside = ctx({ readFrom: "https://docs.example/list/p1" });
-  assert.match(problemsOf(out(), outside), /Read its page with read_page/);
+  assert.match(problemsOf(out(), outside), /Read that page with read_page/);
+  const elsewhere = new PageReads();
+  elsewhere.note("https://docs.example/list/p2", true);
+  elsewhere.note("https://docs.example/list/p1", false);
+  assert.match(problemsOf(out(), { ...outside, reads: elsewhere }), /the problem is at https:\/\/docs\.example\/list\/p1/, "another page, and a failed read of this one, do not count");
   const reads = new PageReads();
-  reads.note("https://docs.example/list/p1", true);
-  assert.equal(problemsOf(out(), { ...outside, reads }), "");
+  reads.note("http://www.docs.example/list/p1/?lang=en#top", true);
+  assert.equal(problemsOf(out(), { ...outside, reads }), "", "the same page in another form counts");
 });
 
 test("a bank problem the app can read is written from its page; with no solution of its own the reference is the app's, marked so (P-9)", async () => {
@@ -265,7 +271,7 @@ test("a bank problem the app can read is written from its page; with no solution
     await r.writer.idle();
     const item = waitingItem(db(r), entry(r, "binary-search").id)!;
     assert.deepEqual([item.spec.origin, item.referenceBy, item.basis, item.content.url, item.callId !== null], ["bank", "app", "key_points", `${LIST}/p1`, true]);
-    assert.match(r.model.seen.at(-1)!.prompt, /It has no solution of its own: write the reference yourself/);
+    assert.match(r.model.seen.at(-1)!.prompt, /Its source gives no solution: write the reference yourself/);
     assert.match(r.model.seen.at(-1)!.prompt, /Read the problem's page with read_page/);
   } finally {
     r.dispose();
@@ -652,7 +658,7 @@ test("a problem whose figure cannot be drawn is written once more without one", 
     await r.writer.idle();
     assert.deepEqual(itemCalls(r), ["item:Two pointers:1", "item:Two pointers:1"]);
     const [item] = itemsOfEntry(db(r), entry(r, "two-pointers").id);
-    assert.equal(item?.content.statement, goodItem()["statement"]);
+    assert.match(item?.content.statement ?? "", /^Given a sorted list of \d+ numbers/, "the item kept is the one written without a figure");
     assert.deepEqual(figures?.figuresOf(itemFigures(item?.id ?? 0)), []);
     const prompts = r.model.seen.filter((q) => q.prompt.includes('"Two pointers"')).map((q) => q.prompt);
     assert.match(prompts[1] ?? "", /FIGURES\nNo figure can be drawn now\. Write this item without one\./);
@@ -660,4 +666,118 @@ test("a problem whose figure cannot be drawn is written once more without one", 
     await figures?.stop();
     r.dispose();
   }
+});
+
+// ---- What a key must be: printed by its code, typed on one line, matched by the app, to the precision asked ---------------------
+
+test("a code_run key is the last line some clean run of the call printed; order and spaces around commas do not matter, digits do", () => {
+  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
+  const ran = (...lines: string[]): CodeRuns => {
+    const runs = new CodeRuns();
+    runs.attempted = lines.length;
+    runs.succeeded = lines.length;
+    runs.lastLines.push(...lines);
+    return runs;
+  };
+  const withKey = (answerKey: string[]) => out({ answerKey, basis: "code_run" });
+  assert.equal(problemsOf(withKey(["1157.63"]), { ...keyed, runs: ran("1157.63") }), "");
+  assert.equal(problemsOf(withKey(["1157.63"]), { ...keyed, runs: ran("1157.63", "True") }), "", "a later run that only checks the answer does not undo it");
+  assert.equal(problemsOf({ ...withKey(["-2", "2"]), answerKind: { kind: "values_any_order", several: false, form: null } }, { ...keyed, runs: ran("2,-2") }), "");
+  assert.equal(problemsOf(withKey(["(2, 3)"]), { ...keyed, runs: ran("(2,3)") }), "");
+  assert.match(problemsOf(withKey(["12.30"]), { ...keyed, runs: ran("12.3") }), /no run in this call that finished cleanly printed the key "12\.30" as its last line \(the last lines of your clean runs: "12\.3"\)/);
+  assert.match(problemsOf(withKey(["1157.63"]), { ...keyed, runs: ran("") }), /\(nothing\)/);
+});
+
+test("a key the learner cannot type on one line, or that the app cannot match as typed, is sent back", () => {
+  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
+  const mine = (answerKey: string[]) => out({ answerKey, basis: "writer_answer" });
+  assert.match(problemsOf(mine(["x = 1\ny = 2"]), keyed), /an entry has a line break/);
+  assert.match(problemsOf(mine(["2,3", "4"]), keyed), /the app cannot match your own key, typed as "2,3, 4"/);
+  assert.match(problemsOf(mine(["x = 1\ry = 2"]), keyed), /an entry has a line break/, "a lone carriage return too");
+  assert.equal(problemsOf(mine(["(2,3)"]), keyed), "", "an ordered answer is one entry");
+  assert.equal(problemsOf(mine(["salt and pepper"]), keyed), "", "one entry may hold any words");
+});
+
+test("an item that asks for a one-line final answer says what kind of answer its key is, and several entries are values in any order", () => {
+  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
+  const item = (answerKey: string[], answerKind: unknown) => out({ answerKey, answerKind, basis: "writer_answer" });
+  assert.match(problemsOf(item(["4"], null), keyed), /answerKind: this item asks for a one-line final answer/);
+  assert.equal(problemsOf(item(["4"], { kind: "number", several: false, form: null }), keyed), "");
+  assert.match(problemsOf(item(["2", "3"], { kind: "number", several: false, form: null }), keyed), /the key has 2 entries.*values_any_order/);
+  assert.equal(problemsOf(item(["2", "3"], { kind: "values_any_order", several: false, form: null }), keyed), "");
+  assert.match(problemsOf(item(["2"], { kind: "values_any_order", several: false, form: null }), keyed), /values_any_order is for a key of several entries/);
+  assert.equal(problemsOf(item(["(2, 3)"], { kind: "values_in_order", several: false, form: "the point as (x, y)" }), keyed), "");
+  // An item that asks for none needs none, and one given is not kept.
+  assert.equal(problemsOf(out({ answerKind: null }), ctx()), "");
+});
+
+test("a key's decimal places are the ones the statement's last line asks for, when it says so plainly", () => {
+  const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
+  const asked = "A deposit of $1,000 earns 5% a year, added once a year, for 3 years. What is the balance?\nEnter the balance in dollars as a number only, rounded to 2 decimal places at the end.";
+  const item = (answerKey: string[], statement = asked) => out({ statement, answerKey, basis: "writer_answer" });
+  assert.equal(problemsOf(item(["1157.63"]), keyed), "");
+  assert.match(problemsOf(item(["1157.6"]), keyed), /the key "1157\.6" has 1 decimal place, but the statement's last line asks for 2/);
+  assert.match(problemsOf(item(["1158"]), keyed), /has 0 decimal places, but the statement's last line asks for 2/);
+  // Not checked: a problem served in its own words, significant figures, rounding along the way, several values, words.
+  assert.equal(problemsOf(item(["1157.6"]), { ...keyed, servesSaved: true }), "");
+  assert.equal(problemsOf(item(["1157.6"], asked.replace("2 decimal places", "5 significant figures")), keyed), "");
+  assert.equal(problemsOf(item(["36"], `${asked.split("\n")[0]}\nRound each payment to 2 decimal places, and enter how many payments there are.`), keyed), "");
+  assert.equal(problemsOf({ ...item(["1157.6", "2"]), answerKind: { kind: "values_any_order", several: false, form: null } }, keyed), "");
+  assert.equal(problemsOf(item(["about a thousand"]), keyed), "");
+  assert.deepEqual(
+    ["to two decimal places.", "to 3 decimal places", "to 1 decimal place.", "to the nearest cent.", "2 decimal places, or 3 decimal places", "Line one: 2 decimal places.\nLast line."].map(statedDecimalPlaces),
+    [2, 3, 1, null, null, null],
+  );
+});
+
+test("a variant that repeats the problem it varies, word for word, is sent back; a problem served in its own words is not", () => {
+  const earlier = "Given a sorted list of 12 numbers,  say how many steps\na halving search needs at most, and why.";
+  const same = out({ statement: "Given a sorted list of 12 numbers, say how many steps a halving search needs at most, and why." });
+  assert.match(problemsOf(same, ctx({ earlier: [earlier] })), /it repeats, word for word, a problem it varies, replaces or is modelled on/);
+  assert.equal(problemsOf(out({ statement: "Given a sorted list of 40 numbers, say how many steps a halving search needs at most, and why." }), ctx({ earlier: [earlier] })), "");
+  assert.equal(problemsOf(same, ctx({ earlier: [earlier], servesSaved: true })), "");
+});
+
+/** A writer's input for an app-written text-box problem with nothing else around it. */
+function writerInputFor(over: Partial<PracticeWriterInput> = {}): PracticeWriterInput {
+  return {
+    subject: { code: "cd", name: "Coding" },
+    entry: { key: "binary-search", title: "Binary search", kind: "skill", phase: "new", rung: 1, rungCount: 2, rungKind: "plain", slot: 1, itemsOnRung: 1 },
+    spec: { origin: "written", bank: null, name: null, url: null, like: "A problem about the idea.", insight: "Notice the order.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] },
+    recipeReason: null,
+    bank: null,
+    variantOf: null,
+    varies: null,
+    concept: null,
+    needs: [],
+    prerequisites: [],
+    recent: [],
+    assessment: null,
+    weak: [],
+    aboutMe: "",
+    goal: "",
+    broken: { problems: [], links: [] },
+    codeLanguage: null,
+    readFrom: null,
+    ...over,
+  };
+}
+
+test("the request names the bases the item may use, whether run_code is there, and how its final answer is asked for", () => {
+  const input = writerInputFor({ spec: { ...writerInputFor().spec, checks: ["answer_key", "judge"] } });
+  const withTool = practiceWriterPrompt(input, NO_FIGURES, true);
+  assert.match(withTool, /- The basis to use: code_run or writer_answer\./);
+  assert.match(withTool, /- You have run_code in this call\./);
+  assert.match(withTool, /and the judge reads their working too\./);
+  assert.match(withTool, /- End the statement with a line of its own that says exactly what to type in that box/);
+  const without = practiceWriterPrompt(input, NO_FIGURES, false);
+  assert.match(without, /- The basis to use: writer_answer\./);
+  assert.match(without, /- There is no run_code in this call, so the key rests on your own working\./);
+  // A problem kept in its own words keeps them: no new last line, and no new figure.
+  const fixed = practiceWriterPrompt({ ...input, readFrom: "https://docs.example/list/p1" }, NO_FIGURES, true);
+  assert.match(fixed, /- The problem's own words stay as they are\. Give the key for the answer those words ask for/);
+  assert.doesNotMatch(fixed, /End the statement with a line of its own/);
+  assert.match(fixed, /FIGURES\nThe problem keeps its own material\. Ask for no new figure\./);
+  // It ends by asking for the problem to be read beside the working and the key.
+  assert.match(withTool, /read the problem the learner will get beside your working and your key, and correct anything that disagrees\. Then give the finished item by calling write_practice_item once\.$/);
 });

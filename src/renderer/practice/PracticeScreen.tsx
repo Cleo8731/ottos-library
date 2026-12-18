@@ -168,10 +168,13 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
     },
     [],
   );
-  /** Opens a row's item, and says whether it opened. */
-  const openRow = useCallback(async (entryId: number): Promise<boolean> => {
+  /**
+   * Opens a row's item, and says whether it opened. `waits` is for the result's Next item: the next item is written only once the result
+   * is left, so the row is not ready yet, and the press waits for it (the main process writes it, past the usage stop, as for any press).
+   */
+  const openRow = useCallback(async (entryId: number, waits = false): Promise<boolean> => {
     const state = states.current.get(entryId);
-    if (state !== undefined && !rowOpens(state)) return false;
+    if (!waits && state !== undefined && !rowOpens(state)) return false;
     const ticket = ++openTicket.current;
     setProblem(null);
     setOpening(entryId);
@@ -330,7 +333,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
     return (
       <main className="screen practice-page" key="result">
         <div className="panel panel-pad glass" data-design-rules>
-          <ResultScreen result={result} onChange={setResult} onConversation={showConversation} onDone={() => leaveResult()} onNext={() => leaveResult(() => void openRow(result.entryId))} />
+          <ResultScreen result={result} onChange={setResult} onConversation={showConversation} onDone={() => leaveResult()} onNext={() => leaveResult(() => void openRow(result.entryId, true))} />
         </div>
       </main>
     );

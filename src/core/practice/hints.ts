@@ -9,7 +9,7 @@ import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import type { HintRecord } from "../../shared/practice-item.ts";
-import { figureAttachments, itemContext, problemText, workAttachments, type ItemContext } from "./item-context.ts";
+import { asTyped, figureAttachments, itemContext, problemText, workAttachments, type ItemContext } from "./item-context.ts";
 import { patchItemContent } from "./items.ts";
 import { patchWork } from "./work.ts";
 
@@ -65,8 +65,10 @@ export function hintPrompt(ctx: ItemContext, stuck: string | null): string {
     parts.push("", "HINTS ALREADY GIVEN ON THIS PROBLEM (oldest first)");
     earlier.forEach((h, i) => parts.push(`${i + 1}. ${h.kind === "nudge" ? "A first nudge" : `The learner wrote: ${h.stuck}\n   The hint: `}${h.kind === "nudge" ? `: ${h.text}` : h.text}`));
   }
-  if (work !== null && work.code.trim() !== "") parts.push("", "WHAT THE LEARNER HAS WRITTEN SO FAR (code or work)", work.code.trim());
-  if (work !== null && work.words.trim() !== "") parts.push("", "THE LEARNER'S OWN WORDS AND RESULTS SO FAR", work.words.trim());
+  if (work !== null && work.code.trim() !== "") parts.push("", "WHAT THE LEARNER HAS WRITTEN SO FAR (code or work)", asTyped(work.code));
+  if (work !== null && work.words.trim() !== "") parts.push("", "THE LEARNER'S OWN WORDS AND RESULTS SO FAR", asTyped(work.words));
+  // A final answer typed but not handed in is part of what the learner sees, and a question may be about it ("is my conversion right?").
+  if (work !== null && work.finalAnswer.trim() !== "") parts.push("", "THE FINAL ANSWER THE LEARNER HAS TYPED SO FAR (not handed in; it may change)", asTyped(work.finalAnswer));
   if (work !== null && work.images.length > 0) parts.push("", "The learner added pictures or files of their work; they are attached.");
   parts.push("", "ABOUT THE LEARNER", ctx.aboutMe.trim() === "" ? "About me: the learner has not written it yet." : `About me (the learner's words): ${ctx.aboutMe.trim()}`);
   parts.push("");

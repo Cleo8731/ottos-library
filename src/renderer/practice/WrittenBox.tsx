@@ -13,8 +13,11 @@
 // An item with an answer key asks for a final answer in a one-line box beside Submit, in the bar at the bottom; only that box is compared
 // with the key, and the work in the tabs is the work shown: optional, unless the item marks the method too. A wrong answer with work shown
 // has the judge say where the work first went wrong.
-// The microphone under the text box adds spoken words to it (PD-24).
-import { useRef, useState, type ReactElement } from "react";
+// The microphone over the text box adds spoken words to it (PD-24). Beside it, Symbols puts a symbol in at the cursor, Formula starts a
+// formula in LaTeX between $ signs, both in the field last written in (the work or the final answer), and Preview shows the work, and a
+// final answer that holds a formula, with the formulas drawn under the box (WritingTools.tsx); the preview shows by itself once the text
+// holds a formula, until Preview is pressed. The tools stand over the box, so opening the preview never moves them.
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { InBottomBar } from "../BottomBar.tsx";
 import { useMicrophone } from "../dictation/useMicrophone.tsx";
 import { useLasting, useUntilSeen } from "../lasting.ts";
@@ -25,6 +28,10 @@ import { emptyInk, hasInk, InkPad, renderInkPages } from "./InkPad.tsx";
 import { answerJudged, useJudgedHere } from "./judged.ts";
 import { PhotoList, usePhotos } from "./Photos.tsx";
 import { useKept } from "./use-kept.ts";
+import { useSaveBeforeRead } from "./flush.ts";
+import { FormulaText } from "./FormulaText.tsx";
+import { putFormula, WritingTools, type WritingField } from "./WritingTools.tsx";
+import { holdsFormula } from "../../shared/markdown-dollars.ts";
 import { KeptScroll } from "../KeptScroll.tsx";
 
 interface Props {
@@ -52,18 +59,36 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   const photos = usePhotos(id, item.work.images, "Photo of my work", true);
   // The judge's call goes on when the user leaves the problem, so the app keeps how it stands, by the problem (lasting.ts).
   const [busy, setBusy] = useLasting(`practice-box/${id}/busy`, false);
+  // A hint being written for this problem (ItemView.tsx keeps it under this name): the work is handed in after it, so the hint is part
+  // of the attempt it belongs to.
+  const [hinting] = useLasting<null | "hint" | "nudge">(`practice-item/${id}/help`, null);
   /** Why the last press failed, and which press it was, so Try again under the button repeats that one. */
   const [problem, setProblem] = useUntilSeen<{ reason: string; how: "submit" | "done" } | null>(`practice-box/${id}/problem`, null);
   useJudgedHere(id, onFinished);
   const press = usePressed<"submit" | "again" | "nothing">(`written/${id}`, busy);
   const [stuckJudge, setStuckJudge] = useLasting<string | null>(`practice-box/${id}/stuck`, item.work.judgeFailure);
   const area = useRef<HTMLTextAreaElement>(null);
+  const finalBox = useRef<HTMLInputElement>(null);
+  /** The field the learner last wrote in, which Symbols and Formula put their text in: the work's text box until another is chosen. */
+  const lastField = useRef<"work" | "final">("work");
+  const field = useCallback((): WritingField | null => (lastField.current === "final" ? finalBox.current : null) ?? area.current, []);
   const mic = useMicrophone(area, setAnswer, { disabled: busy });
+  const [final, setFinal] = useState(item.work.finalAnswer);
+  const asks = item.asksFinalAnswer;
+  const finalDrawn = asks && holdsFormula(final);
+  /** Preview pressed on or off; until then it shows while the work, or the final answer, holds a formula. */
+  const [previewChoice, setPreviewChoice] = useState<boolean | null>(null);
+  const preview = previewChoice ?? (holdsFormula(answer) || finalDrawn);
+  const previewBox = useRef<HTMLDivElement>(null);
+  // While the learner writes at the end of the work, the end of the preview stays in view, so the newest formula shows as it is typed.
+  useEffect(() => {
+    const box = previewBox.current;
+    const el = area.current;
+    if (box !== null && el !== null && el.selectionEnd >= el.value.length - 1) box.scrollTop = box.scrollHeight;
+  }, [answer, preview]);
   const [ink, setInk] = useState<InkDoc>(() => item.work.ink ?? emptyInk());
   const inkWritten = hasInk(ink);
   const hasWork = answer.trim() !== "" || photos.images.length > 0 || inkWritten;
-  const asks = item.asksFinalAnswer;
-  const [final, setFinal] = useState(item.work.finalAnswer);
   const finalGiven = final.trim() !== "";
   /** Nothing is added to a design that offers ticks: the one button finishes (the reference is shown) instead of submitting. */
   const finishing = item.offersTicks && !hasWork && !finalGiven;
@@ -80,9 +105,15 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   // An item opens on the tab that holds its work (handwriting first, then files), and on the text box when it has none yet.
   const [tab, setTab] = useState<Tab>(() => (item.work.ink !== null && hasInk(item.work.ink) ? "write" : photos.images.length > 0 && item.work.code.trim() === "" ? "upload" : "text"));
 
-  useKept(answer, item.work.code, (v) => void window.otto.savePracticeWork(id, { code: v }));
-  useKept(final, item.work.finalAnswer, (v) => void window.otto.savePracticeWork(id, { finalAnswer: v }));
-  useKept(JSON.stringify(ink), JSON.stringify(item.work.ink ?? emptyInk()), (v) => void window.otto.savePracticeWork(id, { ink: JSON.parse(v) as InkDoc }));
+  const keepAnswer = useKept(answer, item.work.code, (v) => window.otto.savePracticeWork(id, { code: v }));
+  const keepFinal = useKept(final, item.work.finalAnswer, (v) => window.otto.savePracticeWork(id, { finalAnswer: v }));
+  useKept(JSON.stringify(ink), JSON.stringify(item.work.ink ?? emptyInk()), (v) => window.otto.savePracticeWork(id, { ink: JSON.parse(v) as InkDoc }));
+  // A hint and Give up read the saved work: the words typed a moment ago, the final answer, and the pad's pages drawn into pictures as they
+  // stand now, are saved first.
+  useSaveBeforeRead(id, async () => {
+    await Promise.all([keepAnswer(), keepFinal(), photos.settled()]);
+    return savePages();
+  });
 
   /** The pages drawn into pictures and saved with the item, so the judge reads the latest of them; an empty pad takes them off. */
   async function savePages(): Promise<string | null> {
@@ -95,8 +126,8 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     setProblem(null);
     press.press(how);
     setBusy(true);
-    // The latest words, answer and pages reach the record before the work is judged.
-    await window.otto.savePracticeWork(id, { code: answer, finalAnswer: final });
+    // The latest words, answer, files and pages reach the record before the work is judged.
+    await Promise.all([window.otto.savePracticeWork(id, { code: answer, finalAnswer: final }), photos.settled()]);
     const pagesProblem = await savePages();
     if (pagesProblem !== null) {
       setBusy(false);
@@ -108,6 +139,14 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     if (result.ok) answerJudged(id, result.attemptId);
     else if (result.saved) setStuckJudge(result.reason);
     else setProblem({ reason: result.reason, how: "submit" });
+  }
+
+  /** Alt+= starts a formula, as in a word processor; not while a word is being composed with an input method. */
+  function formulaKey(e: KeyboardEvent<WritingField>): void {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "=" && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      putFormula(e.currentTarget);
+    }
   }
 
   async function done(): Promise<void> {
@@ -127,6 +166,10 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
 
   const textBox = (
     <>
+      <div className="writing-tools">
+        {mic.control}
+        <WritingTools field={field} disabled={busy} preview={preview} onPreview={setPreviewChoice} />
+      </div>
       <textarea
         id="item-answer"
         ref={area}
@@ -137,9 +180,20 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
         aria-label={paper || asks ? "Your work, typed" : "Your answer, typed"}
         placeholder={asks ? "Show your work: the steps and your reasoning." : paper ? "Type your work: the steps, your reasoning and your answer." : "Type your answer."}
         disabled={busy}
+        onFocus={() => (lastField.current = "work")}
         onChange={(e) => setAnswer(e.target.value)}
+        onKeyDown={formulaKey}
       />
-      {mic.control}
+      {preview && (answer.trim() !== "" || finalDrawn) && (
+        <div ref={previewBox} className="work-preview lesson-prose" aria-label="Your work, with its formulas drawn">
+          {answer.trim() !== "" && <FormulaText text={answer} />}
+          {finalDrawn && (
+            <p className="work-preview-final">
+              <span className="label">Final answer</span> <FormulaText text={final} inline />
+            </p>
+          )}
+        </div>
+      )}
     </>
   );
 
@@ -155,7 +209,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   ];
 
   return (
-    <KeptScroll as="section" place={`practice/work/${id}`} className={`item-answer item-written ${paper ? "on-paper" : "typed"}`} aria-label={paper || asks ? "Your work" : "Your answer"} onPaste={photos.onPaste} onDrop={photos.onDrop} onDragOver={(e) => e.preventDefault()}>
+    <KeptScroll as="section" place={`practice/work/${id}`} className={`item-answer item-written ${paper ? "on-paper" : "typed"}`} aria-label={paper || asks ? "Your work" : "Your answer"} onPaste={busy ? undefined : photos.onPaste} onDrop={busy ? undefined : photos.onDrop} onDragOver={(e) => e.preventDefault()}>
       <div className="item-work-tabs" role="tablist" aria-label={`How you hand in your ${paper || asks ? "work" : "answer"}`}>
         {tabs.map((t) => (
           <button key={t.id} type="button" role="tab" id={`item-tab-${t.id}`} aria-controls={`item-panel-${t.id}`} aria-selected={tab === t.id} className="item-work-tab" onClick={() => setTab(t.id)}>
@@ -176,6 +230,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
           itemId={id}
           photos={photos}
           files
+          disabled={busy}
           pick="Upload files"
           hint="Photos of paper or a whiteboard, screenshots, Excel workbooks (formulas included), PDFs, PowerPoint decks and text files."
         />
@@ -186,15 +241,19 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
           <label className="item-final">
             <span className="item-final-name">Final answer</span>
             <input
+              ref={finalBox}
               type="text"
               value={final}
               placeholder="Final answer"
               autoComplete="off"
               spellCheck={false}
               disabled={busy}
+              onFocus={() => (lastField.current = "final")}
               onChange={(e) => setFinal(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && notYet === null && !busy && !mic.busy) void submit("submit");
+                formulaKey(e);
+                // Enter while a word is being composed (an input method for Chinese or Japanese, say) ends the word, not the answer.
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && notYet === null && !busy && !mic.busy) void submit("submit");
               }}
             />
           </label>
@@ -204,7 +263,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
             {busy ? "Opening…" : "Finish"}
           </button>
         ) : (
-          <WorkButton className="primary" working={press.working("submit")} workingLabel="Checking…" tick={false} disabled={busy || mic.busy || notYet !== null} title={notYet ?? undefined} onClick={() => void submit("submit")}>
+          <WorkButton className="primary" working={press.working("submit")} workingLabel="Checking…" tick={false} disabled={busy || mic.busy || notYet !== null || hinting !== null} title={notYet ?? (hinting !== null ? "A hint is being written." : undefined)} onClick={() => void submit("submit")}>
             Submit
           </WorkButton>
         )}

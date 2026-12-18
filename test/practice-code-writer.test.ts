@@ -46,12 +46,12 @@ const ctx = (over: Partial<ItemCheckContext> = {}): ItemCheckContext => ({
 const problemsOf = (o: ItemOutput, c: ItemCheckContext): string => checkItemOutput(o, c).join(" | ");
 
 /** A run of exactly these files that reported these ids, as the tool notes it. */
-function ranWith(reported: [string, boolean][], over: { solution?: string; testProgram?: string; clean?: boolean } = {}): TestRuns {
+function ranWith(reported: [string, boolean][], over: { solution?: string; testProgram?: string; clean?: boolean; repeated?: string[] } = {}): TestRuns {
   const runs = new TestRuns();
   runs.attempted = 1;
   // The fingerprint is the one the tool makes for the same files.
   const fingerprint = referenceRunFingerprint(over.solution ?? SOLUTION, over.testProgram ?? TEST_PROGRAM);
-  runs.runs.push({ fingerprint, reported: reported.map(([id]) => id), passed: reported.filter(([, ok]) => ok).map(([id]) => id), clean: over.clean ?? true });
+  runs.runs.push({ fingerprint, reported: reported.map(([id]) => id), passed: reported.filter(([, ok]) => ok).map(([id]) => id), repeated: over.repeated ?? [], clean: over.clean ?? true });
   return runs;
 }
 import { projectFingerprint } from "../src/core/containers/code-tests.ts";
@@ -65,7 +65,8 @@ test("a code box item is kept only when its reference solution passed every test
   assert.match(problemsOf(out(), ctx({ tests: new TestRuns() })), /did not run any code in this call/);
   assert.match(problemsOf(out(), ctx({ tests: ranWith(ALL_PASS, { solution: "def add(a, b):\n    return b + a\n" }) })), /not the ones you ran with run_tests/);
   assert.match(problemsOf(out(), ctx({ tests: ranWith(ALL_PASS, { testProgram: "other" }) })), /not the ones you ran/);
-  assert.match(problemsOf(out(), ctx({ tests: ranWith(ALL_PASS, { clean: false }) })), /stopped or its output was cut/);
+  assert.match(problemsOf(out(), ctx({ tests: ranWith(ALL_PASS, { clean: false }) })), /stopped, ended with an error or had its output cut/);
+  assert.match(problemsOf(out(), ctx({ tests: ranWith(ALL_PASS, { repeated: ["e1"] }) })), /reported e1 more than once; it prints exactly one marked line for each test/);
   assert.match(problemsOf(out(), ctx({ tests: ranWith([["e1", true], ["e2", true], ["h1", false], ["h2", true]]) })), /h1 did not pass on the reference solution/);
   assert.match(problemsOf(out(), ctx({ tests: ranWith([["e1", true], ["e2", true], ["h1", true]]) })), /did not report h2/);
   assert.match(problemsOf(out(), ctx({ tests: ranWith([...ALL_PASS, ["x9", true]]) })), /reported x9, which the item does not declare/);

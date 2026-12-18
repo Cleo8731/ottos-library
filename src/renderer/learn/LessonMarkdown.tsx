@@ -15,7 +15,7 @@ import { escapeMoneyDollars } from "../../shared/markdown-dollars.ts";
 import { onlyFigure, useFigures } from "../figures/FiguresOf.tsx";
 import { NoteFigure } from "../library/NoteFigure.tsx";
 import { mathTails, mathTies } from "../math-ties.ts";
-import { citeSlot, termMarks } from "./lesson-markdown-plugins.ts";
+import { citeSlot, keepLines, termMarks } from "./lesson-markdown-plugins.ts";
 import "katex/dist/katex.min.css";
 
 interface Props {
@@ -29,6 +29,8 @@ interface Props {
    * (the conversation's explanations, whose marks stand mid-sentence). Without it a link shows as plain text.
    */
   mark?: (n: number) => ReactNode;
+  /** Each line break inside a paragraph is kept, as a learner's typed work and a reading of handwritten pages have them. */
+  lines?: boolean;
 }
 
 /** The number in a citation link's address ("#cite-3" is 3), or null for any other address. */
@@ -71,13 +73,13 @@ const COMPONENTS = {
   },
 } as Components;
 
-export function LessonMarkdown({ text, inline = false, after, mark }: Props) {
+export function LessonMarkdown({ text, inline = false, after, mark, lines = false }: Props) {
   const held = useFigures();
   return (
     <div className={inline ? "lesson-prose inline" : "lesson-prose"}>
       <DrawingContext.Provider value={{ held, after, mark }}>
         <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkMath, termMarks, mathTies, ...(after === undefined ? [] : [citeSlot])]}
+          remarkPlugins={[remarkGfm, remarkMath, termMarks, mathTies, ...(lines ? [keepLines] : []), ...(after === undefined ? [] : [citeSlot])]}
           rehypePlugins={[[rehypeKatex, { throwOnError: false }], mathTails, [rehypeHighlight, { detect: false }]]}
           // A figure's address is the app's own; every other address is checked as usual.
           urlTransform={(url) => (FIGURE_ADDRESS.test(url) ? url : defaultUrlTransform(url))}

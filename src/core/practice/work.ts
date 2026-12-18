@@ -93,6 +93,9 @@ export interface WorkRow {
   updatedAt: string;
 }
 
+/** Work shown beside a final answer: typed text, or a photo, file or handwritten page. */
+export const hasShownWork = (w: { code: string; images: readonly unknown[] }): boolean => w.code.trim() !== "" || w.images.length > 0;
+
 interface RawWork {
   item_id: number;
   seconds: number;

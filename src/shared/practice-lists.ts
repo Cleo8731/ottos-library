@@ -82,6 +82,12 @@ export interface ItemContent {
   costs: { time: string; space: string } | null;
   /** The answer key for an answer-key check: the values, or the short exact answer. */
   answerKey: string[] | null;
+  /**
+   * For an item that asks for a final answer: what kind of answer it is and the form the problem asks for. The item writer states it, the
+   * judge reads it, and code decides from it what it may settle alone. Absent in an item written before the field: it then has one right
+   * answer, and several values in its key may come in any order, as the writer was told then.
+   */
+  answerKind?: AnswerKind | null;
   code: CodeParts | null;
   /** For an item that is, or is modelled on, a problem of the user's own files: where it came from. Absent in an item written before practice files. */
   source?: ItemSource | null;
@@ -96,6 +102,30 @@ export interface ItemContent {
   /** For a mixed problem the app wrote: the course's other skills its answer needs, by key. Absent in any other item. */
   alsoUses?: string[];
 }
+
+/** The kinds of final answer an item can ask for (fair judging, the user, 2026-12-18). */
+export const ANSWER_KINDS = ["text", "number", "quantity", "values_in_order", "values_any_order", "expression", "meaning"] as const;
+export type AnswerKindName = (typeof ANSWER_KINDS)[number];
+
+/** What an item's final answer is, in the item writer's words: its kind, whether other answers are right too, and the form asked for. */
+export interface AnswerKind {
+  kind: AnswerKindName;
+  /** The problem has several right answers, and the key is one of them. */
+  several: boolean;
+  /** The form the problem asks for, in words ("rounded to 3 decimal places", "in m/s, as a number only", "expanded"); null when any correct form is right. */
+  form: string | null;
+}
+
+/** The kinds as the judge and the writer read them. */
+export const ANSWER_KIND_WORDS: Record<AnswerKindName, string> = {
+  text: "an exact short text, such as a name, a symbol or a word",
+  number: "a number",
+  quantity: "a quantity with a unit",
+  values_in_order: "several values in a set order, such as a point's coordinates",
+  values_any_order: "several values in any order, such as the solutions of an equation",
+  expression: "an expression or an equation",
+  meaning: "a short answer judged by its meaning",
+};
 
 /** Whether an outside item's answer is code (the report then asks for code); an item that does not say counts as code. */
 export const answersWithCode = (content: Pick<ItemContent, "codeAnswer">): boolean => content.codeAnswer !== false;

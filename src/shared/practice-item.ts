@@ -294,7 +294,9 @@ export interface JudgeRecord {
   weak?: WeakNaming[];
   /** For work with handwritten pages: what the judge read from them, written out before it judged, so a misread can be caught. Absent when the work had no handwritten page. */
   read?: string;
-  /** Present only when the final answer did not match the key and the judge read shown work: one to three plain sentences naming the first step where the work went wrong and what was wrong there. */
+  /** The judge's decision on a final answer code could not settle alone (fair judging): absent when code settled it, or the item asks for none. */
+  final?: { verdict: "right" | "wrong"; readAs: string; why: string };
+  /** Present only when the judge found the final answer wrong: one to three plain sentences on where the work went wrong, or, with no wrong step to name, what is wrong with the answer. */
   wentWrong?: string;
   author: Author | null;
   callId: number | null;
@@ -360,8 +362,10 @@ export interface ResultView {
   tests: TestsView | null;
   /** The item's answer key, shown with the reference; null when it has none. */
   answerKey: string[] | null;
-  /** Whether the user's answer matched the key, compared by code; null when the item has no key or the key was not used. */
+  /** Whether the user's answer counted as right: it matched the key by code, or the judge found it right; null when the item has no key or the key was not used. */
   keyMatched: boolean | null;
+  /** Why the judge found the final answer right or wrong, when code could not settle it and the judge decided it; null otherwise. */
+  finalWhy: string | null;
   statement: string | null;
   name: string | null;
   url: string | null;
@@ -389,9 +393,17 @@ export interface ResultView {
   handwritten: ImageView[];
   /** What the judge read from the handwritten pages, as it wrote it out; null when the work had none or the judge did not read them. */
   read: string | null;
+  /**
+   * What the user typed and handed in, exactly as it was: the text box's words, the code box's code, or the code or answer pasted for an
+   * outside problem. `as` says how it is drawn: words as typed, or code with its language (null when the language is not known). Null when
+   * nothing was typed.
+   */
+  typed: { text: string; as: "text" | "code"; language: string | null } | null;
+  /** The words and the site's result typed for an outside problem, as typed; null when there are none. */
+  words: string | null;
   /** The final answer the user gave, for an item that asks for one; null for any other item. */
   finalAnswer: string | null;
-  /** Where the judge found the work first went wrong, when the final answer did not match the key and shown work was read; null otherwise. */
+  /** Where the judge found the work first went wrong, or what is wrong with the answer, when the judge found the final answer wrong; null otherwise. */
   wentWrong: string | null;
   /** The conversation button and where it stands (PD-30, P-5, P-14). */
   conversation: ConversationOffer;

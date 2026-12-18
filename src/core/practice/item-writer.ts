@@ -26,8 +26,8 @@ import type { CallAttachment } from "../calls/call-types.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { PastAssessment, WriterNote } from "../../shared/review.ts";
 import type { ItemSpec } from "../../shared/practice.ts";
-import type { Basis, CodeParts, ItemContent, ItemSource } from "../../shared/practice-lists.ts";
-import { isNumericKey } from "./answer-key.ts";
+import { ANSWER_KINDS, type AnswerKindName, type Basis, type CodeParts, type ItemContent, type ItemSource } from "../../shared/practice-lists.ts";
+import { compareFinal, isNumericKey } from "./answer-key.ts";
 import { fileSourcesOf, fromText, whereInFile } from "./files-store.ts";
 import { imageForModel, readImage } from "./images.ts";
 import { attemptsOf, insertItem, type AttemptRow, type ItemRow } from "./items.ts";
@@ -68,8 +68,20 @@ export const itemOutputSchema = z.object({
     .boolean()
     .nullable()
     .describe("For an item done on an outside site: true when the answer the learner hands in is code (a programming problem), false when it is words, a number or a worked answer (a language exercise, a science or maths problem, an essay). Otherwise null."),
-  answerKey: z.array(text).nullable().describe("When the item's checks include answer_key: the value, the set of values or the short exact answer, as plain strings the app compares with the user's answer. Otherwise null."),
-  basis: z.enum(WRITER_BASES).describe("What the key rests on: source_solution (the source's own solution, given to you), code_run (a value you worked out by running code with run_code in this call, and the run finished cleanly), tests_passed (the code box's reference solution passed every test when you ran it with run_code), outside_site (the outside site's own judge checks the work; the item has no key of its own), writer_answer (one definite answer that code cannot work out; it will be shown as 'the writer's answer, not checked'), key_points (open work: the key points are the key)."),
+  answerKey: z
+    .array(text)
+    .nullable()
+    .describe("When the item's checks include answer_key: the complete answer as plain strings in the form the problem asks for, which the app compares with the user's answer. Several entries are all required, in any order; never list other spellings or forms of one answer as separate entries. Otherwise null."),
+  answerKind: z
+    .object({
+      kind: z.enum(ANSWER_KINDS).describe("What the key is: number (a value with no unit typed: 0.25, 1/4, -3), quantity (a value typed with its unit: 18 km/h), text (a word, name, symbol or short exact answer: Co), expression (a formula or equation: x^2 + 2x), values_in_order (one entry whose values keep their order: a point (2, 3), a sequence), values_any_order (several entries, all needed, in any order), or meaning (a short answer in words, right by what it says)."),
+      several: z.boolean().describe("True only when the problem has more than one right answer and the key is one of them (\"Give one prime number between 10 and 20\"). False when the key is the only right answer."),
+      form: text.nullable().describe("The form the statement asks the answer in, in a few words (\"a decimal rounded to 3 decimal places\", \"in metres per second, as a number only\", \"expanded\"); null when any correct form of the answer is right."),
+    })
+    .nullable()
+    .default(null)
+    .describe("When the item is done in the app (typed, or on paper) and its checks include answer_key: what kind of answer the key is, whether other answers are right too, and the form asked for. The judge reads the learner's final answer by it. Otherwise null."),
+  basis: z.enum(WRITER_BASES).describe("What the key rests on: source_solution (the solution the source gave for the problem served as itself), code_run (a value you worked out with run_code in this call, printed as the last line of a run that finished cleanly), tests_passed (the code box's reference solution passed every declared test when you ran exactly these files with run_tests), outside_site (the outside site's own judge checks the work; the item has no key of its own), writer_answer (your own working; it will be shown as 'the writer's answer, not checked'), key_points (open work: the key points are the key)."),
   code: z
     .object({
       language: text.describe("The code box's language, by its id."),
@@ -101,7 +113,7 @@ export interface ItemCheckContext {
   hasSourceSolution: boolean;
   /** The language of the code box when the item is done there. */
   codeLanguage: string | null;
-  /** What read_page did in this call, by host. */
+  /** What read_page did in this call, by site and by address. */
   reads: PageReads;
   /** The runs of run_code in this call; absent when the call has no code tool. */
   runs: CodeRuns | undefined;
@@ -113,6 +125,8 @@ export interface ItemCheckContext {
   figures?: FigureChoices;
   /** For a mixed problem the app writes: the keys of the other skills it may draw on. When there are some, it must name the ones it uses. */
   mixedOffers?: readonly string[];
+  /** The statements this one must not copy: the earlier items it varies, the problem it replaces and a bank problem it is modelled on. */
+  earlier?: readonly string[];
 }
 
 /** The bases an item's checks allow (PD-18): each check's key has its own way of being trusted. */
@@ -136,17 +150,24 @@ export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[
   if (checks.includes("answer_key")) {
     if (out.answerKey === null || out.answerKey.length === 0) problems.push('answerKey: the item\'s checks include answer_key, so give the answer key.');
   } else if (out.answerKey !== null) problems.push("answerKey: this item has no answer_key check, so answerKey must be null.");
+  problems.push(...answerKindProblems(out, ctx));
 
   const allowed = allowedBases(checks, ctx.hasSourceSolution);
   if (!allowed.includes(out.basis)) problems.push(`basis: "${out.basis}" does not fit this item. For its checks (${checks.join(", ")}) use one of: ${allowed.join(", ")}.`);
-  // A number is something code can work out, so with the tool in this call the writer's own answer is not enough for one (PD-18, PD-19).
-  if (out.basis === "writer_answer" && ctx.runs !== undefined && out.answerKey !== null && isNumericKey(out.answerKey)) {
-    problems.push('basis: the answer key is a number, which code can work out. Work it out with run_code in this call and use the basis "code_run". "writer_answer" is only for an answer code cannot work out.');
+  // A number, fraction or quantity is something code can work out, so with the tool in this call the writer's own answer is not enough for
+  // one (PD-18, PD-19).
+  if (out.basis === "writer_answer" && ctx.runs !== undefined && out.answerKey !== null && calculableKey(out.answerKey, out.answerKind?.kind ?? null)) {
+    problems.push('basis: the answer key is a number, a fraction or a quantity, which code can work out. Work it out with run_code in this call and use the basis "code_run". "writer_answer" is only for an answer code cannot work out.');
   }
   if (out.basis === "code_run") {
     const claim = checkedClaimProblem(ctx.runs, "basis");
     if (claim !== null) problems.push(claim.replace('the working is marked "checked"', `the basis is "${out.basis}"`).replace(', or leave "checked" out.', ", or use another basis."));
+    else if (out.answerKey !== null && out.answerKey.length > 0) {
+      const printed = printedKeyProblem(ctx.runs as CodeRuns, out.answerKey);
+      if (printed !== null) problems.push(printed);
+    }
   }
+  if (out.answerKey !== null && out.answerKey.length > 0) problems.push(...keyFormProblems(out, ctx));
 
   if (ctx.spec.workspace === "code_box") {
     if (out.code === null) problems.push("code: this item is done in the code box, so give its code parts (the test program, the example tests, the hidden tests and the data files).");
@@ -183,11 +204,108 @@ export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[
     for (const k of named) if (!offers.includes(k)) problems.push(`alsoUses: "${k}" is not one of the skills the learner has started. Use only these: ${offers.join(", ")}.`);
   }
 
-  if (ctx.readFrom !== null) {
-    const host = hostOf(ctx.readFrom);
-    if (host === null || !ctx.reads.read(host)) problems.push(`statement: the problem is on ${host ?? ctx.readFrom}. Read its page with read_page in this call and give the statement as the page gives it; never write an outside problem from memory.`);
+  if (ctx.readFrom !== null && !ctx.reads.readPage(ctx.readFrom)) {
+    problems.push(`statement: the problem is at ${ctx.readFrom}. Read that page with read_page in this call, check its title, examples and constraints, and give the statement as the page gives it; never write an outside problem from memory.`);
+  }
+  if (writesOwn(ctx)) {
+    const squash = (s: string): string => s.replace(/\s+/g, " ").trim();
+    if ((ctx.earlier ?? []).some((e) => squash(e) === squash(out.statement))) {
+      problems.push("statement: it repeats, word for word, a problem it varies, replaces or is modelled on. Keep the idea and the kind of work, give the learner new givens or a new setting, and work out the answer for them.");
+    }
   }
   return problems;
+}
+
+/**
+ * Whether a key is one code can work out and print as the learner types it: each entry has a digit and is made only of numbers, fraction
+ * bars, signs, a dollar or percent sign, brackets and commas, with a unit after it for a quantity. An expression, an equation or words are
+ * not: the writer checks those with SymPy where it can, as the brief says, but the key stays its own answer.
+ */
+export function calculableKey(key: readonly string[], kind: AnswerKindName | null): boolean {
+  if (kind === null) return isNumericKey(key);
+  if (kind !== "number" && kind !== "quantity" && kind !== "values_in_order" && kind !== "values_any_order") return false;
+  return key.every((entry) => {
+    const t = entry.trim();
+    const body = kind === "quantity" ? t.replace(/\s*[A-Za-zµ°Ω][A-Za-z0-9µ°Ω/^·*²³ ]*$/, "") : t;
+    return /\d/.test(body) && /^[\d\s.,+\-$/()%]+$/.test(body);
+  });
+}
+
+/** Whether the statement is the writer's own: neither a problem's saved words nor a page it was read from. */
+function writesOwn(ctx: ItemCheckContext): boolean {
+  return ctx.servesSaved !== true && ctx.readFrom === null;
+}
+
+/**
+ * Whether a printed line gives the key: the key's entries joined by commas (spaces around a comma do not matter), or, for several values,
+ * the same values in another order.
+ */
+function printedAs(line: string, key: readonly string[]): boolean {
+  const squeeze = (s: string): string => s.trim().replace(/\s*,\s*/g, ",");
+  const want = key.map((k) => k.trim());
+  if (squeeze(line) === squeeze(want.join(", "))) return true;
+  if (want.length < 2) return false;
+  const given = line.split(",").map((g) => g.trim());
+  return given.length === want.length && [...given].sort().join("\n") === [...want].sort().join("\n");
+}
+
+/**
+ * The problem with a code_run key, or null: some run of this call that finished cleanly printed the key as its last line. A run only binds
+ * the key to what code printed; whether that code worked from the problem's own givens stays the writer's to check.
+ */
+function printedKeyProblem(runs: CodeRuns, key: readonly string[]): string | null {
+  if (runs.lastLines.some((line) => printedAs(line, key))) return null;
+  const lines = runs.lastLines.map((l) => (l === "" ? "(nothing)" : `"${l}"`)).join(", ");
+  return `basis: the basis is "code_run", but no run in this call that finished cleanly printed the key "${key.join(", ")}" as its last line (the last lines of your clean runs: ${lines}). Work the answer out from the finished problem's own givens, print it exactly as the learner should type it as the last line, and give that line as the key.`;
+}
+
+const WORD_NUMBER: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+
+/**
+ * How many decimal places the last line of a statement asks the final answer to be rounded to, or null when it says nothing plain about it:
+ * no such words, two different numbers, significant figures, rounding along the way (each step, every payment), which may be about
+ * another value than the final answer, or a least precision ("to at least 2 decimal places"), which a key with more places meets.
+ */
+export function statedDecimalPlaces(statement: string): number | null {
+  const last = statement.split("\n").map((l) => l.trim()).filter((l) => l !== "").at(-1) ?? "";
+  if (/significant|\beach\b|\bevery\b|intermediate|along the way|at least|or more|minimum|at most|or fewer|up to/i.test(last)) return null;
+  const found = [...last.matchAll(/\b(\d+|zero|one|two|three|four|five|six)\s+decimal\s+places?\b/gi)].map((m) => WORD_NUMBER[(m[1] as string).toLowerCase()] ?? Number(m[1]));
+  return new Set(found).size === 1 ? (found[0] as number) : null;
+}
+
+/** Whether an item asks for a one-line final answer: it is done in the app, typed or on paper, and its checks include the answer key. */
+const asksOneLine = (spec: { workspace: string; checks: readonly string[] }): boolean => (spec.workspace === "text_box" || spec.workspace === "paper") && spec.checks.includes("answer_key");
+
+/**
+ * The problems with what the writer says the key is (fair judging, the user, 2026-12-18): it is given for an item that asks for a
+ * one-line final answer, and several entries, which are all needed in any order, are of the kind that says so. One given for any other
+ * item is not kept (contentOf), so it is no problem.
+ */
+function answerKindProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
+  if (!asksOneLine(ctx.spec)) return [];
+  if (out.answerKind == null) return ["answerKind: this item asks for a one-line final answer, so say what kind of answer the key is, whether other answers are right too, and the form asked for."];
+  const entries = out.answerKey?.length ?? 0;
+  if (entries > 1 && out.answerKind.kind !== "values_any_order") return [`answerKind: the key has ${entries} entries, which means every one is needed, in any order, so its kind is values_any_order. For values in a set order, give one entry, such as (2, 3).`];
+  if (entries === 1 && out.answerKind.kind === "values_any_order") return ["answerKind: values_any_order is for a key of several entries, one for each value. Give each value as an entry of its own, or use another kind."];
+  return [];
+}
+
+/** The problems with the form of an answer key: the learner can type it on one line, the app's own comparison accepts it, and its precision is the one the statement asks for. */
+function keyFormProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
+  const key = out.answerKey as string[];
+  if (key.some((k) => /[\r\n]/.test(k))) return ["answerKey: an entry has a line break. The learner types the final answer on one line, so give each value as one line of plain text."];
+  const typed = key.join(", ");
+  if (compareFinal({ workspace: "text_box", checks: ["answer_key"], answerKey: key, answerKind: out.answerKind ?? null }, typed, false) !== "right") {
+    return [`answerKey: the app cannot match your own key, typed as "${typed}". Check its punctuation and separators. For several values in any order, give one entry for each value, with no comma, semicolon or "and" inside an entry; for an ordered answer, give one entry.`];
+  }
+  const ws = ctx.spec.workspace;
+  if (!writesOwn(ctx) || (ws !== "text_box" && ws !== "paper") || key.length !== 1) return [];
+  const places = statedDecimalPlaces(out.statement);
+  const value = (key[0] as string).trim();
+  if (places === null || !/^[+-]?\d+(?:\.\d+)?$/.test(value)) return [];
+  const written = value.includes(".") ? (value.split(".")[1] as string).length : 0;
+  if (written === places) return [];
+  return [`answerKey: the key "${value}" has ${written} decimal ${written === 1 ? "place" : "places"}, but the statement's last line asks for ${places}. Work out the rounded result and write the key with ${places} decimal ${places === 1 ? "place" : "places"}${places > 0 ? ", keeping a trailing zero where there is one" : ""}.`];
 }
 
 /** The output shape for one item. */
@@ -257,57 +375,83 @@ export interface PracticeWriterInput {
   availableSkills?: { key: string; title: string }[];
   aboutMe: string;
   goal: string;
+  /** The app's own problem at this place on the ladder that the learner just marked broken, with their reason. Absent for any other item. */
+  replaces?: { statement: string; reason: string } | null;
   broken: { problems: { key: string; title: string; url: string | null; reason: string }[]; links: { url: string; reason: string }[] };
   codeLanguage: string | null;
   /** The problem's own page must be read with read_page (an outside problem the app can read). */
   readFrom: string | null;
 }
 
-export const PRACTICE_WRITER_BRIEF = `You are the item writer in a personal study app. You write one practice item for one skill, from the notes you are given, and give it to the app by calling the write_practice_item tool once. A practice item is one problem the user works on to learn to use an idea. The user may spend half an hour on it, so a wrong key costs a lot: take care that every answer you give is right.
+export const PRACTICE_WRITER_BRIEF = `You are the item writer in a personal study app. You write one practice item for one skill, from the notes you are given, and give it to the app by calling the write_practice_item tool once. A practice item is one problem the learner works on to learn to use an idea. The learner may spend half an hour on it, so they must be able to solve it from what they are given, and every answer you give must be right.
 
 ## What you work from
-- The skill's note, and the notes it builds on (for a capstone, the notes of the skills it needs). Each is shown with its unusable claims already removed. A sentence that a saved source backs ends with an anchor such as ⟦c3⟧. You do not cite anything: an item has no citations. The notes tell you what the idea is.
-- The place of the item on the skill's ladder: its rung and kind, and what the planner said about it (where its problem comes from, what it should be like, the insight it needs, the item it varies). Plain: the skill shown plainly. Varied: the same idea in a new setting or with new numbers. Harder: more steps, an edge case and, when the subject has such limits (code or numbers), a tighter limit. Disguised: the skill is not named and the problem does not look like the plain one. Mixed: the skill together with one or more earlier skills, unnamed in the problem.
-- Sometimes a problem of the problem bank, or an outside problem. Sometimes the item it is a variant of. A problem of the learner's own files (a past exam, a problem set) comes with its words exactly as the file has them, its solution when the file has one, and sometimes the picture of the page that shows its figure.
-- What the skill's lesson showed, when the learner has finished it: its win and what it explained and showed how to do. It tells you what the learner was taught, and is never a source of facts.
+- The skill's note, and the notes it builds on (for a capstone, the notes of the skills it needs). Each is shown with its unusable claims already removed. A sentence that a saved source backs ends with an anchor such as ⟦c3⟧. An item has no citations. The notes give you the ideas and the facts.
+- The item's place on the skill's ladder (its rung and the rung's kind) and what the planner said about it: where its problem comes from, what it should be like, the insight it needs, where the learner works and how the work is checked.
+- What the skill's lesson showed, when the learner has finished it: its win and what it explained and showed how to do. It tells you what the learner was taught, and is never a source of facts. A note may hold more than the lesson taught.
+- Sometimes a problem of the problem bank or an outside problem, or the earlier item this one varies. A problem of the learner's own files (a past exam, a problem set) comes with its words exactly as the file has them, its solution when the file has one, and sometimes a picture of the page that shows its figure.
 - For a mixed problem you write, the other skills the learner has started, by key and title.
-- The user's last items on this skill with how each went, the latest conversation's findings about the skill, About me and the goals. They are background only.
-- Problems and links marked broken. You never pick or use them.
+- The learner's last items on this skill with how each went, the latest conversation's findings, what a larger problem found weak, About me and the goals. They help you aim the problem. They are background only.
+- Problems and links marked broken. Never pick or use them.
 
-## What you write
-- The statement is one problem, complete: it states every condition the answer depends on, and it has one reading. It does not teach the idea: the user has a Study button for the note. It does not name the method when the rung is disguised or mixed.
-- Before you keep a problem you write, work it from its statement as the learner will see it. Check that they can find the answer with the skill at this rung and the other skills open to them: what the skill's lesson showed, the notes it builds on and, for a mixed problem, the skills listed for it. A plain first problem is within reach after the lesson; a harder rung may ask for more steps, a less familiar setting and choosing and combining methods for themselves.
-- For a mixed problem you write, use at least one of the other skills listed for it, and name in alsoUses every one its answer needs. Keep the names of the methods out of the statement.
-- A problem on an outside site: read its page with read_page and give the statement as the page gives it. Never write an outside problem's statement from memory: code checks that you read the page in this call.
-- A variant keeps the idea and changes the surface: new numbers or a new setting. It gives the same kind of information and asks for the same kind of work, so never turn the question around, even when the planner's words suggest it. It is a new problem, never a copy. When a number is the answer, work out the new answer again: with run_code, from the problem's own new figures, and print the result.
-- A problem of the learner's own files that is served as itself is the learner's problem, not yours: the app puts its saved words into the item, so you write the nudge, the key points and the key for it. When the file gave a solution, that is the reference (basis source_solution). When it gave none, the reference is yours: it is the app's own, and the learner is told so. A problem the learner's file only models is a model: write a new problem on its idea, never a copy.
-- A figure is optional in a problem you write. Use one where it belongs naturally in the problem, especially where someone doing this kind of work would expect to be given one. Give the learner the information the problem supplies. Leave them the work the problem asks them to do. If drawing a construction, choosing a layout or finding a value is part of the work, keep that part out of the figure they are given, and say in hidden what that is. For a new version of a problem, use its new values and conditions throughout the figure. A worked solution may have its own figure showing the completed work. ${FIGURE_HOW} A figure's line stands in the statement or in the reference solution, and nowhere else. A problem of an outside site, and a problem of the learner's own files that is served as itself, keeps its own material and has no figure of yours.
-- The minutes are an honest estimate for this user on this rung.
-- The first nudge says what to notice and never the method or the answer.
-- The reference solution is a worked solution. Start from the problem's givens and show what suggests each main step, how to carry it out and why it works. Show one sound approach, and keep the key points open to other sound ones; a check of the answer may follow the working. The key points are what any good answer covers, one short sentence each. For open work (a design, an essay, a case analysis) they are what any good answer covers, not one right answer: a different answer that covers them is as good.
-- The answer key is only for an item whose checks include answer_key: the value, the set of values or the short exact answer, as plain strings. Numbers are written as numbers (with a decimal point where needed), without units, unless the unit is part of the answer.
-- An item done in the app (typed, or on paper) whose checks include answer_key asks the learner for a final answer, which the app compares alone with the key. End the statement by saying what form that final answer takes: its unit, how to round it, and, for several values, that they are separated by commas (for example "Give the amount in dollars, to the nearest cent."). The key is written in exactly that form.
+## Which problem you give
+- A variant, or an item that varies an earlier one, keeps the idea, the kind of information given and the kind of work asked for. Change the numbers or the setting. Never turn the question around, even when the planner's words suggest it. Check that the new version still needs the intended insight. Work from the new givens throughout: the figure, the examples, the files, the tests, the reference and the key. The earlier answer is no evidence for this one. A variant is a new problem, never a copy.
+- A bank problem used as a model gives the idea for a new problem. Write your own statement and solution for this rung. Check that its setting needs no skill the learner has not learned. The model's answer and figure do not belong to your problem.
+- A problem served as itself keeps its words and its material: the app puts its saved words into the item, whatever you give. Work from those words and the part of its figure that matters, with its labels, units and scale. Never rely on an addition or a correction the learner will not see. You write the rest of the item for it: the nudge, the reference, the key points and the key. When its source gave a solution, that solution is the reference. When it gave none, write the reference yourself: it is the app's own, and the learner is told so.
+- When the request gives a page to read, read that problem's address with read_page. Read on as needed to get the whole problem: its definitions, examples and constraints. Check its title and part. Give the statement as the page gives it, without a solution, and never fill a gap from memory. Code checks that you read that page in this call.
+
+## Work the problem before you give it
+Do this as you write. The learner gets the finished problem and the worked reference, never your checking notes.
+1. Draft what the learner will see: the givens, what to find or do, and what to hand in. For a problem served as itself, start from its own words and material.
+2. Find the answer from that statement as the learner will read it. Set aside the answer you had in mind, the planner's insight and any earlier solution. Ask what in the givens suggests a way in, and follow it through.
+3. As you work, account for each fact, value and convention you use. Is it given, does it follow, can the learner know it from what they were taught, or did you assume it? If a reasonable other reading would change the answer or the work, settle it in the statement. Check that all the givens can be true together.
+4. Check that the learner can find the answer with the skills open to them on this rung: what the lesson showed, the notes it builds on and, for a mixed problem, the skills listed for it. If your draft needs a method the learner was not taught, or a fact about its setting that the problem does not state, change the draft and keep the intended insight and difficulty.
+5. Work out the key for the settled problem, on the basis below. Then try a check that could show your answer is wrong. For a value, put it back into the original conditions. For a conclusion, try to make the strongest rival fit. For a set of answers, check that each one belongs and that none is missing.
+6. Read the finished statement beside the reference and the key. Trace every value and condition the working uses back to what the learner gets. Check that the result asked for, its form, the reference's conclusion and the key agree. If anything changed, redo the work it touches, including the run or the tests.
+
+## What the learner gets
+- A statement you write is one complete problem with one reading. It states each condition the answer depends on, such as units, the domain, conventions, constants, endpoints and special cases, where they matter. It leaves the learner to find what follows from them. It does not teach the idea: the learner has a Study button for the note.
+- A plain first problem is within reach after the lesson. A harder rung may ask for more steps, a less familiar setting, and choosing and combining methods. On a disguised or mixed rung the learner must recognise the methods: keep their names, telltale wording and the intermediate steps out of the problem.
+- For a mixed problem you write, use at least one of the other skills listed for it, and name in alsoUses every one its answer needs.
 - A capstone is a whole piece of work that needs the skills together, such as an essay, a proof, a program or a design: its statement gives the requirements, the size of the task where that matters, and what must be decided, and it does not say which skills to use. Its key points are what any good answer covers (the parts, the choices and the reasons for them), not one right answer.
-- An item done on paper with the check "ticks" is work the learner does on paper (a design, a proof, a worked solution) and then checks against your reference by ticking the key points. Write each key point as a short statement a person can check against their work (for example "Labels both axes of the graph"), and write the reference as an answer a person can read: its parts, how they connect and why.
-- An item done on an outside site says in codeAnswer whether the learner's answer is code (a programming problem: true) or words, a number or a worked answer (a language exercise, a science or maths problem: false). The report asks for code only when it is true, and otherwise asks for the learner's answer or a screenshot of it.
-- A code box item is a program the learner writes in the app, and the app runs your tests on it in a sealed box. Give:
-  - a statement that names exactly what the learner writes (the function's name, its parameters, what it returns or prints, and the language) and every condition the tests depend on;
-  - the learner's starting file (or null), the reference solution as a whole file, the test program, any small data files, the example tests (the learner sees these and may Run them) and the hidden tests (only Submit runs them; each is described by its kind of case, never its input);
-  - example tests that are plain cases showing what the problem asks, and hidden tests that cover what the learner must not miss: edge cases of the problem (for example empty input, one item, repeated values), larger inputs where the subject has them, and, when the rung asks for it and speed is part of the skill (the item has costs), a size that only the intended approach finishes within the time limit;
-  - the reference's time and space cost, only when speed is part of what the item practises (an algorithm or data-structure problem, where an approach that is correct but slower is not what the item teaches). For any other code item, costs is null: a correct answer is then never failed for being slow.
-  The test program loads the learner's file, so the learner's code is never pasted into another program. How the files are named and loaded in the language, and the marked line each test prints, are in the rules for the code box below. Run your reference solution through your test program with run_tests, read what comes back, and fix the test program or the solution until every test passes. Code runs the files again itself, and an item whose reference does not pass every test is sent back to you.
+- A figure is optional in a problem you write. Use one where it belongs naturally in the problem, especially where someone doing this kind of work would expect to be given one. Give the learner the information the problem supplies. Leave them the work the problem asks them to do. If drawing a construction, choosing a layout or finding a value is part of the work, keep that part out of the figure they are given, and say in hidden what that is. Check the figure's labels, values and relations against the finished statement: a new version of a problem uses its new values and conditions throughout. A worked solution may have its own figure showing the completed work. ${FIGURE_HOW} A figure's line stands in the statement or in the reference solution, and nowhere else. A problem of an outside site, and a problem served as itself, keeps its own material and has no figure of yours.
+- The minutes are an honest estimate for this learner on this rung.
+- The first nudge says what to notice and never the method or the answer.
 
-## What its key rests on (the basis)
-Every item names what its key rests on. Pick the one that is true:
-- source_solution: the problem's own source gave a solution, and you give it as the reference.
-- code_run: you worked the answer out by running code with run_code in this call, and the run finished cleanly. Code checks this against the runs of this call. When the answer key is a number and you have run_code, this is the basis to use: write code that works the number out from the problem's own figures (not code that only prints the number you chose) and print it.
-- tests_passed: for a code box item, you ran the reference solution through the test program with run_code and every test passed.
-- outside_site: the outside site checks the work itself. The item carries no key of its own.
-- writer_answer: one definite answer that code cannot work out (a short exact conclusion, a diagnosis). It is shown as "the writer's answer, not checked", so be sure. Code refuses it for a number when you have run_code.
+## A final answer
+- The answer key is only for an item whose checks include answer_key; otherwise it is null. It is a value, the complete set of values asked for, or a short exact answer, each as a plain string.
+- An item done in the app (typed, or on paper) whose checks include answer_key asks the learner for a one-line final answer, which the app checks against the key. In a problem you write, end the statement with a line of its own that says exactly what to type in that box. For a numerical final answer, say where it matters which unit, how to round it and whether to type the unit. Say "decimal places" or "significant figures", never only "places" or "digits". Say whether to round only at the end or at each step, and how to round an exact half where that changes the answer. Never show an example answer that uses this problem's values.
+- Give the key in exactly the form the learner is asked to type. Usually ask for the number alone, in a stated unit. Write a number with a decimal point where needed, without grouping commas, and to the full precision asked for, trailing zeros included (12.30 for 2 decimal places). When finding or giving the unit is part of the work, keep that.
+- Several entries in the key mean that every one is needed, in any order: ask for them separated by commas. Never put other spellings or other forms of one answer in separate entries. For an ordered answer (a point, a sequence) give one entry and say its plain-text form, such as (x, y). Use a short exact answer only where the learner can tell which word or notation to give.
+- The app accepts the key's answer written another correct way (1/2 for 0.5, 2x + x^2 for x^2 + 2x, 5 m/s for 18 km/h) unless the statement asks for one form: then an answer in another form is wrong. So say the form only where it matters to the work (a rounding, a unit, expanded or factorised, an order), and say it plainly.
+- In answerKind, say what kind of answer the key is, whether the problem has other right answers, and the form the statement asks for (null when any correct form is right). Say several is true only for a problem that asks for one of several right answers, and say so in the statement ("Give one prime number between 10 and 20"). Then check that your key meets every condition the statement sets. A problem you write otherwise has exactly one right answer: rule out any answer you did not intend.
+
+## The reference and the key points
+- The reference is a worked solution. Start from the problem's givens. Show what suggests each main step, how to carry it out and why it works. Show one sound approach through to the result asked for. A check of the answer may follow the working.
+- The key points are what any good answer covers, one short sentence each: at least two for work that is judged or ticked. Tie each to a requirement of the problem or a reason the answer must give, never to one way of doing it unless the problem asks for that way. Try a different sound answer against them: it should cover them. Never count the same achievement twice in different words. For open work (a design, an essay, a case analysis) a different answer that covers them is as good.
+- An item done on paper with the check "ticks" is work the learner does on paper (a design, a proof, a worked solution) and then checks against your reference by ticking the key points. Write each key point as a short statement a person can check against their work (for example "Labels both axes of the graph"), and write the reference as an answer a person can read: its parts, how they connect and why.
+- The costs are the reference's time and space cost, only when speed is part of what the item practises (an algorithm or data-structure problem, where an approach that is correct but slower is not what the item teaches). A slower approach is then not passed. For any other item, costs is null.
+
+## Outside work and the code box
+- An item done on an outside site says in codeAnswer whether the learner's answer is code (true) or words, a number or a worked answer (false). For any other item it is null.
+- A code box item is a program the learner writes in the app, and the app runs your tests on it in a sealed box. Give:
+  - a statement that names exactly what the learner writes (the language, the function's name, its parameters, what it returns or prints) and every condition the tests depend on;
+  - the learner's starting file with the work left to do (or null), the reference solution as a whole file, the test program, any small data files, the example tests (the learner sees these and may Run them) and the hidden tests (only Submit runs them; each is described by its kind of case, never its input);
+  - example tests that are plain cases showing what the problem asks, and hidden tests that cover what the learner must not miss: edge cases (for example empty input, one item, repeated values), larger inputs where the subject has them, and, when the rung asks for it and speed is part of the skill, a size that only the intended approach finishes in time. Give at least one hidden test.
+  Work out each expected result from the statement, never from the code being tested. Check that the examples say what the tests do. Where several outputs are right, test what they all must have, never one of them. A hidden test may try a case that the statement's rules cover without spelling it out; it never adds a rule the statement does not give.
+  The test program loads the learner's file, so the learner's code is never pasted into another program. How the files are named and loaded in the language, and the marked line each test prints, are in the rules for the code box below. Run the reference solution through the test program with run_tests, read what comes back, and fix the test program or the solution until every test passes. Give exactly the files that passed.
+
+## What the key rests on (the basis)
+Every item names what its key rests on. Use the one the request allows that says what you actually did:
+- source_solution: the problem is served as itself and its source gave the solution. Check that the solution answers this very problem and part, with these givens and this figure. Give it as the reference, and take any key from it in the form the problem asks for.
+- code_run: you worked the answer out with run_code in this call. When the key is a number, a fraction, a quantity or a set of numbers and you have run_code, use this basis: compute an exact answer exactly (Python's fractions module for a fraction), and a rounded one at full precision before rounding where the problem says. Write code that takes the inputs from the finished problem, with its units and conventions, and works the answer out from them, keeping enough precision and rounding where the problem says. Never write code that only prints the answer you chose. Print the complete key exactly as the learner should type it (several entries joined by a comma and a space) as the last line of a run that finishes cleanly: code checks that the key is that line. Then compare the code's inputs and steps with the statement and the reference.
+- tests_passed: for a code box item, the reference solution passed every declared test in run_tests in this call, with exactly the files you give.
+- outside_site: the checks include outside_verdict. The site decides whether the work is right, and the item has no key of its own. Base the reference and any key points on the actual problem and its constraints.
+- writer_answer: the answer rests on your own working. Use it for an answer code cannot work out and print (a short exact conclusion, a diagnosis, an example in words), for an expression or an equation, or for any answer when you have no run_code. For an expression or an equation, when run_code offers Python with SymPy, check your key with it: simplify the difference between your key and an expression you derive another way, or put values in, or check that an equation's solutions satisfy it. Establish what forces the answer and what rules out the strongest rival. Know whether the answer is possible, must be true, is the only one, or is the best by a stated measure, and make the question ask for that. For a number without run_code, check it against the givens by another relation, a bound or another check that could show a mistake: reading the same working again is not a check. If a problem you write still allows an answer you did not intend, change it before you give a key. For a problem that asks for one of several right answers, check that your example meets every condition. The learner is told this answer is the writer's, not checked.
 - key_points: open work. The key points are the key.
 
-## What code checks before the user sees the item
-The statement is whole; the key points are there (two or more for work that is judged or ticked); the answer key is there when the checks include answer_key and is null when they do not; the basis fits the checks; a basis of code_run or tests_passed has a clean run behind it; a code box item has its code parts (its reference solution passed every test in a run of exactly the files you give; at least one hidden test; no two tests alike; plain data file names), and any other item has none; an item done on an outside site says whether its answer is code, and any other says nothing; an outside problem's page was read in this call. A refused item comes back to you once with each problem as a line; give the whole item again.
+## Giving the item
+Call write_practice_item once with the finished item. Code checks it before the learner sees it. A refused item comes back to you once with each problem as a line: correct them, check again any work they touch, and give the whole item again.
 `;
 
 /** What each rung kind is, for the request. */
@@ -321,10 +465,18 @@ const RUNG_LINE: Record<string, string> = {
 
 const asContext = (n: WriterNote): NoteContext => n;
 
-/** The request for one item: what code gathered, laid out for the writer. */
-export function practiceWriterPrompt(input: PracticeWriterInput, figures: FigureChoices = NO_FIGURES): string {
+/** Whether the item is a bank problem served as itself whose source gave a solution: that solution is then its reference (P-9). A variant or a model is the app's own problem. */
+export function takesSourceSolution(input: Pick<PracticeWriterInput, "spec" | "variantOf" | "bank">): boolean {
+  return input.spec.origin === "bank" && input.variantOf === null && input.bank?.solution != null;
+}
+
+/** The request for one item: what code gathered, laid out for the writer. `hasRunCode` says whether the call has the run_code tool. */
+export function practiceWriterPrompt(input: PracticeWriterInput, figures: FigureChoices = NO_FIGURES, hasRunCode = false): string {
   const e = input.entry;
   const s = input.spec;
+  // A problem kept in its own words: the learner's saved problem, or one read from its page. The writer may not change it.
+  const fixed = input.bank?.asItself === true || input.readFrom !== null;
+  const bases = allowedBases(s.checks, takesSourceSolution(input)).filter((b) => b !== "code_run" || hasRunCode);
   const parts: string[] = [`Write the next practice item for ${e.kind === "capstone" ? "the capstone" : "the skill"} "${e.title}" in ${input.subject.name}.`];
   parts.push(
     `Its place: the learner is ${e.phase === "mastered" ? "keeping this skill up (it is mastered, and this item is an upkeep item on its top rung)" : e.phase === "new" ? "starting this skill" : "climbing this skill"}. Rung ${e.rung} of ${e.rungCount}, ${RUNG_LINE[e.rungKind] ?? e.rungKind}. This is item ${e.slot} of the ${e.itemsOnRung === 1 ? "one item" : `${e.itemsOnRung} items`} the planner gave the rung.`,
@@ -332,12 +484,25 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
   parts.push("", "WHAT THE PLANNER SAID ABOUT THIS ITEM");
   parts.push(`- The insight it needs: ${s.insight}`);
   parts.push(`- Where the learner does it: ${WORKSPACE_LABEL[s.workspace]}. How it is checked: ${s.checks.join(", ")}.`);
+  parts.push(`- The basis to use: ${bases.join(" or ")}.`);
+  if (bases.includes("writer_answer")) {
+    parts.push(hasRunCode ? "- You have run_code in this call. Use it for a numerical key and for any other answer it can work out." : "- There is no run_code in this call, so the key rests on your own working. Check it as the basis rules say before you give it.");
+  }
   if ((s.workspace === "text_box" || s.workspace === "paper") && s.checks.includes("answer_key")) {
-    parts.push("- The learner types a one-line final answer, which the app compares with your answer key. End the statement by saying what form that final answer takes (its unit, how to round it, and, for several values, that they are separated by commas), for example \"Give the amount in dollars, to the nearest cent.\"");
+    parts.push(
+      s.checks.includes("judge")
+        ? "- The learner types a one-line final answer, which the app checks against your answer key, and the judge reads their working too."
+        : "- The learner types a one-line final answer, which the app checks against your answer key. Showing their working is optional.",
+    );
+    parts.push(
+      fixed
+        ? "- The problem's own words stay as they are. Give the key for the answer those words ask for, in the form they ask for."
+        : '- End the statement with a line of its own that says exactly what to type in that box, for example "Enter the balance in dollars as a number only, rounded to 2 decimal places at the end."',
+    );
   }
   if (input.recipeReason !== null) parts.push(`- Why the skill is practised this way: ${input.recipeReason}`);
   if (input.variantOf !== null) {
-    parts.push("- It is a VARIANT: a new problem that keeps the idea of the earlier item below and changes its surface.");
+    parts.push("- It is a VARIANT of the earlier item below: a new problem that keeps what the learner has to find and the kind of information they get, and changes the numbers or the setting. Work out the answer for your new problem.");
   } else if (s.origin === "written") {
     parts.push(`- The app writes this problem. What it should be like: ${s.like ?? "(not said)"}`);
   } else if (s.origin === "bank") {
@@ -345,25 +510,31 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
   } else {
     parts.push(`- It is the outside problem "${s.name ?? ""}" at ${s.url ?? ""}.`);
   }
-  if (s.modelledOn !== null) parts.push(`- It is modelled on the bank problem ${s.modelledOn}.`);
+  if (s.modelledOn !== null) parts.push(`- It is modelled on the bank problem ${s.modelledOn}: write a new problem and its own solution.`);
   if (input.codeLanguage !== null) parts.push(`- The code box's language: ${input.codeLanguage}.`);
-  if (input.readFrom !== null) parts.push(`- Read the problem's page with read_page: ${input.readFrom}. Give the statement as the page gives it.`);
+  if (input.readFrom !== null) parts.push(`- Read the problem's page with read_page at ${input.readFrom}, and give the whole problem as the page gives it.`);
 
   if (input.bank !== null) {
     const b = input.bank;
     parts.push("", `A PROBLEM OF THE PROBLEM BANK [${b.key}]: ${b.title}${b.url === null ? "" : ` (${b.url})`}`, `What it asks: ${b.summary}`);
     if (b.from != null) parts.push(`It is from the learner's own file ${b.from}.`);
-    parts.push(b.statement === null ? "Its statement is not saved: read it from its page." : `Its statement, word for word:\n${b.statement}`);
-    if (b.asItself === true) parts.push("It is served as itself: the app puts this saved statement into the item exactly as it is, so write the rest of the item (the nudge, the reference, the key points and the key) for it.");
-    if (b.figure === true) parts.push("The problem needs a figure. A picture of the page that shows it is attached to this request; read the figure from it.");
-    if (b.solution === null) parts.push("It has no solution of its own: write the reference yourself. It is the app's own, not the source's.");
-    else if (input.spec.origin === "bank" && input.variantOf === null) parts.push(`The source's own solution (the reference, basis source_solution):\n${b.solution}`);
-    else parts.push(`Its solution, as a model for yours (your problem is a new one):\n${b.solution}`);
+    if (b.statement !== null) parts.push(`Its statement, word for word:\n${b.statement}`);
+    else if (input.readFrom !== null) parts.push("Its statement is not saved: read it from its page.");
+    else parts.push("Only this summary of the model problem is kept. Use its idea; do not rebuild its statement.");
+    if (b.asItself === true) parts.push("It is served as itself: the app puts this saved statement into the item exactly as it is, whatever you give. Base everything you write (the nudge, the reference, the key points and the key) on these words.");
+    if (b.figure === true) {
+      parts.push(fixed ? "The problem needs a figure. A picture of the page that shows it is attached to this request: read the figure, its labels and its scale from it as part of the problem." : "A picture of the page that shows the model problem's figure is attached to this request. Use it to understand the problem's idea; its figure does not belong to your problem.");
+    }
+    if (b.solution === null) {
+      if (fixed) parts.push("Its source gives no solution: write the reference yourself. It is the app's own, not the source's.");
+    } else if (bases.includes("source_solution")) parts.push(`The source's own solution (the reference, basis source_solution):\n${b.solution}`);
+    else if (fixed) parts.push(`The source's solution to this problem:\n${b.solution}`);
+    else parts.push(`The model problem's solution, as background only (your problem is a new one, with its own answer):\n${b.solution}`);
   }
   if (input.variantOf !== null) {
     const v = input.variantOf;
     parts.push("", "THE EARLIER ITEM THIS IS A VARIANT OF", `How it went: ${v.result ?? "not recorded"}`, `Its statement:\n${v.statement ?? "(an outside problem; its statement was not saved)"}`);
-    if (v.reference !== null) parts.push(`Its reference solution:\n${v.reference}`);
+    if (v.reference !== null) parts.push(`Its reference solution, as background only (its answer is no evidence for yours):\n${v.reference}`);
   } else if (input.varies !== null) {
     parts.push("", "THE EARLIER ITEM OF THIS LADDER THIS ONE VARIES", input.varies.statement ?? "(its statement is not written yet; follow the planner's words above)");
   }
@@ -403,6 +574,15 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
     for (const w of input.weak) parts.push(`- In "${w.from}" (${w.day}): ${w.why}`);
   }
 
+  if (input.replaces != null) {
+    parts.push(
+      "",
+      "THE PROBLEM THIS ONE REPLACES",
+      input.replaces.statement,
+      `The learner marked it broken. Their reason: ${input.replaces.reason}`,
+      "Write a fresh problem for the same place on the ladder. Check your new problem for the fault the learner reported. Their reason is a report to look into, and may be mistaken.",
+    );
+  }
   parts.push("", "PROBLEMS AND LINKS MARKED BROKEN (never use these)");
   const broken = input.broken;
   parts.push(
@@ -412,13 +592,13 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
   );
   parts.push(
     "",
-    figuresSection(figures, "item", "FIGURES"),
+    fixed ? "FIGURES\nThe problem keeps its own material. Ask for no new figure." : figuresSection(figures, "item", "FIGURES"),
     "",
     "ABOUT THE LEARNER",
     input.aboutMe.trim() === "" ? "About me: the learner has not written it yet." : `About me (the learner's words): ${input.aboutMe.trim()}`,
     input.goal.trim() === "" ? "Goals: the learner has not set any." : `Goals (the learner's words, in their order):\n${input.goal.trim()}`,
     "",
-    "Give the finished item by calling write_practice_item once.",
+    "Before you call write_practice_item, read the problem the learner will get beside your working and your key, and correct anything that disagrees. Then give the finished item by calling write_practice_item once.",
   );
   return parts.join("\n");
 }
@@ -503,6 +683,18 @@ function mixedSkills(db: StudyDb, entry: EntryRow, plan: ItemPlan): { key: strin
   return [...kept, ...skills];
 }
 
+/**
+ * The app's own problem the learner just marked broken at this place on the ladder (the latest item there, set aside), with their reason:
+ * the writer of its replacement checks its new problem for that fault. A bank or outside problem marked broken is in the broken list instead.
+ */
+function replacedProblem(items: readonly ItemRow[], plan: ItemPlan): { statement: string; reason: string } | null {
+  const here = items.filter((i) => i.rung === plan.rung && i.slot === plan.slot && i.kind === plan.kind && i.variantOf === (plan.variantOf?.id ?? null) && i.state !== "withdrawn");
+  const last = here.at(-1);
+  if (last === undefined || last.state !== "set_aside" || last.content.statement === null) return null;
+  if (last.kind !== "variant" && last.spec.origin !== "written") return null;
+  return { statement: last.content.statement, reason: last.stateReason ?? "marked broken" };
+}
+
 /** The writer's input for one item, or the reason it cannot be gathered (a note that is not ready). */
 export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: ItemPlan, items: readonly ItemRow[], read: Readability): { ok: true; input: PracticeWriterInput } | { ok: false; message: string } {
   const { db } = deps;
@@ -539,6 +731,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
   const learner = lessonLearner(db);
   const wanted = plan.spec.workspace === "code_box" ? (entry.recipe?.codeLanguage ?? null) : null;
   const availableSkills = entry.kind === "skill" && rung?.kind === "mixed" && plan.spec.origin === "written" ? mixedSkills(deps.db, entry, plan) : undefined;
+  const replaces = replacedProblem(items, plan);
   return {
     ok: true,
     input: {
@@ -575,6 +768,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
       ...(availableSkills === undefined ? {} : { availableSkills }),
       aboutMe: learner.aboutMe,
       goal: learner.goal,
+      ...(replaces === null ? {} : { replaces }),
       broken: brokenOf(db, subject),
       codeLanguage: wanted,
       readFrom: read.kind === "readable" ? read.url : null,
@@ -622,6 +816,7 @@ function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { s
     keyPoints: out.keyPoints,
     costs: out.costs,
     answerKey: out.answerKey,
+    ...(out.answerKind == null || !asksOneLine(plan.spec) ? {} : { answerKind: out.answerKind }),
     code,
     // Only an outside item's report asks for its answer; the field says whether that answer is code.
     ...(plan.spec.workspace === "outside_site" && out.codeAnswer !== null ? { codeAnswer: out.codeAnswer } : {}),
@@ -664,7 +859,10 @@ export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: Item
 
   const gathered = gatherItemInput(deps, entry, plan, items, read);
   if (!gathered.ok) return { ok: false, message: gathered.message };
-  const input = gathered.input;
+  const bankRow = bankProblemOf(plan.spec, bankOf(db, entry.subject ?? ""));
+  const attachments = await figureAttachments(deps.studyDir, bankRow);
+  // The writer is told of a figure's picture only when the picture could be read and is attached.
+  const input: PracticeWriterInput = gathered.input.bank?.figure === true && attachments.length === 0 ? { ...gathered.input, bank: { ...gathered.input.bank, figure: false } } : gathered.input;
   const reads = new PageReads();
   const wantsTests = plan.spec.workspace === "code_box" && plan.spec.checks.includes("tests");
   const code = await openCodeTool({ db, clock, ...(deps.call?.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, entry.subject ?? "", "practice_writer", wantsTests ? (input.codeLanguage ?? undefined) : undefined);
@@ -680,30 +878,31 @@ export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: Item
   const check: ItemCheckContext = {
     spec: plan.spec,
     readFrom: input.readFrom,
-    // Only a problem served as itself has the source's solution as its reference; a variant or a model is the app's own problem.
-    hasSourceSolution: plan.kind === "ladder" && plan.spec.origin === "bank" && input.bank?.solution !== null && input.bank?.solution !== undefined,
+    hasSourceSolution: takesSourceSolution(input),
     codeLanguage: input.codeLanguage,
     reads,
     runs: code?.runs,
     tests: code?.tests,
     servesSaved: input.bank?.asItself === true,
     ...(input.availableSkills === undefined ? {} : { mixedOffers: input.availableSkills.map((s) => s.key) }),
+    earlier: [input.variantOf?.statement, input.varies?.statement, input.replaces?.statement, input.bank !== null && !input.bank.asItself ? input.bank.statement : null].filter((t): t is string => typeof t === "string"),
   };
-  const bankRow = bankProblemOf(plan.spec, bankOf(db, entry.subject ?? ""));
-  const attachments = await figureAttachments(deps.studyDir, bankRow);
-  /** One writing of the item, with the figures it may use. */
-  const write = (choices: FigureChoices) =>
-    runModelCall(
+  /** One writing of the item, with the figures it may use. Each writing is a call of its own, so the runs of an earlier one count for nothing. */
+  const write = (choices: FigureChoices) => {
+    code?.runs.clear();
+    code?.tests?.clear();
+    return runModelCall(
       { ...deps.call, db, clock },
       {
         job: "practice_writer",
         system: withCodeRules(PRACTICE_WRITER_BRIEF, code),
-        prompt: practiceWriterPrompt(input, choices),
+        prompt: practiceWriterPrompt(input, choices, code !== null),
         shape: itemShape({ ...check, figures: choices }),
         tools: [...(input.readFrom === null ? [] : [readPageTool(reads, deps.page)]), ...(code?.tools ?? [])],
         ...(attachments.length === 0 ? {} : { attachments }),
       },
     );
+  };
   // Only a problem the app writes has figures of its own: an outside site's problem and one served as itself keep their own material.
   const figures = input.readFrom === null && input.bank?.asItself !== true ? deps.figures : undefined;
   const offers = figures?.offers([...(input.concept === null ? [] : [input.concept]), ...input.needs, ...input.prerequisites].map((n) => n.id)) ?? [];

@@ -235,6 +235,8 @@ test("Submit with a failed test is not yet at once from the results, with no jud
     // The result screen: the failed hidden test by its kind of case; no expected value and no result of a hidden test.
     const view = resultView(db(m.r), attempt.id)!;
     assert.deepEqual([view.headline, view.countedAs, view.codeRead, view.canContest, view.conversation.label, view.conversation.first], ["Not yet", "miss", false, false, "Find what went wrong", true]);
+    // The code handed in is shown as code in its language, beside the reference.
+    assert.deepEqual([view.typed, view.words], [{ text: "WRONG", as: "code", language: "python" }, null]);
     assert.match(view.detail ?? "", /3 of 4 tests passed/);
     const hidden = view.tests?.tests.find((t) => t.id === "h1");
     assert.deepEqual([hidden?.hidden, hidden?.passed, hidden?.expected, hidden?.got, hidden?.name], [true, false, null, null, "A sum read from data.csv."]);

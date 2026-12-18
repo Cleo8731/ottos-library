@@ -3,7 +3,8 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
-import { escapeMoneyDollars } from "../src/shared/markdown-dollars.ts";
+import { escapeMoneyDollars, holdsFormula, insideFormula, learnerPieces, undoubleTex } from "../src/shared/markdown-dollars.ts";
+import { findSymbols, SYMBOL_GROUPS, symbolText } from "../src/shared/symbols.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
 const BOND = "You spend $725.00 to purchase a $1,000 bond that matures in 3 years.";
@@ -117,4 +118,75 @@ test("money inside a formula is drawn as one formula with its $, never as a red 
       assert.doesNotMatch(shown, /\{,\}|\\/);
     }
   }
+});
+
+// ---- A learner's typed text: its formulas drawn, the rest as typed ----------------------------------------------------------
+
+test("learnerPieces cuts typed work into words as typed and formulas, by the lessons' rules for money and code", () => {
+  assert.deepEqual(learnerPieces("The hit rate is $\\frac{799}{800}$ = 0.99875.\nIt costs $5 and $10.\n  *not bold* C:\\Users"), [
+    { kind: "words", text: "The hit rate is " },
+    { kind: "formula", tex: "\\frac{799}{800}", display: false },
+    { kind: "words", text: " = 0.99875.\nIt costs $5 and $10.\n  *not bold* C:\\Users" },
+  ]);
+  assert.deepEqual(learnerPieces("A\n$$\nx^2\n$$\nB `$a$` c"), [
+    { kind: "words", text: "A\n" },
+    { kind: "formula", tex: "\nx^2\n", display: true },
+    { kind: "words", text: "\nB `$a$` c" },
+  ]);
+  assert.deepEqual(learnerPieces("```\nprice = $x + $y\n```\n$y$"), [
+    { kind: "words", text: "```\nprice = $x + $y\n```\n" },
+    { kind: "formula", tex: "y", display: false },
+  ]);
+  assert.deepEqual(learnerPieces("no maths here"), [{ kind: "words", text: "no maths here" }]);
+  assert.deepEqual([holdsFormula("$x$"), holdsFormula("costs $5"), holdsFormula("$ x$"), holdsFormula("")], [true, false, false, false]);
+});
+
+test("insideFormula tells whether the cursor stands inside a formula", () => {
+  const text = "so $a + b$ and $5 more";
+  assert.equal(insideFormula(text, 5), true, "between the $ signs");
+  assert.equal(insideFormula(text, 1), false);
+  assert.equal(insideFormula(text, 17), false, "money is not a formula");
+  assert.equal(insideFormula("$$", 1), true, "between the pair Formula puts in, a symbol goes in as its LaTeX");
+});
+
+test("undoubleTex makes a doubled backslash single before a command in an inline formula, and leaves everything else", () => {
+  assert.equal(undoubleTex("The first term, $3x^2\\\\ln x$, is right."), "The first term, $3x^2\\ln x$, is right.");
+  assert.equal(undoubleTex("$x^3\\\\cdot\\\\frac{1}{x}$ and $x^2$"), "$x^3\\cdot\\frac{1}{x}$ and $x^2$");
+  assert.equal(undoubleTex("$$a \\\\b$$"), "$$a \\\\b$$", "a display formula may break its line");
+  assert.equal(undoubleTex("$\\\\\\text{m}$"), "$\\\\\\text{m}$", "a line break and then a command");
+  assert.equal(undoubleTex("Code `\"\\\\n\"` and no maths \\\\ln"), "Code `\"\\\\n\"` and no maths \\\\ln");
+  assert.equal(undoubleTex("$3x^2\\ln x$"), "$3x^2\\ln x$");
+  const matrix = "$\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}$";
+  assert.equal(undoubleTex(matrix), matrix, "a matrix's row break is kept");
+});
+
+test("findSymbols finds a symbol by its name, its LaTeX or itself, across the groups", () => {
+  const chars = (q: string): string[] => findSymbols(q).flatMap((g) => g.symbols.map((s) => s.char));
+  assert.ok(chars("lambda").includes("λ"));
+  assert.ok(chars("\\lambda").includes("λ"));
+  assert.ok(chars("λ").includes("λ"));
+  assert.deepEqual(chars("less than or equal"), ["≤"]);
+  assert.deepEqual(chars("zzz"), []);
+  assert.equal(findSymbols("").length, SYMBOL_GROUPS.length);
+  for (const g of SYMBOL_GROUPS) for (const s of g.symbols) assert.ok(s.names.length > 0 && s.char !== "", `${g.name}: every symbol has a name`);
+});
+
+test("a formula may end in a command's closing space, and a spreadsheet's cells or a shell's names are not formulas", () => {
+  const formulas = (text: string): string[] => learnerPieces(text).flatMap((p) => (p.kind === "formula" ? [p.tex] : []));
+  assert.deepEqual(formulas("The area is $\\pi r^2$ and $2\\pi $."), ["\\pi r^2", "2\\pi "]);
+  assert.deepEqual(formulas("Is it $x $?"), [], "a plain space before the $ still ends nothing");
+  assert.deepEqual(formulas("In cell C2: =$A2*$B2"), []);
+  assert.deepEqual(formulas("Run cp $HOME/a $HOME/b, then echo $HOME/$USER"), []);
+  assert.deepEqual(formulas("the $n$th term"), ["n"]);
+});
+
+test("a picked symbol in a formula: a root takes the selection or puts the cursor in its braces, and a named command still lets the formula draw", () => {
+  const sym = (name: string) => findSymbols(name).flatMap((g) => g.symbols).find((s) => s.names.includes(name))!;
+  assert.deepEqual(symbolText(sym("square root"), true, ""), { text: "\\sqrt{}", back: 1 });
+  assert.deepEqual(symbolText(sym("square root"), true, "9"), { text: "\\sqrt{9}", back: 0 });
+  assert.deepEqual(symbolText(sym("cube root"), true, "x"), { text: "\\sqrt[3]{x}", back: 0 });
+  assert.deepEqual(symbolText(sym("square root"), false, ""), { text: "√", back: 0 }, "outside a formula, the character");
+  const pi = symbolText(sym("pi"), true, "").text;
+  const typed = `The area is $2${pi}$.`;
+  assert.deepEqual(learnerPieces(typed).flatMap((p) => (p.kind === "formula" ? [p.tex] : [])), [`2${pi}`]);
 });

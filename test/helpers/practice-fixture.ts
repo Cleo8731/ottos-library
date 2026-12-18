@@ -91,10 +91,15 @@ export function goodStep2(entries: string[], over: Record<string, Answer> = {}):
   };
 }
 
+/** How many good item answers were made, so each gets its own numbers. */
+let written = 0;
+
 /** What a good item answer is for a skill done in the text box and judged by key points. */
 export function goodItem(over: Answer = {}): Answer {
+  written += 1;
   return {
-    statement: "Given a sorted list of 12 numbers, say how many steps a halving search needs at most, and why.",
+    // Each item gets its own numbers, as a real writer's would: the app refuses a variant that copies the problem it varies.
+    statement: `Given a sorted list of ${11 + written} numbers, say how many steps a halving search needs at most, and why.`,
     minutes: 10,
     nudge: "Notice what the sorted order tells you about each half.",
     reference: "Each step halves the range, so at most 4 steps are needed for 12 items: 12 to 6 to 3 to 2 to 1.",
@@ -102,6 +107,8 @@ export function goodItem(over: Answer = {}): Answer {
     costs: null,
     codeAnswer: null,
     answerKey: null,
+    // What the key is, for an item that asks for a one-line final answer; the app keeps it only for such an item.
+    answerKind: { kind: "number", several: false, form: null },
     basis: "key_points",
     code: null,
     ...over,
@@ -116,6 +123,7 @@ export function goodVerdict(over: Answer = {}): Answer {
     reasons: "Your work covers the key points.",
     yours: null,
     slower: false,
+    finalAnswer: null,
     wentWrong: "",
     weak: [],
     ...over,

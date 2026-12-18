@@ -1,7 +1,7 @@
 // What the item screen shows for an opened item (PD-24), and what the result screen shows after it (PD-28), worked out from the study
 // record. Neither reads a model or changes anything.
 import type { StudyDb } from "../db.ts";
-import { BASIS_LABEL, answersWithCode, sourceLine } from "../../shared/practice-lists.ts";
+import { BASIS_LABEL, answersWithCode, sourceLine, type ItemContent } from "../../shared/practice-lists.ts";
 import type { ImageView, ItemScreen, JudgeRecord, PointView, ReferenceState, ResultView, StudyNote, WeakView, WorkView } from "../../shared/practice-item.ts";
 import type { ConversationOffer } from "../../shared/practice-conversation.ts";
 import { asksFinalAnswer } from "./answer-key.ts";
@@ -13,7 +13,7 @@ import { topRung } from "./ladder.ts";
 import { siteNames, whereText } from "./lists.ts";
 import { entryByKey, entryById, rungsOf, type EntryRow } from "./store.ts";
 import { weakById, type NamedWeak } from "./weak.ts";
-import { imageViews, pagesOf, workOf, type WorkRow } from "./work.ts";
+import { hasShownWork, imageViews, pagesOf, workOf, type WorkRow } from "./work.ts";
 
 /** The saved work as the window sees it; an item nobody has worked on has an empty one. */
 export function workView(work: WorkRow | null): WorkView {
@@ -138,6 +138,21 @@ function handedIn(db: StudyDb, itemId: number, work: unknown): { handwritten: Im
   return { handwritten: imageViews(pages), photos: files.length - pages.length };
 }
 
+/** What the attempt handed in typed, as the result screen draws it: words, or code with its language; null when nothing was typed. */
+function typedOf(c: ItemContent, work: unknown): ResultView["typed"] {
+  const text = (work as { code?: unknown } | null)?.code;
+  if (typeof text !== "string" || text.trim() === "") return null;
+  if (c.workspace === "code_box") return { text, as: "code", language: c.code?.language ?? null };
+  if (c.workspace === "outside_site" && answersWithCode(c)) return { text, as: "code", language: null };
+  return { text, as: "text", language: null };
+}
+
+/** The words and the site's result typed for an outside problem; null when there are none. */
+function wordsOf(work: unknown): string | null {
+  const v = (work as { words?: unknown } | null)?.words;
+  return typeof v === "string" && v.trim() !== "" ? v : null;
+}
+
 /** The final answer an attempt kept with its work; null for an attempt made before items asked for one. */
 function finalAnswerOf(work: unknown): string | null {
   const v = (work as { finalAnswer?: unknown } | null)?.finalAnswer;
@@ -172,6 +187,11 @@ export function resultView(db: StudyDb, attemptId: number): ResultView | null {
 
   const ticks = ticksOf(attempt.work);
   const keyMatched = typeof (attempt.work as { keyMatched?: unknown } | null)?.keyMatched === "boolean" ? ((attempt.work as { keyMatched: boolean }).keyMatched) : null;
+  // Who settled the final answer: the judge, by meaning, or code, when it was sure (fair judging); absent in an attempt kept before then.
+  const finalBy = (attempt.work as { finalBy?: unknown } | null)?.finalBy === "judge" ? "judge" : null;
+  // Work beside a final answer that the item does not mark is read only for where a wrong answer went wrong: its ticks count for
+  // nothing, so no score is shown for it.
+  const unmarked = asksFinalAnswer(c) && !c.checks.includes("judge");
   const headline = gaveUp
     ? "You gave up on this one"
     : ticks !== null
@@ -192,10 +212,11 @@ export function resultView(db: StudyDb, attemptId: number): ResultView | null {
   else if (slower) detail = tests !== null ? "Every test passed, but a faster approach exists, so this is not a pass yet." : "The site accepted it, but a faster approach exists, so this is not a pass yet.";
   else if (tests !== null && !tests.allPassed && attempt.countedAs === "miss") detail = `${tests.results.filter((r) => r.passed).length} of ${tests.results.length} tests passed. A test that fails is a "not yet" at once: no model was asked.`;
   else if (reported === "after_solution") detail = "You looked at the solution, so it counts as not yet.";
+  else if (finalBy === "judge" && keyMatched === false) detail = null;
   else if (keyMatched === false && judge === null) detail = "Your answer does not match the answer key, so it counts as not yet.";
   else if (keyMatched === false && judge?.wentWrong !== undefined) detail = "Your final answer does not match the answer key, so it counts as not yet. The judge read your work to find where it went wrong.";
   else if (keyMatched === false) detail = "Your answer does not match the answer key, so it counts as not yet, and the judge was not asked.";
-  else if (attempt.countedAs === "nothing") detail = "A site with no check, and no work to read: nothing counts, and the next item follows.";
+  else if (attempt.countedAs === "nothing") detail = attempt.verdict === "Counted for nothing" ? "The judge could not read your work, and you chose to count nothing. The next item follows." : "A site with no check, and no work to read: nothing counts, and the next item follows.";
   else if (attempt.countedAs === "study") detail = "A pass after reading the note counts as study, not as a pass. The skill stays on its rung.";
   else if (attempt.countedAs === "assisted" && attempt.phase === "mastered") detail = "A pass after hints. It keeps the skill, but it is not a clean pass.";
   else if (attempt.countedAs === "pass" && judge === null && reported === "site_pass") detail = "The site's verdict counts alone: the approach was not checked.";
@@ -220,8 +241,8 @@ export function resultView(db: StudyDb, attemptId: number): ResultView | null {
     headline,
     detail,
     reported,
-    score: gaveUp ? null : attempt.score,
-    points: gaveUp ? [] : (regrade?.points ?? judge?.points ?? []),
+    score: gaveUp || unmarked ? null : attempt.score,
+    points: gaveUp || unmarked ? [] : (regrade?.points ?? judge?.points ?? []),
     reasons: gaveUp ? null : regrade !== null ? regrade.reason : judge === null || judge.reasons === "" ? null : judge.reasons,
     costs,
     hideReference: slower,
@@ -233,10 +254,13 @@ export function resultView(db: StudyDb, attemptId: number): ResultView | null {
     reference: c.reference,
     keyPoints: c.keyPoints,
     referenceState,
-    codeRead: c.workspace === "code_box" && tests === null,
+    // Only a judgement read the code; Give up has none.
+    codeRead: c.workspace === "code_box" && tests === null && judge !== null && !gaveUp,
     tests: tests === null ? null : testsView(tests),
     answerKey: c.answerKey,
-    keyMatched,
+    // After a contest changed the verdict, the first decision on the final answer and where it went wrong no longer stand.
+    keyMatched: regrade === null ? keyMatched : null,
+    finalWhy: regrade === null && finalBy === "judge" && judge?.final !== undefined && judge.final.why !== "" ? judge.final.why : null,
     statement: c.statement,
     name: c.name,
     url: c.url,
@@ -256,8 +280,12 @@ export function resultView(db: StudyDb, attemptId: number): ResultView | null {
     photos: handed.photos,
     handwritten: handed.handwritten,
     read: judge?.read ?? null,
-    finalAnswer: asksFinalAnswer(c) ? (finalAnswerOf(attempt.work) ?? "") : null,
-    wentWrong: judge?.wentWrong ?? null,
+    typed: typedOf(c, attempt.work),
+    words: wordsOf(attempt.work),
+    // Give up with no final answer typed has none to show.
+    finalAnswer: asksFinalAnswer(c) && !(gaveUp && (finalAnswerOf(attempt.work) ?? "").trim() === "") ? (finalAnswerOf(attempt.work) ?? "") : null,
+    // With no work shown, what is wrong with a final answer the judge decided is its reason, already beside the answer.
+    wentWrong: regrade !== null || (finalBy === "judge" && !hasShownWork({ code: (attempt.work as { code?: string } | null)?.code ?? "", images: (attempt.work as { images?: unknown[] } | null)?.images ?? [] })) ? null : (judge?.wentWrong ?? null),
     conversation: conversationOffer(db, attempt, entry.id),
     canContest,
     contests: attempt.regrades.map((g) => ({ argument: g.argument, outcome: g.outcome, reason: g.reason })),

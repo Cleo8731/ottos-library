@@ -37,6 +37,12 @@ export function itemContext(db: StudyDb, itemId: number): ItemContext | null {
   };
 }
 
+/**
+ * The learner's typed work as a prompt quotes it: blank lines before it and space after it go, and nothing else, so the first line keeps
+ * its indent (a line of code inside a block, or a step set in under the one before). Emptiness is still tested with `trim()`.
+ */
+export const asTyped = (text: string): string => text.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
+
 /** The problem's own words, as the user sees them: the statement, else the outside problem's name and address. */
 export function problemText(item: ItemRow): string {
   const c = item.content;
@@ -52,13 +58,14 @@ export async function figureAttachments(studyDir: string, item: ItemRow): Promis
   return image === null ? [] : [{ kind: "images", images: [image], label: "the page that shows the problem's figure" }];
 }
 
-/** The pictures of some saved files, scaled down for the model (PD-34); the ones that cannot be read are left out. */
-async function scaledImages(studyDir: string, refs: readonly ImageRef[]): Promise<ImageFile[]> {
+/** The pictures of some saved files, scaled down for the model (PD-34); the ones that cannot be read are left out, and named in `missing`. */
+async function scaledImages(studyDir: string, refs: readonly ImageRef[], missing: string[]): Promise<ImageFile[]> {
   const images: ImageFile[] = [];
   for (const ref of refs) {
     const bytes = readImage(studyDir, ref.file);
     const scaled = bytes === null ? null : await imageForModel(bytes);
     if (scaled !== null) images.push(scaled);
+    else missing.push(ref.name);
   }
   return images;
 }
@@ -108,14 +115,20 @@ function fileAttachment(studyDir: string, ref: ImageRef): CallAttachment[] {
 /**
  * The user's screenshots or photos as the attachment a call takes, scaled down for the model (PD-34), then the other files they added (a
  * PDF, or a file's text), then the pictures of the handwritten pages in page order as an attachment of their own, so the pages are always
- * the last pictures; none when there are none.
+ * the last pictures; none when there are none. A file that cannot be read is left out, and its name is added to `missing` when it is given.
  */
-export async function workAttachments(studyDir: string, work: WorkRow | null, noun = "a screenshot"): Promise<CallAttachment[]> {
+export async function workAttachments(studyDir: string, work: WorkRow | null, noun = "a screenshot", missing: string[] = []): Promise<CallAttachment[]> {
   if (work === null || work.images.length === 0) return [];
   const added = photosOf(work.images);
-  const photos = await scaledImages(studyDir, added.filter(isPicture));
-  const files = added.filter((r) => !isPicture(r)).flatMap((r) => fileAttachment(studyDir, r));
-  const pages = await scaledImages(studyDir, pagesOf(work.images));
+  const photos = await scaledImages(studyDir, added.filter(isPicture), missing);
+  const files = added
+    .filter((r) => !isPicture(r))
+    .flatMap((r) => {
+      const read = fileAttachment(studyDir, r);
+      if (read.length === 0) missing.push(r.name);
+      return read;
+    });
+  const pages = await scaledImages(studyDir, pagesOf(work.images), missing);
   return [
     ...(photos.length === 0 ? [] : [{ kind: "images" as const, images: photos, label: `${photos.length === 1 ? noun : `${photos.length} ${noun.replace(/^a /, "")}s`} the learner added` }]),
     ...files,

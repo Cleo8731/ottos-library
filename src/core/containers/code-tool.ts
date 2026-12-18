@@ -2,7 +2,9 @@
 // writer run a short piece of code in a sealed container to work out or check an answer. It is offered only when
 // the Docker engine is running and the subject has a ready checking container, and only when the writer chooses
 // to use it: nothing requires a run. Each ready language of the subject is one choice of its `language` field. A run
-// that fails is an ordinary reply the model reads, never an error that fails the call.
+// that fails is an ordinary reply the model reads, never an error that fails the call. The Practice judge gets the tool
+// "later": offered from the study record alone, with Docker looked at (and started) only when the judge first asks to run
+// code, so a verdict that needs no run never waits for Docker.
 //
 // A "worked out" source may say it was "checked by running code". That claim stands only when a run in the same
 // call finished cleanly: each call gets its own `CodeRuns`, the tool notes every run in it, and the writers'
@@ -45,6 +47,14 @@ export interface CodeOffer {
   languages: OfferedLanguage[];
 }
 
+/** An offer made from the study record alone: Docker is looked at, and started if need be, only when the model first asks to run code. */
+export interface LaterOffer {
+  /** The subject's recorded checking containers, one for each language, not yet looked for in Docker. */
+  languages: OfferedLanguage[];
+  /** Docker made ready for them, once for the call: the offer, or why code cannot be run, in words. Never throws. */
+  connect(): Promise<CodeOffer | string>;
+}
+
 /**
  * Decides, once before a call starts, whether the call gets the code tool. A call layer's `deps` carries one;
  * without it (or when it says no) the call goes exactly as it did before the tool existed.
@@ -55,6 +65,8 @@ export interface CodeChecking {
    * `job` is the call's job, for the log line that says why a subject with a container got no tool.
    */
   offerFor(subject: string, job?: JobName): Promise<CodeOffer | null>;
+  /** The offer from the study record alone, or null when the subject has no recorded checking container. Optional: without it, `offerFor` is used. */
+  laterOfferFor?(subject: string, job?: JobName): Promise<LaterOffer | null>;
   /** Called after a writer's request for a library has been recorded, so the app can look it up (RD-61). Optional: without it the request waits for the next start. */
   libraryAsked?(): void;
   /** Whether Docker's program is there and its engine answers, for the code box to say why it cannot run (PD-26). Optional: without it the answer is "running". */
@@ -77,55 +89,72 @@ export function dockerCodeChecking(
   ensureDocker: () => Promise<DockerState> = () => findDocker(runner),
   wake: EngineWait = {},
 ): CodeChecking {
+  // For each language, the subject's current container first (the tool finder records it); the others newest first, for a subject with none recorded.
+  const candidatesOf = (subject: string) => {
+    const current = new Set(Object.values(getFind(db, subject)?.references ?? {}));
+    return containersOfSubject(db, subject)
+      .filter((c) => c.kind === "checking" && c.recipe !== null)
+      .reverse()
+      .sort((a, b) => Number(current.has(b.reference)) - Number(current.has(a.reference)));
+  };
+  /** The offer for a subject, or why there is none: "" when the subject has no checking container, which is not logged. */
+  const connect = async (subject: string, job: JobName | undefined): Promise<CodeOffer | string> => {
+    const leftOut = (why: string): string => {
+      try {
+        logEvent(db, "code_tool_left_out", { subject, ...(job === undefined ? {} : { job }), why });
+      } catch {
+        // The log line is a help to find out later; the call goes on without the tool either way.
+      }
+      return why;
+    };
+    try {
+      const candidates = candidatesOf(subject);
+      if (candidates.length === 0) return "";
+      const state = await ensureDocker();
+      const docker = dockerCliOf(runner, state);
+      if (docker === null) return leftOut(state.kind === "missing" ? "Docker is not installed" : "Docker's engine is not running");
+      const looks: ImageLook[] = [];
+      const offered = await Promise.all(
+        LANGUAGES.map(async (language): Promise<OfferedLanguage | null> => {
+          for (const c of candidates.filter((x) => x.language === language.id)) {
+            if (c.recipe === null || !isImageReference(c.reference)) continue;
+            const look = await lookAtImage(docker, c.reference, wake);
+            looks.push(look);
+            if (look.kind === "present") return { language: language.id, image: c.reference, base: c.recipe.base, libraries: c.recipe.libraries };
+          }
+          return null;
+        }),
+      );
+      const languages = offered.filter((o): o is OfferedLanguage => o !== null);
+      if (languages.length > 0) {
+        // Docker Desktop may answer the looks above from its own memory while its engine sleeps; the runs need it awake.
+        await wakeEngine(docker, languages[0]!.image);
+        return { docker, languages };
+      }
+      const unknown = looks.find((l): l is Extract<ImageLook, { kind: "unknown" }> => l.kind === "unknown");
+      return leftOut(unknown !== undefined ? unknown.said : "the code box's image is no longer in Docker");
+    } catch (e) {
+      // The tool is a help, never a need: a failure to find out means the writer writes without it.
+      return leftOut(`the look at Docker failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   return {
     ...(libraryAsked === undefined ? {} : { libraryAsked }),
     async engine() {
       return (await ensureDocker()).kind;
     },
     async offerFor(subject, job) {
-      const leftOut = (why: string): null => {
-        try {
-          logEvent(db, "code_tool_left_out", { subject, ...(job === undefined ? {} : { job }), why });
-        } catch {
-          // The log line is a help to find out later; the call goes on without the tool either way.
-        }
-        return null;
-      };
-      try {
-        // For each language, the subject's current container first (the tool finder records it); the others newest first, for a subject with none recorded.
-        const current = new Set(Object.values(getFind(db, subject)?.references ?? {}));
-        const candidates = containersOfSubject(db, subject)
-          .filter((c) => c.kind === "checking" && c.recipe !== null)
-          .reverse()
-          .sort((a, b) => Number(current.has(b.reference)) - Number(current.has(a.reference)));
-        if (candidates.length === 0) return null;
-        const state = await ensureDocker();
-        const docker = dockerCliOf(runner, state);
-        if (docker === null) return leftOut(state.kind === "missing" ? "Docker is not installed" : "Docker's engine is not running");
-        const looks: ImageLook[] = [];
-        const offered = await Promise.all(
-          LANGUAGES.map(async (language): Promise<OfferedLanguage | null> => {
-            for (const c of candidates.filter((x) => x.language === language.id)) {
-              if (c.recipe === null || !isImageReference(c.reference)) continue;
-              const look = await lookAtImage(docker, c.reference, wake);
-              looks.push(look);
-              if (look.kind === "present") return { language: language.id, image: c.reference, base: c.recipe.base, libraries: c.recipe.libraries };
-            }
-            return null;
-          }),
-        );
-        const languages = offered.filter((o): o is OfferedLanguage => o !== null);
-        if (languages.length > 0) {
-          // Docker Desktop may answer the looks above from its own memory while its engine sleeps; the runs need it awake.
-          await wakeEngine(docker, languages[0]!.image);
-          return { docker, languages };
-        }
-        const unknown = looks.find((l): l is Extract<ImageLook, { kind: "unknown" }> => l.kind === "unknown");
-        return leftOut(unknown !== undefined ? unknown.said : "the code box's image is no longer in Docker");
-      } catch (e) {
-        // The tool is a help, never a need: a failure to find out means the writer writes without it.
-        return leftOut(`the look at Docker failed: ${e instanceof Error ? e.message : String(e)}`);
-      }
+      const got = await connect(subject, job);
+      return typeof got === "string" ? null : got;
+    },
+    async laterOfferFor(subject, job) {
+      const languages = LANGUAGES.flatMap((language): OfferedLanguage[] => {
+        const c = candidatesOf(subject).find((x) => x.language === language.id && x.recipe !== null && isImageReference(x.reference));
+        return c === undefined || c.recipe === null ? [] : [{ language: language.id, image: c.reference, base: c.recipe.base, libraries: c.recipe.libraries }];
+      });
+      if (languages.length === 0) return null;
+      let pending: Promise<CodeOffer | string> | null = null;
+      return { languages, connect: () => (pending ??= connect(subject, job).then((got) => (got === "" ? "this subject has no checking container" : got))) };
     },
   };
 }
@@ -143,6 +172,19 @@ export class CodeRuns {
   attempted = 0;
   /** Runs that finished cleanly (`ranCleanly`). */
   succeeded = 0;
+  /** The last non-empty line each clean run printed, in order, so the item writer's key can be matched to what its code printed. */
+  readonly lastLines: string[] = [];
+  /** Forgets every run, for a new call that shares the tool (a run of an earlier call is no evidence for the next one). */
+  clear(): void {
+    this.attempted = 0;
+    this.succeeded = 0;
+    this.lastLines.length = 0;
+  }
+}
+
+/** The last line of printed text that is not blank, trimmed; "" when nothing was printed. */
+export function lastPrintedLine(stdout: string): string {
+  return stdout.split("\n").map((l) => l.trim()).filter((l) => l !== "").at(-1) ?? "";
 }
 
 /** What the output shape says about the "checked" flag of a worked-out source; it is in the shape only in a call that has the tool. */
@@ -200,8 +242,11 @@ function languageChoice(offer: Pick<CodeOffer, "languages">, what: string): z.Zo
   return z.enum(ids as [string, ...string[]]).describe(`${what} One of: ${offer.languages.map((o) => `${o.language} (${requireLanguage(o.language).name})`).join(", ")}.`);
 }
 
-/** The `run_code` tool for one call: each run is sealed, noted in `runs`, and logged (no code and no output, only its measures). */
-export function makeRunCodeTool(offer: CodeOffer, ctx: CodeToolContext, runs: CodeRuns): AppTool {
+/**
+ * The `run_code` tool for one call: each run is sealed, noted in `runs`, and logged (no code and no output, only its measures). With a
+ * later offer, Docker is made ready at the first run; when it cannot be, the run is refused in words and the call goes on without it.
+ */
+export function makeRunCodeTool(offer: CodeOffer | LaterOffer, ctx: CodeToolContext, runs: CodeRuns): AppTool {
   const names = offer.languages.map((o) => requireLanguage(o.language).name).join(", ");
   return defineAppTool({
     name: RUN_CODE_TOOL,
@@ -211,14 +256,20 @@ export function makeRunCodeTool(offer: CodeOffer, ctx: CodeToolContext, runs: Co
       code: z.string().describe("The code to run, a whole program in that language. Keep it short, and print what you want to see."),
     },
     run: async ({ language: id, code }) => {
-      const offered = offer.languages.find((o) => o.language === id);
       const language = languageById(id);
-      if (offered === undefined || language === null) return { isError: true, text: `No ${id} box is ready for this subject. Use one of: ${names}.` };
+      if (!offer.languages.some((o) => o.language === id) || language === null) return { isError: true, text: `No ${id} box is ready for this subject. Use one of: ${names}.` };
       if (code.trim() === "") return { isError: true, text: `No code was given. Give the ${language.name} code to run.` };
+      const ready = "connect" in offer ? await offer.connect() : offer;
+      if (typeof ready === "string") return { isError: true, text: `Code cannot be run now (${ready}). Nothing ran, and no code can be run in this call. Go on without this tool.` };
+      const offered = ready.languages.find((o) => o.language === id);
+      if (offered === undefined) return { isError: true, text: `The ${language.name} box is no longer in Docker, so nothing ran. Use another language or go on without this tool.` };
       runs.attempted += 1;
-      const result = await runSealed(offer.docker, { image: offered.image, code, language });
+      const result = await runSealed(ready.docker, { image: offered.image, code, language });
       const clean = ranCleanly(result);
-      if (clean) runs.succeeded += 1;
+      if (clean) {
+        runs.succeeded += 1;
+        runs.lastLines.push(lastPrintedLine(result.stdout));
+      }
       logEvent(
         ctx.db,
         "code_run",
@@ -298,22 +349,26 @@ function languageRule(offered: OfferedLanguage): string {
   return `- ${language.id} (${language.name}), a sealed box built on ${offered.base}. ${language.hint} ${libraries}${compiled} It ends after ${language.timeLimitMs / 1000} seconds.`;
 }
 
-/** The passage added to a writer's instructions when it has the tool, in the project's plain style. Without the tool, nothing is added. */
-export function codeToolRules(offer: Pick<CodeOffer, "languages">): string {
+/**
+ * The passage added to a writer's instructions when it has the tool, in the project's plain style. Without the tool, nothing is added. The
+ * Practice item writer's basis rules say when it must run code and its items have no "checked" field, so its passage says so instead.
+ */
+export function codeToolRules(offer: Pick<CodeOffer, "languages">, job?: JobName): string {
+  const practice = job === "practice_writer";
+  const judge = job === "practice_judge";
   const python = offer.languages.some((o) => o.language === "python");
   const sql = python
     ? "SQL has no box of its own: to check SQL, run it in Python with the built-in sqlite3 module (an in-memory database, `sqlite3.connect(\":memory:\")`)."
     : "SQL has no box of its own, and no Python box is ready for this subject, so SQL cannot be run here.";
   return `## Running code (you have this tool in this call)
-You have a tool, ${RUN_CODE_TOOL}, that runs a short piece of code and gives you back what it printed. You may use it to work out an answer or to check one. Use it only when you choose to: no check requires it, and a lesson or question written without it is just as good.
+You have a tool, ${RUN_CODE_TOOL}, that runs a short piece of code and gives you back what it printed. You may use it to work out an answer or to check one. ${practice ? "The basis rules above say when you must use it." : judge ? "Use it only when a run would make you sure of something you are not sure of, such as whether two expressions are equal or what a quantity is in another unit. Most verdicts need no run. The first run may take a minute while the box starts." : "Use it only when you choose to: no check requires it, and a lesson or question written without it is just as good."}
 - Give the language each time you call it. These languages are ready for this subject (the code is a whole program, and each box has no internet and none of the user's files):
 ${offer.languages.map(languageRule).join("\n")}
 - ${sql}
 - Keep the code short. Only what it prints comes back, so print the result.
-- A run can fail, or time out. You read the error and may fix the code or go on without the tool; nothing else happens.
+- ${practice ? "A run can fail, or time out. Read the error and fix the code. A run that failed is no basis for a key." : "A run can fail, or time out, or code may not be runnable in this call. You read the reply and may fix the code or go on without the tool; nothing else happens."}
 - When a library you need is not in a box, you may call ${ASK_FOR_LIBRARY_TOOL} with the language, the library's name in that language's index and one plain line on why. It adds nothing now: the library is still missing in this call, so go on without it. It works only for a language that has a library index; for any other it answers that the app cannot add libraries yet. The learner decides later whether to add it, so ask only for a library that would really help this subject.
-- Say that a working was checked only when it was. When a line's source is "computed" and you ran that working with ${RUN_CODE_TOOL} and the run finished without an error, set "checked" to true in that source. Never set it for working you did not run, or whose run failed. Code compares it with the runs of this call and refuses a "checked" with no clean run behind it.
-`;
+${practice || judge ? "" : `- Say that a working was checked only when it was. When a line's source is "computed" and you ran that working with ${RUN_CODE_TOOL} and the run finished without an error, set "checked" to true in that source. Never set it for working you did not run, or whose run failed. Code compares it with the runs of this call and refuses a "checked" with no clean run behind it.\n`}`;
 }
 
 // ---- Running a code box item's tests (the item writer, PD-18, PD-26) ---------------------------------------------------
@@ -329,7 +384,9 @@ export interface RecordedTestRun {
   reported: string[];
   /** The ids that reported `pass`. */
   passed: string[];
-  /** The run finished by itself: not stopped at the time limit, its output not cut. */
+  /** The ids the test program reported more than once. */
+  repeated: string[];
+  /** The run ended by itself and normally (exit code 0, as the test contract asks): not stopped at the time limit, its output not cut. */
   clean: boolean;
 }
 
@@ -337,6 +394,11 @@ export interface RecordedTestRun {
 export class TestRuns {
   attempted = 0;
   readonly runs: RecordedTestRun[] = [];
+  /** Forgets every run, for a new call that shares the tool. */
+  clear(): void {
+    this.attempted = 0;
+    this.runs.length = 0;
+  }
 }
 
 /**
@@ -350,7 +412,7 @@ export function referenceRunProblems(runs: TestRuns | undefined, language: Langu
   const same = runs.runs.filter((r) => r.fingerprint === projectFingerprint(language, solution, testProgram, dataFiles));
   const last = same[same.length - 1];
   if (last === undefined) return [`basis: the reference solution, the test program or the data files you give are not the ones you ran with ${RUN_TESTS_TOOL}. ${how}`];
-  if (!last.clean) return [`basis: the last run of these files was stopped or its output was cut, so it does not count. ${how}`];
+  if (!last.clean) return [`basis: the last run of these files was stopped, ended with an error or had its output cut, so it does not count. The test program ends normally after the last test, whether tests passed or failed. ${how}`];
   const ids = declared.map((t) => t.id);
   const extra = last.reported.filter((id) => !ids.includes(id));
   const absent = ids.filter((id) => !last.reported.includes(id));
@@ -359,21 +421,30 @@ export function referenceRunProblems(runs: TestRuns | undefined, language: Langu
   if (absent.length > 0) problems.push(`The test program did not report ${absent.join(", ")}, but the item declares ${absent.length === 1 ? "that test" : "those tests"} (exampleTests are e1, e2, ... and hiddenTests are h1, h2, ..., in order).`);
   if (extra.length > 0) problems.push(`The test program reported ${extra.join(", ")}, which the item does not declare.`);
   if (failed.length > 0) problems.push(`${failed.join(", ")} did not pass on the reference solution.`);
+  if (last.repeated.length > 0) problems.push(`The test program reported ${last.repeated.join(", ")} more than once; it prints exactly one marked line for each test.`);
   return problems.length === 0 ? [] : [`basis: ${problems.join(" ")} ${how}`];
 }
 
-/** What the writer reads of one run of the tests: the line of each test the program reported, what else was printed, and the error text. */
+/**
+ * What the writer reads of one run of the tests: the line of each test the program reported, what else was printed, and the error text. A
+ * run counts as passing only as the finished item's check counts it (`referenceRunProblems`): every reported test passed, each once, and
+ * the program ended normally with nothing cut, so the writer learns of a fault now rather than when it hands the item in.
+ */
 function testsReply(language: Language, run: SealedRunResult): AppToolReply {
-  const { reported, userOutput } = readMarkedLines(run.stdout);
+  const { reported, repeated, userOutput } = readMarkedLines(run.stdout);
   const lines = [...reported].map(([id, r]) => (r.passed ? `${id} pass` : `${id} FAIL: expected ${JSON.stringify(r.expected)}, got ${JSON.stringify(r.got)}`));
   const failed = [...reported.values()].some((r) => !r.passed);
+  const exitedBadly = !run.timedOut && run.exitCode !== 0;
   const stopped = run.timedOut ? `The run took longer than ${CODE_TESTS_TIME_LIMIT_MS / 1000} seconds and was stopped (timed out).\n` : "";
+  const exited = exitedBadly ? `The test program ended with exit code ${run.exitCode ?? "none"}, so this run does not count. It ends normally after the last test, whether tests passed or failed.\n` : "";
+  const twice = repeated.length > 0 ? `${repeated.join(", ")} ${repeated.length === 1 ? "was" : "were"} reported more than once, so this run does not count. Print exactly one marked line for each test.\n` : "";
   const none = reported.size === 0 ? "No test reported a result. The program stopped before the tests ran, or it does not print the marked lines.\n" : "";
-  const head = reported.size > 0 && !failed && !run.timedOut ? `The test program reported ${reported.size} ${reported.size === 1 ? "test" : "tests"}, and every one passed.\n` : "";
+  const bad = reported.size === 0 || failed || run.timedOut || run.outputCut || exitedBadly || repeated.length > 0;
+  const head = !bad ? `The test program reported ${reported.size} ${reported.size === 1 ? "test" : "tests"}, and every one passed.\n` : "";
   const cut = run.outputCut ? `\nSome output was cut: only the first ${RUN_OUTPUT_LIMIT_BYTES / KIB} KB of each stream is kept, so this run does not count. Print less.\n` : "";
   return {
-    isError: reported.size === 0 || failed || run.timedOut || run.outputCut,
-    text: `${head}${stopped}${none}${lines.join("\n")}${section("What else was printed:", userOutput)}${section("Error output:", run.stderr)}${cut}`,
+    isError: bad,
+    text: `${head}${stopped}${exited}${twice}${none}${lines.join("\n")}${section("What else was printed:", userOutput)}${section("Error output:", run.stderr)}${cut}`,
   };
 }
 
@@ -407,12 +478,13 @@ export function makeRunTestsTool(offer: CodeOffer, ctx: CodeToolContext, runs: T
       runs.attempted += 1;
       const run = await runProject(offer.docker, { image: offered.image, language, files: projectFiles(language, solution, testProgram, dataFiles), scope: "all" });
       if (dockerFailed(run)) return { isError: true, text: `The tests could not be run (${run.startError ?? (run.stderr.trim().split("\n")[0] || "Docker failed")}). Nothing ran, and no code can be run in this call. Go on without this tool.` };
-      const { reported } = readMarkedLines(run.stdout);
-      const clean = !run.timedOut && !run.outputCut;
+      const { reported, repeated } = readMarkedLines(run.stdout);
+      const clean = !run.timedOut && !run.outputCut && run.exitCode === 0;
       runs.runs.push({
         fingerprint: projectFingerprint(language, solution, testProgram, dataFiles),
         reported: [...reported.keys()],
         passed: [...reported].filter(([, r]) => r.passed).map(([key]) => key),
+        repeated,
         clean,
       });
       logEvent(
@@ -476,15 +548,17 @@ export async function openCodeTool(
   job: JobName,
   /** For the item writer of a code box item: also gives the tool that runs the item's tests; the language names the contract the writer is told. */
   codeBoxLanguage?: string,
+  /** Offer the tool from the study record alone and make Docker ready only at the first run (`LaterOffer`); never with a code box language. */
+  later = false,
 ): Promise<OpenedCodeTool | null> {
-  const offer = (await deps.codeChecking?.offerFor(subject, job)) ?? null;
+  const offer = (later && codeBoxLanguage === undefined && deps.codeChecking?.laterOfferFor !== undefined ? await deps.codeChecking.laterOfferFor(subject, job) : await deps.codeChecking?.offerFor(subject, job)) ?? null;
   if (offer === null) return null;
   const runs = new CodeRuns();
   const ctx: CodeToolContext = { db: deps.db, ...(deps.clock === undefined ? {} : { clock: deps.clock }), job, subject };
   const tool = makeRunCodeTool(offer, ctx, runs);
   const onAsked = deps.codeChecking?.libraryAsked?.bind(deps.codeChecking);
   const tests = codeBoxLanguage === undefined ? undefined : new TestRuns();
-  const testsTool = tests === undefined ? [] : [makeRunTestsTool(offer, ctx, tests)];
-  const rules = codeToolRules(offer) + (codeBoxLanguage === undefined ? "" : `\n${testToolRules(offer, languageById(codeBoxLanguage))}`);
+  const testsTool = tests === undefined || "connect" in offer ? [] : [makeRunTestsTool(offer, ctx, tests)];
+  const rules = codeToolRules(offer, job) + (codeBoxLanguage === undefined ? "" : `\n${testToolRules(offer, languageById(codeBoxLanguage))}`);
   return { tool, tools: [tool, makeAskForLibraryTool(offer, ctx, onAsked), ...testsTool], runs, tests, languages: offer.languages.map((o) => o.language), rules };
 }

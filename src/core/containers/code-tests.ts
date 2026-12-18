@@ -132,11 +132,12 @@ interface Reported {
 
 /**
  * Splits standard output into the test program's marked lines and everything else. Where an id is reported twice the later line wins: the
- * test program prints after the test ran, and anything the user's code printed during it came before. `segments` gives what was printed
+ * test program prints after the test ran, and anything the user's code printed during it came before; `repeated` names each such id. `segments` gives what was printed
  * before each test's line, by that test's id, and `tail` what came after the last one.
  */
-export function readMarkedLines(stdout: string): { reported: Map<string, Reported>; userOutput: string; segments: { id: string; text: string }[]; tail: string } {
+export function readMarkedLines(stdout: string): { reported: Map<string, Reported>; repeated: string[]; userOutput: string; segments: { id: string; text: string }[]; tail: string } {
   const reported = new Map<string, Reported>();
+  const repeated: string[] = [];
   const other: string[] = [];
   const segments: { id: string; text: string }[] = [];
   let pending: string[] = [];
@@ -155,6 +156,7 @@ export function readMarkedLines(stdout: string): { reported: Map<string, Reporte
       continue;
     }
     const id = (fields[0] ?? "").trim();
+    if (reported.has(id) && !repeated.includes(id)) repeated.push(id);
     reported.set(id, { passed: status === "pass", expected: unescape(fields[2] ?? ""), got: unescape(fields.slice(3).join("\t")) });
     const before = line.slice(0, at);
     if (before !== "") {
@@ -164,7 +166,7 @@ export function readMarkedLines(stdout: string): { reported: Map<string, Reporte
     segments.push({ id, text: pending.join("\n") });
     pending = [];
   }
-  return { reported, userOutput: other.join("\n").replace(/\s+$/, ""), segments, tail: pending.join("\n").replace(/\s+$/, "") };
+  return { reported, repeated, userOutput: other.join("\n").replace(/\s+$/, ""), segments, tail: pending.join("\n").replace(/\s+$/, "") };
 }
 
 /** True when Docker itself failed (it could not start the container, or lost its engine), which is no verdict on the user's code. */

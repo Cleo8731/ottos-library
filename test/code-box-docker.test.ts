@@ -10,8 +10,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnRunner } from "../src/core/containers/command-runner.ts";
-import { declaredTests, projectFiles, readTestOutput, runProject } from "../src/core/containers/code-tests.ts";
-import { dockerCodeChecking, makeRunTestsTool, TestRuns } from "../src/core/containers/code-tool.ts";
+import { declaredTests, projectFiles, readTestOutput, runProject, TEST_MARK } from "../src/core/containers/code-tests.ts";
+import { dockerCodeChecking, makeRunTestsTool, TestRuns, type CodeOffer } from "../src/core/containers/code-tool.ts";
 import { DockerCli, dockerCliOf, findDocker } from "../src/core/containers/docker.ts";
 import { buildCheckingContainer, localImageSize, removeContainer } from "../src/core/containers/downloads.ts";
 import { LANGUAGES, type Language } from "../src/core/containers/languages.ts";
@@ -23,6 +23,7 @@ import { entryByKey } from "../src/core/practice/store.ts";
 import { SAMPLES, SAMPLE_DATA, SAMPLE_OUTPUT } from "./helpers/code-box-samples.ts";
 import { goodVerdict, writtenRig } from "./helpers/practice-fixture.ts";
 import { tempStudy } from "./helpers/temp.ts";
+import { FakeRunner } from "./helpers/fake-docker.ts";
 
 const real = process.env["OTTO_DOCKER_TESTS"] === "1";
 const skip = !real && "set OTTO_DOCKER_TESTS=1 to run against the real Docker engine";
@@ -199,5 +200,31 @@ test("with the real engine, Python's whole path: the item writer's run_tests, th
     assert.equal((await docker.run(["ps", "--all", "--quiet", "--filter", "label=otto-sealed-run"])).stdout.trim(), "", "the container of a stopped run is removed");
   } finally {
     study.dispose();
+  }
+});
+
+test("the writer's run_tests counts a run as the finished item's check does: a program that ends with an error, or reports a test twice, does not pass", async () => {
+  const r = await writtenRig({});
+  try {
+    const db = r.f.study.db;
+    const tool = (stdout: string, exitCode: number) => {
+      const runner = new FakeRunner((c) => (c.args[0] === "run" ? { stdout, exitCode } : undefined));
+      const offer: CodeOffer = { docker: new DockerCli(runner, "docker"), languages: [{ language: "python", image: "otto-check/cd:abc", base: PYTHON_BASE, libraries: [] }] };
+      return makeRunTestsTool(offer, { db, job: "practice_writer", subject: "cd" }, new TestRuns());
+    };
+    const files = { language: "python", solution: "def add(a, b):\n    return a + b\n", testProgram: "print('tests')\n", dataFiles: [] };
+    const passed = `${TEST_MARK}\te1\tpass\t3\t3\n${TEST_MARK}\th1\tpass\t5\t5\n`;
+    const clean = await tool(passed, 0).run(files);
+    assert.equal(clean.isError, false, clean.text);
+    assert.match(clean.text, /reported 2 tests, and every one passed/);
+    const crashed = await tool(passed, 1).run(files);
+    assert.equal(crashed.isError, true);
+    assert.match(crashed.text, /ended with exit code 1, so this run does not count/);
+    assert.doesNotMatch(crashed.text, /every one passed/);
+    const twice = await tool(`${passed}${TEST_MARK}\te1\tpass\t3\t3\n`, 0).run(files);
+    assert.equal(twice.isError, true);
+    assert.match(twice.text, /e1 was reported more than once/);
+  } finally {
+    r.dispose();
   }
 });

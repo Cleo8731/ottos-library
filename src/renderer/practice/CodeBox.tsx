@@ -25,6 +25,7 @@ import { answerJudged, useJudgedHere } from "./judged.ts";
 import { summarizeRun } from "./run-summary.ts";
 import { TestResults } from "./TestResults.tsx";
 import { useKept } from "./use-kept.ts";
+import { useSaveBeforeRead } from "./flush.ts";
 import "../courses/courses.css";
 
 interface Props {
@@ -64,6 +65,9 @@ export function CodeBox({ item, onFinished }: Props): ReactElement {
   const [code, setCode] = useState(item.work.code);
   // A Run or a Submit goes on when the user leaves the problem, so the app keeps how it stands and what it gave, by the problem (lasting.ts).
   const [busy, setBusy] = useLasting<null | "run" | "submit" | "again" | "nothing">(`practice-box/${id}/busy`, null);
+  // A hint being written for this problem (ItemView.tsx keeps it under this name): the code is handed in after it, so the hint is part
+  // of the attempt it belongs to.
+  const [hinting] = useLasting<null | "hint" | "nudge">(`practice-item/${id}/help`, null);
   /** Why the last Run or Submit failed, and which press it was: only a failed Submit offers Try again (a failed Run is about the code). */
   const [problem, setProblem] = useUntilSeen<{ reason: string; how: "run" | "submit" } | null>(`practice-box/${id}/problem`, null);
   const [stuckJudge, setStuckJudge] = useLasting<string | null>(`practice-box/${id}/stuck`, item.work.judgeFailure);
@@ -83,7 +87,12 @@ export function CodeBox({ item, onFinished }: Props): ReactElement {
   /** Escape was pressed: the next Tab leaves the box instead of indenting. */
   const escaped = useRef(false);
 
-  useKept(code, item.work.code, (v) => void window.otto.savePracticeWork(id, { code: v }));
+  const keepCode = useKept(code, item.work.code, (v) => window.otto.savePracticeWork(id, { code: v }));
+  // A hint reads the saved code: what was typed a moment ago is saved first.
+  useSaveBeforeRead(id, async () => {
+    await keepCode();
+    return null;
+  });
 
   const check = useCallback(async (): Promise<CodeBoxStatus> => {
     const next = await window.otto.getPracticeCodeBox(id);
@@ -229,7 +238,7 @@ export function CodeBox({ item, onFinished }: Props): ReactElement {
 
       {/* Submit, at the right end of the bar at the bottom of the screen. */}
       <InBottomBar>
-        <WorkButton className="primary" working={busy === "submit"} workingLabel="Checking…" tick={false} disabled={working || unavailable === true || code.trim() === ""} onClick={() => void submit("submit")}>
+        <WorkButton className="primary" working={busy === "submit"} workingLabel="Checking…" tick={false} disabled={working || unavailable === true || code.trim() === "" || hinting !== null} title={hinting !== null ? "A hint is being written." : undefined} onClick={() => void submit("submit")}>
           Submit
         </WorkButton>
         {/* A failed Submit's words sit in the bar, on a line under the Submit button, so they are in view where the button is. */}

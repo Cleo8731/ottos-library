@@ -107,3 +107,29 @@ function keepWithLastWord(paragraph: Paragraph): void {
   const keep: Drawn = { type: "citeKeep", data: { hName: "span", hProperties: { className: ["cite-keep"] } }, children: kept };
   paragraph.children.push(keep as unknown as PhrasingContent);
 }
+
+/**
+ * `keepLines` keeps each line break inside a paragraph as a break, as a learner's typed work and the judge's reading of handwritten pages
+ * have them: one step a line. Markdown alone would join those lines into one. Code and maths keep their own line breaks already.
+ */
+export function keepLines() {
+  return (tree: Root): void => {
+    breakLines(tree);
+  };
+}
+
+function breakLines(node: Parent): void {
+  const next: RootContent[] = [];
+  for (const child of node.children as RootContent[]) {
+    if (child.type === "text" && child.value.includes("\n")) {
+      child.value.split("\n").forEach((part, i) => {
+        if (i > 0) next.push({ type: "break" });
+        if (part !== "") next.push({ type: "text", value: part });
+      });
+      continue;
+    }
+    if ("children" in child) breakLines(child as Parent);
+    next.push(child);
+  }
+  node.children = next as Parent["children"];
+}

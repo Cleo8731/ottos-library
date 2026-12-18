@@ -53,7 +53,9 @@ const dayLater = (r: PracticeRig, days: number): void => void (r.f.now.value = n
 const sketchItem = (like: string): Answer => ({ origin: "written", bank: null, name: null, url: null, like, insight: "Choose which kind of search fits each part.", varies: null, modelledOn: null, workspace: "paper", checks: ["judge", "ticks"] });
 
 const SIX = ["Names the parts of the service.", "Says how a request finds the right shard.", "Puts a cache in front of the index.", "Keeps the index sorted so it can be halved.", "Handles two users searching for the same name.", "Says what happens when a shard is down."];
-const designItem = (): Answer => goodItem({ statement: "Design a search service for ten million documents. State your requirements, draw the parts, and say what you would cache.", keyPoints: SIX, reference: "Split the index across shards, cache hot queries, keep each shard sorted so a halving search finds a name." });
+let designs = 0;
+// Each design names its own size, as a real writer's variant would: the app refuses a variant that copies the problem it varies.
+const designItem = (): Answer => goodItem({ statement: `Design a search service for ${10 + designs++} million documents. State your requirements, draw the parts, and say what you would cache.`, keyPoints: SIX, reference: "Split the index across shards, cache hot queries, keep each shard sorted so a halving search finds a name." });
 
 /** A judge answer for the capstone's six key points of which the first `covered` are covered. */
 const verdict6 = (covered: number, over: Answer = {}): Answer => goodVerdict({ verdicts: SIX.map((_, i) => ({ point: i + 1, covered: i < covered, why: `Reason ${i + 1}.` })), ...over });

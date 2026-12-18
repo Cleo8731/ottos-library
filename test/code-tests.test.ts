@@ -130,6 +130,7 @@ test("the marked lines are read by code, and everything else printed is the user
   assert.equal(readMarkedLines(`${mark("e1", "pass", "1", "1")}\r\n`).reported.get("e1")?.got, "1");
   // A test reported twice counts as its later line: anything the user's code printed came before the test program's own line.
   assert.equal(readMarkedLines(`${mark("e1", "pass", "1", "1")}\n${mark("e1", "fail", "1", "2")}\n`).reported.get("e1")?.passed, false);
+  assert.deepEqual(readMarkedLines(`${mark("e1", "pass", "1", "1")}\n${mark("e1", "pass", "1", "1")}\n${mark("e2", "pass", "1", "1")}\n`).repeated, ["e1"], "and is named, so a writer's test program can be sent back");
 });
 
 test("the tests are named e1, e2, ... and h1, h2, ...; a run of the examples reads only the example tests, even when the program printed the hidden ones", () => {

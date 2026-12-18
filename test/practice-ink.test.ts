@@ -2,14 +2,15 @@
 // and what it writes back, and what the result screen is given. Every model call is a fake.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import { MIGRATIONS } from "../src/core/migrations.ts";
 import { PracticeDoing } from "../src/core/practice/doing.ts";
 import { itemScreen, resultView } from "../src/core/practice/item-screen.ts";
 import { waitingItem } from "../src/core/practice/items.ts";
-import { checkJudgeOutput, type JudgeOutput } from "../src/core/practice/judge.ts";
+import { asTyped } from "../src/core/practice/item-context.ts";
+import { checkJudgeOutput, unreadWork, type JudgeOutput } from "../src/core/practice/judge.ts";
 import { entryByKey } from "../src/core/practice/store.ts";
 import { patchWork, workOf } from "../src/core/practice/work.ts";
 import { INK_PAGE, parseInk, readInk, type InkDoc } from "../src/shared/ink.ts";
@@ -252,9 +253,61 @@ test("without pages the judge's prompt and record are as they were: no read, not
 });
 
 test("a judge answer with pages but no reading is refused and asked for again; with no pages the reading is not required", () => {
-  const answer = (read: string): JudgeOutput => ({ read, reference: null, verdicts: [1, 2, 3].map((point) => ({ point, covered: true, why: "ok" })), reasons: "Fine.", yours: null, slower: false, wentWrong: "", weak: [] });
+  const answer = (read: string): JudgeOutput => ({ read, finalAnswer: null, reference: null, verdicts: [1, 2, 3].map((point) => ({ point, covered: true, why: "ok" })), reasons: "Fine.", yours: null, slower: false, wentWrong: "", weak: [] });
   const ctx = { existing: ["a", "b", "c"], mode: "judge", referenceCosts: false } as const;
   assert.deepEqual(checkJudgeOutput(answer(""), ctx), []);
   assert.deepEqual(checkJudgeOutput(answer("x"), { ...ctx, pages: true }), []);
   assert.match(checkJudgeOutput(answer("  "), { ...ctx, pages: true })[0] ?? "", /^read: /);
 });
+
+// ---- The work as it was handed in ----------------------------------------------------------------------------------------------
+
+test("typed work reaches the judge and the result screen as typed: the first line keeps its indent, and only blank lines before it go", async () => {
+  const m = await paperRig();
+  try {
+    const typed = "\n\n    x = 2\n    so 2x = 4\n  ";
+    m.d.saveWork(m.itemId, { code: typed });
+    const done = await m.d.submit(m.itemId);
+    assert.equal(done.ok, true);
+    assert.match(m.judged[0]!.prompt, /\n {4}x = 2\n {4}so 2x = 4\n/, "the indent of the first line is kept");
+    assert.doesNotMatch(m.judged[0]!.prompt, /\n\n\n {4}x = 2/, "the blank lines before it go");
+    const view = resultView(db(m.r), (done as { ok: true; attemptId: number }).attemptId)!;
+    assert.deepEqual(view.typed, { text: typed, as: "text", language: null }, "the result screen shows exactly what was handed in");
+    assert.equal(view.words, null);
+  } finally {
+    m.r.dispose();
+  }
+});
+
+test("a file of the work that cannot be read stops the judge, named, and nothing counts; with it taken off the work is judged", async () => {
+  const m = await paperRig();
+  try {
+    m.d.saveWork(m.itemId, { code: "Two lines of working." });
+    assert.equal(m.d.addImage(m.itemId, "desk.png", png(30, 30)).ok, true);
+    const lost = workOf(db(m.r), m.itemId)!.images[0]!;
+    rmSync(join(m.r.f.study.dir, lost.file));
+    const refused = await m.d.submit(m.itemId);
+    assert.equal(refused.ok, false);
+    assert.equal((refused as { reason: string }).reason, '"desk.png" could not be read. Take it off and add it again, or type that part of your work.');
+    assert.equal(m.judged.length, 0, "the judge never ran without it");
+    assert.equal(attemptsCount(m), 0, "nothing counts");
+    assert.equal(m.d.removeImage(m.itemId, lost.id).ok, true);
+    const done = await m.d.submit(m.itemId);
+    assert.equal(done.ok, true);
+    assert.equal(m.judged.length, 1);
+  } finally {
+    m.r.dispose();
+  }
+});
+
+test("unreadWork names one file or several", () => {
+  assert.equal(unreadWork(["a.png", "b.xlsx"]), 'These could not be read: "a.png", "b.xlsx". Take them off and add them again, or type that part of your work.');
+});
+
+test("asTyped drops only the blank lines before the work and the space after it", () => {
+  assert.equal(asTyped("\n \n  def f():\n    return 1\n\n"), "  def f():\n    return 1");
+  assert.equal(asTyped("one line"), "one line");
+  assert.equal(asTyped(" \n "), "");
+});
+
+const attemptsCount = (m: Made): number => (db(m.r).prepare("SELECT COUNT(*) AS n FROM practice_attempts WHERE item_id = ?").get(m.itemId) as { n: number }).n;
