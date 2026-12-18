@@ -27,6 +27,7 @@ let HeadingView: ComponentType<Record<string, unknown>>;
 let TextView: ComponentType<Record<string, unknown>>;
 let CiteMarks: ComponentType<Record<string, unknown>>;
 let LessonSources: ComponentType<Record<string, unknown>>;
+let EvidenceView: ComponentType<Record<string, unknown>>;
 let Markdown: ComponentType<Record<string, unknown>>;
 
 before(async () => {
@@ -45,6 +46,7 @@ before(async () => {
   const cites = await r.load<{ CiteMarks: typeof CiteMarks; LessonSources: typeof LessonSources }>("src/renderer/learn/Cites.tsx");
   CiteMarks = cites.CiteMarks;
   LessonSources = cites.LessonSources;
+  EvidenceView = (await r.load<{ EvidenceView: typeof EvidenceView }>("src/renderer/evidence/EvidencePanel.tsx")).EvidenceView;
   Markdown = (await r.load<{ LessonMarkdown: typeof Markdown }>("src/renderer/learn/LessonMarkdown.tsx")).LessonMarkdown;
 });
 after(async () => {
@@ -264,47 +266,60 @@ test("an untitled step before titled ones gets no number, so the titles count fr
 test("a source excerpt is the quoted words, in italic, with the source's number in its label", () => {
   const html = render(Excerpt, { claim: { note: "cd-05", claim: "c2" }, index });
   assert.match(html, /<p class="quote-label">From the source <span class="cites"><sup class="cite-ref"><button[^>]*>\[1\]<\/button><\/sup><\/span><\/p>/);
-  assert.match(html, /<p class="lesson-quote">Each step halves the range\.<\/p>/);
+  assert.match(html, /<div class="lesson-quote"><p>Each step halves the range\.<\/p><\/div>/);
   // A claim that is not among the lesson's citations shows nothing.
   assert.equal(render(Excerpt, { claim: { note: "cd-05", claim: "c9" }, index }), "");
 });
 
-const marks = (source: Parameters<typeof citesOf>[0], over: Record<string, unknown> = {}): string => render(CiteMarks, { cites: citesOf(source, index), ...over });
+const marks = (source: Parameters<typeof citesOf>[0]): string => render(CiteMarks, { cites: citesOf(source, index) });
+/** What the first mark for `source` opens, drawn as the panel draws it. */
+const panelOf = (source: Parameters<typeof citesOf>[0], within: CiteIndex = index): string => render(EvidenceView, { cite: citesOf(source, within)[0] });
 
-test("a claim's number opens a pop-up with the source's name and the passage; [calc] and [?] have pop-ups too", () => {
+test("a claim's number opens a panel with the source's name, its words with the quote marked, and the note's sentence behind a fold", () => {
   const note = marks({ type: "note", refs: [{ note: "cd-05", claim: "c1" }] });
-  assert.match(note, /<button[^>]*aria-label="\[1\] web-01"[^>]*>\[1\]<\/button>/);
-  assert.doesNotMatch(note, /class="passage"|role="tooltip"/, "the pop-up shows only on hover or focus");
-  const open = marks({ type: "note", refs: [{ note: "cd-05", claim: "c1" }] }, { startOpen: true });
-  assert.match(open, /role="tooltip"/);
-  assert.match(open, /<b class="cite-pop-title">\[1\] web-01<\/b>/);
+  assert.match(note, /<button[^>]*data-basis="source"[^>]*aria-label="\[1\] web-01"[^>]*aria-expanded="false"[^>]*>\[1\]<\/button>/);
+  assert.doesNotMatch(note, /evidence-panel/, "the panel opens only on hover, focus or a press");
+  const open = panelOf({ type: "note", refs: [{ note: "cd-05", claim: "c1" }] });
+  assert.match(open, /<p class="evidence-title" id="evidence-head"><span class="evidence-number">\[1\] <\/span>web-01<\/p>/);
   assert.match(open, /<mark>Binary search finds a value in a sorted array\.<\/mark>/);
-  const computed = marks({ type: "computed", how: "2 + 2 = 4" }, { startOpen: true });
-  assert.match(computed, />\[calc\]<\/button>/);
+  assert.match(open, /<details class="evidence-from-note"><summary[^>]*>.*In your note: <button type="button" class="link-button">Binary search<\/button>/);
+  assert.doesNotMatch(open, /does not hold these words/);
+});
+
+test("[calc] and [?] open panels that say what the line rests on", () => {
+  assert.match(marks({ type: "computed", how: "2 + 2 = 4" }), /data-basis="calc"[^>]*>\[calc\]<\/button>/);
+  const computed = panelOf({ type: "computed", how: "2 + 2 = 4" });
   assert.match(computed, /Worked out in this lesson/);
   assert.match(computed, /2 \+ 2 = 4/);
-  const beyond = marks({ type: "beyond" }, { startOpen: true });
-  assert.match(beyond, />\[\?\]<\/button>/);
-  assert.match(beyond, /From the Teacher&#x27;s own knowledge, not from your notes/);
+  assert.match(marks({ type: "beyond" }), /data-basis="beyond"[^>]*>\[\?\]<\/button>/);
+  assert.match(panelOf({ type: "beyond" }), /From the lesson writer&#x27;s own knowledge\./);
 });
 
-test("a note cited by its own words is a numbered source named by the note's title", () => {
-  const withNote: Lesson = { ...lesson, noteTitles: { "cd-05": "Binary search" }, blocks: [...lesson.blocks, { kind: "text", text: "The note's own explanation.", source: { type: "note-text", note: "cd-05" } }] };
+test("a note cited by its own words is a numbered source named by the note's title, and its panel shows the words the line rests on", () => {
+  const words = "Binary search halves the range at each step.";
+  const withNote: Lesson = {
+    ...lesson,
+    noteTitles: { "cd-05": "Binary search" },
+    blocks: [...lesson.blocks, { kind: "text", text: "The note's own explanation.", source: { type: "note-text", note: "cd-05", words } }],
+  };
   const withIndex = buildCiteIndex(withNote);
-  const html = r.html(createElement(CiteMarks, { cites: citesOf({ type: "note-text", note: "cd-05" }, withIndex), startOpen: true }));
-  assert.match(html, />\[2\]<\/button>/, "web-01 is [1], the note is [2]");
-  assert.match(html, /<b class="cite-pop-title">\[2\] Your note: Binary search<\/b>/);
+  const source = { type: "note-text" as const, note: "cd-05", words };
+  assert.match(r.html(createElement(CiteMarks, { cites: citesOf(source, withIndex) })), />\[2\]<\/button>/, "web-01 is [1], the note is [2]");
+  const open = panelOf(source, withIndex);
+  assert.match(open, /<span class="evidence-number">\[2\] <\/span>Your note: <button type="button" class="link-button">Binary search<\/button>/);
+  assert.match(open, /Binary search halves the range at each step\./);
+  assert.match(open, /The note&#x27;s own words, with no source behind them\./);
   assert.deepEqual(withIndex.sources.map((s) => [s.n, s.title]), [[1, "web-01"], [2, "Your note: Binary search"]]);
   const list = r.html(createElement(LessonSources, { index: withIndex }));
-  assert.match(list, /<li>Your note: Binary search, the note&#x27;s own words<\/li>/);
+  assert.match(list, /<li>Your note: <button type="button" class="link-button">Binary search<\/button><\/li>/);
 });
 
-test("claims of one source show their number once, and its pop-up holds every passage", () => {
+test("claims of one source show their number once, and its panel joins quotes from one paragraph into one passage", () => {
   const source = { type: "note" as const, refs: [{ note: "cd-05", claim: "c1" }, { note: "cd-05", claim: "c2" }] };
-  const closed = marks(source);
-  assert.equal((closed.match(/<button/g) ?? []).length, 1);
-  const open = marks(source, { startOpen: true });
-  assert.equal((open.match(/class="passage"/g) ?? []).length, 2);
+  assert.equal((marks(source).match(/<button/g) ?? []).length, 1);
+  const open = panelOf(source);
+  assert.equal((open.match(/class="source-passage"/g) ?? []).length, 1);
+  assert.equal((open.match(/<mark>/g) ?? []).length, 2);
 });
 
 test("the numbers go by the first appearance of each source over the whole lesson, so a source keeps its number", () => {
@@ -322,9 +337,9 @@ test("the numbers go by the first appearance of each source over the whole lesso
 });
 
 test("a citation the lesson did not keep still shows a plain mark, not a broken one", () => {
-  const html = marks({ type: "note", refs: [{ note: "cd-77", claim: "c1" }] }, { startOpen: true });
-  assert.match(html, />\[cd-77 c1\]<\/button>/);
-  assert.match(html, /Source not kept/);
+  const source = { type: "note" as const, refs: [{ note: "cd-77", claim: "c1" }] };
+  assert.match(marks(source), /aria-label="Source not kept"[^>]*>\[•\]<\/button>/);
+  assert.match(panelOf(source), /This lesson did not keep where this line comes from\./);
 });
 
 test("a question that is answered ends with \"Answer from [1]\", and it is labelled with its place", () => {
@@ -335,13 +350,14 @@ test("a question that is answered ends with \"Answer from [1]\", and it is label
 
 test("the Sources list numbers each source once, and there is none when the lesson cites nothing numbered", () => {
   const html = r.html(createElement(LessonSources, { index }));
-  assert.match(html, /<h2 class="lesson-sources-title">Sources<\/h2>/);
+  assert.match(html, /<h2 class="lesson-sources-title with-tip">Sources<span class="help-tip"/);
+  assert.match(html, /\[calc\] marks a line worked out in the lesson/);
   assert.equal((html.match(/<li>/g) ?? []).length, 1);
   assert.equal(r.html(createElement(LessonSources, { index: buildCiteIndex({ ...lesson, blocks: [{ kind: "text", text: "x", source: { type: "beyond" } }], citations: {} }) })), "");
-  // It ends the lesson: it shows once every block is on the page, and not before.
-  assert.doesNotMatch(render(LessonBody, { lesson, answers: {}, onAnswer: noop }), /lesson-sources/);
+  // It ends the lesson: it shows once the lesson is finished, and not before.
   const all: Answers = { q1: { kind: "idk" }, q2: { kind: "idk" }, q3: { kind: "idk" } };
-  assert.match(render(LessonBody, { lesson, answers: all, onAnswer: noop }), /lesson-sources/);
+  assert.doesNotMatch(render(LessonBody, { lesson, answers: all, onAnswer: noop, finished: false }), /lesson-sources/);
+  assert.match(render(LessonBody, { lesson, answers: all, onAnswer: noop, finished: true }), /lesson-sources/);
 });
 
 test("the lesson's head names the win and, when there is one, the goal line", () => {

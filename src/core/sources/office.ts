@@ -54,7 +54,7 @@ export function zipEntries(bytes: Uint8Array, want: (name: string) => boolean): 
 // ---- XML, read with patterns: Office's parts are machine-written, one element shape each ----------------------------------------------
 
 /** XML's escapes turned back into characters. */
-function unescapeXml(s: string): string {
+export function unescapeXml(s: string): string {
   return s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, e: string) => {
     const lower = e.toLowerCase();
     if (lower.startsWith("#x")) return String.fromCodePoint(parseInt(lower.slice(2), 16));

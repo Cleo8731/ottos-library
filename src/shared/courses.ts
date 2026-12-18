@@ -617,7 +617,23 @@ export interface ClaimDetail {
   /** True when the writer marked the claim because trustworthy sources disagree (M33.1). */
   disputed: boolean;
   basis:
-    | { kind: "quote"; sourceName: string; title: string; url: string; before: string; quote: string; after: string; page: number | null }
+    | {
+        kind: "quote";
+        /** The saved source's id, for its reference and the section the quote stands in. */
+        sourceId: string;
+        sourceName: string;
+        title: string;
+        url: string;
+        before: string;
+        quote: string;
+        after: string;
+        /** Whether the saved text goes on past what `before` and `after` hold. */
+        cutBefore: boolean;
+        cutAfter: boolean;
+        /** False when the saved source does not hold the quote: `quote` is then the writer's words, shown alone. */
+        found: boolean;
+        page: number | null;
+      }
     | { kind: "computed"; detail: string }
     | { kind: "reasoned"; from: { id: string; sentence: string }[] };
 }

@@ -27,9 +27,8 @@ import type { LadderOfferPlace } from "../../shared/practice.ts";
 import { aheadPicks, isEligibleNew, nextAfterFinish } from "../../shared/learn-next.ts";
 import { noteHash, readClaims, readSourceText } from "./claims-io.ts";
 import { deepestTaught, type Taught } from "./taught.ts";
-import { SourceStore } from "../sources/store.ts";
+import { sourceFactsFor } from "./source-facts.ts";
 import { openCodeTool, withCodeRules, type CodeChecking } from "../containers/code-tool.ts";
-import type { SourceName } from "../../shared/claim-marks.ts";
 import { lessonLearner, type LessonLearner } from "./learner-context.ts";
 import { deepestLens, isDeeper, lensesOf, type Lens } from "../librarian/lenses.ts";
 import { notePlaces, placesIn, type NotePlace } from "../librarian/sections.ts";
@@ -473,26 +472,14 @@ export class LessonService {
       const context = prerequisite === null ? null : noteContext(prerequisite);
       if (context !== null) cited.set(id, context);
     }
-    const store = new SourceStore(studyDir);
-    const sourceNames: Record<string, SourceName> = {};
-    const sourceTitles: Record<string, string> = {};
-    for (const context of cited.values()) {
-      for (const source of context.sources) {
-        const record = store.record(source.id);
-        if (record !== null) {
-          sourceNames[source.id] = { short: record.short, kind: record.kind };
-          sourceTitles[source.id] = record.title;
-        }
-      }
-    }
+    const facts = sourceFactsFor(studyDir, cited.values());
     const lens = this.lensFor(noteId);
     const earlier = lens === undefined ? undefined : this.earlierFor(noteId, lens.depth);
     return {
       concept,
       notes: cited,
       readSource: (sourceId) => readSourceText(studyDir, sourceId),
-      sourceNames,
-      sourceTitles,
+      ...facts,
       ...(lens === undefined ? {} : { lens }),
       ...(earlier === undefined ? {} : { earlier }),
     };

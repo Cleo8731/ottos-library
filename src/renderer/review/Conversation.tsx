@@ -285,7 +285,7 @@ export function ConversationScreen({ name, mode, activity, title, footer, conver
         lead={conversation.intro ?? <MarkedUnclear ticked={conversation.ticked} />}
         tools={<ModelMenu job="probe" lead="Teacher:" note="A change applies from the Teacher's next turn. It is the same setting as Probing conversation in Settings." />}
       />
-      <section className="conversation" aria-label="The conversation">
+      <section className="conversation" aria-label="The conversation" data-evidence-column>
         <ol className="turns">
           {past.map((t) => (
             <PastTurn key={t.number} turn={t} />

@@ -76,8 +76,8 @@ function slotClass(block: LessonBlock): string {
   return block.level === 2 ? "lesson-slot subheading-slot" : "lesson-slot heading-slot";
 }
 
-/** The blocks the page shows now: up to and including the first question not yet done. */
-export function LessonBody(props: BodyProps) {
+/** The blocks the page shows now: up to and including the first question not yet done; `finished` adds the Sources list under them. */
+export function LessonBody({ finished, ...props }: BodyProps & { finished: boolean }) {
   const { lesson, answers } = props;
   const shown = lesson.blocks.slice(0, visibleBlockCount(lesson.blocks, answers));
   // The numbers go by the whole lesson, so a source keeps its number as more of the page appears.
@@ -89,7 +89,7 @@ export function LessonBody(props: BodyProps) {
           <BlockView block={block} index={index} {...props} />
         </div>
       ))}
-      {shown.length === lesson.blocks.length && <LessonSources index={index} />}
+      {finished && <LessonSources index={index} />}
     </div>
   );
 }
@@ -212,7 +212,7 @@ export function LessonFrame({ name, lesson, byline, depth = null, answers, onAns
             <Outline landmarks={landmarks} active={active} onGo={go} />
           </aside>
         )}
-        <div className="lesson-column">
+        <div className="lesson-column" data-evidence-column>
           {folded && (
             <div className="lesson-fold">
               <div className="lesson-fold-progress">{meter}</div>
@@ -224,7 +224,7 @@ export function LessonFrame({ name, lesson, byline, depth = null, answers, onAns
           )}
           {where}
           <LessonHeader lesson={lesson} byline={byline} depth={depth} />
-          <LessonBody name={name} lesson={lesson} answers={answers} onAnswer={onAnswer} />
+          <LessonBody name={name} lesson={lesson} answers={answers} onAnswer={onAnswer} finished={endShown} />
           {endShown && (
             <div className="lesson-end" id={FINISH_ANCHOR}>
               {end}

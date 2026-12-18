@@ -1,14 +1,13 @@
 // Writing one concept's Review question from the study record and keeping it: the pieces of
 // this build put together (gather the input, write with the model, check, store). The queue that
 // calls this for each due concept, and its triggers, is queue.ts.
-import type { SourceName } from "../../shared/claim-marks.ts";
 import type { ReviewWriterInput } from "../../shared/review.ts";
 import type { CallDeps, CallOutcome } from "../calls/call.ts";
 import type { Outage } from "../calls/outage.ts";
 import type { Clock } from "../clock.ts";
 import { systemClock } from "../clock.ts";
 import { logEvent } from "../events.ts";
-import { SourceStore } from "../sources/store.ts";
+import { sourceFactsFor } from "../teach/source-facts.ts";
 import { noteHash, readSourceText } from "../teach/claims-io.ts";
 import { writeReviewQuestion, type SourceAccess } from "./questions.ts";
 import { saveReviewQuestion } from "./question-store.ts";
@@ -18,19 +17,7 @@ import type { TextFigures } from "../figures/figures.ts";
 
 /** The saved sources' text and names, for the passages the key cites. */
 export function sourceAccessFor(studyDir: string, input: ReviewWriterInput): SourceAccess {
-  const store = new SourceStore(studyDir);
-  const sourceNames: Record<string, SourceName> = {};
-  const sourceTitles: Record<string, string> = {};
-  for (const note of [input.concept, ...input.prerequisites, ...input.linkedFull]) {
-    for (const source of note.sources) {
-      const record = store.record(source.id);
-      if (record !== null) {
-        sourceNames[source.id] = { short: record.short, kind: record.kind };
-        sourceTitles[source.id] = record.title;
-      }
-    }
-  }
-  return { readSource: (id) => readSourceText(studyDir, id), sourceNames, sourceTitles };
+  return { readSource: (id) => readSourceText(studyDir, id), ...sourceFactsFor(studyDir, [input.concept, ...input.prerequisites, ...input.linkedFull]) };
 }
 
 /** On a failure, `outcome` and `outage` are the call layer's, so the queue can tell a dropped connection from a refusal and an outage from both; a note that could not be read has neither. */

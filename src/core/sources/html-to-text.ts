@@ -44,6 +44,9 @@ function rawText(n: Node): string {
   return childrenOf(n).map(rawText).join("");
 }
 
+/** The text of a link that only marks a place on its page: a chain, a pilcrow or a hash, alone. */
+const PLACE_MARK = /^\s*(?:\u{1F517}|¶|#)\s*$/u;
+
 function dropped(el: Element): boolean {
   // A script that holds a formula is kept; every other script is dropped.
   if (el.tagName === "script") return !/^math\/tex/.test(attr(el, "type") ?? "");
@@ -55,6 +58,8 @@ function dropped(el: Element): boolean {
   // Page furniture that sites share: Wikipedia's edit links and numbered citations.
   if (cls.includes("mw-editsection") || cls.includes("noprint")) return true;
   if (el.tagName === "sup" && cls.includes("reference")) return true;
+  // A link to its own place on the page, shown as a mark such as a chain or a pilcrow (textbooks put one after every paragraph).
+  if (el.tagName === "a" && (cls.includes("permalink") || cls.includes("headerlink") || PLACE_MARK.test(rawText(el)))) return true;
   // A rendered formula shows twice: for the eye, and as markup. The text keeps the markup.
   if (cls.includes("katex-html")) return true;
   return false;

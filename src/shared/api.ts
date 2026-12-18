@@ -20,7 +20,7 @@ import type { PracticeConversationApi } from "./practice-conversation.ts";
 import type { PracticeItemApi } from "./practice-item.ts";
 import type { PracticeListsApi } from "./practice-lists.ts";
 import type { PracticeScheduleApi } from "./practice-schedule.ts";
-import type { FinishLessonResult, HistoryEntry, KeptLessonView, LearnEvent, LearnList, LearnOutline, OpenLessonResult, WriteLessonResult } from "./learn.ts";
+import type { FinishLessonResult, HistoryEntry, KeptLessonView, LearnEvent, LearnList, LearnOutline, OpenLessonResult, SourceFacts, WriteLessonResult } from "./learn.ts";
 import type { Answers } from "./lesson.ts";
 import type { ReviewApi } from "./review-session.ts";
 import type { SettingsApi } from "./settings.ts";
@@ -97,6 +97,10 @@ export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, Timetable
   openKeptLesson(lessonId: number): Promise<KeptLessonView | null>;
   /** Learn: one unit of a finished re-teach, to read again as it was shown; null when there is none. No model call. */
   openKeptReteach(reteachId: number, unit: number): Promise<KeptLessonView | null>;
+  /** A citation's saved sources: what a reference gives of each and where it opens, by id; null for an id the store does not have. */
+  getSourceFacts(sourceIds: string[]): Promise<Record<string, SourceFacts | null>>;
+  /** The section of a saved source each quote stands in, outermost heading first, in the order asked; null where the text does not hold the quote. */
+  getSourceSections(sourceId: string, quotes: { text: string; page?: number }[]): Promise<(string[] | null)[]>;
   /** Learn: progress while lessons are written. Returns a function that stops listening. */
   onLearnEvent(listener: (event: LearnEvent) => void): () => void;
 }
@@ -126,4 +130,6 @@ export const CHANNELS = {
   getLearnHistory: "otto:get-learn-history",
   openKeptLesson: "otto:open-kept-lesson",
   openKeptReteach: "otto:open-kept-reteach",
+  getSourceFacts: "otto:get-source-facts",
+  getSourceSections: "otto:get-source-sections",
 } as const;

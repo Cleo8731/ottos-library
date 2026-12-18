@@ -11,6 +11,7 @@
 import * as z from "zod/v4";
 import { claimSpans, usableClaimIds, type Claim, type ClaimsFile } from "../../shared/claims.ts";
 import {
+  PASSAGE_CONTEXT,
   citationKey,
   type Citation,
   type ClaimRef,
@@ -26,7 +27,7 @@ import type { Depth } from "../../shared/courses.ts";
 import { defineShape } from "../calls/output-shape.ts";
 import { NO_FIGURES, askProblems, figureAsksSchema, type FigureChoices } from "../figures/asks.ts";
 import { lessonFigurePlaces } from "./lesson-figures.ts";
-import { locateQuote } from "../sources/quote.ts";
+import { locateQuoteOn } from "../sources/quote.ts";
 import { CHECKED_FIELD_HELP, checkedClaimProblem, type CodeRuns } from "../containers/code-tool.ts";
 import { claimMarks, type SourceName } from "../../shared/claim-marks.ts";
 
@@ -122,7 +123,14 @@ function buildSchemas(withChecked: boolean) {
   const source = z
     .discriminatedUnion("type", [
       z.object({ type: z.literal("note"), refs: z.array(claimRef).min(1).describe("The claims of the notes this line states.") }),
-      z.object({ type: z.literal("note-text"), note: z.string().describe("The id of the note whose own unmarked sentences (no anchor) this line rests on.") }),
+      z.object({
+        type: z.literal("note-text"),
+        note: z.string().describe("The id of the note whose own unmarked sentences (no anchor) this line rests on."),
+        words: z
+          .string()
+          .optional()
+          .describe("The note's own sentence, or the few sentences, this line rests on, copied exactly from the note without the anchors. The user sees them beside the line."),
+      }),
       computed,
       z.object({ type: z.literal("beyond") }),
     ])
@@ -284,6 +292,8 @@ export interface LessonContext {
   sourceNames?: Readonly<Record<string, SourceName>>;
   /** The saved sources' titles, for the lesson's Sources list; a source missing here is listed by its short name. */
   sourceTitles?: Readonly<Record<string, string>>;
+  /** The web addresses of the saved sources that are web pages, so a citation can open its page. */
+  sourceUrls?: Readonly<Record<string, string>>;
   /** Which figures the lesson may use: whether a new one can be drawn, and the notes' drawn ones. Without it, none. */
   figures?: FigureChoices;
   /** For a lesson that goes deeper: the user's finished lesson on the note, which taught it at a lower depth. */
@@ -541,7 +551,7 @@ export function toSource(s: TeacherSource): LessonSource {
     case "note":
       return { type: "note", refs: s.refs.map((r) => ({ note: r.note, claim: r.claim })) };
     case "note-text":
-      return { type: "note-text", note: s.note };
+      return { type: "note-text", note: s.note, ...(s.words === undefined || s.words.trim() === "" ? {} : { words: s.words.trim() }) };
     case "computed":
       return { type: "computed", how: s.how, ...(s.checked === true ? { checked: true as const } : {}) };
     case "beyond":
@@ -549,12 +559,22 @@ export function toSource(s: TeacherSource): LessonSource {
   }
 }
 
+/**
+ * The source with the note's own words kept only when the note holds them (compared as `looksLike` compares, with the anchors
+ * taken out), so a line never shows words its note does not have.
+ */
+export function keepNoteWords(s: LessonSource, notes: ReadonlyMap<string, NoteContext>): LessonSource {
+  if (s.type !== "note-text" || s.words === undefined) return s;
+  const body = notes.get(s.note)?.body;
+  const words = looksLike(s.words);
+  const holds = body !== undefined && words !== "" && looksLike(body.replace(/⟦c\d+⟧/g, "")).includes(words);
+  return holds ? s : { type: "note-text", note: s.note };
+}
+
 export function refsOf(s: LessonSource): ClaimRef[] {
   return s.type === "note" ? s.refs : [];
 }
 
-/** Characters of the saved source kept on each side of a quoted passage. */
-const PASSAGE_CONTEXT = 360;
 
 export function citationFor(ref: ClaimRef, ctx: LessonContext): Citation {
   const note = ctx.notes.get(ref.note) as NoteContext;
@@ -570,11 +590,22 @@ export function citationFor(ref: ClaimRef, ctx: LessonContext): Citation {
   const mark = claimMarks(note.claims, { ...names, ...ctx.sourceNames }).find((m) => m.id === claim.id)?.text ?? "";
   const basis = claim.basis;
   if (basis.kind === "computed") return { ...base, mark, basis: "computed", detail: basis.detail };
-  if (basis.kind === "reasoned") return { ...base, mark, basis: "reasoned", from: basis.from };
+  if (basis.kind === "reasoned") {
+    // The premises as the note states them now, so the lesson keeps what its reasoning rested on even after the note changes.
+    const spans = claimSpans(note.body);
+    const premises = basis.from.flatMap((id) => {
+      const s = spans.find((x) => x.id === id);
+      return s === undefined ? [] : [{ claim: id, sentence: note.body.slice(s.start, s.anchorStart).trim() }];
+    });
+    return { ...base, mark, basis: "reasoned", from: basis.from, premises };
+  }
   const saved = ctx.readSource(basis.source);
-  // The text around the quote, found by its words; when the saved text does not hold the quote, only the quote as given is shown.
-  const found = saved === null ? null : locateQuote(saved, basis.quote);
+  // The text around the quote, found by its words (on the claim's page of a PDF); when the saved text does not hold the quote, only
+  // the quote as given is shown.
+  const found = saved === null ? null : locateQuoteOn(saved, basis.quote, basis.page);
   const title = ctx.sourceTitles?.[basis.source]?.trim() ?? "";
+  const url = ctx.sourceUrls?.[basis.source]?.trim() ?? "";
+  const kind = ctx.sourceNames?.[basis.source]?.kind;
   const quote = {
     sourceId: basis.source,
     ...(title === "" ? {} : { sourceTitle: title }),
@@ -582,6 +613,10 @@ export function citationFor(ref: ClaimRef, ctx: LessonContext): Citation {
     before: saved !== null && found !== null ? saved.slice(Math.max(0, found.start - PASSAGE_CONTEXT), found.start) : "",
     after: saved !== null && found !== null ? saved.slice(found.end, found.end + PASSAGE_CONTEXT) : "",
     ...(basis.page === undefined ? {} : { page: basis.page }),
+    ...(url === "" ? {} : { url }),
+    ...(kind === undefined ? {} : { kind }),
+    ...(found === null ? {} : { at: found.start }),
+    found: found !== null,
   };
   return { ...base, mark, basis: "quote", quote };
 }
@@ -589,25 +624,27 @@ export function citationFor(ref: ClaimRef, ctx: LessonContext): Citation {
 /** The lesson as it will be shown and saved. The Teacher's output must have passed `checkLesson`. */
 export function buildLesson(out: TeacherLesson, ctx: LessonContext): Lesson {
   let questionNumber = 0;
+  const sourceOf = (s: TeacherSource): LessonSource => keepNoteWords(toSource(s), ctx.notes);
   const blocks: LessonBlock[] = out.blocks.map((b: TeacherBlock): LessonBlock => {
     switch (b.kind) {
       case "text":
-        return { kind: "text", text: b.text, source: toSource(b.source), ...(b.role === undefined ? {} : { role: b.role }), ...(b.title === undefined ? {} : { title: b.title.trim() }) };
+        return { kind: "text", text: b.text, source: sourceOf(b.source), ...(b.role === undefined ? {} : { role: b.role }), ...(b.title === undefined ? {} : { title: b.title.trim() }) };
       case "heading":
         return { kind: "heading", text: b.text.trim(), ...(b.level === 2 ? { level: 2 as const } : {}) };
       case "example":
         return {
           kind: "example",
           title: b.title,
-          steps: b.steps.map((s) => ({ text: s.text, source: toSource(s.source), ...(s.title === undefined ? {} : { title: s.title.trim() }) })),
+          steps: b.steps.map((s) => ({ text: s.text, source: sourceOf(s.source), ...(s.title === undefined ? {} : { title: s.title.trim() }) })),
         };
       case "reveal":
-        return { kind: "reveal", prompt: b.prompt, answer: { text: b.answer.text, source: toSource(b.answer.source) } };
+        return { kind: "reveal", prompt: b.prompt, answer: { text: b.answer.text, source: sourceOf(b.answer.source) } };
       case "excerpt":
         return { kind: "excerpt", ref: { note: b.note, claim: b.claim } };
       case "question":
         questionNumber += 1;
-        return { kind: "question", question: buildQuestion(b, `q${questionNumber}`, ctx.concept.id) };
+        const question = buildQuestion(b, `q${questionNumber}`, ctx.concept.id);
+        return { kind: "question", question: { ...question, source: keepNoteWords(question.source, ctx.notes) } };
     }
   });
 

@@ -825,39 +825,39 @@ body::before {
 /* A box that scrolls a table by itself (a tab's box, a table in a window over the app) gives its bar a lane of its own, as a
    table gives a column (the user, 2026-12-14). A line of a box's outline strength parts the lane from the rows, from the
    box's top border to its bottom one, and the bar runs inside the lane, a little in from its ends. */
-:is(.plan-box, .window-scroll, .learn-scroll)::-webkit-scrollbar {
+:is(.plan-box, .window-scroll, .learn-scroll, .evidence-scroll)::-webkit-scrollbar {
   width: 14px;
   height: 14px;
 }
 
-:is(.plan-box, .window-scroll, .learn-scroll)::-webkit-scrollbar:vertical {
+:is(.plan-box, .window-scroll, .learn-scroll, .evidence-scroll)::-webkit-scrollbar:vertical {
   background: linear-gradient(to right, var(--edge) 1px, transparent 1px);
 }
 
-:is(.plan-box, .window-scroll, .learn-scroll)::-webkit-scrollbar:horizontal {
+:is(.plan-box, .window-scroll, .learn-scroll, .evidence-scroll)::-webkit-scrollbar:horizontal {
   background: linear-gradient(to bottom, var(--edge) 1px, transparent 1px);
 }
 
-:is(.plan-box, .window-scroll, .learn-scroll)::-webkit-scrollbar-corner {
+:is(.plan-box, .window-scroll, .learn-scroll, .evidence-scroll)::-webkit-scrollbar-corner {
   background:
     linear-gradient(to right, var(--edge) 1px, transparent 1px),
     linear-gradient(to bottom, var(--edge) 1px, transparent 1px);
 }
 
 /* The thumb is set one pixel further from the lane's line than from the box's edge, so it stands in the middle of the lane. */
-:is(.plan-box, .window-scroll, .learn-scroll)::-webkit-scrollbar-thumb:vertical {
+:is(.plan-box, .window-scroll, .learn-scroll, .evidence-scroll)::-webkit-scrollbar-thumb:vertical {
   border-width: 3px 3px 3px 4px;
 }
 
-:is(.plan-box, .window-scroll, .learn-scroll)::-webkit-scrollbar-thumb:horizontal {
+:is(.plan-box, .window-scroll, .learn-scroll, .evidence-scroll)::-webkit-scrollbar-thumb:horizontal {
   border-width: 4px 3px 3px;
 }
 
-:is(.plan-box, .window-scroll, .learn-scroll)::-webkit-scrollbar-track:vertical {
+:is(.plan-box, .window-scroll, .learn-scroll, .evidence-scroll)::-webkit-scrollbar-track:vertical {
   margin-block: var(--s1);
 }
 
-:is(.plan-box, .window-scroll, .learn-scroll)::-webkit-scrollbar-track:horizontal {
+:is(.plan-box, .window-scroll, .learn-scroll, .evidence-scroll)::-webkit-scrollbar-track:horizontal {
   margin-inline: var(--s1);
 }
 
@@ -2345,7 +2345,7 @@ input[type="radio"]:disabled:checked {
 /* ---- Citation numbers: the reading cue ----
    A small number after the text a source backs: the Library's superscript (a note's source number,
    .claim-ref) and a lesson's [1], [2], [calc] and [?] (.cite-ref) look the same. The number is a button; the
-   note reader opens a claim panel on a press and a lesson shows a pop-up on hover or focus. A sentence with no
+   note reader opens a claim panel on a press and a lesson's mark opens its evidence panel. A sentence with no
    number is the writer's own; a disputed claim carries a visible mark (.disputed-mark, in the reader). */
 .cite-ref,
 .claim-ref {
@@ -2376,6 +2376,7 @@ input[type="radio"]:disabled:checked {
 
 .cite-ref button:hover,
 .cite-ref button:focus-visible,
+.cite-ref button[aria-expanded="true"],
 .claim-ref button:hover,
 .claim-ref button[aria-pressed="true"] {
   /* The number's own colour at 16%, so the number keeps 4.5 to 1 contrast or better on it in both themes. */

@@ -35,6 +35,15 @@ test("the converter keeps headings, lists, a table, a code block and a formula, 
   for (const gone of ["Menu", "Copyright", "alert", "garbled copy", "p{}"]) assert.ok(!text.includes(gone), `${gone} is dropped`);
 });
 
+test("a link that only marks its own place on the page (a chain, a pilcrow, a hash) is dropped; a real link's words stay", () => {
+  const page = `<html><body><main><h3>Activity 1.3.4 <a class="permalink" href="#a">🔗</a></h3>
+<p>Row operations keep the solutions. <a href="#p1">¶</a> <a href="#p2" class="headerlink">link</a> See <a href="/more">the next section</a>.</p></main></body></html>`;
+  const { text } = htmlToText(page);
+  assert.match(text, /^### Activity 1\.3\.4$/m);
+  assert.match(text, /Row operations keep the solutions\. See the next section\./);
+  for (const gone of ["🔗", "¶", "link See"]) assert.ok(!text.includes(gone), `${gone} is dropped`);
+});
+
 test("a quote is located with whitespace normalised, and only then", () => {
   const text = "Each step halves\nthe  range, so it is fast.\n\nThe next paragraph.";
   const found = locateQuote(text, "halves the range, so");

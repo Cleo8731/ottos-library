@@ -1,0 +1,255 @@
+/* ---- What a citation opens (EvidencePanel.tsx) ----
+   A pop-up in the top layer, placed by the script against its mark. Its head (the source's name and Close) stays put and its body
+   scrolls in a lane of its own (styles.css). The source's words are study text in the reading face, set in a box that parts them
+   from the panel's own words; the quoted ones are marked as the Library's claim panel marks them. */
+
+.evidence-panel {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  color: var(--ink);
+  font: 400 var(--fs-2) / 1.45 var(--sans);
+  text-align: left;
+}
+
+/* Only while it is shown: a popover that is not open is hidden by the browser's own rule, which this must not undo. */
+/* Opened from the keyboard the panel takes the focus, so Tab goes on to its links and Close; it is not a control, so it draws no ring. */
+.evidence-panel:focus-visible {
+  outline: none;
+}
+
+.evidence-panel:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+.evidence-head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--edge);
+}
+
+/* The source's name is the panel's name: a sub-heading, never smaller than the passage under it. */
+.evidence-title {
+  margin: 0;
+  font: var(--sub-heading);
+}
+
+.evidence-number {
+  color: var(--cite-ink);
+}
+
+/* The source's name as a link keeps the heading's weight (the link rule at the end of this file sets 500). */
+.evidence-head .evidence-title .link-button {
+  font-weight: inherit;
+}
+
+/* The page is the less important half of the line. */
+.evidence-where {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.evidence-head .quiet {
+  flex: none;
+}
+
+.evidence-heading {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* The source's reference under its name: the facts a citation gives, quieter than the name. */
+.evidence-reference {
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  line-height: 1.4;
+}
+
+/* One fact of a reference: a wrapped line breaks between facts, and inside one only when it is longer than a whole line. */
+.reference-part {
+  display: inline-block;
+  max-width: 100%;
+}
+
+/* Where in the source a passage stands, above it: the headings it is under. */
+.evidence-section {
+  margin: 0 0 calc(var(--s1) - var(--s2));
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.evidence-section p {
+  margin: 0;
+}
+
+.evidence-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.evidence-body {
+  display: grid;
+  gap: var(--s4);
+  padding: var(--s3) var(--s4) var(--s4);
+}
+
+.evidence-part {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+/* ---- The source's words ---- */
+
+.source-passage {
+  display: grid;
+  justify-items: start;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.passage {
+  justify-self: stretch;
+  min-width: 0;
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+  font: italic 400 var(--read-size) / var(--lh-read) var(--read-font);
+  overflow-wrap: break-word;
+}
+
+.passage > :first-child {
+  margin-top: 0;
+}
+
+.passage > :last-child {
+  margin-bottom: 0;
+}
+
+.passage :is(p, ul, ol, table) {
+  margin: 0 0 0.6em;
+}
+
+.passage :is(ul, ol) {
+  padding-left: 1.5em;
+}
+
+.passage strong {
+  font-style: normal;
+  font-weight: 600;
+}
+
+.passage mark {
+  padding: 0 1px;
+  background: var(--blue-wash);
+  box-shadow: inset 0 -2px 0 var(--blue-edge);
+  color: var(--ink);
+}
+
+/* A formula on a line of its own scrolls sideways inside its line when it is wider than the box, as a wide matrix may be. */
+.passage .katex-display {
+  margin: 0.6em 0;
+  padding: 2px 0;
+  overflow: auto hidden;
+}
+
+.passage .katex-display.marked {
+  background: var(--blue-wash);
+  box-shadow: inset 0 -2px 0 var(--blue-edge);
+}
+
+.passage code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--code-bg);
+  font: normal 400 0.82em var(--mono);
+}
+
+.passage pre {
+  overflow-x: auto;
+  font-style: normal;
+}
+
+/* The panel's own size wherever the passage stands, the claim panel's larger text too (the link rule at the end of this file
+   would otherwise give it the size around it). */
+.source-passage > .passage-more.link-button {
+  font-size: var(--fs-2);
+}
+
+/* ---- The notes' words and the other kinds ---- */
+
+/* A note's sentence, or the note's own words a line rests on: study text, upright. */
+.evidence-note-text,
+.evidence-working {
+  min-width: 0;
+  font: 400 var(--read-size) / var(--lh-read) var(--read-font);
+}
+
+.evidence-note-text p,
+.evidence-working p {
+  margin: 0;
+}
+
+.evidence-working p + p {
+  margin-top: 0.5em;
+}
+
+.evidence-from-note {
+  margin: 0;
+}
+
+.evidence-from-note > .evidence-note-text {
+  margin: var(--s1) 0 0 calc(16px + var(--s2));
+}
+
+.evidence-label {
+  margin: 0;
+  font-weight: 600;
+}
+
+.evidence-premises {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding-left: 1.3em;
+}
+
+.evidence-caption,
+.evidence-status {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.evidence-status {
+  font-weight: 600;
+}
+
+.evidence-plain {
+  margin: 0;
+}
+
+/* A name that opens something, and More context: words in the link look (styles.css), with no button box around them. */
+:is(.evidence-panel, .lesson-sources, .claim-panel) .link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+}

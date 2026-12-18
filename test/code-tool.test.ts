@@ -405,31 +405,34 @@ test("the built lesson keeps checked only where it was claimed, and a lesson sav
   // A lesson row saved before the flag existed is plain JSON with a computed source and no flag; it draws as "worked out".
   const saved = JSON.parse(JSON.stringify(plain)) as Lesson;
   const index = buildCiteIndex(saved);
-  assert.equal(citesOf({ type: "computed", how: "old" }, index)[0]?.heading, "Worked out in this lesson");
+  assert.equal(citesOf({ type: "computed", how: "old" }, index)[0]?.title, "Worked out in this lesson");
 });
 
-// ---- The pop-up --------------------------------------------------------------------------------------------------------
+// ---- The evidence panel --------------------------------------------------------------------------------------------------------
 
 let r: Renderer;
 let CiteMarks: ComponentType<Record<string, unknown>>;
+let EvidenceView: ComponentType<Record<string, unknown>>;
 before(async () => {
   r = await startRenderer();
   CiteMarks = (await r.load<{ CiteMarks: typeof CiteMarks }>("src/renderer/learn/Cites.tsx")).CiteMarks;
+  EvidenceView = (await r.load<{ EvidenceView: typeof EvidenceView }>("src/renderer/evidence/EvidencePanel.tsx")).EvidenceView;
 });
 after(async () => {
   await r.close();
 });
 
-test("the pop-up says 'Worked out · checked by running code' for a checked working and keeps its old words for a plain one", () => {
+test("a working's panel shows the working and says 'Checked by running code' only for a checked one", () => {
   const index = buildCiteIndex(buildLesson(lessonWithComputed(true), lessonCtx));
-  const popup = (source: Parameters<typeof citesOf>[0]): string => r.html(createElement(CiteMarks, { cites: citesOf(source, index), startOpen: true }));
-  const checked = popup({ type: "computed", how: "2 + 2 = 4", checked: true });
-  assert.match(checked, />\[calc\]<\/button>/);
-  assert.match(checked, /<b class="cite-pop-title">Worked out · checked by running code<\/b>/);
+  const panel = (source: Parameters<typeof citesOf>[0]): string => r.html(createElement(EvidenceView, { cite: citesOf(source, index)[0] }));
+  assert.match(r.html(createElement(CiteMarks, { cites: citesOf({ type: "computed", how: "2 + 2 = 4", checked: true }, index) })), />\[calc\]<\/button>/);
+  const checked = panel({ type: "computed", how: "2 + 2 = 4", checked: true });
+  assert.match(checked, /Worked out in this lesson/);
+  assert.match(checked, /Checked by running code/);
   assert.match(checked, /2 \+ 2 = 4/);
-  const plain = popup({ type: "computed", how: "2 + 2 = 4" });
-  assert.match(plain, /<b class="cite-pop-title">Worked out in this lesson<\/b>/);
-  assert.doesNotMatch(plain, /checked by running code/);
+  const plain = panel({ type: "computed", how: "2 + 2 = 4" });
+  assert.match(plain, /Worked out in this lesson/);
+  assert.doesNotMatch(plain, /Checked by running code/);
 });
 
 // ---- The lesson service ------------------------------------------------------------------------------------------------

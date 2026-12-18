@@ -4,6 +4,7 @@
 import type { Byline } from "./byline.ts";
 import type { Depth } from "./courses.ts";
 import type { Answers, Lesson } from "./lesson.ts";
+import type { SourceKind } from "./notes.ts";
 import type { LadderOfferPlace } from "./practice.ts";
 
 /** Where a concept's lesson stands. */
@@ -170,6 +171,40 @@ export interface PassageChange {
   then: string;
   /** What the claim says now; null when the note no longer has it. */
   now: string | null;
+}
+
+/**
+ * What a saved source states about who made it and when (core/sources/byline.ts). Each is left out when the source does not say.
+ */
+export interface SourceByline {
+  /** Who wrote it, in the order the source gives; empty when it names nobody. */
+  authors: string[];
+  /** When a web page was published, or a file made: "2019-03-04", "2019-03" or "2019". */
+  dated?: string;
+  /** True when a web page gives only the day it was last changed, which is then `dated`. */
+  updated?: true;
+  /** The site's own name, as its pages give it ("Khan Academy"). */
+  site?: string;
+}
+
+/**
+ * What a citation shows of a saved source and where it opens, asked for by id from the store (learn-bridge.ts): the facts a
+ * reference gives (who, when, where it was published, where to find it, when it was saved) and the courses whose Materials hold it.
+ */
+export interface SourceFacts extends SourceByline {
+  /** The page's address; empty for a file the user gave. */
+  url: string;
+  kind: SourceKind;
+  courses: string[];
+  title: string;
+  /** The short name its claims are marked with ("Khan Academy"). */
+  short: string;
+  /** The extension of the file as it was saved or given: "html" for a web page, "pdf", "docx" and so on; "" when there is none. */
+  format: string;
+  /** For the user's own file: its name, with where it was in the zip or folder it came from ("Week 2/lecture.pdf"). */
+  file?: string;
+  /** When it was saved or given, ISO 8601 in UTC. */
+  takenAt: string;
 }
 
 /** A finished lesson or re-teach unit, opened to read again as it was shown: no model call, and nothing in it can change. */

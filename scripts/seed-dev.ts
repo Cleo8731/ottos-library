@@ -4,10 +4,9 @@
 // in the user's real study folder by accident.
 //
 //   OTTO_STUDY_DIR=C:\temp\otto-dev npm run seed:dev
-import { mkdirSync, writeFileSync } from "node:fs";
 import { studyDirPath, STUDY_DIR_ENV } from "../src/core/study-folder.ts";
 import { NoteStore, modelWriter } from "../src/core/notes/store.ts";
-import { sourcePath, sourcesDirPath } from "../src/core/notes/paths.ts";
+import { SourceStore } from "../src/core/sources/store.ts";
 import type { Claim, ClaimBasis, ClaimsFile } from "../src/shared/claims.ts";
 import type { NoteDraft } from "../src/shared/notes.ts";
 
@@ -21,36 +20,125 @@ const studyDir = studyDirPath();
 const CODING = "Coding";
 const DESIGN = "System design";
 
-// Saved sources the sample claims quote (the Librarian saves real ones under sources/). The
-// text is sample text, written for development; each claim's quote is looked up in it.
-const SOURCES: Record<string, string> = {
-  "web-01": `Hash tables (sample text for development, not a real source).
+// Saved sources the sample claims quote, saved as the Librarian saves a web page: the page as it was fetched, with the tags in its head
+// that name its author, date and site, and its text with the page's headings. Everything in them is made up for development: the
+// sites are under example.org and example.net, which no one can own, and the people do not exist. Each claim's quote is looked up
+// in the text.
+interface SamplePage {
+  title: string;
+  url: string;
+  site: string;
+  author: string;
+  published: string;
+  subject: string;
+  text: string;
+}
+
+const SOURCES: Record<string, SamplePage> = {
+  "web-01": {
+    title: "Hash tables",
+    url: "https://algorithms.example.org/hash-tables",
+    site: "Sample Algorithms Notes",
+    author: "Jordan Sample",
+    published: "2023-04-12T09:00:00Z",
+    subject: "cd",
+    text: `# Hash tables
+
+Sample text for development, not a real source.
+
+## How a hash map works
 
 A hash map stores key and value pairs. It runs the key through a hash function, which gives a number, and uses that number to choose a position in an array.
 
 A lookup, an insert and a delete each take constant time on average, because the position is computed from the key rather than found by searching.
 
+## Collisions
+
 Two different keys can hash to the same position. This is called a collision. A hash map must handle collisions, for example by keeping a short list of entries at each position.
 
 In the worst case, when many keys collide, a lookup can take time proportional to the number of items.
 `,
-  "web-03": `Arrays and searching (sample text for development, not a real source).
+  },
+  "web-02": {
+    title: "Consistent hashing",
+    url: "https://systems.example.net/primer/consistent-hashing",
+    site: "Sample Systems Primer",
+    author: "Riley Example",
+    published: "2022-09",
+    subject: "sd",
+    text: `# Consistent hashing
+
+Sample text for development, not a real source.
+
+## The ring
+
+Consistent hashing places the servers on a ring by hashing their names. Each key is hashed onto the same ring and goes to the first server found going clockwise.
+
+## Adding a server
+
+When a server joins, only the keys between it and the server before it move. With n servers and K keys, about K/(n+1) keys move. A plain hash mod n scheme moves almost every key when n changes.
+`,
+  },
+  "web-03": {
+    title: "Arrays and searching",
+    url: "https://algorithms.example.org/arrays-and-searching",
+    site: "Sample Algorithms Notes",
+    author: "Jordan Sample",
+    published: "2023-05-02T09:00:00Z",
+    subject: "cd",
+    text: `# Arrays and searching
+
+Sample text for development, not a real source.
+
+## Arrays
 
 An array stores its items one after another in a block of memory. Because every item takes the same amount of space, the item at position i is found by arithmetic, in one step, whatever the length of the array.
 
 Inserting an item in the middle of an array is slow. Every item after the new one has to move over by one place, so the work grows with the number of items that follow.
 
+## Binary search
+
 Binary search finds a value in a sorted array. It compares the value with the middle item. If the middle item is too large, the search continues in the left half; if it is too small, in the right half. Each comparison discards half of the remaining items.
 
 Binary search only works on sorted data. On an unsorted array the middle item says nothing about which half holds the value.
 
+### How fast it is
+
 A range of n items can be halved at most log2(n) times before one item is left. For n = 1,000 that is about 10 halvings, and for n = 1,000,000 about 20.
 `,
+  },
 };
+
+/** A sample page as the site would serve it: its head's tags, and its text's headings and paragraphs as HTML. */
+function pageHtml(page: SamplePage): string {
+  const esc = (t: string): string => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const body = page.text
+    .trim()
+    .split(/\n{2,}/)
+    .map((block) => {
+      const h = /^(#{1,6}) (.+)$/.exec(block);
+      return h?.[1] !== undefined && h[2] !== undefined ? `<h${h[1].length}>${esc(h[2])}</h${h[1].length}>` : `<p>${esc(block)}</p>`;
+    })
+    .join("\n");
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>${esc(page.title)} - ${esc(page.site)}</title>
+<meta name="author" content="${esc(page.author)}">
+<meta property="og:site_name" content="${esc(page.site)}">
+<meta property="article:published_time" content="${esc(page.published)}">
+</head>
+<body><main>
+${body}
+</main></body>
+</html>
+`;
+}
 
 /** A claim's basis: a passage of a saved source, quoted word for word. */
 function quote(source: string, phrase: string): ClaimBasis {
-  if (!(SOURCES[source] ?? "").includes(phrase)) throw new Error(`the sample source ${source} does not contain: ${phrase}`);
+  if (!(SOURCES[source]?.text ?? "").includes(phrase)) throw new Error(`the sample source ${source} does not contain: ${phrase}`);
   return { kind: "quote", source, quote: phrase };
 }
 const computed = (detail: string): ClaimBasis => ({ kind: "computed", detail });
@@ -303,8 +391,21 @@ With one leader taking all writes and followers copying them, a follower can be 
 ];
 
 const store = await NoteStore.open(studyDir);
-mkdirSync(sourcesDirPath(studyDir), { recursive: true });
-for (const [id, text] of Object.entries(SOURCES)) writeFileSync(sourcePath(studyDir, id), text, "utf8");
+const sources = new SourceStore(studyDir);
+for (const [id, page] of Object.entries(SOURCES)) {
+  const { record } = sources.add({
+    kind: "web",
+    text: page.text,
+    original: new TextEncoder().encode(pageHtml(page)),
+    originalExtension: "html",
+    url: page.url,
+    title: page.title,
+    short: page.site,
+    subject: page.subject,
+    contentType: "text/html",
+  });
+  if (record.id !== id) throw new Error(`the sample source meant to be ${id} was saved as ${record.id}: the folder already held other saved pages`);
+}
 // The sample notes name a real model, as every note the app writes does, so the byline (when switched on in Settings) reads "Written by Opus 5.5".
 const writer = modelWriter({ model: "claude-opus-5-5", effort: "high" });
 for (const sample of samples) {

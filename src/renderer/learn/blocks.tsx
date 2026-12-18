@@ -8,6 +8,8 @@ import { Bookmark, CircleHelp, Eye, Lightbulb, ListOrdered, Tag, ThumbsUp, Trian
 import { useState, type ReactElement, type ReactNode } from "react";
 import { TEXT_ROLE_LABELS, citationKey, type ClaimRef, type Line, type LessonBlock } from "../../shared/lesson.ts";
 import { CiteMarks } from "./Cites.tsx";
+import { EvidenceMarkdown } from "../evidence/EvidenceMarkdown.tsx";
+import { quoteMarkdown } from "../evidence/passage.ts";
 import { citesOf, type CiteIndex } from "./citations.ts";
 import { LessonMarkdown } from "./LessonMarkdown.tsx";
 
@@ -153,7 +155,11 @@ export function ExcerptBlockView({ claim, index }: { claim: ClaimRef; index: Cit
         From the source{cites.length === 0 ? "" : " "}
         {cites.length > 0 && <CiteMarks cites={cites} />}
       </p>
-      <p className="lesson-quote">{citation.quote?.text ?? citation.claimText}</p>
+      {citation.quote === undefined ? (
+        <p className="lesson-quote">{citation.claimText}</p>
+      ) : (
+        <EvidenceMarkdown className="lesson-quote" markdown={quoteMarkdown(citation.quote.text)} />
+      )}
     </section>
   );
 }

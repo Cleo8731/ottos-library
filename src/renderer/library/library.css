@@ -1371,6 +1371,24 @@ select.reader-course-choice {
   color: var(--link);
 }
 
+/* The source's reference under its name: what kind it is, where it was published, who wrote it, when. */
+.claim-reference {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.claim-panel .evidence-section {
+  margin: 0 0 4px;
+}
+
+/* The source's words in the panel: the box keeps the panel short and scrolls inside, opened on the quoted words. */
+.claim-panel .claim-passage {
+  max-height: 230px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .note-lenses ul {
   display: flex;
   flex-direction: column;

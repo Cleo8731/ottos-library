@@ -4,10 +4,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { claimsPath } from "../notes/paths.ts";
 import type { NoteStore } from "../notes/store.ts";
-import { locateQuote } from "../sources/quote.ts";
+import { locateQuoteOn } from "../sources/quote.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { basisMark, claimMarks, type SourceName } from "../../shared/claim-marks.ts";
 import { claimSpans, type Claim, type ClaimsFile } from "../../shared/claims.ts";
+import { plainClaimSentence } from "../../shared/claim-sentence.ts";
 import type { ClaimDetail, NoteClaimsView, NoteSourceInfo } from "../../shared/courses.ts";
 import { isNoteId } from "../../shared/notes.ts";
 
@@ -18,26 +19,30 @@ const READER_CONTEXT = 350;
 export function sentenceOf(body: string, id: string): string {
   const span = claimSpans(body).find((s) => s.id === id);
   if (span === undefined) return "";
-  return body
-    .slice(span.start, span.anchorStart)
-    .replace(/⟦c\d+⟧/g, "")
-    .replace(/^\s*(?:[-*+]|\d+\.)\s+/, "")
-    .replace(/^\s*\*\*[^*]{1,40}\*\*\s*/, "")
-    .trim();
+  return plainClaimSentence(body.slice(span.start, span.anchorStart));
 }
 
-/** The quote in its saved source, with some text on each side; null when the saved text does not hold the quote (the reader then shows the quote as given). */
-export function quoteContext(sources: SourceStore, claim: Claim, context: number): { before: string; quote: string; after: string } | null {
+/**
+ * The quote in its saved source (on its own page, when a PDF repeats it), with some text on each side and whether the saved text goes
+ * on past either side; null when the saved text does not hold the quote (the reader then shows the quote as given).
+ */
+export function quoteContext(
+  sources: SourceStore,
+  claim: Claim,
+  context: number,
+): { before: string; quote: string; after: string; cutBefore: boolean; cutAfter: boolean } | null {
   if (claim.basis.kind !== "quote") return null;
   const text = sources.text(claim.basis.source);
   if (text === null) return null;
   // Best effort: the quote is the writer's, and may not be in the saved text word for word.
-  const found = locateQuote(text, claim.basis.quote);
+  const found = locateQuoteOn(text, claim.basis.quote, claim.basis.page);
   if (found === null) return null;
   return {
     before: text.slice(Math.max(0, found.start - context), found.start),
     quote: text.slice(found.start, found.end),
     after: text.slice(found.end, found.end + context),
+    cutBefore: found.start > context,
+    cutAfter: found.end + context < text.length,
   };
 }
 
@@ -92,12 +97,16 @@ export function claimDetail(studyDir: string, sources: SourceStore, notes: NoteS
     ...base,
     basis: {
       kind: "quote",
+      sourceId: basis.source,
       sourceName: record?.short ?? basis.source,
       title: record?.title ?? "",
       url: record?.url ?? "",
       before: context?.before ?? "",
       quote: context?.quote ?? basis.quote,
       after: context?.after ?? "",
+      cutBefore: context?.cutBefore ?? false,
+      cutAfter: context?.cutAfter ?? false,
+      found: context !== null,
       page: basis.page ?? null,
     },
   };

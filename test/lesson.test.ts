@@ -4,6 +4,7 @@ import * as z from "zod/v4";
 import {
   buildLesson,
   checkLesson,
+  citationFor,
   CITED_CLAIMS_GUARD,
   EXAMPLE_STEPS_GUARD,
   LESSON_BLOCKS_GUARD,
@@ -377,6 +378,61 @@ test("a claim from a saved source keeps the source's title for the Sources list"
   const built = buildLesson(goodLesson(), { ...ctx, sourceTitles: { "web-01": "  Searching (sample)  " } });
   assert.equal(Object.values(built.citations)[0]?.quote?.sourceTitle, "Searching (sample)");
   assert.equal(Object.values(buildLesson(goodLesson(), ctx).citations)[0]?.quote?.sourceTitle, undefined);
+});
+
+test("a quoted claim keeps its source's address and kind, where the quote starts, and whether it was found", () => {
+  const facts = { sourceUrls: { "web-01": "https://example.org/search" }, sourceNames: { "web-01": { short: "Example", kind: "web" as const } } };
+  const quote = citationFor({ note: "cd-05", claim: "c2" }, { ...ctx, ...facts }).quote;
+  assert.equal(quote?.url, "https://example.org/search");
+  assert.equal(quote?.kind, "web");
+  assert.equal(quote?.found, true);
+  assert.equal(quote?.at, SOURCE_TEXT.indexOf("Each step halves the range."));
+  const unsaved = citationFor({ note: "cd-05", claim: "c2" }, { ...ctx, readSource: () => null }).quote;
+  assert.equal(unsaved?.found, false);
+  assert.equal(unsaved?.at, undefined);
+  assert.equal(unsaved?.url, undefined, "a source with no address keeps none");
+});
+
+test("a quote a PDF repeats is placed on the page the claim names", () => {
+  const pdf = "Intro.\n\f\nThe rule holds.\n\f\nAgain: The rule holds.";
+  const claims = { claims: [{ id: "c1", basis: { kind: "quote" as const, source: "pdf-01", quote: "The rule holds.", page: 3 }, status: "cited" as const }] };
+  const note = noteContext("ab-01", "Rule", { body: "The rule holds.⟦c1⟧", claims, sources: [{ id: "pdf-01", kind: "yours" }] });
+  const quote = citationFor({ note: "ab-01", claim: "c1" }, { concept: note, notes: new Map([["ab-01", note]]), readSource: () => pdf }).quote;
+  assert.equal(quote?.at, pdf.lastIndexOf("The rule holds."));
+  assert.equal(quote?.page, 3);
+});
+
+test("a reasoned claim keeps the sentences of the claims it follows from", () => {
+  const claims = {
+    claims: [
+      { id: "c1", basis: { kind: "quote" as const, source: "web-01", quote: "Each step halves the range." }, status: "cited" as const },
+      { id: "c2", basis: { kind: "reasoned" as const, from: ["c1", "c9"] }, status: "cited" as const },
+    ],
+  };
+  const note = noteContext("cd-07", "Halving", { body: "Each step halves the range.⟦c1⟧ So a big range needs few steps.⟦c2⟧", claims });
+  const cited = citationFor({ note: "cd-07", claim: "c2" }, { ...ctx, notes: new Map([["cd-07", note]]) });
+  assert.equal(cited.basis, "reasoned");
+  assert.deepEqual(cited.premises, [{ claim: "c1", sentence: "Each step halves the range." }], "a premise the note no longer states is left out");
+});
+
+test("a line resting on the note's own words keeps them only when the note holds them", () => {
+  const unanchored = noteContext("cd-05", "Binary search", {
+    prerequisites: ["cd-01"],
+    body: `${BODIES["cd-05"]} Think of looking up a word in a dictionary.`,
+  });
+  const own = { ...ctx, concept: unanchored, notes: new Map([["cd-05", unanchored], ["cd-01", cd01]]) };
+  const lesson = goodLesson();
+  const withWords = (words: string): TeacherLesson => ({
+    ...lesson,
+    blocks: lesson.blocks.map((b, i) => (i === 0 && b.kind === "text" ? { ...b, source: { type: "note-text" as const, note: "cd-05", words } } : b)),
+  });
+  const first = (l: Lesson) => (l.blocks[0] as Extract<Lesson["blocks"][number], { kind: "text" }>).source;
+  assert.deepEqual(first(buildLesson(withWords("  Think of looking up a word  in a dictionary. "), own)), {
+    type: "note-text",
+    note: "cd-05",
+    words: "Think of looking up a word  in a dictionary.",
+  });
+  assert.deepEqual(first(buildLesson(withWords("Think of a phone book."), own)), { type: "note-text", note: "cd-05" }, "words the note does not hold are dropped");
 });
 
 test("the built lesson keeps headings and roles, and a block with no role gets none", () => {

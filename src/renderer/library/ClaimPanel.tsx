@@ -1,13 +1,15 @@
 // What a click on a claim's mark shows (M33, M36): the claim, its mark, and the quoted
 // passage with some text around it from the saved source. The claim's sentence is a piece of the
 // note's Markdown, so it is drawn as the note draws it (maths, money, bold, links); the quoted
-// passage is the source's own words and stays plain text.
+// passage is the source's own words, cleaned and drawn as a lesson's evidence panel draws them (SourcePassage).
 //
 // The mark says what the claim rests on, once: nothing under it says it again. What belongs to the mark stands on its line:
 // a sum the app worked out, or the link to a source's page. A claim in doubt has "(disputed)" for its mark in the note, so the
 // panel says that first and what the claim rests on after it.
-import { useLayoutEffect, useRef } from "react";
+import { useMemo } from "react";
 import type { ClaimDetail } from "../../shared/courses.ts";
+import { QuoteSection, SourcePassage, SourceReference } from "../evidence/EvidencePanel.tsx";
+import { passageFrom } from "../evidence/passage.ts";
 import { NoteMarkdown } from "./NoteMarkdown.tsx";
 
 interface Props {
@@ -20,16 +22,13 @@ interface Props {
 
 export function ClaimPanel({ detail, onClose, known, onOpenNote }: Props) {
   const { basis } = detail;
-  const box = useRef<HTMLQuoteElement>(null);
-  const quoted = useRef<HTMLElement>(null);
-  // The quoted words are what the panel is opened for, so the box opens on them, not on the text before them: in its middle,
-  // or under one line of that text when the quote is as tall as the box.
-  useLayoutEffect(() => {
-    const b = box.current;
-    const q = quoted.current;
-    if (b === null || q === null) return;
-    b.scrollTop += q.getBoundingClientRect().top - b.getBoundingClientRect().top - Math.max(24, (b.clientHeight - q.offsetHeight) / 2);
-  }, [detail]);
+  const passage = useMemo(
+    () =>
+      basis.kind === "quote"
+        ? passageFrom({ before: basis.before, text: basis.quote, after: basis.after, cutStart: basis.cutBefore, cutEnd: basis.cutAfter, found: basis.found })
+        : null,
+    [basis],
+  );
   return (
     <aside className="claim-panel" aria-label="The source of this claim">
       <header>
@@ -63,13 +62,14 @@ export function ClaimPanel({ detail, onClose, known, onOpenNote }: Props) {
           </>
         )}
         {basis.kind === "quote" && basis.url === "" && basis.title !== "" && <span className="muted"> {basis.title}</span>}
+        {basis.kind === "quote" && <SourceReference link={{ kind: "source", sourceId: basis.sourceId, noteId: "" }} className="claim-reference" />}
       </p>
-      {basis.kind === "quote" && (
-        <blockquote className="claim-quote" ref={box}>
-          <span className="muted">…{basis.before}</span>
-          <mark ref={quoted}>{basis.quote}</mark>
-          <span className="muted">{basis.after}…</span>
-        </blockquote>
+      {passage !== null && basis.kind === "quote" && (
+        <>
+          <QuoteSection sourceId={basis.sourceId} quote={{ text: basis.quote, ...(basis.page === null ? {} : { page: basis.page }) }} />
+          <SourcePassage key={detail.id} passage={passage} className="passage claim-passage" />
+          {!passage.found && <p className="evidence-caption">The saved copy of the source does not hold these words.</p>}
+        </>
       )}
       {basis.kind === "reasoned" && (
         <div className="claim-quote">

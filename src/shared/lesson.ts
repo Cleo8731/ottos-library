@@ -5,6 +5,7 @@
 // stores a lesson) and the window (which draws it and grades the inline questions).
 // Nothing here touches the disk.
 import type { Claim } from "./claims.ts";
+import type { SourceKind } from "./notes.ts";
 
 // ---- Sources -----------------------------------------------------------------------
 
@@ -20,8 +21,12 @@ export interface ClaimRef {
  */
 export type LessonSource =
   | { type: "note"; refs: ClaimRef[] }
-  /** The note writer's own explanation (a sentence with no claim anchor); `note` is the note's id. */
-  | { type: "note-text"; note: string }
+  /**
+   * The note writer's own explanation (a sentence with no claim anchor); `note` is the note's id. `words` are the note's own
+   * words the line rests on, as the writer copied them and code found them in the note; absent when the writer gave none or they
+   * were not found, and in lessons written before they were asked for.
+   */
+  | { type: "note-text"; note: string; words?: string }
   /**
    * Worked out by the writer. `checked` is present (and true) only when the writer ran the working as code and the run
    * finished without an error in the same call; code refuses the claim otherwise. Lessons and questions saved before it
@@ -29,6 +34,12 @@ export type LessonSource =
    */
   | { type: "computed"; how: string; checked?: true }
   | { type: "beyond" };
+
+/**
+ * Characters of the saved source a citation keeps on each side of its quote. A side as long as this was cut short; a shorter one
+ * reaches the start or end of the source.
+ */
+export const PASSAGE_CONTEXT = 360;
 
 export function citationKey(ref: ClaimRef): string {
   return `${ref.note}#${ref.claim}`;
@@ -45,6 +56,17 @@ export interface QuoteCitation {
   before: string;
   after: string;
   page?: number;
+  /** The source's web address, for a page from the web; absent for the user's own files and in older lessons. */
+  url?: string;
+  /** What kind of source it is; absent in older lessons. */
+  kind?: SourceKind;
+  /**
+   * Where the quote starts in the saved text, so two passages of one source can be shown as the one stretch of text they share.
+   * Absent when the quote was not found there, and in older lessons.
+   */
+  at?: number;
+  /** False when the saved text does not hold the quote, so the passage is the quote alone as the note gives it; absent in older lessons. */
+  found?: boolean;
 }
 
 /** Everything the window needs to show a cited claim and its passage, kept with the lesson (M22.10). */
@@ -61,6 +83,8 @@ export interface Citation {
   detail?: string;
   /** For a reasoned claim: the claims it follows from. */
   from?: string[];
+  /** For a reasoned claim: the sentences of the claims it follows from, as the note stated them when the lesson was written; absent in older lessons. */
+  premises?: { claim: string; sentence: string }[];
 }
 
 // ---- Blocks ------------------------------------------------------------------------

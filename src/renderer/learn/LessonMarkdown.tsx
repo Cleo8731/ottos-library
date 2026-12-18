@@ -4,7 +4,7 @@
 // term, and `after` (the citation numbers) is drawn at the very end of the last sentence.
 // A figure's line, `![what it shows](figure:f1)`, is drawn as the figure where the page gave the text's figures
 // (FiguresOf.tsx); anywhere else it shows nothing.
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
@@ -37,36 +37,55 @@ function markNumber(href: string | undefined): number | null {
   return found === null ? null : Number(found[1]);
 }
 
+/** What one text's parts draw with: its figures, its citation numbers and its marks. */
+interface Drawing {
+  held: ReturnType<typeof useFigures>;
+  after: ReactNode;
+  mark: ((n: number) => ReactNode) | undefined;
+}
+
+const DrawingContext = createContext<Drawing>({ held: null, after: undefined, mark: undefined });
+
+// The parts are made once, here, and read what they draw from the context. Parts made afresh inside the component would be a new
+// kind of element at each redraw, so React would rebuild everything they hold, citation numbers and their open panels included, each
+// time the text redrew (as a Review reply arrives, or as a lesson's page settles).
+const COMPONENTS = {
+  // A paragraph that is one figure's line is the figure, with no paragraph around it.
+  p: function Paragraph({ node, children }) {
+    const { held } = useContext(DrawingContext);
+    const figureId = onlyFigure(node);
+    if (figureId === null) return <p>{children}</p>;
+    const figure = held?.figures.find((f) => f.id === figureId);
+    return held === null || figure === undefined ? null : <NoteFigure owner={held.owner} figure={figure} />;
+  },
+  // A figure's line that shares its paragraph with words (the writers' checks refuse it) shows nothing.
+  img: ({ src, alt }) => (typeof src === "string" && FIGURE_ADDRESS.test(src) ? null : <img src={src} alt={alt ?? ""} />),
+  // A lesson has no links to follow; a link the Teacher wrote shows as plain text.
+  a: function Link({ children, href }) {
+    const { mark } = useContext(DrawingContext);
+    const n = mark === undefined ? null : markNumber(href);
+    return n === null || mark === undefined ? <span>{children}</span> : <>{mark(n)}</>;
+  },
+  "cite-slot": function CiteSlot() {
+    return <>{useContext(DrawingContext).after}</>;
+  },
+} as Components;
+
 export function LessonMarkdown({ text, inline = false, after, mark }: Props) {
   const held = useFigures();
-  const components = {
-    // A paragraph that is one figure's line is the figure, with no paragraph around it.
-    p: ({ node, children }) => {
-      const figureId = onlyFigure(node);
-      if (figureId === null) return <p>{children}</p>;
-      const figure = held?.figures.find((f) => f.id === figureId);
-      return held === null || figure === undefined ? null : <NoteFigure owner={held.owner} figure={figure} />;
-    },
-    // A figure's line that shares its paragraph with words (the writers' checks refuse it) shows nothing.
-    img: ({ src, alt }) => (typeof src === "string" && FIGURE_ADDRESS.test(src) ? null : <img src={src} alt={alt ?? ""} />),
-    // A lesson has no links to follow; a link the Teacher wrote shows as plain text.
-    a: ({ children, href }) => {
-      const n = mark === undefined ? null : markNumber(href);
-      return n === null || mark === undefined ? <span>{children}</span> : <>{mark(n)}</>;
-    },
-    "cite-slot": () => <>{after}</>,
-  } as Components;
   return (
     <div className={inline ? "lesson-prose inline" : "lesson-prose"}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath, termMarks, mathTies, ...(after === undefined ? [] : [citeSlot])]}
-        rehypePlugins={[[rehypeKatex, { throwOnError: false }], mathTails, [rehypeHighlight, { detect: false }]]}
-        // A figure's address is the app's own; every other address is checked as usual.
-        urlTransform={(url) => (FIGURE_ADDRESS.test(url) ? url : defaultUrlTransform(url))}
-        components={components}
-      >
-        {escapeMoneyDollars(text)}
-      </ReactMarkdown>
+      <DrawingContext.Provider value={{ held, after, mark }}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkMath, termMarks, mathTies, ...(after === undefined ? [] : [citeSlot])]}
+          rehypePlugins={[[rehypeKatex, { throwOnError: false }], mathTails, [rehypeHighlight, { detect: false }]]}
+          // A figure's address is the app's own; every other address is checked as usual.
+          urlTransform={(url) => (FIGURE_ADDRESS.test(url) ? url : defaultUrlTransform(url))}
+          components={COMPONENTS}
+        >
+          {escapeMoneyDollars(text)}
+        </ReactMarkdown>
+      </DrawingContext.Provider>
     </div>
   );
 }

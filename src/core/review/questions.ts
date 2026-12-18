@@ -287,6 +287,7 @@ export interface SourceAccess {
   readSource: (sourceId: string) => string | null;
   sourceNames?: Readonly<Record<string, SourceName>>;
   sourceTitles?: Readonly<Record<string, string>>;
+  sourceUrls?: Readonly<Record<string, string>>;
 }
 
 export type WriteQuestionResult =

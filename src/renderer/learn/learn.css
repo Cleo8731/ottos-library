@@ -1217,83 +1217,11 @@
 }
 
 /* ---- Where a line comes from ----
-   Citation numbers ([1], [2]) follow the text they back; their look is shared with the Library's
-   note reader (.cite-ref in styles.css). Hovering one, or moving the focus to it, shows its source
-   in a pop-up. Everything in the pop-up is in ink. */
+   Citation marks ([1], [calc], [?]) follow the text they back; their look is shared with the Library's note reader (.cite-ref
+   in styles.css). What a mark opens is the evidence panel (evidence/evidence.css). */
 
 .cite-ref {
   margin-left: 1px;
-}
-
-.cite-pop {
-  position: absolute;
-  bottom: 100%;
-  left: 50%;
-  z-index: 20;
-  width: min(26em, 80vw);
-  padding-bottom: 0.5em;
-  color: var(--ink);
-  font: 400 var(--fs-1) / 1.45 var(--sans);
-  letter-spacing: 0;
-  text-align: left;
-  text-transform: none;
-  white-space: normal;
-  transform: translateX(-50%);
-}
-
-.cite-pop.below {
-  top: 100%;
-  bottom: auto;
-  padding: 0.5em 0 0;
-}
-
-.cite-pop-box {
-  display: block;
-  padding: 0.7em 0.9em;
-  border: 1px solid var(--edge);
-  border-radius: var(--r-control);
-  background: var(--pop);
-  box-shadow: var(--pop-shadow);
-}
-
-.cite-pop-title {
-  display: block;
-  margin-bottom: 0.25em;
-}
-
-.cite-pop-text {
-  display: block;
-}
-
-.cite-pop-title + .passage,
-.cite-pop-title + .cite-pop-text {
-  margin-top: 0;
-}
-
-.passage {
-  display: block;
-  margin-top: 0.5em;
-  color: var(--ink);
-  line-height: 1.5;
-}
-
-.passage-quote {
-  display: block;
-  margin-bottom: 6px;
-  white-space: pre-line;
-}
-
-.passage mark {
-  padding: 0 2px;
-  background: transparent;
-  box-shadow: inset 0 -0.45em 0 var(--blue-wash);
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.passage-meta,
-.passage-detail {
-  display: block;
 }
 
 /* "Answer from [2]" under a question that has been answered. */
@@ -1321,6 +1249,17 @@
 .lesson-sources ol {
   margin: 0;
   padding-left: 1.6em;
+}
+
+.lesson-sources li + li {
+  margin-top: var(--s2);
+}
+
+/* A source's reference under its title: what kind it is, where it was published, who wrote it, when, and the pages cited. */
+.lesson-source-detail {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
 }
 
 /* ---- Blocks ---- */
@@ -1375,6 +1314,20 @@
 .lesson-quote {
   margin: 0;
   font-style: italic;
+}
+
+.lesson-quote p,
+.lesson-quote ul,
+.lesson-quote ol {
+  margin: 0;
+}
+
+.lesson-quote :is(p, ul, ol) + :is(p, ul, ol) {
+  margin-top: 0.5em;
+}
+
+.lesson-quote strong {
+  font-style: normal;
 }
 
 /* ---- Questions ---- */

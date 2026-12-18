@@ -11,7 +11,8 @@ import { LessonService } from "../core/teach/lessons.ts";
 import type { TextFigures } from "../core/figures/figures.ts";
 import { CHANNELS } from "../shared/api.ts";
 import type { LadderOfferPlace } from "../shared/practice.ts";
-import type { FinishLessonResult, HistoryEntry, KeptLessonView, LearnList, LearnOutline, OpenLessonResult, WriteLessonResult } from "../shared/learn.ts";
+import type { FinishLessonResult, HistoryEntry, KeptLessonView, LearnList, LearnOutline, OpenLessonResult, SourceFacts, WriteLessonResult } from "../shared/learn.ts";
+import { SourceReferences } from "../core/sources/reference.ts";
 import { keptLesson, keptReteachUnit, learnOutline, lessonHistory } from "../core/teach/outline.ts";
 import { backupNow } from "./backups.ts";
 import { errors } from "./error-log.ts";
@@ -65,6 +66,21 @@ export function registerLearnBridge(
   ipcMain.handle(CHANNELS.openKeptReteach, (_event, reteachId: unknown, unit: unknown): KeptLessonView | null =>
     typeof reteachId === "number" && typeof unit === "number" ? keptReteachUnit(db, notes, reteachId, unit) : null,
   );
+  const references = new SourceReferences(studyDir);
+  ipcMain.handle(CHANNELS.getSourceFacts, async (_event, sourceIds: unknown): Promise<Record<string, SourceFacts | null>> => {
+    if (!Array.isArray(sourceIds)) return {};
+    const ids = sourceIds.filter((id): id is string => typeof id === "string");
+    const facts = await Promise.all(ids.map((id) => references.facts(id)));
+    return Object.fromEntries(ids.map((id, i) => [id, facts[i] ?? null]));
+  });
+  ipcMain.handle(CHANNELS.getSourceSections, (_event, sourceId: unknown, quotes: unknown): (string[] | null)[] => {
+    if (typeof sourceId !== "string" || !Array.isArray(quotes)) return [];
+    const places = quotes.map((q: unknown) => {
+      const { text, page } = (q ?? {}) as { text?: unknown; page?: unknown };
+      return { text: typeof text === "string" ? text : "", ...(typeof page === "number" ? { page } : {}) };
+    });
+    return references.sections(sourceId, places);
+  });
   // The window is not trusted to send only what the bridge promises.
   ipcMain.handle(CHANNELS.writeLesson, (_event, noteId: unknown): Promise<WriteLessonResult> | WriteLessonResult => {
     if (typeof noteId !== "string") return { ok: false, message: "No concept was named." };
