@@ -1724,4 +1724,14 @@ export const MIGRATIONS: readonly Migration[] = [
       INSERT OR IGNORE INTO model_settings (job, model, effort, updated_at) SELECT 'practice_ladder_planner', model, effort, updated_at FROM model_settings WHERE job = 'practice_planner';
     `,
   },
+  {
+    version: 57,
+    name: "A final answer's parts, for the app's own answer boxes",
+    sql: `
+      -- An item may give its final answer in one of the app's own boxes: a number, a list of values, a matrix or a table (the user,
+      -- 2026-12-18; shared/answer-record.ts). Its parts are kept as JSON beside the answer's text, which is made from them; NULL for the
+      -- plain box of several lines.
+      ALTER TABLE practice_work ADD COLUMN final_record TEXT;
+    `,
+  },
 ];

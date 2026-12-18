@@ -4,6 +4,7 @@
 // copies it.
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
+import type { AnswerRecord } from "../../shared/answer-record.ts";
 import { parseInk, type InkDoc } from "../../shared/ink.ts";
 import type { HintRecord, ImageView, JudgeRecord, ReportOutcome } from "../../shared/practice-item.ts";
 import { markStarted } from "./items.ts";
@@ -76,6 +77,8 @@ export interface WorkRow {
   code: string;
   /** The final answer of an item with an answer key, typed beside the work. */
   finalAnswer: string;
+  /** The final answer's parts, given in one of the app's own boxes; null for the plain box. `finalAnswer` is made from them. */
+  finalRecord: AnswerRecord | null;
   words: string;
   images: ImageRef[];
   /** What the user wrote by hand; null when there is none. */
@@ -103,6 +106,7 @@ interface RawWork {
   hints: string;
   code: string;
   final_answer: string;
+  final_record: string | null;
   words: string;
   images: string;
   ink: string | null;
@@ -124,6 +128,7 @@ const fromRaw = (r: RawWork): WorkRow => ({
   hints: JSON.parse(r.hints) as HintRecord[],
   code: r.code,
   finalAnswer: r.final_answer,
+  finalRecord: r.final_record === null ? null : (JSON.parse(r.final_record) as AnswerRecord),
   words: r.words,
   images: JSON.parse(r.images) as ImageRef[],
   ink: parseInk(r.ink),
@@ -151,6 +156,7 @@ export interface WorkPatch {
   hints?: HintRecord[];
   code?: string;
   finalAnswer?: string;
+  finalRecord?: AnswerRecord | null;
   words?: string;
   images?: ImageRef[];
   ink?: InkDoc | null;
@@ -171,6 +177,7 @@ const COLUMNS: { [K in keyof WorkPatch]-?: { column: string; write: (v: NonNulla
   hints: { column: "hints", write: (v) => JSON.stringify(v ?? []) },
   code: { column: "code", write: (v) => (v ?? "") as string },
   finalAnswer: { column: "final_answer", write: (v) => (v ?? "") as string },
+  finalRecord: { column: "final_record", write: (v) => (v === null ? null : JSON.stringify(v)) },
   words: { column: "words", write: (v) => (v ?? "") as string },
   images: { column: "images", write: (v) => JSON.stringify(v ?? []) },
   ink: { column: "ink", write: (v) => (v === null ? null : JSON.stringify(v)) },
@@ -185,7 +192,7 @@ const COLUMNS: { [K in keyof WorkPatch]-?: { column: string; write: (v: NonNulla
 };
 
 /** What the judge reads: a change to any of these makes a kept answer out of date. */
-const JUDGED_FIELDS = ["code", "finalAnswer", "words", "images", "ink", "outcome", "skipCheck"] as const;
+const JUDGED_FIELDS = ["code", "finalAnswer", "finalRecord", "words", "images", "ink", "outcome", "skipCheck"] as const;
 
 /**
  * Saves a change to an item's work, and makes the item started (it stays the entry's next item until it is finished or set aside, PD-24)

@@ -23,6 +23,7 @@ export function workView(work: WorkRow | null): WorkView {
     hints: work?.hints ?? [],
     code: work?.code ?? "",
     finalAnswer: work?.finalAnswer ?? "",
+    finalRecord: work?.finalRecord ?? null,
     words: work?.words ?? "",
     images: imageViews(work?.images ?? []),
     ink: work?.ink ?? null,
@@ -95,7 +96,10 @@ export function itemScreen(db: StudyDb, entry: EntryRow, item: ItemRow): ItemScr
     asksFinalAnswer: asks,
     marksWork: marks,
     handIn: asks ? (item.content.handIn ?? null) : null,
+    // The plain box needs no description; one of the app's own boxes opens with what the problem gives it.
+    answerEditor: asks && item.content.answerEditor != null && item.content.answerEditor.kind !== "text" ? item.content.answerEditor : null,
     showWork: marks ? (item.content.showWork ?? null) : null,
+    symbols: item.content.symbols ?? [],
     reveal,
     work: view,
   };

@@ -1,6 +1,7 @@
 // Doing a Practice item, as the window sees it (milestone 3, PD-24, PD-25, PD-28): the item screen for an outside item, the report back,
 // the judge's result and the result screen. The words the core and the window share live here, so a change shows as a type error on both
 // sides. Nothing here touches the disk or a model.
+import type { AnswerEditor, AnswerRecord } from "./answer-record.ts";
 import type { Byline } from "./byline.ts";
 import type { InkDoc } from "./ink.ts";
 import type { ContestView, ConversationOffer } from "./practice-conversation.ts";
@@ -116,6 +117,8 @@ export interface WorkView {
   code: string;
   /** The final answer an item with an answer key asks for, compared alone with the key; it may hold several lines. Empty when none is given. */
   finalAnswer: string;
+  /** The final answer's parts, for an item whose answer box is one of the app's own (answer-record.ts); null for the plain box or before any. */
+  finalRecord: AnswerRecord | null;
   /** The site's result pasted, and the user's own words. */
   words: string;
   /** Photos and screenshots the user added, and the pictures of the handwritten pages (those have `page`). */
@@ -187,6 +190,10 @@ export interface ItemScreen {
   marksWork: boolean;
   /** How to enter the final answer in the app, shown on the Final answer tab, apart from the problem; null when nothing needs saying. */
   handIn: string | null;
+  /** The box the final answer is given in, with what the problem gives it; null for the plain box of several lines, and for an item that asks for no final answer. */
+  answerEditor: AnswerEditor | null;
+  /** The groups of the Symbols picker this problem's learner needs, shown first; empty when the usual order serves. */
+  symbols: string[];
   /** For an item that marks the method: the part of the work to show; null when the item asks for none, or names none (an older item). */
   showWork: string | null;
   /** The reference design and its key points, only once Finish was pressed; never sent before, so it cannot be read early. */
@@ -259,6 +266,8 @@ export interface WorkPatch {
   words?: string;
   /** The final answer, for an item that asks for one. */
   finalAnswer?: string;
+  /** The final answer's parts, for an item whose answer box is one of the app's own; the text is made from them where they are kept. */
+  finalRecord?: AnswerRecord;
   /** The handwriting of every page; null takes it all off. */
   ink?: InkDoc | null;
   outcome?: ReportOutcome | null;

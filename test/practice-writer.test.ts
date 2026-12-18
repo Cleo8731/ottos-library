@@ -784,7 +784,7 @@ test("the request names the bases the item may use, whether run_code is there, a
   assert.match(withTool, /- The basis to use: code_run or writer_answer\./);
   assert.match(withTool, /- You have run_code in this call\./);
   assert.match(withTool, /and the judge marks the part of their working named in showWork\./);
-  assert.match(withTool, /- The statement holds the problem and its requirements, and never how to enter the answer in the app: that goes in handIn/);
+  assert.match(withTool, /- The statement holds the problem and its requirements, and never how to enter the answer in the app\. Choose the answer box in answerEditor; handIn is only for what that box does not make plain\./);
   const unmarked = practiceWriterPrompt({ ...input, spec: { ...input.spec, checks: ["answer_key"] } }, NO_FIGURES, true);
   assert.match(unmarked, /Their working is optional, so showWork is null\./);
   const without = practiceWriterPrompt(input, NO_FIGURES, false);

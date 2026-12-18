@@ -343,6 +343,11 @@ export function registerPracticeBridge(
       if (typeof o[key] !== "string") return null;
       patch[key] = o[key];
     }
+    // A final answer's parts are held to the item's own box where the item is known (PracticeDoing.saveWork, answer-record.ts).
+    if (o["finalRecord"] !== undefined) {
+      if (typeof o["finalRecord"] !== "object" || o["finalRecord"] === null) return null;
+      patch.finalRecord = o["finalRecord"] as NonNullable<WorkPatch["finalRecord"]>;
+    }
     if (o["ink"] !== undefined) {
       const ink = o["ink"] === null ? null : readInk(o["ink"]);
       if (o["ink"] !== null && ink === null) return null;

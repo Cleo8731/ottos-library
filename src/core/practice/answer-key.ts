@@ -3,6 +3,7 @@
 // wrong only for two plain numbers that differ, on a problem with one right answer and no work shown. Every other answer goes to the
 // judge, which decides it by meaning (`judge.ts`).
 
+import { isStructured, keyAnswer, type AnswerEditor, type AnswerRecord } from "../../shared/answer-record.ts";
 import type { AnswerKind, ItemContent } from "../../shared/practice-lists.ts";
 
 /** What parts a final answer of several values: commas, semicolons, line breaks and "and". */
@@ -23,6 +24,8 @@ export interface FinalAnswerItem {
   checks: readonly string[];
   answerKey: readonly string[] | null;
   answerKind?: AnswerKind | null;
+  /** The box the final answer is given in; absent or null for the plain box of several lines. */
+  answerEditor?: AnswerEditor | null;
 }
 
 /**
@@ -85,8 +88,15 @@ function sureSame(answer: string, key: string, numeric: boolean): boolean {
  * order when they may come in any order. Wrong: only for a problem known to have one right answer, a number, with no work shown, when the
  * answer and the key are plain numbers to the same decimal places that differ (0.998 for 0.999). Everything else goes to the judge,
  * which decides it by meaning: an equation, a sentence, two answers, a hedge, another form, an item written before answer kinds.
+ * An answer given in one of the app's own boxes is compared part by part with the key read the same way (`compareParts`), when both
+ * can be read so.
  */
-export function compareFinal(content: FinalAnswerItem, finalAnswer: string, workShown: boolean): FinalByCode {
+export function compareFinal(content: FinalAnswerItem, finalAnswer: string, workShown: boolean, record?: AnswerRecord | null): FinalByCode {
+  const editor = content.answerEditor ?? null;
+  if (isStructured(editor) && record != null && record.kind === editor.kind) {
+    const keyRecord = keyAnswer(editor, content.answerKey ?? []);
+    if (keyRecord !== null) return compareParts(record, keyRecord, content.answerKind ?? null, workShown);
+  }
   const key = (content.answerKey ?? []).map(exact).filter((k) => k !== "");
   const kind = content.answerKind ?? null;
   const answer = exact(finalAnswer);
@@ -110,6 +120,55 @@ export function compareFinal(content: FinalAnswerItem, finalAnswer: string, work
     if (a !== null && k !== null && a.places === k.places && a.value !== k.value) return "wrong";
   }
   return "judge";
+}
+
+/**
+ * Code's sure comparisons of an answer given in one of the app's own boxes with the key read as the same kind of record, by the same
+ * rules as `compareFinal`: right when every part is the key's (a number to the same decimal places, the unit as written; each value in its
+ * place, or paired off once each when the order does not matter; a grid of the same size, headings and dividing line, each cell the key's);
+ * wrong only for one plain number in a number box, on a problem with one right answer and no work shown, that differs from the key's at
+ * the same decimal places. Everything else goes to the judge: a unit written another way, a cell in another form, a matrix of another size.
+ */
+function compareParts(given: AnswerRecord, key: AnswerRecord, kind: AnswerKind | null, workShown: boolean): FinalByCode {
+  const numeric = kind === null || kind.kind !== "text";
+  const same = (a: string, k: string): boolean => sureSame(exact(a), exact(k), numeric);
+  if (given.kind === "number" && key.kind === "number") {
+    if (same(given.value, key.value) && exact(given.unit) === exact(key.unit)) return "right";
+    const oneAnswer = kind !== null && kind.kind === "number" && !kind.several;
+    const a = plainNumber(exact(given.value));
+    const k = plainNumber(exact(key.value));
+    if (oneAnswer && !workShown && exact(given.unit) === exact(key.unit) && a !== null && k !== null && a.places === k.places && a.value !== k.value) return "wrong";
+    return "judge";
+  }
+  if (given.kind === "values" && key.kind === "values") {
+    // An empty box at the end of a list the learner grows is no value; one in a list of set places stays, and never matches.
+    const values = given.values.length === key.values.length ? given.values : given.values.filter((v) => v.trim() !== "");
+    if (values.length !== key.values.length) return "judge";
+    if (values.every((v, i) => same(v, key.values[i] as string))) return "right";
+    return kind?.kind === "values_any_order" && pairsUpWith(values, key.values, same) ? "right" : "judge";
+  }
+  if (given.kind === "formula" && key.kind === "formula") return sameLatex(given.latex, key.latex) ? "right" : "judge";
+  if (given.kind === "grid" && key.kind === "grid") {
+    const fits = given.headings === key.headings && given.divider === key.divider && given.cells.length === key.cells.length;
+    const cell = (a: string, k: string): boolean => same(a.replace(/\$/g, ""), k.replace(/\$/g, ""));
+    return fits && given.cells.every((row, r) => row.length === key.cells[r]?.length && row.every((c, i) => cell(c, key.cells[r]?.[i] as string))) ? "right" : "judge";
+  }
+  return "judge";
+}
+
+/**
+ * Whether two formulas are the same LaTeX once what only spaces it out is left out: spaces, thin spaces, \left and \right, and braces
+ * around one character ("x^{2}" and "x^2"). Anything else, an equal formula written another way included, is the judge's to decide.
+ */
+export function sameLatex(a: string, b: string): boolean {
+  const plain = (t: string): string =>
+    t
+      .replace(/\$/g, "")
+      .replace(/\\(?:left|right)(?![a-zA-Z])/g, "")
+      .replace(/\\[,;:! ]/g, "")
+      .replace(/\s+/g, "")
+      .replace(/([\^_])\{([^{}\\])\}/g, "$1$2");
+  return plain(a) !== "" && plain(a) === plain(b);
 }
 
 /** Whether each given value can be paired with its own key value by `same`, every pairing tried. */

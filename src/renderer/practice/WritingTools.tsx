@@ -7,7 +7,7 @@
 import { Eye, Omega, Radical, Table } from "lucide-react";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactElement, type Ref, type RefObject } from "react";
 import { insideFormula } from "../../shared/markdown-dollars.ts";
-import { findSymbols, symbolText, type SymbolEntry } from "../../shared/symbols.ts";
+import { findSymbols, shownSymbol, symbolText, type SymbolEntry } from "../../shared/symbols.ts";
 import { ICON } from "../icons.tsx";
 import { Popover } from "../materials/Popover.tsx";
 import { FormulaEditor } from "./FormulaEditor.tsx";
@@ -55,9 +55,11 @@ interface Props {
   preview: boolean;
   onPreview: (shown: boolean) => void;
   actions?: Ref<WritingActions>;
+  /** The groups of symbols this problem's learner needs, which the picker shows first (the item writer names them). */
+  symbolGroups?: readonly string[];
 }
 
-export function WritingTools({ field, workBox, disabled, preview, onPreview, actions }: Props): ReactElement {
+export function WritingTools({ field, workBox, disabled, preview, onPreview, actions, symbolGroups = [] }: Props): ReactElement {
   const [picking, setPicking] = useState(false);
   const symbolsButton = useRef<HTMLButtonElement>(null);
   const formulaButton = useRef<HTMLButtonElement>(null);
@@ -183,7 +185,7 @@ export function WritingTools({ field, workBox, disabled, preview, onPreview, act
         <Eye {...ICON} size={16} />
         Preview
       </button>
-      {picking && <SymbolPicker anchor={symbolsButton} onPick={put} onClose={() => setPicking(false)} back={field} />}
+      {picking && <SymbolPicker anchor={symbolsButton} onPick={put} onClose={() => setPicking(false)} back={field} first={symbolGroups} />}
       {table !== null && (
 <TableEditor initial={table.table} onInsert={closeTable} onClose={() => closeTable(null)} />
       )}
@@ -192,9 +194,18 @@ export function WritingTools({ field, workBox, disabled, preview, onPreview, act
   );
 }
 
-function SymbolPicker({ anchor, onPick, onClose, back }: { anchor: RefObject<HTMLButtonElement | null>; onPick: (sym: SymbolEntry) => void; onClose: () => void; back: () => WritingField | null }): ReactElement {
+interface PickerProps {
+  anchor: RefObject<HTMLButtonElement | null>;
+  onPick: (sym: SymbolEntry) => void;
+  onClose: () => void;
+  back: () => WritingField | null;
+  /** The groups shown first; every other group follows in its usual place. */
+  first: readonly string[];
+}
+
+function SymbolPicker({ anchor, onPick, onClose, back, first }: PickerProps): ReactElement {
   const [search, setSearch] = useState("");
-  const groups = findSymbols(search);
+  const groups = findSymbols(search, first);
   const searchBox = useRef<HTMLInputElement>(null);
   // The search takes the keyboard once the picker is placed and shown (a hidden box cannot), in the window the picker is drawn in.
   useEffect(() => {
@@ -232,7 +243,7 @@ function SymbolPicker({ anchor, onPick, onClose, back }: { anchor: RefObject<HTM
             <div className="symbol-grid">
               {g.symbols.map((sym) => (
                 <button key={sym.char + sym.names[0]} type="button" className="symbol" title={sym.names[0]} aria-label={sym.names[0]} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(sym)}>
-                  {sym.char}
+                  {shownSymbol(sym)}
                 </button>
               ))}
             </div>

@@ -623,6 +623,244 @@
   scrollbar-gutter: stable;
 }
 
+/* ---- The app's own answer boxes on Final answer (AnswerBox.tsx) ---- */
+
+/* Every field of an answer box: one line, as tall as the bar's answer, its numbers in columns of one width. */
+.item-tab-final .answer-value,
+.item-tab-final .answer-unit {
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 12px;
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Use as final answer moves the answer out of the box rather than writing in it, so it stands apart at the row's right end. */
+.writing-tools > .item-take-final {
+  margin-left: auto;
+}
+
+/* What Use as final answer took when it did not fit the answer box, under the work's tools and over the box. */
+.item-tab-text > .item-unfit {
+  flex: none;
+  margin: 0 0 6px;
+  padding: 8px 12px;
+}
+
+/* A formula: MathLive's field (Formula's window, below) across the tab, at the size a formula is built at there. */
+.answer-formula {
+  flex: none;
+  max-width: 100%;
+}
+
+/* A number, then its unit: the unit's own box, narrower, or the unit the problem states, as words after the box. */
+.answer-number {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.answer-number .answer-value {
+  width: 14rem;
+}
+
+.answer-unit {
+  width: 8rem;
+}
+
+.answer-given-unit {
+  font-size: var(--fs-2);
+}
+
+/* A list of values: one row each, the place's name or number in a column of its own before the box, Take out after it. */
+.answer-values {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+
+/* Its columns (a place's name, the box, Take out) are only those the list has: AnswerBox sets them. */
+.answer-values > ol {
+  display: grid;
+  align-items: center;
+  gap: var(--s2) var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.answer-values > ol > li {
+  display: contents;
+}
+
+.answer-values .answer-value {
+  width: 16rem;
+}
+
+.answer-label,
+.answer-place {
+  justify-self: end;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.answer-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A grid: its size and dividing line over it, in one row of controls. */
+.answer-grid {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s3);
+  min-height: 0;
+  max-width: 100%;
+}
+
+.answer-grid-tools {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+.answer-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.answer-stepper-name {
+  margin-right: 6px;
+  font-size: var(--fs-2);
+}
+
+.answer-stepper-count {
+  min-width: 1.6em;
+  text-align: center;
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.answer-divider {
+  height: var(--control-h);
+  padding: 0 8px;
+  font-size: var(--fs-2);
+}
+
+/* A matrix: its cells inside square brackets, drawn as the two edges of the frame with short ends; a wide one scrolls sideways. */
+.answer-matrix-lane {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.answer-matrix {
+  position: relative;
+  display: inline-block;
+  padding: 6px 12px;
+}
+
+.answer-matrix::before,
+.answer-matrix::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  border: 2px solid var(--ink);
+  content: "";
+}
+
+.answer-matrix::before {
+  left: 0;
+  border-right: 0;
+}
+
+.answer-matrix::after {
+  right: 0;
+  border-left: 0;
+}
+
+.answer-matrix table {
+  border-collapse: collapse;
+}
+
+.answer-matrix td {
+  padding: 3px 4px;
+  text-align: center;
+}
+
+/* A dividing line runs the matrix's full height between two columns, with room on both sides. */
+.answer-matrix td.divided {
+  padding-right: 10px;
+  border-right: 2px solid var(--ink);
+}
+
+.answer-matrix td.after-divided {
+  padding-left: 10px;
+}
+
+.answer-matrix-cell {
+  box-sizing: content-box;
+  field-sizing: content;
+  min-width: 3em;
+  max-width: 12em;
+  height: 24px;
+  padding: 7px 8px;
+  text-align: center;
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A cell the problem gives: its value on the sunk surface of a box that cannot be typed in, at a typed cell's size, so the rows stay
+   in line and what is given is told apart from what is typed. */
+.answer-matrix .answer-given-cell {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(3em + 18px);
+  height: 40px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  background: var(--sunk);
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A table: Table window's grid (below), as tall as its rows up to the room left, then it scrolls. A cell the problem gives is on the
+   sunk surface, as a box that cannot be typed in is. */
+.answer-table-lane {
+  max-height: 100%;
+}
+
+.answer-table-lane .table-grid td.given {
+  background: var(--sunk);
+}
+
+.answer-table-lane .table-grid td.given .answer-given-cell {
+  display: block;
+  min-width: 6em;
+  padding: 7px 10px;
+  font: var(--fs-2) / 1.35 var(--sans);
+}
+
+.answer-table-lane .table-head-row .answer-given-cell {
+  font-weight: 600;
+}
+
 /* The symbol picker: a search that stays at the top over the groups, each a row of symbols that wraps; the groups scroll under it,
    with the scroll bar in a lane of its own. */
 .symbol-picker {

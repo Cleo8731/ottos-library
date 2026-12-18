@@ -20,12 +20,20 @@
 // formula in LaTeX between $ signs, Table puts in a table, and Preview shows the text with its formulas drawn under the box
 // (WritingTools.tsx); the preview shows by itself once the text holds a formula, until Preview is pressed. The final answer has the same
 // tools over its own box. The tools stand over the box, so opening the preview never moves them.
+// Where the item writer chose one of the app's own boxes for the final answer (a number and its unit, a list of values, a matrix, a table
+// or a formula: AnswerBox.tsx), Final answer holds that box instead of the plain one, and the answer is kept as its parts (answer-record.ts).
+// On the Text box tab of an item with a final answer, Use as final answer puts the answer reached in the work into Final answer, read into
+// the box's parts where the box has them (final-from-work.ts), and opens that tab.
 import { Goal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { InBottomBar } from "../BottomBar.tsx";
 import { FoldSummary } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { shortAnswer } from "../../shared/final-answer.ts";
+import { answerGiven, answerText, emptyAnswer, isStructured, shortRecord, type AnswerRecord } from "../../shared/answer-record.ts";
+import { pickedFromWork, recordFromWork } from "../../shared/final-from-work.ts";
+import { AnswerBox } from "./AnswerBox.tsx";
+import type { MathFieldHandle } from "./MathField.tsx";
 import { useMicrophone } from "../dictation/useMicrophone.tsx";
 import { useLasting, useUntilSeen } from "../lasting.ts";
 import { usePressed, WorkButton, WorkError } from "../WorkButton.tsx";
@@ -86,8 +94,21 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   const workBox = useCallback(() => area.current, []);
   const finalField = useCallback(() => finalBox.current, []);
   const mic = useMicrophone(area, setAnswer, { disabled: busy });
-  const [final, setFinal] = useState(item.work.finalAnswer);
+  const [typedFinal, setFinal] = useState(item.work.finalAnswer);
   const asks = item.asksFinalAnswer;
+  // One of the app's own boxes keeps the answer as its parts; its text, which the bar and the preview show, is made from them.
+  const editor = isStructured(item.answerEditor) ? item.answerEditor : null;
+  // The box opens on what was saved, or empty; it is first saved only once the learner changes it, so opening a problem writes nothing.
+  const [opened] = useState<AnswerRecord | null>(() => (editor === null ? null : item.work.finalRecord?.kind === editor.kind ? item.work.finalRecord : emptyAnswer(editor)));
+  const [record, setRecord] = useState(opened);
+  const boxed = editor !== null && record !== null;
+  const final = boxed ? answerText(record, editor) : typedFinal;
+  const boxFirst = useRef<HTMLInputElement>(null);
+  const boxFormula = useRef<MathFieldHandle | null>(null);
+  /** Made again when Use as final answer fills the box, so the box opens on what it was given (a formula field takes its text only when made). */
+  const [boxMade, setBoxMade] = useState(0);
+  /** What Use as final answer took from the work when it did not fit the answer box; null otherwise. */
+  const [unfit, setUnfit] = useState<string | null>(null);
   /** Preview pressed on or off, for the work and for the final answer; until then each shows while its text holds a formula or a table. */
   const [previewChoice, setPreviewChoice] = useState<boolean | null>(null);
   const preview = previewChoice ?? (holdsFormula(answer) || holdsTable(answer));
@@ -103,7 +124,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   const [ink, setInk] = useState<InkDoc>(() => item.work.ink ?? emptyInk());
   const inkWritten = hasInk(ink);
   const hasWork = answer.trim() !== "" || photos.images.length > 0 || inkWritten;
-  const finalGiven = final.trim() !== "";
+  const finalGiven = boxed ? answerGiven(record, editor) : final.trim() !== "";
   /** Nothing is added to a design that offers ticks: the one button finishes (the reference is shown) instead of submitting. */
   const finishing = item.offersTicks && !hasWork && !finalGiven;
   // Why Submit cannot be pressed yet, in the words its tooltip gives; null when it can.
@@ -124,11 +145,36 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   /** Opens Final answer with its box ready to type in (the bar's answer, pressed). */
   function toFinal(): void {
     setTab("final");
-    requestAnimationFrame(() => finalBox.current?.focus());
+    requestAnimationFrame(() => (boxFormula.current ?? boxFirst.current ?? finalBox.current)?.focus());
+  }
+
+  /** Use as final answer: the part of the work it takes (final-from-work.ts) goes into Final answer, which then opens. */
+  function takeAsFinal(): void {
+    const el = area.current;
+    if (el === null) return;
+    const picked = pickedFromWork(el.value, el.selectionStart, el.selectionEnd);
+    if (picked === null) return;
+    if (!boxed) {
+      setFinal(picked);
+      setUnfit(null);
+      toFinal();
+      return;
+    }
+    const fitted = recordFromWork(editor, picked);
+    if (fitted === null) {
+      setUnfit(picked);
+      return;
+    }
+    setUnfit(null);
+    setRecord(fitted);
+    setBoxMade((n) => n + 1);
+    toFinal();
   }
 
   const keepAnswer = useKept(answer, item.work.code, (v) => window.otto.savePracticeWork(id, { code: v }));
-  const keepFinal = useKept(final, item.work.finalAnswer, (v) => window.otto.savePracticeWork(id, { finalAnswer: v }));
+  const keepTyped = useKept(typedFinal, item.work.finalAnswer, (v) => window.otto.savePracticeWork(id, { finalAnswer: v }));
+  const keepRecord = useKept(record === null ? "" : JSON.stringify(record), opened === null ? "" : JSON.stringify(opened), (v) => (v === "" ? undefined : window.otto.savePracticeWork(id, { finalRecord: JSON.parse(v) as AnswerRecord })));
+  const keepFinal = (): Promise<unknown> => (boxed ? keepRecord() : keepTyped());
   useKept(JSON.stringify(ink), JSON.stringify(item.work.ink ?? emptyInk()), (v) => window.otto.savePracticeWork(id, { ink: JSON.parse(v) as InkDoc }));
   // A hint and Give up read the saved work: the words typed a moment ago, the final answer, and the pad's pages drawn into pictures as they
   // stand now, are saved first.
@@ -149,7 +195,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     press.press(how);
     setBusy(true);
     // The latest words, answer, files and pages reach the record before the work is judged.
-    await Promise.all([window.otto.savePracticeWork(id, { code: answer, finalAnswer: final }), photos.settled()]);
+    await Promise.all([window.otto.savePracticeWork(id, { code: answer, ...(boxed ? { finalRecord: record } : asks ? { finalAnswer: final } : {}) }), photos.settled()]);
     const pagesProblem = await savePages();
     if (pagesProblem !== null) {
       setBusy(false);
@@ -190,8 +236,27 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     <>
       <div className="writing-tools">
         {mic.control}
-        <WritingTools field={workBox} workBox={workBox} disabled={busy} preview={preview} onPreview={setPreviewChoice} actions={tools} />
+        <WritingTools field={workBox} workBox={workBox} disabled={busy} preview={preview} onPreview={setPreviewChoice} actions={tools} symbolGroups={item.symbols} />
+        {asks && (
+          <button
+            type="button"
+            className="quiet item-take-final"
+            disabled={busy || answer.trim() === ""}
+            title="Puts the text you selected, or the formula, table or line at the cursor, into Final answer"
+            // The selection stays as it is, so the button takes what was selected.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={takeAsFinal}
+          >
+            <Goal {...ICON} size={16} />
+            Use as final answer
+          </button>
+        )}
       </div>
+      {unfit !== null && (
+        <p className="practice-problem item-unfit" role="alert">
+          “<FormulaText text={shortAnswer(unfit)} inline />” does not fit this problem's answer box. Select just the answer.
+        </p>
+      )}
       <textarea
         id="item-answer"
         ref={area}
@@ -202,7 +267,10 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
         aria-label={paper || asks ? "Your work, typed" : "Your answer, typed"}
         placeholder={asks ? "Show your work: the steps and your reasoning." : paper ? "Type your work: the steps, your reasoning and your answer." : "Type your answer."}
         disabled={busy}
-        onChange={(e) => setAnswer(e.target.value)}
+        onChange={(e) => {
+          setAnswer(e.target.value);
+          setUnfit(null);
+        }}
         onKeyDown={(e) => formulaKey(e, tools)}
       />
       {preview && answer.trim() !== "" && (
@@ -215,11 +283,34 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
 
   // The final answer's own box: several lines, with the writing tools over it. Enter starts a new line, as in every box of several lines in
   // the app, so an answer half written is never handed in by mistake; Ctrl+Enter hands it in when it may be (answer-keys.ts).
+  const submitByKey = (): void => {
+    if (notYet === null && !busy && !mic.busy && hinting === null) void submit("submit");
+  };
+  // A box's preview draws what the learner typed as formulas: shown once a matrix cell holds more than a plain number, or a table's cell
+  // or a list's value holds a formula. A given heading, unit or value name is drawn in the box already, so it never brings one up.
+  const boxPreview =
+    boxed &&
+    (record.kind === "grid"
+      ? editor.kind === "grid" && editor.look === "matrix"
+        ? record.cells.flat().some((c) => /[\\^_{}]/.test(c))
+        : record.cells.slice(record.headings && editor.kind === "grid" && editor.headings !== null ? 1 : 0).flat().some(holdsFormula)
+      : record.kind === "values" && record.values.some(holdsFormula));
   const finalPanel = (
     <>
       {item.handIn !== null && <p className="item-hand-in">{item.handIn}</p>}
+      {boxed ? (
+        <>
+          <AnswerBox key={boxMade} editor={editor} record={record} onChange={setRecord} disabled={busy} onSubmitKey={submitByKey} first={boxFirst} formula={boxFormula} focusOnMade={boxMade > 0} />
+          {boxPreview && (
+            <div className="work-preview lesson-prose" aria-label="Your final answer, with its formulas drawn">
+              <FormulaText text={final} />
+            </div>
+          )}
+        </>
+      ) : (
+        <>
       <div className="writing-tools">
-        <WritingTools field={finalField} workBox={finalField} disabled={busy} preview={finalPreview} onPreview={setFinalPreviewChoice} actions={finalTools} />
+        <WritingTools field={finalField} workBox={finalField} disabled={busy} preview={finalPreview} onPreview={setFinalPreviewChoice} actions={finalTools} symbolGroups={item.symbols} />
       </div>
       <textarea
         id="item-final"
@@ -236,7 +327,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
           formulaKey(e, finalTools);
           if (e.key === "Enter" && e.ctrlKey && !e.altKey && !e.metaKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            if (notYet === null && !busy && !mic.busy && hinting === null) void submit("submit");
+            submitByKey();
           }
         }}
       />
@@ -244,6 +335,8 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
         <div className="work-preview lesson-prose" aria-label="Your final answer, with its formulas drawn">
           <FormulaText text={final} />
         </div>
+      )}
+        </>
       )}
       {answer.trim() !== "" && (
         <details className="item-final-work" open={item.marksWork}>
@@ -319,7 +412,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
           <button type="button" className="item-final-chip" onClick={toFinal}>
             <span className="item-final-name">Final answer</span>
             <span className="item-final-short">
-              <FormulaText text={shortAnswer(final)} inline />
+              <FormulaText text={(boxed ? shortRecord(record, editor) : null) ?? shortAnswer(final)} inline />
             </span>
           </button>
         )}

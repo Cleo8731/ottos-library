@@ -17,6 +17,7 @@ import { runModelCall } from "../calls/call.ts";
 import { defineShape } from "../calls/output-shape.ts";
 import type { StudyDb } from "../db.ts";
 import type { JudgeRecord, PointView, WeakNaming } from "../../shared/practice-item.ts";
+import { finalForModel, type AnswerRecord } from "../../shared/answer-record.ts";
 import { ANSWER_KIND_WORDS, answersWithCode, type ItemContent } from "../../shared/practice-lists.ts";
 import type { CodeTestsRecord } from "../containers/code-tests.ts";
 import { testsText } from "./code-item.ts";
@@ -246,7 +247,7 @@ export function judgePrompt(ctx: ItemContext, mode: JudgeMode, skills: readonly 
       const marked = c.checks.includes("judge");
       if (marked && c.showWork != null) parts.push("", `The problem asks the learner to show, besides the final answer: ${c.showWork}`);
       if (c.handIn != null) parts.push("", `How the app asked for the answer to be entered (a help, never a requirement of form): ${c.handIn}`);
-      parts.push("", "THE LEARNER'S FINAL ANSWER", work.finalAnswer.trim(), "", "THE ANSWER KEY", ...keyLines(c));
+      parts.push("", "THE LEARNER'S FINAL ANSWER", finalForModel(c.answerEditor, work.finalAnswer, work.finalRecord), "", "THE ANSWER KEY", ...keyLines(c));
       if (final.byCode === "right") parts.push("", "Code found the final answer is the key's answer, so it is right. Leave finalAnswer null and wentWrong empty, and judge the work shown by the key points.");
       else {
         parts.push(
@@ -286,11 +287,11 @@ function untickedOf(c: ItemContent, final: ReturnType<typeof finalOf>): boolean 
 }
 
 /** How code settled an item's final answer before the judge, and whether work was shown beside it; undefined for an item that asks for none or has none typed. */
-function finalOf(c: ItemContent, work: { code: string; images: readonly unknown[]; finalAnswer: string } | null): { byCode: "right" | "judge"; noWork: boolean } | undefined {
+function finalOf(c: ItemContent, work: { code: string; images: readonly unknown[]; finalAnswer: string; finalRecord: AnswerRecord | null } | null): { byCode: "right" | "judge"; noWork: boolean } | undefined {
   if (work === null || !asksFinalAnswer(c) || work.finalAnswer.trim() === "") return undefined;
   const shown = hasShownWork(work);
   // Code's sure "wrong" never comes here (Submit counts it with no call), so anything not right is the judge's to decide.
-  return { byCode: compareFinal(c, work.finalAnswer, shown) === "right" ? "right" : "judge", noWork: !shown };
+  return { byCode: compareFinal(c, work.finalAnswer, shown, work.finalRecord) === "right" ? "right" : "judge", noWork: !shown };
 }
 
 /** The key as the judge reads it: its values, then what kind of answer it is (`kindLines`). */

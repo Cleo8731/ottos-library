@@ -1,5 +1,6 @@
 // Practice's written items and its page, as the window sees them (milestone 3, PD-17, PD-18, PD-21, PD-22, PD-36): what the item
 // writer hands back, the lists the user picks from, Home's Practice card, and the few things the user can press on a row (open it, Too easy, I know this). Nothing here touches the disk or a model.
+import type { AnswerEditor } from "./answer-record.ts";
 import type { SavedConversation } from "./practice-conversation.ts";
 import type { OpenItemResult } from "./practice-item.ts";
 import type { Check, Workspace } from "./practice.ts";
@@ -101,6 +102,17 @@ export interface ItemContent {
    * before the field (it then asks for the work in general words).
    */
   showWork?: string | null;
+  /**
+   * For an item that asks for a final answer: the box it is given in, one of the app's own (a number, a list of values, a matrix or a
+   * table), with only what the problem gives it (answer-record.ts). Absent or null for the plain box of several lines, and in an item
+   * written before the field.
+   */
+  answerEditor?: AnswerEditor | null;
+  /**
+   * For an item done in the app (typed, or on paper): the groups of the Symbols picker its learner needs (symbols.ts, SYMBOL_GROUP_NAMES),
+   * which then come first; no group is ever left out. Absent or null when the usual order serves, and in an item written before the field.
+   */
+  symbols?: string[] | null;
   code: CodeParts | null;
   /** For an item that is, or is modelled on, a problem of the user's own files: where it came from. Absent in an item written before practice files. */
   source?: ItemSource | null;
@@ -117,7 +129,7 @@ export interface ItemContent {
 }
 
 /** The kinds of final answer an item can ask for (fair judging, the user, 2026-12-18). */
-export const ANSWER_KINDS = ["text", "number", "quantity", "values_in_order", "values_any_order", "expression", "meaning"] as const;
+export const ANSWER_KINDS = ["text", "number", "quantity", "values_in_order", "values_any_order", "expression", "matrix", "table", "meaning"] as const;
 export type AnswerKindName = (typeof ANSWER_KINDS)[number];
 
 /** What an item's final answer is, in the item writer's words: its kind, whether other answers are right too, and the form asked for. */
@@ -137,6 +149,8 @@ export const ANSWER_KIND_WORDS: Record<AnswerKindName, string> = {
   values_in_order: "several values in a set order, such as a point's coordinates",
   values_any_order: "several values in any order, such as the solutions of an equation",
   expression: "an expression or an equation",
+  matrix: "a matrix, each entry in its place",
+  table: "a table, each cell in its place",
   meaning: "a short answer judged by its meaning",
 };
 

@@ -7,6 +7,7 @@
 // user may try again, skip the approach check (a site's verdict then counts alone), or count nothing.
 import { systemClock, timestamp } from "../clock.ts";
 import { logEvent } from "../events.ts";
+import { answerGiven, answerText, fitAnswer, isStructured, type AnswerRecord } from "../../shared/answer-record.ts";
 import { answersWithCode } from "../../shared/practice-lists.ts";
 import { reportWorkWords, type AddImageResult, type CodeBoxStatus, type ItemScreen, type JudgeRecord, type OpenItemResult, type PointView, type PracticeOk, type ReportResult, type ResultOpenResult, type RevealResult, type RunTestsResult, type WorkPatch as WorkPatchInput } from "../../shared/practice-item.ts";
 import type { CodeTestsRecord } from "../containers/code-tests.ts";
@@ -112,8 +113,17 @@ export class PracticeDoing {
     const onlyTimer = Object.keys(patch).length === 1 && patch.seconds !== undefined;
     // A guard against a broken message: the timer only counts up, so a smaller or negative reading is not kept.
     const seconds = patch.seconds === undefined ? undefined : Math.max(ctx.work?.seconds ?? 0, Math.max(0, patch.seconds));
-    const { seconds: _timer, ...rest } = patch;
-    patchWork(this.o.db, itemId, { ...rest, ...(seconds === undefined ? {} : { seconds }) }, this.o.clock, !onlyTimer || (seconds ?? 0) >= 60);
+    const { seconds: _timer, finalRecord: sent, ...rest } = patch;
+    // A final answer given in one of the app's own boxes is kept as its parts, held to the item's box, with its text made from them, so
+    // the two never disagree.
+    let final: { finalRecord?: AnswerRecord; finalAnswer?: string } = {};
+    if (sent !== undefined) {
+      const editor = ctx.item.content.answerEditor;
+      const record = isStructured(editor) ? fitAnswer(sent, editor) : null;
+      if (record === null || !isStructured(editor)) return failed("That answer could not be read.");
+      final = { finalRecord: record, finalAnswer: answerText(record, editor) };
+    }
+    patchWork(this.o.db, itemId, { ...rest, ...final, ...(seconds === undefined ? {} : { seconds }) }, this.o.clock, !onlyTimer || (seconds ?? 0) >= 60);
     return { ok: true };
   }
 
@@ -287,7 +297,7 @@ export class PracticeDoing {
           score: how.score ?? null,
           verdict: how.verdict,
           minutes: this.minutesOf(w),
-          work: w === null ? null : { code: w.code, words: w.words, images: w.images.map((i) => i.file), ...(asksFinalAnswer(ctx.item.content) ? { finalAnswer: w.finalAnswer } : {}), ...(how.keyMatched === undefined ? {} : { keyMatched: how.keyMatched }), ...(how.finalBy === undefined ? {} : { finalBy: how.finalBy }), ...(how.ticks === undefined ? {} : { ticks: how.ticks }) },
+          work: w === null ? null : { code: w.code, words: w.words, images: w.images.map((i) => i.file), ...(asksFinalAnswer(ctx.item.content) ? { finalAnswer: w.finalAnswer, ...(w.finalRecord === null ? {} : { finalRecord: w.finalRecord }) } : {}), ...(how.keyMatched === undefined ? {} : { keyMatched: how.keyMatched }), ...(how.finalBy === undefined ? {} : { finalBy: how.finalBy }), ...(how.ticks === undefined ? {} : { ticks: how.ticks }) },
           hintRecords: w?.hints ?? [],
           outcomeReported: w?.outcome ?? null,
           ...(how.judge === undefined ? {} : { judge: how.judge }),
@@ -346,7 +356,10 @@ export class PracticeDoing {
     const typed = (w?.code ?? "").trim() !== "";
     const photos = isWritten(c.workspace) && (w?.images.length ?? 0) > 0;
     if (asksFinalAnswer(c)) {
-      if ((w?.finalAnswer ?? "").trim() === "") return { ...failed("Give your final answer first, on the Final answer tab."), saved: false };
+      // In one of the app's own boxes, what the problem gives (a unit, a heading, a given cell) is no answer of the learner's.
+      const editor = c.answerEditor;
+      const given = w?.finalRecord != null && isStructured(editor) ? answerGiven(w.finalRecord, editor) : (w?.finalAnswer ?? "").trim() !== "";
+      if (!given) return { ...failed("Give your final answer first, on the Final answer tab."), saved: false };
       // A problem marked on how the answer was reached needs the way shown; one marked on its answer alone may be submitted with no work.
       if (c.checks.includes("judge") && !typed && !photos) return { ...failed(c.showWork != null ? `Show your work too: this problem marks ${c.showWork.replace(/[.]$/, "")}.` : "Show your work too: this problem is marked on how you got the answer as well as the answer."), saved: false };
     } else if (!typed && !photos) return { ...failed(c.workspace === "paper" ? "Write your work on the pad, type it or upload a photo or file of it first." : c.workspace === "text_box" ? "Type your answer, write it on the pad or upload a photo or file of it first." : "Type your answer first."), saved: false };
@@ -415,7 +428,7 @@ export class PracticeDoing {
     // An item that asks for a final answer (fair judging, the user, 2026-12-18): code settles it alone only when it is sure; otherwise the
     // judge decides it by meaning, reading the work beside it. Work the item marks is also read by its key points.
     if (asksFinalAnswer(c)) {
-      const byCode = compareFinal(c, w.finalAnswer, hasShownWork(w));
+      const byCode = compareFinal(c, w.finalAnswer, hasShownWork(w), w.finalRecord);
       if (byCode === "wrong") return this.finish(ctx, { outcome: "miss", verdict: KEY_MISS, keyMatched: false, finalBy: "code" });
       if (byCode === "right" && !c.checks.includes("judge")) return this.finish(ctx, { outcome: "pass", verdict: "Passed: the answer matches the key", keyMatched: true, finalBy: "code" });
       return this.judgeAndFinish(itemId, ctx, w, byCode === "right" ? true : "decide");

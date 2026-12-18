@@ -9,6 +9,7 @@ import { runModelCall } from "../calls/call.ts";
 import { defineShape } from "../calls/output-shape.ts";
 import { systemClock } from "../clock.ts";
 import { logEvent } from "../events.ts";
+import { finalForModel, type AnswerRecord } from "../../shared/answer-record.ts";
 import type { JudgeRecord, PointView } from "../../shared/practice-item.ts";
 import { answersWithCode } from "../../shared/practice-lists.ts";
 import type { ContestResult } from "../../shared/practice-conversation.ts";
@@ -172,7 +173,7 @@ export async function contestVerdict(deps: ContestDeps, attemptId: number, argum
   const c = item.content;
   // Speed is part of the skill only when the reference has costs; with none, a "slower" in the answer is dropped.
   const speed = c.costs !== null;
-  const work = (attempt.work ?? {}) as { code?: string; words?: string; finalAnswer?: string; finalBy?: string };
+  const work = (attempt.work ?? {}) as { code?: string; words?: string; finalAnswer?: string; finalRecord?: AnswerRecord; finalBy?: string };
   const points = view.points;
   // A miss on a final answer counted wrong is contested on the answer, by the judge's rules (fair judging); the work beside it is ticked
   // again only when the item marks it.
@@ -196,7 +197,7 @@ export async function contestVerdict(deps: ContestDeps, attemptId: number, argum
       costs: c.costs === null ? null : `The reference's cost: time ${c.costs.time}, space ${c.costs.space}.`,
       work: { code: work.code ?? "", words: work.words ?? "", photos: view.photos },
       verdict: { line: attempt.verdict, points, reasons: view.reasons ?? "", slower: view.hideReference },
-      answerKey: c.answerKey !== null && c.answerKey.length > 0 ? { key: c.answerKey, matched: view.keyMatched, ...(view.finalAnswer === null ? {} : { given: view.finalAnswer }), ...(judged === undefined ? {} : { judged: { verdict: judged.verdict, why: judged.why, readAs: judged.readAs } }), ...(asksFinalAnswer(c) ? { kind: kindLines(c) } : {}) } : null,
+      answerKey: c.answerKey !== null && c.answerKey.length > 0 ? { key: c.answerKey, matched: view.keyMatched, ...(view.finalAnswer === null ? {} : { given: view.finalAnswer.trim() === "" ? "" : finalForModel(c.answerEditor, view.finalAnswer, work.finalRecord) }), ...(judged === undefined ? {} : { judged: { verdict: judged.verdict, why: judged.why, readAs: judged.readAs } }), ...(asksFinalAnswer(c) ? { kind: kindLines(c) } : {}) } : null,
       firstReading: { ...(first?.read === undefined ? {} : { read: first.read }), ...(first?.wentWrong === undefined ? {} : { wentWrong: first.wentWrong }) },
       final,
       marked,

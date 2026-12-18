@@ -325,16 +325,16 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
       {result.finalAnswer !== null && (
         <div className={`item-final-result ${result.keyMatched === true ? "hit" : result.keyMatched === false ? "missed" : ""}`.trim()}>
           {standsAsBlock(result.finalAnswer) || (result.answerKey !== null && standsAsBlock(result.answerKey.join(", "))) ? (
-            // An answer or key of several lines, or a matrix or a table, stands on lines of its own under its name.
+            // An answer or key of several lines, or a matrix or a table, stands on lines of its own under its name, a table drawn as in a lesson.
             <dl className="item-final-blocks">
               <dt>You answered</dt>
-              <dd className="item-final-text">
+              <dd className="item-final-text lesson-prose">
                 <FormulaText text={result.finalAnswer} />
               </dd>
               {(result.keyMatched === false || result.finalWhy !== null) && result.answerKey !== null && (
                 <>
                   <dt>The key</dt>
-                  <dd className="item-final-text">
+                  <dd className="item-final-text lesson-prose">
                     <FormulaText text={result.answerKey.join(", ")} />
                   </dd>
                 </>

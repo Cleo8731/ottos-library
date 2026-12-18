@@ -26,7 +26,9 @@ import type { CallAttachment } from "../calls/call-types.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { PastAssessment, WriterNote } from "../../shared/review.ts";
 import type { ItemSpec } from "../../shared/practice.ts";
+import { keyAnswer, splitQuantity, type StructuredEditor } from "../../shared/answer-record.ts";
 import { onlyMatrixCells } from "../../shared/final-answer.ts";
+import { SYMBOL_GROUP_NAMES } from "../../shared/symbols.ts";
 import { ANSWER_KINDS, type AnswerKindName, type Basis, type CodeParts, type ItemContent, type ItemSource } from "../../shared/practice-lists.ts";
 import { compareFinal, isNumericKey } from "./answer-key.ts";
 import { fileSourcesOf, fromText, whereInFile } from "./files-store.ts";
@@ -52,6 +54,44 @@ const text = z.string().trim().min(1);
 /** A file's text, kept exactly as given (a test program or a solution is run as written, so its spaces are not trimmed). */
 const fileText = z.string().refine((s) => s.trim() !== "", "must not be empty");
 
+/**
+ * The box the learner gives a final answer in (stage C of "Answers that fit the problem", docs/later.md; the user, 2026-12-18): the plain
+ * box, or one of the app's own, given only what the problem gives (shared/answer-record.ts, `AnswerEditor`).
+ */
+const answerEditorSchema = z
+  .discriminatedUnion("kind", [
+    z.object({ kind: z.literal("text") }).describe("The plain box of several lines, with symbols, formulas and tables: for a word, a name, words, an answer of formulas and words together, or any answer the other boxes do not fit."),
+    z.object({ kind: z.literal("formula") }).describe("The formula box, where one formula is built as it is drawn: for an answer that is one expression or one equation."),
+    z
+      .object({
+        kind: z.literal("number"),
+        unit: z.enum(["none", "learner", "given"]).describe("none: a number with no unit. learner: the learner gives the unit, in a box of its own after the number (finding or choosing the unit is part of the work). given: the statement states the unit the answer is in, and it stands after the box."),
+        givenUnit: text.nullable().describe("For unit given: the unit, written exactly as the statement writes it. Otherwise null."),
+      })
+      .describe("One number, and its unit apart from it."),
+    z
+      .object({
+        kind: z.literal("values"),
+        order: z.enum(["in_order", "any_order"]).describe("in_order when each value has its place (a point's coordinates, the unknowns in an order the statement sets); any_order when the order does not matter (the solutions of an equation)."),
+        count: z.number().int().min(1).nullable().describe("How many values, only when the statement says how many. Otherwise null: the learner adds as many as they find."),
+        labels: z.array(text).min(1).nullable().describe("The name of each place, only when the statement names them (x, y, z), as it names them; the order is then in_order. Otherwise null."),
+      })
+      .describe("Several values, one box each."),
+    z
+      .object({
+        kind: z.literal("grid"),
+        look: z.enum(["matrix", "table"]).describe("matrix: entries in brackets; table: cells under optional headings."),
+        rows: z.number().int().min(1).nullable().describe("The rows (not counting a table's headings), only when the statement states the size. Otherwise null: the learner sets them."),
+        columns: z.number().int().min(1).nullable().describe("The columns, only when the statement states the size. Otherwise null: the learner sets them."),
+        divider: z.number().int().min(1).nullable().describe("For a matrix the statement gives with a dividing line: the column the line stands after. Otherwise null: the learner may draw one."),
+        headings: z.array(text).min(1).nullable().describe("For a table: its column headings, only when the statement gives them, as it writes them. Otherwise null."),
+        given: z.array(z.array(z.string())).min(1).nullable().describe("The cells of a matrix or table the statement gives to complete, row by row (a table's headings not included), with \"\" for each cell the learner fills. Otherwise null."),
+      })
+      .describe("A matrix or a table of cells."),
+  ])
+  .nullable()
+  .default(null);
+
 /** The bases a writer may name for an item it writes (PD-18). "none" is the item of an outside problem the app cannot read, which no call makes. */
 const WRITER_BASES = ["source_solution", "code_run", "tests_passed", "outside_site", "writer_answer", "key_points"] as const;
 
@@ -72,10 +112,10 @@ export const itemOutputSchema = z.object({
   answerKey: z
     .array(text)
     .nullable()
-    .describe("When the item's checks include answer_key: the complete answer as plain strings in the form the problem asks for, which the app compares with the user's answer. Several entries are all required, in any order; never list other spellings or forms of one answer as separate entries. Otherwise null."),
+    .describe("When the item's checks include answer_key: the complete answer as plain strings in the form the problem asks for, which the app compares with the user's answer. Several entries are all required: in any order, except in a values box whose order is in_order, where they are in that order. Never list other spellings or forms of one answer as separate entries. Otherwise null."),
   answerKind: z
     .object({
-      kind: z.enum(ANSWER_KINDS).describe("What the key is: number (a value with no unit typed: 0.25, 1/4, -3), quantity (a value typed with its unit: 18 km/h), text (a word, name, symbol or short exact answer: Co), expression (a formula or equation: x^2 + 2x), values_in_order (one entry whose values keep their order: a point (2, 3), a sequence), values_any_order (several entries, all needed, in any order), or meaning (a short answer in words, right by what it says)."),
+      kind: z.enum(ANSWER_KINDS).describe("What the key is: number (a value with no unit typed: 0.25, 1/4, -3), quantity (a value typed with its unit: 18 km/h), text (a word, name, symbol or short exact answer: Co), expression (a formula or equation: x^2 + 2x), values_in_order (values that keep their order: a point (2, 3), a sequence; one entry in the text box, one entry for each value in a values box), values_any_order (several entries, all needed, in any order), matrix (a matrix, its entries in their places), table (a table, its cells in their places), or meaning (a short answer in words, right by what it says)."),
       several: z.boolean().describe("True only when the problem has more than one right answer and the key is one of them (\"Give one prime number between 10 and 20\"). False when the key is the only right answer."),
       form: text.nullable().describe("The form the statement asks the answer in, in a few words (\"a decimal rounded to 3 decimal places\", \"in metres per second, as a number only\", \"expanded\"); null when any correct form of the answer is right."),
     })
@@ -86,6 +126,13 @@ export const itemOutputSchema = z.object({
     .nullable()
     .default(null)
     .describe("When the item is done in the app (typed, or on paper) and its checks include answer_key: how to enter the final answer in the app, in one short line, only where the answer box alone does not make it plain (a matrix, a table, several labelled values). Never a requirement of the subject (that stays in the statement), and never an example that uses this problem's values. Null when nothing needs saying, and for every other item."),
+  answerEditor: answerEditorSchema.describe("When the item is done in the app (typed, or on paper) and its checks include answer_key: the box the learner gives the final answer in, by the rules for the answer box. Null for every other item."),
+  symbols: z
+    .array(z.enum(SYMBOL_GROUP_NAMES as [string, ...string[]]))
+    .min(1)
+    .nullable()
+    .default(null)
+    .describe("When the item is done in the app (typed, or on paper): the groups of the app's Symbols picker the learner needs for this problem's working or answer, most needed first; they then come first in the picker, and every other group stays. Null when the usual order serves, and for every other item."),
   showWork: text
     .nullable()
     .default(null)
@@ -136,6 +183,8 @@ export interface ItemCheckContext {
   mixedOffers?: readonly string[];
   /** The statements this one must not copy: the earlier items it varies, the problem it replaces and a bank problem it is modelled on. */
   earlier?: readonly string[];
+  /** The kind of the item's rung (plain, disguised, mixed and the rest); absent where it does not matter. */
+  rungKind?: string;
 }
 
 /** The bases an item's checks allow (PD-18): each check's key has its own way of being trusted. */
@@ -161,6 +210,7 @@ export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[
   } else if (out.answerKey !== null) problems.push("answerKey: this item has no answer_key check, so answerKey must be null.");
   problems.push(...answerKindProblems(out, ctx));
   problems.push(...handInProblems(out, ctx));
+  problems.push(...editorProblems(out, ctx));
 
   const allowed = allowedBases(checks, ctx.hasSourceSolution);
   if (!allowed.includes(out.basis)) problems.push(`basis: "${out.basis}" does not fit this item. For its checks (${checks.join(", ")}) use one of: ${allowed.join(", ")}.`);
@@ -297,6 +347,9 @@ export function statedDecimalPlaces(form: string): number | null {
 const asksFinal = (spec: { workspace: string; checks: readonly string[] }): boolean => (spec.workspace === "text_box" || spec.workspace === "paper") && spec.checks.includes("answer_key");
 
 /** Whether an item asks for a final answer and marks the method too, so the part of the work to show must be named. */
+/** Whether the item is done in the app, typed or on paper, where the Symbols picker is. */
+const inApp = (spec: { workspace: string }): boolean => spec.workspace === "text_box" || spec.workspace === "paper";
+
 const marksMethod = (spec: { workspace: string; checks: readonly string[] }): boolean => asksFinal(spec) && spec.checks.includes("judge");
 
 /**
@@ -308,6 +361,8 @@ function answerKindProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   if (!asksFinal(ctx.spec)) return [];
   if (out.answerKind == null) return ["answerKind: this item asks for a final answer, so say what kind of answer the key is, whether other answers are right too, and the form asked for."];
   const entries = out.answerKey?.length ?? 0;
+  // A values box takes one entry for each value, in order or not; editorProblems holds its kind to its order.
+  if (out.answerEditor?.kind === "values") return [];
   if (entries > 1 && out.answerKind.kind !== "values_any_order") return [`answerKind: the key has ${entries} entries, which means every one is needed, in any order, so its kind is values_any_order. For values in a set order, give one entry, such as (2, 3).`];
   if (entries === 1 && out.answerKind.kind === "values_any_order") return ["answerKind: values_any_order is for a key of several entries, one for each value. Give each value as an entry of its own, or use another kind."];
   return [];
@@ -334,17 +389,132 @@ function handInProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   return problems;
 }
 
+/** Numbers as a statement may write them in words. */
+const COUNT_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+
+/** A number as a pattern: its digits, or its word ("2" or "two"). */
+const numberPattern = (n: number): string => (COUNT_WORDS[n] === undefined ? String(n) : `(?:${n}|${COUNT_WORDS[n]})`);
+
+/** Whether a statement says a count: as digits or a word, and "both" or "pair" for 2. Digits inside a formula ("$x^2 - 4$") or
+ *  next to a letter or a power ("2x", "x^2") are part of the mathematics, not a count. */
+function statesNumber(statement: string, n: number): boolean {
+  const prose = statement.replace(/\$\$[\s\S]*?\$\$|\$[^$]*\$|\\\([\s\S]*?\\\)/g, " ");
+  const digits = `(?<![\\w.^_{])${n}(?![\\w.])`;
+  const word = COUNT_WORDS[n] === undefined ? "" : `|\\b${COUNT_WORDS[n]}\\b`;
+  return new RegExp(`${digits}${word}${n === 2 ? "|\\bboth\\b|\\bpair\\b" : ""}`, "i").test(prose);
+}
+
+/** Whether a statement states a size, rows by columns: "2 × 3", "2x3", "2 by 3", "$2 \times 3$", in digits or words. */
+function statesSize(statement: string, rows: number, columns: number): boolean {
+  return new RegExp(`(?<![\\d.])${numberPattern(rows)}\\s*(?:×|x|\\\\times|by)\\s*${numberPattern(columns)}(?![\\d.])`, "i").test(statement);
+}
+
+/** What a box's key must be, said for the writer when the key cannot be read as an answer in that box. */
+function keyShapeLine(editor: StructuredEditor): string {
+  if (editor.kind === "number") {
+    if (editor.unit === "none") return 'answerKey: a number box with no unit takes one entry, the number alone ("12.5"). Give the number alone, or let the unit be the learner\'s (unit: learner) or the statement\'s (unit: given).';
+    if (editor.unit === "learner") return 'answerKey: a number box whose unit the learner gives takes one entry, the number and its unit ("18 km/h").';
+    return `answerKey: a number box with the unit "${editor.givenUnit ?? ""}" takes one entry, the number alone ("12.5") or the number with that unit.`;
+  }
+  if (editor.kind === "values") {
+    const places = editor.labels?.length ?? editor.count;
+    return `answerKey: a list of values takes one entry for each value${places === null ? "" : `, ${places} in all`}${editor.order === "in_order" ? ", in their order" : ""}.`;
+  }
+  if (editor.kind === "formula") return "answerKey: a formula box takes one entry, the formula in LaTeX between $ signs and nothing else (\"$x^2 - 4x + 4$\").";
+  const fixed = editor.given !== null ? `${editor.given.length} by ${editor.given[0]?.length ?? 0}` : editor.rows !== null && editor.columns !== null ? `${editor.rows} by ${editor.columns}` : null;
+  if (editor.look === "matrix") return `answerKey: a matrix box takes one entry, the matrix in LaTeX and nothing else (a bmatrix, or an array with | for a dividing line)${fixed === null ? "" : `, ${fixed}`}${editor.divider === null ? "" : `, with its line after column ${editor.divider}`}.`;
+  return `answerKey: a table box takes one entry, the table as a block of rows between a \`\`\`table fence and a closing \`\`\` fence${editor.headings === null ? "" : ", its first row the headings the box gives, under them a row of dashes"}${fixed === null ? "" : `, its body ${fixed}`}.`;
+}
+
+/**
+ * The problems with the box the writer chose for the final answer (stage C of "Answers that fit the problem"; the answer-tools consult,
+ * 2026-12-18): one of the app's own only for an item that asks for a final answer; what it is given (a unit, a count, names, a size,
+ * headings) stated in the statement, so the empty box shows nothing the problem does not give; its kind of answer the box's; on a
+ * disguised or mixed rung a grid only where the problem asks for a matrix or a table itself; and the key one the box can hold, with the
+ * cells the problem gives.
+ */
+function editorProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
+  const editor = out.answerEditor ?? null;
+  if (editor === null || editor.kind === "text") return [];
+  if (!asksFinal(ctx.spec)) return ["answerEditor: this item asks for no final answer, so answerEditor must be null."];
+  const problems: string[] = [];
+  const statement = out.statement;
+  const named = (word: string): boolean => statement.toLowerCase().includes(word.trim().toLowerCase());
+  const kind = out.answerKind?.kind ?? null;
+  if (editor.kind === "number") {
+    const unit = (editor.givenUnit ?? "").trim();
+    if (editor.unit === "given" && unit === "") problems.push("answerEditor.givenUnit: with unit given, write the unit the statement states.");
+    else if (editor.unit === "given" && !statement.includes(unit)) problems.push(`answerEditor.givenUnit: "${unit}" is not in the statement. A given unit is one the statement states, written as it writes it; when the learner must give the unit, use unit learner.`);
+    if (editor.unit !== "given" && editor.givenUnit !== null) problems.push("answerEditor.givenUnit: only for unit given; otherwise null.");
+    const kinds = editor.unit === "none" ? ["number"] : editor.unit === "learner" ? ["quantity"] : ["number", "quantity"];
+    if (kind !== null && !kinds.includes(kind)) problems.push(`answerKind: a number box with unit ${editor.unit} holds ${editor.unit === "learner" ? "a quantity" : "a number"}, so its kind is ${kinds.join(" or ")}.`);
+  } else if (editor.kind === "values") {
+    if (editor.labels !== null && editor.order !== "in_order") problems.push("answerEditor.order: values whose places have names keep their order, so order is in_order.");
+    if (editor.labels !== null && editor.count !== null && editor.count !== editor.labels.length) problems.push(`answerEditor.count: there are ${editor.labels.length} labels, so count is ${editor.labels.length}, or null.`);
+    const unnamed = (editor.labels ?? []).find((l) => !named(l));
+    if (unnamed !== undefined) problems.push(`answerEditor.labels: "${unnamed}" is not in the statement. Name only the places the statement names, as it names them, or leave labels null.`);
+    if (editor.count !== null && !statesNumber(statement, editor.count)) problems.push(`answerEditor.count: the statement does not say there are ${editor.count} values. Give count only when the statement says how many; when finding how many is part of the work, leave it null.`);
+    const want = editor.order === "any_order" ? "values_any_order" : "values_in_order";
+    if (kind !== null && kind !== want) problems.push(`answerKind: a list of values with order ${editor.order} is of the kind ${want}.`);
+  } else if (editor.kind === "formula") {
+    if (kind !== null && kind !== "expression") problems.push("answerKind: the formula box holds an expression or an equation, so its kind is expression.");
+  } else {
+    if (editor.look === "matrix" && editor.headings !== null) problems.push("answerEditor.headings: a matrix has no headings, so headings is null.");
+    if (editor.look === "table" && editor.divider !== null) problems.push("answerEditor.divider: only a matrix has a dividing line, so divider is null.");
+    const unnamed = (editor.headings ?? []).find((h) => !named(h));
+    if (unnamed !== undefined) problems.push(`answerEditor.headings: "${unnamed}" is not in the statement. Give only the headings the statement gives, as it writes them, or leave headings null.`);
+    const given = editor.given;
+    if (given !== null) {
+      const width = given[0]?.length ?? 0;
+      if (width === 0 || given.some((r) => r.length !== width)) problems.push("answerEditor.given: give every row with the same number of cells, \"\" for each cell the learner fills.");
+      else {
+        if ((editor.rows !== null && editor.rows !== given.length) || (editor.columns !== null && editor.columns !== width)) problems.push(`answerEditor.rows and columns: the cells given are ${given.length} by ${width}, so give that size, or null.`);
+        if (editor.headings !== null && editor.headings.length !== width) problems.push(`answerEditor.headings: the cells given have ${width} columns, so give ${width} headings.`);
+        if (!given.flat().some((c) => c.trim() === "")) problems.push("answerEditor.given: every cell is filled, so nothing is left to complete. Leave \"\" in each cell the learner fills.");
+      }
+    } else {
+      const columns = editor.headings !== null ? null : editor.columns;
+      if (editor.headings !== null && editor.columns !== null && editor.columns !== editor.headings.length) problems.push(`answerEditor.columns: there are ${editor.headings.length} headings, so columns is ${editor.headings.length}, or null.`);
+      if (editor.rows !== null && columns !== null ? !statesSize(statement, editor.rows, columns) : editor.rows !== null ? !statesNumber(statement, editor.rows) : columns !== null && !statesNumber(statement, columns)) {
+        problems.push("answerEditor.rows and columns: the statement does not state that size. Give a size only when the statement states it (\"a 3 × 3 matrix\") or gives the cells to complete; when finding the size is part of the work, leave rows and columns null, and the learner sets them.");
+      }
+      if (editor.divider !== null && (editor.rows === null || editor.columns === null)) problems.push("answerEditor.divider: a dividing line is given only with a matrix of a size the statement states or the cells it gives to complete; otherwise null, and the learner may draw one.");
+    }
+    if (kind !== null && kind !== editor.look) problems.push(`answerKind: a grid shown as a ${editor.look} holds a ${editor.look}, so its kind is ${editor.look}.`);
+    if ((ctx.rungKind === "disguised" || ctx.rungKind === "mixed") && !new RegExp(`\\b${editor.look === "matrix" ? "matri(?:x|ces)" : "tables?"}\\b`, "i").test(statement)) {
+      problems.push(`answerEditor: on a ${ctx.rungKind} rung the box follows from what the problem asks for, never from the method, so a grid is only for a problem that asks for a ${editor.look} itself. Choose the number, values or text box.`);
+    }
+  }
+  const key = out.answerKey ?? [];
+  if (problems.length > 0 || key.length === 0) return problems;
+  const record = keyAnswer(editor, key);
+  if (record === null) return [keyShapeLine(editor)];
+  if (editor.kind === "grid" && editor.given !== null && record.kind === "grid") {
+    const top = record.headings ? 1 : 0;
+    for (const [r, row] of editor.given.entries()) {
+      for (const [c, cell] of row.entries()) {
+        const keyed = (record.cells[top + r]?.[c] ?? "").replace(/\$/g, "").trim();
+        if (cell.trim() !== "" && cell.replace(/\$/g, "").trim() !== keyed) return [`answerEditor.given: row ${r + 1}, column ${c + 1} gives "${cell.trim()}", but the key has "${keyed}" there. The cells the problem gives stand in the key as they are given.`];
+      }
+    }
+  }
+  return problems;
+}
+
 /** The problems with the form of an answer key: the app's own comparison accepts it, and its precision is the one its form asks for. */
 function keyFormProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   const key = out.answerKey as string[];
   const typed = key.join(", ");
-  if (compareFinal({ workspace: "text_box", checks: ["answer_key"], answerKey: key, answerKind: out.answerKind ?? null }, typed, false) !== "right") {
+  // A key in one of the app's own boxes is read part by part (editorProblems); the typed comparison is for the plain box.
+  const boxed = out.answerEditor != null && out.answerEditor.kind !== "text";
+  if (!boxed && compareFinal({ workspace: "text_box", checks: ["answer_key"], answerKey: key, answerKind: out.answerKind ?? null }, typed, false) !== "right") {
     return [`answerKey: the app cannot match your own key, typed as "${typed}". Check its punctuation and separators. For several values in any order, give one entry for each value, with no comma, semicolon or "and" inside an entry; for an ordered answer, give one entry.`];
   }
   const ws = ctx.spec.workspace;
   if (!writesOwn(ctx) || (ws !== "text_box" && ws !== "paper") || key.length !== 1) return [];
   const places = statedDecimalPlaces(out.answerKind?.form ?? "");
-  const value = (key[0] as string).trim();
+  // A quantity's number is held to the places asked for; its unit is not part of them.
+  const value = (out.answerKind?.kind === "quantity" || out.answerEditor?.kind === "number" ? (splitQuantity(key[0] as string)?.value ?? (key[0] as string)) : (key[0] as string)).trim();
   if (places === null || !/^[+-]?\d+(?:\.\d+)?$/.test(value)) return [];
   const written = value.includes(".") ? (value.split(".")[1] as string).length : 0;
   if (written === places) return [];
@@ -463,14 +633,32 @@ Do this as you write. The learner gets the finished problem and the worked refer
 
 ## A final answer
 - The answer key is only for an item whose checks include answer_key; otherwise it is null. It is a value, the complete set of values asked for, or a short exact answer, each as a plain string.
-- An item done in the app (typed, or on paper) whose checks include answer_key asks the learner for a final answer, which the app checks against the key. The learner gives it on a tab of its own, apart from the problem, in a box that takes several lines, formulas, tables and matrices.
+- An item done in the app (typed, or on paper) whose checks include answer_key asks the learner for a final answer, which the app checks against the key. The learner gives it on a tab of its own, apart from the problem, in the box you choose in answerEditor (the rules for the answer box, below).
 - The statement is the problem as it would stand on a sheet of paper: what is given, what to find, and every requirement of the subject that the answer must meet. For a numerical final answer, say where it matters which unit and how to round it. Say "decimal places" or "significant figures", never only "places" or "digits". Say whether to round only at the end or at each step, and how to round an exact half where that changes the answer. The statement never says how to type or enter the answer in the app.
-- handIn says how to enter the answer in the app, in one short line, only where the box alone does not make it plain: a matrix, a table or several labelled values. Use a neutral example that shares nothing with this problem ("Enter a matrix with Formula or Table."). It never adds a requirement: the judge takes any clear way of entering the right answer. Leave it null for a number, a quantity, a word or a formula.
+- handIn says how to enter the answer in the app, in one short line, only where the box alone does not make it plain. Use a neutral example that shares nothing with this problem. It never adds a requirement: the judge takes any clear way of entering the right answer. The app's own boxes show how they are filled, so with one of them handIn is null; so it is for a number, a quantity, a word or a formula in the plain box.
 - Give the key in the form the problem asks for. Usually ask for a number in a stated unit. Write a number with a decimal point where needed, without grouping commas, and to the full precision asked for, trailing zeros included (12.30 for 2 decimal places). When finding or giving the unit is part of the work, keep that.
-- Several entries in the key mean that every one is needed, in any order. Never put other spellings or other forms of one answer in separate entries. For an ordered answer (a point, a sequence) give one entry in the plain form a person would write it, such as (2, 3). For a matrix or a table give one entry in LaTeX (a bmatrix or an array). Use a short exact answer only where the learner can tell which word or notation to give.
+- Several entries in the key mean that every one is needed, in any order, except in a values box whose order is in_order. Never put other spellings or other forms of one answer in separate entries. In the plain box, give an ordered answer (a point, a sequence) as one entry in the plain form a person would write it, such as (2, 3). The answer box rules say how the key fits each of the app's own boxes. Use a short exact answer only where the learner can tell which word or notation to give.
 - The app accepts the key's answer written another correct way (1/2 for 0.5, 2x + x^2 for x^2 + 2x, 5 m/s for 18 km/h) unless the statement asks for one form: then an answer in another form is wrong. So say the form only where it matters to the work (a rounding, a unit, expanded or factorised, an order), and say it plainly.
 - In answerKind, say what kind of answer the key is, whether the problem has other right answers, and the form the statement asks for (null when any correct form is right). The form holds only requirements of the subject that the statement sets; how the app enters an answer (its boxes, separators, line breaks) is never a form. Say several is true only for a problem that asks for one of several right answers, and say so in the statement ("Give one prime number between 10 and 20"). Then check that your key meets every condition the statement sets. A problem you write otherwise has exactly one right answer: rule out any answer you did not intend.
 - When the checks include both answer_key and judge, the problem marks part of the method as well as the final answer: a part a correct answer could leave unshown, such as a derivation, a justification or a check the problem asks for. Ask for that part in the statement, name the same part in showWork, and tie the key points to it. For any other item showWork is null, and the learner hands in the finished answer once, with any working optional.
+
+## The answer box
+- For an item that asks for a final answer, answerEditor is the box the learner gives it in. Choose the one that fits what the problem asks for:
+  - text: the plain box of several lines, with symbols, formulas and tables. For a word, a name, a sentence, an answer of formulas and words together, or any answer the other boxes do not fit.
+  - formula: the formula box, where one formula is built as it is drawn. For an answer that is one expression or one equation (answerKind expression). It opens empty.
+  - number: one number. unit: none for a number with no unit; learner when the learner gives the unit, in a box of its own after the number; given when the statement states the unit the answer is in (givenUnit, written exactly as the statement writes it), which then stands after the box.
+  - values: several values, one box each. order: in_order when each value has its place, any_order when the order does not matter. count: how many, only when the statement says. labels: the name of each place, only when the statement names them (x, y, z).
+  - grid: a matrix or a table. rows and columns: only when the statement states the size or gives the cells to complete. divider: the column after which a matrix the statement gives has its dividing line. headings: a table's column headings, only when the statement gives them. given: the cells of a matrix or table the statement gives to complete, "" for each cell the learner fills.
+- The box prepares only what the problem gives. What the learner must find (a size, how many answers there are, a unit, headings, the shape of the answer) they set themselves. So never give a size, a count, names, a unit, headings or cells that the statement does not give, even when your key has them: the empty box must look the same whatever the key is. "Write the augmented matrix of this system" gives no size: the learner finds it, so rows and columns are null.
+- On a disguised or mixed rung, choose the box from what the problem asks for, never from the method: a grid only when the problem asks for a matrix or a table itself.
+- For an item done in the app (typed, or on paper), symbols names the groups of the app's Symbols picker the learner needs for this problem's working or answer, most needed first (IPA consonants, IPA vowels and IPA marks for a transcription), and they then come first in the picker. Leave it null when the usual order serves: arithmetic and Greek letters come first already.
+- The key fits the box. A number box takes one entry: the number and its unit for unit learner ("18 km/h"), the number alone otherwise. A values box takes one entry for each value, in their order for in_order. A formula box takes one entry, the formula in LaTeX between $ signs and nothing else. A matrix takes one entry, the matrix in LaTeX and nothing else (a bmatrix, or an array with | for a dividing line, such as \\left[\\begin{array}{rr|r} 1 & 2 & 3 \\\\ 4 & 5 & 6 \\end{array}\\right]). A table takes one entry, the table as a block, its headings over a row of dashes:
+  \`\`\`table
+  | Account | Debit | Credit |
+  | --- | --- | --- |
+  | Cash | 1200 |  |
+  \`\`\`
+  In the plain box, a matrix or a table is given the same way.
 
 ## The reference and the key points
 - The reference is a worked solution. Start from the problem's givens. Show what suggests each main step, how to carry it out and why it works. Show one sound approach through to the result asked for. A check of the answer may follow the working.
@@ -542,8 +730,8 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
     );
     parts.push(
       fixed
-        ? "- The problem's own words stay as they are. Give the key for the answer those words ask for, in the form they ask for."
-        : "- The statement holds the problem and its requirements, and never how to enter the answer in the app: that goes in handIn, only where the box does not make it plain.",
+        ? "- The problem's own words stay as they are. Give the key for the answer those words ask for, in the form they ask for, and choose the answer box that fits it."
+        : "- The statement holds the problem and its requirements, and never how to enter the answer in the app. Choose the answer box in answerEditor; handIn is only for what that box does not make plain.",
     );
   }
   if (input.recipeReason !== null) parts.push(`- Why the skill is practised this way: ${input.recipeReason}`);
@@ -865,6 +1053,8 @@ function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { s
     ...(out.answerKind == null || !asksFinal(plan.spec) ? {} : { answerKind: out.answerKind }),
     ...(out.handIn == null || !asksFinal(plan.spec) ? {} : { handIn: out.handIn }),
     ...(out.showWork == null || !marksMethod(plan.spec) ? {} : { showWork: out.showWork }),
+    ...(out.answerEditor == null || out.answerEditor.kind === "text" || !asksFinal(plan.spec) ? {} : { answerEditor: out.answerEditor }),
+    ...(out.symbols == null || !inApp(plan.spec) ? {} : { symbols: out.symbols }),
     code,
     // Only an outside item's report asks for its answer; the field says whether that answer is code.
     ...(plan.spec.workspace === "outside_site" && out.codeAnswer !== null ? { codeAnswer: out.codeAnswer } : {}),
@@ -934,6 +1124,7 @@ export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: Item
     servesSaved: input.bank?.asItself === true,
     ...(input.availableSkills === undefined ? {} : { mixedOffers: input.availableSkills.map((s) => s.key) }),
     earlier: [input.variantOf?.statement, input.varies?.statement, input.replaces?.statement, input.bank !== null && !input.bank.asItself ? input.bank.statement : null].filter((t): t is string => typeof t === "string"),
+    rungKind: input.entry.rungKind,
   };
   /** One writing of the item, with the figures it may use. Each writing is a call of its own, so the runs of an earlier one count for nothing. */
   const write = (choices: FigureChoices) => {

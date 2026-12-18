@@ -21,6 +21,7 @@ import { sittingById } from "../review/sittings.ts";
 import { studyDayOf } from "../study-day.ts";
 import type { ConversationNow, ConversationView, ProbeReply, ReteachView } from "../../shared/probe.ts";
 import type { ConversationEnd, ConversationLabel, PracticeConversationResult, PracticeConversationView, SavedConversation } from "../../shared/practice-conversation.ts";
+import { finalForModel, type AnswerRecord } from "../../shared/answer-record.ts";
 import type { HintRecord, JudgeRecord, PointView } from "../../shared/practice-item.ts";
 import { isTestsRecord, testsText } from "./code-item.ts";
 import { conversationById, conversationBySession, conversationFor, insertConversation, keepStepOf, markApplied, markBackTaken, markEnded, openConversation, type ConversationRow } from "./conversation-records.ts";
@@ -101,13 +102,13 @@ export function itemSections(db: StudyDb, conv: ConversationRow, attempt: Attemp
     if (c.keyPoints.length > 0) parts.push("", "THE KEY POINTS OF A GOOD ANSWER", ...c.keyPoints.map((p, i) => `${i + 1}. ${p}`));
     if (c.answerKey !== null && c.answerKey.length > 0) parts.push("", `The answer key: ${c.answerKey.join(", ")}.`);
   }
-  const work = (attempt.work ?? {}) as { code?: string; words?: string; images?: unknown[]; keyMatched?: boolean; finalBy?: string; finalAnswer?: string };
+  const work = (attempt.work ?? {}) as { code?: string; words?: string; images?: unknown[]; keyMatched?: boolean; finalBy?: string; finalAnswer?: string; finalRecord?: AnswerRecord };
   const judge = attempt.judge !== null && typeof attempt.judge === "object" && Array.isArray((attempt.judge as JudgeRecord).points) ? (attempt.judge as JudgeRecord) : null;
   parts.push("", "THE LEARNER'S WORK", (work.code ?? "").trim() === "" ? "(no text or code)" : asTyped(work.code ?? ""));
   if ((work.words ?? "").trim() !== "") parts.push("", "THE LEARNER'S WORDS AND WHAT THE SITE SAID", asTyped(work.words ?? ""));
   if ((work.images?.length ?? 0) > 0) parts.push("", `The learner added ${work.images?.length === 1 ? "a photo, screenshot or file" : `${work.images?.length} photos, screenshots or files`}; ${work.images?.length === 1 ? "it is" : "they are"} attached.`);
   if (attempt.outcomeReported !== null) parts.push("", `What the learner reported from the site: ${attempt.outcomeReported}.`);
-  if (work.finalAnswer !== undefined) parts.push("", "THE LEARNER'S FINAL ANSWER (the work above is the work they showed)", work.finalAnswer.trim() === "" ? "(none)" : work.finalAnswer.trim());
+  if (work.finalAnswer !== undefined) parts.push("", "THE LEARNER'S FINAL ANSWER (the work above is the work they showed)", work.finalAnswer.trim() === "" ? "(none)" : finalForModel(c.answerEditor, work.finalAnswer, work.finalRecord));
   // A final answer code could not settle was decided by the judge, by meaning (fair judging); one code was sure of matched or did not. A
   // contest that changed the verdict found the answer right, so the first decision, and where it said the work went wrong, are not told.
   if (regrade !== null && work.finalAnswer !== undefined) parts.push("", "After the learner's contest, the judge found the final answer right.");
