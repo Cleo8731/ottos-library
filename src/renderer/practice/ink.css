@@ -486,14 +486,21 @@
   margin-top: 0;
 }
 
-/* ---- The writing tools over a written item's text box (WritingTools.tsx): Speak, Symbols, Formula, Preview, in one row ---- */
+/* ---- The writing tools over a written item's text box (WritingTools.tsx): Speak, Symbols, Formula, Table, Preview, in one row ---- */
 
+/* The five fit in one row over the box at the app's usual size, so their buttons are a little narrower than the app's others; in a
+   narrower pane the row wraps. */
 .writing-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 8px;
   margin: 0 0 6px;
+}
+
+.writing-tools > button,
+.writing-tools > .mic-row > button {
+  padding-inline: 10px;
 }
 
 .writing-tools > .mic-row {
@@ -699,4 +706,147 @@ math-field.formula-field::part(menu-toggle):hover {
 math-field.formula-field.no-keyboard::part(virtual-keyboard-toggle),
 math-field.formula-field.no-keyboard::part(menu-toggle) {
   display: none;
+}
+
+/* ---- Table's window over the work's text box (TableEditor.tsx), and a table in the typed work (FormulaText.tsx) ---- */
+
+/* As wide as the tool bar on one line, at every size the app's window can have. */
+dialog.settings-window:has(.table-editor) {
+  width: min(760px, calc(100vw - 2 * var(--s7)));
+}
+
+/* The window's own surface, not a tray of cards: the tool bar, the headings' tick box, then the grid, which scrolls inside its frame
+   once the table is taller or wider than the window has room for; the bar stays in view over it. */
+.settings-window-body:has(> .table-editor) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--s4) var(--s6) var(--s5);
+  background: var(--pop);
+}
+
+.table-editor {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--s3);
+  min-height: 0;
+}
+
+/* The pad's tool bar (.ink-tools), with the name of what a group acts on before its buttons. */
+.table-group-name {
+  padding: 0 var(--s2) 0 6px;
+  color: var(--ink-2);
+  font: 500 var(--fs-1) / 1 var(--sans);
+  white-space: nowrap;
+}
+
+.table-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.table-headings {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--s2);
+  font: var(--fs-2) / 1.3 var(--sans);
+  cursor: pointer;
+}
+
+/* The grid's frame: as tall and as wide as the table up to the room left, then it scrolls, with the headings' row kept at its top. */
+.table-lane {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-width: 100%;
+  align-self: flex-start;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+}
+
+.table-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.table-grid td {
+  padding: 0;
+  border-right: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+}
+
+.table-grid td:last-child {
+  border-right: 0;
+}
+
+.table-grid tr:last-child td {
+  border-bottom: 0;
+}
+
+/* The headings' row: in the heading weight, on the window's surface, with the heavier line under it that a table's head has in a
+   lesson; it stays at the frame's top while the rows scroll under it. */
+.table-grid.headed .table-head-row td {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: 2px solid var(--ink-2);
+  background: var(--pop);
+}
+
+.table-grid.headed .table-head-row .table-cell {
+  font-weight: 600;
+}
+
+/* A cell: one line, as wide as its words, from a short number's width up to a sentence's; past that it scrolls in its own line. */
+.table-cell {
+  display: block;
+  box-sizing: content-box;
+  field-sizing: content;
+  min-width: 6em;
+  max-width: 22em;
+  margin: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font: var(--fs-2) / 1.35 var(--sans);
+}
+
+.table-cell:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+/* Cells chosen by a drag or Shift and a press: washed in the accent, as chosen text is. A heading keeps its own surface under the wash,
+   so the rows that scroll under it stay hidden. */
+.table-grid td.chosen {
+  background: var(--blue-wash);
+}
+
+.table-grid.headed .table-head-row td.chosen {
+  background: linear-gradient(var(--blue-wash), var(--blue-wash)), var(--pop);
+}
+
+/* A table in the typed work: the lesson's table (learn.css, .lesson-prose table) in a lane of its own that scrolls sideways when it
+   is wider than the work. A cell keeps its words whole and wraps only between them. */
+.typed-table-lane {
+  max-width: 100%;
+  margin: 0.4em 0;
+  overflow-x: auto;
+  white-space: normal;
+}
+
+.typed-table-lane .typed-table {
+  margin: 0;
+}
+
+.typed-table th,
+.typed-table td {
+  overflow-wrap: normal;
 }

@@ -32,7 +32,7 @@ import { useKept } from "./use-kept.ts";
 import { useSaveBeforeRead } from "./flush.ts";
 import { FormulaText } from "./FormulaText.tsx";
 import { WritingTools, type WritingActions, type WritingField } from "./WritingTools.tsx";
-import { holdsFormula } from "../../shared/markdown-dollars.ts";
+import { holdsFormula, holdsTable, mapTables } from "../../shared/markdown-dollars.ts";
 import { KeptScroll } from "../KeptScroll.tsx";
 
 interface Props {
@@ -50,8 +50,11 @@ type Tab = "text" | "write" | "upload";
 /** "1 page", "3 files": how much a tab holds, or nothing when it is empty. */
 const count = (n: number, one: string, many: string): string => (n === 0 ? "" : `${n} ${n === 1 ? one : many}`);
 
-/** How many words the text holds. */
-const wordsIn = (text: string): number => text.split(/\s+/).filter((w) => w !== "").length;
+/** How many words the text holds; a table's words are its cells', not its | signs and fences. */
+function wordsIn(text: string): number {
+  const words = holdsTable(text) ? mapTables(text, (t) => t.rows.flat().join(" ")) : text;
+  return words.split(/\s+/).filter((w) => w !== "").length;
+}
 
 export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElement {
   const id = item.itemId;
@@ -75,13 +78,14 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   /** The field the learner last wrote in, which Symbols and Formula put their text in: the work's text box until another is chosen. */
   const lastField = useRef<"work" | "final">("work");
   const field = useCallback((): WritingField | null => (lastField.current === "final" ? finalBox.current : null) ?? area.current, []);
+  const workBox = useCallback(() => area.current, []);
   const mic = useMicrophone(area, setAnswer, { disabled: busy });
   const [final, setFinal] = useState(item.work.finalAnswer);
   const asks = item.asksFinalAnswer;
   const finalDrawn = asks && holdsFormula(final);
-  /** Preview pressed on or off; until then it shows while the work, or the final answer, holds a formula. */
+  /** Preview pressed on or off; until then it shows while the work holds a formula or a table, or the final answer a formula. */
   const [previewChoice, setPreviewChoice] = useState<boolean | null>(null);
-  const preview = previewChoice ?? (holdsFormula(answer) || finalDrawn);
+  const preview = previewChoice ?? (holdsFormula(answer) || holdsTable(answer) || finalDrawn);
   const previewBox = useRef<HTMLDivElement>(null);
   // While the learner writes at the end of the work, the end of the preview stays in view, so the newest formula shows as it is typed.
   useEffect(() => {
@@ -171,7 +175,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     <>
       <div className="writing-tools">
         {mic.control}
-        <WritingTools field={field} disabled={busy} preview={preview} onPreview={setPreviewChoice} actions={tools} />
+        <WritingTools field={field} workBox={workBox} disabled={busy} preview={preview} onPreview={setPreviewChoice} actions={tools} />
       </div>
       <textarea
         id="item-answer"

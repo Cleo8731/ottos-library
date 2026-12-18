@@ -5,6 +5,7 @@
 // one (size "wide") is as wide as a page's settings and as tall as the one thing it shows.
 import { X } from "lucide-react";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useHostWindow } from "./host-window.ts";
 import { ICON } from "./icons.tsx";
 import { WindowButtons } from "./WindowButtons.tsx";
 import "./settings-window.css";
@@ -24,6 +25,8 @@ interface Props {
 
 export function SettingsWindow({ title, onClose, children, size, startAt, foot }: Props) {
   const box = useRef<HTMLDialogElement>(null);
+  // A window opened from a popped-out side stands in the pop-out, which has a title bar of its own.
+  const poppedOut = useHostWindow() !== globalThis;
   useEffect(() => {
     const dialog = box.current;
     if (dialog !== null && !dialog.open) {
@@ -55,7 +58,7 @@ export function SettingsWindow({ title, onClose, children, size, startAt, foot }
       {foot !== undefined && <div className="settings-window-foot">{foot}</div>}
       {/* The page behind a modal dialog cannot be pressed, the window's own buttons included, so the dialog holds a set
           of its own at the same place: the window can still be minimised, maximised and closed. */}
-      <WindowButtons />
+      {!poppedOut && <WindowButtons />}
     </dialog>
   );
 }

@@ -15,6 +15,8 @@
 // in red as an error, and the amount after it as plain text ("\4{,}852.77$"). Inside formulas, single and double, \$ becomes
 // {\char36}, which KaTeX draws as the same $ (the braces end the character's number, so a digit after it stays a digit).
 
+import { readTable, TABLE_INFO, type AnswerTable } from "./answer-table.ts";
+
 /** A fenced code block's opening line: up to any indent (a fence inside a list item is indented), then three or more ` or ~. */
 const FENCE_OPEN = /^\s*(`{3,}|~{3,})(.*)$/;
 
@@ -153,20 +155,71 @@ function splitFormulas(text: string, formulas: Formula[], pieces?: Piece[]): str
   return prose;
 }
 
-/** A piece of a learner's typed text: words exactly as typed, or a formula with its LaTeX and whether it is display maths ($$). */
-export type Piece = { kind: "words"; text: string } | ({ kind: "formula" } & Formula);
+/** A piece of a learner's typed text: words exactly as typed, a formula with its LaTeX and whether it is display maths ($$), or a table
+ *  (answer-table.ts). */
+export type Piece = { kind: "words"; text: string } | ({ kind: "formula" } & Formula) | { kind: "table"; table: AnswerTable };
+
+/** True for a fenced block's info that marks it as a learner's table. */
+const isTableInfo = (info: string): boolean => info.trim().toLowerCase() === TABLE_INFO;
+
+/** A table block's lines between its fences (the closing one is left out when the block runs to the text's end unclosed). */
+function tableLines(lines: readonly string[]): string[] {
+  const inner = lines.slice(1);
+  const last = inner.at(-1);
+  return last !== undefined && /^\s*(`{3,}|~{3,})\s*$/.test(last) ? inner.slice(0, -1) : inner;
+}
+
+/**
+ * Where each table block is in a learner's typed text: from the start of its opening fence's line to the end of its closing fence's
+ * line (or of the text, when it is never closed), and the table it holds. Fences inside another fenced block are that block's text.
+ */
+export function tableBlocks(md: string): { start: number; end: number; table: AnswerTable }[] {
+  const out: { start: number; end: number; table: AnswerTable }[] = [];
+  let at = 0;
+  let open: { marks: string; start: number; table: boolean; lines: string[] } | null = null;
+  for (const line of md.split("\n")) {
+    const end = at + line.length;
+    if (open !== null) {
+      open.lines.push(line);
+      const closing = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+      if (closing !== undefined && closing[0] === open.marks[0] && closing.length >= open.marks.length) {
+        if (open.table) out.push({ start: open.start, end, table: readTable(tableLines(open.lines)) });
+        open = null;
+      }
+    } else {
+      const [, marks, info = ""] = FENCE_OPEN.exec(line) ?? [];
+      if (marks !== undefined && !(marks[0] === "`" && info.includes("`"))) open = { marks, start: at, table: isTableInfo(info), lines: [line] };
+    }
+    at = end + 1;
+  }
+  if (open?.table) out.push({ start: open.start, end: md.length, table: readTable(tableLines(open.lines)) });
+  return out;
+}
+
+/** True when the text holds a table block. */
+export const holdsTable = (md: string): boolean => /^\s*(`{3,}|~{3,})\s*table\s*$/im.test(md) && tableBlocks(md).length > 0;
+
+/** The text with each table block replaced by `write`'s text for its table; everything else as it was. */
+export function mapTables(md: string, write: (t: AnswerTable) => string): string {
+  let out = md;
+  // From the end, so each block found is still where it was.
+  for (const b of tableBlocks(md).reverse()) out = out.slice(0, b.start) + write(b.table) + out.slice(b.end);
+  return out;
+}
 
 /**
  * A learner's typed text cut into its words and its formulas, by the same rules as a lesson's maths: a formula is between $ signs (or
  * $$ signs, for one on its own line), money is not a formula ("$725.00 to buy a $1,000 bond"), and code (a code span, a fenced block)
- * holds none. Nothing else in the text is read: the words keep every character, line break and space as typed, Markdown's marks
- * included, so the screens draw the formulas and show the rest as it was written.
+ * holds none. A table block (answer-table.ts) is a table, its cells as typed. Nothing else in the text is read: the words keep every
+ * character, line break and space as typed, Markdown's marks included, so the screens draw the formulas and tables and show the rest as
+ * it was written.
  */
 export function learnerPieces(text: string): Piece[] {
   const pieces: Piece[] = [];
   blocks(escapeMoneyDollars(text)).forEach((b, n) => {
     if (n > 0) pieces.push({ kind: "words", text: "\n" });
-    if (b.kind === "code") pieces.push({ kind: "words", text: b.lines.join("\n") });
+    if (b.kind === "code" && isTableInfo(b.info)) pieces.push({ kind: "table", table: readTable(tableLines(b.lines)) });
+    else if (b.kind === "code") pieces.push({ kind: "words", text: b.lines.join("\n") });
     else splitFormulas(b.text, [], pieces);
   });
   // Neighbouring words are one piece.

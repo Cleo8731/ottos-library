@@ -3,6 +3,8 @@
 // press and run past the usage stop (PD-33), so this file only gathers; it never decides whether a call may start.
 import type { Workspace } from "../../shared/practice.ts";
 import { describeDrawing } from "../../shared/ink.ts";
+import { tableForModel } from "../../shared/answer-table.ts";
+import { holdsTable, mapTables } from "../../shared/markdown-dollars.ts";
 import type { CallAttachment, ImageFile } from "../calls/call-types.ts";
 import type { StudyDb } from "../db.ts";
 import { lessonLearner } from "../teach/learner-context.ts";
@@ -39,10 +41,15 @@ export function itemContext(db: StudyDb, itemId: number): ItemContext | null {
 }
 
 /**
- * The learner's typed work as a prompt quotes it: blank lines before it and space after it go, and nothing else, so the first line keeps
- * its indent (a line of code inside a block, or a step set in under the one before). Emptiness is still tested with `trim()`.
+ * The learner's typed work as a prompt quotes it: blank lines before it and space after it go, so the first line keeps its indent (a
+ * line of code inside a block, or a step set in under the one before), and a table made with Table's window is written out cell by
+ * cell (tableForModel), since a model reads the `|` of a formula inside a cell as the cell's end. Nothing else changes. Emptiness is
+ * still tested with `trim()`.
  */
-export const asTyped = (text: string): string => text.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
+export const asTyped = (text: string): string => {
+  const kept = text.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
+  return holdsTable(kept) ? mapTables(kept, tableForModel) : kept;
+};
 
 /** The problem's own words, as the user sees them: the statement, else the outside problem's name and address. */
 export function problemText(item: ItemRow): string {

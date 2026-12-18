@@ -1,17 +1,21 @@
 // The tools over a written item's text box, beside Speak: Symbols (a searchable picker of symbols to put in at the cursor), Formula
-// (a window where a formula is built as it is drawn, put in as LaTeX between $ signs; also Alt+=) and Preview (the work with its
-// formulas drawn, under the box). Symbols and Formula put their text in the field the learner was last writing in: the work's text box,
-// or the final answer's. Nothing typed is ever changed by itself: a symbol or a formula goes in only when the learner picks it, and each
-// one is a single step that Ctrl+Z takes back. The picker and the formula window open in the window the box is in, the app's own or a
-// pop-out.
-import { Eye, Omega, Radical } from "lucide-react";
-import { useEffect, useImperativeHandle, useRef, useState, type ReactElement, type Ref, type RefObject } from "react";
+// (a window where a formula is built as it is drawn, put in as LaTeX between $ signs; also Alt+=), Table (a window of cells, put in as
+// a table block, answer-table.ts) and Preview (the work with its formulas and tables drawn, under the box). Symbols and Formula put
+// their text in the field the learner was last writing in: the work's text box, or the final answer's; a table goes in the work's,
+// since the final answer is one line. Nothing typed is ever changed by itself: a symbol, a formula or a table goes in only when the
+// learner picks it, and each one is a single step that Ctrl+Z takes back. The picker and the windows open in the window the box is in,
+// the app's own or a pop-out.
+import { Eye, Omega, Radical, Table } from "lucide-react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactElement, type Ref, type RefObject } from "react";
 import { insideFormula } from "../../shared/markdown-dollars.ts";
 import { findSymbols, symbolText, type SymbolEntry } from "../../shared/symbols.ts";
 import { ICON } from "../icons.tsx";
 import { Popover } from "../materials/Popover.tsx";
 import { FormulaEditor } from "./FormulaEditor.tsx";
 import { formulaSpot, type FormulaSpot } from "./formula-source.ts";
+import { TableEditor } from "./TableEditor.tsx";
+import { tableSpot, tableText, type TableSpot } from "./table-source.ts";
+import { emptyTable, type AnswerTable } from "../../shared/answer-table.ts";
 
 /** A field the writing tools put text in: the work's text box, or the final answer's one-line box. */
 export type WritingField = HTMLTextAreaElement | HTMLInputElement;
@@ -45,6 +49,8 @@ export interface WritingActions {
 interface Props {
   /** The field the tools put text in: the one the learner was last writing in. */
   field: () => WritingField | null;
+  /** The work's text box, which a table goes in. */
+  workBox: () => HTMLTextAreaElement | null;
   disabled: boolean;
   /** Whether the drawn work shows under the box. */
   preview: boolean;
@@ -52,12 +58,48 @@ interface Props {
   actions?: Ref<WritingActions>;
 }
 
-export function WritingTools({ field, disabled, preview, onPreview, actions }: Props): ReactElement {
+export function WritingTools({ field, workBox, disabled, preview, onPreview, actions }: Props): ReactElement {
   const [picking, setPicking] = useState(false);
   const symbolsButton = useRef<HTMLButtonElement>(null);
   const formulaButton = useRef<HTMLButtonElement>(null);
   /** Where the open formula window writes, and the LaTeX it opened on; null while it is shut. */
   const [formula, setFormula] = useState<FormulaPlace | null>(null);
+  /** Where the open table window writes, and the table it opened on; null while it is shut. */
+  const [table, setTable] = useState<(TableSpot & { box: HTMLTextAreaElement }) | null>(null);
+
+  function openTable(): void {
+    const box = workBox();
+    if (box === null || disabled) return;
+    setPicking(false);
+    setTable({ box, ...tableSpot(box.value, box.selectionStart, box.selectionEnd) });
+  }
+
+  /**
+   * What the table window's closing leaves to do once it is gone: the table to put in, or null to put the cursor back. Table's window
+   * is modal, so the box behind it takes neither the cursor nor typing until the window has left the page.
+   */
+  const afterTable = useRef<{ place: TableSpot & { box: HTMLTextAreaElement }; insert: AnswerTable | null } | null>(null);
+  useLayoutEffect(() => {
+    const after = afterTable.current;
+    if (table !== null || after === null) return;
+    afterTable.current = null;
+    // Just after React has drawn the page without the window, not while it draws: the box tells React of the new text as typing
+    // would, and React, still drawing, would put the old text back first, which leaves the box's undo garbled.
+    queueMicrotask(() => {
+      const { place, insert } = after;
+      place.box.focus();
+      // A table with no cell filled puts nothing in.
+      if (insert === null || emptyTable(insert)) return;
+      place.box.setSelectionRange(place.start, place.end);
+      putInBox(place.box, tableText(place, insert));
+    });
+  }, [table]);
+
+  /** Shuts the table window; then the table goes where the window was opened from, as one step of the box's undo. */
+  function closeTable(insert: AnswerTable | null): void {
+    if (table !== null) afterTable.current = { place: table, insert };
+    setTable(null);
+  }
 
   function openFormula(): void {
     const el = field();
@@ -121,8 +163,21 @@ export function WritingTools({ field, disabled, preview, onPreview, actions }: P
       <button
         type="button"
         className="quiet"
+        aria-expanded={table !== null}
+        disabled={disabled}
+        title="A table of cells; cells copied from Excel can be pasted in"
+        // The cursor stays in the box, so the window knows where the table goes.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={openTable}
+      >
+        <Table {...ICON} size={16} />
+        Table
+      </button>
+      <button
+        type="button"
+        className="quiet"
         aria-pressed={preview}
-        title="Your work with its formulas drawn, under the box"
+        title="Your work with its formulas and tables drawn, under the box"
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => onPreview(!preview)}
       >
@@ -130,6 +185,9 @@ export function WritingTools({ field, disabled, preview, onPreview, actions }: P
         Preview
       </button>
       {picking && <SymbolPicker anchor={symbolsButton} onPick={put} onClose={() => setPicking(false)} back={field} />}
+      {table !== null && (
+<TableEditor initial={table.table} onInsert={closeTable} onClose={() => closeTable(null)} />
+      )}
       {formula !== null && <FormulaEditor anchor={formulaButton} initial={formula.tex} onInsert={insertFormula} onClose={() => setFormula(null)} back={() => formula.box} />}
     </>
   );
