@@ -47,11 +47,6 @@ export function FinishedTick(): ReactElement {
   );
 }
 
-/** A lesson that is there for the user who wants it: its concept is started already, or its reviews wait for its class. */
-export function isOptional(entry: LearnEntry): boolean {
-  return entry.startedBy !== null || entry.waitsForClass !== null;
-}
-
 const STUDIED_ABOUT = "You marked this concept Studied before, so it is in Review and Practice already. Finishing its lesson moves none of its reviews.";
 const CLASS_ABOUT = "Your class has covered this concept, so it is in Review and Practice already. Finishing its lesson moves none of its reviews.";
 

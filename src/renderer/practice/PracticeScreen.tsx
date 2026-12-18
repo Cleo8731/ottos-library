@@ -24,6 +24,7 @@ import { ScheduleArchive, SchedulesPage, useSchedules } from "./Schedules.tsx";
 import { ScheduleDeck } from "./ScheduleDeck.tsx";
 import { useJudgedAway } from "./judged.ts";
 import { PracticeConversationScreen } from "./PracticeConversation.tsx";
+import { PLAN_IT_NOW_ABOUT } from "./PracticeLadders.tsx";
 import { ResultScreen } from "./ResultScreen.tsx";
 import { ResumeNowButton } from "../ResumeNow.tsx";
 import { useActivity } from "../lifetime/time-count.ts";
@@ -849,9 +850,12 @@ function Row({ row, actions, aim }: { row: PracticeRow; actions: RowActions; /**
                   </span>
                 )}
                 {row.state !== "ladder_planning" && (
-                  <WorkButton className="quiet small" working={plan.working} workingLabel="Planning the ladder…" failed={plan.error !== null} doneLabel="Started" onClick={planIt}>
-                    {plan.error === null ? "Plan it now" : "Try again"}
-                  </WorkButton>
+                  <span className="practice-row-fix-act">
+                    <WorkButton className="quiet small" working={plan.working} workingLabel="Planning the ladder…" failed={plan.error !== null} doneLabel="Started" onClick={planIt}>
+                      {plan.error === null ? "Plan it now" : "Try again"}
+                    </WorkButton>
+                    <HelpTip label="About: Plan it now" tip={PLAN_IT_NOW_ABOUT} />
+                  </span>
                 )}
               </span>
             </span>

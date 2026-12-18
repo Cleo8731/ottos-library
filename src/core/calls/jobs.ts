@@ -34,11 +34,15 @@ export const JOBS = {
   // Reading a course's timetable (timetable/read.ts): its topics and exams, from its files of course facts. As the file sorter, it
   // keeps the course planner's model, effort and time limit, which it ran on before; no read has been timed with a real model yet.
   timetable_reader: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
-  // Practice planning (PD-32): both of the Practice planner's steps (the subject, then a section's ladders), on the course
-  // planner's model because it is the same kind of work (R12). Two hours, the course planner's guard: no Practice plan has
-  // been measured, and the largest course plan, 202 concepts from 42 pages, took 1,465 seconds on 2026-11-26. It is set again
-  // from the first measured Practice runs (docs/practice-design.md, "Figures").
+  // Practice planning (PD-32): the Practice planner's step 1 (a course's sites, problem bank, recipes and capstones), its refines,
+  // and the first choice of a course's ways to practise (suggest.ts), on the course planner's model because it is the same kind of
+  // work (R12). Two hours, the course planner's guard: the largest course plan, 202 concepts from 42 pages, took 1,465 seconds on
+  // 2026-11-26, and the two step 1 runs measured so far took 655 and 727 seconds at extra-high effort (2026-12-14 and 2026-12-16).
   practice_planner: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
+  // Ladder planning (PD-44): step 2, one section's ladders. A kind of task of its own (the user, 2026-12-16): it decides how each
+  // skill grows harder, rung by rung, where step 1 decides how a course is practised. It keeps step 1's model, effort and two-hour
+  // guard, which it ran on before it had its own; no ladder has been planned by a real model yet.
+  practice_ladder_planner: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
   // Reading a file's problems into the problem bank (PD-13, PD-14; practice/file-reader.ts), one call for each file or part of a
   // long file. It ran on the Practice planner's setting before it had its own, so it keeps that model, effort and time limit; no
   // file has been read by a real model yet.
@@ -114,6 +118,7 @@ export const SETTINGS_JOBS = [
   "reteach",
   "goal_scope",
   "practice_planner",
+  "practice_ladder_planner",
   "problem_reader",
   "practice_writer",
   "practice_hints",
@@ -138,6 +143,7 @@ const JOB_GROUP: Record<SettingsJob, JobGroupId> = {
   reteach: "review",
   goal_scope: "review",
   practice_planner: "practice",
+  practice_ladder_planner: "practice",
   problem_reader: "practice",
   practice_writer: "practice",
   practice_hints: "practice",
@@ -160,7 +166,8 @@ export const JOB_INFO: Record<SettingsJob, { label: string; blurb: string }> = {
   probe: { label: "Probing conversation", blurb: "Talks with you about the Review answers you marked unclear, to find what went wrong." },
   reteach: { label: "Re-teaching", blurb: "Writes the short re-teach after a conversation, one unit for each cause found." },
   goal_scope: { label: "Reading a goal's scope", blurb: "Reads what a test covers (your words or a topic sheet) against a course plan and ticks the sections and concepts, on the Goals page. You check the ticks before they are saved." },
-  practice_planner: { label: "Practice planning", blurb: "Plans how a course is practised: the sites and problems to use, how each skill is practised, and each skill's ladder of problems." },
+  practice_planner: { label: "Practice planning", blurb: "Plans how a course is practised: the sites and problems to use, how each skill is practised and how your work is checked, and the capstones." },
+  practice_ladder_planner: { label: "Ladder planning", blurb: "Plans each skill's ladder of problems, from the plainest to the hardest, one section at a time, and the rung you start on." },
   problem_reader: { label: "Reading problems from files", blurb: "Reads the problems of a file you gave a course, and their solutions when the file has them, word for word into the course's problem bank." },
   practice_writer: { label: "Practice item writing", blurb: "Writes the next problem of each skill's ladder, with its answer key and key points." },
   practice_hints: { label: "Practice hints", blurb: "Gives a hint aimed at where you are stuck, and the first nudge for a problem you pasted." },

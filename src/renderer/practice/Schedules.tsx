@@ -471,6 +471,7 @@ function MakeSchedule({ view, first, onMade, onCancel }: { view: PracticeSchedul
                 <b>{g.name}</b>
                 <span className="muted">
                   {dayName(g.dueDate)} · {g.daysLeft} study {g.daysLeft === 1 ? "day" : "days"} left
+                  {g.sectionsToPlan > 0 && ` · ${g.sectionsToPlan} ${g.sectionsToPlan === 1 ? "section" : "sections"} to plan first`}
                 </span>
               </span>
             </label>

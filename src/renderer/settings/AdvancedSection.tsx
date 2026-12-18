@@ -1,6 +1,7 @@
 // Settings > Advanced: choices most people leave as they are. Each is kept in the study record
 // (src/core/options.ts): how many lessons are written ahead (2 by default in the courses the app teaches,
-// 0 in courses learned in class), and whether the retention targets' numbers show beside their words (off by default).
+// 0 in courses learned in class), whether Practice ladders are planned automatically (on by default), and whether the retention
+// targets' numbers show beside their words (off by default).
 // What each choice does is behind the question mark beside its name; a field says something in view only when what
 // was typed cannot be saved.
 import { useEffect, useState } from "react";
@@ -86,6 +87,16 @@ export function AdvancedSection() {
         text={classAhead}
         onChange={changeClassAhead}
       />
+      <div className="settings-named settings-auto-ladders">
+        <label className="settings-switch">
+          <input type="checkbox" checked={options.autoLadders} onChange={(e) => void window.otto.setAutoLadders(e.target.checked).then(setOptions)} />
+          <b>Plan practice ladders automatically</b>
+        </label>
+        <HelpTip
+          label="About: Plan practice ladders automatically"
+          tip="On, the app plans each section's practice ladders in the background as you study it. Off, it plans them only when you ask: after a skill's lesson, or in the course's Practice. Each section is one long call to the model. Default on."
+        />
+      </div>
     </>
   );
 }

@@ -18,5 +18,6 @@ export function settingsApi(ipc: IpcRenderer): SettingsApi {
     setLessonsAhead: (n) => ipc.invoke(CH.setLessonsAhead, n),
     setClassLessonsAhead: (n) => ipc.invoke(CH.setClassLessonsAhead, n),
     setShowRetentionTargets: (on) => ipc.invoke(CH.setShowRetentionTargets, on),
+    setAutoLadders: (on) => ipc.invoke(CH.setAutoLadders, on),
   };
 }

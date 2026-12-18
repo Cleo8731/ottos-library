@@ -12,7 +12,7 @@ import { Librarian } from "../src/core/librarian/librarian.ts";
 import { mergedHits, searchShells, shellNotes, shellView } from "../src/core/librarian/shells.ts";
 import { conceptRows, setConceptState, setPause } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
-import { advancedOptions, isLessonsAhead, setClassLessonsAhead, setLessonsAhead } from "../src/core/options.ts";
+import { advancedOptions, isLessonsAhead, setAutoLadders, setClassLessonsAhead, setLessonsAhead } from "../src/core/options.ts";
 import { writingMinutes, type CoursePlan, type PlanConcept } from "../src/shared/courses.ts";
 import { DEFAULT_SEARCH_SHOWS, deriveGraph, filterHits, incomingLinks } from "../src/shared/notes.ts";
 import { firstRun, fixture, planFor, type Fixture } from "./helpers/librarian-fixture.ts";
@@ -241,11 +241,15 @@ test("the time a batch of notes takes follows the number at a time and the notes
 test("lessons written ahead starts at 2 (0 in courses learned in class) and takes any whole number from 0", async () => {
   const f = await fixture(big(12), options);
   try {
-    assert.deepEqual(advancedOptions(f.study.db), { lessonsAhead: 2, classLessonsAhead: 0, showRetentionTargets: false });
+    assert.deepEqual(advancedOptions(f.study.db), { lessonsAhead: 2, classLessonsAhead: 0, showRetentionTargets: false, autoLadders: true });
     assert.equal(setLessonsAhead(f.study.db, 0).lessonsAhead, 0);
     assert.equal(setLessonsAhead(f.study.db, 7).lessonsAhead, 7);
-    assert.deepEqual(setClassLessonsAhead(f.study.db, 3), { lessonsAhead: 7, classLessonsAhead: 3, showRetentionTargets: false }, "each count is kept apart");
+    assert.deepEqual(setClassLessonsAhead(f.study.db, 3), { lessonsAhead: 7, classLessonsAhead: 3, showRetentionTargets: false, autoLadders: true }, "each count is kept apart");
     assert.equal(isLessonsAhead(-1) || isLessonsAhead(1.5) || isLessonsAhead("3"), false);
+    // Planning Practice ladders automatically is on until the user turns it off.
+    assert.equal(setAutoLadders(f.study.db, false).autoLadders, false);
+    assert.equal(advancedOptions(f.study.db).autoLadders, false);
+    assert.equal(setAutoLadders(f.study.db, true).autoLadders, true);
   } finally {
     f.dispose();
   }

@@ -17,7 +17,7 @@ export function RowButton({ open, onToggle, children }: { open: boolean; onToggl
 }
 
 /** What a row's state asks of the user, which is the colour of its tag (styles.css, .tag). */
-export type RowTone = "new" | "changed" | "due" | "wait" | "bad";
+export type RowTone = "new" | "changed" | "due" | "wait" | "bad" | "ok";
 
 /**
  * A row's state, said in one or two words in a small tag right after the row's name: "New", "Dropped", "Failed". A row is

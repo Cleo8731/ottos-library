@@ -137,9 +137,10 @@ const OWN_JOBS = [
   { job: "timetable_reader", shared: "course_planner", group: "library", label: "Timetable reading" },
   { job: "problem_reader", shared: "practice_planner", group: "practice", label: "Reading problems from files" },
   { job: "formula_writer", shared: "note_writer", group: "library", label: "Formula rewriting" },
+  { job: "practice_ladder_planner", shared: "practice_planner", group: "practice", label: "Ladder planning" },
 ] as const;
 
-test("file sorting, timetable reading, problem reading and the formula rewrite each have a Settings row, on the model they ran on before", () => {
+test("file sorting, timetable reading, problem reading, the formula rewrite and ladder planning each have a Settings row, on the model they ran on before", () => {
   for (const { job, shared, group, label } of OWN_JOBS) {
     assert.ok((SETTINGS_JOBS as readonly string[]).includes(job), `${job} is a job the user can choose a model for`);
     assert.equal(groupOfJob(job), group);
@@ -148,7 +149,29 @@ test("file sorting, timetable reading, problem reading and the formula rewrite e
   }
   // A group's rows are together, each new row after the job it shared.
   assert.deepEqual(SETTINGS_JOBS.slice(0, 6), ["course_planner", "file_sorter", "timetable_reader", "note_writer", "figure_writer", "formula_writer"]);
-  assert.equal(SETTINGS_JOBS[SETTINGS_JOBS.indexOf("practice_planner") + 1], "problem_reader");
+  assert.deepEqual(SETTINGS_JOBS.slice(SETTINGS_JOBS.indexOf("practice_planner"), SETTINGS_JOBS.indexOf("practice_planner") + 3), ["practice_planner", "practice_ladder_planner", "problem_reader"]);
+});
+
+test("a choice made for Practice planning is copied once to ladder planning, which is then chosen by itself", () => {
+  const { dir, remove } = tempStudyDir();
+  const path = join(dir, DB_FILE_NAME);
+  try {
+    const before = openDbFile(path, MIGRATIONS.filter((m) => m.version < 56));
+    saveSetting(before, "practice_planner", "claude-fable-5-2", "xhigh");
+    before.close();
+    const db = openDbFile(path);
+    try {
+      const chosen = (job: (typeof SETTINGS_JOBS)[number]): [string, string] => [resolveSetting(db, job).model, resolveSetting(db, job).effort];
+      assert.deepEqual(chosen("practice_ladder_planner"), ["claude-fable-5-2", "xhigh"]);
+      saveSetting(db, "practice_ladder_planner", "claude-opus-5-5", "high");
+      assert.deepEqual(chosen("practice_ladder_planner"), ["claude-opus-5-5", "high"]);
+      assert.deepEqual(chosen("practice_planner"), ["claude-fable-5-2", "xhigh"], "the Practice planner keeps its own choice");
+    } finally {
+      db.close();
+    }
+  } finally {
+    remove();
+  }
 });
 
 test("a choice made for a job is copied once to the calls that used to share it, and each is then chosen by itself", () => {

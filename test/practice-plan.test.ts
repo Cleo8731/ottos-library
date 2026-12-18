@@ -656,6 +656,105 @@ test("a section's call that fails or is refused twice loses only that section, w
   }
 });
 
+// ---- Planning ladders only when asked (Settings > Advanced) ------------------------------------------------------------------------
+
+test("with automatic ladder planning off, a started concept plans nothing; the page after its lesson offers its section, and turning it on catches up", async () => {
+  let auto = false;
+  const r = await practiceRig({}, { autoLadders: () => auto });
+  try {
+    await approved(r);
+    startConcept(r, "cd-02");
+    r.planner.conceptStarted("cd-02");
+    startConcept(r, "cd-03");
+    r.planner.conceptStarted("cd-03");
+    await r.planner.idle();
+    assert.deepEqual(r.calls, ["step1"], "no section is planned by itself");
+    assert.equal(sectionRun(r.f.study.db, "cd", "Basics"), null, "and none is queued");
+    // The page after the skill's lesson offers the section, with what it lacks.
+    assert.deepEqual(r.planner.ladderOffer("cd", "cd-02"), { subject: "cd", section: "Basics" });
+    assert.deepEqual(await r.planner.ladderOfferState("cd", "Basics"), { section: "Basics", missing: 1, status: "not_planned", note: null, pastStop: false });
+    // Plan it now there plans it; the offer goes once the skill has its ladder.
+    r.planner.planSection("cd", "Basics", "missing");
+    await r.planner.idle();
+    assert.deepEqual(r.calls, ["step1", "step2:Basics"]);
+    assert.equal(r.planner.ladderOffer("cd", "cd-02"), null);
+    assert.equal((await r.planner.ladderOfferState("cd", "Basics"))?.status, "planned");
+    // Turned on again, the sections that started concepts need are planned at once.
+    auto = true;
+    r.planner.autoLaddersChanged(true);
+    await r.planner.idle();
+    assert.deepEqual(r.calls, ["step1", "step2:Basics", "step2:Patterns"]);
+    assert.equal(r.planner.ladderOffer("cd", "cd-03"), null, "with planning on, the page offers nothing");
+  } finally {
+    r.dispose();
+  }
+});
+
+test("turning automatic ladder planning off drops the sections waiting for the usage stop, and the offer says a press runs past it", async () => {
+  let auto = true;
+  const rig = await practiceRig(
+    {},
+    {
+      autoLadders: () => auto,
+      usage: (f) =>
+        new PlanUsage({
+          db: f.study.db,
+          clock: () => f.now.value,
+          reader: async () => ({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 95, resets_at: "2026-11-25T00:30:00.000Z" }, seven_day: { utilization: 10, resets_at: "2099-11-29T08:00:00.000Z" } } }),
+        }),
+    },
+  );
+  try {
+    await approved(rig);
+    startConcept(rig, "cd-02");
+    rig.planner.conceptStarted("cd-02");
+    await rig.planner.idle();
+    assert.equal(sectionRun(rig.f.study.db, "cd", "Basics")?.status, "waiting");
+    auto = false;
+    rig.planner.autoLaddersChanged(false);
+    assert.equal(sectionRun(rig.f.study.db, "cd", "Basics"), null, "the waiting section is no longer queued");
+    rig.planner.kick();
+    await rig.planner.idle();
+    assert.deepEqual(rig.calls, ["step1"]);
+    const state = await rig.planner.ladderOfferState("cd", "Basics");
+    assert.deepEqual([state?.status, state?.pastStop], ["not_planned", true]);
+  } finally {
+    rig.dispose();
+  }
+});
+
+test("ladder planning is a model setting of its own: the section calls run on it, not on Practice planning's", async () => {
+  const r = await practiceRig();
+  try {
+    await approved(r);
+    startConcept(r, "cd-02");
+    r.planner.conceptStarted("cd-02");
+    await r.planner.idle();
+    const jobs = (r.f.study.db.prepare("SELECT job, COUNT(*) AS n FROM model_calls WHERE job LIKE 'practice%' GROUP BY job ORDER BY job").all() as { job: string; n: number }[]).map((x) => [x.job, x.n]);
+    assert.deepEqual(jobs, [["practice_ladder_planner", 1], ["practice_planner", 1]]);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a replan that fails names the button that was pressed", async () => {
+  let fail = false;
+  const r = await practiceRig({ step2: (_s, _n, prompt) => (fail ? "error" : goodStep2([...prompt.matchAll(/^- ([a-z0-9-]+): .* \(a skill\)$/gm)].map((m) => m[1] as string))) });
+  try {
+    startConcept(r, "cd-02");
+    await approved(r);
+    assert.equal(sectionRun(r.f.study.db, "cd", "Basics")?.status, "planned");
+    fail = true;
+    r.planner.planSection("cd", "Basics", "all");
+    await r.planner.idle();
+    const note = sectionRun(r.f.study.db, "cd", "Basics")?.note ?? "";
+    assert.match(note, /Plan this section again/);
+    assert.ok(!/Plan it now/.test(note), "the section has every ladder, so Plan it now is not there to press");
+  } finally {
+    r.dispose();
+  }
+});
+
 // ---- The usage stop -----------------------------------------------------------------------------------------------------------------
 
 test("the usage stop holds a section's background planning until the window resets; a press runs past it", async () => {
@@ -763,6 +862,49 @@ test("concepts a refine adds get entries with no recipe, a proposed one from the
     // Concepts that were there before are not added twice.
     r.planner.conceptsAdded("cd");
     assert.equal(entriesOf(r.f.study.db, "cd").length, 3);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("the section call sees the whole course's concepts, and the learner's line and each site's sign-in or plan", async () => {
+  const r = await practiceRig();
+  try {
+    await approved(r);
+    r.f.study.db.prepare("UPDATE practice_sources SET line = 'Only the free problems', account = 'sign_in' WHERE url = ?").run(LEETCODE);
+    startConcept(r, "cd-02");
+    r.planner.conceptStarted("cd-02");
+    await r.planner.idle();
+    const prompt = r.model.seen.at(-1)?.prompt ?? "";
+    // A problem may need a concept taught after this section: the later section's concept is listed too, and this section's are marked.
+    assert.match(prompt, /^- binary-search: .* \(this section\)$/m);
+    assert.match(prompt, /^- two-pointers: [^(\n]*$/m);
+    assert.match(prompt, /It needs a free sign-in\. The learner's line about it: Only the free problems/);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a recipe the section call proposes may name only a site the learner kept ticked, and keeps step 1's rules", async () => {
+  const r = await practiceRig({
+    step2: (_section, _n, prompt) => {
+      const entries = [...prompt.matchAll(/^- ([a-z0-9-]+): .* \(a skill\)$/gm)].map((m) => m[1] as string);
+      return goodStep2(entries, { "binary-search": { recipe: recipe({ workspaces: ["outside_site", "text_box"], checks: ["outside_verdict", "judge"], sources: [LEETCODE], reason: "It checks them itself." }) } });
+    },
+  });
+  try {
+    await approved(r);
+    r.f.study.db.prepare("UPDATE practice_sources SET ticked = 0 WHERE url = ?").run(LEETCODE);
+    r.f.study.db.prepare("UPDATE practice_entries SET recipe = NULL WHERE key = 'binary-search'").run();
+    startConcept(r, "cd-02");
+    r.planner.conceptStarted("cd-02");
+    await r.planner.idle();
+    const run = sectionRun(r.f.study.db, "cd", "Basics");
+    assert.equal(run?.status, "failed");
+    assert.match(run?.note ?? "", /did not pass the app's checks/);
+    const prompt = r.model.seen.at(-1)?.prompt ?? "";
+    assert.ok(!prompt.includes(LEETCODE + " ("), "an unticked site is not among the sources");
+    assert.match(r.model.seen.at(-1)?.options.systemPrompt?.toString() ?? "", /code_box \(code typed in the app, with a Run button/, "the building blocks are step 1's");
   } finally {
     r.dispose();
   }

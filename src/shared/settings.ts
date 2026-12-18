@@ -168,7 +168,7 @@ export interface UsageState {
 
 export type SaveUsageLimitsResult = { ok: true; state: UsageState } | { ok: false; reason: string };
 
-/** The switches in Settings > Advanced; each is off by default. */
+/** The choices in Settings > Advanced. */
 export interface AdvancedOptions {
   /** How many lessons Learn keeps written ahead of the user in the courses it teaches (2 by default). 0 writes a lesson only when the user asks. */
   lessonsAhead: number;
@@ -176,6 +176,8 @@ export interface AdvancedOptions {
   classLessonsAhead: number;
   /** Adds the number beside each goal level, subject priority and skip notice (RD-56). "Why" always shows the numbers. */
   showRetentionTargets: boolean;
+  /** Whether a section's Practice ladders are planned in the background as the user studies (on by default). Off, only when asked. */
+  autoLadders: boolean;
 }
 
 /** The settings part of the bridge between the window and the main process. `OttoApi` extends this. */
@@ -219,6 +221,8 @@ export interface SettingsApi {
   setClassLessonsAhead(n: number): Promise<AdvancedOptions>;
   /** Turns "Show retention targets" on or off. */
   setShowRetentionTargets(on: boolean): Promise<AdvancedOptions>;
+  /** Turns "Plan practice ladders automatically" on or off. */
+  setAutoLadders(on: boolean): Promise<AdvancedOptions>;
 }
 
 export const SETTINGS_CHANNELS = {
@@ -236,4 +240,5 @@ export const SETTINGS_CHANNELS = {
   setLessonsAhead: "otto:set-lessons-ahead",
   setClassLessonsAhead: "otto:set-class-lessons-ahead",
   setShowRetentionTargets: "otto:set-show-retention-targets",
+  setAutoLadders: "otto:set-auto-ladders",
 } as const;

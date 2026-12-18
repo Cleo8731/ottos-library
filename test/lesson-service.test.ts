@@ -487,6 +487,26 @@ test("scripts/rewrite-lesson.ts lists the lessons that can be replaced, replaces
   }
 });
 
+test("finishing names the lesson's course, and asks the Practice planner where its page may offer to plan ladders", async () => {
+  const asked: [string, string][] = [];
+  const s = await setup(scriptedTeacher([goodLesson()]), { ladderOffer: (course, noteId) => (asked.push([course, noteId]), { subject: course, section: "Searching" }) });
+  try {
+    const opened = await s.service.open("cd-05");
+    assert.ok(opened.ok);
+    s.service.saveAnswers(opened.view.lessonId, answerAll(opened.view.lesson, false));
+    const subject = s.service.list().entries[0]?.subject;
+    // The fixture's notes stand in no course's plan; the lesson is given one, as a planned course's lesson has.
+    s.study.db.prepare("UPDATE lessons SET course = 'cd'").run();
+    const done = s.service.finish(opened.view.lessonId);
+    assert.ok(done.ok);
+    assert.equal(done.course, subject, "the course whose lesson it was, by the name the list uses");
+    assert.deepEqual(asked, [["cd", "cd-05"]]);
+    assert.deepEqual(done.ladders, { subject: "cd", section: "Searching" });
+  } finally {
+    s.study.dispose();
+  }
+});
+
 test("writing ahead writes the next lessons in the background, once, so opening them waits for nothing", async () => {
   const fake = scriptedTeacher([simpleLesson("cd-01"), goodLesson()]);
   const s = await setup(fake);

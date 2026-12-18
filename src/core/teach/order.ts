@@ -1,9 +1,11 @@
 // The order concepts are taught in, in one function.
 //
-// The course plans (M28) set each concept's place within its subject. The Learn list takes
-// the subjects in turn by that place (the first concept of each subject, then the second of
-// each, and so on), so a day's lessons move both courses forward. A note never comes before
-// one of its prerequisites that is still waiting, whatever its place in the plan.
+// The course plans (M28) set each concept's place within its subject. Learn's whole list is
+// sorted by that place, the subjects' order breaking a tie (the first concept of each subject,
+// then the second of each, and so on). A note never comes before one of its prerequisites that
+// is still waiting, whatever its place in the plan, even one in another course. Which lesson
+// comes next is chosen course by course from this order (shared/learn-next.ts), never by taking
+// the first entry of the whole list.
 import type { StudyDb } from "../db.ts";
 
 export interface OrderNote {

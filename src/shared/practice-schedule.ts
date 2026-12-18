@@ -108,6 +108,8 @@ export interface ScheduleGoalChoice {
   level: GoalLevel;
   /** How many study days are left before the goal's day (today counted). */
   daysLeft: number;
+  /** How many of the goal's sections have skills with no Practice ladder: a schedule plans them first, one call each. */
+  sectionsToPlan: number;
 }
 
 /**

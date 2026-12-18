@@ -251,7 +251,7 @@ const fakePages = (async (input: RequestInfo | URL) => {
 }) as unknown as typeof fetch;
 
 /** An approved course "cd" (Hash map: Understand; Binary search and Two pointers: Apply), and a planner over it. */
-export async function practiceRig(behaviour: Behaviour = {}, options: { usage?: (f: Fixture) => PlanUsage; schedule?: () => { cancel(): void }; onConceptsAdded?: boolean; approveCourse?: boolean; writer?: boolean; codeChecking?: CodeChecking; figures?: (f: Fixture) => TextFigures } = {}): Promise<PracticeRig> {
+export async function practiceRig(behaviour: Behaviour = {}, options: { usage?: (f: Fixture) => PlanUsage; schedule?: () => { cancel(): void }; autoLadders?: () => boolean; onConceptsAdded?: boolean; approveCourse?: boolean; writer?: boolean; codeChecking?: CodeChecking; figures?: (f: Fixture) => TextFigures } = {}): Promise<PracticeRig> {
   let planner: PracticePlanner | undefined;
   const f = await fixture({}, options.onConceptsAdded === true ? { onConceptsAdded: (s: string) => planner?.conceptsAdded(s) } : {});
   firstRun(f, { cd: "taught" });
@@ -357,6 +357,7 @@ export async function practiceRig(behaviour: Behaviour = {}, options: { usage?: 
     filesBusy: (subject) => files.busy(subject),
     schedule: options.schedule ?? (() => ({ cancel: () => undefined })),
     ...(usage === undefined ? {} : { usage }),
+    ...(options.autoLadders === undefined ? {} : { autoLadders: options.autoLadders }),
     ...(options.writer === true ? { onLaddersPlanned: (ids: number[]) => writer.enqueue(ids), onConceptStarted: () => writer.rescan() } : {}),
   });
   return {

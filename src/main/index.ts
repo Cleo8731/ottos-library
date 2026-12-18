@@ -332,6 +332,7 @@ async function startApp(fakes: Fakes): Promise<void> {
     },
     codeChecking,
     figures,
+    (course, noteId) => practice.ladderOffer(course, noteId),
   );
   review = registerReviewBridge(db, studyDirPath(), questions, () => lessons.list(), notes, usage, codeChecking);
   // New usage percents, or Resume now: every background writer the usage stop holds judges again at once.
@@ -340,7 +341,7 @@ async function startApp(fakes: Fakes): Promise<void> {
     practice.usageSettingsChanged();
     questions?.usageSettingsChanged();
     lessons.prepareAhead().catch((e: unknown) => logEvent(studyDb, "lesson_write_ahead_failed", { error: e instanceof Error ? e.message : String(e) }));
-  });
+  }, (on) => practice.autoLaddersChanged(on));
   // The models each sign-in offers are asked once as the app opens, in the background, so a newer model of a job's family becomes its
   // default without the user opening a menu.
   void settings.readModelLists();

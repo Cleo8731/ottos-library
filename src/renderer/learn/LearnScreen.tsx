@@ -7,6 +7,7 @@
 import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import type { HistoryEntry, KeptLessonView, LearnEvent, LearnList, LearnOutline, LearnStage, LessonView } from "../../shared/learn.ts";
+import type { LadderOfferPlace } from "../../shared/practice.ts";
 import { ICON } from "../icons.tsx";
 import { useLasting, useUntilSeen } from "../lasting.ts";
 import { PageTitle } from "../ModeMark.tsx";
@@ -16,10 +17,11 @@ import { KeptScroll } from "../KeptScroll.tsx";
 import "../library/library.css";
 import { CourseOutline, startingPlace, type OutlineAt } from "./CourseOutline.tsx";
 import { KeptLessonPage } from "./KeptLessonPage.tsx";
+import { LadderOffer } from "./LadderOffer.tsx";
 import type { LessonHandlers } from "./LessonActions.tsx";
 import { LessonHistory } from "./LessonHistory.tsx";
 import { LessonPage } from "./LessonPage.tsx";
-import { NextLessons } from "./NextLessons.tsx";
+import { LessonCard, NextLessons } from "./NextLessons.tsx";
 import { useActivity } from "../lifetime/time-count.ts";
 import "./learn.css";
 
@@ -39,7 +41,7 @@ type Page =
   | { kind: "views" }
   | { kind: "opening"; noteId: string; title: string }
   | { kind: "lesson"; noteId: string; title: string; view: LessonView }
-  | { kind: "done"; noteId: string; title: string; next: { id: string; title: string } | null; started: boolean }
+  | { kind: "done"; noteId: string; title: string; next: { id: string; title: string } | null; started: boolean; ladders: LadderOfferPlace | null }
   | { kind: "kept"; key: KeptKey; title: string; view: KeptLessonView };
 
 /**
@@ -178,7 +180,7 @@ export function LearnScreen({ start }: LearnProps = {}) {
     const result = await window.otto.finishLesson(lesson.lessonId);
     setFinishing(false);
     if (result.ok) {
-      setPage({ kind: "done", noteId, title: lesson.lesson.conceptTitle, next: result.next, started: result.started });
+      setPage({ kind: "done", noteId, title: lesson.lesson.conceptTitle, next: result.next, started: result.started, ladders: result.ladders });
       refresh();
     } else {
       setProblem(result.message);
@@ -238,6 +240,13 @@ export function LearnScreen({ start }: LearnProps = {}) {
     if (page.kind === "done") placeIsOver();
   }, [page.kind]);
 
+  const handlers: LessonHandlers = {
+    writing,
+    problem: problemFor === null ? null : { id: problemFor, message: problem ?? "" },
+    onOpen: (id, title) => void open(id, title),
+    onWrite: (id) => void write(id),
+  };
+
   if (page.kind === "lesson") {
     const { view: lesson } = page;
     return (
@@ -276,23 +285,28 @@ export function LearnScreen({ start }: LearnProps = {}) {
   }
 
   if (page.kind === "done") {
-    const { next } = page;
+    // The next lesson as the lists show it now, so its button follows its state: Start, Write, Writing lesson…, Resume.
+    const next = page.next === null || list === null ? undefined : [...list.entries, ...list.studiedBefore].find((e) => e.id === page.next?.id);
     return (
       <main className="screen learn">
-        <div className="panel panel-pad glass">
+        <div className="panel panel-pad glass" data-design-rules>
           <div className="learn-done">
             <h1>
               <Check {...ICON} size={26} className="done-mark" />
               {page.started ? `${page.title} is started` : `${page.title}: lesson done`}
             </h1>
             {/* A concept its class or a Studied before mark started keeps that start: the lesson moves none of its reviews. */}
-            <p>{page.started ? "You have started this concept. Its reviews are planned from today." : "This concept was in Review and Practice already, so its reviews and practice stay as they were."}</p>
+            <p>{page.started ? "You have started this concept. Its reviews are planned from today." : "You had already started this concept. Your review dates stay the same."}</p>
+            {next !== undefined && outline !== null && (
+              <section className="tray-section" aria-label="Next lesson">
+                <h2 className="tray-head">Next lesson</h2>
+                <div className="tray">
+                  <LessonCard entry={next} outline={outline} handlers={handlers} onOutline={showOutline} />
+                </div>
+              </section>
+            )}
+            {page.ladders !== null && <LadderOffer place={page.ladders} />}
             <div className="learn-done-actions button-row">
-              {next !== null && (
-                <button type="button" className="lesson-button primary" onClick={() => void open(next.id, next.title)}>
-                  Next: {next.title}
-                </button>
-              )}
               <button type="button" className="lesson-button" onClick={() => setPage({ kind: "views" })}>
                 Done
               </button>
@@ -302,13 +316,6 @@ export function LearnScreen({ start }: LearnProps = {}) {
       </main>
     );
   }
-
-  const handlers: LessonHandlers = {
-    writing,
-    problem: problemFor === null ? null : { id: problemFor, message: problem ?? "" },
-    onOpen: (id, title) => void open(id, title),
-    onWrite: (id) => void write(id),
-  };
   // A failure with no button in view to stand under (its concept left the lists) stands at the top of the page.
   const listed = list !== null && [...list.entries, ...list.studiedBefore].some((e) => e.id === problemFor);
   const loaded = list !== null && outline !== null && history !== null;
@@ -374,7 +381,7 @@ function Writing({ title, stage }: { title: string; stage: LearnStage | null }):
         {stage === null ? "Starting." : STAGE_TEXT[stage]}
       </p>
       <p className="learn-muted">
-        {seconds} {seconds === 1 ? "second" : "seconds"} so far. A lesson usually takes about a minute to write. The next lessons are written while you read, so you will wait less after this one.
+        {seconds} {seconds === 1 ? "second" : "seconds"} so far. A lesson usually takes about a minute to write.
       </p>
     </div>
   );

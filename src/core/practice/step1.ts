@@ -10,6 +10,7 @@ import { goalLines, goalsForCourse } from "../librarian/sifting.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { Allowed, PracticePlanAnswer } from "../../shared/practice.ts";
 import { readPageTool } from "./page-tool.ts";
+import { RECIPE_BLOCKS } from "./recipe-blocks.ts";
 import { PageReads, step1Shape } from "./shapes.ts";
 import type { IndexRow } from "./files-store.ts";
 import type { CourseConcept, PracticeSettings } from "./store.ts";
@@ -38,11 +39,7 @@ export interface Step1Deps {
 
 export const PRACTICE_SYSTEM = `You are the practice planner of a personal study app. You plan how one learner practises one subject. The learner has a course of concepts; the ones planned at Apply depth are skills, and the learner practises each skill on a ladder of problems that goes from a plain first problem to harder, disguised and mixed ones.
 
-The app serves every subject with the same building blocks, so you never invent a new kind of exercise. Each item of a ladder has three parts:
-1. Where the problem comes from: the learner's links, sites you find, or a problem the app writes itself (new, or modelled on a problem from a site). Every source is optional; with none, the app writes every problem.
-2. Where the learner does the work (the workspace): text_box (a typed answer, from one line to a whole essay, with the microphone if allowed), code_box (code typed in the app, with a Run button; its items are checked by tests, so a code_box recipe always has the check tests, and it may add judge when the approach or speed matters as well as the answer), paper (the learner works on paper or a whiteboard and adds a photo), or outside_site (the learner works on an outside site, then reports back).
-3. How the work is checked: answer_key (a value or a short exact answer, compared by code), tests (the learner's code run against tests in a sealed container), outside_verdict (the outside site's own verdict, which the learner passes on), judge (a model scores the work against a list of key points), or ticks (the learner ticks which key points their work had; only where nothing else can read the work).
-Checks combine: a problem on an outside site that gives its own verdict uses outside_verdict and judge; a maths item may use answer_key and judge.
+${RECIPE_BLOCKS}
 
 A subject never uses one mode for all its items. Pick, for every Apply concept, the recipe that fits that skill: the workspaces and checks its items use, with a one-line reason. The learner may change any recipe afterwards.
 

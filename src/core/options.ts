@@ -1,5 +1,5 @@
 // The choices in Settings > Advanced, kept in the study record so they hold across restarts. Lessons written ahead is 2 until the user
-// changes it, and 0 in courses learned in class.
+// changes it, and 0 in courses learned in class. Practice ladders are planned automatically until the user turns that off.
 import type { StudyDb } from "./db.ts";
 import type { AdvancedOptions } from "../shared/settings.ts";
 import { CLASS_WRITE_AHEAD, WRITE_AHEAD } from "./teach/lessons.ts";
@@ -12,6 +12,12 @@ const CLASS_LESSONS_AHEAD = "class_lessons_ahead";
 
 /** "Show retention targets" (RD-56): adds the number beside each goal level, priority and skip notice. Off until the user turns it on. */
 const SHOW_TARGETS = "show_retention_targets";
+
+/**
+ * "Plan practice ladders automatically" (the user, 2026-12-17): on, a section's ladders are planned in the background as the user starts
+ * it; off, only when the user asks (the finish page of a skill's lesson, or Practice). On until the user turns it off.
+ */
+const AUTO_LADDERS = "auto_ladders";
 
 /** Saving usage > "Summaries of linked notes" (RD-56): the Review question writer gets each linked note as a short summary instead of in full. Off until the user turns it on. */
 const LINKED_SUMMARIES = "summaries_of_linked_notes";
@@ -41,6 +47,7 @@ export function advancedOptions(db: StudyDb): AdvancedOptions {
     lessonsAhead: aheadOf(db, LESSONS_AHEAD, WRITE_AHEAD),
     classLessonsAhead: aheadOf(db, CLASS_LESSONS_AHEAD, CLASS_WRITE_AHEAD),
     showRetentionTargets: showRetentionTargets(db),
+    autoLadders: autoLadders(db),
   };
 }
 
@@ -63,6 +70,16 @@ export function showRetentionTargets(db: StudyDb): boolean {
 
 export function setShowRetentionTargets(db: StudyDb, on: boolean): AdvancedOptions {
   write(db, SHOW_TARGETS, on ? "on" : "off");
+  return advancedOptions(db);
+}
+
+/** Whether a section's Practice ladders are planned in the background without the user asking (on by default). */
+export function autoLadders(db: StudyDb): boolean {
+  return read(db, AUTO_LADDERS) !== "off";
+}
+
+export function setAutoLadders(db: StudyDb, on: boolean): AdvancedOptions {
+  write(db, AUTO_LADDERS, on ? "on" : "off");
   return advancedOptions(db);
 }
 

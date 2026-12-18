@@ -490,9 +490,9 @@
   text-decoration-color: currentColor;
 }
 
-/* ---- Next lessons' unfinished lessons ---- */
+/* ---- A lesson as a card: Next lessons' unfinished lessons, and the end of a lesson ---- */
 
-.learn-unfinished {
+.learn-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -500,7 +500,7 @@
   padding: var(--s3) var(--s4);
 }
 
-.learn-unfinished-main {
+.learn-item-main {
   min-width: 0;
 }
 
@@ -748,6 +748,18 @@
 
 .learn-done-actions {
   margin-top: 18px;
+}
+
+/* The page after a lesson: its next lesson and its ladders stand as Learn's sections do, the first as far below the words as the
+   second is below the first. */
+.learn-done > p {
+  margin-bottom: var(--s6);
+}
+
+.learn-offer-act {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
 }
 
 /* ---- The lesson page ---- */

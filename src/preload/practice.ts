@@ -39,6 +39,7 @@ export function practiceApi(ipc: IpcRenderer): PracticeApi & PracticeListsApi & 
     removePracticeLink: (subject, id) => ipc.invoke(CH.removePracticeLink, subject, id),
     setPracticeLinkLine: (subject, id, line) => ipc.invoke(CH.setPracticeLinkLine, subject, id, line),
     planPracticeSection: (subject, section, scope) => ipc.invoke(CH.planPracticeSection, subject, section, scope),
+    getLadderOffer: (subject, section) => ipc.invoke(CH.getLadderOffer, subject, section),
     dismissRecipeNotice: (subject, entry) => ipc.invoke(CH.dismissRecipeNotice, subject, entry),
     setEntryRecipe: (subject, entry, preset) => ipc.invoke(CH.setEntryRecipe, subject, entry, preset),
     setEntryStart: (subject, entry, rung) => ipc.invoke(CH.setEntryStart, subject, entry, rung),

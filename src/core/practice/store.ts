@@ -699,6 +699,11 @@ export function saveSectionRun(db: StudyDb, subject: string, section: string, pa
   ).run(subject, section, patch.status, patch.note ?? null, patch.holdUntil ?? null, patch.callId ?? null, now);
 }
 
+/** Takes every section that waits in the background out of the queue; it then shows as not planned, with Plan it now. */
+export function dropWaitingSections(db: StudyDb): number {
+  return Number(db.prepare("DELETE FROM practice_sections WHERE status = 'waiting'").run().changes);
+}
+
 // ---- The course's concepts, as Practice reads them --------------------------------------------------------------------------
 
 // The sections of a course are read through librarian/sections.ts, which Review's goal scopes use too.

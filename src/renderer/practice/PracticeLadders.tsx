@@ -8,6 +8,9 @@ import { RowState, type RowTone } from "../TableParts.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { RUNG_KIND_LABEL, type EntryLadderView, type EntryStartView, type RungView, type SectionLaddersView, type SubjectPracticeView } from "../../shared/practice.ts";
 
+/** What Plan it now does, said behind its "?" wherever it stands: a section's ladders, a skill's row, the page after a skill's lesson. */
+export const PLAN_IT_NOW_ABOUT = "Plans the ladders this section's skills do not have yet, the skills you have not started included. It is one long call to the model.";
+
 /** A section's state, said in a tag after its name. A section whose ladders are planned has none: that is the usual state. */
 const STATE: Partial<Record<SectionLaddersView["status"], { text: string; tone: RowTone }>> = {
   not_planned: { text: "Not planned yet", tone: "wait" },
@@ -68,6 +71,7 @@ function SectionLadders({ practice, section }: { practice: SubjectPracticeView; 
             Plan it now
           </WorkButton>
         )}
+        {missing && <HelpTip label="About: Plan it now" tip={PLAN_IT_NOW_ABOUT} />}
         {(!missing || section.entries.some((e) => e.rungs !== null)) && (
           <WorkButton className="quiet small" working={(busy && !missing) || planAll.working} workingLabel="Planning…" failed={planAll.error !== null} doneLabel="Started" disabled={busy || planMissing.working} onClick={() => void planAll.run(() => window.otto.planPracticeSection(subject, section.section, "all"))}>
             Plan this section again

@@ -19,7 +19,7 @@ import { logEvent } from "../events.ts";
 import { classCourses, learnerContext } from "../learner.ts";
 import { planRow } from "../librarian/state.ts";
 import type { PageDeps } from "../sources/page.ts";
-import type { Allowed, PracticePlanAnswer, PracticeEdits, PracticeResult, Recipe } from "../../shared/practice.ts";
+import type { Allowed, LadderOfferPlace, LadderOfferState, PracticePlanAnswer, PracticeEdits, PracticeResult, Recipe } from "../../shared/practice.ts";
 import { withdrawUnstarted } from "./items.ts";
 import { failureText } from "./failure.ts";
 import { fileIndexOf, fileSourcesOf, setFileTicked, usableBank } from "./files-store.ts";
@@ -39,6 +39,7 @@ import {
   clearRecipeNotice,
   courseConcepts,
   deleteRungs,
+  dropWaitingSections,
   entriesOf,
   entryById,
   entryByKey,
@@ -94,6 +95,11 @@ export interface PracticePlannerOptions {
   filesBusy?: (subject: string) => boolean;
   /** Runs a function later; tests replace it. */
   schedule?: (run: () => void, ms: number) => { cancel(): void };
+  /**
+   * Settings > Advanced, "Plan practice ladders automatically", read at each use: off, no section is queued or run in the background, and
+   * ladders are planned only when the user asks. On when not given.
+   */
+  autoLadders?: () => boolean;
 }
 
 const defaultSchedule: NonNullable<PracticePlannerOptions["schedule"]> = (run, ms) => {
@@ -206,6 +212,33 @@ export class PracticePlanner {
 
   private changed(): void {
     this.o.onChange?.();
+  }
+
+  /** Whether sections are planned in the background without the user asking (Settings > Advanced). */
+  private auto(): boolean {
+    return this.o.autoLadders?.() ?? true;
+  }
+
+  /**
+   * "Plan practice ladders automatically" was turned on or off. Off: the sections that wait are taken out of the queue, and a call already
+   * running finishes. On: each approved course catches up, as if the switch had been on all along (its started sections, every section of a
+   * course learned in class, and the sections of skills a refine added with no way of practising yet), subject to the usage stop.
+   */
+  autoLaddersChanged(on: boolean): void {
+    const db = this.o.db;
+    if (!on) {
+      this.wake?.cancel();
+      this.wake = null;
+      if (dropWaitingSections(db) > 0) this.changed();
+      return;
+    }
+    for (const plan of allPlans(db)) {
+      if (plan.status !== "approved") continue;
+      this.queueNeeded(plan.subject, { open: true });
+      const unproposed = new Set(entriesOf(db, plan.subject).flatMap((e) => (e.recipe === null && e.section !== null ? [e.section] : [])));
+      if (unproposed.size > 0) this.queueNeeded(plan.subject, { sections: unproposed });
+    }
+    this.kick();
   }
 
   private callDeps(): CallDeps {
@@ -587,9 +620,11 @@ export class PracticePlanner {
   /**
    * Queues, in the background, the sections of an approved plan that have an entry with no ladder: the open sections (`open`: those with a
    * started concept, or every section of a course learned in class, whose skills need no lesson), or the given sections. They run in teaching
-   * order. A section that waits, runs, or failed is left alone: a failure is the user's to try again.
+   * order. A section that waits, runs, or failed is left alone: a failure is the user's to try again. Nothing is queued while ladders are
+   * planned only when the user asks.
    */
   private queueNeeded(subject: string, scope: { open: true } | { sections: ReadonlySet<string> }): void {
+    if (!this.auto()) return;
     const db = this.o.db;
     const entries = entriesOf(db, subject);
     const started = startedNotes(db);
@@ -624,6 +659,39 @@ export class PracticePlanner {
     this.track(this.runSection(subject, section, scope));
   }
 
+  /**
+   * Where a finished lesson's page offers to plan ladders: while ladders are planned only when asked, the lesson's course has an approved
+   * Practice plan, the lesson's concept is one of its skills with no ladder, and its section is not being planned. Null otherwise. Asked
+   * again after each lesson, so a later skill of a section still lacking ladders brings the offer again.
+   */
+  ladderOffer(subject: string, noteId: string): LadderOfferPlace | null {
+    const db = this.o.db;
+    if (this.auto() || getPlan(db, subject)?.status !== "approved") return null;
+    const entry = entriesOf(db, subject).find((e) => e.kind === "skill" && e.noteId === noteId);
+    if (entry === undefined || entry.section === null || rungsOf(db, entry.id).length > 0) return null;
+    if (this.sectionsRunning.has(sectionKey(subject, entry.section))) return null;
+    return { subject, section: entry.section };
+  }
+
+  /** The offered section's ladders now: how many lack one, whether they are being planned or failed, and whether a press runs past the usage stop. */
+  async ladderOfferState(subject: string, section: string): Promise<LadderOfferState | null> {
+    const db = this.o.db;
+    const entries = entriesOf(db, subject).filter((e) => e.section === section);
+    if (entries.length === 0) return null;
+    const missing = entries.filter((e) => rungsOf(db, e.id).length === 0).length;
+    const run = sectionRun(db, subject, section);
+    const status: LadderOfferState["status"] =
+      this.sectionsRunning.has(sectionKey(subject, section)) || run?.status === "planning" || run?.status === "waiting"
+        ? "planning"
+        : run?.status === "failed"
+          ? "failed"
+          : missing === 0
+            ? "planned"
+            : "not_planned";
+    const stop = this.o.usage === undefined ? null : await this.o.usage.stopFor(resolveSetting(db, "practice_ladder_planner").model);
+    return { section, missing, status, note: status === "failed" ? (run?.note ?? null) : null, pastStop: stop !== null };
+  }
+
   /** Runs the sections that wait in the background, one at a time, unless the usage stop holds them. */
   kick(): void {
     if (this.stopped || this.pumping !== null) return;
@@ -636,10 +704,10 @@ export class PracticePlanner {
 
   private async pump(): Promise<void> {
     const db = this.o.db;
-    while (!this.stopped) {
+    while (!this.stopped && this.auto()) {
       const next = sectionRuns(db).find((r) => r.status === "waiting" && !this.sectionsRunning.has(sectionKey(r.subject, r.section)));
       if (next === undefined) return;
-      const stop = this.o.usage === undefined ? null : await this.o.usage.stopFor(resolveSetting(db, "practice_planner").model);
+      const stop = this.o.usage === undefined ? null : await this.o.usage.stopFor(resolveSetting(db, "practice_ladder_planner").model);
       if (stop !== null) {
         this.hold(stop.until);
         return;
@@ -650,7 +718,7 @@ export class PracticePlanner {
 
   /** The usage stop holds the waiting sections: they say so, and start by themselves when the window resets. */
   private hold(until: string): void {
-    const note = usageWaitNote(this.o.db, "practice_planner", new Date(until), this.clock());
+    const note = usageWaitNote(this.o.db, "practice_ladder_planner", new Date(until), this.clock());
     for (const r of sectionRuns(this.o.db)) if (r.status === "waiting") saveSectionRun(this.o.db, r.subject, r.section, { status: "waiting", note, holdUntil: until }, this.clock);
     this.changed();
     this.wake?.cancel();
@@ -673,6 +741,8 @@ export class PracticePlanner {
     const db = this.o.db;
     const key = sectionKey(subject, section);
     if (this.sectionsRunning.has(key)) return;
+    // A failure names the button that tries the same again.
+    const button = scope === "all" ? "Plan this section again" : "Plan it now";
     this.sectionsRunning.add(key);
     saveSectionRun(db, subject, section, { status: "planning" }, this.clock);
     this.changed();
@@ -707,7 +777,7 @@ export class PracticePlanner {
         },
       );
       if (!result.ok) {
-        saveSectionRun(db, subject, section, { status: "failed", note: failureText(result, "The ladder planner", "Plan it now"), callId: result.callId }, this.clock);
+        saveSectionRun(db, subject, section, { status: "failed", note: failureText(result, "The ladder planner", button), callId: result.callId }, this.clock);
         logEvent(db, "practice_section_failed", { subject, section, outcome: result.outcome, reason: result.reason, callId: result.callId }, this.clock);
         // An outage stops the background sections that wait for the same call, and says why (RD-48); Plan it now tries one.
         if (result.outage !== undefined) this.failWaiting(failureText(result, "The ladder planner", "Plan it now"));
@@ -720,7 +790,7 @@ export class PracticePlanner {
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       try {
-        saveSectionRun(db, subject, section, { status: "failed", note: `The ladder planner stopped by a program error: ${reason}. Press Plan it now.` }, this.clock);
+        saveSectionRun(db, subject, section, { status: "failed", note: `The ladder planner stopped by a program error: ${reason}. Press ${button}.` }, this.clock);
       } catch (inner) {
         void inner;
       }

@@ -162,6 +162,11 @@ export class PracticeSchedules {
     return allEntries(this.o.db).filter((e) => (e.kind === "skill" || e.kind === "capstone") && e.subject !== null && goal.subjects.includes(e.subject) && goalCovers(goal, e.subject, entryConceptKeys(e)));
   }
 
+  /** How many sections of the goal's entries have an entry with no ladder: the sections a schedule for it plans first. */
+  private sectionsToPlan(goal: GoalSetting): number {
+    return new Set(this.entriesOf(goal).flatMap((e) => (e.subject === null || e.section === null || rungsOf(this.o.db, e.id).length > 0 ? [] : [sectionId(e.subject, e.section)]))).size;
+  }
+
   /** The entries and the sizes of their ladders, to tell when a plan no longer matches the goal. */
   private entriesKey(entries: readonly EntryRow[]): string {
     return entries
@@ -610,7 +615,7 @@ export class PracticeSchedules {
     archived.sort((a, b) => b.dueDate.localeCompare(a.dueDate) || a.goalName.localeCompare(b.goalName));
     const goalsWithout = goals
       .filter((g) => g.dueDate !== null && !g.done && g.dueDate > today && !rows.some((r) => r.goalId === g.id) && this.entriesOf(g).length > 0)
-      .map((g) => ({ id: g.id, name: g.name, dueDate: g.dueDate as string, level: g.level, daysLeft: studyDaysBefore(today, g.dueDate as string).length }));
+      .map((g) => ({ id: g.id, name: g.name, dueDate: g.dueDate as string, level: g.level, daysLeft: studyDaysBefore(today, g.dueDate as string).length, sectionsToPlan: this.sectionsToPlan(g) }));
     return { today, schedules, archived, goalsWithout, shownGoalId };
   }
 

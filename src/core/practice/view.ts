@@ -126,7 +126,8 @@ function laddersView(db: StudyDb, subject: string): SectionLaddersView[] {
       title: e.title,
       kind: e.kind,
       recipeText: e.recipe === null ? "Its way of practising is not set yet." : recipeText(e.recipe),
-      recipeProposed: e.recipeNotice,
+      // The notice says the app proposed a way only once it has: a concept added later has none until its section is planned.
+      recipeProposed: e.recipeNotice && e.recipe !== null,
       rungs: rungs.length === 0 ? null : rungs.map((r) => ({ number: r.number, kind: r.kind, items: r.items.map((i) => itemText(i, bank)) })),
       start: startView(db, e, rungs.length),
     });

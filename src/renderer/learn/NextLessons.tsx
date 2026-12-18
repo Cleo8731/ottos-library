@@ -6,7 +6,8 @@ import type { ReactElement } from "react";
 import type { LearnEntry, LearnList, LearnOutline } from "../../shared/learn.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { chapterName, placeOfLesson, type OutlineAt } from "./CourseOutline.tsx";
-import { DeeperTag, EntryAction, isOptional, type LessonHandlers } from "./LessonActions.tsx";
+import { nextOfEachCourse } from "../../shared/learn-next.ts";
+import { DeeperTag, EntryAction, LessonTags, type LessonHandlers } from "./LessonActions.tsx";
 
 interface Props {
   list: LearnList;
@@ -15,15 +16,10 @@ interface Props {
   onOutline: (at: OutlineAt) => void;
 }
 
-/** Each course's next lesson: its first lesson in teaching order that waits for nothing and is not optional, courses in their order. */
+/** Each course's next lesson (`nextOfEachCourse`), courses in their order. */
 export function nextLessons(list: LearnList, outline: LearnOutline): LearnEntry[] {
-  const firsts = new Map<string, LearnEntry>();
-  for (const entry of list.entries) {
-    if (firsts.has(entry.subject) || entry.status === "in_progress" || entry.waitsFor !== null || isOptional(entry)) continue;
-    firsts.set(entry.subject, entry);
-  }
   const order = new Map(outline.courses.map((c, i) => [c.name, i] as const));
-  return [...firsts.values()].sort((a, b) => (order.get(a.subject) ?? Infinity) - (order.get(b.subject) ?? Infinity));
+  return nextOfEachCourse(list.entries).sort((a, b) => (order.get(a.subject) ?? Infinity) - (order.get(b.subject) ?? Infinity));
 }
 
 export function NextLessons({ list, outline, handlers, onOutline }: Props): ReactElement {
@@ -39,55 +35,16 @@ export function NextLessons({ list, outline, handlers, onOutline }: Props): Reac
       </PageMessage>
     );
   }
-  // The course's name and the chapter's, each a link to Course outline; a concept no course holds has its course's name alone.
-  const where = (entry: LearnEntry): { course: ReactElement; chapter: ReactElement | null } => {
-    const place = placeOfLesson(outline, entry.id, entry.subject);
-    if (place === null) return { course: <span>{entry.subject}</span>, chapter: null };
-    const { course, chapter } = place;
-    return {
-      course: (
-        <button type="button" className="learn-link" onClick={() => onOutline({ course: course.code, chapter: null })}>
-          {course.name}
-        </button>
-      ),
-      chapter: (
-        <button type="button" className="learn-link" onClick={() => onOutline({ course: course.code, chapter: chapter.key })}>
-          {chapterName(chapter)}
-        </button>
-      ),
-    };
-  };
+  const where = (entry: LearnEntry) => lessonPlace(outline, entry, onOutline);
   return (
     <>
       {unfinished.length > 0 && (
         <section className="tray-section">
           <h2 className="tray-head">Unfinished lessons</h2>
           <ul className="tray">
-            {unfinished.map((entry) => {
-              const { course, chapter } = where(entry);
-              return (
-                <li key={entry.id} className="tray-card learn-unfinished">
-                  <div className="learn-unfinished-main">
-                    <p className="learn-row-name">
-                      <span className="learn-row-title">{entry.title}</span>
-                      <DeeperTag entry={entry} />
-                    </p>
-                    <p className="learn-caption learn-caption-links">
-                      {course}
-                      {chapter !== null && (
-                        <>
-                          <span className="learn-slash" aria-hidden="true">
-                            /
-                          </span>
-                          {chapter}
-                        </>
-                      )}
-                    </p>
-                  </div>
-                  <EntryAction entry={entry} handlers={handlers} main />
-                </li>
-              );
-            })}
+            {unfinished.map((entry) => (
+              <LessonCard key={entry.id} entry={entry} outline={outline} handlers={handlers} onOutline={onOutline} as="li" />
+            ))}
           </ul>
         </section>
       )}
@@ -129,5 +86,56 @@ export function NextLessons({ list, outline, handlers, onOutline }: Props): Reac
         </section>
       )}
     </>
+  );
+}
+
+/** A lesson's course and chapter, each a link to Course outline there; a concept no course holds has its course's name alone. */
+function lessonPlace(outline: LearnOutline, entry: LearnEntry, onOutline: (at: OutlineAt) => void): { course: ReactElement; chapter: ReactElement | null } {
+  const place = placeOfLesson(outline, entry.id, entry.subject);
+  if (place === null) return { course: <span>{entry.subject}</span>, chapter: null };
+  const { course, chapter } = place;
+  return {
+    course: (
+      <button type="button" className="learn-link" onClick={() => onOutline({ course: course.code, chapter: null })}>
+        {course.name}
+      </button>
+    ),
+    chapter: (
+      <button type="button" className="learn-link" onClick={() => onOutline({ course: course.code, chapter: chapter.key })}>
+        {chapterName(chapter)}
+      </button>
+    ),
+  };
+}
+
+/**
+ * One lesson as a card: its name, its course and chapter under it, and its button, the page's main one. Next lessons' unfinished
+ * lessons, and the next lesson on the page after a finished one.
+ */
+export function LessonCard({ entry, outline, handlers, onOutline, as = "div" }: { entry: LearnEntry; outline: LearnOutline; handlers: LessonHandlers; onOutline: (at: OutlineAt) => void; as?: "li" | "div" }): ReactElement {
+  const { course, chapter } = lessonPlace(outline, entry, onOutline);
+  const Tag = as;
+  return (
+    <Tag className="tray-card learn-item">
+      <div className="learn-item-main">
+        <p className="learn-row-name">
+          <span className="learn-row-title">{entry.title}</span>
+          <DeeperTag entry={entry} />
+          {entry.startedBy === "studied" && <LessonTags startedBy={entry.startedBy} waitsForClass={null} buildsOn={[]} />}
+        </p>
+        <p className="learn-caption learn-caption-links">
+          {course}
+          {chapter !== null && (
+            <>
+              <span className="learn-slash" aria-hidden="true">
+                /
+              </span>
+              {chapter}
+            </>
+          )}
+        </p>
+      </div>
+      <EntryAction entry={entry} handlers={handlers} main />
+    </Tag>
   );
 }

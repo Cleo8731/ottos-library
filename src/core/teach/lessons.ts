@@ -23,6 +23,8 @@ import { isReady } from "../../shared/claims.ts";
 import type { FinishLessonResult, LearnEntry, LearnEvent, LearnList, LessonStatus, LessonView, OpenLessonResult, WriteLessonResult } from "../../shared/learn.ts";
 import { allAnswered, mergeAnswer, questionsOf, type Answers, type Lesson } from "../../shared/lesson.ts";
 import type { Note } from "../../shared/notes.ts";
+import type { LadderOfferPlace } from "../../shared/practice.ts";
+import { aheadPicks, isEligibleNew, nextAfterFinish } from "../../shared/learn-next.ts";
 import { noteHash, readClaims, readSourceText } from "./claims-io.ts";
 import { SourceStore } from "../sources/store.ts";
 import { openCodeTool, withCodeRules, type CodeChecking } from "../containers/code-tool.ts";
@@ -68,6 +70,8 @@ export interface LessonServiceDeps {
   aheadInClass?: () => number;
   /** Called once a lesson is finished and the concept is started; the app takes a backup here. */
   onFinished?: (info: { lessonId: number; noteId: string; title: string }) => void;
+  /** Where the finished lesson's page offers to plan Practice ladders, for the lesson's course and concept (the Practice planner's `ladderOffer`). */
+  ladderOffer?: (course: string, noteId: string) => LadderOfferPlace | null;
   /** The figures service: with it a lesson may ask for figures, which are drawn after the lesson is kept. Without it no lesson has one. */
   figures?: TextFigures;
 }
@@ -328,31 +332,35 @@ export class LessonService {
     logEvent(db, "lesson_finished", { lessonId, noteId: row.note_id }, this.clock);
     this.deps.onFinished?.({ lessonId, noteId: row.note_id, title: lesson.conceptTitle });
     this.deps.onEvent?.({ kind: "changed", noteId: row.note_id });
-    const after = this.list();
-    // After a Studied before lesson the next one is the next Studied before concept of the same course, so the user can go on refreshing.
-    const next =
-      before?.startedBy === "studied" ? after.studiedBefore.find((e) => e.subject === before.subject) : after.entries.find((e) => e.waitsFor === null);
-    return { ok: true, next: next === undefined ? null : { id: next.id, title: next.title }, started: startedNow };
+    // The next lesson is the same course's (shared/learn-next.ts): the user chose the course by opening this lesson.
+    const next = nextAfterFinish(before, this.list());
+    // The offer is for the course the lesson was written for (for a lesson that goes deeper, the course that asked for it).
+    const ladders = row.course === null ? null : (this.deps.ladderOffer?.(row.course, row.note_id) ?? null);
+    return { ok: true, next: next === null ? null : { id: next.id, title: next.title }, course: before?.subject ?? null, started: startedNow, ladders };
   }
 
   // ---- Writing ahead ---------------------------------------------------------------
 
   /**
-   * Writes the lessons the user will open next, in the background (so they rarely wait): the first entries of the list in the courses
-   * the app teaches (as many as the setting, `WRITE_AHEAD` by default), and the first in courses learned in class (their own
-   * setting, `CLASS_WRITE_AHEAD`, none by default), that have no lesson and none the model declined. One run at a time; a failure stops
-   * the run (the user sees it when they open the lesson, not before).
+   * Writes the lessons the user will open next, in the background (so they rarely wait). In the courses the app teaches, as many as the
+   * setting (`WRITE_AHEAD` by default) of the courses' next lessons, taken a course at a time (`aheadPicks`): each course's next, then
+   * each course's second, `first` (the course just studied) before the others. In courses learned in class the same with their own
+   * setting (`CLASS_WRITE_AHEAD`, none by default), optional lessons included, since such a course's lessons are all optional. A lesson
+   * already written counts toward the number; one with no lesson, and none the model declined, is written. One run at a time; a failure
+   * stops the run (the user sees it when they open the lesson, not before).
    */
-  prepareAhead(): Promise<void> {
+  prepareAhead(first?: string): Promise<void> {
     this.preparing ??= (async () => {
-      // Nothing is written ahead for a Studied before concept; one listed here has its lesson under way already.
-      const entries = this.list().entries.filter((e) => e.startedBy !== "studied");
-      const inClass = inClassOnly(this.deps.db, entries.map((e) => e.id));
-      const taught = entries.filter((e) => !inClass.has(e.id)).slice(0, this.deps.ahead?.() ?? WRITE_AHEAD);
-      const fromClass = entries.filter((e) => inClass.has(e.id)).slice(0, this.deps.aheadInClass?.() ?? CLASS_WRITE_AHEAD);
-      // A lesson the model declined is not sent again by itself; the user's own ask still tries it.
-      const declined = new Set((this.deps.db.prepare("SELECT note_id FROM lesson_declines").all() as { note_id: string }[]).map((r) => r.note_id));
-      for (const entry of entries.filter((e) => taught.includes(e) || fromClass.includes(e))) {
+      const db = this.deps.db;
+      // A lesson the model declined keeps its place but is not sent again by itself (the user's own ask still tries it).
+      const declined = new Set((db.prepare("SELECT note_id FROM lesson_declines").all() as { note_id: string }[]).map((r) => r.note_id));
+      // Nothing is written ahead for a Studied before concept, a lesson under way, or one that waits for an unfinished lesson.
+      const entries = this.list().entries.filter((e) => e.startedBy !== "studied" && e.status !== "in_progress" && e.waitsFor === null);
+      const inClass = inClassOnly(db, entries.map((e) => e.id));
+      const order = (db.prepare("SELECT name FROM subjects ORDER BY position, code").all() as { name: string }[]).map((r) => r.name);
+      const taught = aheadPicks(entries.filter((e) => !inClass.has(e.id) && isEligibleNew(e)), this.deps.ahead?.() ?? WRITE_AHEAD, order, first);
+      const fromClass = aheadPicks(entries.filter((e) => inClass.has(e.id)), this.deps.aheadInClass?.() ?? CLASS_WRITE_AHEAD, order, first);
+      for (const entry of [...taught, ...fromClass]) {
         if (entry.status !== "none" || declined.has(entry.id)) continue;
         // Nothing is written ahead while the usage stop holds; a lesson the user asks for is still written.
         if ((await this.usageStop()) !== null) break;

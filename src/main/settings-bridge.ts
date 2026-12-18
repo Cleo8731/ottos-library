@@ -13,7 +13,7 @@ import { UsageLimitRefused, type PlanUsage } from "../core/calls/plan-usage.ts";
 import { defaultProvider, resetSetting, saveSetting, setDefaultProvider, SettingRefused, settingsView } from "../core/calls/settings.ts";
 import { usageState } from "../core/calls/usage-view.ts";
 import { logEvent } from "../core/events.ts";
-import { advancedOptions, isLessonsAhead, setClassLessonsAhead, setLessonsAhead, setShowRetentionTargets } from "../core/options.ts";
+import { advancedOptions, isLessonsAhead, setAutoLadders, setClassLessonsAhead, setLessonsAhead, setShowRetentionTargets } from "../core/options.ts";
 import {
   nameFromModelId,
   providerOfModel,
@@ -60,6 +60,8 @@ export function registerSettingsBridge(
   backends: ModelBackends = { claude: sdkClaudeModels(), codex: realCodexBackend(), gemini: realGeminiBackend() },
   usage?: PlanUsage,
   onUsageStopChanged?: () => void,
+  /** Runs after "Plan practice ladders automatically" is turned on or off, so the Practice planner catches up or empties its queue. */
+  onAutoLaddersChanged?: (on: boolean) => void,
 ): SettingsBridge {
   const cached: Partial<Record<ToolProvider, { at: number; state: ToolInfo["state"] }>> = {};
 
@@ -146,10 +148,15 @@ export function registerSettingsBridge(
     return { ok: true, state: state() };
   };
 
+  // A job's model may now be another plan's, whose usage the stop judges: the work it holds is judged again.
+  const judgedAgain = (result: SaveSettingResult): SaveSettingResult => {
+    if (result.ok) onUsageStopChanged?.();
+    return result;
+  };
   ipcMain.handle(CH.saveJobSetting, (_event, job: unknown, model: unknown, effort: unknown): SaveSettingResult =>
-    attempt(() => saveSetting(db, job, model, effort, undefined, offered()), job, { model, effort }),
+    judgedAgain(attempt(() => saveSetting(db, job, model, effort, undefined, offered()), job, { model, effort })),
   );
-  ipcMain.handle(CH.resetJobSetting, (_event, job: unknown): SaveSettingResult => attempt(() => resetSetting(db, job), job, { reset: true }));
+  ipcMain.handle(CH.resetJobSetting, (_event, job: unknown): SaveSettingResult => judgedAgain(attempt(() => resetSetting(db, job), job, { reset: true })));
   ipcMain.handle(CH.setDefaultProvider, (_event, provider: unknown): SaveSettingResult => {
     const result = attempt(() => setDefaultProvider(db, provider), "", { defaultProvider: provider });
     // The jobs may now run on another plan, whose usage the stop judges.
@@ -173,6 +180,13 @@ export function registerSettingsBridge(
     if (typeof on !== "boolean") return advancedOptions(db);
     logEvent(db, "show_retention_targets_changed", { on });
     return setShowRetentionTargets(db, on);
+  });
+  ipcMain.handle(CH.setAutoLadders, (_event, on: unknown): AdvancedOptions => {
+    if (typeof on !== "boolean") return advancedOptions(db);
+    logEvent(db, "auto_ladders_changed", { on });
+    const options = setAutoLadders(db, on);
+    onAutoLaddersChanged?.(on);
+    return options;
   });
 
   const bridge: SettingsBridge = {

@@ -361,7 +361,8 @@
   font-size: var(--fs-2);
 }
 
-.settings-targets {
+.settings-targets,
+.settings-auto-ladders {
   margin-top: 18px;
 }
 

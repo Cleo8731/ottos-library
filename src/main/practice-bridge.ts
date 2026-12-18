@@ -7,6 +7,7 @@ import type { TextFigures } from "../core/figures/figures.ts";
 import type { PlanUsage } from "../core/calls/plan-usage.ts";
 import type { StudyDb } from "../core/db.ts";
 import type { NoteStore } from "../core/notes/store.ts";
+import { autoLadders } from "../core/options.ts";
 import { PracticeConversations } from "../core/practice/conversation.ts";
 import { PracticeDoing } from "../core/practice/doing.ts";
 import { PracticeFiles } from "../core/practice/files.ts";
@@ -22,7 +23,7 @@ import { PracticeWriter } from "../core/practice/writer-queue.ts";
 import { refineTooLong } from "../shared/input-caps.ts";
 import { readInk } from "../shared/ink.ts";
 import { LIBRARIAN_CHANNELS } from "../shared/librarian-api.ts";
-import { PRACTICE_CHANNELS as CH, type PracticeResult } from "../shared/practice.ts";
+import { PRACTICE_CHANNELS as CH, type LadderOfferPlace, type PracticeResult } from "../shared/practice.ts";
 import { PRACTICE_CONVERSATION_CHANNELS as VCH } from "../shared/practice-conversation.ts";
 import type { ProbeReply } from "../shared/probe.ts";
 import { PRACTICE_ITEM_CHANNELS as ICH, REPORT_OUTCOMES, type OpenItemResult, type WorkPatch } from "../shared/practice-item.ts";
@@ -47,6 +48,10 @@ export interface PracticeBridge {
   conceptStarted(noteId: string): void;
   conceptsAdded(subject: string): void;
   usageSettingsChanged(): void;
+  /** "Plan practice ladders automatically" was turned on or off (Settings > Advanced). */
+  autoLaddersChanged(on: boolean): void;
+  /** Where a finished lesson's page offers to plan ladders, for the lesson's course and concept; null when it offers none. */
+  ladderOffer(subject: string, noteId: string): LadderOfferPlace | null;
   stop(): void;
   /** The reader of the course's files that hold problems: the course's Materials tells it when a file's uses change. */
   files: PracticeFiles;
@@ -154,6 +159,7 @@ export function registerPracticeBridge(
     onLaddersPlanned: (ids) => writer.enqueue(ids),
     onConceptStarted: () => writer.rescan(),
     filesBusy: (subject) => files.busy(subject),
+    autoLadders: () => autoLadders(db),
   });
   // Practice schedules (M29.7): a goal's missing ladders are planned now, because the user asked for the schedule.
   schedules = new PracticeSchedules({
@@ -252,6 +258,9 @@ export function registerPracticeBridge(
     // A window older than this build sends no scope: it asked for the whole section, as it always did.
     if (isText(subject, 4) && isText(section, 200)) planner.planSection(subject, section, scope === "missing" ? "missing" : "all");
   });
+  ipcMain.handle(CH.getLadderOffer, (_e, subject: unknown, section: unknown) =>
+    isText(subject, 4) && isText(section, 200) ? planner.ladderOfferState(subject, section) : null,
+  );
   ipcMain.handle(CH.dismissRecipeNotice, (_e, subject: unknown, entry: unknown) => {
     if (isText(subject, 4) && isText(entry, 60)) planner.dismissRecipeNotice(subject, entry);
   });
@@ -456,6 +465,8 @@ export function registerPracticeBridge(
       planner.usageSettingsChanged();
       writer.usageSettingsChanged();
     },
+    autoLaddersChanged: (on) => planner.autoLaddersChanged(on),
+    ladderOffer: (subject, noteId) => planner.ladderOffer(subject, noteId),
     stop: () => {
       plans.stop();
       planner.stop();

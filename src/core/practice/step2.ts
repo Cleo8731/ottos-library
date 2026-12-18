@@ -2,7 +2,7 @@
 // entries, rung by rung: each rung's item is a bank problem, an outside problem (by name and address) or a problem the app writes
 // (with what it should be like), with the insight it needs and the item it varies. The ladder is the same for any learner; the rung this
 // learner starts on is suggested beside it, from About you and the studied-before marks (start.ts). For a concept a refine of the course
-// added, which step 1 never saw, it also proposes the recipe. The same job as step 1.
+// added, which step 1 never saw, it also proposes the recipe. A job of its own, Ladder planning (practice_ladder_planner).
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import { openCodeTool, withCodeRules } from "../containers/code-tool.ts";
 import type { LearnerContext, LearnerSubject } from "../learner.ts";
@@ -11,6 +11,7 @@ import { studyDayOf } from "../study-day.ts";
 import type { PageDeps } from "../sources/page.ts";
 import { CHECK_LABEL, WORKSPACE_LABEL, type Allowed, type Recipe, type RungSpec } from "../../shared/practice.ts";
 import { readPageTool } from "./page-tool.ts";
+import { RECIPE_BLOCKS } from "./recipe-blocks.ts";
 import { PageReads, step2Shape } from "./shapes.ts";
 import { fromText, type FileSourceRow } from "./files-store.ts";
 import { hostOf, normalizeUrl, type BankRow, type CourseConcept, type EntryRow, type SourceRow } from "./store.ts";
@@ -111,7 +112,9 @@ A capstone (marked "a capstone" below) is one whole piece of work that needs sev
 
 Build each ladder from the skill alone, the same for any learner: rung 1 is always the skill at its plainest. Then choose the rung this learner starts on (start), from About me and from whether the entry's concept is marked studied before. Start on rung 1 unless About me or the mark plainly shows the learner can already do the lower rungs: a start too high costs the learner misses and a stricter climb, while a start too low costs them only a press of "Too easy". A concept marked studied before starts at least on its middle rung (rung 2 of 3 or 4, rung 3 of 5 or 6); start it higher only when About me shows more. For a start above rung 1, give the reason in one plain sentence to the learner, as "you" ("You took a data structures course, so you can skip the plain hash map problems."); for rung 1, leave the reason empty. The learner sees the start and its reason, and can choose another rung. A start is used only while the learner has no results on the entry.
 
-For an entry whose recipe is marked "not set yet" (a concept the course gained later), also propose its recipe, from the same building blocks and within what the learner allows. For every other entry, leave "recipe" null.
+For an entry whose recipe is marked "not set yet" (a concept the course gained later), also propose its recipe the way the course's other recipes were chosen: the workspaces and checks that fit that skill, with a one-line reason to the learner, as "you". Use only the workspaces and checks the request says the learner allows; a recipe that needs the code box names one of the languages the request lists, and a recipe on an outside site names only sites the learner has ticked. The building blocks:
+${RECIPE_BLOCKS}
+For every other entry, leave "recipe" null.
 
 Never use a problem or a link that is marked broken. There is no limit on rungs or items. Write in plain words. Give the answer by calling the output tool.`;
 
@@ -144,13 +147,15 @@ export function step2Prompt(input: Step2Input): string {
     }
     lines.push(e.phase === "new" ? "    results so far: none yet" : `    results so far: ${e.phase}, on rung ${e.rung}`);
   }
-  // The concepts up to this section's last entry, by key, for an outside problem's alsoUses.
-  const last = Math.max(...entries.flatMap((e) => (e.kind === "skill" ? [byKey.get(e.conceptKey ?? "")?.position ?? 0] : [])), 0);
-  const earlier = input.allConcepts.filter((c) => c.position <= last);
-  if (earlier.length > 0) lines.push("", "The course's concepts up to this section, in teaching order (name them by key in alsoUses):", ...earlier.map((c) => `- ${c.key}: ${c.title}`));
+  // The whole course's concepts, by key, for an outside problem's alsoUses: a problem may need a concept taught after this section, and
+  // naming it keeps the problem back until the learner has started it. This section's own are marked, so the model sees where it falls.
+  if (input.allConcepts.length > 0) {
+    lines.push("", "The course's concepts, in teaching order (name them by key in alsoUses; this section's are marked):");
+    lines.push(...input.allConcepts.map((c) => `- ${c.key}: ${c.title}${c.section === section ? " (this section)" : ""}`));
+  }
   lines.push("", "The sources the learner has ticked:");
   const sources = input.sources.filter((s) => s.ticked);
-  lines.push(sources.length === 0 ? "(None.)" : sources.map((s) => `- ${s.url} (${s.title}): ${s.offers}${s.checksAnswers === true ? " It checks answers itself." : ""} The app ${s.canRead === "yes" ? "can" : s.canRead === "no" ? "cannot" : "may not be able to"} read its pages.`).join("\n"));
+  lines.push(sources.length === 0 ? "(None.)" : sources.map(sourceLine).join("\n"));
   lines.push("", "The problem bank (use a problem by its key):");
   const bank = input.bank.filter((b) => b.brokenReason === null);
   lines.push(bank.length === 0 ? "(Empty.)" : bank.map((b) => bankLine(b, input.files)).join("\n"));
@@ -162,6 +167,19 @@ export function step2Prompt(input: Step2Input): string {
       : [...broken.problems.map((p) => `- ${p.key} ${p.title}${p.url === null ? "" : ` (${p.url})`}: ${p.reason}`), ...broken.links.map((l) => `- ${l.url}: ${l.reason}`)].join("\n"),
   );
   return lines.join("\n");
+}
+
+const ACCOUNT_TEXT: Record<NonNullable<SourceRow["account"]>, string> = {
+  none: "",
+  sign_in: " It needs a free sign-in.",
+  paid: " It needs a paid plan.",
+};
+
+/** One ticked source as the section call reads it: what it offers and needs, the learner's own line about it, and whether the app can read it. */
+function sourceLine(s: SourceRow): string {
+  const line = s.line.trim() === "" ? "" : ` The learner's line about it: ${s.line.trim()}`;
+  const read = s.canRead === "yes" ? "can" : s.canRead === "no" ? "cannot" : "may not be able to";
+  return `- ${s.url} (${s.title}): ${s.offers}${s.checksAnswers === true ? " It checks answers itself." : ""}${s.account === null ? "" : ACCOUNT_TEXT[s.account]}${line} The app ${read} read its pages.`;
 }
 
 /** One problem of the bank as the section call reads it: where it came from, and what the app has of it. */
@@ -179,9 +197,9 @@ export interface Step2Answer {
 /** Runs step 2 for one section. A failed call comes back as it is; only this section is lost. */
 export async function runStep2(deps: Step2Deps, input: Step2Input): Promise<CallResult<Step2Answer>> {
   const reads = new PageReads();
-  const code = await openCodeTool({ db: deps.call.db, ...(deps.call.clock === undefined ? {} : { clock: deps.call.clock }), ...(deps.call.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, input.subject.code, "practice_planner");
+  const code = await openCodeTool({ db: deps.call.db, ...(deps.call.clock === undefined ? {} : { clock: deps.call.clock }), ...(deps.call.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, input.subject.code, "practice_ladder_planner");
   const result = await runModelCall(deps.call, {
-    job: "practice_planner",
+    job: "practice_ladder_planner",
     system: withCodeRules(SECTION_SYSTEM, code),
     prompt: step2Prompt(input),
     shape: step2Shape({
@@ -189,7 +207,7 @@ export async function runStep2(deps: Step2Deps, input: Step2Input): Promise<Call
       bank: new Map(input.bank.map((b) => [b.key, { broken: b.brokenReason !== null, figureMissing: b.origin === "file" && b.needsFigure && b.figureFile === null }])),
       brokenUrls: new Set([...input.broken.problems.flatMap((p) => (p.url === null ? [] : (normalizeUrl(p.url) ?? []))), ...input.broken.links.flatMap((l) => normalizeUrl(l.url) ?? [])]),
       allowed: input.allowed,
-      sourceUrls: new Set(input.sources.flatMap((s) => normalizeUrl(s.url) ?? [])),
+      sourceUrls: new Set(input.sources.filter((s) => s.ticked).flatMap((s) => normalizeUrl(s.url) ?? [])),
       conceptKeys: new Set(input.allConcepts.map((c) => c.key)),
     }),
     webSearch: true,

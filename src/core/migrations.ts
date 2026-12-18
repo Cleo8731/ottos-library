@@ -1714,4 +1714,14 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE activity_time_new RENAME TO activity_time;
     `,
   },
+  {
+    version: 56,
+    name: "A model setting of its own for ladder planning",
+    sql: `
+      -- Planning a section's Practice ladders ran on the Practice planner's setting; it now has a setting of its own
+      -- (practice_ladder_planner, calls/jobs.ts). A choice the user made for the Practice planner is copied to it, so ladders are
+      -- planned on the model they were planned on before, until the user changes one of the two.
+      INSERT OR IGNORE INTO model_settings (job, model, effort, updated_at) SELECT 'practice_ladder_planner', model, effort, updated_at FROM model_settings WHERE job = 'practice_planner';
+    `,
+  },
 ];

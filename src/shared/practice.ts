@@ -337,6 +337,28 @@ export interface EntryLadderView {
 
 export type SectionStatus = "not_planned" | "waiting" | "planning" | "planned" | "failed";
 
+/**
+ * Where a finished lesson's page offers to plan Practice ladders (the user, 2026-12-17): ladders are planned only when asked, the lesson's
+ * concept is a skill of an approved Practice plan, and its ladder is not planned.
+ */
+export interface LadderOfferPlace {
+  subject: string;
+  section: string;
+}
+
+/** The offered section's ladders now, for the finished lesson's page. */
+export interface LadderOfferState {
+  section: string;
+  /** How many of the section's entries have no ladder: what the press plans, skills not started yet included. */
+  missing: number;
+  /** "waiting" counts as planning: the section is queued. */
+  status: "not_planned" | "planning" | "planned" | "failed";
+  /** Why the last try failed; null otherwise. */
+  note: string | null;
+  /** True while the usage stop holds the ladder planner's model: a press runs past it. */
+  pastStop: boolean;
+}
+
 export interface SectionLaddersView {
   section: string;
   status: SectionStatus;
@@ -406,6 +428,8 @@ export interface PracticeApi {
    * "Plan this section again" asks for "all" (every entry of the section).
    */
   planPracticeSection(subject: string, section: string, scope: "missing" | "all"): Promise<void>;
+  /** The offered section's ladders now, for a finished lesson's page; null when the course or section is gone. */
+  getLadderOffer(subject: string, section: string): Promise<LadderOfferState | null>;
   /** The user has looked at a proposed recipe, or changed it: the notice goes. */
   dismissRecipeNotice(subject: string, entry: string): Promise<void>;
   /** Changes the recipe of an entry whose recipe the section call proposed. */
@@ -433,6 +457,7 @@ export const PRACTICE_CHANNELS = {
   removePracticeLink: "otto:remove-practice-link",
   setPracticeLinkLine: "otto:set-practice-link-line",
   planPracticeSection: "otto:plan-practice-section",
+  getLadderOffer: "otto:get-ladder-offer",
   dismissRecipeNotice: "otto:dismiss-recipe-notice",
   setEntryRecipe: "otto:set-entry-recipe",
   setEntryStart: "otto:set-entry-start",

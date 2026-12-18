@@ -4,6 +4,7 @@
 import type { Byline } from "./byline.ts";
 import type { Depth } from "./courses.ts";
 import type { Answers, Lesson } from "./lesson.ts";
+import type { LadderOfferPlace } from "./practice.ts";
 
 /** Where a concept's lesson stands. */
 export type LessonStatus =
@@ -192,9 +193,16 @@ export type OpenLessonResult = { ok: true; view: LessonView } | { ok: false; mes
 export type FinishLessonResult =
   | {
       ok: true;
-      /** The next concept to learn, or null when the list is empty. */
+      /**
+       * The lesson the page offers next, always in the finished lesson's course (`nextAfterFinish`, shared/learn-next.ts); null when that
+       * course has none to offer, whatever other courses have.
+       */
       next: { id: string; title: string } | null;
+      /** The course the finished lesson counts for, by name (for a lesson that goes deeper, the course that asked for it); null when unknown. */
+      course: string | null;
       /** True when this lesson started the concept; false when its class or a Studied before mark had started it, so no review moved. */
       started: boolean;
+      /** The section whose Practice ladders the page offers to plan, when ladders are planned only when asked; null when there is no offer. */
+      ladders: LadderOfferPlace | null;
     }
   | { ok: false; message: string };

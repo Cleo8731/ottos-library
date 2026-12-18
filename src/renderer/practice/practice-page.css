@@ -397,6 +397,14 @@ button.practice-filter-open:hover {
   margin: 0;
 }
 
+/* The button and its "?" wrap as one, so the "?" never stands alone on a line. */
+.practice-row-fix-act {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s1);
+}
+
 /* Shown when the row is pointed at or has the keyboard's focus; its place is kept so the row does not shift. */
 .practice-row-chevron {
   flex: none;

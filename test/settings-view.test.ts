@@ -56,8 +56,8 @@ test("the effort picker shows only the levels the model supports, and only a cha
   // One row for each job, in the order the screen lists them (Library's eight, Learn, Review, Practice): only lesson writing is
   // off its default, so only its row has the tag and the way back.
   const rows = html.split('<tr class="plan-item-row">').slice(1);
-  assert.equal(rows.length, 19);
-  assert.deepEqual(rows.map((row) => /class="settings-default"/.test(row)), [false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false]);
+  assert.equal(rows.length, 20);
+  assert.deepEqual(rows.map((row) => /class="settings-default"/.test(row)), [false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false]);
   assert.deepEqual(rows.map((row) => />Changed</.test(row)), rows.map((row) => /class="settings-default"/.test(row)));
 
   assert.equal(effortAfterModelChange("ultra", ["low", "medium", "high"]), "high");
@@ -76,7 +76,7 @@ test("the jobs are the rows of one table, in view under the group names Library,
   assert.deepEqual(names("Library"), ["Course planning", "File sorting", "Timetable reading", "Note writing", "Figure drawing", "Formula rewriting", "Scanned page reading", "Tool finder"]);
   assert.deepEqual(names("Learn"), ["Lesson writing"]);
   assert.deepEqual(names("Review"), ["Review question writing", "Probing conversation", "Re-teaching", "Reading a goal&#x27;s scope"]);
-  assert.deepEqual(names("Practice"), ["Practice planning", "Reading problems from files", "Practice item writing", "Practice hints", "Practice judging", "Practice schedules"]);
+  assert.deepEqual(names("Practice"), ["Practice planning", "Ladder planning", "Reading problems from files", "Practice item writing", "Practice hints", "Practice judging", "Practice schedules"]);
   // Reading a goal's scope (Describe it) starts on Haiku 5.5 at high effort (the user, 2026-12-11).
   assert.match(html, /<select id="model-goal_scope"[^>]*>[\s\S]*?<option value="claude-haiku-5-5" selected="">Haiku 5\.5<\/option>/);
   assert.match(html, /<select id="effort-goal_scope"[^>]*>[\s\S]*?<option value="high" selected="">High<\/option>/);

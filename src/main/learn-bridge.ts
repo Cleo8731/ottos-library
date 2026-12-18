@@ -10,6 +10,7 @@ import type { CodeChecking } from "../core/containers/code-tool.ts";
 import { LessonService } from "../core/teach/lessons.ts";
 import type { TextFigures } from "../core/figures/figures.ts";
 import { CHANNELS } from "../shared/api.ts";
+import type { LadderOfferPlace } from "../shared/practice.ts";
 import type { FinishLessonResult, HistoryEntry, KeptLessonView, LearnList, LearnOutline, OpenLessonResult, WriteLessonResult } from "../shared/learn.ts";
 import { keptLesson, keptReteachUnit, learnOutline, lessonHistory } from "../core/teach/outline.ts";
 import { backupNow } from "./backups.ts";
@@ -18,9 +19,18 @@ import { errors } from "./error-log.ts";
 /**
  * `onStarted` is called with the concept after it is started (a lesson was finished): the Librarian then brings the
  * next note forward, because one fewer written note is ahead of the user, and Review's first question for the
- * concept is written.
+ * concept is written. `ladderOffer` says where the finished lesson's page offers to plan Practice ladders (the Practice planner's).
  */
-export function registerLearnBridge(db: StudyDb, studyDir: string, notes: NoteStore, usage?: PlanUsage, onStarted?: (noteId: string) => void, codeChecking?: CodeChecking, figures?: TextFigures): LessonService {
+export function registerLearnBridge(
+  db: StudyDb,
+  studyDir: string,
+  notes: NoteStore,
+  usage?: PlanUsage,
+  onStarted?: (noteId: string) => void,
+  codeChecking?: CodeChecking,
+  figures?: TextFigures,
+  ladderOffer?: (course: string, noteId: string) => LadderOfferPlace | null,
+): LessonService {
   const service = new LessonService({
     db,
     studyDir,
@@ -28,6 +38,7 @@ export function registerLearnBridge(db: StudyDb, studyDir: string, notes: NoteSt
     ...(figures === undefined ? {} : { figures }),
     ...(usage === undefined ? {} : { usage }),
     ...(codeChecking === undefined ? {} : { codeChecking }),
+    ...(ladderOffer === undefined ? {} : { ladderOffer }),
     // Settings > Advanced, read at each run, so a change applies the next time Learn is opened.
     ahead: () => advancedOptions(db).lessonsAhead,
     aheadInClass: () => advancedOptions(db).classLessonsAhead,
@@ -41,9 +52,9 @@ export function registerLearnBridge(db: StudyDb, studyDir: string, notes: NoteSt
     },
   });
 
-  /** Writing ahead runs in the background; a failure is logged and the user meets it when they open the lesson. */
-  const writeAhead = (): void => {
-    service.prepareAhead().catch((e: unknown) => logEvent(db, "lesson_write_ahead_failed", { error: e instanceof Error ? e.message : String(e) }));
+  /** Writing ahead runs in the background; a failure is logged and the user meets it when they open the lesson. `first`: the course just studied. */
+  const writeAhead = (first?: string): void => {
+    service.prepareAhead(first).catch((e: unknown) => logEvent(db, "lesson_write_ahead_failed", { error: e instanceof Error ? e.message : String(e) }));
   };
 
   ipcMain.handle(CHANNELS.getLearnList, (): LearnList => service.list());
@@ -69,8 +80,8 @@ export function registerLearnBridge(db: StudyDb, studyDir: string, notes: NoteSt
   ipcMain.handle(CHANNELS.finishLesson, (_event, lessonId: unknown): FinishLessonResult => {
     if (typeof lessonId !== "number") return { ok: false, message: "No lesson was named." };
     const result = service.finish(lessonId);
-    // After a lesson ends, the next one is written ahead.
-    if (result.ok) writeAhead();
+    // After a lesson ends, the next ones are written ahead, the course just studied first.
+    if (result.ok) writeAhead(result.course ?? undefined);
     return result;
   });
   return service;
