@@ -2,6 +2,7 @@
 // points when they exist, and what the user did (their code and words, the hints so far, the screenshots). Both calls follow the user's
 // press and run past the usage stop (PD-33), so this file only gathers; it never decides whether a call may start.
 import type { Workspace } from "../../shared/practice.ts";
+import { describeDrawing } from "../../shared/ink.ts";
 import type { CallAttachment, ImageFile } from "../calls/call-types.ts";
 import type { StudyDb } from "../db.ts";
 import { lessonLearner } from "../teach/learner-context.ts";
@@ -115,7 +116,9 @@ function fileAttachment(studyDir: string, ref: ImageRef): CallAttachment[] {
 /**
  * The user's screenshots or photos as the attachment a call takes, scaled down for the model (PD-34), then the other files they added (a
  * PDF, or a file's text), then the pictures of the handwritten pages in page order as an attachment of their own, so the pages are always
- * the last pictures; none when there are none. A file that cannot be read is left out, and its name is added to `missing` when it is given.
+ * the last pictures, and after them, when the pages hold shapes drawn with the pad's tools, those shapes in words (describeDrawing): the
+ * typed words exactly, and what each line or arrow joins. None when there are none. A file that cannot be read is left out, and its name is
+ * added to `missing` when it is given.
  */
 export async function workAttachments(studyDir: string, work: WorkRow | null, noun = "a screenshot", missing: string[] = []): Promise<CallAttachment[]> {
   if (work === null || work.images.length === 0) return [];
@@ -129,9 +132,19 @@ export async function workAttachments(studyDir: string, work: WorkRow | null, no
       return read;
     });
   const pages = await scaledImages(studyDir, pagesOf(work.images), missing);
+  const drawn = pages.length === 0 || work.ink === null ? null : describeDrawing(work.ink);
   return [
     ...(photos.length === 0 ? [] : [{ kind: "images" as const, images: photos, label: `${photos.length === 1 ? noun : `${photos.length} ${noun.replace(/^a /, "")}s`} the learner added` }]),
     ...files,
     ...(pages.length === 0 ? [] : [{ kind: "images" as const, images: pages, label: `${pages.length === 1 ? "a handwritten page" : `${pages.length} handwritten pages`} the learner wrote in the app` }]),
+    ...(drawn === null
+      ? []
+      : [
+          {
+            kind: "text" as const,
+            text: `THE PARTS OF THE HANDWRITTEN PAGES DRAWN WITH THE PAD'S TOOLS (the words exactly as the learner typed them, and what each line or arrow joins; the pictures show where each part is)\n${drawn}`,
+            label: "the parts of the handwritten pages drawn with the pad's tools, in words",
+          },
+        ]),
   ];
 }

@@ -710,7 +710,7 @@ function scribbleInk(lines: number[][]): InkDoc {
       x += w + 18;
     }
   });
-  return { version: 1, pages: [strokes] };
+  return { version: 2, pages: [strokes] };
 }
 
 // Whole searches: a design in words and on the handwriting pad, with the judge's answer kept (it says what it read from the page), naming

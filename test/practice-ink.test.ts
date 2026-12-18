@@ -19,25 +19,27 @@ import { goodVerdict, writtenRig, type Answer, type Behaviour, type PracticeRig 
 const db = (r: PracticeRig) => r.f.study.db;
 /** A distinct picture for each (width, height): the pages must differ so a change of page is a change of bytes. */
 const png = (w = 20, h = 10): Uint8Array => new Uint8Array(createCanvas(w, h).toBuffer("image/png"));
-const INK: InkDoc = { version: 1, pages: [[{ points: [10, 20, 0.5, 30, 40, 0.7] }], [{ points: [1, 2, 1] }, { points: [] }]] };
+const INK: InkDoc = { version: 2, pages: [[{ points: [10, 20, 0.5, 30, 40, 0.7] }], [{ points: [1, 2, 1] }, { points: [] }]] };
 
 // ---- The saved shape -----------------------------------------------------------------------------------------------
 
 test("parseInk reads a well formed document and returns null for anything else, so a bad saved value never breaks the item screen", () => {
   assert.deepEqual(parseInk(JSON.stringify(INK)), INK);
-  assert.deepEqual(parseInk(JSON.stringify({ version: 1, pages: [] })), { version: 1, pages: [] });
+  assert.deepEqual(parseInk(JSON.stringify({ version: 2, pages: [] })), { version: 2, pages: [] });
+  assert.deepEqual(parseInk(JSON.stringify({ version: 1, pages: [[{ points: [1, 2, 3] }]] })), { version: 2, pages: [[{ points: [1, 2, 3] }]] }, "a page saved before the drawing tools");
   assert.equal(parseInk(null), null);
   assert.equal(parseInk(""), null);
   assert.equal(parseInk("{not json"), null);
   assert.equal(parseInk("[]"), null);
-  assert.equal(parseInk(JSON.stringify({ version: 2, pages: [] })), null, "another version");
+  assert.equal(parseInk(JSON.stringify({ version: 3, pages: [] })), null, "another version");
+  assert.equal(parseInk(JSON.stringify({ version: 1, pages: [[{ kind: "label", id: "a", x: 1, y: 2, text: "x" }]] })), null, "a shape in a document from before the drawing tools");
   assert.equal(parseInk(JSON.stringify({ version: 1 })), null, "no pages");
   assert.equal(parseInk(JSON.stringify({ version: 1, pages: [{}] })), null, "a page that is not a list of strokes");
   assert.equal(parseInk(JSON.stringify({ version: 1, pages: [[{ points: [1, 2] }]] })), null, "points that are not x, y, pressure triples");
   assert.equal(parseInk(JSON.stringify({ version: 1, pages: [[{ points: [1, 2, "x"] }]] })), null, "a point that is not a number");
   assert.equal(parseInk(JSON.stringify({ version: 1, pages: [[{ pts: [1, 2, 3] }]] })), null, "a stroke with no points");
   assert.equal(parseInk(JSON.stringify({ version: 1, pages: [[null]] })), null);
-  assert.deepEqual(readInk({ version: 1, pages: [[{ points: [1, 2, 3], extra: true }]] }), { version: 1, pages: [[{ points: [1, 2, 3] }]] });
+  assert.deepEqual(readInk({ version: 1, pages: [[{ points: [1, 2, 3], extra: true }]] }), { version: 2, pages: [[{ points: [1, 2, 3] }]] });
   assert.deepEqual(INK_PAGE, { width: 1000, height: 1414 });
 });
 
@@ -96,7 +98,7 @@ test("ink saved with the work comes back on the item screen, and a saved judge a
     patchWork(db(m.r), m.itemId, { judge: { record: null, score: 0.5 } });
     m.d.saveWork(m.itemId, { ink: INK });
     assert.notEqual(workOf(db(m.r), m.itemId)?.judge, null, "the same ink changes nothing");
-    m.d.saveWork(m.itemId, { ink: { version: 1, pages: [[{ points: [5, 5, 1] }]] } });
+    m.d.saveWork(m.itemId, { ink: { version: 2, pages: [[{ points: [5, 5, 1] }]] } });
     assert.equal(workOf(db(m.r), m.itemId)?.judge, null, "changed ink makes the kept answer out of date, as changed words do");
 
     m.d.saveWork(m.itemId, { ink: null });
@@ -118,7 +120,7 @@ test("new pictures of the same ink keep a kept judge answer: the pages are drawn
     const redrawn = m.d.saveInkPages(m.itemId, [png(14, 14)]);
     assert.equal(redrawn.ok, true);
     assert.equal(workOf(db(m.r), m.itemId)?.judge?.score, 0.5, "the kept answer stays when the same ink is drawn again");
-    m.d.saveWork(m.itemId, { ink: { version: 1, pages: [[{ points: [5, 5, 1] }]] } });
+    m.d.saveWork(m.itemId, { ink: { version: 2, pages: [[{ points: [5, 5, 1] }]] } });
     assert.equal(workOf(db(m.r), m.itemId)?.judge, null);
   } finally {
     m.r.dispose();
@@ -211,6 +213,40 @@ test("pages alone are work to submit; the judge is told which pictures are the p
     for (const page of view.handwritten) assert.equal(m.d.imageData(view.itemId, page.id)?.startsWith("data:image/png;base64,"), true);
   } finally {
     m.r.dispose();
+  }
+});
+
+test("shapes drawn with the pad's tools reach the judge in words after the pictures; pen strokes alone add nothing", async () => {
+  const m = await paperRig();
+  try {
+    const drawn: InkDoc = {
+      version: 2,
+      pages: [
+        [
+          { kind: "box", id: "c", x: 0, y: 0, width: 200, height: 100, text: "Client", w: 3.4 },
+          { kind: "oval", id: "s", x: 400, y: 0, width: 200, height: 100, text: "Store", w: 3.4 },
+          { kind: "line", id: "a", a: { x: 205, y: 50, to: "c" }, b: { x: 395, y: 50, to: "s" }, head: "end", w: 3.4 },
+          { points: [1, 1, 0.5, 2, 2, 0.5] },
+        ],
+      ],
+    };
+    m.d.saveWork(m.itemId, { ink: drawn });
+    m.d.saveInkPages(m.itemId, [png(11, 11)]);
+    await m.d.submit(m.itemId);
+    const prompt = m.judged[0]!.prompt;
+    assert.match(prompt, /THE PARTS OF THE HANDWRITTEN PAGES DRAWN WITH THE PAD'S TOOLS/);
+    assert.match(prompt, /Page 1: the box "Client"; the oval "Store"; an arrow from the box "Client" to the oval "Store"; and 1 stroke written with the pen\./);
+  } finally {
+    m.r.dispose();
+  }
+  const pen = await paperRig();
+  try {
+    pen.d.saveWork(pen.itemId, { ink: INK });
+    pen.d.saveInkPages(pen.itemId, [png(11, 11)]);
+    await pen.d.submit(pen.itemId);
+    assert.doesNotMatch(pen.judged[0]!.prompt, /DRAWN WITH THE PAD'S TOOLS/);
+  } finally {
+    pen.r.dispose();
   }
 });
 

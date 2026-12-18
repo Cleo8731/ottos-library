@@ -77,7 +77,7 @@
   margin: var(--s1) 0 0;
 }
 
-/* ---- The pad: a tool bar, the window onto the page, and a line on how to move it ---- */
+/* ---- The pad: a tool bar, the window onto the page, and the pages under it ---- */
 
 .ink-pad {
   display: flex;
@@ -91,8 +91,8 @@
   outline: none;
 }
 
-/* The tools in one bar: Pen and Eraser, the pen widths, Undo and Redo, the pages, then Add a page; hairlines part the groups. It wraps
-   onto a second line in a narrow pane. */
+/* The tools in one bar: Select, Pen, Eraser and Text, the shapes, the line width, Undo and Redo, then the "?"; hairlines part the groups.
+   It fits the pane at the app's usual size and wraps onto a second line in a narrower one. */
 .ink-tools {
   display: flex;
   flex: none;
@@ -152,11 +152,45 @@
   cursor: default;
 }
 
-/* A pen width is shown as a dot of that size. */
+/* A line width is shown as a dot of that size. */
 .ink-width-dot {
   display: block;
   border-radius: 50%;
   background: var(--ink);
+}
+
+/* The line width's button: the chosen width's dot, and the arrow that says it opens a menu. */
+.ink-icon.ink-width-pick {
+  grid-auto-flow: column;
+  gap: 3px;
+  width: 44px;
+}
+
+/* The menu of widths: each with its dot in a slot as wide as the thickest, so the names line up; the chosen one in the accent, as the
+   app's other menus of one choice show it (learn.css, .learn-filter-menu). */
+.ink-width-menu {
+  min-width: 150px;
+}
+
+.ink-width-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.ink-width-slot {
+  display: grid;
+  place-items: center;
+  width: 12px;
+}
+
+.ink-width-menu button[aria-checked="true"] {
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.ink-width-menu button[aria-checked="true"] .ink-width-dot {
+  background: var(--blue);
 }
 
 .ink-page-of {
@@ -209,12 +243,64 @@
   cursor: crosshair;
 }
 
-.ink-view.erasing {
+/* The pointer's shape says what a press would do: the tool's own, or, over a chosen shape's handle or a mark Select can take, what
+   dragging it does. */
+.ink-view.tool-select {
+  cursor: default;
+}
+
+.ink-view.tool-text {
+  cursor: text;
+}
+
+.ink-view.tool-eraser {
   cursor: cell;
 }
 
-.ink-view.moving {
+.ink-view.tool-over-mark {
+  cursor: move;
+}
+
+.ink-view.tool-over-handle {
+  cursor: pointer;
+}
+
+.ink-view.tool-over-nwse {
+  cursor: nwse-resize;
+}
+
+.ink-view.tool-over-nesw {
+  cursor: nesw-resize;
+}
+
+.ink-view.tool-moving {
   cursor: grab;
+}
+
+/* The box words are typed in, over the page at the words' place, in the face and size the page draws them in, growing as they are
+   typed. Over a box or an oval it is as wide as the words may be there, centred on the shape's middle. */
+.ink-typing {
+  position: absolute;
+  box-sizing: content-box;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 2px;
+  outline: 1px dashed var(--blue);
+  outline-offset: 3px;
+  background: transparent;
+  font-family: "Source Sans 3 Variable", "Segoe UI", sans-serif;
+  line-height: 1.25;
+  white-space: pre;
+  field-sizing: content;
+  resize: none;
+}
+
+.ink-typing.in-shape {
+  transform: translateY(-50%);
+  text-align: center;
+  white-space: pre-wrap;
 }
 
 /* The pad takes every touch, a pinch included, so the pane never scrolls or zooms under a pen or fingers. */
@@ -263,15 +349,22 @@
   background: var(--hover);
 }
 
-/* Under the window, at the right: Clear page and Remove page. */
+/* Under the window: the pages (turn, which one of how many, Add a page) at the left, Clear page and Remove page at the right. */
 .ink-foot {
   display: flex;
   flex: none;
-  align-items: baseline;
-  justify-content: flex-end;
-  gap: var(--s3);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
   color: var(--ink-2);
   font-size: var(--fs-1);
+}
+
+.ink-turn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .ink-page-actions {
