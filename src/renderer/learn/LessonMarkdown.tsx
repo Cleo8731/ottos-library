@@ -15,7 +15,7 @@ import { escapeMoneyDollars } from "../../shared/markdown-dollars.ts";
 import { onlyFigure, useFigures } from "../figures/FiguresOf.tsx";
 import { NoteFigure } from "../library/NoteFigure.tsx";
 import { mathTails, mathTies } from "../math-ties.ts";
-import { citeSlot, keepLines, termMarks } from "./lesson-markdown-plugins.ts";
+import { citeSlot, curlyQuotes, keepLines, termMarks } from "./lesson-markdown-plugins.ts";
 import "katex/dist/katex.min.css";
 
 interface Props {
@@ -79,7 +79,8 @@ export function LessonMarkdown({ text, inline = false, after, mark, lines = fals
     <div className={inline ? "lesson-prose inline" : "lesson-prose"}>
       <DrawingContext.Provider value={{ held, after, mark }}>
         <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkMath, termMarks, mathTies, ...(lines ? [keepLines] : []), ...(after === undefined ? [] : [citeSlot])]}
+          // A learner's typed work (lines) keeps its quotes as typed.
+          remarkPlugins={[remarkGfm, remarkMath, termMarks, mathTies, ...(lines ? [keepLines] : [curlyQuotes]), ...(after === undefined ? [] : [citeSlot])]}
           rehypePlugins={[[rehypeKatex, { throwOnError: false }], mathTails, [rehypeHighlight, { detect: false }]]}
           // A figure's address is the app's own; every other address is checked as usual.
           urlTransform={(url) => (FIGURE_ADDRESS.test(url) ? url : defaultUrlTransform(url))}

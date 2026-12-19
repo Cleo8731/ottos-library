@@ -743,13 +743,15 @@
   width: 150px;
 }
 
+/* The whole picture, never cut: an upright photo of a page shows its top and bottom. It stands on white, as the pad's pages do in every
+   theme, so dark marks on a see-through picture stay readable in a dark theme (the agent, 2026-12-18). */
 .item-thumb img {
   width: 150px;
   height: 100px;
   border: 1px solid var(--edge);
   border-radius: var(--r-small);
-  background: var(--well);
-  object-fit: cover;
+  background: #ffffff;
+  object-fit: contain;
 }
 
 /* A file that is not a picture: its kind's icon and extension on a tile the size of a thumbnail, so the row stays even. */

@@ -7,6 +7,12 @@ import type { PartPoint } from "./part-sets.ts";
 /** A page's size in its own units; the window scales it to fit. A4's shape. */
 export const INK_PAGE = { width: 1000, height: 1414 } as const;
 
+/**
+ * The id of the board a drawn answer's page starts with, when the problem's set of parts holds the ground the drawing sits on (a chess
+ * board, a staff; groundedEditor, answer-record.ts). A page that holds only it holds no answer yet.
+ */
+export const GROUND_ID = "ground";
+
 /** One stroke of the pen: its points as a flat list x, y, pressure (0 to 1), in page units, and the pen's width at full pressure (a stroke
  * saved before pens had widths has none, and is drawn at the middle width). */
 export interface InkStroke {
@@ -33,6 +39,11 @@ export interface InkLine {
   a: InkEnd;
   b: InkEnd;
   bend?: { x: number; y: number };
+  /**
+   * How far this line runs beside the line between the middles of the two shapes it joins, in page units, to the left of its own way from a
+   * to b: set by the page itself (settled, ink-shapes.ts) when several lines join the same two shapes, as a double bond or arrows both ways.
+   */
+  side?: number;
   head: "none" | "end";
   w: number;
 }
@@ -123,8 +134,20 @@ export interface InkDoc {
 
 export const isShape = (m: InkMark): m is InkShape => "kind" in m;
 
-/** The colour of the learner's marks on a page drawn over one of the problem's figures, which keeps its own black: a clear blue. */
-export const OVER_FIGURE_INK = "#1f5ccc";
+/**
+ * The colour of the learner's marks on a page drawn over one of the problem's figures: a violet that no figure uses (FIGURE_COLOURS,
+ * core/figures/tex.ts, are black, grey, blue, red and green), so a figure's own blue line is never taken for the learner's (the agent,
+ * 2026-12-18, after a review found the earlier blue all but the figures' own).
+ */
+export const OVER_FIGURE_INK = "#6d28d9";
+
+/**
+ * Whether a page shows the pad's squared paper. A page over one of the problem's figures has none, even while the figure's picture loads,
+ * and nor does a page with a board on it (a part with places, such as a chess board or a staff): the figure or the board is the page's
+ * guide, and its own lines never line up with the pad's squares (the user, 2026-12-18).
+ */
+export const squaredPaper = (under: string | null, marks: readonly InkMark[]): boolean =>
+  under === null && !marks.some((m) => isShape(m) && m.kind === "part" && (m.places?.length ?? 0) > 0);
 
 /** The id of the problem's figure under a page, or null for a blank page. */
 export const underOf = (doc: InkDoc, index: number): string | null => doc.under?.[index] ?? null;
@@ -254,10 +277,13 @@ function readMark(value: unknown, shapes: boolean): InkMark | null {
       const b = readEnd(m["b"]);
       const head = m["head"];
       if (a === null || b === null || !isWidth(w) || (head !== "none" && head !== "end")) return null;
-      if (m["bend"] === undefined) return { kind, id, a, b, head, w };
+      const side = m["side"];
+      if (side !== undefined && !isNum(side)) return null;
+      const beside = side === undefined ? {} : { side };
+      if (m["bend"] === undefined) return { kind, id, a, b, ...beside, head, w };
       const bend = asRecord(m["bend"]);
       if (bend === null || !isNum(bend["x"]) || !isNum(bend["y"])) return null;
-      return { kind, id, a, b, bend: { x: bend["x"], y: bend["y"] }, head, w };
+      return { kind, id, a, b, bend: { x: bend["x"], y: bend["y"] }, ...beside, head, w };
     }
     case "box":
     case "oval":
@@ -379,14 +405,14 @@ export function joinsOf(page: readonly InkMark[]): { groups: string[][]; alone: 
  * The shapes on the pad's pages, in words for whoever reads the pictures (the judge, a hint, the conversation): the words typed in each box,
  * oval and label exactly, and which shapes each line or arrow joins, which a picture can leave in doubt; each part with its label, and the
  * point of it a line is joined to; what lines and junctions join together, and the points nothing is joined to; and for a page drawn over
- * one of the problem's figures, that the figure is the problem's and the learner's marks are the blue ones. Pages are named as the pictures
+ * one of the problem's figures, that the figure is the problem's and the learner's marks are the violet ones. Pages are named as the pictures
  * are numbered (shownSheets) by `label`. Null when no page holds a shape or a figure, so work written with the pen alone gets no list.
  */
 export function describeDrawing(doc: InkDoc, label = (i: number): string => `Page ${i + 1}`): string | null {
   const out: string[] = [];
   shownSheets(doc).forEach(({ marks: page, under }, i) => {
     const shapes = page.filter(isShape);
-    const over = under === null ? "" : `${label(i)} is drawn over the problem's figure marked figure:${under}: the figure, in black, is the problem's; the learner's marks are the blue ones.`;
+    const over = under === null ? "" : `${label(i)} is drawn over the problem's figure marked figure:${under}: the figure is the problem's; the learner's marks are the violet ones.`;
     if (shapes.length === 0) {
       if (over !== "") out.push(over);
       return;

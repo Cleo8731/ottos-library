@@ -1,9 +1,9 @@
 // Drawing the pad's pages onto a canvas (InkPad.tsx), the same way in the window and in the pictures the judge reads: the problem's figure
 // under the page when it has one, then pen strokes and the shapes the drawing tools made, in the order they were added. A page is always
-// dark ink on white, in every theme; over a figure the learner's ink is blue (OVER_FIGURE_INK), so the figure stays the problem's own. A part
+// dark ink on white, in every theme; over a figure the learner's ink is violet (OVER_FIGURE_INK), so the figure stays the problem's own. A part
 // of a set of parts (part-sets.ts) is drawn from its picture, in the page's ink.
 import { INK_PAGE, isShape, OVER_FIGURE_INK, shownSheets, underPlace, type InkDoc, type InkMark, type InkShape } from "../../shared/ink.ts";
-import { BOX_TEXT_SIZE, controlOf, DOT_RADIUS, endsOf, idsOf, LABEL_SIZE, LINE_HEIGHT, MEDIUM_WIDTH, PART_TEXT_SIZE, partLabelPlace, textWidthOf, wrapWords, axesLines, type Measure, type Pt } from "../../shared/ink-shapes.ts";
+import { BOX_TEXT_SIZE, controlOf, isBoard, DOT_RADIUS, endsOf, idsOf, LABEL_SIZE, LINE_HEIGHT, MEDIUM_WIDTH, PART_TEXT_SIZE, partLabelPlace, textWidthOf, wrapWords, axesLines, type Measure, type Pt } from "../../shared/ink-shapes.ts";
 import { inkedSvg, type PartSet } from "../../shared/part-sets.ts";
 
 /** The ink's colour on the page and in the pictures. */
@@ -103,7 +103,7 @@ function centredText(ctx: CanvasRenderingContext2D, rows: readonly string[], cx:
 export type PartPictures = (set: string, part: string, colour: string) => HTMLImageElement | null;
 export const noPartPictures: PartPictures = () => null;
 
-/** Loads the picture of every part of the sets in both inks, the page's dark one and the blue one over a figure. */
+/** Loads the picture of every part of the sets in both inks, the page's dark one and the violet one over a figure. */
 export async function loadPartPictures(sets: readonly PartSet[]): Promise<PartPictures> {
   const key = (set: string, part: string, colour: string): string => `${set}\u0000${part}\u0000${colour}`;
   const loaded = new Map<string, HTMLImageElement>();
@@ -211,17 +211,19 @@ export function drawShape(ctx: CanvasRenderingContext2D, s: InkShape, byId: Read
   }
 }
 
-/** Draws a page's marks in order, leaving out the ones at `hidden` (passed over by the eraser) and the words of the one at `noTextAt`. */
+/** Draws a page's marks in order, boards first, leaving out the ones at `hidden` (passed over by the eraser) and the words of the one at `noTextAt`. */
 export function drawMarks(ctx: CanvasRenderingContext2D, page: readonly InkMark[], measure: Measure, hidden?: ReadonlySet<number>, noTextAt = -1, colour = INK_COLOUR, pictures: PartPictures = noPartPictures): void {
   const byId = idsOf(page);
-  page.forEach((m, i) => {
-    if (hidden?.has(i) === true) return;
-    if (isShape(m)) drawShape(ctx, m, byId, measure, i === noTextAt, colour, pictures);
-    else drawStroke(ctx, m.points, m.w ?? MEDIUM_WIDTH, 0, colour);
-  });
+  // Boards first, under everything else, so a board placed after its pieces or the lines on it never hides them.
+  for (const boards of [true, false])
+    page.forEach((m, i) => {
+      if (hidden?.has(i) === true || isBoard(m) !== boards) return;
+      if (isShape(m)) drawShape(ctx, m, byId, measure, i === noTextAt, colour, pictures);
+      else drawStroke(ctx, m.points, m.w ?? MEDIUM_WIDTH, 0, colour);
+    });
 }
 
-/** The ink a page's marks are drawn in: blue over one of the problem's figures, dark on a blank page. */
+/** The ink a page's marks are drawn in: violet over one of the problem's figures, dark on a blank page. */
 export const inkFor = (under: string | null): string => (under === null ? INK_COLOUR : OVER_FIGURE_INK);
 
 /** One of the problem's figures, ready to draw under a page: its picture and its size on paper. */
@@ -259,8 +261,8 @@ export async function loadUnderFigure(svg: string): Promise<UnderFigure | null> 
 /** Draws one of the problem's figures where it stands under a page (underPlace), in page units. */
 export function drawUnder(ctx: CanvasRenderingContext2D, figure: UnderFigure): void {
   const at = underPlace(figure.widthPt, figure.heightPt);
-  // Multiplied onto the page, so the figure's white ground lets the pad's grid through and only its lines and fills show. The page is white
-  // in every theme, so this changes nothing in the pictures the judge reads.
+  // Multiplied onto the white page, so only the figure's lines and fills show and its ground never stands out as a box. The page is white in
+  // every theme and has no grid under a figure (InkPad), so this changes nothing in the pictures the judge reads.
   ctx.save();
   ctx.globalCompositeOperation = "multiply";
   ctx.drawImage(figure.image, at.x, at.y, at.width, at.height);
@@ -273,7 +275,7 @@ export function drawUnder(ctx: CanvasRenderingContext2D, figure: UnderFigure): v
  * out, and so is the grid. `figures` finds a figure by its mark's id; a page whose figure is not there is drawn without it. With `crop`, each
  * page is cut down to what is drawn on it (a drawn final answer). `pictures` draws the parts of a set of parts.
  */
-export async function renderInkPages(doc: InkDoc, figures: (id: string) => UnderFigure | null = () => null, crop = false, pictures: PartPictures = noPartPictures): Promise<Uint8Array[]> {
+export async function renderInkPages(doc: InkDoc, figures: (id: string) => UnderFigure | null | Promise<UnderFigure | null> = () => null, crop = false, pictures: PartPictures = noPartPictures): Promise<Uint8Array[]> {
   const out: Uint8Array[] = [];
   for (const sheet of shownSheets(doc)) {
     let canvas = document.createElement("canvas");
@@ -283,7 +285,7 @@ export async function renderInkPages(doc: InkDoc, figures: (id: string) => Under
     if (ctx === null) continue;
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    const figure = sheet.under === null ? null : figures(sheet.under);
+    const figure = sheet.under === null ? null : await figures(sheet.under);
     if (figure !== null) drawUnder(ctx, figure);
     drawMarks(ctx, sheet.marks, measureWith(ctx), undefined, -1, inkFor(sheet.under), pictures);
     if (crop) canvas = cropped(canvas, ctx);

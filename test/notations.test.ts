@@ -94,9 +94,10 @@ const position = (over: Answer = {}): Answer => ({
 });
 const problemsOf = (o: Answer): string => checkItemOutput(goodItem(o) as unknown as ItemOutput, ctx()).join(" | ");
 
-test("the problem writer may give the drawing box a notation, never on a drawing over one of the problem's figures", () => {
+test("the problem writer may give the drawing box a notation, on a blank page or over a ground the problem gives", () => {
   assert.equal(problemsOf(position()), "");
-  assert.match(problemsOf(position({ answerEditor: { kind: "drawing", on: "f1", notation: "fen" } })), /answerEditor\.notation: an answer drawn over one of the problem's figures is drawn on it, so notation is null\./);
+  // An empty board or staff the page opens on is a ground: what is typed is the whole drawing, so the notation stays.
+  assert.equal(problemsOf(position({ answerEditor: { kind: "drawing", on: "f1", notation: "fen" } })), "");
 });
 
 /** A Docker that answers each sealed run as the notation's program would; `missing` lists the programs not there yet. */

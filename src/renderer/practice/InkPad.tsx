@@ -33,7 +33,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from "react";
-import { INK_PAGE, isShape, underOf, withPageAdded, withPageRemoved, type InkBox, type InkDoc, type InkDot, type InkEnd, type InkLabel, type InkLine, type InkMark, type InkPart, type InkSheet, type InkShape } from "../../shared/ink.ts";
+import { GROUND_ID, INK_PAGE, isShape, squaredPaper, underOf, withPageAdded, withPageRemoved, type InkBox, type InkDoc, type InkDot, type InkEnd, type InkLabel, type InkLine, type InkMark, type InkPart, type InkSheet, type InkShape } from "../../shared/ink.ts";
 import type { PartDef, PartSet } from "../../shared/part-sets.ts";
 import {
   areaOf,
@@ -45,6 +45,7 @@ import {
   handlesOf,
   flippedPart,
   idsOf,
+  isGround,
   joinable,
   joinAt,
   joinedAtDot,
@@ -135,6 +136,15 @@ const TOOLS: readonly { tool: Tool; name: string; title?: string; icon: ReactEle
 
 /** A document with one empty page, for an item with no handwriting yet. */
 export const emptyInk = (): InkDoc => ({ version: 2, pages: [[]] });
+
+/** How far below the page's top edge a ground starts, in page units: the margin a printed exercise leaves above its board or staff. */
+const GROUND_TOP = 60;
+
+/** A document whose first page starts with its ground: the board is put on that page when it is blank and has no figure under it. */
+function withGround(doc: InkDoc, ground: InkMark[]): InkDoc {
+  if (ground.length === 0 || (doc.pages[0]?.length ?? 0) > 0 || underOf(doc, 0) !== null) return doc;
+  return { ...doc, pages: doc.pages.map((p, i) => (i === 0 ? ground : p)) };
+}
 
 /** Whether any page holds a mark. */
 export const hasInk = (doc: InkDoc): boolean => doc.pages.some((p) => p.length > 0);
@@ -290,6 +300,8 @@ interface WindowProps {
   typeRef: { current: ((index: number) => void) | null };
   /** The problem's figure under the page, once its picture is loaded; null for a blank page. */
   under: UnderFigure | null;
+  /** The id of the problem's figure under the page, which is there before its picture loads; null for a blank page. */
+  figure: string | null;
   /** The ink the page's marks are drawn in (inkFor). */
   colour: string;
   /** The part the Parts tool puts on the page, and the id of its set; null when none is chosen. */
@@ -299,7 +311,7 @@ interface WindowProps {
 }
 
 /** The window onto one page: a canvas the window's size, redrawn from the page's marks and the view whenever either changes. */
-function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chosen, onChoose, measure, onZoom, zoomRef, typeRef, under, colour, placing, pictures }: WindowProps): ReactElement {
+function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chosen, onChoose, measure, onZoom, zoomRef, typeRef, under, figure, colour, placing, pictures }: WindowProps): ReactElement {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const textArea = useRef<HTMLTextAreaElement>(null);
@@ -504,21 +516,23 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
     ctx.beginPath();
     ctx.rect(0, 0, INK_PAGE.width, INK_PAGE.height);
     ctx.clip();
-    // The grid, as faint as squared paper, one screen pixel wide at every zoom.
-    ctx.strokeStyle = "rgba(40, 70, 120, 0.13)";
-    ctx.lineWidth = 1 / s;
-    ctx.beginPath();
-    for (let gx = GRID; gx < INK_PAGE.width; gx += GRID) {
-      ctx.moveTo(gx, 0);
-      ctx.lineTo(gx, INK_PAGE.height);
-    }
-    for (let gy = GRID; gy < INK_PAGE.height; gy += GRID) {
-      ctx.moveTo(0, gy);
-      ctx.lineTo(INK_PAGE.width, gy);
-    }
-    ctx.stroke();
-    if (under !== null) drawUnder(ctx, under);
+    // The grid, as faint as squared paper, one screen pixel wide at every zoom, on a page with no figure or board of its own (squaredPaper).
     const page = displayed();
+    if (squaredPaper(figure, page)) {
+      ctx.strokeStyle = "rgba(40, 70, 120, 0.13)";
+      ctx.lineWidth = 1 / s;
+      ctx.beginPath();
+      for (let gx = GRID; gx < INK_PAGE.width; gx += GRID) {
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, INK_PAGE.height);
+      }
+      for (let gy = GRID; gy < INK_PAGE.height; gy += GRID) {
+        ctx.moveTo(0, gy);
+        ctx.lineTo(INK_PAGE.width, gy);
+      }
+      ctx.stroke();
+    }
+    if (under !== null) drawUnder(ctx, under);
     const erased = live.current?.erasing === true ? live.current.erased : undefined;
     drawMarks(ctx, page, measure, erased, typingRef.current?.index ?? -1, colour, pictures);
     ctx.restore();
@@ -691,7 +705,7 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
     const byId = idsOf(marks);
     let changed = false;
     marks.forEach((m, i) => {
-      if (!now.erased.has(i) && touchesMark(m, x, y, reach, byId, measure)) {
+      if (!now.erased.has(i) && !isGround(m) && touchesMark(m, x, y, reach, byId, measure)) {
         now.erased.add(i);
         changed = true;
       }
@@ -726,7 +740,9 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
 
   /** The chosen shape's handle under (x, y), when one shape is chosen and the tool reshapes. */
   function handleUnder(x: number, y: number): { index: number; handle: Handle } | null {
-    if (chosen.length !== 1 || !(tool === "select" || isShapeTool(tool))) return null;
+    // With the Line or Arrow tool a press always starts a new line, so a wire can begin where the last one ended or at its middle (the
+    // usual way to draw a corner or a T); a line is reshaped with Select. A box, oval or axes tool may reshape the shape it just drew.
+    if (chosen.length !== 1 || !(tool === "select" || (isShapeTool(tool) && tool !== "line" && tool !== "arrow"))) return null;
     const index = chosen[0] as number;
     const m = marks[index];
     if (m === undefined || !isShape(m)) return null;
@@ -921,7 +937,12 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
       }
       const far = Math.hypot(d.to[0] - d.from[0], d.to[1] - d.from[1]) * scaleOf(view.current) >= CLICK_PX;
       if (d.kind === "move") {
-        if (far) onEdit((page) => snapped(moveMarks(page, d.chosen, d.to[0] - d.from[0], d.to[1] - d.from[1], measure), d.chosen));
+        if (far) {
+          // A part put where one like it sat replaces it, so the chosen marks are found again by their ids.
+          const ids = new Set([...d.chosen].flatMap((i) => (isShape(marks[i] as InkMark) ? [(marks[i] as InkShape).id] : [])));
+          const page = onEdit((p) => snapped(moveMarks(p, d.chosen, d.to[0] - d.from[0], d.to[1] - d.from[1], measure), d.chosen));
+          if (page.length !== marks.length) onChoose(page.flatMap((m, i) => (isShape(m) && ids.has(m.id) ? [i] : [])));
+        }
         else if (d.collapseTo !== null) onChoose([d.collapseTo]);
       } else if (d.kind === "place") {
         // The part or junction goes where the pointer was let go, on a board's place, or joining the lines a junction is put on; it stays
@@ -944,14 +965,15 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
         if (shape !== null) {
           const page = onEdit((p) => [...p, shape]);
           const index = page.length - 1;
-          onChoose([index]);
+          // A line is left unchosen, with no handles to suggest that the next press would reshape it (handleUnder).
+          onChoose(shape.kind === "line" ? [] : [index]);
           // A new box or oval is ready for its name at once; a press elsewhere leaves it empty.
           if (shape.kind === "box" || shape.kind === "oval") startTyping(index, shape);
         }
       } else if (far) {
         const r = rectFrom(d.from[0], d.from[1], d.to[0], d.to[1]);
         const byId = idsOf(marks);
-        const inside = marks.flatMap((m, i) => (within(boundsOf(m, byId, measure), r) ? [i] : []));
+        const inside = marks.flatMap((m, i) => (!isGround(m) && within(boundsOf(m, byId, measure), r) ? [i] : []));
         onChoose(d.add ? [...new Set([...chosen, ...inside])] : inside);
       }
       paint();
@@ -1071,6 +1093,8 @@ interface Props {
   onUseAsFinal?: ((sheet: InkSheet) => void) | undefined;
   /** The problem's set of parts, which adds Parts and Junction to the tool bar; null or absent for none. */
   partSet?: PartSet | null;
+  /** The board of the set the first page starts with, and goes back to when it is cleared (groundedEditor, answer-record.ts); null for none. */
+  ground?: PartDef | null;
   /** The pictures of the set's parts (usePartPictures). */
   pictures?: PartPictures;
   /** A drawn final answer whose box has a notation: the pad's foot offers to type the drawing in it instead ("FEN"). */
@@ -1122,8 +1146,10 @@ export function useUnderFigures(figures: readonly PadFigure[]): ReadonlyMap<stri
 const figureName = (f: PadFigure, i: number): string => `Figure ${i + 1}${f.shows.trim() === "" ? "" : `: ${f.shows.trim().length > 60 ? `${f.shows.trim().slice(0, 57)}…` : f.shows.trim()}`}`;
 
 /** The pad: the tool bar (tools, shapes, line width, Undo and Redo), then the window onto the page, then the pages. */
-export function InkPad({ initial, disabled, onChange, figures = [], single = false, onUseAsFinal, partSet = null, pictures = noPartPictures, typeIn }: Props): ReactElement {
-  const history = useHistory(initial.pages.length === 0 ? emptyInk() : initial, onChange);
+export function InkPad({ initial, disabled, onChange, figures = [], single = false, onUseAsFinal, partSet = null, ground = null, pictures = noPartPictures, typeIn }: Props): ReactElement {
+  // The ground lies centred near the top of the first page, as a printed exercise puts its empty board or staff.
+  const groundMarks = (): InkMark[] => (ground === null || partSet === null ? [] : [placedPart(ground, partSet.id, INK_PAGE.width / 2, GROUND_TOP + ground.height / 2, GROUND_ID)]);
+  const history = useHistory(withGround(initial.pages.length === 0 ? emptyInk() : initial, groundMarks()), onChange);
   const { doc } = history;
   const underFigures = useUnderFigures(figures);
   const [figureMenu, setFigureMenu] = useState(false);
@@ -1223,7 +1249,7 @@ export function InkPad({ initial, disabled, onChange, figures = [], single = fal
     else if (ctrl && (key === "y" || (key === "z" && e.shiftKey))) redo();
     else if (ctrl && key === "a") {
       setToolState("select");
-      setChosen(marks.map((_, i) => i));
+      setChosen(marks.flatMap((m, i) => (isGround(m) ? [] : [i])));
     } else if (!ctrl && (e.key === "Delete" || e.key === "Backspace") && chosen.length > 0) {
       const picked = new Set(chosen);
       edit((page) => page.filter((_, i) => !picked.has(i)));
@@ -1298,7 +1324,8 @@ export function InkPad({ initial, disabled, onChange, figures = [], single = fal
             </button>
             {partMenu && (
               <Popover anchor={partButton} onClose={() => setPartMenu(false)} className="pop-menu ink-part-menu" label={parts.name} role="menu">
-                {parts.parts.map((part) => (
+                {/* Over a figure, the figure is the ground: no second board is laid on it. */}
+                {parts.parts.filter((part) => underId === null || part.places.length === 0).map((part) => (
                   <button
                     key={part.id}
                     type="button"
@@ -1360,22 +1387,11 @@ export function InkPad({ initial, disabled, onChange, figures = [], single = fal
           zoomRef={zoomRef}
           typeRef={typeRef}
           under={underId === null ? null : (underFigures.get(underId) ?? null)}
+          figure={underId}
           colour={inkFor(underId)}
           placing={parts !== null && placing !== null ? { def: placing, set: parts.id } : null}
           pictures={pictures}
         />
-        <div className="ink-zoom" role="group" aria-label="Zoom">
-          <HelpTip label="How to zoom and move the page" place="above-end" tip="Mouse: the wheel zooms, and dragging with Space held moves the page. Touch: pinch to zoom, and two fingers move the page." />
-          <button type="button" className="ink-icon" onClick={() => zoomRef.current?.(1 / ZOOM_STEP)} disabled={zoom <= ZOOM_MIN} title="Zoom out" aria-label="Zoom out">
-            <Minus size={16} aria-hidden="true" />
-          </button>
-          <button type="button" className="ink-zoom-level" onClick={() => zoomRef.current?.(null)} title="Fit the page's width" aria-label={`Zoom ${Math.round(zoom * 100)}%: fit the page's width`}>
-            {Math.round(zoom * 100)}%
-          </button>
-          <button type="button" className="ink-icon" onClick={() => zoomRef.current?.(ZOOM_STEP)} disabled={zoom >= ZOOM_MAX} title="Zoom in" aria-label="Zoom in">
-            <Plus size={16} aria-hidden="true" />
-          </button>
-        </div>
       </div>
       <div className="ink-foot">
         {single && typeIn !== undefined && (
@@ -1424,6 +1440,18 @@ export function InkPad({ initial, disabled, onChange, figures = [], single = fal
           )}
         </span>
         )}
+        <div className="ink-zoom" role="group" aria-label="Zoom">
+          <HelpTip label="How to zoom and move the page" place="above-start" tip="Mouse: the wheel zooms, and dragging with Space held moves the page. Touch: pinch to zoom, and two fingers move the page." />
+          <button type="button" className="ink-icon" onClick={() => zoomRef.current?.(1 / ZOOM_STEP)} disabled={zoom <= ZOOM_MIN} title="Zoom out" aria-label="Zoom out">
+            <Minus size={16} aria-hidden="true" />
+          </button>
+          <button type="button" className="ink-zoom-level" onClick={() => zoomRef.current?.(null)} title="Fit the page's width" aria-label={`Zoom ${Math.round(zoom * 100)}%: fit the page's width`}>
+            {Math.round(zoom * 100)}%
+          </button>
+          <button type="button" className="ink-icon" onClick={() => zoomRef.current?.(ZOOM_STEP)} disabled={zoom >= ZOOM_MAX} title="Zoom in" aria-label="Zoom in">
+            <Plus size={16} aria-hidden="true" />
+          </button>
+        </div>
         <span className="ink-page-actions">
           {onUseAsFinal !== undefined && (
             <button type="button" className="ink-page-link ink-take-final" disabled={disabled || marks.length === 0} title="Puts this page into Final answer" onClick={() => onUseAsFinal({ marks, under: underId })}>
@@ -1433,9 +1461,10 @@ export function InkPad({ initial, disabled, onChange, figures = [], single = fal
           <button
             type="button"
             className="ink-page-link"
-            disabled={disabled || marks.length === 0}
+            disabled={disabled || marks.every((m) => isShape(m) && m.id === GROUND_ID && page === 0)}
             onClick={() => {
-              edit(() => []);
+              // The first page goes back to its ground, when the problem gives one.
+              edit(() => (page === 0 && underId === null ? groundMarks() : []));
               setChosen([]);
             }}
           >

@@ -41,7 +41,8 @@ import type { ItemScreen, Reveal } from "../../shared/practice-item.ts";
 import type { InkDoc, InkSheet } from "../../shared/ink.ts";
 import { emptyInk, hasInk, InkPad, usePartPictures, useUnderFigures, type PadFigure } from "./InkPad.tsx";
 import { useFigures } from "../figures/FiguresOf.tsx";
-import { renderInkPages } from "./ink-draw.ts";
+import { figureMarks } from "../../shared/figures.ts";
+import { loadUnderFigure, renderInkPages, type UnderFigure } from "./ink-draw.ts";
 import { answerJudged, useJudgedHere } from "./judged.ts";
 import { PhotoList, usePhotos } from "./Photos.tsx";
 import { AnswerPicture } from "./AnswerPicture.tsx";
@@ -108,11 +109,14 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   const boxed = editor !== null && record !== null;
   // A final answer that is a drawing: one page of the pad on the Final answer tab, or a picture the learner added and chose.
   const drawingRecord = record?.kind === "drawing" ? record : null;
-  // The problem's drawn figures (ItemView.tsx gives them): a page of the pad can be drawn over each, as on a printed sheet.
+  // The figures of the problem's statement (ItemView.tsx gives every figure the item has): a page of the pad can be drawn over each, as on a
+  // printed sheet. A figure of the worked solution, which is shown only after the work is handed in, is never offered (the agent, 2026-12-18).
   const held = useFigures();
-  const padFigures: PadFigure[] = (held?.figures ?? []).flatMap((f) => (f.state === "drawn" && f.svg !== undefined ? [{ id: f.id, shows: f.shows, svg: f.svg }] : []));
+  const inStatement = new Set(figureMarks(item.statement ?? "").map((m) => m.id));
+  const padFigures: PadFigure[] = (held?.figures ?? []).flatMap((f) => (f.state === "drawn" && f.svg !== undefined && inStatement.has(f.id) ? [{ id: f.id, shows: f.shows, svg: f.svg }] : []));
   const underFigures = useUnderFigures(padFigures);
-  const figureById = (figure: string) => underFigures.get(figure) ?? null;
+  // A page handed in is drawn over its figure even when the pad has not loaded the figure's picture yet: it is loaded then (the agent, 2026-12-18).
+  const figureById = async (figure: string): Promise<UnderFigure | null> => underFigures.get(figure) ?? (await loadUnderFigure(padFigures.find((f) => f.id === figure)?.svg ?? ""));
   // The problem's set of parts, when it has one: the pad offers them, and their pictures are drawn on its pages and in the judge's pictures.
   const partPictures = usePartPictures(item.partSet);
   const final = boxed ? answerText(record, editor) : typedFinal;
@@ -358,10 +362,11 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
             single
             figures={padFigures}
             partSet={item.partSet}
+            ground={editor?.kind === "drawing" ? (item.partSet?.parts.find((p) => p.id === editor.ground) ?? null) : null}
             pictures={partPictures}
             disabled={busy}
             onChange={(doc) => setRecord((r) => (r?.kind === "drawing" ? { ...r, ink: doc } : r))}
-            typeIn={editor?.kind === "drawing" && editor.notation != null ? { label: NOTATIONS[editor.notation].label, onPress: () => setRecord((r) => (r?.kind === "drawing" ? { ...r, typed: { text: r.typed?.text ?? "", used: true } } : r)) } : undefined}
+            typeIn={editor?.kind === "drawing" && editor.notation != null ? { label: NOTATIONS[editor.notation].label, onPress: () => setRecord((r) => (r?.kind === "drawing" ? { ...r, upload: null, typed: { text: r.typed?.text ?? "", used: true } } : r)) } : undefined}
           />
         )
       ) : boxed ? (
@@ -435,11 +440,6 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
           <button type="button" role="tab" id="item-tab-final" aria-controls="item-panel-final" aria-selected={tab === "final"} className="item-work-tab item-final-tab" onClick={() => setTab("final")}>
             <Goal {...ICON} size={16} />
             Final answer
-            {!finalGiven && (
-              <span className="tag row-state" data-tone="wait">
-                Empty
-              </span>
-            )}
           </button>
         )}
         {tabs.map((t) => (
@@ -473,7 +473,8 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
             drawingRecord === null
               ? undefined
               : (im) => {
-                  setRecord({ ...drawingRecord, upload: im.id });
+                  // The picture becomes the one answer: a drawing typed in the box's notation is kept, but no longer used.
+                  setRecord({ ...drawingRecord, upload: im.id, ...(drawingRecord.typed === undefined ? {} : { typed: { ...drawingRecord.typed, used: false } }) });
                   setTab("final");
                 }
           }

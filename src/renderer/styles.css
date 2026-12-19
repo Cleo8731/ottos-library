@@ -1977,6 +1977,12 @@ textarea:focus {
   box-shadow: 0 0 0 3px var(--blue-wash);
 }
 
+/* Such a field already shows its focus by its border and wash, so the keyboard outline every control has is not drawn round it as well:
+   two rings round one field read as a fault (the agent, 2026-12-18). */
+:where(input[type="search"], input[type="text"], input[type="password"], input[type="url"], input[type="date"], input[type="number"], textarea):focus-visible {
+  outline: none;
+}
+
 input:disabled,
 textarea:disabled,
 select:disabled {

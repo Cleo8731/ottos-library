@@ -139,6 +139,14 @@ test("what Use as final answer takes is read into the problem's box, or refused 
   assert.deepEqual(recordFromWork(anyOrder, "x = 2\nx = -3"), { v: 1, kind: "values", values: ["2", "-3"] });
   assert.deepEqual(recordFromWork({ kind: "values", order: "in_order", count: null, labels: ["x", "y"] }, "(2, 3)"), { v: 1, kind: "values", values: ["2", "3"] });
   assert.equal(recordFromWork({ kind: "values", order: "in_order", count: null, labels: ["x", "y"] }, "2, 3, 4"), null, "three values for two places");
+  // Named values go in the places their names give, never by where they stand; a name that is no place's leaves the box as it is.
+  const market: StructuredEditor = { kind: "values", order: "in_order", count: 2, labels: ["Price", "Quantity"] };
+  assert.deepEqual(recordFromWork(market, "Quantity = 10, Price = 1000"), { v: 1, kind: "values", values: ["1000", "10"] });
+  assert.equal(recordFromWork(market, "P = 10, Q = 1000"), null, "names that are not the box's");
+  // A comma that groups a number's thousands parts nothing; one with a space after it parts values.
+  assert.deepEqual(recordFromWork(market, "Price = 10, Quantity = 1,000"), { v: 1, kind: "values", values: ["10", "1,000"] });
+  assert.deepEqual(recordFromWork(anyOrder, "1,000"), { v: 1, kind: "values", values: ["1,000"] });
+  assert.deepEqual(recordFromWork(anyOrder, "2,3,5"), { v: 1, kind: "values", values: ["2", "3", "5"] });
   const speed: StructuredEditor = { kind: "number", unit: "given", givenUnit: "m/s" };
   assert.deepEqual(recordFromWork(speed, "v = 12.4 m/s"), { v: 1, kind: "number", value: "12.4", unit: "m/s" });
   assert.equal(recordFromWork(speed, "12.4 km/h"), null, "another unit than the box's");

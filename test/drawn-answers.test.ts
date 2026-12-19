@@ -72,7 +72,7 @@ test("a page can be drawn over one of the problem's figures: kept page by page, 
     shownSheets(over).map((s) => s.under),
     [null, "f1"],
   );
-  assert.equal(describeDrawing(over), "Page 2 is drawn over the problem's figure marked figure:f1: the figure, in black, is the problem's; the learner's marks are the blue ones.");
+  assert.equal(describeDrawing(over), "Page 2 is drawn over the problem's figure marked figure:f1: the figure is the problem's; the learner's marks are the violet ones.");
   assert.equal(describeDrawing(blank), null, "pen strokes on blank pages need no words");
 });
 
@@ -100,7 +100,7 @@ test("a drawn answer is one page, over the figure the box gives, or a picture th
   assert.equal(answerGiven(fitted!, OVER), true);
   assert.equal(answerText(fitted!, OVER), "A drawing");
   assert.equal(shortRecord(fitted!, OVER), "A drawing");
-  assert.match(describeAnswer(fitted!, OVER), /the picture named "the learner's final answer"\. It is drawn over the problem's figure marked figure:f1: the figure, in black, is the problem's; the learner's marks are the blue ones\./);
+  assert.match(describeAnswer(fitted!, OVER), /the picture named "the learner's final answer"\. It is drawn over the problem's figure marked figure:f1: the figure is the problem's; the learner's marks are the violet ones\./);
   const chosen = fitAnswer({ ...empty, upload: 4 }, OVER)!;
   assert.equal(answerText(chosen, OVER), "A picture you added");
   assert.doesNotMatch(describeAnswer(chosen, OVER), /drawn over/, "a picture the learner added is not on the pad's page");

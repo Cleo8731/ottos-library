@@ -143,3 +143,29 @@ test("the drawing in words: each box's, oval's and label's words, what each arro
   );
   assert.equal(describeDrawing({ version: 2, pages: [[{ points: [1, 1, 0.5] }]] }), null, "pen strokes alone need no list");
 });
+
+test("lines that join the same two shapes are drawn side by side, as a double bond or arrows both ways, and a lone one runs between their middles", () => {
+  // Two boxes side by side: their middles are at (100, 50) and (500, 50).
+  const a = box("A", 0, 0);
+  const b = box("B", 400, 0);
+  const line = (id: string, from: string, to: string): InkLine => ({ kind: "line", id, a: { x: 0, y: 0, to: from }, b: { x: 0, y: 0, to: to }, head: "none", w: 3.4 });
+  const lone = settled([a, b, line("l1", "A", "B")], measure)[2] as InkLine;
+  assert.equal(lone.side, undefined);
+  near([lone.a.x, lone.a.y, lone.b.x, lone.b.y], [205, 50, 395, 50], "a lone line");
+  // A second line, drawn from B to A: the two are spread 14 units apart, each on the edge of its boxes.
+  const two = settled([a, b, line("l1", "A", "B"), line("l2", "B", "A")], measure);
+  const [first, second] = [two[2] as InkLine, two[3] as InkLine];
+  near([first.a.y, first.b.y, second.a.y, second.b.y], [57, 57, 43, 43], "two lines");
+  near([first.a.x, second.b.x], [205, 205], "both on A's edge");
+  // A side is to the left of a line's own way, so the line drawn from B to A has the same side and lies on the other side.
+  assert.equal(first.side, -7);
+  assert.equal(second.side, -7);
+  // A third is spread with them; erasing one of two puts the other back between the middles.
+  const three = settled([a, b, line("l1", "A", "B"), line("l2", "A", "B"), line("l3", "A", "B")], measure);
+  assert.deepEqual(three.slice(2).map((m) => (m as InkLine).side), [-14, 0, 14]);
+  const back = settled([a, b, { ...first }], measure)[2] as InkLine;
+  assert.equal(back.side, undefined);
+  near([back.a.y, back.b.y], [50, 50], "one left");
+  // The side is kept when the page is saved and read again.
+  assert.deepEqual(readInk(JSON.parse(JSON.stringify({ version: 2, pages: [two] }))), { version: 2, pages: [two] });
+});

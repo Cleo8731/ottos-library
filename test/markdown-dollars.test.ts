@@ -3,7 +3,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
-import { escapeMoneyDollars, holdsFormula, insideFormula, learnerPieces, undoubleTex } from "../src/shared/markdown-dollars.ts";
+import { escapeMoneyDollars, holdsFormula, holdsTable, insideFormula, learnerPieces, tableBlocks, undoubleTex } from "../src/shared/markdown-dollars.ts";
 import { findSymbols, SYMBOL_GROUPS, symbolText } from "../src/shared/symbols.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
@@ -189,4 +189,29 @@ test("a picked symbol in a formula: a root takes the selection or puts the curso
   const pi = symbolText(sym("pi"), true, "").text;
   const typed = `The area is $2${pi}$.`;
   assert.deepEqual(learnerPieces(typed).flatMap((p) => (p.kind === "formula" ? [p.tex] : [])), [`2${pi}`]);
+});
+
+test("a table typed in Markdown's own way is a table, as a table block is, and a | that is not a table's stays as typed", () => {
+  // A truth table typed by hand, then a line about it.
+  const typed = "| Row | P | Q | P → Q |\n| --- | --- | --- | --- |\n| 1 | T | T | T |\n| 2 | T | F | F |\n\nRow 2 decides it.";
+  const pieces = learnerPieces(typed);
+  assert.deepEqual(pieces.map((p) => p.kind), ["table", "words"]);
+  const table = pieces[0];
+  assert.ok(table?.kind === "table");
+  assert.equal(table.table.headings, true);
+  assert.deepEqual(table.table.rows, [["Row", "P", "Q", "P → Q"], ["1", "T", "T", "T"], ["2", "T", "F", "F"]]);
+  assert.ok(holdsTable(typed), "the Preview opens itself for it");
+  const [block] = tableBlocks(typed);
+  assert.equal(typed.slice(block?.start, block?.end), typed.split("\n\n")[0], "the table runs from its headings to its last row");
+  // Bars of an absolute value, a | with no row of dashes under it, and a table inside a code block are not tables.
+  for (const text of ["|x| = 3 and |y| = 4", "a | b\nc | d", "```\n| a | b |\n| --- | --- |\n```", "| a | b |\n| --- |"]) {
+    assert.ok(!learnerPieces(text).some((p) => p.kind === "table"), text);
+    assert.equal(holdsTable(text), false, text);
+  }
+});
+
+test("a problem's plain double quotes are drawn as opening and closing marks, but not in code, maths or a learner's typed work", () => {
+  const html = r.html(createElement(LessonMarkdown, { text: 'The verb means "to swim." Give its past form ("swam"), as **"bold"** and "`a \"b\"`".' }));
+  assert.equal(words(html), "The verb means \u201cto swim.\u201d Give its past form (\u201cswam\u201d), as \u201cbold\u201d and \u201ca &quot;b&quot;\u201d.");
+  assert.match(r.html(createElement(LessonMarkdown, { text: "Say \"hi\"", lines: true })), /Say &quot;hi&quot;/);
 });

@@ -133,3 +133,36 @@ function breakLines(node: Parent): void {
   }
   node.children = next as Parent["children"];
 }
+
+/** Characters after which a double quote opens a quotation: the text's start, a space, an opening bracket or another opening mark. */
+const OPENS_AFTER = /[\s([{\u2018\u201c\u2014\u2013/-]/;
+
+/**
+ * The remark plugin that writes each plain double quote in the words as an opening or a closing quotation mark (“ and ”), by what stands
+ * before it, in reading order across bold, italics and links. Computer Modern, the face problem text is set in (styles.css, --task-font),
+ * draws the plain sign as a closing mark, as TeX does, so "swam" read ”swam” (the agent, 2026-12-18). Code and maths keep their quotes.
+ */
+export function curlyQuotes(): (tree: Root) => void {
+  return (tree) => {
+    let before = "\n";
+    const walk = (node: RootContent | Root): void => {
+      if (node.type === "text") {
+        node.value = node.value.replace(/"/g, (_, at: number, whole: string) => {
+          const prev = at === 0 ? before : whole[at - 1];
+          return prev === undefined || OPENS_AFTER.test(prev) ? "\u201c" : "\u201d";
+        });
+        if (node.value !== "") before = node.value.at(-1) as string;
+        return;
+      }
+      if ("children" in node) {
+        for (const child of node.children as RootContent[]) walk(child);
+        // A paragraph, a list item or a cell ends: the next one starts afresh.
+        if (node.type !== "root" && node.type !== "strong" && node.type !== "emphasis" && node.type !== "delete" && node.type !== "link") before = "\n";
+        return;
+      }
+      // Code, a formula or a break: a word or a space stands there.
+      before = node.type === "break" ? "\n" : "x";
+    };
+    walk(tree);
+  };
+}

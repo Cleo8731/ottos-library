@@ -159,6 +159,56 @@ function splitFormulas(text: string, formulas: Formula[], pieces?: Piece[]): str
  *  (answer-table.ts). */
 export type Piece = { kind: "words"; text: string } | ({ kind: "formula" } & Formula) | { kind: "table"; table: AnswerTable };
 
+/** A Markdown table's row of dashes: "| --- | :-: | --: |", each cell dashes with a colon at either end or none. */
+const DASH_ROW = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** How many cells a Markdown table's row has: the parts between its | signs, an escaped \| staying in its cell. */
+const cellCount = (row: string): number => row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).length;
+
+/**
+ * How many lines of a table typed in Markdown's own way, outside a fenced block, start at line `i`: its headings and a row of dashes with as
+ * many cells, then each line with a | in it. 0 when no such table starts there. A learner who knows Markdown types a table so; it is read
+ * as a table block is (answer-table.ts), its first row the headings.
+ */
+function pipeTableAt(lines: readonly string[], i: number): number {
+  const head = lines[i];
+  const dashes = lines[i + 1];
+  if (head === undefined || dashes === undefined || !head.includes("|") || !dashes.includes("|") || !DASH_ROW.test(dashes) || cellCount(head) !== cellCount(dashes)) return 0;
+  let rows = 2;
+  while (i + rows < lines.length && (lines[i + rows] as string).includes("|") && (lines[i + rows] as string).trim() !== "") rows++;
+  return rows;
+}
+
+/** The text with each table typed in Markdown's own way, outside a fenced block, put in a table block (pipeTableAt), so it is drawn as one. */
+function fencedPipeTables(text: string): string {
+  if (!text.includes("|")) return text;
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (fence !== null) {
+      out.push(line);
+      const closing = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+      if (closing !== undefined && closing[0] === fence[0] && closing.length >= fence.length) fence = null;
+      continue;
+    }
+    const [, marks, info = ""] = FENCE_OPEN.exec(line) ?? [];
+    if (marks !== undefined && !(marks[0] === "`" && info.includes("`"))) {
+      fence = marks;
+      out.push(line);
+      continue;
+    }
+    const rows = pipeTableAt(lines, i);
+    if (rows === 0) out.push(line);
+    else {
+      out.push(`\`\`\`${TABLE_INFO}`, ...lines.slice(i, i + rows), "```");
+      i += rows - 1;
+    }
+  }
+  return out.join("\n");
+}
+
 /** True for a fenced block's info that marks it as a learner's table. */
 const isTableInfo = (info: string): boolean => info.trim().toLowerCase() === TABLE_INFO;
 
@@ -175,9 +225,13 @@ function tableLines(lines: readonly string[]): string[] {
  */
 export function tableBlocks(md: string): { start: number; end: number; table: AnswerTable }[] {
   const out: { start: number; end: number; table: AnswerTable }[] = [];
-  let at = 0;
+  const lines = md.split("\n");
+  const starts: number[] = [];
+  lines.reduce((at, line) => (starts.push(at), at + line.length + 1), 0);
   let open: { marks: string; start: number; table: boolean; lines: string[] } | null = null;
-  for (const line of md.split("\n")) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    const at = starts[i] as number;
     const end = at + line.length;
     if (open !== null) {
       open.lines.push(line);
@@ -186,18 +240,26 @@ export function tableBlocks(md: string): { start: number; end: number; table: An
         if (open.table) out.push({ start: open.start, end, table: readTable(tableLines(open.lines)) });
         open = null;
       }
-    } else {
-      const [, marks, info = ""] = FENCE_OPEN.exec(line) ?? [];
-      if (marks !== undefined && !(marks[0] === "`" && info.includes("`"))) open = { marks, start: at, table: isTableInfo(info), lines: [line] };
+      continue;
     }
-    at = end + 1;
+    const [, marks, info = ""] = FENCE_OPEN.exec(line) ?? [];
+    if (marks !== undefined && !(marks[0] === "`" && info.includes("`"))) {
+      open = { marks, start: at, table: isTableInfo(info), lines: [line] };
+      continue;
+    }
+    const rows = pipeTableAt(lines, i);
+    if (rows > 0) {
+      const last = i + rows - 1;
+      out.push({ start: at, end: (starts[last] as number) + (lines[last] as string).length, table: readTable(lines.slice(i, i + rows)) });
+      i = last;
+    }
   }
   if (open?.table) out.push({ start: open.start, end: md.length, table: readTable(tableLines(open.lines)) });
   return out;
 }
 
 /** True when the text holds a table block. */
-export const holdsTable = (md: string): boolean => /^\s*(`{3,}|~{3,})\s*table\s*$/im.test(md) && tableBlocks(md).length > 0;
+export const holdsTable = (md: string): boolean => (/^\s*(`{3,}|~{3,})\s*table\s*$/im.test(md) || md.includes("|")) && tableBlocks(md).length > 0;
 
 /** The text with each table block replaced by `write`'s text for its table; everything else as it was. */
 export function mapTables(md: string, write: (t: AnswerTable) => string): string {
@@ -216,7 +278,7 @@ export function mapTables(md: string, write: (t: AnswerTable) => string): string
  */
 export function learnerPieces(text: string): Piece[] {
   const pieces: Piece[] = [];
-  blocks(escapeMoneyDollars(text)).forEach((b, n) => {
+  blocks(escapeMoneyDollars(fencedPipeTables(text))).forEach((b, n) => {
     if (n > 0) pieces.push({ kind: "words", text: "\n" });
     if (b.kind === "code" && isTableInfo(b.info)) pieces.push({ kind: "table", table: readTable(tableLines(b.lines)) });
     else if (b.kind === "code") pieces.push({ kind: "words", text: b.lines.join("\n") });

@@ -40,22 +40,29 @@ interface ProgramRun {
 /** PostScript's user-path painting, as the plain painting of the same path (PostScript Language Reference, 4.6). */
 const USER_PATH_FILLS = "/ufill{gsave newpath uappend fill grestore}def /ueofill{gsave newpath uappend eofill grestore}def /ustroke{gsave newpath uappend stroke grestore}def";
 
+/** dot's PostScript line that spreads a label's letters to the width it guessed, and the line that draws the label at its own width, centred. */
+const SPREAD_TEXT = "text stringwidth pop width exch sub text length div 0 text ashow";
+const CENTRED_TEXT = "width text stringwidth pop sub 2 div 0 rmoveto text show";
+
 const failed = (from: string): string => `{ echo ${NOTATION_FAILED_LINE}; ${from}; exit 3; }`;
 
 export const PROGRAM_RUNS: Record<"dot" | "abc" | "smiles", ProgramRun> = {
   dot: {
     debian: "graphviz",
     file: "graph.dot",
-    steps: `command -v dot >/dev/null || exit 127; dot -Teps graph.dot > graph.eps 2> err.txt || ${failed("head -c 1500 err.txt")}; ${TO_SHAPES} graph.eps`,
+    // The tools hold no font measurements for dot, so it guesses each label too wide and spreads its letters to fill the guess (its
+    // `alignedtext`, with `ashow`); each label is drawn at its own width instead, centred in the guess.
+    steps: `command -v dot >/dev/null || exit 127; dot -Teps graph.dot > graph.eps 2> err.txt || ${failed("head -c 1500 err.txt")}; sed -i 's/${SPREAD_TEXT}/${CENTRED_TEXT}/' graph.eps; ${TO_SHAPES} graph.eps`,
     png: false,
   },
   abc: {
     debian: "abcm2ps",
     file: "tune.abc",
-    // One staff line 16 cm long; only the first page is drawn, which holds any tune short enough to be an answer. abcm2ps draws its
-    // clefs and noteheads with PostScript's user-path fills, which the converter does not see, so each is first defined as the plain
-    // fill of the same path, ahead of abcm2ps's own definitions (which bind the names they use when they are read).
-    steps: `command -v abcm2ps >/dev/null || exit 127; abcm2ps -E -w 16cm -O tune tune.abc > out.txt 2>&1; [ -f tune001.eps ] || ${failed("grep -i 'error' out.txt | head -n 8")}; sed -i '/^%%EndComments/a ${USER_PATH_FILLS}' tune001.eps; ${TO_SHAPES} tune001.eps`,
+    // One staff line 16 cm long, at one and a half times abcm2ps's own size (its 0.75 drew the staff at half the size of the staff in a
+    // problem's figure); only the first page is drawn, which holds any tune short enough to be an answer. abcm2ps draws its clefs and
+    // noteheads with PostScript's user-path fills, which the converter does not see, so each is first defined as the plain fill of the
+    // same path, ahead of abcm2ps's own definitions (which bind the names they use when they are read).
+    steps: `command -v abcm2ps >/dev/null || exit 127; abcm2ps -E -s 1.5 -w 16cm -O tune tune.abc > out.txt 2>&1; [ -f tune001.eps ] || ${failed("grep -i 'error' out.txt | head -n 8")}; sed -i '/^%%EndComments/a ${USER_PATH_FILLS}' tune001.eps; ${TO_SHAPES} tune001.eps`,
     png: false,
   },
   smiles: {

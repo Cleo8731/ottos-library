@@ -8,7 +8,7 @@ import { JOBS, JOB_INFO, SETTINGS_JOBS } from "../src/core/calls/jobs.ts";
 import { DockerCli } from "../src/core/containers/docker.ts";
 import { sealedCompiler, TEX_RUN } from "../src/core/figures/compile.ts";
 import { FIGURE_JOB, FIGURE_SYSTEM, figurePrompt } from "../src/core/figures/draw.ts";
-import { cleanSvg, figurePicture } from "../src/core/figures/svg.ts";
+import { cleanSvg, figurePicture, onPaper, trimmedFigure } from "../src/core/figures/svg.ts";
 import { DEBIAN_FILES, DEBIAN_FILES_RELEASE } from "../src/core/figures/debian-files.ts";
 import { MoreTools, addDebianPackage, debianPackageOf, debianPackagePresent, missingFiles, moreToolsDockerfile, type MoreResult } from "../src/core/figures/more-tools.ts";
 import { TEX_FAILED_LINE, figureDocument, figureParts, figureText, figureTextProblems, figureTop, texProblem } from "../src/core/figures/tex.ts";
@@ -706,4 +706,31 @@ test("the figure writer's request names where the figure goes and leaves out a c
   assert.match(prompt, /- c1: Binary search halves a sorted range at each step\. \(a source says: "halves the range"\)/);
   assert.ok(!prompt.includes("c7"));
   assert.match(prompt, /To use exactly: 8 items/);
+});
+
+test("a figure is cut down to what it draws when its box holds a wide blank band, and a fitted one is left as it is", async () => {
+  // A board drawn in the lower half of its box, as the chessboard package leaves room above its board: 200 by 200 points, drawn from y 110.
+  const banded = "<svg version='1.1' xmlns='http://www.w3.org/2000/svg' width='200pt' height='200pt' viewBox='0 0 200 200'><path d='M6 110H194V194H6Z' fill='#1F2328'/></svg>";
+  const cut = await trimmedFigure({ svg: banded, widthPt: 200, heightPt: 200 });
+  assert.ok(Math.abs(cut.heightPt - 96) < 1.5, `height ${cut.heightPt}`);
+  assert.equal(cut.widthPt, 200);
+  assert.match(cut.svg, /viewBox='0 10\d?\.?\d* 200 9\d\.?\d*'/);
+  assert.match(cut.svg, /height='9\d\.?\d*pt'/);
+  // Drawn right up to the converter's margin on every side: nothing to cut.
+  const fitted = "<svg version='1.1' xmlns='http://www.w3.org/2000/svg' width='100pt' height='60pt' viewBox='0 0 100 60'><path d='M6 6H94V54H6Z' fill='#1F2328'/></svg>";
+  const kept = await trimmedFigure({ svg: fitted, widthPt: 100, heightPt: 60 });
+  assert.equal(kept.svg, fitted);
+});
+
+test("a board game's figure keeps its own black and white on white paper in every look, and the judge can still see it", () => {
+  const drawn = "<svg version='1.1' xmlns='http://www.w3.org/2000/svg' width='100pt' height='60pt' viewBox='0 0 100 60'><path d='M6 6H94V54H6Z' fill='#000'/></svg>";
+  const chess = onPaper(drawn, "\\usepackage[LSBC4]{fontenc}\n\\usepackage{chessboard}\n\\begin{tikzpicture}\\node{\\chessboard};\\end{tikzpicture}");
+  assert.match(chess, /^<svg[^>]* data-colours='kept'><rect x='0' y='0' width='100' height='60' fill='#fff'\/>/);
+  const dark = new Map(FIGURE_LOOK_COLOURS.map(([from]) => [from, "#eeeeee"]));
+  assert.equal(inLookColours(chess, dark), chess, "no look changes its colours");
+  assert.equal(onPaper(chess, "\\usepackage{chessboard}"), chess, "a kept figure is kept once");
+  assert.notEqual(inLookColours(drawn, dark), drawn, "an ordinary figure takes the look's colours");
+  assert.equal(onPaper(drawn, "\\usepackage{circuitikz}\n\\begin{tikzpicture}\\end{tikzpicture}"), drawn, "other packages leave it as it is");
+  const clean = cleanSvg(chess);
+  assert.ok(clean.ok, "the mark passes the figure check, so the judge's picture of it is kept");
 });

@@ -16,7 +16,7 @@ import type { Claim } from "../../shared/claims.ts";
 import { claimSpans } from "../../shared/claims.ts";
 import type { FigureRequest } from "../../shared/figures.ts";
 import type { Compiled, FigureCompiler } from "./compile.ts";
-import { cleanSvg, figurePicture } from "./svg.ts";
+import { cleanSvg, figurePicture, onPaper, trimmedFigure } from "./svg.ts";
 import { FIGURE_DRAWING_PACKAGES, FIGURE_MATHS_PACKAGES, FIGURE_PLOT_LIBRARIES, FIGURE_TIKZ_LIBRARIES, figureText } from "./tex.ts";
 
 /** The job whose model, effort and time limit the figure writer uses: its own, "Figure drawing" in Settings. */
@@ -179,7 +179,10 @@ export async function drawFigure(deps: DrawDeps, ctx: FigureContext, request: Fi
   let unavailable: string | null = null;
   const compileProblems = async (tikz: string): Promise<string[]> => {
     const text = figureText(tikz);
-    const result = await deps.compiler.compile(text);
+    // Cut down to what it draws, so a package that leaves blank room in its box does not shrink the figure where it is shown.
+    const raw = await deps.compiler.compile(text);
+    const trimmed = raw.ok ? await trimmedFigure(raw) : null;
+    const result: Compiled = raw.ok && trimmed !== null ? { ...raw, ...trimmed, svg: onPaper(trimmed.svg, text) } : raw;
     compiled.set(text, result);
     if (result.ok) return [];
     // The tools failing is not a fault of the figure: the answer is let through and the figure waits.

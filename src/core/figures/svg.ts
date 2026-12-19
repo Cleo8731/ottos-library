@@ -5,6 +5,7 @@
 // outside address, no text. A document with anything else is refused, and the figure writer is told what to leave out.
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import type { ImageFile } from "../calls/call-types.ts";
+import { KEPT_COLOURS } from "../../shared/figures.ts";
 
 const ELEMENTS = new Set(["svg", "defs", "g", "path", "use", "symbol", "pattern", "clipPath", "mask", "rect", "circle", "ellipse", "line", "polyline", "polygon", "linearGradient", "radialGradient", "stop"]);
 
@@ -13,6 +14,8 @@ const ATTRIBUTES = new Set([
   "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",
   "opacity", "clip-path", "clip-rule", "mask", "xlink:href", "href", "patternUnits", "patternTransform", "patternContentUnits", "gradientUnits", "gradientTransform", "spreadMethod",
   "offset", "stop-color", "stop-opacity", "overflow", "preserveAspectRatio",
+  // The app's own mark that a figure keeps its colours (onPaper, below).
+  "data-colours",
 ]);
 
 /**
@@ -115,4 +118,82 @@ export async function figurePicture(svg: string, widthPt: number, heightPt: numb
   ctx.fillRect(0, 0, image.width, image.height);
   ctx.drawImage(image, 0, 0);
   return { data: new Uint8Array(canvas.toBuffer("image/png")), mediaType: "image/png" };
+}
+
+/** The white a figure keeps around what it draws, in points: the converter's own border (tex.ts, `--bbox=6pt`). */
+const FIGURE_MARGIN_PT = 6;
+/** Blank room past that margin a side may keep before it is cut away, in points, so a figure the converter already fitted is left as it is. */
+const SPARE_PT = 12;
+
+/**
+ * A cleaned figure cut down to what it draws. The converter fits the figure to the box TeX gives it, and a package can leave room in that
+ * box where nothing is drawn (the chessboard package leaves a band above its board): drawn on white, the parts that are not near white
+ * are measured, and a side with more than SPARE_PT of blank room past the margin has its view moved in (the agent, 2026-12-18). Anything
+ * the figure draws stays; a figure whose view cannot be read is kept as it is.
+ */
+export async function trimmedFigure(figure: { svg: string; widthPt: number; heightPt: number }): Promise<{ svg: string; widthPt: number; heightPt: number }> {
+  const box = /^<svg[^>]*\sviewBox='([^']*)'/.exec(figure.svg)?.[1]?.trim().split(/[\s,]+/).map(Number);
+  if (box === undefined || box.length !== 4 || box.some((n) => !Number.isFinite(n))) return figure;
+  const [vx, vy, vw, vh] = box as [number, number, number, number];
+  const scale = 2;
+  const image = await loadImage(Buffer.from(sizedSvg(figure.svg, figure.widthPt, figure.heightPt, scale)));
+  const canvas = createCanvas(image.width, image.height);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, image.width, image.height);
+  ctx.drawImage(image, 0, 0);
+  const data = ctx.getImageData(0, 0, image.width, image.height).data;
+  let left = image.width;
+  let top = image.height;
+  let right = -1;
+  let bottom = -1;
+  for (let y = 0; y < image.height; y++)
+    for (let x = 0; x < image.width; x++) {
+      const i = (y * image.width + x) * 4;
+      if ((data[i] as number) < 245 || (data[i + 1] as number) < 245 || (data[i + 2] as number) < 245) {
+        if (x < left) left = x;
+        if (x > right) right = x;
+        if (y < top) top = y;
+        if (y > bottom) bottom = y;
+      }
+    }
+  if (right < 0) return figure;
+  // Pixels to the view's own units, which are points for the converter's documents.
+  const perUnit = image.width / vw;
+  // Only a side with wide blank room is moved in; the others keep their view as the converter set it.
+  const spare = (blankPx: number): number => {
+    const blank = blankPx / perUnit - FIGURE_MARGIN_PT;
+    return blank > SPARE_PT ? blank : 0;
+  };
+  const cut = { left: spare(left), top: spare(top), right: spare(image.width - 1 - right), bottom: spare(image.height - 1 - bottom) };
+  if (cut.left + cut.top + cut.right + cut.bottom === 0) return figure;
+  const round = (n: number): number => Math.round(n * 100) / 100;
+  const x = vx + cut.left;
+  const y = vy + cut.top;
+  const w = vw - cut.left - cut.right;
+  const h = vh - cut.top - cut.bottom;
+  const svg = figure.svg.replace(/^<svg([^>]*)>/, (_whole, attributes: string) =>
+    `<svg${attributes
+      .replace(/\sviewBox='[^']*'/, ` viewBox='${round(x)} ${round(y)} ${round(w)} ${round(h)}'`)
+      .replace(/\swidth='[^']*'/, ` width='${round(w)}pt'`)
+      .replace(/\sheight='[^']*'/, ` height='${round(h)}pt'`)}>`,
+  );
+  return { svg, widthPt: round(w), heightPt: round(h) };
+}
+
+/** Packages that draw a board game's pieces, whose black and white are the two sides themselves. */
+const BOARD_GAME_PACKAGES = new Set(["chessboard", "skak", "xskak", "chessfss", "igo"]);
+
+/**
+ * A figure drawn with a board game's package, kept in its own colours on white (KEPT_COLOURS, shared/figures.ts). Its white pieces are
+ * outlines that show the paper through, so a dark look, which swaps ink and paper, would draw White's pieces dark and Black's light (the
+ * agent, 2026-12-18). Any other figure, and one already kept, is returned as it is.
+ */
+export function onPaper(svg: string, tikz: string): string {
+  const loaded = [...tikz.matchAll(/\\usepackage(?:\[[^\]]*\])?\{([^}]*)\}/g)].flatMap((m) => (m[1] ?? "").split(",").map((p) => p.trim()));
+  if (!loaded.some((p) => BOARD_GAME_PACKAGES.has(p)) || svg.slice(0, svg.indexOf(">")).includes(KEPT_COLOURS)) return svg;
+  const box = /^<svg[^>]*\sviewBox='([^']*)'/.exec(svg)?.[1]?.trim().split(/[\s,]+/);
+  if (box === undefined || box.length !== 4) return svg;
+  const [x, y, w, h] = box as [string, string, string, string];
+  return svg.replace(/^<svg([^>]*)>/, (_whole, attributes: string) => `<svg${attributes} ${KEPT_COLOURS}><rect x='${x}' y='${y}' width='${w}' height='${h}' fill='#fff'/>`);
 }

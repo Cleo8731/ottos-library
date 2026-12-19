@@ -30,7 +30,7 @@ export function FormulaEditor({ anchor, initial, onInsert, onClose, back }: Prop
   };
 
   return (
-    <Popover anchor={anchor} onClose={onClose} className="formula-editor" label="Formula" refocus={back} alsoInside={MATHLIVE_KEYBOARD}>
+    <Popover anchor={anchor} onClose={onClose} className="formula-editor" label="Formula" refocus={back} keepInView={back} alsoInside={MATHLIVE_KEYBOARD}>
       <MathField
         initial={initial}
         autoFocus

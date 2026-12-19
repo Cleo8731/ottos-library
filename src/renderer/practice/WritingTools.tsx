@@ -216,7 +216,7 @@ function SymbolPicker({ anchor, onPick, onClose, back, first }: PickerProps): Re
     return () => view.cancelAnimationFrame(frame);
   }, []);
   return (
-    <Popover anchor={anchor} onClose={onClose} className="symbol-picker" label="Symbols" refocus={back}>
+    <Popover anchor={anchor} onClose={onClose} className="symbol-picker" label="Symbols" refocus={back} keepInView={back}>
       <input
         ref={searchBox}
         type="search"

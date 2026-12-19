@@ -134,13 +134,17 @@ export const FIGURE_LOOK_COLOURS: readonly (readonly [string, string])[] = [
   ["black", "--figure-ink"],
 ];
 
+/** The mark on a figure's svg element that keeps its own colours in every look, on white (core/figures/svg.ts, `onPaper`): a board game's pieces. */
+export const KEPT_COLOURS = "data-colours='kept'";
+
 const COLOUR_IN_SVG = /#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|(?<=['"])(?:black|white)(?=['"])/gi;
 
 /**
  * A drawing with a look's colours in place of the ones it was compiled with (`colours`: from each compiled colour to the
- * look's). A colour the figure writer mixed by itself stays as drawn.
+ * look's). A colour the figure writer mixed by itself stays as drawn, and a figure marked KEPT_COLOURS keeps all of its own.
  */
 export function inLookColours(svg: string, colours: ReadonlyMap<string, string>): string {
+  if (svg.startsWith(`<svg`) && svg.slice(0, svg.indexOf(">")).includes(KEPT_COLOURS)) return svg;
   return svg.replace(COLOUR_IN_SVG, (c) => colours.get(c.toLowerCase()) ?? c);
 }
 

@@ -125,7 +125,11 @@ await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFac
 
 const js = flag("--js");
 if (js !== undefined) {
-  const got = await run(js);
+  // A hidden or minimised window draws no frames, so nothing on its page that waits for one happens until a picture is taken: a canvas
+  // sized by its size watcher stays 0 by 0 while the steps press on it. A tiny picture every quarter second makes the page draw as it
+  // would on screen; the pictures are thrown away.
+  const drawing = setInterval(() => void send("Page.captureScreenshot", { format: "jpeg", quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }), 250);
+  const got = await run(js).finally(() => clearInterval(drawing));
   if (got !== undefined) console.log(typeof got === "string" ? got : JSON.stringify(got));
 }
 

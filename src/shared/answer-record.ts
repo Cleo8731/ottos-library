@@ -13,7 +13,9 @@
 // reads them as a record of the same shape, for code's sure comparison (answer-key.ts) and the writer's checks (item-writer.ts).
 
 import { squared, tableForModel, writeTable, type AnswerTable } from "./answer-table.ts";
-import { readInk, underOf, type InkDoc } from "./ink.ts";
+import { GROUND_ID, isShape, readInk, underOf, type InkDoc } from "./ink.ts";
+import { figureMarks } from "./figures.ts";
+import { groundOf, type PartSet } from "./part-sets.ts";
 import { onlyMatrixCells } from "./final-answer.ts";
 import { tableBlocks } from "./markdown-dollars.ts";
 import { NOTATION_MOST, NOTATIONS, readNetlist, type NotationName } from "./notations.ts";
@@ -56,9 +58,10 @@ export type AnswerEditor =
    * A drawing: a sketch, a graph, a diagram, or one of the problem's figures marked up. It is drawn on one page of the app's pad, or is a
    * picture the learner added (a photo of paper). `on` is the problem's figure the answer is drawn over (its mark's id, "f1"), when the
    * problem gives one to mark up; null for a blank page. `notation` (stage F2) is a standard text notation the field writes such a drawing
-   * in (FEN, SMILES, ABC, DOT, a netlist): the learner may then type the drawing in it instead of drawing it.
+   * in (FEN, SMILES, ABC, DOT, a netlist): the learner may then type the drawing in it instead of drawing it. `ground` is the board of the
+   * problem's set of parts the page starts with (its id in the set), when the drawing sits on one (groundedEditor).
    */
-  | { kind: "drawing"; on: string | null; notation?: NotationName | null };
+  | { kind: "drawing"; on: string | null; notation?: NotationName | null; ground?: string | null };
 
 /** The kinds of box that keep a record of parts; the text box keeps its text alone. */
 export type StructuredEditor = Exclude<AnswerEditor, { kind: "text" }>;
@@ -130,7 +133,21 @@ function drawingPage(marks: InkDoc["pages"][number], on: string | null): InkDoc 
 }
 
 /** Whether a drawn answer's page holds anything. */
-export const drawn = (record: Extract<AnswerRecord, { kind: "drawing" }>): boolean => (record.ink.pages[0]?.length ?? 0) > 0;
+export const drawn = (record: Extract<AnswerRecord, { kind: "drawing" }>): boolean => (record.ink.pages[0] ?? []).some((m) => !(isShape(m) && m.id === GROUND_ID));
+
+/**
+ * A drawn answer's box with its ground: when the problem's set of parts holds the ground the drawing sits on (a chess board, a staff), the
+ * page starts with that board on it, so the pieces and notes the learner puts down sit on its places. A figure of that ground, empty, that
+ * the page would open on stays in the statement but no longer lies under the page, so the page never shows the ground twice (the agent,
+ * 2026-12-18). A figure that is not an empty ground (a position to mark up) stays under the page, and the page starts with no board.
+ */
+export function groundedEditor(editor: StructuredEditor, statement: string, form: string | null, set: PartSet | null): StructuredEditor {
+  if (editor.kind !== "drawing" || set === null) return editor;
+  const shows = editor.on === null ? null : (figureMarks(statement).find((m) => m.id === editor.on)?.shows ?? "");
+  if (shows !== null && !/\b(empty|blank)\b/i.test(shows)) return editor;
+  const ground = groundOf(set, [...(shows === null ? [] : [shows]), form ?? "", statement]);
+  return ground === null ? editor : { ...editor, on: null, ground: ground.id };
+}
 
 /** A drawn answer made from a page of the working: its marks, over the figure the page was drawn over. */
 export const drawingFrom = (marks: InkDoc["pages"][number], under: string | null): AnswerRecord => ({ v: 1, kind: "drawing", ink: drawingPage(marks, under), upload: null });
@@ -263,7 +280,7 @@ export function describeAnswer(record: AnswerRecord, editor: StructuredEditor): 
     const typed = typedDrawing(record, editor);
     if (typed !== null) return describeTyped(typed.notation, typed.text);
     const under = underOf(record.ink, 0);
-    const over = record.upload === null && under !== null ? ` It is drawn over the problem's figure marked figure:${under}: the figure, in black, is the problem's; the learner's marks are the blue ones.` : "";
+    const over = record.upload === null && under !== null ? ` It is drawn over the problem's figure marked figure:${under}: the figure is the problem's; the learner's marks are the violet ones.` : "";
     return `[The learner's final answer is a drawing${record.upload !== null ? " in a picture they added" : " made on the app's pad"}: the picture named "${ANSWER_PICTURE_NAME}".${over}]`;
   }
   if (record.kind === "formula") return `[A formula the learner built in the app's formula box, given here in LaTeX as the box wrote it]\n${mathCell(record.latex) === "" ? "(left empty)" : `$${mathCell(record.latex)}$`}`;

@@ -145,7 +145,8 @@ function fileAttachment(studyDir: string, ref: ImageRef): CallAttachment[] {
 export function answerPictureIn(work: { images: readonly ImageRef[]; finalRecord: WorkRow["finalRecord"] }): ImageRef | undefined {
   const record = work.finalRecord;
   if (record?.kind !== "drawing") return undefined;
-  return record.upload !== null ? work.images.find((i) => i.id === record.upload) : answerPictureOf(work.images);
+  // The same order the Final answer tab shows them in: a drawing typed in its notation, then a picture chosen on Upload, then the pad's page.
+  return record.typed?.used !== true && record.upload !== null ? work.images.find((i) => i.id === record.upload) : answerPictureOf(work.images);
 }
 
 /**

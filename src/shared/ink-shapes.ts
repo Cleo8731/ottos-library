@@ -1,7 +1,7 @@
 // Where the shapes drawn with the pad's tools are, and what a press at a point takes hold of (InkPad.tsx): the area each one covers, the
 // edge a joined line's end sits on, hits, moves, handles and the wrapping of words. Everything is in page units (INK_PAGE). Words are
 // measured by the caller, with a canvas, so this file stays plain arithmetic that tests can run.
-import { INK_PAGE, isShape, type InkAxes, type InkBox, type InkDot, type InkEnd, type InkLabel, type InkLine, type InkMark, type InkPart, type InkShape, type InkStroke } from "./ink.ts";
+import { GROUND_ID, INK_PAGE, isShape, type InkAxes, type InkBox, type InkDot, type InkEnd, type InkLabel, type InkLine, type InkMark, type InkPart, type InkShape, type InkStroke } from "./ink.ts";
 import type { PartDef, PartPoint } from "./part-sets.ts";
 
 /** The width of one line of words at a text size, in page units. */
@@ -169,7 +169,7 @@ const inOval = (r: Rect, x: number, y: number): boolean => {
  */
 export function edgeToward(s: Joinable, aim: Pt, measure: Measure): Pt {
   if (s.kind === "dot") return [s.x, s.y];
-  const r = s.kind === "label" ? grow(labelRect(s, measure), LABEL_PAD) : areaOf(s, measure);
+  const r = edgeArea(s, measure);
   const [cx, cy] = centreOf(r);
   const dx = aim[0] - cx;
   const dy = aim[1] - cy;
@@ -180,6 +180,33 @@ export function edgeToward(s: Joinable, aim: Pt, measure: Measure): Pt {
   const t = s.kind === "oval" ? 1 / Math.sqrt((dx / hw) ** 2 + (dy / hh) ** 2) : Math.min(dx === 0 ? Infinity : hw / Math.abs(dx), dy === 0 ? Infinity : hh / Math.abs(dy));
   const out = t + JOIN_GAP / len;
   return [cx + dx * out, cy + dy * out];
+}
+
+/** The area whose edge a line joined to a shape ends on: words with their padding, any other shape as it is. */
+const edgeArea = (s: Exclude<Joinable, InkDot>, measure: Measure): Rect => (s.kind === "label" ? grow(labelRect(s, measure), LABEL_PAD) : areaOf(s, measure));
+
+/** Where a line from `from`, inside a shape, going the way `way`, leaves the shape's edge, with the join's gap beyond it. */
+function edgeFrom(s: Exclude<Joinable, InkDot>, from: Pt, way: Pt, measure: Measure): Pt {
+  const r = edgeArea(s, measure);
+  const len = Math.hypot(way[0], way[1]);
+  if (len < 1e-6) return from;
+  let t: number;
+  if (s.kind === "oval") {
+    const [cx, cy] = centreOf(r);
+    const hw = Math.max(r.w / 2, 1);
+    const hh = Math.max(r.h / 2, 1);
+    const [px, py, qx, qy] = [(from[0] - cx) / hw, (from[1] - cy) / hh, way[0] / hw, way[1] / hh];
+    const qa = qx * qx + qy * qy;
+    const qb = 2 * (px * qx + py * qy);
+    const qc = px * px + py * py - 1;
+    t = (-qb + Math.sqrt(Math.max(0, qb * qb - 4 * qa * qc))) / (2 * qa);
+  } else {
+    const tx = way[0] > 0 ? (r.x + r.w - from[0]) / way[0] : way[0] < 0 ? (r.x - from[0]) / way[0] : Infinity;
+    const ty = way[1] > 0 ? (r.y + r.h - from[1]) / way[1] : way[1] < 0 ? (r.y - from[1]) / way[1] : Infinity;
+    t = Math.min(tx, ty);
+  }
+  const out = Math.max(0, t) + JOIN_GAP / len;
+  return [from[0] + way[0] * out, from[1] + way[1] * out];
 }
 
 /** The shape an end is joined to, when it is still on the page and can be joined to. */
@@ -205,6 +232,17 @@ export function endsOf(line: InkLine, byId: ReadonlyMap<string, InkShape>, measu
   const sb = joinedTo(line.b, byId);
   const pa = sa === null ? null : pinnedAt(sa, line.a);
   const pb = sb === null ? null : pinnedAt(sb, line.b);
+  // One of several lines between the same two shapes runs beside the line between their middles, by its side (sidesOf).
+  if (line.side !== undefined && line.side !== 0 && line.bend === undefined && sa !== null && sb !== null && sa.kind !== "dot" && sb.kind !== "dot" && pa === null && pb === null) {
+    const ca = centreOf(edgeArea(sa, measure));
+    const cb = centreOf(edgeArea(sb, measure));
+    const way: Pt = [cb[0] - ca[0], cb[1] - ca[1]];
+    const len = Math.hypot(way[0], way[1]);
+    if (len > 1e-6) {
+      const [nx, ny] = [(way[1] / len) * line.side, (-way[0] / len) * line.side];
+      return [edgeFrom(sa, [ca[0] + nx, ca[1] + ny], way, measure), edgeFrom(sb, [cb[0] + nx, cb[1] + ny], [-way[0], -way[1]], measure)];
+    }
+  }
   const bend: Pt | null = line.bend === undefined ? null : [line.bend.x, line.bend.y];
   const aimA: Pt = bend ?? pb ?? (sb === null ? [line.b.x, line.b.y] : centreOf(areaOf(sb, measure)));
   const aimB: Pt = bend ?? pa ?? (sa === null ? [line.a.x, line.a.y] : centreOf(areaOf(sa, measure)));
@@ -312,13 +350,18 @@ export function insideOf(m: InkBox, x: number, y: number): boolean {
   return m.kind === "box" ? inRect(r, x, y) : inOval(r, x, y);
 }
 
+/** Whether a mark is a board: a part with places that other parts sit on (a chess board, a staff). */
+export const isBoard = (m: InkMark | undefined): boolean => m !== undefined && isShape(m) && m.kind === "part" && (m.places?.length ?? 0) > 0;
+
 /**
- * The mark a press at (x, y) takes hold of, as an index into the page: the newest one whose drawing it touches; failing that, the smallest
+ * The mark a press at (x, y) takes hold of, as an index into the page: the newest one whose drawing it touches, a board only when nothing
+ * on it is touched (a board is drawn under everything, drawMarks); failing that, the smallest
  * box or oval it is inside, so a name in a box is easy to grab and a box drawn around others does not hide them. -1 when none.
  */
 export function markAt(page: readonly InkMark[], x: number, y: number, reach: number, measure: Measure): number {
   const byId = idsOf(page);
-  for (let i = page.length - 1; i >= 0; i--) if (touchesMark(page[i] as InkMark, x, y, reach, byId, measure)) return i;
+  for (let i = page.length - 1; i >= 0; i--) if (!isBoard(page[i]) && touchesMark(page[i] as InkMark, x, y, reach, byId, measure)) return i;
+  for (let i = page.length - 1; i >= 0; i--) if (isBoard(page[i]) && !isGround(page[i]) && touchesMark(page[i] as InkMark, x, y, reach, byId, measure)) return i;
   let best = -1;
   let area = Infinity;
   page.forEach((m, i) => {
@@ -394,6 +437,17 @@ export function joinPoint(page: readonly InkMark[], join: Join | null): Pt | nul
   return pinnedAt(s, { x: 0, y: 0, ...(join?.point === undefined ? {} : { point: join.point }) });
 }
 
+/** The board a page starts with (answer-record.ts, `groundedEditor`): it stays where it is, under everything, and is never picked or erased. */
+export const isGround = (m: InkMark | undefined): boolean => m !== undefined && isShape(m) && m.id === GROUND_ID;
+
+/**
+ * Whether two parts take a place the same way: parts of one size are one kind of piece (a set draws every chess piece, every note head, in
+ * a frame of one size), so one put on a place where another sits takes its place. A part of another size sits beside it on that place, as
+ * the sharp, dot or ledger line a set draws to stand by a note on the note's own place (the agent, 2026-12-18). The 0.5 units only absorb
+ * rounding: sizes are kept to a tenth of a unit.
+ */
+const alikeParts = (a: InkPart, b: InkPart): boolean => Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
+
 /**
  * The board and place a part dropped at its middle (x, y) sits on: the nearest place of the board it is over (or within SNAP_REACH of),
  * where a board is a part with places and never the part itself. Null when it is over no board. A board is never put on another.
@@ -412,14 +466,30 @@ export function placeFor(page: readonly InkMark[], part: InkPart): { board: InkP
   return best === null ? null : { board: best.board, place: best.place, at: best.at };
 }
 
-/** The page with the parts at `chosen` put on the place of a board they were dropped over, or let go of one they were moved off. */
+/**
+ * The page with the parts at `chosen` put on the place of a board they were dropped over, or let go of one they were moved off. A part put
+ * on a place where a part like it sits takes its place, and the one there is taken off the page, as a piece put on a taken square of a board
+ * editor replaces the piece there; of two chosen parts put on one place, the later stays (the agent, 2026-12-18). Undo brings a replaced one
+ * back.
+ */
 export function snapped(page: readonly InkMark[], chosen: ReadonlySet<number>): InkMark[] {
-  return page.map((m, i) => {
+  const placed = page.map((m, i) => {
     if (!chosen.has(i) || !isShape(m) || m.kind !== "part" || (m.places?.length ?? 0) > 0) return m;
     const target = placeFor(page, m);
     const { on: _old, ...free } = m;
     return target === null ? free : { ...free, x: tenth(target.at[0]), y: tenth(target.at[1]), on: { part: target.board.id, place: target.place } };
   });
+  const replaced = new Set<number>();
+  placed.forEach((m, i) => {
+    if (!chosen.has(i) || !isShape(m) || m.kind !== "part" || m.on === undefined) return;
+    const on = m.on;
+    placed.forEach((other, j) => {
+      if (j === i || !isShape(other) || other.kind !== "part" || other.on?.part !== on.part || other.on.place !== on.place || !alikeParts(m, other)) return;
+      // A part already there gives way, and so does a chosen one placed before this one.
+      if (!chosen.has(j) || j < i) replaced.add(j);
+    });
+  });
+  return replaced.size === 0 ? placed : placed.filter((_, i) => !replaced.has(i));
 }
 
 /**
@@ -549,6 +619,39 @@ export function followed(page: readonly InkMark[]): InkMark[] {
 }
 
 /**
+ * How far apart lines that join the same two shapes are drawn, side by side, in page units: a double bond's two strokes, or arrows both ways
+ * between two states, clear of each other's heads (the agent, 2026-12-18).
+ */
+const SIDE_GAP = 14;
+
+/**
+ * The side of each straight line that joins the edges of the same two shapes as another: spread evenly about the line between the shapes'
+ * middles, in the order they were drawn. A line joined to a junction or a part's point is pinned there and takes no side.
+ */
+function sidesOf(page: readonly InkMark[], byId: ReadonlyMap<string, InkShape>): Map<string, number> {
+  const pairs = new Map<string, { id: string; reversed: boolean }[]>();
+  for (const m of page) {
+    if (!isShape(m) || m.kind !== "line" || m.bend !== undefined) continue;
+    const sa = joinedTo(m.a, byId);
+    const sb = joinedTo(m.b, byId);
+    if (sa === null || sb === null || sa.id === sb.id || pinnedAt(sa, m.a) !== null || pinnedAt(sb, m.b) !== null) continue;
+    // One way round for the pair, so a line drawn from the second shape to the first is spread with the others.
+    const reversed = sa.id > sb.id;
+    const key = reversed ? `${sb.id} ${sa.id}` : `${sa.id} ${sb.id}`;
+    pairs.set(key, [...(pairs.get(key) ?? []), { id: m.id, reversed }]);
+  }
+  const sides = new Map<string, number>();
+  for (const lines of pairs.values()) {
+    if (lines.length < 2) continue;
+    lines.forEach((l, k) => {
+      const side = (k - (lines.length - 1) / 2) * SIDE_GAP;
+      sides.set(l.id, l.reversed ? -side : side);
+    });
+  }
+  return sides;
+}
+
+/**
  * The page with parts on boards where their places are (followed), every line's ends written where they are drawn (to a tenth of a unit),
  * and joins to shapes or points that are no longer on the page let go. The pad saves a page this way after each change, so a saved end is
  * always where it was last seen, even once its shape is gone.
@@ -556,8 +659,12 @@ export function followed(page: readonly InkMark[]): InkMark[] {
 export function settled(page: readonly InkMark[], measure: Measure): InkMark[] {
   const placed = followed(page);
   const byId = idsOf(placed);
-  return placed.map((m) => {
-    if (!isShape(m) || m.kind !== "line") return m;
+  const sides = sidesOf(placed, byId);
+  return placed.map((drawn) => {
+    if (!isShape(drawn) || drawn.kind !== "line") return drawn;
+    const { side: _was, ...rest } = drawn;
+    const side = sides.get(drawn.id);
+    const m: InkLine = side === undefined ? rest : { ...rest, side };
     const [a, b] = endsOf(m, byId, measure);
     const end = (e: InkEnd, p: Pt): InkEnd => {
       const s = joinedTo(e, byId);

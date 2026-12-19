@@ -131,3 +131,32 @@ export function inkedSvg(svg: string, colour: string): string {
   if (root === null || /\sfill\s*=/.test(root[0])) return changed;
   return changed.replace(root[0], root[0].replace(/^<svg\b/, `<svg fill='${colour}'`));
 }
+
+/** The parts of a set that others sit on: a chess board, a staff, a grid. */
+export const boardsOf = (set: PartSet): PartDef[] => set.parts.filter((p) => p.places.length > 0);
+
+/** The words of a name or a text, lowercased: "Treble staff" is "treble" and "staff". */
+const wordsOf = (text: string): string[] => text.toLowerCase().match(/[a-z]+/g) ?? [];
+
+/**
+ * The board of a set that a problem's drawing sits on, read from the problem's own words, or null when the set has no board or the words
+ * do not single one out. A set with one board (a chess board) gives it; with several (a treble staff, a bass staff, a staff without a
+ * clef), the board with the largest share of its name's words in the first text that tells them apart: the words of an empty ground's
+ * figure, then the form the answer is asked in, then the statement. A word counts when the text holds it, so "chessboard" holds "chess"
+ * and "board", and "an empty treble staff" holds all of "Treble staff" but only one word of "Staff without clef".
+ */
+export function groundOf(set: PartSet, texts: readonly string[]): PartDef | null {
+  const boards = boardsOf(set);
+  if (boards.length <= 1) return boards[0] ?? null;
+  for (const text of texts) {
+    const lower = text.toLowerCase();
+    const scored = boards.map((b) => {
+      const words = wordsOf(b.name).filter((w) => w.length > 1);
+      return { b, score: words.length === 0 ? 0 : words.filter((w) => lower.includes(w)).length / words.length };
+    });
+    const best = Math.max(...scored.map((s) => s.score));
+    const top = scored.filter((s) => s.score === best);
+    if (best > 0 && top.length === 1) return (top[0] as { b: PartDef }).b;
+  }
+  return null;
+}

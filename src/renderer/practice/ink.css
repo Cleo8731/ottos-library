@@ -363,9 +363,12 @@
   background: #ffffff;
 }
 
+/* The part's whole picture inside its frame, at its own shape: a tall piece or a square board is made smaller, never let out past the frame. */
 .ink-part-thumb img {
-  max-width: 100%;
-  max-height: 100%;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .ink-width-slot {
@@ -468,8 +471,12 @@
 }
 
 /* The box words are typed in, over the page at the words' place, in the face and size the page draws them in, growing as they are
-   typed. Over a box or an oval it is as wide as the words may be there, centred on the shape's middle. */
-.ink-typing {
+   typed. Over a box or an oval it is as wide as the words may be there, centred on the shape's middle. Its selector outranks every
+   general rule for a text box (styles.css, item.css: a border, padding, a width, a focus ring), so the words stand exactly where the page
+   then draws them. */
+.ink-view textarea.ink-typing,
+.ink-view textarea.ink-typing:hover,
+.ink-view textarea.ink-typing:focus {
   position: absolute;
   box-sizing: content-box;
   margin: 0;
@@ -480,6 +487,10 @@
   outline: 1px dashed var(--blue);
   outline-offset: 3px;
   background: transparent;
+  box-shadow: none;
+  transition: none;
+  width: auto;
+  min-height: 0;
   font-family: "Source Sans 3 Variable", "Segoe UI", sans-serif;
   line-height: 1.25;
   white-space: pre;
@@ -487,7 +498,7 @@
   resize: none;
 }
 
-.ink-typing.in-shape {
+.ink-view textarea.ink-typing.in-shape {
   transform: translateY(-50%);
   text-align: center;
   white-space: pre-wrap;
@@ -503,18 +514,11 @@
 }
 
 /* Zoom out, the zoom (pressed, it fits the page's width again), zoom in: a small bar in the window's lower right corner. */
+/* The zoom, in the row under the window, so nothing floats over the page (the agent, 2026-12-18). */
 .ink-zoom {
-  position: absolute;
-  right: var(--s2);
-  bottom: var(--s2);
   display: inline-flex;
   align-items: center;
-  gap: 1px;
-  padding: 2px;
-  border: 1px solid var(--hair-strong);
-  border-radius: var(--r-bar);
-  background: var(--pop);
-  box-shadow: 0 2px 8px rgb(20 24 32 / 0.1);
+  gap: 2px;
 }
 
 .ink-zoom .ink-icon {
@@ -539,7 +543,7 @@
   background: var(--hover);
 }
 
-/* Under the window: the pages (turn, which one of how many, Add a page) at the left, Clear page and Remove page at the right. */
+/* Under the window: the pages (turn, which one of how many, Add a page) at the left, the zoom, then Clear page and Remove page at the right. */
 .ink-foot {
   display: flex;
   flex: none;

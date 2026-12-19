@@ -3,8 +3,8 @@
 // what the judge is told of all of it, and the sets the app keeps.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { describeDrawing, joinsOf, readInk, type InkDoc, type InkDot, type InkLine, type InkMark, type InkPart } from "../src/shared/ink.ts";
-import { endsOf, flippedPart, followed, idsOf, joinAt, joinedAtDot, markAt, moveMarks, partArea, placedPart, pointOf, settled, snapped, turnedPart, type Measure } from "../src/shared/ink-shapes.ts";
+import { describeDrawing, GROUND_ID, joinsOf, readInk, squaredPaper, type InkDoc, type InkDot, type InkLine, type InkMark, type InkPart } from "../src/shared/ink.ts";
+import { endsOf, flippedPart, followed, idsOf, isGround, joinAt, joinedAtDot, markAt, moveMarks, partArea, placedPart, pointOf, settled, snapped, turnedPart, type Measure } from "../src/shared/ink-shapes.ts";
 import { inkedSvg, partSetProblems, readPartSet, type PartDef, type PartSet } from "../src/shared/part-sets.ts";
 import { openDbFile } from "../src/core/db.ts";
 import { keepPartSet, keptPartSet, partSetNamed, partSetNames } from "../src/core/parts/store.ts";
@@ -85,6 +85,46 @@ test("a part dropped over a board sits on its nearest place, moves and turns wit
   page = moveMarks(page, new Set([1]), 600, 600, measure);
   assert.equal((page[1] as InkPart).on, undefined, "moved off its board, the piece lets go of it");
   assert.equal((snapped(page, new Set([1]))[1] as InkPart).on, undefined, "and it is over no board");
+});
+
+test("a board added after its pieces is still under them: a press takes the piece, and a piece put on a taken place replaces the one like it", () => {
+  const king = { ...placedPart(KING, "chess", 400, 400, "k"), on: { part: "board", place: "b1" } };
+  const board = placedPart(BOARD, "chess", 300, 300, "board");
+  const page: InkMark[] = [king, board];
+  assert.equal(markAt(page, 405, 402, 4, measure), 0, "the piece, though the board is newer");
+  assert.equal(markAt(page, 120, 120, 4, measure), 1, "an empty square: the board");
+  // A second piece dropped on the king's square takes it, and the king leaves the page, as on a board editor; never two pieces on one square.
+  const queen = placedPart({ ...KING, id: "queen", name: "White queen" }, "chess", 395, 395, "q");
+  const taken = snapped([...page, queen], new Set([2]));
+  assert.deepEqual(taken.map((m) => (m as InkPart).id), ["board", "q"]);
+  assert.equal((taken[1] as InkPart).on?.place, "b1");
+  // Two pieces moved together onto one square: the later stays.
+  const two = snapped([board, { ...queen, id: "q1" }, { ...queen, id: "q2" }], new Set([1, 2]));
+  assert.deepEqual(two.map((m) => (m as InkPart).id), ["board", "q2"]);
+  // A part of another size shares the place, as a sharp drawn to sit beside its note on the note's own place.
+  const sharp = placedPart({ ...KING, id: "sharp", name: "Sharp", width: 100, height: 60 }, "chess", 395, 395, "s");
+  const beside = snapped([...page, sharp], new Set([2]));
+  assert.equal(beside.length, 3);
+  assert.equal((beside[2] as InkPart).on?.place, "b1");
+});
+
+test("the board a page starts with is never taken hold of: a press on an empty square of it chooses nothing", () => {
+  const ground = placedPart(BOARD, "chess", 300, 300, GROUND_ID);
+  const king = { ...placedPart(KING, "chess", 400, 400, "k"), on: { part: GROUND_ID, place: "b1" } };
+  const page: InkMark[] = [ground, king];
+  assert.equal(markAt(page, 120, 120, 4, measure), -1);
+  assert.equal(markAt(page, 405, 402, 4, measure), 1, "a piece on it still is");
+  assert.equal(isGround(ground), true);
+  assert.equal(isGround(king), false);
+});
+
+test("a page has squared paper only when it is over no figure and holds no board", () => {
+  const board = placedPart(BOARD, "chess", 300, 300, "board");
+  const r = placedPart(RESISTOR, "circuit", 500, 500, "r1");
+  assert.equal(squaredPaper(null, []), true, "a blank page");
+  assert.equal(squaredPaper(null, [r]), true, "a circuit on squared paper");
+  assert.equal(squaredPaper("f1", []), false, "over a figure, even before its picture loads");
+  assert.equal(squaredPaper(null, [r, board]), false, "a board is the page's guide");
 });
 
 test("a junction put on lines splits each line it is on and joins free ends near it; lines that only cross stay apart", () => {
@@ -168,4 +208,29 @@ test("the app keeps one set for each kind of drawing, found by its name in any c
   } finally {
     db.close();
   }
+});
+
+test("a drawing whose set holds its ground starts on that board, and an empty ground's figure is swapped for it, never laid under it", async () => {
+  const { groundedEditor, drawn } = await import("../src/shared/answer-record.ts");
+  const { groundOf } = await import("../src/shared/part-sets.ts");
+  const staff = (id: string, name: string): PartDef => ({ ...BOARD, id, name });
+  const music: PartSet = { id: "staff", name: "Staff notation symbols", parts: [staff("treble-staff", "Treble staff"), staff("bass-staff", "Bass staff"), staff("staff", "Staff without clef"), { ...KING, id: "quarter", name: "Quarter note" }] };
+  const chess: PartSet = { id: "chess", name: "Chess", parts: [BOARD, KING] };
+  // Several boards: the one whose name the problem's words hold most of.
+  assert.equal(groundOf(music, ["An empty treble staff with a 4/4 time signature"])?.id, "treble-staff");
+  assert.equal(groundOf(music, ["", "Write the bar on a bass staff."])?.id, "bass-staff", "the form says nothing, so the statement decides");
+  assert.equal(groundOf(music, ["Write the bar."]), null, "nothing tells them apart");
+  assert.equal(groundOf(chess, ["anything"])?.id, "board", "one board is the ground");
+  assert.equal(groundOf({ id: "c", name: "Circuit symbols", parts: [RESISTOR] }, ["a circuit"]), null, "a set with no board");
+  // An empty ground's figure gives way to the set's board; a figure with something on it stays under the page.
+  const statement = "The bar.\n\n![A treble staff with E4, F4, G4](figure:f1)\n\nWrite it higher.\n\n![An empty treble staff in 4/4](figure:f2)";
+  assert.deepEqual(groundedEditor({ kind: "drawing", on: "f2", notation: "abc" }, statement, null, music), { kind: "drawing", on: null, notation: "abc", ground: "treble-staff" });
+  assert.deepEqual(groundedEditor({ kind: "drawing", on: "f1", notation: null }, statement, null, music), { kind: "drawing", on: "f1", notation: null }, "a figure to mark up");
+  assert.deepEqual(groundedEditor({ kind: "drawing", on: null, notation: "fen" }, "Draw the position.", null, chess), { kind: "drawing", on: null, notation: "fen", ground: "board" });
+  assert.deepEqual(groundedEditor({ kind: "drawing", on: null, notation: null }, "Draw it.", null, null), { kind: "drawing", on: null, notation: null }, "no set");
+  // A page that holds only its ground holds no answer yet.
+  const ground = placedPart(BOARD, "chess", 500, 300, "ground");
+  const answer = (page: InkMark[]) => drawn({ v: 1, kind: "drawing", ink: { version: 2, pages: [page] }, upload: null });
+  assert.equal(answer([ground]), false);
+  assert.equal(answer([ground, { ...placedPart(KING, "chess", 500, 300, "k"), on: { part: "ground", place: "e1" } }]), true);
 });

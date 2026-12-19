@@ -26,7 +26,7 @@ import type { CallAttachment } from "../calls/call-types.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { PastAssessment, WriterNote } from "../../shared/review.ts";
 import type { ItemSpec } from "../../shared/practice.ts";
-import { keyAnswer, splitQuantity, type StructuredEditor } from "../../shared/answer-record.ts";
+import { groundedEditor, keyAnswer, splitQuantity, type StructuredEditor } from "../../shared/answer-record.ts";
 import { onlyMatrixCells } from "../../shared/final-answer.ts";
 import { SYMBOL_GROUP_NAMES } from "../../shared/symbols.ts";
 import { partSetNames } from "../parts/store.ts";
@@ -250,7 +250,8 @@ export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[
     const claim = checkedClaimProblem(ctx.runs, "basis");
     if (claim !== null) problems.push(claim.replace('the working is marked "checked"', `the basis is "${out.basis}"`).replace(', or leave "checked" out.', ", or use another basis."));
     else if (out.answerKey !== null && out.answerKey.length > 0) {
-      const printed = printedKeyProblem(ctx.runs as CodeRuns, out.answerKey);
+      // Values kept in order (a price then a quantity, a point's x then y) must be printed in that order (the agent, 2026-12-18).
+      const printed = printedKeyProblem(ctx.runs as CodeRuns, out.answerKey, out.answerEditor?.kind === "values" && out.answerEditor.order === "in_order");
       if (printed !== null) problems.push(printed);
     }
   }
@@ -334,13 +335,13 @@ function writesOwn(ctx: ItemCheckContext): boolean {
 
 /**
  * Whether a printed line gives the key: the key's entries joined by commas (spaces around a comma do not matter), or, for several values,
- * the same values in another order.
+ * the same values in another order, unless they are `ordered`.
  */
-function printedAs(line: string, key: readonly string[]): boolean {
+function printedAs(line: string, key: readonly string[], ordered: boolean): boolean {
   const squeeze = (s: string): string => s.trim().replace(/\s*,\s*/g, ",");
   const want = key.map((k) => k.trim());
   if (squeeze(line) === squeeze(want.join(", "))) return true;
-  if (want.length < 2) return false;
+  if (want.length < 2 || ordered) return false;
   const given = line.split(",").map((g) => g.trim());
   return given.length === want.length && [...given].sort().join("\n") === [...want].sort().join("\n");
 }
@@ -349,8 +350,8 @@ function printedAs(line: string, key: readonly string[]): boolean {
  * The problem with a code_run key, or null: some run of this call that finished cleanly printed the key as its last line. A run only binds
  * the key to what code printed; whether that code worked from the problem's own givens stays the writer's to check.
  */
-function printedKeyProblem(runs: CodeRuns, key: readonly string[]): string | null {
-  if (runs.lastLines.some((line) => printedAs(line, key))) return null;
+function printedKeyProblem(runs: CodeRuns, key: readonly string[], ordered: boolean): string | null {
+  if (runs.lastLines.some((line) => printedAs(line, key, ordered))) return null;
   const lines = runs.lastLines.map((l) => (l === "" ? "(nothing)" : `"${l}"`)).join(", ");
   return `basis: the basis is "code_run", but no run in this call that finished cleanly printed the key "${key.join(", ")}" as its last line (the last lines of your clean runs: ${lines}). Work the answer out from the finished problem's own givens, print it as the last line, and give that line as the key.`;
 }
@@ -492,8 +493,6 @@ function editorProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   } else if (editor.kind === "drawing") {
     if (kind !== null && kind !== "drawing") problems.push("answerKind: the drawing box holds a drawing, so its kind is drawing.");
     if (editor.on !== null && !figureMarks(statement).some((m) => m.id === editor.on)) problems.push(`answerEditor.on: the statement has no figure marked figure:${editor.on}. Give the id of the figure the answer is drawn over as its mark in the statement writes it, or null for a blank page.`);
-    // A drawing over the problem's figure is marked on that figure, which a typed notation cannot do.
-    if (editor.on !== null && editor.notation != null) problems.push("answerEditor.notation: an answer drawn over one of the problem's figures is drawn on it, so notation is null.");
     // A drawing's key is words, which code cannot hold a drawing to: only that there is one is checked.
     if ((out.answerKey ?? []).every((k) => k.trim() === "")) problems.push(keyShapeLine(editor));
     return problems;
@@ -687,7 +686,7 @@ Do this as you write. The learner gets the finished problem and the worked refer
 - For an item that asks for a final answer, answerEditor is the box the learner gives it in. Choose the one that fits what the problem asks for:
   - text: the plain box of several lines, with symbols, formulas and tables. For a word, a name, a sentence, an answer of formulas and words together, or any answer the other boxes do not fit.
   - formula: the formula box, where one formula is built as it is drawn. For an answer that is one expression or one equation (answerKind expression). It opens empty.
-  - drawing: a drawing, on a page of the app's pad or as a photo of paper. For an answer that is a sketch, a graph, a diagram, or one of the problem's figures marked up (answerKind drawing). on: when the problem asks the learner to draw on one of its figures (to mark, complete or label it), that figure's id from its mark in the statement (f1), and the page opens with the figure on it; otherwise null, a blank page. Draw such a figure as one of the problem's figures, without what the learner must add. parts: when the drawing is built from a field's standard symbols or pieces (a circuit diagram, a position on a chess board), the set of parts the learner draws with, which the pad then offers, each with the points lines join to: one of the app's sets by its exact name when one fits, otherwise the kind of set in a few words, and the app makes it. Name the field's whole kind of drawing, never only what your answer uses: the learner chooses the parts. Null for a free drawing. notation: when the field also writes such a drawing in a standard text notation that a learner of the subject may know (fen for a chess position, smiles for a molecule, abc for a tune in staff notation, dot for a graph of nodes and edges, netlist for a circuit), name it: the learner may then type the drawing instead of drawing it, and the app draws what they type. It is only a way in for a learner who knows the notation: never write the statement or the hand-in line so that the notation is needed or named, and keep answerKey in words. Null when the field has no such notation, or the drawing is over one of the problem's figures.
+  - drawing: a drawing, on a page of the app's pad or as a photo of paper. For an answer that is a sketch, a graph, a diagram, or one of the problem's figures marked up (answerKind drawing). An answer that is itself something the field draws (a position, a circuit, a tune, a structure) is a drawing, never a description of it in words. on: when the problem asks the learner to draw on one of its figures (to mark, complete or label it), that figure's id from its mark in the statement (f1), and the page opens with the figure on it; otherwise null, a blank page. Draw such a figure as one of the problem's figures, without what the learner must add. When the answer is drawn on a ground the field always draws on (a staff for notes, a board for a position) and the drawing has no parts, give that ground as one of the problem's figures, empty, and open the page on it; with parts, the set holds the ground and the page starts with it, so give no figure of it and keep on null. parts: when the drawing is built from a field's standard symbols or pieces (a circuit diagram, a position on a chess board, notes on a staff), the set of parts the learner draws with, which the pad then offers, each with the points lines join to: one of the app's sets by its exact name when one fits, otherwise the kind of set in a few words, and the app makes it. Name the field's whole kind of drawing, never only what your answer uses: the learner chooses the parts. Null for a free drawing. notation: when the field also writes such a drawing in a standard text notation that a learner of the subject may know (fen for a chess position, smiles for a molecule, abc for a tune in staff notation, dot for a graph of nodes and edges, netlist for a circuit), name it: the learner may then type the drawing instead of drawing it, and the app draws what they type. It is only a way in for a learner who knows the notation: never write the statement or the hand-in line so that the notation is needed or named, and keep answerKey in words. What is typed is the whole drawing, ground and all. Null when the field has no such notation, or when the learner marks up one of the problem's own figures (a ground, such as an empty staff, keeps its notation).
   - number: one number. unit: none for a number with no unit; learner when the learner gives the unit, in a box of its own after the number; given when the statement states the unit the answer is in (givenUnit, written exactly as the statement writes it), which then stands after the box.
   - values: several values, one box each. order: in_order when each value has its place, any_order when the order does not matter. count: how many, only when the statement says. labels: the name of each place, only when the statement names them (x, y, z).
   - grid: a matrix or a table. rows and columns: only when the statement states the size or gives the cells to complete. divider: the column after which a matrix the statement gives has its dividing line. headings: a table's column headings, only when the statement gives them. given: the cells of a matrix or table the statement gives to complete, "" for each cell the learner fills.
@@ -1091,7 +1090,7 @@ export async function partSetOf(out: Pick<ItemOutput, "answerEditor" | "parts">,
 }
 
 /** The content of an item made from a writer's answer. */
-function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { source: ItemSource | null; figure: string | null; partSet: string | null }): ItemContent {
+function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { source: ItemSource | null; figure: string | null; partSet: string | null; editor?: StructuredEditor | null }): ItemContent {
   const code: CodeParts | null = out.code === null ? null : { ...out.code };
   return {
     workspace: plan.spec.workspace,
@@ -1108,7 +1107,7 @@ function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { s
     ...(out.answerKind == null || !asksFinal(plan.spec) ? {} : { answerKind: out.answerKind }),
     ...(out.handIn == null || !asksFinal(plan.spec) ? {} : { handIn: out.handIn }),
     ...(out.showWork == null || !marksMethod(plan.spec) ? {} : { showWork: out.showWork }),
-    ...(out.answerEditor == null || out.answerEditor.kind === "text" || !asksFinal(plan.spec) ? {} : { answerEditor: out.answerEditor }),
+    ...(out.answerEditor == null || out.answerEditor.kind === "text" || !asksFinal(plan.spec) ? {} : { answerEditor: from.editor ?? out.answerEditor }),
     ...(out.symbols == null || !inApp(plan.spec) ? {} : { symbols: out.symbols }),
     ...(from.partSet === null ? {} : { partSet: from.partSet }),
     code,
@@ -1229,7 +1228,9 @@ export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: Item
   // The reference is the source's own when the bank problem came with one (and the writer says so); every other reference is the app's (P-9).
   const referenceBy = out.basis === "source_solution" ? "source" : "app";
   const partSet = await partSetOf(out, plan.spec, deps.figures);
-  const itemId = insertItem(db, { ...base, content: contentOf(out, plan, read, { source: itemSourceOf(db, entry.subject ?? "", plan, bankRow), figure: served === null ? null : (bankRow?.figureFile ?? null), partSet: partSet?.id ?? null }), basis: out.basis, referenceBy, author: result.author, callId: result.callId, input }, clock);
+  // With a set that holds the drawing's ground, the page starts with that board (groundedEditor).
+  const editor = out.answerEditor == null || out.answerEditor.kind === "text" ? null : groundedEditor(out.answerEditor, out.statement, out.answerKind?.form ?? null, partSet);
+  const itemId = insertItem(db, { ...base, content: contentOf(out, plan, read, { source: itemSourceOf(db, entry.subject ?? "", plan, bankRow), figure: served === null ? null : (bankRow?.figureFile ?? null), partSet: partSet?.id ?? null, editor }), basis: out.basis, referenceBy, author: result.author, callId: result.callId, input }, clock);
   // The findings this item was written to aim at are answered; a finding made while it was being written is not, and the next item meets it.
   if (input.weak.length > 0) markWeakAnswered(db, input.weak.map((w) => w.id), itemId);
   if (itemFiguresDrawn.text !== null) figures?.keep(itemFigures(itemId), itemFiguresDrawn.text, itemFiguresDrawn.drawn);
