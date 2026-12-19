@@ -1,7 +1,8 @@
 // Structured final answers (stage C of "Answers that fit the problem", docs/later.md; the user's go-ahead 2026-12-18; the design from the
 // answer-tools consult, docs/reviews/answer-tools-consult/). An item that asks for a final answer may name, instead of the plain box of
 // several lines, one of the app's own answer boxes: a number (its unit typed apart, or the problem's unit shown after it), a list of values
-// (in order or in any order), a grid shown as a matrix or a table, or (stage D) a formula built in the formula box, drawn as it is built. The item writer chooses the box and gives it only what the problem
+// (in order or in any order), a grid shown as a matrix or a table, (stage D) a formula built in the formula box, drawn as it is built, or
+// (stage E) a drawing: a page of the app's pad, over the problem's figure when the answer marks it up, or a picture the learner added. The item writer chooses the box and gives it only what the problem
 // itself gives: a unit, how many values, their names, a size, a dividing line, headings, cells to complete. What the learner must find,
 // they set, so the empty box never changes when only the private key changes.
 //
@@ -12,8 +13,10 @@
 // reads them as a record of the same shape, for code's sure comparison (answer-key.ts) and the writer's checks (item-writer.ts).
 
 import { squared, tableForModel, writeTable, type AnswerTable } from "./answer-table.ts";
+import { readInk, underOf, type InkDoc } from "./ink.ts";
 import { onlyMatrixCells } from "./final-answer.ts";
 import { tableBlocks } from "./markdown-dollars.ts";
+import { NOTATION_MOST, NOTATIONS, readNetlist, type NotationName } from "./notations.ts";
 
 /** The box an item opens for its final answer, with what the problem gives it. Null fields are the learner's to set. */
 export type AnswerEditor =
@@ -48,7 +51,14 @@ export type AnswerEditor =
       given: string[][] | null;
     }
   /** An expression or an equation, built in the formula box and kept as LaTeX. The box opens empty: a formula is all the learner's. */
-  | { kind: "formula" };
+  | { kind: "formula" }
+  /**
+   * A drawing: a sketch, a graph, a diagram, or one of the problem's figures marked up. It is drawn on one page of the app's pad, or is a
+   * picture the learner added (a photo of paper). `on` is the problem's figure the answer is drawn over (its mark's id, "f1"), when the
+   * problem gives one to mark up; null for a blank page. `notation` (stage F2) is a standard text notation the field writes such a drawing
+   * in (FEN, SMILES, ABC, DOT, a netlist): the learner may then type the drawing in it instead of drawing it.
+   */
+  | { kind: "drawing"; on: string | null; notation?: NotationName | null };
 
 /** The kinds of box that keep a record of parts; the text box keeps its text alone. */
 export type StructuredEditor = Exclude<AnswerEditor, { kind: "text" }>;
@@ -64,7 +74,24 @@ export type AnswerRecord =
   | { v: 1; kind: "number"; value: string; unit: string }
   | { v: 1; kind: "values"; values: string[] }
   | { v: 1; kind: "grid"; cells: string[][]; divider: number | null; headings: boolean }
-  | { v: 1; kind: "formula"; latex: string };
+  | { v: 1; kind: "formula"; latex: string }
+  /**
+   * A drawing: the pad's one page (`ink`), or, when `upload` names one, a picture the learner added (its id among the item's files), or,
+   * when `typed` is used, the drawing typed in the box's notation. What was typed is kept while the learner draws instead.
+   */
+  | { v: 1; kind: "drawing"; ink: InkDoc; upload: number | null; typed?: TypedDrawing };
+
+/** A drawing typed in its box's notation: the text as typed, and whether it is the answer (true) or kept while the learner draws (false). */
+export interface TypedDrawing {
+  text: string;
+  used: boolean;
+}
+
+/** The notation a drawn answer is typed in, with its text, when the typed drawing is the answer; null when it is drawn or a picture. */
+export function typedDrawing(record: AnswerRecord, editor: StructuredEditor): { notation: NotationName; text: string } | null {
+  if (record.kind !== "drawing" || editor.kind !== "drawing" || record.typed?.used !== true || editor.notation == null) return null;
+  return { notation: editor.notation, text: record.typed.text };
+}
 
 /** Whether an item's box keeps a record of parts. */
 export const isStructured = (editor: AnswerEditor | null | undefined): editor is StructuredEditor => editor != null && editor.kind !== "text";
@@ -84,6 +111,7 @@ export function gridFixed(editor: Extract<AnswerEditor, { kind: "grid" }>): { ro
 /** The answer a box opens with: empty, but for what the problem gives (its unit, its count of places, its size, headings and cells). */
 export function emptyAnswer(editor: StructuredEditor): AnswerRecord {
   if (editor.kind === "formula") return { v: 1, kind: "formula", latex: "" };
+  if (editor.kind === "drawing") return { v: 1, kind: "drawing", ink: drawingPage([], editor.on), upload: null };
   if (editor.kind === "number") return { v: 1, kind: "number", value: "", unit: editor.unit === "given" ? (editor.givenUnit ?? "") : "" };
   if (editor.kind === "values") return { v: 1, kind: "values", values: Array<string>(editor.labels?.length ?? editor.count ?? 1).fill("") };
   const fixed = gridFixed(editor);
@@ -96,6 +124,17 @@ export function emptyAnswer(editor: StructuredEditor): AnswerRecord {
 
 const isText = (v: unknown): v is string => typeof v === "string";
 
+/** The one page of a drawn answer, over one of the problem's figures, or blank. */
+function drawingPage(marks: InkDoc["pages"][number], on: string | null): InkDoc {
+  return on === null ? { version: 2, pages: [marks] } : { version: 2, pages: [marks], under: [on] };
+}
+
+/** Whether a drawn answer's page holds anything. */
+export const drawn = (record: Extract<AnswerRecord, { kind: "drawing" }>): boolean => (record.ink.pages[0]?.length ?? 0) > 0;
+
+/** A drawn answer made from a page of the working: its marks, over the figure the page was drawn over. */
+export const drawingFrom = (marks: InkDoc["pages"][number], under: string | null): AnswerRecord => ({ v: 1, kind: "drawing", ink: drawingPage(marks, under), upload: null });
+
 /**
  * A record from outside the main process (the window is not trusted to send only what it promises), held to the item's box: the right
  * kind, text where text belongs, the size the problem fixes, and what the problem gives put back as it gives it. Null when it cannot be
@@ -106,6 +145,19 @@ export function fitAnswer(raw: unknown, editor: StructuredEditor): AnswerRecord 
   const o = raw as Record<string, unknown>;
   if (o["v"] !== ANSWER_RECORD_VERSION || o["kind"] !== editor.kind) return null;
   if (editor.kind === "formula") return isText(o["latex"]) ? { v: 1, kind: "formula", latex: o["latex"] } : null;
+  if (editor.kind === "drawing") {
+    // One page, over the problem's figure it was drawn over (the box's, or another from a page of the working); a picture the learner
+    // added by its id.
+    // What was typed is kept only where the box has a notation, and only as long as a notation needs.
+    const ink = readInk(o["ink"]);
+    const upload = o["upload"];
+    if (ink === null || (upload !== null && !(typeof upload === "number" && Number.isInteger(upload) && upload > 0))) return null;
+    const typed = o["typed"] as Record<string, unknown> | null | undefined;
+    const keepsTyped = editor.notation != null && typeof typed === "object" && typed !== null && isText(typed["text"]) && typeof typed["used"] === "boolean";
+    if (keepsTyped && (typed["text"] as string).length > NOTATION_MOST) return null;
+    const page = drawingPage(ink.pages[0] ?? [], underOf(ink, 0));
+    return keepsTyped ? { v: 1, kind: "drawing", ink: page, upload, typed: { text: typed["text"] as string, used: typed["used"] as boolean } } : { v: 1, kind: "drawing", ink: page, upload };
+  }
   if (editor.kind === "number") {
     if (!isText(o["value"]) || !isText(o["unit"])) return null;
     const unit = editor.unit === "given" ? (editor.givenUnit ?? "") : editor.unit === "none" ? "" : o["unit"];
@@ -149,6 +201,7 @@ export function answerGiven(record: AnswerRecord, editor: StructuredEditor): boo
   if (record.kind === "number") return record.value.trim() !== "" || (editor.kind === "number" && editor.unit === "learner" && record.unit.trim() !== "");
   if (record.kind === "values") return record.values.some((v) => v.trim() !== "");
   if (record.kind === "formula") return mathCell(record.latex) !== "";
+  if (record.kind === "drawing") return record.typed?.used === true && editor.kind === "drawing" && editor.notation != null ? record.typed.text.trim() !== "" : record.upload !== null || drawn(record);
   return editor.kind === "grid" && learnerCells(record, editor).some((c) => c.trim() !== "");
 }
 
@@ -176,6 +229,11 @@ const asTable = (record: Extract<AnswerRecord, { kind: "grid" }>): AnswerTable =
 export function answerText(record: AnswerRecord, editor: StructuredEditor): string {
   if (!answerGiven(record, editor)) return "";
   if (record.kind === "formula") return `$${mathCell(record.latex)}$`;
+  if (record.kind === "drawing") {
+    const typed = typedDrawing(record, editor);
+    if (typed !== null) return `Typed in ${NOTATIONS[typed.notation].label}:\n${typed.text.trim()}`;
+    return record.upload !== null ? "A picture you added" : "A drawing";
+  }
   if (record.kind === "number") return [record.value.trim(), record.unit.trim()].filter((p) => p !== "").join(" ");
   if (record.kind === "values") {
     const labels = editor.kind === "values" ? editor.labels : null;
@@ -200,6 +258,14 @@ function emptyPlaces(record: Extract<AnswerRecord, { kind: "grid" }>): string[] 
  * is solved, simplified, corrected or completed on the way (the user, 2026-12-18; the answer-tools consult).
  */
 export function describeAnswer(record: AnswerRecord, editor: StructuredEditor): string {
+  if (record.kind === "drawing") {
+    if (!answerGiven(record, editor)) return "(left empty)";
+    const typed = typedDrawing(record, editor);
+    if (typed !== null) return describeTyped(typed.notation, typed.text);
+    const under = underOf(record.ink, 0);
+    const over = record.upload === null && under !== null ? ` It is drawn over the problem's figure marked figure:${under}: the figure, in black, is the problem's; the learner's marks are the blue ones.` : "";
+    return `[The learner's final answer is a drawing${record.upload !== null ? " in a picture they added" : " made on the app's pad"}: the picture named "${ANSWER_PICTURE_NAME}".${over}]`;
+  }
   if (record.kind === "formula") return `[A formula the learner built in the app's formula box, given here in LaTeX as the box wrote it]\n${mathCell(record.latex) === "" ? "(left empty)" : `$${mathCell(record.latex)}$`}`;
   if (record.kind === "number") {
     if (editor.kind === "number" && editor.unit === "given") return `${record.value.trim() || "(empty)"} ${record.unit.trim()}\n[Typed in the app's number box: the learner typed the value "${record.value.trim()}"; the unit ${record.unit.trim()} stands after the box because the problem states it.]`;
@@ -221,6 +287,22 @@ export function describeAnswer(record: AnswerRecord, editor: StructuredEditor): 
   return `${top}\n${matrixLatex(record.cells, record.divider)}`;
 }
 
+/**
+ * A drawing typed in its notation, as a model reads it: the text exactly as typed is the answer, and the picture, when there is one, is
+ * only the app's drawing of it; a netlist also as the nodes each part joins, which code read from it.
+ */
+function describeTyped(notation: NotationName, text: string): string {
+  const n = NOTATIONS[notation];
+  const picture = notation === "netlist" ? "" : ` The app drew the text into the picture named "${ANSWER_PICTURE_NAME}" when it could; the text is the answer, and the picture only shows it.`;
+  const head = `[The learner's final answer is ${n.writes}, typed in ${n.label} instead of drawn.${picture} The text, exactly as typed:]\n${text.trim()}`;
+  if (notation !== "netlist") return head;
+  const read = readNetlist(text);
+  return read.ok ? `${head}\n[Read by the app's code: ${read.parts.map((p) => `${p.name}${p.value === null ? "" : ` (${p.value})`} joins nodes ${p.nodes.join(", ")}`).join("; ")}.]` : `${head}\n[The app's code could not read it as a netlist: ${read.problem}]`;
+}
+
+/** What the picture of a drawn final answer is called where a model reads it (attachment-names.ts). */
+export const ANSWER_PICTURE_NAME = "the learner's final answer";
+
 /** The final answer as a model reads it: the record's description where the item has one of the app's own boxes, else the text as typed. */
 export function finalForModel(editor: AnswerEditor | null | undefined, text: string, record: AnswerRecord | null | undefined): string {
   return isStructured(editor) && record != null && record.kind === editor.kind ? describeAnswer(record, editor) : text.trim();
@@ -228,6 +310,12 @@ export function finalForModel(editor: AnswerEditor | null | undefined, text: str
 
 /** The answer in a few words for the bar: "12.4 m/s", "2, 3" or "3 values", "Matrix 2 × 3", "Table 3 × 2". Null to use the text's own. */
 export function shortRecord(record: AnswerRecord, editor: StructuredEditor): string | null {
+  if (record.kind === "drawing") {
+    const typed = typedDrawing(record, editor);
+    if (typed === null) return record.upload !== null ? "A picture" : "A drawing";
+    const first = typed.text.trim().split(/\r?\n/)[0] ?? "";
+    return `${NOTATIONS[typed.notation].label} ${first.length > 18 ? `${first.slice(0, 17)}…` : first}`;
+  }
   if (record.kind === "values") {
     const given = record.values.map((v) => v.trim()).filter((v) => v !== "");
     const joined = given.join(", ");
@@ -292,7 +380,8 @@ export function keyAnswer(editor: StructuredEditor, key: readonly string[]): Ans
     if (entries.length === 0 || (places !== null && entries.length !== places)) return null;
     return { v: 1, kind: "values", values: entries };
   }
-  if (entries.length !== 1) return null;
+  // A drawing's key is words saying what a right drawing shows, which only the judge can hold a drawing to.
+  if (editor.kind === "drawing" || entries.length !== 1) return null;
   const entry = entries[0] as string;
   if (editor.kind === "formula") {
     const latex = onlyFormula(entry);

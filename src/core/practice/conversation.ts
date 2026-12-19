@@ -167,7 +167,7 @@ function factsOf(db: StudyDb, studyDir: string, sessionId: number): PracticeFact
     ladder: { phase: entry.phase, rung: entry.phase === "mastered" ? top : entry.rung, rungKinds: rungsOf(db, entry.id).map((r) => r.kind), skills: earlierSkills(db, entry) },
     attachments: async () => {
       const item = itemById(db, attempt.itemId);
-      return [...(item === null ? [] : await figureAttachments(studyDir, item)), ...(await workAttachments(studyDir, workOf(db, attempt.itemId), item === null ? "a screenshot" : pictureNoun(item.content.workspace)))];
+      return [...(item === null ? [] : await figureAttachments(db, studyDir, item)), ...(await workAttachments(studyDir, workOf(db, attempt.itemId), item === null ? "a screenshot" : pictureNoun(item.content.workspace)))];
     },
   };
 }

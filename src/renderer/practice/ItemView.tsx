@@ -429,7 +429,12 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
 
         <PopOutPane side="work" className="item-work" popOut={popOuts.work} title={item.title === HIDDEN_SKILL_TITLE ? "Your work" : `${item.title}: your work`} what="your work" withBar onPopOut={() => popOut("work")} onBringBack={() => bringBack("work")}>
           {item.workspace === "code_box" && <CodeBox item={item} onFinished={onFinished} />}
-          {(item.workspace === "text_box" || item.workspace === "paper") && reveal === null && <WrittenBox item={item} onFinished={onFinished} onRevealed={setReveal} />}
+          {/* The problem's drawn figures reach the work box too: a page of the pad can be drawn over each. */}
+          {(item.workspace === "text_box" || item.workspace === "paper") && reveal === null && (
+            <FiguresOf owner={itemFigures(item.itemId)}>
+              <WrittenBox item={item} onFinished={onFinished} onRevealed={setReveal} />
+            </FiguresOf>
+          )}
           {reveal !== null && <SketchReveal itemId={item.itemId} reveal={reveal} initial={item.work.ticks} onFinished={onFinished} />}
           {outside && <ReportForm item={item} statementPasted={statement !== null} secondsSoFar={() => timeSpent.current} onFinished={onFinished} />}
         </PopOutPane>

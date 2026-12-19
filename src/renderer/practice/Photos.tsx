@@ -3,7 +3,7 @@
 // 2026-12-08; the main process checks each one, work-files.ts). They are pasted from the clipboard, picked from files (one or more at a
 // time) or dropped on the box, saved as taken, shown as small tiles (a picture as itself, another file as its kind's icon) and taken off
 // one at a time. No limit is set on how many.
-import { File as FileIcon, FileSpreadsheet, FileText, Presentation, type LucideIcon } from "lucide-react";
+import { File as FileIcon, FileSpreadsheet, FileText, Goal, Presentation, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactElement } from "react";
 import { MAX_IMAGE_BYTES, type ImageView } from "../../shared/practice-item.ts";
 import { FileDrop } from "../FileDrop.tsx";
@@ -13,7 +13,7 @@ const FILE_ICON: Record<NonNullable<ImageView["kind"]>, LucideIcon> = { pdf: Fil
 
 /** A saved picture as a thumbnail, or another file as its icon and kind, with its name and a Remove button. */
 /** A tile of one picture or file; with no `onRemove` (the work is being checked) it has no Remove. */
-export function Thumb({ itemId, image, onRemove }: { itemId: number; image: ImageView; onRemove?: (() => void) | undefined }): ReactElement {
+export function Thumb({ itemId, image, onRemove, onUseAsFinal, final = false }: { itemId: number; image: ImageView; onRemove?: (() => void) | undefined; onUseAsFinal?: (() => void) | undefined; final?: boolean }): ReactElement {
   const [src, setSrc] = useState<string | null>(null);
   const picture = image.kind === undefined;
   useEffect(() => {
@@ -44,6 +44,18 @@ export function Thumb({ itemId, image, onRemove }: { itemId: number; image: Imag
       <span className="item-thumb-name" title={image.name}>
         {image.name}
       </span>
+      {/* Its own line, so a long name cut short never hides it. */}
+      {final && (
+        <span className="tag row-state" data-tone="final">
+          Final answer
+        </span>
+      )}
+      {onUseAsFinal !== undefined && !final && (
+        <button type="button" className="quiet small item-take-final" onClick={onUseAsFinal}>
+          <Goal size={14} aria-hidden="true" />
+          Use as final answer
+        </button>
+      )}
       {onRemove !== undefined && (
         <button type="button" className="quiet small" onClick={onRemove}>
           Remove
@@ -66,8 +78,8 @@ export interface PhotoHandlers {
   onDrop: (e: DragEvent) => void;
 }
 
-/** The photos, screenshots and files the user added, without the pictures made from handwritten pages (those have `page`). */
-const addedOnly = (images: ImageView[]): ImageView[] => images.filter((im) => im.page === undefined);
+/** The photos, screenshots and files the user added, without the pictures made from handwritten pages (those have `page`) or a drawn final answer. */
+const addedOnly = (images: ImageView[]): ImageView[] => images.filter((im) => im.page === undefined && im.answer !== true);
 
 /** A picture, by the type the browser gives it; a file with no type is let through for the main process to judge by its bytes. */
 const isPictureFile = (f: File): boolean => f.type === "" || f.type.startsWith("image/");
@@ -138,13 +150,16 @@ interface ListProps {
   files?: boolean;
   /** The work is being checked: nothing is added or taken off until it is done. */
   disabled?: boolean;
+  /** For a final answer that is a drawing: puts a picture into Final answer, and which picture is there now. */
+  onUseAsFinal?: ((image: ImageView) => void) | undefined;
+  finalId?: number | null;
 }
 
 /** The largest file the box takes, as its "?" says it. */
 const BIGGEST = `The biggest the app takes is ${MAX_IMAGE_BYTES / 1_000_000} MB.`;
 
 /** The box that takes an item's pictures and files (FileDrop.tsx), and their tiles under it. */
-export function PhotoList({ itemId, photos, pick, hint, files = false, disabled = false }: ListProps): ReactElement {
+export function PhotoList({ itemId, photos, pick, hint, files = false, disabled = false, onUseAsFinal, finalId = null }: ListProps): ReactElement {
   return (
     <div className="item-photos">
       <span className="field-label">{pick}</span>
@@ -163,7 +178,15 @@ export function PhotoList({ itemId, photos, pick, hint, files = false, disabled 
       {photos.images.length > 0 && (
         <ul className="item-thumbs">
           {photos.images.map((im) => (
-            <Thumb key={im.id} itemId={itemId} image={im} onRemove={disabled ? undefined : () => void photos.remove(im.id)} />
+            <Thumb
+              key={im.id}
+              itemId={itemId}
+              image={im}
+              onRemove={disabled ? undefined : () => void photos.remove(im.id)}
+              // Only a picture can be a drawn answer; a PDF or a workbook cannot.
+              onUseAsFinal={disabled || onUseAsFinal === undefined || im.kind !== undefined ? undefined : () => onUseAsFinal(im)}
+              final={finalId === im.id}
+            />
           ))}
         </ul>
       )}

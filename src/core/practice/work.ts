@@ -36,6 +36,8 @@ export interface ImageRef {
   at: string;
   /** Set (counted from 1) for a picture made from a handwritten page; absent for a photo, a screenshot or a file the user added. */
   page?: number;
+  /** Set for the picture of a final answer drawn on the pad (stage E of "Answers that fit the problem"), which is neither a page of the work nor a file the user added. */
+  answer?: true;
 }
 
 /** True for a picture; false for a PDF, a workbook, a deck or a text file. */
@@ -54,14 +56,17 @@ export function fileKindOf(ref: Pick<ImageRef, "mediaType">): ImageView["kind"] 
 export const imageViews = (images: readonly ImageRef[]): ImageView[] =>
   images.map((i) => {
     const kind = fileKindOf(i);
-    return { id: i.id, name: i.name, ...(i.page === undefined ? {} : { page: i.page }), ...(kind === undefined ? {} : { kind }) };
+    return { id: i.id, name: i.name, ...(i.page === undefined ? {} : { page: i.page }), ...(i.answer === true ? { answer: true as const } : {}), ...(kind === undefined ? {} : { kind }) };
   });
 
 /** The pictures of the handwritten pages, in page order. */
 export const pagesOf = (images: readonly ImageRef[]): ImageRef[] => images.filter((i) => i.page !== undefined).sort((a, b) => (a.page as number) - (b.page as number));
 
-/** The photos, screenshots and files the user added: everything kept that is not a handwritten page. */
-export const photosOf = (images: readonly ImageRef[]): ImageRef[] => images.filter((i) => i.page === undefined);
+/** The photos, screenshots and files the user added: everything kept that is not a handwritten page or a drawn final answer. */
+export const photosOf = (images: readonly ImageRef[]): ImageRef[] => images.filter((i) => i.page === undefined && i.answer !== true);
+
+/** The picture of the final answer drawn on the pad, when there is one. */
+export const answerPictureOf = (images: readonly ImageRef[]): ImageRef | undefined => images.find((i) => i.answer === true);
 
 /** The judge's answer once it came back: kept until the user changes the work or the report, so a later press never asks again. */
 export interface SavedJudge {
@@ -97,7 +102,18 @@ export interface WorkRow {
 }
 
 /** Work shown beside a final answer: typed text, or a photo, file or handwritten page. */
-export const hasShownWork = (w: { code: string; images: readonly unknown[] }): boolean => w.code.trim() !== "" || w.images.length > 0;
+/**
+ * Whether work was shown beside the final answer: typed work, or a picture or file that is not the final answer itself (a drawn answer's
+ * picture, or the file at `answerFile`, a picture the learner chose as the answer). Images are refs in the item's work, file paths in an
+ * attempt.
+ */
+export const hasShownWork = (w: { code: string; images: readonly unknown[] }, answerFile?: string): boolean =>
+  w.code.trim() !== "" ||
+  w.images.some((i) => {
+    if (typeof i === "string") return i !== answerFile;
+    const ref = i as Partial<ImageRef> | null;
+    return ref?.answer !== true && (answerFile === undefined || ref?.file !== answerFile);
+  });
 
 interface RawWork {
   item_id: number;

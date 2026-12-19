@@ -7,7 +7,9 @@
 // user may try again, skip the approach check (a site's verdict then counts alone), or count nothing.
 import { systemClock, timestamp } from "../clock.ts";
 import { logEvent } from "../events.ts";
-import { answerGiven, answerText, fitAnswer, isStructured, type AnswerRecord } from "../../shared/answer-record.ts";
+import { answerGiven, answerText, fitAnswer, isStructured, typedDrawing, type AnswerRecord } from "../../shared/answer-record.ts";
+import { NOTATIONS, drawsPicture, type NotationName } from "../../shared/notations.ts";
+import type { NotationPicture } from "../notations/draw.ts";
 import { answersWithCode } from "../../shared/practice-lists.ts";
 import { reportWorkWords, type AddImageResult, type CodeBoxStatus, type ItemScreen, type JudgeRecord, type OpenItemResult, type PointView, type PracticeOk, type ReportResult, type ResultOpenResult, type RevealResult, type RunTestsResult, type WorkPatch as WorkPatchInput } from "../../shared/practice-item.ts";
 import type { CodeTestsRecord } from "../containers/code-tests.ts";
@@ -17,14 +19,14 @@ import { contestVerdict } from "./contest.ts";
 import { asksFinalAnswer, compareFinal } from "./answer-key.ts";
 import { askHint, showNudge, type DoingDeps, type HintOutcome } from "./hints.ts";
 import { deleteImage, imageTypeOf, readImage, saveImage } from "./images.ts";
-import { isWritten, itemContext, type ItemContext } from "./item-context.ts";
+import { isWritten, itemContext, type ItemContext, answerPictureIn } from "./item-context.ts";
 import { saveWorkFile } from "./work-files.ts";
 import { itemScreen, offersTicks, resultView } from "./item-screen.ts";
 import { attemptById, itemById, patchItemContent, referenceByline } from "./items.ts";
 import { judgedPass, runJudge } from "./judge.ts";
 import { backToRung, chooseAfterHints, PracticeRefused, recordResult, setItemAside, type ResultEffect } from "./rules.ts";
 import { bankRowOf, entryById, markSourceBroken, setBankStatement } from "./store.ts";
-import { hasShownWork, imageViews, isPicture, pagesOf, patchWork, photosOf, workOf, type ImageRef, type WorkRow } from "./work.ts";
+import { answerPictureOf, hasShownWork, imageViews, isPicture, pagesOf, patchWork, photosOf, workOf, type ImageRef, type WorkRow } from "./work.ts";
 import type { PracticeWriter } from "./writer-queue.ts";
 
 export interface DoingOptions extends DoingDeps {
@@ -34,6 +36,8 @@ export interface DoingOptions extends DoingDeps {
   onChange?: () => void;
   /** An item was finished: the app takes a backup (PD-34). */
   onFinished?: (info: { attemptId: number; entryId: number }) => void;
+  /** What draws a drawing the learner typed in its box's notation (stage F2 of "Answers that fit the problem"); without it nothing is drawn. */
+  notations?: { drawNotation?(kind: NotationName, text: string): Promise<NotationPicture> };
 }
 
 const failed = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
@@ -169,13 +173,71 @@ export class PracticeDoing {
       }
       made.push({ id, ...saved.ref, page: i + 1 });
     }
-    const next = [...photosOf(images), ...made];
+    const next = [...images.filter((i) => i.page === undefined), ...made];
     // A kept judge answer stays: the pages are drawn from the saved ink, and a change to the ink already takes the kept answer away
     // (patchWork), so new pictures of the same ink never throw it away.
     const kept = ctx.work?.judge;
     patchWork(this.o.db, itemId, kept == null ? { images: next } : { images: next, judge: kept }, this.o.clock);
     for (const ref of old) deleteImage(this.o.studyDir, ref.file);
     return { ok: true, images: imageViews(next) };
+  }
+
+  /**
+   * The picture of a final answer drawn on the pad (stage E of "Answers that fit the problem"): it replaces the one kept before, is saved
+   * like any photo, and is named "Final answer, drawn". Null takes it off. The same picture as the one kept changes nothing, so a kept judge
+   * answer stays, as for the pages.
+   */
+  saveAnswerPicture(itemId: number, picture: Uint8Array | null, name = "Final answer, drawn"): AddImageResult {
+    const ctx = this.open(itemId);
+    if (ctx === null) return failed(gone);
+    if (!isWritten(ctx.item.content.workspace)) return failed("A drawn answer is only for a written answer, not for code.");
+    const images = ctx.work?.images ?? [];
+    const old = answerPictureOf(images);
+    if (old === undefined && picture === null) return { ok: true, images: imageViews(images) };
+    if (old !== undefined && picture !== null && readImage(this.o.studyDir, old.file)?.equals(picture) === true) return { ok: true, images: imageViews(images) };
+    const rest = images.filter((i) => i !== old);
+    let next = rest;
+    if (picture !== null) {
+      const id = images.reduce((top, i) => Math.max(top, i.id), 0) + 1;
+      const saved = saveImage(this.o.studyDir, itemId, id, name, picture, this.o.clock);
+      if (!saved.ok) return failed(saved.reason);
+      next = [...rest, { id, ...saved.ref, answer: true }];
+    }
+    const kept = ctx.work?.judge;
+    patchWork(this.o.db, itemId, kept == null ? { images: next } : { images: next, judge: kept }, this.o.clock);
+    if (old !== undefined) deleteImage(this.o.studyDir, old.file);
+    return { ok: true, images: imageViews(next) };
+  }
+
+  /**
+   * The picture of a drawing typed in its box's notation (FEN, SMILES, ABC, DOT), for the window to show under what was typed: drawn in the
+   * drawing tools, as a data address. A netlist is read, not drawn.
+   */
+  async drawNotation(itemId: number, text: string): Promise<{ ok: true; picture: string } | { ok: false; reason: string; unavailable: boolean }> {
+    const ctx = this.open(itemId);
+    const editor = ctx?.item.content.answerEditor;
+    if (ctx === null || editor?.kind !== "drawing" || editor.notation == null || !drawsPicture(editor.notation)) return { ok: false, reason: gone, unavailable: false };
+    const notations = this.o.notations;
+    if (notations?.drawNotation === undefined) return { ok: false, reason: "This copy of the app does not draw typed notations.", unavailable: true };
+    const drawn = await notations.drawNotation(editor.notation, text);
+    if (!drawn.ok) return { ok: false, reason: drawn.problems.join(" "), unavailable: drawn.unavailable === true };
+    return { ok: true, picture: `data:image/png;base64,${Buffer.from(drawn.picture.data).toString("base64")}` };
+  }
+
+  /**
+   * Before a typed drawing is read: its picture becomes the final answer's picture, named for its notation, in place of a drawn one. A
+   * netlist, or text the tools could not draw, leaves no picture, and the judge reads the text alone (a failure of the tools never stops
+   * an answer). An answer that is not typed changes nothing here.
+   */
+  async saveTypedPicture(itemId: number): Promise<AddImageResult> {
+    const ctx = this.open(itemId);
+    if (ctx === null) return failed(gone);
+    const editor = ctx.item.content.answerEditor;
+    const record = ctx.work?.finalRecord ?? null;
+    const typed = record !== null && isStructured(editor) ? typedDrawing(record, editor) : null;
+    if (typed === null) return { ok: true, images: imageViews(ctx.work?.images ?? []) };
+    const drawn = drawsPicture(typed.notation) && typed.text.trim() !== "" ? await this.o.notations?.drawNotation?.(typed.notation, typed.text) : undefined;
+    return this.saveAnswerPicture(itemId, drawn?.ok === true ? drawn.picture.data : null, `Final answer, typed in ${NOTATIONS[typed.notation].label}`);
   }
 
   removeImage(itemId: number, imageId: number): AddImageResult {
@@ -428,7 +490,7 @@ export class PracticeDoing {
     // An item that asks for a final answer (fair judging, the user, 2026-12-18): code settles it alone only when it is sure; otherwise the
     // judge decides it by meaning, reading the work beside it. Work the item marks is also read by its key points.
     if (asksFinalAnswer(c)) {
-      const byCode = compareFinal(c, w.finalAnswer, hasShownWork(w), w.finalRecord);
+      const byCode = compareFinal(c, w.finalAnswer, hasShownWork(w, answerPictureIn(w)?.file), w.finalRecord);
       if (byCode === "wrong") return this.finish(ctx, { outcome: "miss", verdict: KEY_MISS, keyMatched: false, finalBy: "code" });
       if (byCode === "right" && !c.checks.includes("judge")) return this.finish(ctx, { outcome: "pass", verdict: "Passed: the answer matches the key", keyMatched: true, finalBy: "code" });
       return this.judgeAndFinish(itemId, ctx, w, byCode === "right" ? true : "decide");

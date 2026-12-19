@@ -13,8 +13,12 @@
 // can be dragged at once, and dragging a line's middle bends it. Select chooses marks (a press, Shift and a press, or a frame dragged
 // around them) to move, reshape, delete or give another width; a double-click on a box, an oval or words changes their words.
 // Every change is one step that Undo takes back (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z to redo).
+// A problem that names a set of parts (part-sets.ts; a circuit's symbols, a chess board and its pieces) adds Parts and Junction to the tool
+// bar. A line's end dropped on a part joins the part's nearest named point and stays on it when the part moves, turns (Turn, or R) or is
+// mirrored (Flip). A junction dropped on a line joins the lines that meet there; lines that only cross are not joined. A part dropped on a
+// board sits on the board's nearest place and moves with the board.
 // The pages are kept as marks, and turned into pictures for the judge only when the work is handed in (renderInkPages, ink-draw.ts).
-import { ChevronDown, ChevronLeft, ChevronRight, Circle, Eraser, Minus, MousePointer2, MoveUpRight, PenLine, Plus, Redo, Slash, Square, Type, Undo } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Circle, Eraser, FlipHorizontal2, Goal, Image as ImageIcon, Keyboard, Minus, MousePointer2, MoveUpRight, PenLine, Plus, Redo, RotateCw, Shapes, Slash, Square, Type, Undo } from "lucide-react";
 import { HelpTip } from "../HelpTip.tsx";
 import { Popover } from "../materials/Popover.tsx";
 import {
@@ -29,7 +33,8 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from "react";
-import { INK_PAGE, isShape, type InkBox, type InkDoc, type InkLabel, type InkLine, type InkMark, type InkShape } from "../../shared/ink.ts";
+import { INK_PAGE, isShape, underOf, withPageAdded, withPageRemoved, type InkBox, type InkDoc, type InkDot, type InkEnd, type InkLabel, type InkLine, type InkMark, type InkPart, type InkSheet, type InkShape } from "../../shared/ink.ts";
+import type { PartDef, PartSet } from "../../shared/part-sets.ts";
 import {
   areaOf,
   BOX_TEXT_SIZE,
@@ -38,24 +43,34 @@ import {
   endsOf,
   handleAt,
   handlesOf,
+  flippedPart,
   idsOf,
   joinable,
   joinAt,
+  joinedAtDot,
+  joinPoint,
   LABEL_SIZE,
   LINE_HEIGHT,
   markAt,
   MIN_SIDE,
   moveMarks,
+  PART_TEXT_SIZE,
+  partLabelPlace,
+  partPoint,
+  placedPart,
   rectFrom,
   settled,
+  snapped,
   textWidthOf,
   touchesMark,
+  turnedPart,
   within,
   type Handle,
+  type Join,
   type Measure,
   type Pt,
 } from "../../shared/ink-shapes.ts";
-import { drawMarks, drawStroke, INK_COLOUR, measureWith } from "./ink-draw.ts";
+import { drawMarks, drawStroke, drawUnder, inkFor, loadPartPictures, loadUnderFigure, measureWith, noPartPictures, type PartPictures, type UnderFigure } from "./ink-draw.ts";
 import { useHostWindow } from "../host-window.ts";
 import "../materials/materials.css";
 import "./ink.css";
@@ -87,7 +102,7 @@ const ZOOM_MAX = 6;
 /** One notch of a mouse wheel, or one press of a zoom button. */
 const ZOOM_STEP = 1.2;
 
-type Tool = "select" | "pen" | "eraser" | "text" | "line" | "arrow" | "box" | "oval" | "axes";
+type Tool = "select" | "pen" | "eraser" | "text" | "line" | "arrow" | "box" | "oval" | "axes" | "part" | "dot";
 type ShapeTool = "line" | "arrow" | "box" | "oval" | "axes";
 const isShapeTool = (t: Tool): t is ShapeTool => t === "line" || t === "arrow" || t === "box" || t === "oval" || t === "axes";
 /** The tools whose marks have a line width. */
@@ -126,6 +141,25 @@ export const hasInk = (doc: InkDoc): boolean => doc.pages.some((p) => p.length >
 
 /** An id for a new shape, unique on its page for any number of shapes a person draws. */
 const newId = (): string => Math.random().toString(36).slice(2, 10);
+
+/** A filled dot where lines meet: the Junction tool's icon. */
+function JunctionIcon(): ReactElement {
+  return (
+    <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true">
+      <path d="M3 12h18M12 12v9" />
+      <circle cx={12} cy={12} r={3.2} fill="currentColor" />
+    </svg>
+  );
+}
+
+/** A part's picture as an address an image can show, for the menu of parts. */
+const pictureUrl = (svg: string): string => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+
+/** The end of a line joined as `join` says, or free, at (x, y). */
+const endAt = (p: Pt, join: Join | null): InkEnd => (join === null ? { x: p[0], y: p[1] } : { x: p[0], y: p[1], to: join.to, ...(join.point === undefined ? {} : { point: join.point }) });
+
+/** What a line's end is joined to, as a join, to keep its other end off it. */
+const joinOf = (e: InkEnd): Join | null => (e.to === undefined ? null : { to: e.to, ...(e.point === undefined ? {} : { point: e.point }) });
 
 /** The dot that stands for a line width. */
 const dotStyle = (w: number): CSSProperties => ({ width: w * 1.6 + 1, height: w * 1.6 + 1 });
@@ -191,18 +225,20 @@ const wheelNotch = (e: WheelEvent): boolean => {
 /** A drag on the page that is not a stroke: moving the chosen marks, reshaping one by a handle, drawing a new shape, or a frame that chooses. */
 type Draft =
   | { kind: "move"; pointer: number; from: Pt; to: Pt; chosen: ReadonlySet<number>; collapseTo: number | null }
-  | { kind: "handle"; pointer: number; index: number; handle: Handle; from: Pt; to: Pt; join: string | null }
-  | { kind: "new"; pointer: number; tool: ShapeTool; from: Pt; to: Pt; joinA: string | null; joinB: string | null }
+  | { kind: "handle"; pointer: number; index: number; handle: Handle; from: Pt; to: Pt; join: Join | null }
+  | { kind: "new"; pointer: number; tool: ShapeTool; from: Pt; to: Pt; joinA: Join | null; joinB: Join | null }
+  | { kind: "place"; pointer: number; from: Pt; to: Pt }
   | { kind: "frame"; pointer: number; from: Pt; to: Pt; add: boolean };
 
-/** Words being typed: into the box, oval or words at `index`, or into new words not yet on the page (index null). */
+/** Words being typed: into the box, oval, words or part's label at `index`, or into new words not yet on the page (index null). */
 interface Typing {
   index: number | null;
-  mark: InkLabel | InkBox;
+  mark: InkLabel | InkBox | InkPart;
   text: string;
 }
 
-const typable = (m: InkMark | undefined): m is InkLabel | InkBox => m !== undefined && isShape(m) && (m.kind === "label" || m.kind === "box" || m.kind === "oval");
+const typable = (m: InkMark | undefined): m is InkLabel | InkBox | InkPart => m !== undefined && isShape(m) && (m.kind === "label" || m.kind === "box" || m.kind === "oval" || m.kind === "part");
+const isPart = (m: InkMark | undefined): m is InkPart => m !== undefined && isShape(m) && m.kind === "part";
 
 /** The end of a line being drawn with Shift held: on the nearest of the eight directions of a compass rose. */
 function straightened(from: Pt, x: number, y: number): Pt {
@@ -221,8 +257,7 @@ function squared(from: Pt, x: number, y: number): Pt {
 function madeShape(d: Extract<Draft, { kind: "new" }>, width: number, clicked: boolean, id: string): InkShape | null {
   if (d.tool === "line" || d.tool === "arrow") {
     if (clicked) return null;
-    const end = (p: Pt, to: string | null) => (to === null ? { x: p[0], y: p[1] } : { x: p[0], y: p[1], to });
-    return { kind: "line", id, a: end(d.from, d.joinA), b: end(d.to, d.joinB), head: d.tool === "arrow" ? "end" : "none", w: width };
+    return { kind: "line", id, a: endAt(d.from, d.joinA), b: endAt(d.to, d.joinB), head: d.tool === "arrow" ? "end" : "none", w: width };
   }
   let r = rectFrom(d.from[0], d.from[1], d.to[0], d.to[1]);
   if (clicked) {
@@ -253,10 +288,18 @@ interface WindowProps {
   zoomRef: { current: ((factor: number | null) => void) | null };
   /** Set by the window: Enter's way in, to type in the chosen box, oval or words. */
   typeRef: { current: ((index: number) => void) | null };
+  /** The problem's figure under the page, once its picture is loaded; null for a blank page. */
+  under: UnderFigure | null;
+  /** The ink the page's marks are drawn in (inkFor). */
+  colour: string;
+  /** The part the Parts tool puts on the page, and the id of its set; null when none is chosen. */
+  placing: { def: PartDef; set: string } | null;
+  /** The pictures of the set's parts. */
+  pictures: PartPictures;
 }
 
 /** The window onto one page: a canvas the window's size, redrawn from the page's marks and the view whenever either changes. */
-function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chosen, onChoose, measure, onZoom, zoomRef, typeRef }: WindowProps): ReactElement {
+function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chosen, onChoose, measure, onZoom, zoomRef, typeRef, under, colour, placing, pictures }: WindowProps): ReactElement {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const textArea = useRef<HTMLTextAreaElement>(null);
@@ -309,7 +352,7 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
   function reshaped(m: InkShape, d: Extract<Draft, { kind: "handle" }>, byId: ReadonlyMap<string, InkShape>): InkShape {
     const [x, y] = d.to;
     if (m.kind === "line" && (d.handle === "a" || d.handle === "b")) {
-      const end = d.join === null ? { x, y } : { x, y, to: d.join };
+      const end = endAt([x, y], d.join);
       return d.handle === "a" ? { ...m, a: end } : { ...m, b: end };
     }
     if (m.kind === "line" && d.handle === "bend") {
@@ -322,11 +365,21 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
     return dragged(m, d.handle, x, y);
   }
 
-  /** The page as it looks with the drag in progress. */
+  /** The part or junction the tool puts at a point, or null when the tool puts none. */
+  function placedAt(at: Pt, id: string): InkPart | InkDot | null {
+    if (tool === "dot") return { kind: "dot", id, x: Math.round(at[0] * 10) / 10, y: Math.round(at[1] * 10) / 10 };
+    return tool === "part" && placing !== null ? placedPart(placing.def, placing.set, at[0], at[1], id) : null;
+  }
+
+  /** The page as it looks with the drag in progress. A part being placed or moved already sits on the board place it would drop on. */
   function displayed(): InkMark[] {
     const d = draft.current;
     if (d === null) return marks;
-    if (d.kind === "move") return moveMarks(marks, d.chosen, d.to[0] - d.from[0], d.to[1] - d.from[1], measure);
+    if (d.kind === "move") return snapped(moveMarks(marks, d.chosen, d.to[0] - d.from[0], d.to[1] - d.from[1], measure), d.chosen);
+    if (d.kind === "place") {
+      const shape = placedAt(d.to, "placing");
+      return shape === null ? marks : snapped([...marks, shape], new Set([marks.length]));
+    }
     if (d.kind === "handle") {
       const byId = idsOf(marks);
       return marks.map((m, i) => (i === d.index && isShape(m) ? reshaped(m, d, byId) : m));
@@ -350,11 +403,35 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
     ctx.strokeStyle = blue;
     ctx.fillStyle = "#ffffff";
     ctx.lineWidth = 1.5 / s;
-    // The shapes a line being drawn or reshaped joins, outlined.
+    // While a line is drawn or its end moved, or a line tool is chosen, the parts' points a line can be joined to, as small rings.
+    const endMoving = d?.kind === "handle" && (d.handle === "a" || d.handle === "b");
+    if (tool === "line" || tool === "arrow" || endMoving) {
+      for (const m of page) {
+        if (!isPart(m)) continue;
+        for (const pt of m.points) {
+          const [px, py] = partPoint(m, pt.x, pt.y);
+          ctx.beginPath();
+          ctx.arc(px, py, 3.5 / s, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+    }
+    // What a line being drawn or reshaped joins: the point or junction it is on, as a filled dot, or the shape, outlined.
     const joins = d?.kind === "new" ? [d.joinA, d.joinB] : d?.kind === "handle" ? [d.join] : [];
-    for (const id of joins) {
-      const shape = id === null ? undefined : byId.get(id);
-      if (!joinable(shape)) continue;
+    for (const join of joins) {
+      const at = joinPoint(page, join);
+      if (at !== null) {
+        ctx.save();
+        ctx.fillStyle = blue;
+        ctx.beginPath();
+        ctx.arc(at[0], at[1], 5 / s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
+      const shape = join === null ? undefined : byId.get(join.to);
+      if (!joinable(shape) || shape.kind === "dot") continue;
       const r = areaOf(shape, measure);
       const pad = 5 / s;
       ctx.beginPath();
@@ -440,9 +517,10 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
       ctx.lineTo(INK_PAGE.width, gy);
     }
     ctx.stroke();
+    if (under !== null) drawUnder(ctx, under);
     const page = displayed();
     const erased = live.current?.erasing === true ? live.current.erased : undefined;
-    drawMarks(ctx, page, measure, erased, typingRef.current?.index ?? -1);
+    drawMarks(ctx, page, measure, erased, typingRef.current?.index ?? -1, colour, pictures);
     ctx.restore();
     ctx.strokeStyle = "rgba(20, 24, 32, 0.16)";
     ctx.lineWidth = 1 / s;
@@ -550,8 +628,8 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
     };
   }, []);
 
-  /** Opens the box words are typed in: over the box, oval or words at `index`, or for new words (index null). */
-  function startTyping(index: number | null, mark: InkLabel | InkBox): void {
+  /** Opens the box words are typed in: over the box, oval, words or part's label at `index`, or for new words (index null). */
+  function startTyping(index: number | null, mark: InkLabel | InkBox | InkPart): void {
     const t = { index, mark, text: mark.text };
     typingRef.current = t;
     setTyping(t);
@@ -700,7 +778,7 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
       if (erasing) eraseAt(x, y);
       else {
         const ctx = pageContext();
-        if (ctx) drawStroke(ctx, live.current.points, width);
+        if (ctx) drawStroke(ctx, live.current.points, width, 0, colour);
       }
       return;
     }
@@ -733,8 +811,15 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
       draft.current = { kind: "frame", pointer: e.pointerId, from: [x, y], to: [x, y], add: e.shiftKey };
       return;
     }
+    if (tool === "part" || tool === "dot") {
+      if (tool === "part" && placing === null) return;
+      onChoose([]);
+      draft.current = { kind: "place", pointer: e.pointerId, from: [x, y], to: [x, y] };
+      paint();
+      return;
+    }
     if (isShapeTool(tool)) {
-      const joinA = tool === "line" || tool === "arrow" ? (joinAt(marks, x, y, reach, measure)?.id ?? null) : null;
+      const joinA = tool === "line" || tool === "arrow" ? joinAt(marks, x, y, reach, measure) : null;
       onChoose([]);
       draft.current = { kind: "new", pointer: e.pointerId, tool, from: [x, y], to: [x, y], joinA, joinB: null };
       paint();
@@ -782,12 +867,12 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
       if (d.kind === "new") {
         const line = d.tool === "line" || d.tool === "arrow";
         d.to = !e.shiftKey ? [x, y] : line ? straightened(d.from, x, y) : d.tool === "axes" ? [x, y] : squared(d.from, x, y);
-        if (line) d.joinB = joinAt(marks, x, y, reach, measure, d.joinA ?? undefined)?.id ?? null;
+        if (line) d.joinB = joinAt(marks, x, y, reach, measure, d.joinA);
       } else {
         d.to = [x, y];
         if (d.kind === "handle" && (d.handle === "a" || d.handle === "b")) {
           const line = marks[d.index] as InkLine;
-          d.join = joinAt(marks, x, y, reach, measure, (d.handle === "a" ? line.b.to : line.a.to) ?? undefined)?.id ?? null;
+          d.join = joinAt(marks, x, y, reach, measure, joinOf(d.handle === "a" ? line.b : line.a));
         }
       }
       paint();
@@ -811,7 +896,7 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
       }
       now.points.push(x, y, ev.pressure || 0.5);
       const ctx = pageContext();
-      if (ctx) drawStroke(ctx, now.points, width, now.points.length / 3 - 1);
+      if (ctx) drawStroke(ctx, now.points, width, now.points.length / 3 - 1, colour);
     }
   }
 
@@ -836,8 +921,19 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
       }
       const far = Math.hypot(d.to[0] - d.from[0], d.to[1] - d.from[1]) * scaleOf(view.current) >= CLICK_PX;
       if (d.kind === "move") {
-        if (far) onEdit((page) => moveMarks(page, d.chosen, d.to[0] - d.from[0], d.to[1] - d.from[1], measure));
+        if (far) onEdit((page) => snapped(moveMarks(page, d.chosen, d.to[0] - d.from[0], d.to[1] - d.from[1], measure), d.chosen));
         else if (d.collapseTo !== null) onChoose([d.collapseTo]);
+      } else if (d.kind === "place") {
+        // The part or junction goes where the pointer was let go, on a board's place, or joining the lines a junction is put on; it stays
+        // chosen, so Turn and Flip work on it at once.
+        const id = newId();
+        const shape = placedAt(d.to, id);
+        if (shape !== null) {
+          const reach = GRAB_PX / scaleOf(view.current);
+          const page = onEdit((p) => (shape.kind === "dot" ? joinedAtDot([...p, shape], p.length, reach, measure, newId) : snapped([...p, shape], new Set([p.length]))));
+          const index = page.findIndex((m) => isShape(m) && m.id === id);
+          if (index >= 0) onChoose([index]);
+        }
       } else if (d.kind === "handle") {
         if (far) {
           const byId = idsOf(marks);
@@ -888,11 +984,25 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
     const s = scaleOf(v);
     const m = t.mark;
     if (m.kind === "label") return { left: v.x + m.x * s, top: v.y + m.y * s, fontSize: LABEL_SIZE * s, minWidth: LABEL_SIZE * s };
+    if (m.kind === "part") {
+      // Where the label will stand for the words typed so far (or for one letter, before any is typed).
+      const place = partLabelPlace({ ...m, text: t.text.trim() === "" ? "M" : t.text }, measure);
+      const r = place?.rect ?? areaOf(m, measure);
+      if (place?.align === "left") return { left: v.x + r.x * s, top: v.y + r.y * s, fontSize: PART_TEXT_SIZE * s, minWidth: PART_TEXT_SIZE * s };
+      const w = Math.max(r.w + PART_TEXT_SIZE, 300) * s;
+      return { left: v.x + (r.x + r.w / 2) * s - w / 2, top: v.y + (r.y + r.h / 2) * s, width: w, fontSize: PART_TEXT_SIZE * s };
+    }
     const r = areaOf(m, measure);
     // Two pixels more than the words may take on the page, for the caret a text field keeps room for at a line's end, so a line that just
     // fits on the page also fits while it is typed.
     const w = textWidthOf(m) * s + 2;
     return { left: v.x + (r.x + r.w / 2) * s - w / 2, top: v.y + (r.y + r.h / 2) * s, width: w, fontSize: BOX_TEXT_SIZE * s };
+  }
+
+  /** Whether typed words line up from their left (words on the page, or a label beside a standing part) rather than centred. */
+  function typingWords(t: Typing): boolean {
+    if (t.mark.kind === "label") return true;
+    return t.mark.kind === "part" && partLabelPlace({ ...t.mark, text: "M" }, measure)?.align === "left";
   }
 
   const cursor = spaceHeld || moving.current !== null ? "moving" : hover !== "" ? hover : tool;
@@ -914,10 +1024,10 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
       {typing !== null && (
         <textarea
           ref={textArea}
-          className={`ink-typing ${typing.mark.kind === "label" ? "words" : "in-shape"}`}
-          style={{ ...typingPlace(typing), color: INK_COLOUR }}
+          className={`ink-typing ${typingWords(typing) ? "words" : "in-shape"}`}
+          style={{ ...typingPlace(typing), color: colour }}
           value={typing.text}
-          aria-label={typing.mark.kind === "label" ? "Words on the page" : `Words in the ${typing.mark.kind}`}
+          aria-label={typing.mark.kind === "label" ? "Words on the page" : typing.mark.kind === "part" ? `The label of the ${typing.mark.name.toLowerCase()}` : `Words in the ${typing.mark.kind}`}
           spellCheck={false}
           rows={1}
           onChange={(e) => {
@@ -941,21 +1051,91 @@ function PageWindow({ marks, tool, width, disabled, penSeen, onPen, onEdit, chos
   );
 }
 
+/** One of the problem's drawn figures, which a page can be drawn over. */
+export interface PadFigure {
+  id: string;
+  shows: string;
+  svg: string;
+}
+
 interface Props {
   initial: InkDoc;
   disabled: boolean;
   /** Every change, as the whole document. */
   onChange: (doc: InkDoc) => void;
+  /** The problem's drawn figures: a page can be added over each, and a page over one draws it under the learner's ink. */
+  figures?: readonly PadFigure[];
+  /** One page only, with no way to turn, add or remove pages: the pad of a drawn final answer. */
+  single?: boolean;
+  /** Puts the page on screen into Final answer; with it the pad shows a Use as final answer button. */
+  onUseAsFinal?: ((sheet: InkSheet) => void) | undefined;
+  /** The problem's set of parts, which adds Parts and Junction to the tool bar; null or absent for none. */
+  partSet?: PartSet | null;
+  /** The pictures of the set's parts (usePartPictures). */
+  pictures?: PartPictures;
+  /** A drawn final answer whose box has a notation: the pad's foot offers to type the drawing in it instead ("FEN"). */
+  typeIn?: { label: string; onPress: () => void } | undefined;
 }
 
+/** The pictures of a set's parts, loaded to draw on the page and in the pictures the judge reads; none until they have loaded. */
+export function usePartPictures(set: PartSet | null): PartPictures {
+  const [pictures, setPictures] = useState<PartPictures>(() => noPartPictures);
+  const key = set === null ? "" : `${set.id}:${set.parts.length}`;
+  useEffect(() => {
+    let current = true;
+    if (set === null) {
+      setPictures(() => noPartPictures);
+      return;
+    }
+    void loadPartPictures([set]).then((loaded) => {
+      if (current) setPictures(() => loaded);
+    });
+    return () => {
+      current = false;
+    };
+    // The pictures are loaded again only when the set changes, not at every drawing of the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return pictures;
+}
+
+/** The pictures of the problem's figures, loaded to draw under pages, by their marks' ids; a figure is there once its picture has loaded. */
+export function useUnderFigures(figures: readonly PadFigure[]): ReadonlyMap<string, UnderFigure> {
+  const [loaded, setLoaded] = useState<ReadonlyMap<string, UnderFigure>>(new Map());
+  const key = figures.map((f) => `${f.id}:${f.svg.length}`).join(",");
+  useEffect(() => {
+    let current = true;
+    void Promise.all(figures.map(async (f) => [f.id, await loadUnderFigure(f.svg)] as const)).then((pairs) => {
+      if (!current) return;
+      setLoaded(new Map(pairs.filter((p): p is readonly [string, UnderFigure] => p[1] !== null)));
+    });
+    return () => {
+      current = false;
+    };
+    // The figures are read again only when one changes, not at every drawing of the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return loaded;
+}
+
+/** A figure's name in the menu of figures a page can be drawn over: its place, and what it shows, cut short. */
+const figureName = (f: PadFigure, i: number): string => `Figure ${i + 1}${f.shows.trim() === "" ? "" : `: ${f.shows.trim().length > 60 ? `${f.shows.trim().slice(0, 57)}…` : f.shows.trim()}`}`;
+
 /** The pad: the tool bar (tools, shapes, line width, Undo and Redo), then the window onto the page, then the pages. */
-export function InkPad({ initial, disabled, onChange }: Props): ReactElement {
+export function InkPad({ initial, disabled, onChange, figures = [], single = false, onUseAsFinal, partSet = null, pictures = noPartPictures, typeIn }: Props): ReactElement {
   const history = useHistory(initial.pages.length === 0 ? emptyInk() : initial, onChange);
   const { doc } = history;
+  const underFigures = useUnderFigures(figures);
+  const [figureMenu, setFigureMenu] = useState(false);
+  const figureButton = useRef<HTMLButtonElement>(null);
   const [tool, setToolState] = useState<Tool>("pen");
   const [width, setWidth] = useState<number>(MEDIUM);
   const [widthOpen, setWidthOpen] = useState(false);
   const widthButton = useRef<HTMLButtonElement>(null);
+  const parts = partSet !== null && partSet.parts.length > 0 ? partSet : null;
+  const [placing, setPlacing] = useState<PartDef | null>(null);
+  const [partMenu, setPartMenu] = useState(false);
+  const partButton = useRef<HTMLButtonElement>(null);
   const [penSeen, setPenSeen] = useState(false);
   const [shown, setShown] = useState(0);
   const [chosen, setChosen] = useState<number[]>([]);
@@ -979,6 +1159,14 @@ export function InkPad({ initial, disabled, onChange }: Props): ReactElement {
   const page = Math.min(shown, doc.pages.length - 1);
   const marks = doc.pages[page] ?? [];
   const total = doc.pages.length;
+  const underId = underOf(doc, page);
+
+  /** Adds a page at the end, blank or over one of the problem's figures, and turns to it. */
+  function addPage(under: string | null): void {
+    history.commit(withPageAdded(history.current.current, under));
+    setFigureMenu(false);
+    turnTo(total);
+  }
 
   /** Changes the page on screen, from the newest document, as one step; returns the page after the change. */
   function edit(change: (marks: InkMark[]) => InkMark[]): InkMark[] {
@@ -1001,8 +1189,15 @@ export function InkPad({ initial, disabled, onChange }: Props): ReactElement {
     setWidthOpen(false);
     if (chosen.length > 0) {
       const picked = new Set(chosen);
-      edit((page) => page.map((m, i) => (!picked.has(i) || (isShape(m) && m.kind === "label") ? m : { ...m, w })));
+      edit((page) => page.map((m, i) => (!picked.has(i) || (isShape(m) && (m.kind === "label" || m.kind === "part" || m.kind === "dot")) ? m : { ...m, w })));
     } else if (!usesWidth(tool)) setTool("pen");
+  }
+
+  /** The chosen parts, turned a quarter clockwise or mirrored, as one step. */
+  const chosenParts = chosen.filter((i) => isPart(marks[i]));
+  function changeParts(change: (p: InkPart) => InkPart): void {
+    const picked = new Set(chosenParts);
+    edit((page) => page.map((m, i) => (picked.has(i) && isPart(m) ? change(m) : m)));
   }
 
   function turnTo(index: number): void {
@@ -1033,7 +1228,8 @@ export function InkPad({ initial, disabled, onChange }: Props): ReactElement {
       const picked = new Set(chosen);
       edit((page) => page.filter((_, i) => !picked.has(i)));
       setChosen([]);
-    } else if (e.key === "Escape" && chosen.length > 0) setChosen([]);
+    } else if (!ctrl && key === "r" && chosenParts.length > 0) changeParts(turnedPart);
+    else if (e.key === "Escape" && chosen.length > 0) setChosen([]);
     else if (e.key === "Enter" && chosen.length === 1 && typable(marks[chosen[0] as number])) typeRef.current?.(chosen[0] as number);
     else return;
     e.preventDefault();
@@ -1083,6 +1279,56 @@ export function InkPad({ initial, disabled, onChange }: Props): ReactElement {
             </Popover>
           )}
         </div>
+        {parts !== null && (
+          <div className="ink-group" role="group" aria-label="Parts">
+            <button
+              ref={partButton}
+              type="button"
+              className="ink-icon ink-width-pick"
+              aria-haspopup="menu"
+              aria-expanded={partMenu}
+              aria-pressed={tool === "part"}
+              aria-label={tool === "part" && placing !== null ? `Parts: ${placing.name}` : "Parts"}
+              title={tool === "part" && placing !== null ? `Parts: ${placing.name}` : `Parts: ${parts.name}`}
+              disabled={disabled}
+              onClick={() => setPartMenu(!partMenu)}
+            >
+              <Shapes {...ICON} />
+              <ChevronDown size={13} aria-hidden="true" />
+            </button>
+            {partMenu && (
+              <Popover anchor={partButton} onClose={() => setPartMenu(false)} className="pop-menu ink-part-menu" label={parts.name} role="menu">
+                {parts.parts.map((part) => (
+                  <button
+                    key={part.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={tool === "part" && placing?.id === part.id}
+                    onClick={() => {
+                      setPlacing(part);
+                      setTool("part");
+                      setPartMenu(false);
+                    }}
+                  >
+                    <span className="ink-part-thumb" aria-hidden="true">
+                      <img src={pictureUrl(part.svg)} alt="" />
+                    </span>
+                    {part.name}
+                  </button>
+                ))}
+              </Popover>
+            )}
+            <button type="button" className="ink-icon" aria-pressed={tool === "dot"} aria-label="Junction" title="Junction: joins the lines that meet where it is put" disabled={disabled} onClick={() => setTool("dot")}>
+              <JunctionIcon />
+            </button>
+            <button type="button" className="ink-icon" aria-label="Turn" title="Turn the chosen part a quarter clockwise (R)" disabled={disabled || chosenParts.length === 0} onClick={() => changeParts(turnedPart)}>
+              <RotateCw {...ICON} />
+            </button>
+            <button type="button" className="ink-icon" aria-label="Flip" title="Mirror the chosen part left to right" disabled={disabled || chosenParts.length === 0} onClick={() => changeParts(flippedPart)}>
+              <FlipHorizontal2 {...ICON} />
+            </button>
+          </div>
+        )}
         <div className="ink-group">
           <button type="button" className="ink-icon" disabled={disabled || !history.canUndo} onClick={undo} title="Undo (Ctrl+Z)" aria-label="Undo">
             <Undo size={17} aria-hidden="true" />
@@ -1094,7 +1340,7 @@ export function InkPad({ initial, disabled, onChange }: Props): ReactElement {
         <HelpTip
           label="How the drawing tools work"
           place="below-end"
-          tip="A line or an arrow that starts or ends on a box, an oval or words stays joined to it when it moves, and the dot in a chosen line's middle bends it. Double-click a box, an oval or words to change the words; Shift keeps a line straight and a box square."
+          tip={`A line or an arrow that starts or ends on a box, an oval or words stays joined to it when it moves, and the dot in a chosen line's middle bends it. Double-click a box, an oval or words to change the words; Shift keeps a line straight and a box square.${parts === null ? "" : " A line that ends on a part is joined to the part's nearest point, and stays on it when the part moves or turns. A junction put on a line joins the lines that meet there; lines that only cross are not joined. Double-click a part to give it a label or a value."}`}
         />
       </div>
       <div className="ink-stage">
@@ -1113,6 +1359,10 @@ export function InkPad({ initial, disabled, onChange }: Props): ReactElement {
           onZoom={setZoom}
           zoomRef={zoomRef}
           typeRef={typeRef}
+          under={underId === null ? null : (underFigures.get(underId) ?? null)}
+          colour={inkFor(underId)}
+          placing={parts !== null && placing !== null ? { def: placing, set: parts.id } : null}
+          pictures={pictures}
         />
         <div className="ink-zoom" role="group" aria-label="Zoom">
           <HelpTip label="How to zoom and move the page" place="above-end" tip="Mouse: the wheel zooms, and dragging with Space held moves the page. Touch: pinch to zoom, and two fingers move the page." />
@@ -1128,6 +1378,12 @@ export function InkPad({ initial, disabled, onChange }: Props): ReactElement {
         </div>
       </div>
       <div className="ink-foot">
+        {single && typeIn !== undefined && (
+          <button type="button" className="ink-tool" disabled={disabled} onClick={typeIn.onPress}>
+            <Keyboard size={16} aria-hidden="true" /> Type it in {typeIn.label}
+          </button>
+        )}
+        {!single && (
         <span className="ink-turn" role="group" aria-label="Pages">
           <button type="button" className="ink-icon" disabled={page === 0} onClick={() => turnTo(page - 1)} title="The page before" aria-label="The page before">
             <ChevronLeft size={18} aria-hidden="true" />
@@ -1138,19 +1394,42 @@ export function InkPad({ initial, disabled, onChange }: Props): ReactElement {
           <button type="button" className="ink-icon" disabled={page === total - 1} onClick={() => turnTo(page + 1)} title="The next page" aria-label="The next page">
             <ChevronRight size={18} aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            className="ink-tool"
-            disabled={disabled}
-            onClick={() => {
-              history.commit({ ...history.current.current, pages: [...history.current.current.pages, []] });
-              turnTo(total);
-            }}
-          >
+          <button type="button" className="ink-tool" disabled={disabled} onClick={() => addPage(null)}>
             <Plus size={16} aria-hidden="true" /> Add a page
           </button>
+          {figures.length > 0 && (
+            <>
+              <button
+                ref={figureButton}
+                type="button"
+                className="ink-tool"
+                disabled={disabled}
+                aria-haspopup={figures.length > 1 ? "menu" : undefined}
+                aria-expanded={figures.length > 1 ? figureMenu : undefined}
+                title={figures.length === 1 ? "Adds a page with the problem's figure on it, to draw over" : "Adds a page with one of the problem's figures on it, to draw over"}
+                onClick={() => (figures.length === 1 ? addPage((figures[0] as PadFigure).id) : setFigureMenu(!figureMenu))}
+              >
+                <ImageIcon size={16} aria-hidden="true" /> Draw on {figures.length === 1 ? "the figure" : "a figure"}
+              </button>
+              {figureMenu && (
+                <Popover anchor={figureButton} onClose={() => setFigureMenu(false)} className="pop-menu" label="Draw on a figure" role="menu">
+                  {figures.map((f, i) => (
+                    <button key={f.id} type="button" role="menuitem" onClick={() => addPage(f.id)}>
+                      {figureName(f, i)}
+                    </button>
+                  ))}
+                </Popover>
+              )}
+            </>
+          )}
         </span>
+        )}
         <span className="ink-page-actions">
+          {onUseAsFinal !== undefined && (
+            <button type="button" className="ink-page-link ink-take-final" disabled={disabled || marks.length === 0} title="Puts this page into Final answer" onClick={() => onUseAsFinal({ marks, under: underId })}>
+              <Goal size={15} aria-hidden="true" /> Use as final answer
+            </button>
+          )}
           <button
             type="button"
             className="ink-page-link"
@@ -1162,14 +1441,13 @@ export function InkPad({ initial, disabled, onChange }: Props): ReactElement {
           >
             Clear page
           </button>
-          {total > 1 && (
+          {!single && total > 1 && (
             <button
               type="button"
               className="ink-page-link"
               disabled={disabled}
               onClick={() => {
-                const now = history.current.current;
-                history.commit({ ...now, pages: now.pages.filter((_, i) => i !== page) });
+                history.commit(withPageRemoved(history.current.current, page));
                 turnTo(Math.max(0, page - 1));
               }}
             >

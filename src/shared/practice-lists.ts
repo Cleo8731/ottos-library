@@ -113,6 +113,11 @@ export interface ItemContent {
    * which then come first; no group is ever left out. Absent or null when the usual order serves, and in an item written before the field.
    */
   symbols?: string[] | null;
+  /**
+   * For an item done in the app: the id of the set of parts its drawings use (part-sets.ts; core/parts/store.ts), which adds them to the
+   * drawing pad. Absent or null for an item whose drawings need none, and in an item written before the field.
+   */
+  partSet?: string | null;
   code: CodeParts | null;
   /** For an item that is, or is modelled on, a problem of the user's own files: where it came from. Absent in an item written before practice files. */
   source?: ItemSource | null;
@@ -129,7 +134,7 @@ export interface ItemContent {
 }
 
 /** The kinds of final answer an item can ask for (fair judging, the user, 2026-12-18). */
-export const ANSWER_KINDS = ["text", "number", "quantity", "values_in_order", "values_any_order", "expression", "matrix", "table", "meaning"] as const;
+export const ANSWER_KINDS = ["text", "number", "quantity", "values_in_order", "values_any_order", "expression", "matrix", "table", "meaning", "drawing"] as const;
 export type AnswerKindName = (typeof ANSWER_KINDS)[number];
 
 /** What an item's final answer is, in the item writer's words: its kind, whether other answers are right too, and the form asked for. */
@@ -152,6 +157,7 @@ export const ANSWER_KIND_WORDS: Record<AnswerKindName, string> = {
   matrix: "a matrix, each entry in its place",
   table: "a table, each cell in its place",
   meaning: "a short answer judged by its meaning",
+  drawing: "a drawing, right by what it shows",
 };
 
 /** Whether an outside item's answer is code (the report then asks for code); an item that does not say counts as code. */

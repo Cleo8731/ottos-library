@@ -99,8 +99,8 @@ test("a line's end joins the smallest shape it is dropped in, but never the shap
   const big = box("big", 0, 0, "", 600, 600);
   const small = box("small", 100, 100, "", 120, 60);
   const page = [small, big];
-  assert.equal(joinAt(page, 150, 130, 4, measure)?.id, "small");
-  assert.equal(joinAt(page, 150, 130, 4, measure, "small")?.id, "big");
+  assert.equal(joinAt(page, 150, 130, 4, measure)?.to, "small");
+  assert.equal(joinAt(page, 150, 130, 4, measure, { to: "small" })?.to, "big");
   assert.equal(joinAt(page, 900, 900, 4, measure), null);
 });
 

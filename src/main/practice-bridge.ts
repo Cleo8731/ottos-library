@@ -126,6 +126,8 @@ export function registerPracticeBridge(
     onChange: practiceChanged,
     // A backup after a finished item, as after a lesson (PD-34).
     onFinished: () => backupAfter("practice item finished"),
+    // A drawing typed in its box's notation is drawn in the figures' drawing tools.
+    ...(figures === undefined ? {} : { notations: figures }),
   });
   // The probing conversation and the re-teach (PD-30): the same job as Review's, about one item. They follow the user's press, so the usage stop does not hold them.
   const conversations = new PracticeConversations({
@@ -379,6 +381,13 @@ export function registerPracticeBridge(
   ipcMain.handle(ICH.savePracticeInkPages, (_e, itemId: unknown, pages: unknown) =>
     isId(itemId) && Array.isArray(pages) && pages.every((p) => p instanceof Uint8Array) ? doing.saveInkPages(itemId, pages as Uint8Array[]) : unread,
   );
+  ipcMain.handle(ICH.savePracticeAnswerPicture, (_e, itemId: unknown, picture: unknown) =>
+    isId(itemId) && (picture === null || picture instanceof Uint8Array) ? doing.saveAnswerPicture(itemId, picture) : unread,
+  );
+  ipcMain.handle(ICH.drawPracticeNotation, (_e, itemId: unknown, text: unknown) =>
+    isId(itemId) && typeof text === "string" ? doing.drawNotation(itemId, text) : { ok: false, reason: "That could not be read.", unavailable: false },
+  );
+  ipcMain.handle(ICH.savePracticeTypedPicture, (_e, itemId: unknown) => (isId(itemId) ? doing.saveTypedPicture(itemId) : unread));
   ipcMain.handle(ICH.getPracticeFigure, (_e, itemId: unknown) => (isId(itemId) ? doing.figureData(itemId) : null));
   ipcMain.handle(ICH.removePracticeImage, (_e, itemId: unknown, imageId: unknown) => (isId(itemId) && isId(imageId) ? doing.removeImage(itemId, imageId) : unread));
   ipcMain.handle(ICH.getPracticeImage, (_e, itemId: unknown, imageId: unknown) => (isId(itemId) && isId(imageId) ? doing.imageData(itemId, imageId) : null));

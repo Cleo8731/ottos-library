@@ -1734,4 +1734,22 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE practice_work ADD COLUMN final_record TEXT;
     `,
   },
+  {
+    version: 58,
+    name: "Sets of parts for the drawing pad",
+    sql: `
+      -- The parts of a subject's drawings (a circuit's symbols, a chess board and its pieces), each with its picture and the named points
+      -- a wire is joined to, made once when a problem first names its kind of drawing and used by every later problem that names it (the
+      -- user, 2026-12-18; shared/part-sets.ts). name_key is the name in lowercase with single spaces; parts is the list of parts as JSON.
+      CREATE TABLE part_sets (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL UNIQUE,
+        parts TEXT NOT NULL,
+        made_by TEXT,
+        made_effort TEXT,
+        made_at TEXT NOT NULL
+      );
+    `,
+  },
 ];

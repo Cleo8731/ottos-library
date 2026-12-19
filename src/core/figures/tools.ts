@@ -45,6 +45,14 @@ export const MORE_DEBIAN_PACKAGES = [
   "texlive-fonts-extra",
 ] as const;
 
+/**
+ * The Debian packages that draw a learner's typed notation (notations/draw.ts): graphviz for DOT, abcm2ps for ABC, Open Babel for SMILES.
+ * Each is brought the first time a notation needs it, with no ask, as a figure's package is. They hold programs, not TeX files, so they
+ * stand apart from the list above, which a missing TeX file is looked up in. The three take 63 MB on disk, by Debian's installer
+ * (2026-12-18).
+ */
+export const NOTATION_PACKAGES = ["graphviz", "abcm2ps", "openbabel"] as const;
+
 /** The recipe, fixed text. `--no-install-recommends` leaves out the packages' manuals, which are larger than the packages. */
 export function figureToolsDockerfile(): string {
   return [

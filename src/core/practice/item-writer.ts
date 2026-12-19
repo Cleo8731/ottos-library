@@ -29,6 +29,9 @@ import type { ItemSpec } from "../../shared/practice.ts";
 import { keyAnswer, splitQuantity, type StructuredEditor } from "../../shared/answer-record.ts";
 import { onlyMatrixCells } from "../../shared/final-answer.ts";
 import { SYMBOL_GROUP_NAMES } from "../../shared/symbols.ts";
+import { partSetNames } from "../parts/store.ts";
+import { NOTATION_NAMES } from "../../shared/notations.ts";
+import type { PartSet } from "../../shared/part-sets.ts";
 import { ANSWER_KINDS, type AnswerKindName, type Basis, type CodeParts, type ItemContent, type ItemSource } from "../../shared/practice-lists.ts";
 import { compareFinal, isNumericKey } from "./answer-key.ts";
 import { fileSourcesOf, fromText, whereInFile } from "./files-store.ts";
@@ -45,6 +48,7 @@ import { itemFigures } from "../../shared/figures.ts";
 import { FIGURE_HOW, NO_FIGURES, askProblems, figureAsksSchema, figuresSection, marksIn, textsIn, type FigureChoices } from "../figures/asks.ts";
 import type { TextFigures } from "../figures/figures.ts";
 import type { KeptText } from "../figures/kept.ts";
+import { figureMarks } from "../../shared/figures.ts";
 
 // ---- What the writer hands back ---------------------------------------------------------------------
 
@@ -62,6 +66,21 @@ const answerEditorSchema = z
   .discriminatedUnion("kind", [
     z.object({ kind: z.literal("text") }).describe("The plain box of several lines, with symbols, formulas and tables: for a word, a name, words, an answer of formulas and words together, or any answer the other boxes do not fit."),
     z.object({ kind: z.literal("formula") }).describe("The formula box, where one formula is built as it is drawn: for an answer that is one expression or one equation."),
+    z
+      .object({
+        kind: z.literal("drawing"),
+        on: z
+          .string()
+          .regex(/^f\d+$/)
+          .nullable()
+          .describe("When the answer is drawn over one of the problem's figures (marked up, completed, labelled): that figure's id, as its mark in the statement writes it, such as f1. Otherwise null: a blank page."),
+        notation: z
+          .enum(NOTATION_NAMES)
+          .nullable()
+          .default(null)
+          .describe("A standard text notation the field writes such a drawing in, which the learner may type the drawing in instead of drawing it: fen (a chess position), smiles (a molecule), abc (a tune in staff notation), dot (a graph of nodes and edges), netlist (a circuit). Null when there is none."),
+      })
+      .describe("A drawing, on a page of the app's pad or as a photo of paper: for an answer that is a sketch, a graph, a diagram, or one of the problem's figures marked up."),
     z
       .object({
         kind: z.literal("number"),
@@ -115,7 +134,7 @@ export const itemOutputSchema = z.object({
     .describe("When the item's checks include answer_key: the complete answer as plain strings in the form the problem asks for, which the app compares with the user's answer. Several entries are all required: in any order, except in a values box whose order is in_order, where they are in that order. Never list other spellings or forms of one answer as separate entries. Otherwise null."),
   answerKind: z
     .object({
-      kind: z.enum(ANSWER_KINDS).describe("What the key is: number (a value with no unit typed: 0.25, 1/4, -3), quantity (a value typed with its unit: 18 km/h), text (a word, name, symbol or short exact answer: Co), expression (a formula or equation: x^2 + 2x), values_in_order (values that keep their order: a point (2, 3), a sequence; one entry in the text box, one entry for each value in a values box), values_any_order (several entries, all needed, in any order), matrix (a matrix, its entries in their places), table (a table, its cells in their places), or meaning (a short answer in words, right by what it says)."),
+      kind: z.enum(ANSWER_KINDS).describe("What the key is: number (a value with no unit typed: 0.25, 1/4, -3), quantity (a value typed with its unit: 18 km/h), text (a word, name, symbol or short exact answer: Co), expression (a formula or equation: x^2 + 2x), values_in_order (values that keep their order: a point (2, 3), a sequence; one entry in the text box, one entry for each value in a values box), values_any_order (several entries, all needed, in any order), matrix (a matrix, its entries in their places), table (a table, its cells in their places), meaning (a short answer in words, right by what it says), or drawing (a drawing, right by what it shows)."),
       several: z.boolean().describe("True only when the problem has more than one right answer and the key is one of them (\"Give one prime number between 10 and 20\"). False when the key is the only right answer."),
       form: text.nullable().describe("The form the statement asks the answer in, in a few words (\"a decimal rounded to 3 decimal places\", \"in metres per second, as a number only\", \"expanded\"); null when any correct form of the answer is right."),
     })
@@ -133,6 +152,14 @@ export const itemOutputSchema = z.object({
     .nullable()
     .default(null)
     .describe("When the item is done in the app (typed, or on paper): the groups of the app's Symbols picker the learner needs for this problem's working or answer, most needed first; they then come first in the picker, and every other group stays. Null when the usual order serves, and for every other item."),
+  parts: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .nullable()
+    .default(null)
+    .describe("Only with the drawing box, when the drawing is built from a field's standard symbols or pieces (a circuit, a position on a chess board): the set of parts the learner draws with. One of the app's sets by its exact name when one fits; otherwise the kind of set in a few words (\"Circuit symbols\", \"Chess board and pieces\"), which the app then makes. Null for a free drawing (a sketch, a graph, a figure marked up), and for every other item."),
   showWork: text
     .nullable()
     .default(null)
@@ -361,8 +388,9 @@ function answerKindProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   if (!asksFinal(ctx.spec)) return [];
   if (out.answerKind == null) return ["answerKind: this item asks for a final answer, so say what kind of answer the key is, whether other answers are right too, and the form asked for."];
   const entries = out.answerKey?.length ?? 0;
-  // A values box takes one entry for each value, in order or not; editorProblems holds its kind to its order.
-  if (out.answerEditor?.kind === "values") return [];
+  // A values box takes one entry for each value, in order or not; editorProblems holds its kind to its order. A drawing's key is the
+  // things a right drawing shows, one entry each, and editorProblems holds its kind to drawing.
+  if (out.answerEditor?.kind === "values" || out.answerEditor?.kind === "drawing") return [];
   if (entries > 1 && out.answerKind.kind !== "values_any_order") return [`answerKind: the key has ${entries} entries, which means every one is needed, in any order, so its kind is values_any_order. For values in a set order, give one entry, such as (2, 3).`];
   if (entries === 1 && out.answerKind.kind === "values_any_order") return ["answerKind: values_any_order is for a key of several entries, one for each value. Give each value as an entry of its own, or use another kind."];
   return [];
@@ -421,6 +449,7 @@ function keyShapeLine(editor: StructuredEditor): string {
     return `answerKey: a list of values takes one entry for each value${places === null ? "" : `, ${places} in all`}${editor.order === "in_order" ? ", in their order" : ""}.`;
   }
   if (editor.kind === "formula") return "answerKey: a formula box takes one entry, the formula in LaTeX between $ signs and nothing else (\"$x^2 - 4x + 4$\").";
+  if (editor.kind === "drawing") return "answerKey: a drawing takes its key in words, one entry for each thing a right drawing must show (\"a parabola opening upward\", \"its vertex at (1, -2)\").";
   const fixed = editor.given !== null ? `${editor.given.length} by ${editor.given[0]?.length ?? 0}` : editor.rows !== null && editor.columns !== null ? `${editor.rows} by ${editor.columns}` : null;
   if (editor.look === "matrix") return `answerKey: a matrix box takes one entry, the matrix in LaTeX and nothing else (a bmatrix, or an array with | for a dividing line)${fixed === null ? "" : `, ${fixed}`}${editor.divider === null ? "" : `, with its line after column ${editor.divider}`}.`;
   return `answerKey: a table box takes one entry, the table as a block of rows between a \`\`\`table fence and a closing \`\`\` fence${editor.headings === null ? "" : ", its first row the headings the box gives, under them a row of dashes"}${fixed === null ? "" : `, its body ${fixed}`}.`;
@@ -435,6 +464,8 @@ function keyShapeLine(editor: StructuredEditor): string {
  */
 function editorProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   const editor = out.answerEditor ?? null;
+  if (out.parts != null && editor?.kind !== "drawing") return ["parts: a set of parts is only for the drawing box, so parts is null."];
+  if (out.answerKind?.kind === "drawing" && editor?.kind !== "drawing") return ["answerEditor: an answer of the kind drawing is handed in as a drawing, so answerEditor is the drawing box (kind drawing)."];
   if (editor === null || editor.kind === "text") return [];
   if (!asksFinal(ctx.spec)) return ["answerEditor: this item asks for no final answer, so answerEditor must be null."];
   const problems: string[] = [];
@@ -458,6 +489,14 @@ function editorProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
     if (kind !== null && kind !== want) problems.push(`answerKind: a list of values with order ${editor.order} is of the kind ${want}.`);
   } else if (editor.kind === "formula") {
     if (kind !== null && kind !== "expression") problems.push("answerKind: the formula box holds an expression or an equation, so its kind is expression.");
+  } else if (editor.kind === "drawing") {
+    if (kind !== null && kind !== "drawing") problems.push("answerKind: the drawing box holds a drawing, so its kind is drawing.");
+    if (editor.on !== null && !figureMarks(statement).some((m) => m.id === editor.on)) problems.push(`answerEditor.on: the statement has no figure marked figure:${editor.on}. Give the id of the figure the answer is drawn over as its mark in the statement writes it, or null for a blank page.`);
+    // A drawing over the problem's figure is marked on that figure, which a typed notation cannot do.
+    if (editor.on !== null && editor.notation != null) problems.push("answerEditor.notation: an answer drawn over one of the problem's figures is drawn on it, so notation is null.");
+    // A drawing's key is words, which code cannot hold a drawing to: only that there is one is checked.
+    if ((out.answerKey ?? []).every((k) => k.trim() === "")) problems.push(keyShapeLine(editor));
+    return problems;
   } else {
     if (editor.look === "matrix" && editor.headings !== null) problems.push("answerEditor.headings: a matrix has no headings, so headings is null.");
     if (editor.look === "table" && editor.divider !== null) problems.push("answerEditor.divider: only a matrix has a dividing line, so divider is null.");
@@ -594,6 +633,8 @@ export interface PracticeWriterInput {
   codeLanguage: string | null;
   /** The problem's own page must be read with read_page (an outside problem the app can read). */
   readFrom: string | null;
+  /** The names of the sets of parts the app keeps for drawn answers (core/parts). Absent in an item stored before sets of parts. */
+  partSets?: string[];
 }
 
 export const PRACTICE_WRITER_BRIEF = `You are the item writer in a personal study app. You write one practice item for one skill, from the notes you are given, and give it to the app by calling the write_practice_item tool once. A practice item is one problem the learner works on to learn to use an idea. The learner may spend half an hour on it, so they must be able to solve it from what they are given, and every answer you give must be right.
@@ -646,13 +687,14 @@ Do this as you write. The learner gets the finished problem and the worked refer
 - For an item that asks for a final answer, answerEditor is the box the learner gives it in. Choose the one that fits what the problem asks for:
   - text: the plain box of several lines, with symbols, formulas and tables. For a word, a name, a sentence, an answer of formulas and words together, or any answer the other boxes do not fit.
   - formula: the formula box, where one formula is built as it is drawn. For an answer that is one expression or one equation (answerKind expression). It opens empty.
+  - drawing: a drawing, on a page of the app's pad or as a photo of paper. For an answer that is a sketch, a graph, a diagram, or one of the problem's figures marked up (answerKind drawing). on: when the problem asks the learner to draw on one of its figures (to mark, complete or label it), that figure's id from its mark in the statement (f1), and the page opens with the figure on it; otherwise null, a blank page. Draw such a figure as one of the problem's figures, without what the learner must add. parts: when the drawing is built from a field's standard symbols or pieces (a circuit diagram, a position on a chess board), the set of parts the learner draws with, which the pad then offers, each with the points lines join to: one of the app's sets by its exact name when one fits, otherwise the kind of set in a few words, and the app makes it. Name the field's whole kind of drawing, never only what your answer uses: the learner chooses the parts. Null for a free drawing. notation: when the field also writes such a drawing in a standard text notation that a learner of the subject may know (fen for a chess position, smiles for a molecule, abc for a tune in staff notation, dot for a graph of nodes and edges, netlist for a circuit), name it: the learner may then type the drawing instead of drawing it, and the app draws what they type. It is only a way in for a learner who knows the notation: never write the statement or the hand-in line so that the notation is needed or named, and keep answerKey in words. Null when the field has no such notation, or the drawing is over one of the problem's figures.
   - number: one number. unit: none for a number with no unit; learner when the learner gives the unit, in a box of its own after the number; given when the statement states the unit the answer is in (givenUnit, written exactly as the statement writes it), which then stands after the box.
   - values: several values, one box each. order: in_order when each value has its place, any_order when the order does not matter. count: how many, only when the statement says. labels: the name of each place, only when the statement names them (x, y, z).
   - grid: a matrix or a table. rows and columns: only when the statement states the size or gives the cells to complete. divider: the column after which a matrix the statement gives has its dividing line. headings: a table's column headings, only when the statement gives them. given: the cells of a matrix or table the statement gives to complete, "" for each cell the learner fills.
 - The box prepares only what the problem gives. What the learner must find (a size, how many answers there are, a unit, headings, the shape of the answer) they set themselves. So never give a size, a count, names, a unit, headings or cells that the statement does not give, even when your key has them: the empty box must look the same whatever the key is. "Write the augmented matrix of this system" gives no size: the learner finds it, so rows and columns are null.
 - On a disguised or mixed rung, choose the box from what the problem asks for, never from the method: a grid only when the problem asks for a matrix or a table itself.
 - For an item done in the app (typed, or on paper), symbols names the groups of the app's Symbols picker the learner needs for this problem's working or answer, most needed first (IPA consonants, IPA vowels and IPA marks for a transcription), and they then come first in the picker. Leave it null when the usual order serves: arithmetic and Greek letters come first already.
-- The key fits the box. A number box takes one entry: the number and its unit for unit learner ("18 km/h"), the number alone otherwise. A values box takes one entry for each value, in their order for in_order. A formula box takes one entry, the formula in LaTeX between $ signs and nothing else. A matrix takes one entry, the matrix in LaTeX and nothing else (a bmatrix, or an array with | for a dividing line, such as \\left[\\begin{array}{rr|r} 1 & 2 & 3 \\\\ 4 & 5 & 6 \\end{array}\\right]). A table takes one entry, the table as a block, its headings over a row of dashes:
+- The key fits the box. A number box takes one entry: the number and its unit for unit learner ("18 km/h"), the number alone otherwise. A values box takes one entry for each value, in their order for in_order. A formula box takes one entry, the formula in LaTeX between $ signs and nothing else. A drawing takes its key in words, one entry for each thing a right drawing must show, each one a feature a reader can see in the drawing (\"a parabola opening upward\", \"its vertex at (1, -2)\", \"crossing the y-axis at -1\"). A matrix takes one entry, the matrix in LaTeX and nothing else (a bmatrix, or an array with | for a dividing line, such as \\left[\\begin{array}{rr|r} 1 & 2 & 3 \\\\ 4 & 5 & 6 \\end{array}\\right]). A table takes one entry, the table as a block, its headings over a row of dashes:
   \`\`\`table
   | Account | Debit | Credit |
   | --- | --- | --- |
@@ -733,6 +775,8 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
         ? "- The problem's own words stay as they are. Give the key for the answer those words ask for, in the form they ask for, and choose the answer box that fits it."
         : "- The statement holds the problem and its requirements, and never how to enter the answer in the app. Choose the answer box in answerEditor; handIn is only for what that box does not make plain.",
     );
+    const sets = input.partSets ?? [];
+    parts.push(sets.length === 0 ? "- The app has no sets of parts for drawings yet." : `- The app's sets of parts for drawings: ${sets.map((n) => `"${n}"`).join(", ")}.`);
   }
   if (input.recipeReason !== null) parts.push(`- Why the skill is practised this way: ${input.recipeReason}`);
   if (input.variantOf !== null) {
@@ -1006,6 +1050,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
       broken: brokenOf(db, subject),
       codeLanguage: wanted,
       readFrom: read.kind === "readable" ? read.url : null,
+      partSets: partSetNames(db),
     },
   };
 }
@@ -1035,8 +1080,18 @@ async function figureAttachments(studyDir: string, bankRow: BankRow | null): Pro
   return image === null ? [] : [{ kind: "images", images: [image], label: "the page that shows the problem's figure" }];
 }
 
+/**
+ * The set of parts a written problem's drawing is built from: a kept one, or one made now (stage F1 of "Answers that fit the problem").
+ * When none can be had the problem is kept without parts, and the learner draws with the pad's own tools: a missing tool never stops a
+ * problem.
+ */
+export async function partSetOf(out: Pick<ItemOutput, "answerEditor" | "parts">, spec: ItemSpec, figures: TextFigures | undefined): Promise<PartSet | null> {
+  const wanted = out.answerEditor?.kind === "drawing" && asksFinal(spec) && out.parts != null ? out.parts.trim() : "";
+  return wanted === "" ? null : ((await figures?.partSet?.(wanted)) ?? null);
+}
+
 /** The content of an item made from a writer's answer. */
-function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { source: ItemSource | null; figure: string | null }): ItemContent {
+function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { source: ItemSource | null; figure: string | null; partSet: string | null }): ItemContent {
   const code: CodeParts | null = out.code === null ? null : { ...out.code };
   return {
     workspace: plan.spec.workspace,
@@ -1055,6 +1110,7 @@ function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { s
     ...(out.showWork == null || !marksMethod(plan.spec) ? {} : { showWork: out.showWork }),
     ...(out.answerEditor == null || out.answerEditor.kind === "text" || !asksFinal(plan.spec) ? {} : { answerEditor: out.answerEditor }),
     ...(out.symbols == null || !inApp(plan.spec) ? {} : { symbols: out.symbols }),
+    ...(from.partSet === null ? {} : { partSet: from.partSet }),
     code,
     // Only an outside item's report asks for its answer; the field says whether that answer is code.
     ...(plan.spec.workspace === "outside_site" && out.codeAnswer !== null ? { codeAnswer: out.codeAnswer } : {}),
@@ -1172,7 +1228,8 @@ export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: Item
       : { ...result.value, statement: served.statement as string, ...(result.value.basis === "source_solution" && served.solution !== null ? { reference: served.solution } : {}) };
   // The reference is the source's own when the bank problem came with one (and the writer says so); every other reference is the app's (P-9).
   const referenceBy = out.basis === "source_solution" ? "source" : "app";
-  const itemId = insertItem(db, { ...base, content: contentOf(out, plan, read, { source: itemSourceOf(db, entry.subject ?? "", plan, bankRow), figure: served === null ? null : (bankRow?.figureFile ?? null) }), basis: out.basis, referenceBy, author: result.author, callId: result.callId, input }, clock);
+  const partSet = await partSetOf(out, plan.spec, deps.figures);
+  const itemId = insertItem(db, { ...base, content: contentOf(out, plan, read, { source: itemSourceOf(db, entry.subject ?? "", plan, bankRow), figure: served === null ? null : (bankRow?.figureFile ?? null), partSet: partSet?.id ?? null }), basis: out.basis, referenceBy, author: result.author, callId: result.callId, input }, clock);
   // The findings this item was written to aim at are answered; a finding made while it was being written is not, and the next item meets it.
   if (input.weak.length > 0) markWeakAnswered(db, input.weak.map((w) => w.id), itemId);
   if (itemFiguresDrawn.text !== null) figures?.keep(itemFigures(itemId), itemFiguresDrawn.text, itemFiguresDrawn.drawn);

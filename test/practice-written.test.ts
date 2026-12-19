@@ -156,7 +156,7 @@ test("a design on paper: photos and typed words are the work; the judge reads th
     const first = attemptsOf(db(r), cap.id)[0]!;
     assert.deepEqual([first.countedAs, Math.round((first.score ?? 0) * 100), (first.work as { images: string[] }).images.length], ["miss", 67, 1]);
     const view1 = resultView(db(r), first.id)!;
-    assert.deepEqual([view1.headline, view1.points.filter((p) => p.covered).length, view1.points.length, view1.photos], ["Not yet", 4, 6, 1]);
+    assert.deepEqual([view1.headline, view1.points.filter((p) => p.covered).length, view1.points.length, view1.added.length], ["Not yet", 4, 6, 1]);
     assert.equal(entry(r, "whole-searches").phase, "climbing", "its first result puts it In progress");
     await leave(m, "whole-searches");
 

@@ -198,7 +198,7 @@ test("pages alone are work to submit; the judge is told which pictures are the p
     const prompt = m.judged[0]!.prompt;
     assert.equal(m.judged[0]!.images, 2);
     assert.match(prompt, /wrote 2 pages by hand/);
-    assert.match(prompt, /last 2 pictures attached, in this order: Handwritten page 1, Handwritten page 2/);
+    assert.match(prompt, /pictures named as the handwritten pages, in this order: Handwritten page 1, Handwritten page 2/);
     assert.match(prompt, /write out in read what you read/);
     assert.match(prompt, /LaTeX between \$ signs/);
     assert.doesNotMatch(prompt, /a photo to show their paper work/);
@@ -207,7 +207,7 @@ test("pages alone are work to submit; the judge is told which pictures are the p
     const view = resultView(db(m.r), attemptId)!;
     assert.equal(view.read, "Page 1: $x = 2$, so $2x = 4$.");
     assert.deepEqual(view.handwritten.map((i) => [i.name, i.page]), [["Handwritten page 1", 1], ["Handwritten page 2", 2]]);
-    assert.equal(view.photos, 0);
+    assert.equal(view.added.length, 0);
     assert.equal(view.itemId, m.itemId);
     // The window loads a finished item's pages with getPracticeImage(itemId, id).
     for (const page of view.handwritten) assert.equal(m.d.imageData(view.itemId, page.id)?.startsWith("data:image/png;base64,"), true);
@@ -261,9 +261,9 @@ test("photos beside pages: the photo comes first and is described as a photo, th
     assert.equal(m.judged[0]!.images, 3);
     assert.match(prompt, /The learner added 2 photos to show their paper work/);
     assert.match(prompt, /wrote a page by hand/);
-    assert.match(prompt, /It is the last picture attached, in this order: Handwritten page 1/);
+    assert.match(prompt, /It is the picture named as the handwritten page, in this order: Handwritten page 1/);
     const view = resultView(db(m.r), (done as { ok: true; attemptId: number }).attemptId)!;
-    assert.equal(view.photos, 2);
+    assert.equal(view.added.length, 2);
     assert.deepEqual(view.handwritten.map((i) => i.page), [1]);
   } finally {
     m.r.dispose();
@@ -280,7 +280,7 @@ test("without pages the judge's prompt and record are as they were: no read, not
     assert.doesNotMatch(prompt, /by hand/);
     assert.doesNotMatch(prompt, /\bread\b.*what you read/);
     const view = resultView(db(m.r), (done as { ok: true; attemptId: number }).attemptId)!;
-    assert.deepEqual([view.read, view.handwritten, view.photos], [null, [], 1]);
+    assert.deepEqual([view.read, view.handwritten, view.added.length], [null, [], 1]);
     const attempt = db(m.r).prepare("SELECT judge FROM practice_attempts WHERE item_id = ?").get(m.itemId) as { judge: string };
     assert.equal("read" in JSON.parse(attempt.judge), false);
   } finally {

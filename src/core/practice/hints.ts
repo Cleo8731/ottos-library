@@ -112,7 +112,7 @@ export async function showNudge(deps: DoingDeps, itemId: number): Promise<HintOu
 }
 
 async function callForHint(deps: DoingDeps, ctx: ItemContext, kind: HintRecord["kind"], stuck: string | null): Promise<HintOutcome> {
-  const attachments = [...(await figureAttachments(deps.studyDir, ctx.item)), ...(await workAttachments(deps.studyDir, ctx.work))];
+  const attachments = [...(await figureAttachments(deps.db, deps.studyDir, ctx.item)), ...(await workAttachments(deps.studyDir, ctx.work))];
   const result = await runModelCall(callDeps(deps), {
     job: "practice_hints",
     system: HINT_BRIEF,

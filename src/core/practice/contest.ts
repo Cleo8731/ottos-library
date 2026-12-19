@@ -183,7 +183,7 @@ export async function contestVerdict(deps: ContestDeps, attemptId: number, argum
   const first = attempt.judge as JudgeRecord | null;
   const judged = work.finalBy === "judge" ? first?.final : undefined;
   const saved = workOf(db, item.id);
-  const attachments = [...(await figureAttachments(deps.studyDir, item)), ...(await workAttachments(deps.studyDir, saved, pictureNoun(c.workspace)))];
+  const attachments = [...(await figureAttachments(db, deps.studyDir, item)), ...(await workAttachments(deps.studyDir, saved, pictureNoun(c.workspace)))];
   const result = await runModelCall(callDeps(deps), {
     job: "practice_judge",
     system: CONTEST_BRIEF,
@@ -195,7 +195,7 @@ export async function contestVerdict(deps: ContestDeps, attemptId: number, argum
       reference: c.reference,
       keyPoints: c.keyPoints,
       costs: c.costs === null ? null : `The reference's cost: time ${c.costs.time}, space ${c.costs.space}.`,
-      work: { code: work.code ?? "", words: work.words ?? "", photos: view.photos },
+      work: { code: work.code ?? "", words: work.words ?? "", photos: view.added.length },
       verdict: { line: attempt.verdict, points, reasons: view.reasons ?? "", slower: view.hideReference },
       answerKey: c.answerKey !== null && c.answerKey.length > 0 ? { key: c.answerKey, matched: view.keyMatched, ...(view.finalAnswer === null ? {} : { given: view.finalAnswer.trim() === "" ? "" : finalForModel(c.answerEditor, view.finalAnswer, work.finalRecord) }), ...(judged === undefined ? {} : { judged: { verdict: judged.verdict, why: judged.why, readAs: judged.readAs } }), ...(asksFinalAnswer(c) ? { kind: kindLines(c) } : {}) } : null,
       firstReading: { ...(first?.read === undefined ? {} : { read: first.read }), ...(first?.wentWrong === undefined ? {} : { wentWrong: first.wentWrong }) },

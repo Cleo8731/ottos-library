@@ -24,6 +24,7 @@ import type { Outage } from "./outage.ts";
 import type { ResolvedSetting } from "./settings.ts";
 import type { ToolStatus } from "./tool-process.ts";
 import { ZERO_USAGE, type Usage } from "./usage.ts";
+import { pictureIndex, type Attached } from "./attachment-names.ts";
 
 /** What one turn of a tool gave. */
 export interface ToolTurn {
@@ -174,18 +175,23 @@ export async function runToolCall<S extends z.ZodObject>(deps: CallDeps, req: Ca
   try {
     // These tools read pictures, not PDF files, so a PDF goes as a picture of each of its pages (a page that cannot be drawn fails the call).
     const images: string[] = [];
+    const named: Attached[] = [];
     let n = 0;
     for (const a of req.attachments ?? []) {
       const pictures = a.kind === "images" ? a.images : a.kind === "pdf" ? await renderPages(a.data, "all") : [];
+      if (a.kind !== "text") named.push({ kind: a.kind, label: a.label, pictures: pictures.length });
       for (const image of pictures) {
         const file = join(cwd, `page-${++n}.${EXT[image.mediaType]}`);
         writeFileSync(file, image.data);
         images.push(file);
       }
     }
-    // A file given as text goes before the request, as Claude gets it (claude-call.ts).
+    // The pictures come apart from the text, so the request starts with their names in order (attachment-names.ts); a file given as text
+    // goes before the request, as Claude gets it (claude-call.ts).
     const files = (req.attachments ?? []).flatMap((a) => (a.kind === "text" ? [a.text] : []));
-    const prompt = files.length === 0 ? req.prompt : `${files.join("\n\n")}\n\n---\n\n${req.prompt}`;
+    const index = pictureIndex(named);
+    const head = [index, ...files].filter((t) => t !== "");
+    const prompt = head.length === 0 ? req.prompt : `${head.join("\n\n")}\n\n---\n\n${req.prompt}`;
     const toolPictureFiles = driver.toolPictures === "files" && (req.tools ?? []).some((t) => t.givesPictures === true);
     if ((req.tools ?? []).length > 0) tools = await startToolServer(req.tools ?? [], MCP_SERVER, toolPictureFiles ? cwd : undefined);
     const schema = codexSchema(req.shape.schema);

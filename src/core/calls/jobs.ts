@@ -50,6 +50,12 @@ export const JOBS = {
   // Practice item writing (PD-17, PD-32): the next problem of an entry's ladder, with its key and key points. Opus 5.5 at high effort
   // (the user's rule on the app's models). It uses the call layer's default time limit: no item has been written by a real model yet.
   practice_writer: { model: "claude-opus-5-5", effort: "high" },
+  // Making a set of parts for drawn answers (core/parts/make.ts): makes the parts of a kind of drawing a problem names (circuit symbols,
+  // a chess board and pieces) when the app has none of that kind, then looks at a sheet of them once and may mend it. A kind of task of
+  // its own (the user's rule of 2026-12-10). Opus 5.5 at high effort, the item writer's and the figure writer's default (the user's rule
+  // on the app's models). Twenty minutes, a guard well above the longest call measured: 216 s for 33 circuit symbols made twice, their
+  // parts compiled inside the call; the look that added six more took 80 s (2026-12-18).
+  parts_maker: { model: "claude-opus-5-5", effort: "high", timeoutMs: 1_200_000 },
   // Practice hints (PD-24, PD-32): the live hint after "Where are you stuck?" and the first nudge of a pasted problem. Opus 5.5 at high
   // effort; the call layer's default time limit (no hint has been written by a real model yet). It follows the user's press and runs
   // past the usage stop (PD-33).
@@ -121,6 +127,7 @@ export const SETTINGS_JOBS = [
   "practice_ladder_planner",
   "problem_reader",
   "practice_writer",
+  "parts_maker",
   "practice_hints",
   "practice_judge",
   "practice_scheduler",
@@ -146,6 +153,7 @@ const JOB_GROUP: Record<SettingsJob, JobGroupId> = {
   practice_ladder_planner: "practice",
   problem_reader: "practice",
   practice_writer: "practice",
+  parts_maker: "practice",
   practice_hints: "practice",
   practice_judge: "practice",
   practice_scheduler: "practice",
@@ -170,6 +178,7 @@ export const JOB_INFO: Record<SettingsJob, { label: string; blurb: string }> = {
   practice_ladder_planner: { label: "Ladder planning", blurb: "Plans each skill's ladder of problems, from the plainest to the hardest, one section at a time, and the rung you start on." },
   problem_reader: { label: "Reading problems from files", blurb: "Reads the problems of a file you gave a course, and their solutions when the file has them, word for word into the course's problem bank." },
   practice_writer: { label: "Practice item writing", blurb: "Writes the next problem of each skill's ladder, with its answer key and key points." },
+  parts_maker: { label: "Parts for drawings", blurb: "Makes the parts a drawn answer is built from (circuit symbols, a chess board and its pieces) when a problem needs a kind the app does not have yet, then looks at them once and mends them." },
   practice_hints: { label: "Practice hints", blurb: "Gives a hint aimed at where you are stuck, and the first nudge for a problem you pasted." },
   practice_judge: { label: "Practice judging", blurb: "Reads your work beside the key points and scores it; for a problem you pasted, it also writes the reference solution." },
   practice_scheduler: { label: "Practice schedules", blurb: "Plans a goal's practice: the order of its skills and capstones, and the rung each should reach at each level of preparation." },

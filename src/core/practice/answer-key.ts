@@ -93,6 +93,8 @@ function sureSame(answer: string, key: string, numeric: boolean): boolean {
  */
 export function compareFinal(content: FinalAnswerItem, finalAnswer: string, workShown: boolean, record?: AnswerRecord | null): FinalByCode {
   const editor = content.answerEditor ?? null;
+  // Code cannot read a drawing: the judge holds it to the key's words.
+  if (editor?.kind === "drawing") return "judge";
   if (isStructured(editor) && record != null && record.kind === editor.kind) {
     const keyRecord = keyAnswer(editor, content.answerKey ?? []);
     if (keyRecord !== null) return compareParts(record, keyRecord, content.answerKind ?? null, workShown);

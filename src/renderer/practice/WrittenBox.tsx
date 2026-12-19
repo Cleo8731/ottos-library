@@ -30,7 +30,7 @@ import { InBottomBar } from "../BottomBar.tsx";
 import { FoldSummary } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { shortAnswer } from "../../shared/final-answer.ts";
-import { answerGiven, answerText, emptyAnswer, isStructured, shortRecord, type AnswerRecord } from "../../shared/answer-record.ts";
+import { answerGiven, answerText, drawingFrom, drawn, emptyAnswer, isStructured, shortRecord, type AnswerRecord } from "../../shared/answer-record.ts";
 import { pickedFromWork, recordFromWork } from "../../shared/final-from-work.ts";
 import { AnswerBox } from "./AnswerBox.tsx";
 import type { MathFieldHandle } from "./MathField.tsx";
@@ -38,11 +38,15 @@ import { useMicrophone } from "../dictation/useMicrophone.tsx";
 import { useLasting, useUntilSeen } from "../lasting.ts";
 import { usePressed, WorkButton, WorkError } from "../WorkButton.tsx";
 import type { ItemScreen, Reveal } from "../../shared/practice-item.ts";
-import type { InkDoc } from "../../shared/ink.ts";
-import { emptyInk, hasInk, InkPad } from "./InkPad.tsx";
+import type { InkDoc, InkSheet } from "../../shared/ink.ts";
+import { emptyInk, hasInk, InkPad, usePartPictures, useUnderFigures, type PadFigure } from "./InkPad.tsx";
+import { useFigures } from "../figures/FiguresOf.tsx";
 import { renderInkPages } from "./ink-draw.ts";
 import { answerJudged, useJudgedHere } from "./judged.ts";
 import { PhotoList, usePhotos } from "./Photos.tsx";
+import { AnswerPicture } from "./AnswerPicture.tsx";
+import { TypedDrawing } from "./TypedDrawing.tsx";
+import { NOTATIONS } from "../../shared/notations.ts";
 import { useKept } from "./use-kept.ts";
 import { useSaveBeforeRead } from "./flush.ts";
 import { FormulaText } from "./FormulaText.tsx";
@@ -102,6 +106,15 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   const [opened] = useState<AnswerRecord | null>(() => (editor === null ? null : item.work.finalRecord?.kind === editor.kind ? item.work.finalRecord : emptyAnswer(editor)));
   const [record, setRecord] = useState(opened);
   const boxed = editor !== null && record !== null;
+  // A final answer that is a drawing: one page of the pad on the Final answer tab, or a picture the learner added and chose.
+  const drawingRecord = record?.kind === "drawing" ? record : null;
+  // The problem's drawn figures (ItemView.tsx gives them): a page of the pad can be drawn over each, as on a printed sheet.
+  const held = useFigures();
+  const padFigures: PadFigure[] = (held?.figures ?? []).flatMap((f) => (f.state === "drawn" && f.svg !== undefined ? [{ id: f.id, shows: f.shows, svg: f.svg }] : []));
+  const underFigures = useUnderFigures(padFigures);
+  const figureById = (figure: string) => underFigures.get(figure) ?? null;
+  // The problem's set of parts, when it has one: the pad offers them, and their pictures are drawn on its pages and in the judge's pictures.
+  const partPictures = usePartPictures(item.partSet);
   const final = boxed ? answerText(record, editor) : typedFinal;
   const boxFirst = useRef<HTMLInputElement>(null);
   const boxFormula = useRef<MathFieldHandle | null>(null);
@@ -122,6 +135,10 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     if (box !== null && el !== null && el.selectionEnd >= el.value.length - 1) box.scrollTop = box.scrollHeight;
   }, [answer, preview]);
   const [ink, setInk] = useState<InkDoc>(() => item.work.ink ?? emptyInk());
+  // A picture chosen as the answer and then taken off the Upload tab is no longer the answer.
+  useEffect(() => {
+    if (drawingRecord?.upload != null && !photos.images.some((im) => im.id === drawingRecord.upload)) setRecord({ ...drawingRecord, upload: null });
+  }, [drawingRecord, photos.images]);
   const inkWritten = hasInk(ink);
   const hasWork = answer.trim() !== "" || photos.images.length > 0 || inkWritten;
   const finalGiven = boxed ? answerGiven(record, editor) : final.trim() !== "";
@@ -171,6 +188,13 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     toFinal();
   }
 
+  /** Use as final answer on the Handwrite tab: the page on screen, over the figure it was drawn over, becomes the drawn answer. */
+  function takePageAsFinal(sheet: InkSheet): void {
+    setRecord(drawingFrom(sheet.marks, sheet.under));
+    setBoxMade((n) => n + 1);
+    setTab("final");
+  }
+
   const keepAnswer = useKept(answer, item.work.code, (v) => window.otto.savePracticeWork(id, { code: v }));
   const keepTyped = useKept(typedFinal, item.work.finalAnswer, (v) => window.otto.savePracticeWork(id, { finalAnswer: v }));
   const keepRecord = useKept(record === null ? "" : JSON.stringify(record), opened === null ? "" : JSON.stringify(opened), (v) => (v === "" ? undefined : window.otto.savePracticeWork(id, { finalRecord: JSON.parse(v) as AnswerRecord })));
@@ -183,11 +207,23 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     return savePages();
   });
 
-  /** The pages drawn into pictures and saved with the item, so the judge reads the latest of them; an empty pad takes them off. */
+  /**
+   * The pages drawn into pictures and saved with the item, so the judge reads the latest of them; an empty pad takes them off. A final answer
+   * drawn on the pad is drawn into its own picture the same way; a picture the learner chose instead, or an empty page, takes it off.
+   */
   async function savePages(): Promise<string | null> {
     await window.otto.savePracticeWork(id, { ink });
-    const result = await window.otto.savePracticeInkPages(id, inkWritten ? await renderInkPages(ink) : []);
-    return result.ok ? null : result.reason;
+    const result = await window.otto.savePracticeInkPages(id, inkWritten ? await renderInkPages(ink, figureById, false, partPictures) : []);
+    if (!result.ok) return result.reason;
+    if (editor?.kind !== "drawing") return null;
+    // A drawing typed in its notation: the app draws its picture from the saved answer (none for a netlist).
+    if (drawingRecord?.typed?.used === true && editor.notation != null) {
+      const typed = await window.otto.savePracticeTypedPicture(id);
+      return typed.ok ? null : typed.reason;
+    }
+    const picture = drawingRecord !== null && drawingRecord.upload === null && drawn(drawingRecord) ? ((await renderInkPages(drawingRecord.ink, figureById, true, partPictures))[0] ?? null) : null;
+    const answer = await window.otto.savePracticeAnswerPicture(id, picture);
+    return answer.ok ? null : answer.reason;
   }
 
   async function submit(how: "submit" | "again" | "nothing"): Promise<void> {
@@ -237,7 +273,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
       <div className="writing-tools">
         {mic.control}
         <WritingTools field={workBox} workBox={workBox} disabled={busy} preview={preview} onPreview={setPreviewChoice} actions={tools} symbolGroups={item.symbols} />
-        {asks && (
+        {asks && drawingRecord === null && (
           <button
             type="button"
             className="quiet item-take-final"
@@ -298,7 +334,37 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   const finalPanel = (
     <>
       {item.handIn !== null && <p className="item-hand-in">{item.handIn}</p>}
-      {boxed ? (
+      {drawingRecord !== null ? (
+        drawingRecord.typed?.used === true && editor?.kind === "drawing" && editor.notation != null ? (
+          <TypedDrawing
+            itemId={id}
+            notation={editor.notation}
+            text={drawingRecord.typed.text}
+            disabled={busy}
+            onText={(text) => setRecord((r) => (r?.kind === "drawing" ? { ...r, typed: { text, used: true } } : r))}
+            onDraw={() => setRecord((r) => (r?.kind === "drawing" ? { ...r, typed: { text: r.typed?.text ?? "", used: false } } : r))}
+          />
+        ) : drawingRecord.upload !== null ? (
+          <div className="item-final-picture">
+            <AnswerPicture itemId={id} imageId={drawingRecord.upload} alt="The picture you chose as your final answer" />
+            <button type="button" className="quiet" disabled={busy} onClick={() => setRecord({ ...drawingRecord, upload: null })}>
+              Draw it instead
+            </button>
+          </div>
+        ) : (
+          <InkPad
+            key={boxMade}
+            initial={drawingRecord.ink}
+            single
+            figures={padFigures}
+            partSet={item.partSet}
+            pictures={partPictures}
+            disabled={busy}
+            onChange={(doc) => setRecord((r) => (r?.kind === "drawing" ? { ...r, ink: doc } : r))}
+            typeIn={editor?.kind === "drawing" && editor.notation != null ? { label: NOTATIONS[editor.notation].label, onPress: () => setRecord((r) => (r?.kind === "drawing" ? { ...r, typed: { text: r.typed?.text ?? "", used: true } } : r)) } : undefined}
+          />
+        )
+      ) : boxed ? (
         <>
           <AnswerBox key={boxMade} editor={editor} record={record} onChange={setRecord} disabled={busy} onSubmitKey={submitByKey} first={boxFirst} formula={boxFormula} focusOnMade={boxMade > 0} />
           {boxPreview && (
@@ -393,7 +459,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
         {textBox}
       </div>
       <div role="tabpanel" id="item-panel-write" aria-labelledby="item-tab-write" className="item-tab-panel" hidden={tab !== "write"}>
-        <InkPad initial={ink} disabled={busy} onChange={setInk} />
+        <InkPad initial={ink} disabled={busy} onChange={setInk} figures={padFigures} partSet={item.partSet} pictures={partPictures} onUseAsFinal={drawingRecord !== null ? takePageAsFinal : undefined} />
       </div>
       <div role="tabpanel" id="item-panel-upload" aria-labelledby="item-tab-upload" className="item-tab-panel item-tab-upload" hidden={tab !== "upload"}>
         <PhotoList
@@ -403,6 +469,15 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
           disabled={busy}
           pick="Upload files"
           hint="Photos of paper or a whiteboard, screenshots, Excel workbooks (formulas included), PDFs, PowerPoint decks and text files."
+          onUseAsFinal={
+            drawingRecord === null
+              ? undefined
+              : (im) => {
+                  setRecord({ ...drawingRecord, upload: im.id });
+                  setTab("final");
+                }
+          }
+          finalId={drawingRecord?.upload ?? null}
         />
       </div>
       {/* At the right end of the bar at the bottom: the final answer given, while another tab is open (pressed, it opens Final answer),

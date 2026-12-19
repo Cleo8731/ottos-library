@@ -1,6 +1,7 @@
 // The figures of notes (src/core/figures/figures.ts holds the logic; src/shared/figures.ts the shape): the note's reader asks for
 // a note's figures, the Library's banner asks for the drawing tools, and each drawn figure refreshes the Library like a written
 // note. Drawing goes on in the background, whichever page is open.
+import { NotationDrawer } from "../core/notations/draw.ts";
 import { BrowserWindow, ipcMain } from "electron";
 import { callsSwitchedOff } from "../core/calls/no-calls.ts";
 import type { PlanUsage } from "../core/calls/plan-usage.ts";
@@ -8,7 +9,7 @@ import { DockerCli, dockerCliOf, findDocker, type DockerState } from "../core/co
 import type { StudyDb } from "../core/db.ts";
 import { sealedCompiler } from "../core/figures/compile.ts";
 import { Figures, type DockerLook } from "../core/figures/figures.ts";
-import { MoreTools } from "../core/figures/more-tools.ts";
+import { MoreTools, type MoreResult } from "../core/figures/more-tools.ts";
 import { FIGURE_TOOLS, figureToolsPresent, getFigureTools, type ToolsResult } from "../core/figures/tools.ts";
 import type { NoteStore } from "../core/notes/store.ts";
 import { NOTE_ID_PATTERN } from "../shared/notes.ts";
@@ -49,11 +50,15 @@ export function registerFiguresBridge(db: StudyDb, notes: NoteStore, usage: Plan
   // What a figure needs beyond the drawing tools is brought with no ask (the user, 2026-12-13). A copy of the app with its
   // model calls switched off downloads nothing, as with the tools themselves.
   const more = new MoreTools({ docker: runningDocker, onChange: () => figures.viewChanged() });
+  const bring = (name: string): Promise<MoreResult> => (callsSwitchedOff() ? Promise.resolve({ ok: false, reason: "this copy of the app has its downloads switched off" }) : more.bring(name));
+  const compiler = sealedCompiler(runningDocker, bring);
   const figures: Figures = new Figures({
     db,
     notes,
     usage,
-    compiler: sealedCompiler(runningDocker, (name) => (callsSwitchedOff() ? Promise.resolve({ ok: false, reason: "this copy of the app has its downloads switched off" }) : more.bring(name))),
+    compiler,
+    // A learner's typed notation is drawn in the same tools, with the same additions (stage F2 of "Answers that fit the problem").
+    notations: new NotationDrawer({ docker: runningDocker, bring, compiler }),
     moreGetting: () => more.getting,
     docker: faked ? { look: fakeLook, start: fakeLook } : { look: async () => lookOf(await findDocker(runner)), start: async (byUser) => lookOf(await starter.ensure(byUser ? {} : { reuseRecentFailure: true })) },
     toolsReference: FIGURE_TOOLS.reference,

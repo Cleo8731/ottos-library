@@ -5,7 +5,11 @@ import { BASIS_LABEL, answersWithCode, sourceLine, type ItemContent } from "../.
 import { HIDDEN_SKILL_TITLE, type ImageView, type ItemScreen, type JudgeRecord, type PointView, type ReferenceState, type ResultView, type StudyNote, type WeakView, type WorkView } from "../../shared/practice-item.ts";
 import type { ConversationOffer } from "../../shared/practice-conversation.ts";
 import { asksFinalAnswer } from "./answer-key.ts";
+import { isStructured, typedDrawing, type AnswerRecord } from "../../shared/answer-record.ts";
+import { NOTATIONS } from "../../shared/notations.ts";
+import { answerPictureIn } from "./item-context.ts";
 import { conversationFor } from "./conversation-records.ts";
+import { keptPartSet } from "../parts/store.ts";
 import { codeBoxView, isTestsRecord, testsView } from "./code-item.ts";
 import { attemptById, itemById, referenceByline, type AttemptRow, type ItemRow } from "./items.ts";
 import { latestChange } from "./regrades.ts";
@@ -13,7 +17,7 @@ import { topRung } from "./ladder.ts";
 import { siteNames, whereText } from "./lists.ts";
 import { entryByKey, entryById, rungsOf, type EntryRow } from "./store.ts";
 import { weakById, type NamedWeak } from "./weak.ts";
-import { hasShownWork, imageViews, pagesOf, workOf, type WorkRow } from "./work.ts";
+import { hasShownWork, imageViews, pagesOf, photosOf, workOf, type WorkRow } from "./work.ts";
 
 /** The saved work as the window sees it; an item nobody has worked on has an empty one. */
 export function workView(work: WorkRow | null): WorkView {
@@ -100,6 +104,7 @@ export function itemScreen(db: StudyDb, entry: EntryRow, item: ItemRow): ItemScr
     answerEditor: asks && item.content.answerEditor != null && item.content.answerEditor.kind !== "text" ? item.content.answerEditor : null,
     showWork: marks ? (item.content.showWork ?? null) : null,
     symbols: item.content.symbols ?? [],
+    partSet: item.content.partSet == null ? null : keptPartSet(db, item.content.partSet),
     reveal,
     work: view,
   };
@@ -142,15 +147,23 @@ function weakViews(db: StudyDb, attemptId: number, named: unknown): WeakView[] {
 }
 
 /**
- * The pictures the attempt handed in, split into the handwritten pages (in page order, as the window shows them) and the photos the user
- * added. The attempt keeps only the files' paths, so the item's saved work says which of them are pages; its pictures stay after the item
- * is finished, so `getPracticeImage` still shows them.
+ * The pictures the attempt handed in, split into the handwritten pages (in page order, as the window shows them) and the photos and files
+ * the user added. The attempt keeps only the files' paths, so the item's saved work says which of them are pages; its pictures stay after
+ * the item is finished, so `getPracticeImage` still shows them.
  */
-function handedIn(db: StudyDb, itemId: number, work: unknown): { handwritten: ImageView[]; photos: number } {
+function handedIn(db: StudyDb, itemId: number, work: unknown): { handwritten: ImageView[]; added: ImageView[]; answer: ImageView | null; answerFile: string | undefined } {
   const files = Array.isArray((work as { images?: unknown } | null)?.images) ? ((work as { images: unknown[] }).images as string[]) : [];
   const kept = workOf(db, itemId)?.images.filter((i) => files.includes(i.file)) ?? [];
-  const pages = pagesOf(kept);
-  return { handwritten: imageViews(pages), photos: files.length - pages.length };
+  const record = (work as { finalRecord?: AnswerRecord } | null)?.finalRecord ?? null;
+  const answer = answerPictureIn({ images: kept, finalRecord: record });
+  return { handwritten: imageViews(pagesOf(kept)), added: imageViews(photosOf(kept).filter((i) => i !== answer)), answer: answer === undefined ? null : (imageViews([answer])[0] ?? null), answerFile: answer?.file };
+}
+
+/** A drawn answer the attempt typed in its box's notation, with the notation's name; null for any other answer. */
+function typedDrawingOf(c: ItemContent, work: unknown): ResultView["typedDrawing"] {
+  const record = (work as { finalRecord?: AnswerRecord } | null)?.finalRecord ?? null;
+  const typed = record !== null && isStructured(c.answerEditor) ? typedDrawing(record, c.answerEditor) : null;
+  return typed === null ? null : { label: NOTATIONS[typed.notation].label, text: typed.text.trim() };
 }
 
 /** What the attempt handed in typed, as the result screen draws it: words, or code with its language; null when nothing was typed. */
@@ -292,7 +305,9 @@ export function resultView(db: StudyDb, attemptId: number): ResultView | null {
     movedFsrs: attempt.movedFsrs,
     ticks,
     weak: weakViews(db, attempt.id, attempt.weak),
-    photos: handed.photos,
+    added: handed.added,
+    answerPicture: handed.answer,
+    typedDrawing: typedDrawingOf(c, attempt.work),
     handwritten: handed.handwritten,
     read: judge?.read ?? null,
     typed: typedOf(c, attempt.work),
@@ -300,7 +315,7 @@ export function resultView(db: StudyDb, attemptId: number): ResultView | null {
     // Give up with no final answer typed has none to show.
     finalAnswer: asksFinalAnswer(c) && !(gaveUp && (finalAnswerOf(attempt.work) ?? "").trim() === "") ? (finalAnswerOf(attempt.work) ?? "") : null,
     // With no work shown, what is wrong with a final answer the judge decided is its reason, already beside the answer.
-    wentWrong: regrade !== null || (finalBy === "judge" && !hasShownWork({ code: (attempt.work as { code?: string } | null)?.code ?? "", images: (attempt.work as { images?: unknown[] } | null)?.images ?? [] })) ? null : (judge?.wentWrong ?? null),
+    wentWrong: regrade !== null || (finalBy === "judge" && !hasShownWork({ code: (attempt.work as { code?: string } | null)?.code ?? "", images: (attempt.work as { images?: unknown[] } | null)?.images ?? [] }, handed.answerFile)) ? null : (judge?.wentWrong ?? null),
     conversation: conversationOffer(db, attempt, entry.id),
     canContest,
     contests: attempt.regrades.map((g) => ({ argument: g.argument, outcome: g.outcome, reason: g.reason })),

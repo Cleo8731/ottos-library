@@ -7,11 +7,15 @@ import { tableForModel } from "../../shared/answer-table.ts";
 import { holdsTable, mapTables } from "../../shared/markdown-dollars.ts";
 import type { CallAttachment, ImageFile } from "../calls/call-types.ts";
 import type { StudyDb } from "../db.ts";
+import { keptSvg } from "../figures/kept.ts";
+import { cleanSvg, figurePicture } from "../figures/svg.ts";
+import { figureMarks, itemFigures } from "../../shared/figures.ts";
 import { lessonLearner } from "../teach/learner-context.ts";
 import { itemById, type ItemRow } from "./items.ts";
 import { imageForModel, readImage } from "./images.ts";
 import { entryById, rungsOf, type EntryRow } from "./store.ts";
-import { isPicture, pagesOf, photosOf, workOf, type ImageRef, type WorkRow } from "./work.ts";
+import { answerPictureOf, isPicture, pagesOf, photosOf, workOf, type ImageRef, type WorkRow } from "./work.ts";
+import { ANSWER_PICTURE_NAME } from "../../shared/answer-record.ts";
 import { workFileText, workFileWhat } from "./work-files.ts";
 import { topRung } from "./ladder.ts";
 
@@ -58,12 +62,26 @@ export function problemText(item: ItemRow): string {
   return c.statement === null ? `${head}(The statement has not been pasted.)` : `${head}${c.statement}`;
 }
 
-/** The picture of the page that holds the figure of a problem served as itself (PD-14), for a call that reads the problem: none when the item has no figure. */
-export async function figureAttachments(studyDir: string, item: ItemRow): Promise<CallAttachment[]> {
+/**
+ * The problem's pictures, for a call that reads the problem: the picture of the page that holds the figure of a problem served as itself
+ * (PD-14), then each figure the app drew for the problem, as the learner sees it, named by its mark in the statement (stage E of
+ * "Answers that fit the problem", docs/later.md: until then a model read only a drawn figure's one-line description). A figure not drawn
+ * yet, or whose drawing cannot be read, is left out; its description in the statement stays.
+ */
+export async function figureAttachments(db: StudyDb, studyDir: string, item: ItemRow): Promise<CallAttachment[]> {
+  const out: CallAttachment[] = [];
   const file = item.content.figure;
   const bytes = file == null ? null : readImage(studyDir, file);
   const image = bytes === null ? null : await imageForModel(bytes);
-  return image === null ? [] : [{ kind: "images", images: [image], label: "the page that shows the problem's figure" }];
+  if (image !== null) out.push({ kind: "images", images: [image], label: "the page that shows the problem's figure" });
+  for (const mark of figureMarks(item.content.statement ?? "")) {
+    const svg = keptSvg(db, itemFigures(item.id), mark.id);
+    const clean = svg === null ? null : cleanSvg(svg);
+    if (clean === null || !clean.ok) continue;
+    const picture = await figurePicture(clean.svg, clean.widthPt, clean.heightPt);
+    out.push({ kind: "images", images: [picture], label: `the problem's figure marked figure:${mark.id} in the statement, as the learner sees it${mark.shows.trim() === "" ? "" : ` (it shows ${mark.shows.trim()})`}` });
+  }
+  return out;
 }
 
 /** The pictures of some saved files, scaled down for the model (PD-34); the ones that cannot be read are left out, and named in `missing`. */
@@ -121,15 +139,34 @@ function fileAttachment(studyDir: string, ref: ImageRef): CallAttachment[] {
 }
 
 /**
- * The user's screenshots or photos as the attachment a call takes, scaled down for the model (PD-34), then the other files they added (a
- * PDF, or a file's text), then the pictures of the handwritten pages in page order as an attachment of their own, so the pages are always
- * the last pictures, and after them, when the pages hold shapes drawn with the pad's tools, those shapes in words (describeDrawing): the
- * typed words exactly, and what each line or arrow joins. None when there are none. A file that cannot be read is left out, and its name is
- * added to `missing` when it is given.
+ * The picture of a final answer that is a drawing (stage E of "Answers that fit the problem"): the pad's page drawn into a picture, or the
+ * picture the learner added and chose as the answer; undefined for any other answer.
+ */
+export function answerPictureIn(work: { images: readonly ImageRef[]; finalRecord: WorkRow["finalRecord"] }): ImageRef | undefined {
+  const record = work.finalRecord;
+  if (record?.kind !== "drawing") return undefined;
+  return record.upload !== null ? work.images.find((i) => i.id === record.upload) : answerPictureOf(work.images);
+}
+
+/**
+ * The work as the attachments a call takes, each named for the model (attachment-names.ts): first a final answer that is a drawing, as the
+ * picture named the learner's final answer, with the shapes drawn on it in words; then the user's screenshots or photos, scaled down for
+ * the model (PD-34); then the other files they added (a PDF, or a file's text); then the pictures of the handwritten pages in page order as
+ * an attachment of their own, and after them, when the pages hold shapes drawn with the pad's tools or are drawn over the problem's
+ * figures, those in words (describeDrawing): the typed words exactly, what each line or arrow joins, and which marks are the learner's. None
+ * when there are none. A file that cannot be read is left out, and its name is added to `missing` when it is given.
  */
 export async function workAttachments(studyDir: string, work: WorkRow | null, noun = "a screenshot", missing: string[] = []): Promise<CallAttachment[]> {
   if (work === null || work.images.length === 0) return [];
-  const added = photosOf(work.images);
+  const answer = answerPictureIn(work);
+  const answerImages = answer === undefined ? [] : await scaledImages(studyDir, [answer], missing);
+  // The figure under the answer's page is said with the answer (describeAnswer), so only the parts drawn with the tools are told here.
+  // A drawing typed in its notation is said with the answer as typed (describeAnswer); what is left on the pad is not the answer.
+  const answerShapes =
+    answer === undefined || work.finalRecord?.kind !== "drawing" || work.finalRecord.upload !== null || work.finalRecord.typed?.used === true
+      ? null
+      : describeDrawing({ version: 2, pages: work.finalRecord.ink.pages }, () => "The final answer");
+  const added = photosOf(work.images).filter((i) => i !== answer);
   const photos = await scaledImages(studyDir, added.filter(isPicture), missing);
   const files = added
     .filter((r) => !isPicture(r))
@@ -141,6 +178,8 @@ export async function workAttachments(studyDir: string, work: WorkRow | null, no
   const pages = await scaledImages(studyDir, pagesOf(work.images), missing);
   const drawn = pages.length === 0 || work.ink === null ? null : describeDrawing(work.ink);
   return [
+    ...(answerImages.length === 0 ? [] : [{ kind: "images" as const, images: answerImages, label: ANSWER_PICTURE_NAME }]),
+    ...(answerShapes === null ? [] : [{ kind: "text" as const, text: `THE PARTS OF THE FINAL ANSWER DRAWN WITH THE PAD'S TOOLS (the words exactly as the learner typed them, and what each line or arrow joins)\n${answerShapes}`, label: "the parts of the final answer drawn with the pad's tools, in words" }]),
     ...(photos.length === 0 ? [] : [{ kind: "images" as const, images: photos, label: `${photos.length === 1 ? noun : `${photos.length} ${noun.replace(/^a /, "")}s`} the learner added` }]),
     ...files,
     ...(pages.length === 0 ? [] : [{ kind: "images" as const, images: pages, label: `${pages.length === 1 ? "a handwritten page" : `${pages.length} handwritten pages`} the learner wrote in the app` }]),

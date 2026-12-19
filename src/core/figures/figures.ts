@@ -17,6 +17,8 @@
 // A drawn figure can be drawn again at the learner's ask, with their words on what should change. It then waits like a figure
 // that has no drawing, and the drawing in view stays until the new one is saved. A course's own words for all its figures are
 // kept here too; the figure writer reads them with each request of that course's texts.
+import type { NotationPicture } from "../notations/draw.ts";
+import type { NotationName } from "../../shared/notations.ts";
 import type { CallDeps } from "../calls/call.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
@@ -28,6 +30,9 @@ import { logEvent } from "../events.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { figureMarks, type FigureAsk, type FigureDrawing, type FigureView, type FiguresNeed, type FiguresView, type NoteFigure, type NoteFigureOffer, type ToolsProgress } from "../../shared/figures.ts";
 import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
+import type { PartSet } from "../../shared/part-sets.ts";
+import { makePartSet, type MakeResult } from "../parts/make.ts";
+import { keepPartSet, nameKey, partSetNamed } from "../parts/store.ts";
 import type { FigureCompiler } from "./compile.ts";
 import { FIGURE_JOB, drawFigure, type DrawResult, type EarlierFigure, type FigureContext } from "./draw.ts";
 import { keepText, keptFigures, keptOwnersToDraw, keptSvg, keptText, saveKeptDrawing, type KeptText, type NewKeptFigure } from "./kept.ts";
@@ -51,6 +56,8 @@ export interface DockerLook {
 
 export interface FiguresDeps {
   db: StudyDb;
+  /** What draws a typed notation in the same drawing tools (core/notations/draw.ts); without it nothing typed is drawn. */
+  notations?: { draw(kind: NotationName, text: string): Promise<NotationPicture> };
   notes: NoteStore;
   /** The call layer's dependencies (a test passes a fake model); `db` and `usage` are taken from these deps. */
   call?: Omit<CallDeps, "db" | "usage">;
@@ -118,6 +125,10 @@ export interface TextFigures {
   drawNow(text: KeptText, figures: readonly NewKeptFigure[]): Promise<NewKeptFigure[] | null>;
   /** Keeps a text's figures under its key; those without a drawing are drawn in the background. */
   keep(owner: string, text: KeptText, figures: readonly NewKeptFigure[]): void;
+  /** The set of parts for a kind of drawing (core/parts): the kept set of that name, else one made now. Null when there is none and none can be made now. */
+  partSet?(kind: string): Promise<PartSet | null>;
+  /** A drawing typed in a notation, drawn in the drawing tools (core/notations/draw.ts). */
+  drawNotation?(kind: NotationName, text: string): Promise<NotationPicture>;
 }
 
 export class Figures implements TextFigures {
@@ -136,6 +147,8 @@ export class Figures implements TextFigures {
   private wake: { cancel(): void } | null = null;
   /** Figures being drawn now, as `note/figure`. */
   private readonly drawing = new Set<string>();
+  /** Sets of parts being made now, by the key of their kind, so two problems that name one kind wait for one making. */
+  private readonly makingParts = new Map<string, Promise<PartSet | null>>();
 
   constructor(deps: FiguresDeps) {
     this.deps = deps;
@@ -373,6 +386,47 @@ export class Figures implements TextFigures {
       drawn.push(next);
     }
     return drawn;
+  }
+
+  drawNotation(kind: NotationName, text: string): Promise<NotationPicture> {
+    return this.deps.notations?.draw(kind, text) ?? Promise.resolve({ ok: false, problems: ["This copy of the app does not draw typed notations."], unavailable: true });
+  }
+
+  partSet(kind: string): Promise<PartSet | null> {
+    const kept = partSetNamed(this.deps.db, kind);
+    if (kept !== null) return Promise.resolve(kept);
+    const key = nameKey(kind);
+    const going = this.makingParts.get(key);
+    if (going !== undefined) return going;
+    const making = this.makeParts(kind, key).finally(() => this.makingParts.delete(key));
+    this.makingParts.set(key, making);
+    return making;
+  }
+
+  /**
+   * Makes and keeps a set of parts. A kind whose making failed is not made again by itself: making one is a long call, and the problems
+   * that name it are kept without parts. Drawing tools that are not ready, or a provider out of reach, are no failure of the kind, so a
+   * later problem tries again.
+   */
+  private async makeParts(kind: string, key: string): Promise<PartSet | null> {
+    const { db, usage } = this.deps;
+    const failedBefore = db.prepare("SELECT 1 FROM events WHERE kind = 'parts_failed' AND json_extract(data, '$.key') = ? LIMIT 1").get(key) !== undefined;
+    if (failedBefore || !(await this.ready())) return null;
+    const call = { ...this.deps.call, db, clock: this.clock, ...(usage === undefined ? {} : { usage }) };
+    let result: MakeResult | undefined;
+    // The same count of starts as a figure: once more after a failure that may pass.
+    for (let starts = 1; starts <= AUTOMATIC_STARTS; starts++) {
+      result = await makePartSet({ call, compiler: this.deps.compiler }, kind);
+      if (result.ok || result.kind !== "passing") break;
+    }
+    if (result === undefined || !result.ok) {
+      if (result?.kind === "failed") logEvent(db, "parts_failed", { kind, key, reason: result.text }, this.clock);
+      else logEvent(db, "parts_waiting", { kind, key, reason: result?.text ?? "It was not started." }, this.clock);
+      return null;
+    }
+    const kept = keepPartSet(db, result.set, { by: result.author.model, effort: result.author.effort }, this.clock);
+    logEvent(db, "parts_made", { kind, key, set: kept.id, parts: kept.parts.length, mended: result.mended }, this.clock);
+    return kept;
   }
 
   keep(owner: string, text: KeptText, figures: readonly NewKeptFigure[]): void {

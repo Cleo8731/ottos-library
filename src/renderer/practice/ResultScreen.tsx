@@ -7,7 +7,7 @@
 // a pass with hints Next item comes first (PD-30, P-5, P-14); a capstone's weak skills offer it too (PD-39). A "not yet" from the judge or the
 // answer key may be contested with one message and one live call (PD-28). A code box item shows the result of its tests (a hidden test by its
 // kind of case, never its input); after a failed test the second button is Try again, which opens the next problem on the same idea (PD-26).
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import type { PracticeConversationView } from "../../shared/practice-conversation.ts";
 import type { ImageView, ResultView } from "../../shared/practice-item.ts";
 import { Byline } from "../Byline.tsx";
@@ -28,6 +28,8 @@ import { itemFigures } from "../../shared/figures.ts";
 import { FiguresOf } from "../figures/FiguresOf.tsx";
 import "./item.css";
 import "./ink.css";
+import { Thumb } from "./Photos.tsx";
+import { AnswerPicture } from "./AnswerPicture.tsx";
 
 interface Props {
   result: ResultView;
@@ -86,12 +88,13 @@ function PagePicture({ itemId, image, number }: { itemId: number; image: ImageVi
   );
 }
 
-/** True when the attempt handed in work the result screen can show: typed work, an outside problem's words, or handwritten pages. */
-const showsWork = (result: ResultView): boolean => result.typed !== null || result.words !== null || result.handwritten.length > 0;
+/** True when the attempt handed in work the result screen can show: typed work, an outside problem's words, photos and files, or handwritten pages. */
+const showsWork = (result: ResultView): boolean => result.typed !== null || result.words !== null || result.added.length > 0 || result.handwritten.length > 0;
 
 /**
- * The work as the user handed it in: what they typed (words as typed, or code), an outside problem's words, and their handwritten pages
- * with, under them, what the judge read from them, so a misread is easy to spot.
+ * The work as the user handed it in, all of what was judged: what they typed (words as typed, or code), an outside problem's words, the
+ * photos and files they added (as the Upload tab shows them), and their handwritten pages with, under them, what the judge read from them,
+ * so a misread is easy to spot.
  */
 function YourWork({ result }: { result: ResultView }): ReactElement {
   return (
@@ -103,6 +106,13 @@ function YourWork({ result }: { result: ResultView }): ReactElement {
           <h4 className="label">The site's result, or your own words</h4>
           <WorkText text={result.words} as="text" />
         </>
+      )}
+      {result.added.length > 0 && (
+        <ul className="item-thumbs result-added">
+          {result.added.map((im) => (
+            <Thumb key={im.id} itemId={result.itemId} image={im} />
+          ))}
+        </ul>
       )}
       {result.handwritten.length > 0 && (
         <ol className="result-handwritten-pages">
@@ -324,7 +334,37 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
           then, for a wrong answer with work shown, where the judge found the work first went wrong. */}
       {result.finalAnswer !== null && (
         <div className={`item-final-result ${result.keyMatched === true ? "hit" : result.keyMatched === false ? "missed" : ""}`.trim()}>
-          {standsAsBlock(result.finalAnswer) || (result.answerKey !== null && standsAsBlock(result.answerKey.join(", "))) ? (
+          {result.answerPicture !== null ? (
+            // A drawn answer: the picture the judge read, and beside it, room allowing, the key's words, one thing a right drawing shows to a
+            // line.
+            <dl className="item-final-drawn">
+              <div>
+                <dt>You answered</dt>
+                <dd>
+                  <AnswerPicture itemId={result.itemId} imageId={result.answerPicture.id} alt="Your final answer, as the judge read it" />
+                  {result.typedDrawing !== null && (
+                    <pre className="item-typed-text" aria-label={`What you typed in ${result.typedDrawing.label}`}>
+                      {result.typedDrawing.text}
+                    </pre>
+                  )}
+                </dd>
+              </div>
+              {result.answerKey !== null && (
+                <div>
+                  <dt>The key</dt>
+                  <dd className="item-final-text lesson-prose">
+                    <ul className="item-final-key">
+                      {result.answerKey.map((k, i) => (
+                        <li key={i}>
+                          <FormulaText text={k} inline />
+                        </li>
+                      ))}
+                    </ul>
+                  </dd>
+                </div>
+              )}
+            </dl>
+          ) : standsAsBlock(result.finalAnswer) || (result.answerKey !== null && standsAsBlock(result.answerKey.join(", "))) ? (
             // An answer or key of several lines, or a matrix or a table, stands on lines of its own under its name, a table drawn as in a lesson.
             <dl className="item-final-blocks">
               <dt>You answered</dt>
@@ -520,7 +560,6 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
         {[
           result.hints === 0 ? "No hints" : `${result.hints} ${result.hints === 1 ? "hint" : "hints"} used`,
           result.studied ? "the note was opened" : null,
-          result.photos === 0 ? null : result.photos === 1 ? "1 photo" : `${result.photos} photos`,
           rungLine,
         ]
           .filter((x): x is string => x !== null)
@@ -574,11 +613,19 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
               <FiguresOf owner={itemFigures(result.itemId)}>
                 <LessonMarkdown text={result.reference} />
               </FiguresOf>
-              {result.answerKey !== null && result.answerKey.length > 0 && (
+              {/* An item with a final answer shows its key beside the answer, at the top; this line is for a key the answer was not set beside. */}
+              {result.answerKey !== null && result.answerKey.length > 0 && result.finalAnswer === null && (
                 <p className="item-cost-line">
-                  The answer key: <strong>{result.answerKey.join(", ")}</strong>
-                  {/* An item with a final answer already says whether it matched, beside the verdict. */}
-                  {result.keyMatched === null || result.finalAnswer !== null ? "" : result.keyMatched ? ". Your answer matched it." : ". Your answer did not match it."}
+                  The answer key:{" "}
+                  <strong>
+                    {result.answerKey.map((k, i) => (
+                      <Fragment key={i}>
+                        {i > 0 && ", "}
+                        <FormulaText text={k} inline />
+                      </Fragment>
+                    ))}
+                  </strong>
+                  {result.keyMatched === null ? "" : result.keyMatched ? ". Your answer matched it." : ". Your answer did not match it."}
                 </p>
               )}
               {result.costs?.reference != null && (

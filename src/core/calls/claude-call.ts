@@ -27,6 +27,7 @@ import { usageOf, ZERO_USAGE } from "./usage.ts";
 import { replyContent } from "./app-tools.ts";
 import { DECLINE_TOOL, DEFAULT_TIMEOUT_MS, MAX_TRIES, MCP_SERVER, NO_ANSWER, WEB_SEARCH_TOOL, type AnswerTry, type CallDeps, type CallOutcome, type CallRequest, type Declined, type ImageFile, type Ran, type ToolUses } from "./call-types.ts";
 import { declinedOf, declineRule, noteCheck, type CheckFacts } from "./declined.ts";
+import { attachedName } from "./attachment-names.ts";
 
 /** The parts of a user message this layer builds: attached PDFs, pictures and files read as text, then the request's text. */
 type ContentBlock =
@@ -34,15 +35,25 @@ type ContentBlock =
   | { type: "image"; source: { type: "base64"; media_type: "image/png" | "image/jpeg"; data: string } }
   | { type: "text"; text: string };
 
-/** The request as the SDK takes it: the text alone, or one message with the attached files before the text. */
-function promptFor(req: Pick<CallRequest<z.ZodObject>, "prompt" | "attachments">): string | AsyncIterable<SDKUserMessage> {
+/**
+ * The request as the SDK takes it: the text alone, or one message with the attached files before the text. Each PDF and each set of
+ * pictures comes after its name, the pictures numbered across the request (attachment-names.ts), so the prompt can say which is which.
+ */
+export function promptFor(req: Pick<CallRequest<z.ZodObject>, "prompt" | "attachments">): string | AsyncIterable<SDKUserMessage> {
   const attachments = req.attachments ?? [];
   if (attachments.length === 0) return req.prompt;
   const content: ContentBlock[] = [];
+  let next = 1;
   for (const a of attachments) {
-    if (a.kind === "pdf") content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: Buffer.from(a.data).toString("base64") } });
-    else if (a.kind === "text") content.push({ type: "text", text: a.text });
-    else for (const image of a.images) content.push({ type: "image", source: { type: "base64", media_type: image.mediaType, data: Buffer.from(image.data).toString("base64") } });
+    if (a.kind === "pdf") {
+      content.push({ type: "text", text: `[${attachedName({ kind: "pdf", label: a.label, pictures: 0 }, next)}]` });
+      content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: Buffer.from(a.data).toString("base64") } });
+    } else if (a.kind === "text") content.push({ type: "text", text: a.text });
+    else if (a.images.length > 0) {
+      content.push({ type: "text", text: `[${attachedName({ kind: "images", label: a.label, pictures: a.images.length }, next)}]` });
+      next += a.images.length;
+      for (const image of a.images) content.push({ type: "image", source: { type: "base64", media_type: image.mediaType, data: Buffer.from(image.data).toString("base64") } });
+    }
   }
   content.push({ type: "text", text: req.prompt });
   async function* one(): AsyncGenerator<SDKUserMessage> {

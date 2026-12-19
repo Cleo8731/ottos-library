@@ -1,7 +1,8 @@
 // Where the shapes drawn with the pad's tools are, and what a press at a point takes hold of (InkPad.tsx): the area each one covers, the
 // edge a joined line's end sits on, hits, moves, handles and the wrapping of words. Everything is in page units (INK_PAGE). Words are
 // measured by the caller, with a canvas, so this file stays plain arithmetic that tests can run.
-import { isShape, type InkAxes, type InkBox, type InkEnd, type InkLabel, type InkLine, type InkMark, type InkShape, type InkStroke } from "./ink.ts";
+import { INK_PAGE, isShape, type InkAxes, type InkBox, type InkDot, type InkEnd, type InkLabel, type InkLine, type InkMark, type InkPart, type InkShape, type InkStroke } from "./ink.ts";
+import type { PartDef, PartPoint } from "./part-sets.ts";
 
 /** The width of one line of words at a text size, in page units. */
 export type Measure = (text: string, size: number) => number;
@@ -32,8 +33,24 @@ export const MIN_SIDE = 12;
 /** The pen's width for a stroke saved before pens had widths. */
 export const MEDIUM_WIDTH = 3.4;
 
-/** The shapes a line's end can be joined to: boxes, ovals and words. */
-export const joinable = (m: InkMark | undefined): m is InkBox | InkLabel => m !== undefined && isShape(m) && (m.kind === "box" || m.kind === "oval" || m.kind === "label");
+/** The radius of a junction's dot, in page units. */
+export const DOT_RADIUS = 7;
+/** How near a part's point or a junction a line's end must come to be joined to it, beyond the press's own reach, in page units. */
+const POINT_REACH = 14;
+/** How far outside a board a part may be dropped and still sit on the board's nearest place, in page units. */
+const SNAP_REACH = 20;
+/** The gap between a part and its label, in page units. */
+const PART_TEXT_GAP = 6;
+
+/** The shapes a line's end can be joined to. */
+export type Joinable = InkBox | InkLabel | InkPart | InkDot;
+
+/**
+ * The shapes a line's end can be joined to: boxes, ovals, words, junctions and parts. A board (a part with places, such as a chess board) is
+ * not, so an arrow drawn across it stays where it is put; a part on it is.
+ */
+export const joinable = (m: InkMark | undefined): m is Joinable =>
+  m !== undefined && isShape(m) && (m.kind === "box" || m.kind === "oval" || m.kind === "label" || m.kind === "dot" || (m.kind === "part" && (m.places === undefined || m.places.length === 0 || m.points.length > 0)));
 
 /** The page's shapes by id, for working out where joined ends are. */
 export const idsOf = (page: readonly InkMark[]): Map<string, InkShape> => new Map(page.filter(isShape).map((s) => [s.id, s]));
@@ -45,6 +62,85 @@ const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, w: r.w 
 const inRect = (r: Rect, x: number, y: number): boolean => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 const centreOf = (r: Rect): Pt => [r.x + r.w / 2, r.y + r.h / 2];
 
+/** A part's size on the page as it stands: its width and height change places when it is turned onto its side. */
+export const turnedSize = (p: InkPart): { w: number; h: number } => (p.turn === 90 || p.turn === 270 ? { w: p.height, h: p.width } : { w: p.width, h: p.height });
+
+/** The area a part covers on the page, as it stands. */
+export function partArea(p: InkPart): Rect {
+  const { w, h } = turnedSize(p);
+  return { x: p.x - w / 2, y: p.y - h / 2, w, h };
+}
+
+/** Where a point given in a part's own units (from its top-left, before it is mirrored and turned) is on the page. */
+export function partPoint(p: InkPart, lx: number, ly: number): Pt {
+  let x = lx - p.width / 2;
+  let y = ly - p.height / 2;
+  if (p.flip === true) x = -x;
+  // Turned clockwise on the page, whose y runs down.
+  if (p.turn === 90) [x, y] = [-y, x];
+  else if (p.turn === 180) [x, y] = [-x, -y];
+  else if (p.turn === 270) [x, y] = [y, -x];
+  return [p.x + x, p.y + y];
+}
+
+/** Where a part's named point is on the page; null when it has no point of that name. */
+export function pointOf(p: InkPart, id: string): Pt | null {
+  const pt = p.points.find((q) => q.id === id);
+  return pt === undefined ? null : partPoint(p, pt.x, pt.y);
+}
+
+/** Where a part's named place is on the page; null when it has no place of that name. */
+export function placeOf(p: InkPart, id: string): Pt | null {
+  const pt = p.places?.find((q) => q.id === id);
+  return pt === undefined ? null : partPoint(p, pt.x, pt.y);
+}
+
+/** The words a part's label is drawn in: the size of the words in a box. */
+export const PART_TEXT_SIZE = 26;
+
+/**
+ * Where a part's label stands, and how it is lined up: centred above a part that is wider than tall (a resistor lying down), and to the
+ * right of one that is taller than wide. Null when it has no label.
+ */
+export function partLabelPlace(p: InkPart, measure: Measure): { rect: Rect; align: "center" | "left" } | null {
+  if (p.text.trim() === "") return null;
+  const r = partArea(p);
+  const rows = p.text.split("\n");
+  const w = Math.max(...rows.map((row) => measure(row, PART_TEXT_SIZE)));
+  const h = rows.length * PART_TEXT_SIZE * LINE_HEIGHT;
+  return r.w >= r.h ? { rect: { x: r.x + r.w / 2 - w / 2, y: r.y - PART_TEXT_GAP - h, w, h }, align: "center" } : { rect: { x: r.x + r.w + PART_TEXT_GAP * 1.5, y: r.y + r.h / 2 - h / 2, w, h }, align: "left" };
+}
+
+/** A part of a set put on the page with its middle at (x, y), kept inside the page; upright, with no label. */
+export function placedPart(def: PartDef, set: string, x: number, y: number, id: string): InkPart {
+  const half = { w: def.width / 2, h: def.height / 2 };
+  return {
+    kind: "part",
+    id,
+    set,
+    part: def.id,
+    name: def.name,
+    x: Math.min(Math.max(half.w, x), INK_PAGE.width - half.w),
+    y: Math.min(Math.max(half.h, y), INK_PAGE.height - half.h),
+    width: def.width,
+    height: def.height,
+    turn: 0,
+    text: "",
+    points: def.points.map((q) => ({ ...q })),
+    ...(def.places.length > 0 ? { places: def.places.map((q) => ({ ...q })) } : {}),
+  };
+}
+
+/** A part turned a quarter clockwise; the lines joined to its points turn with them. */
+export const turnedPart = (p: InkPart): InkPart => ({ ...p, turn: ((p.turn + 90) % 360) as InkPart["turn"] });
+
+/** A part mirrored left to right, or back again. */
+export function flippedPart(p: InkPart): InkPart {
+  if (p.flip !== true) return { ...p, flip: true };
+  const { flip: _gone, ...back } = p;
+  return back;
+}
+
 /** The area typed words cover: as wide as their longest line, as tall as their lines. Empty words keep a small area, so they can be found. */
 export function labelRect(l: InkLabel, measure: Measure): Rect {
   const rows = l.text.split("\n");
@@ -52,9 +148,12 @@ export function labelRect(l: InkLabel, measure: Measure): Rect {
   return { x: l.x, y: l.y, w, h: rows.length * LABEL_SIZE * LINE_HEIGHT };
 }
 
-/** The area a box, an oval, a pair of axes or typed words cover. */
-export function areaOf(s: InkBox | InkAxes | InkLabel, measure: Measure): Rect {
-  return s.kind === "label" ? labelRect(s, measure) : { x: s.x, y: s.y, w: s.width, h: s.height };
+/** The area a box, an oval, a pair of axes, typed words, a part or a junction cover. */
+export function areaOf(s: InkBox | InkAxes | InkLabel | InkPart | InkDot, measure: Measure): Rect {
+  if (s.kind === "label") return labelRect(s, measure);
+  if (s.kind === "part") return partArea(s);
+  if (s.kind === "dot") return { x: s.x - DOT_RADIUS, y: s.y - DOT_RADIUS, w: 2 * DOT_RADIUS, h: 2 * DOT_RADIUS };
+  return { x: s.x, y: s.y, w: s.width, h: s.height };
 }
 
 const inOval = (r: Rect, x: number, y: number): boolean => {
@@ -68,7 +167,8 @@ const inOval = (r: Rect, x: number, y: number): boolean => {
  * Where a joined end sits: on the edge of its shape (typed words count their room around them), where the line from the shape's middle
  * toward `aim` leaves it, a small gap outside. The middle itself when `aim` is the middle.
  */
-export function edgeToward(s: InkBox | InkLabel, aim: Pt, measure: Measure): Pt {
+export function edgeToward(s: Joinable, aim: Pt, measure: Measure): Pt {
+  if (s.kind === "dot") return [s.x, s.y];
   const r = s.kind === "label" ? grow(labelRect(s, measure), LABEL_PAD) : areaOf(s, measure);
   const [cx, cy] = centreOf(r);
   const dx = aim[0] - cx;
@@ -83,22 +183,32 @@ export function edgeToward(s: InkBox | InkLabel, aim: Pt, measure: Measure): Pt 
 }
 
 /** The shape an end is joined to, when it is still on the page and can be joined to. */
-const joinedTo = (end: InkEnd, byId: ReadonlyMap<string, InkShape>): InkBox | InkLabel | null => {
+const joinedTo = (end: InkEnd, byId: ReadonlyMap<string, InkShape>): Joinable | null => {
   const s = end.to === undefined ? undefined : byId.get(end.to);
   return joinable(s) ? s : null;
 };
 
+/** Where an end joined to a junction or to a part's named point is: there exactly, wherever the line runs. Null for an end on an edge. */
+function pinnedAt(s: Joinable, end: InkEnd): Pt | null {
+  if (s.kind === "dot") return [s.x, s.y];
+  if (s.kind === "part" && end.point !== undefined) return pointOf(s, end.point);
+  return null;
+}
+
 /**
- * A line's two ends as drawn. A free end is where it was put. A joined end is on its shape's edge, aimed at the bend of a bent line, or
- * else at the other end: its shape's middle when that end is joined too, so a line between two shapes runs between their middles.
+ * A line's two ends as drawn. A free end is where it was put. An end joined to a junction or to a part's point is on it. Any other joined
+ * end is on its shape's edge, aimed at the bend of a bent line, or else at the other end: its shape's middle when that end is joined to an
+ * edge too, so a line between two shapes runs between their middles.
  */
 export function endsOf(line: InkLine, byId: ReadonlyMap<string, InkShape>, measure: Measure): [Pt, Pt] {
   const sa = joinedTo(line.a, byId);
   const sb = joinedTo(line.b, byId);
+  const pa = sa === null ? null : pinnedAt(sa, line.a);
+  const pb = sb === null ? null : pinnedAt(sb, line.b);
   const bend: Pt | null = line.bend === undefined ? null : [line.bend.x, line.bend.y];
-  const aimA: Pt = bend ?? (sb === null ? [line.b.x, line.b.y] : centreOf(areaOf(sb, measure)));
-  const aimB: Pt = bend ?? (sa === null ? [line.a.x, line.a.y] : centreOf(areaOf(sa, measure)));
-  return [sa === null ? [line.a.x, line.a.y] : edgeToward(sa, aimA, measure), sb === null ? [line.b.x, line.b.y] : edgeToward(sb, aimB, measure)];
+  const aimA: Pt = bend ?? pb ?? (sb === null ? [line.b.x, line.b.y] : centreOf(areaOf(sb, measure)));
+  const aimB: Pt = bend ?? pa ?? (sa === null ? [line.a.x, line.a.y] : centreOf(areaOf(sa, measure)));
+  return [sa === null ? [line.a.x, line.a.y] : (pa ?? edgeToward(sa, aimA, measure)), sb === null ? [line.b.x, line.b.y] : (pb ?? edgeToward(sb, aimB, measure))];
 }
 
 /** The control point of the curve from a to b that passes through `bend` halfway along; null for a straight line. */
@@ -186,6 +296,13 @@ export function touchesMark(m: InkMark, x: number, y: number, reach: number, byI
       return nearPath(axesLines(m), x, y, reach + m.w / 2);
     case "label":
       return inRect(grow(labelRect(m, measure), LABEL_PAD + reach), x, y);
+    case "part": {
+      // A part is taken hold of anywhere on it or on its label: a symbol is small and mostly thin lines.
+      const label = partLabelPlace(m, measure);
+      return inRect(grow(partArea(m), reach), x, y) || (label !== null && inRect(grow(label.rect, reach), x, y));
+    }
+    case "dot":
+      return Math.hypot(x - m.x, y - m.y) <= DOT_RADIUS + reach;
   }
 }
 
@@ -213,24 +330,137 @@ export function markAt(page: readonly InkMark[], x: number, y: number, reach: nu
   return best;
 }
 
+/** What a line's end is joined to: a shape, and the named point of a part. */
+export interface Join {
+  to: string;
+  point?: string;
+}
+
 /**
- * The box, oval or words that a line's end put at (x, y) is joined to: the smallest one the point is inside or within `reach` of. None when
- * there is none, or when the only one is `not` (the shape the line's other end is joined to), since a line from a shape to itself joins
- * nothing.
+ * What a line's end put at (x, y) is joined to. First the nearest junction or part's point within reach. Then a part the end is on: its
+ * nearest point, or the part itself when it has no points. Then the smallest box, oval or words the end is inside or within `reach` of.
+ * `not` is what the line's other end is joined to, which this end is never joined to as well, since such a line joins nothing; another
+ * point of the same part may be (a wire across a part).
  */
-export function joinAt(page: readonly InkMark[], x: number, y: number, reach: number, measure: Measure, not?: string): InkBox | InkLabel | null {
-  let best: InkBox | InkLabel | null = null;
+export function joinAt(page: readonly InkMark[], x: number, y: number, reach: number, measure: Measure, not?: Join | null): Join | null {
+  const same = (to: string, point?: string): boolean => not != null && not.to === to && not.point === point;
+  let best: Join | null = null;
+  let dist = Infinity;
+  for (const m of page) {
+    if (!joinable(m)) continue;
+    if (m.kind === "dot") {
+      const d = Math.hypot(x - m.x, y - m.y);
+      if (d <= DOT_RADIUS + reach + POINT_REACH && d < dist && !same(m.id)) [best, dist] = [{ to: m.id }, d];
+    } else if (m.kind === "part")
+      for (const pt of m.points) {
+        const [px, py] = partPoint(m, pt.x, pt.y);
+        const d = Math.hypot(x - px, y - py);
+        if (d <= reach + POINT_REACH && d < dist && !same(m.id, pt.id)) [best, dist] = [{ to: m.id, point: pt.id }, d];
+      }
+  }
+  if (best !== null) return best;
+  let part: InkPart | null = null;
   let area = Infinity;
   for (const m of page) {
-    if (!joinable(m) || m.id === not) continue;
+    if (!joinable(m) || m.kind !== "part") continue;
+    const r = partArea(m);
+    if (inRect(grow(r, reach), x, y) && r.w * r.h < area) [part, area] = [m, r.w * r.h];
+  }
+  if (part !== null) {
+    if (part.points.length === 0) return same(part.id) ? null : { to: part.id };
+    let near: PartPoint | null = null;
+    let d = Infinity;
+    for (const pt of part.points) {
+      const [px, py] = partPoint(part, pt.x, pt.y);
+      if (!same(part.id, pt.id) && Math.hypot(x - px, y - py) < d) [near, d] = [pt, Math.hypot(x - px, y - py)];
+    }
+    return near === null ? null : { to: part.id, point: near.id };
+  }
+  let shape: InkBox | InkLabel | null = null;
+  area = Infinity;
+  for (const m of page) {
+    if (!joinable(m) || m.kind === "part" || m.kind === "dot" || same(m.id)) continue;
     const r = areaOf(m, measure);
     const near = m.kind === "oval" ? inOval(grow(r, reach), x, y) : inRect(grow(r, reach + (m.kind === "label" ? LABEL_PAD : 0)), x, y);
-    if (near && r.w * r.h < area) {
-      best = m;
-      area = r.w * r.h;
+    if (near && r.w * r.h < area) [shape, area] = [m, r.w * r.h];
+  }
+  return shape === null ? null : { to: shape.id };
+}
+
+/** Where a join puts a line's end, to show it while the end is dragged: on a junction or a part's point; null for an edge. */
+export function joinPoint(page: readonly InkMark[], join: Join | null): Pt | null {
+  const s = join === null ? undefined : page.find((m): m is InkShape => isShape(m) && m.id === join.to);
+  if (s === undefined || !joinable(s)) return null;
+  return pinnedAt(s, { x: 0, y: 0, ...(join?.point === undefined ? {} : { point: join.point }) });
+}
+
+/**
+ * The board and place a part dropped at its middle (x, y) sits on: the nearest place of the board it is over (or within SNAP_REACH of),
+ * where a board is a part with places and never the part itself. Null when it is over no board. A board is never put on another.
+ */
+export function placeFor(page: readonly InkMark[], part: InkPart): { board: InkPart; place: string; at: Pt } | null {
+  if ((part.places?.length ?? 0) > 0) return null;
+  let best: { board: InkPart; place: string; at: Pt; d: number } | null = null;
+  for (const m of page) {
+    if (!isShape(m) || m.kind !== "part" || m.id === part.id || (m.places?.length ?? 0) === 0 || !inRect(grow(partArea(m), SNAP_REACH), part.x, part.y)) continue;
+    for (const place of m.places ?? []) {
+      const at = partPoint(m, place.x, place.y);
+      const d = Math.hypot(at[0] - part.x, at[1] - part.y);
+      if (best === null || d < best.d) best = { board: m, place: place.id, at, d };
     }
   }
-  return best;
+  return best === null ? null : { board: best.board, place: best.place, at: best.at };
+}
+
+/** The page with the parts at `chosen` put on the place of a board they were dropped over, or let go of one they were moved off. */
+export function snapped(page: readonly InkMark[], chosen: ReadonlySet<number>): InkMark[] {
+  return page.map((m, i) => {
+    if (!chosen.has(i) || !isShape(m) || m.kind !== "part" || (m.places?.length ?? 0) > 0) return m;
+    const target = placeFor(page, m);
+    const { on: _old, ...free } = m;
+    return target === null ? free : { ...free, x: tenth(target.at[0]), y: tenth(target.at[1]), on: { part: target.board.id, place: target.place } };
+  });
+}
+
+/**
+ * The page with the junction at `dotIndex` joined to what it was put on: each free line end within `reach` of it is joined to it, and each
+ * straight line that passes within `reach` of it is split there into two lines joined to it, so the lines meeting there are joined. The
+ * junction moves onto the first line it splits. `newId` names each line's second half.
+ */
+export function joinedAtDot(page: readonly InkMark[], dotIndex: number, reach: number, measure: Measure, newId: () => string): InkMark[] {
+  const first = page[dotIndex];
+  if (first === undefined || !isShape(first) || first.kind !== "dot") return [...page];
+  let dot: InkDot = first;
+  const byId = idsOf(page);
+  const out: InkMark[] = [];
+  for (const m of page) {
+    if (!isShape(m) || m.kind !== "line" || m.a.to === dot.id || m.b.to === dot.id) {
+      out.push(m);
+      continue;
+    }
+    const [a, b] = endsOf(m, byId, measure);
+    const nearA = m.a.to === undefined && Math.hypot(a[0] - dot.x, a[1] - dot.y) <= reach + DOT_RADIUS;
+    const nearB = m.b.to === undefined && Math.hypot(b[0] - dot.x, b[1] - dot.y) <= reach + DOT_RADIUS;
+    if (nearA || nearB) {
+      out.push({ ...m, ...(nearA ? { a: { x: dot.x, y: dot.y, to: dot.id } } : {}), ...(nearB ? { b: { x: dot.x, y: dot.y, to: dot.id } } : {}) });
+      continue;
+    }
+    const atEnd = Math.hypot(a[0] - dot.x, a[1] - dot.y) <= reach + DOT_RADIUS || Math.hypot(b[0] - dot.x, b[1] - dot.y) <= reach + DOT_RADIUS;
+    if (m.bend !== undefined || atEnd || toSegment(dot.x, dot.y, a[0], a[1], b[0], b[1]) > reach + DOT_RADIUS) {
+      out.push(m);
+      continue;
+    }
+    if (out.every((o) => !isShape(o) || o.kind !== "line" || (o.a.to !== dot.id && o.b.to !== dot.id))) {
+      // The first line split takes the junction onto itself, at the nearest point along it.
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const t = Math.max(0, Math.min(1, ((dot.x - a[0]) * dx + (dot.y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+      dot = { ...dot, x: tenth(a[0] + t * dx), y: tenth(a[1] + t * dy) };
+    }
+    const at = { x: dot.x, y: dot.y, to: dot.id };
+    out.push({ ...m, b: at, head: "none" }, { ...m, id: newId(), a: at });
+  }
+  return out.map((m) => (m === first ? dot : m));
 }
 
 /** The area a mark covers, its line's width included. */
@@ -250,6 +480,13 @@ export function boundsOf(m: InkMark, byId: ReadonlyMap<string, InkShape>, measur
       return of(pathOf(m, byId, measure), m.w / 2);
     case "label":
       return labelRect(m, measure);
+    case "dot":
+      return areaOf(m, measure);
+    case "part": {
+      const r = partArea(m);
+      const label = partLabelPlace(m, measure)?.rect;
+      return label === undefined ? r : rectFrom(Math.min(r.x, label.x), Math.min(r.y, label.y), Math.max(r.x + r.w, label.x + label.w), Math.max(r.y + r.h, label.y + label.h));
+    }
     default:
       return grow(areaOf(m, measure), m.w / 2);
   }
@@ -271,7 +508,8 @@ export function shifted(m: InkMark, dx: number, dy: number): InkMark {
 /**
  * The page with the marks at `chosen` moved by (dx, dy). A moved line starts from where its ends are drawn, and an end stays joined only
  * when its shape moves with it; otherwise the line has been pulled away from the shape and the end is let go. A line that is not moved but
- * is joined to a moved shape follows it by itself, since its end is worked out from the shape.
+ * is joined to a moved shape follows it by itself, since its end is worked out from the shape. A part on a moved board moves with it; a
+ * moved part keeps its place on a board only when the board moves too (snapped puts it on another).
  */
 export function moveMarks(page: readonly InkMark[], chosen: ReadonlySet<number>, dx: number, dy: number, measure: Measure): InkMark[] {
   const byId = idsOf(page);
@@ -281,26 +519,53 @@ export function moveMarks(page: readonly InkMark[], chosen: ReadonlySet<number>,
     if (m !== undefined && isShape(m)) moving.add(m.id);
   }
   return page.map((m, i) => {
-    if (!chosen.has(i)) return m;
+    if (!chosen.has(i)) return isShape(m) && m.kind === "part" && m.on !== undefined && moving.has(m.on.part) ? shifted(m, dx, dy) : m;
+    if (isShape(m) && m.kind === "part" && m.on !== undefined && !moving.has(m.on.part)) {
+      const { on: _off, ...free } = m;
+      return shifted(free, dx, dy);
+    }
     if (!isShape(m) || m.kind !== "line") return shifted(m, dx, dy);
     const [a, b] = endsOf(m, byId, measure);
-    const end = (e: InkEnd, p: Pt): InkEnd => (e.to !== undefined && moving.has(e.to) ? { x: p[0] + dx, y: p[1] + dy, to: e.to } : { x: p[0] + dx, y: p[1] + dy });
+    const end = (e: InkEnd, p: Pt): InkEnd => (e.to !== undefined && moving.has(e.to) ? { x: p[0] + dx, y: p[1] + dy, to: e.to, ...(e.point === undefined ? {} : { point: e.point }) } : { x: p[0] + dx, y: p[1] + dy });
     return { ...m, a: end(m.a, a), b: end(m.b, b), ...(m.bend === undefined ? {} : { bend: { x: m.bend.x + dx, y: m.bend.y + dy } }) };
   });
 }
 
 const tenth = (v: number): number => Math.round(v * 10) / 10;
 
-/**
- * The page with every line's ends written where they are drawn (to a tenth of a unit), and joins to shapes that are no longer on the page
- * let go. The pad saves a page this way after each change, so a saved end is always where it was last seen, even once its shape is gone.
- */
-export function settled(page: readonly InkMark[], measure: Measure): InkMark[] {
+/** The page with each part that sits on a board moved onto its place there, and let go of a board or place that is gone. */
+export function followed(page: readonly InkMark[]): InkMark[] {
   const byId = idsOf(page);
   return page.map((m) => {
+    if (!isShape(m) || m.kind !== "part" || m.on === undefined) return m;
+    const board = byId.get(m.on.part);
+    const at = board?.kind === "part" ? placeOf(board, m.on.place) : null;
+    if (at === null) {
+      const { on: _gone, ...free } = m;
+      return free;
+    }
+    return { ...m, x: tenth(at[0]), y: tenth(at[1]) };
+  });
+}
+
+/**
+ * The page with parts on boards where their places are (followed), every line's ends written where they are drawn (to a tenth of a unit),
+ * and joins to shapes or points that are no longer on the page let go. The pad saves a page this way after each change, so a saved end is
+ * always where it was last seen, even once its shape is gone.
+ */
+export function settled(page: readonly InkMark[], measure: Measure): InkMark[] {
+  const placed = followed(page);
+  const byId = idsOf(placed);
+  return placed.map((m) => {
     if (!isShape(m) || m.kind !== "line") return m;
     const [a, b] = endsOf(m, byId, measure);
-    const end = (e: InkEnd, p: Pt): InkEnd => (joinedTo(e, byId) === null ? { x: tenth(p[0]), y: tenth(p[1]) } : { x: tenth(p[0]), y: tenth(p[1]), to: e.to as string });
+    const end = (e: InkEnd, p: Pt): InkEnd => {
+      const s = joinedTo(e, byId);
+      const at = { x: tenth(p[0]), y: tenth(p[1]) };
+      if (s === null) return at;
+      const point = s.kind === "part" && e.point !== undefined && s.points.some((q) => q.id === e.point) ? e.point : undefined;
+      return point === undefined ? { ...at, to: e.to as string } : { ...at, to: e.to as string, point };
+    };
     return { ...m, a: end(m.a, a), b: end(m.b, b) };
   });
 }
@@ -308,9 +573,9 @@ export function settled(page: readonly InkMark[], measure: Measure): InkMark[] {
 /** The places on a chosen shape that a drag reshapes: a line's two ends and its middle, the corners of a box, an oval or axes. */
 export type Handle = "a" | "b" | "bend" | "nw" | "ne" | "sw" | "se";
 
-/** A chosen shape's handles and where they are. Strokes and typed words have none: they are only moved. */
+/** A chosen shape's handles and where they are. Strokes, typed words, parts and junctions have none: they are only moved (and parts turned). */
 export function handlesOf(m: InkMark, byId: ReadonlyMap<string, InkShape>, measure: Measure): { handle: Handle; at: Pt }[] {
-  if (!isShape(m) || m.kind === "label") return [];
+  if (!isShape(m) || m.kind === "label" || m.kind === "part" || m.kind === "dot") return [];
   if (m.kind === "line") {
     const [a, b] = endsOf(m, byId, measure);
     return [
@@ -358,7 +623,7 @@ export function dragged(m: InkShape, handle: Handle, x: number, y: number, strai
     }
     return { ...m, bend: { x, y } };
   }
-  if (m.kind === "label") return m;
+  if (m.kind === "label" || m.kind === "part" || m.kind === "dot") return m;
   const left = handle === "nw" || handle === "sw";
   const top = handle === "nw" || handle === "ne";
   const fixedX = left ? m.x + m.width : m.x;

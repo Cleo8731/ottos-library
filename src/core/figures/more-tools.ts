@@ -12,7 +12,7 @@
 import type { ToolsProgress } from "../../shared/figures.ts";
 import type { DockerCli } from "../containers/docker.ts";
 import { BUILD_IDLE_TIMEOUT_MS, PROGRESS_OUTPUT_BYTES, type Progress } from "../containers/downloads.ts";
-import { FIGURE_TOOLS, MORE_DEBIAN_PACKAGES, TOOLS_STARTING, toolsProgress } from "./tools.ts";
+import { FIGURE_TOOLS, MORE_DEBIAN_PACKAGES, NOTATION_PACKAGES, TOOLS_STARTING, toolsProgress } from "./tools.ts";
 
 let table: Promise<Map<string, string>> | null = null;
 
@@ -49,7 +49,7 @@ export function moreToolsDockerfile(name: string): string {
   return [`FROM ${FIGURE_TOOLS.reference}`, `RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${name} && rm -rf /var/lib/apt/lists/*`, ""].join("\n");
 }
 
-const isListed = (name: string): boolean => (MORE_DEBIAN_PACKAGES as readonly string[]).includes(name);
+const isListed = (name: string): boolean => (MORE_DEBIAN_PACKAGES as readonly string[]).includes(name) || (NOTATION_PACKAGES as readonly string[]).includes(name);
 
 const lastLine = (text: string): string =>
   text

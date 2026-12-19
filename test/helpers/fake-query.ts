@@ -32,31 +32,36 @@ export interface ScriptContext {
 /** What a scripted model does: call the tool as it likes, then return the SDK messages the call sees. */
 export type Script = (ctx: ScriptContext) => Promise<SDKMessage[]>;
 
-export type FakeQuery = QueryFn & { seen: { prompt: string; options: Options; attachments: SeenAttachment[] }[]; closed: number };
+export type FakeQuery = QueryFn & { seen: { prompt: string; options: Options; attachments: SeenAttachment[]; names: string[] }[]; closed: number };
 
 /** The text and the attached files of a request, which is a string or a single user message. */
-async function readPrompt(prompt: string | AsyncIterable<SDKUserMessage>): Promise<{ text: string; attachments: SeenAttachment[] }> {
-  if (typeof prompt === "string") return { text: prompt, attachments: [] };
+/** The name the app puts before a PDF or a set of pictures (attachment-names.ts): kept apart from the request's own text. */
+const ATTACHMENT_NAME = /^\[(?:Picture \d+|Pictures \d+ to \d+|A PDF): [^\n]*\]$/;
+
+async function readPrompt(prompt: string | AsyncIterable<SDKUserMessage>): Promise<{ text: string; attachments: SeenAttachment[]; names: string[] }> {
+  if (typeof prompt === "string") return { text: prompt, attachments: [], names: [] };
   let text = "";
   const attachments: SeenAttachment[] = [];
+  const names: string[] = [];
   for await (const m of prompt) {
     const content = m.message.content;
     if (typeof content === "string") text += content;
     else
       for (const block of content) {
-        if (block.type === "text") text += block.text;
+        if (block.type === "text" && ATTACHMENT_NAME.test(block.text)) names.push(block.text.slice(1, -1));
+        else if (block.type === "text") text += block.text;
         else if ((block.type === "document" || block.type === "image") && block.source.type === "base64") attachments.push({ mediaType: block.source.media_type, bytes: Buffer.from(block.source.data, "base64") });
       }
   }
-  return { text, attachments };
+  return { text, attachments, names };
 }
 
 export function fakeQuery(script: Script): FakeQuery {
   const fake: FakeQuery = Object.assign(
     ({ prompt: request, options }: { prompt: string | AsyncIterable<SDKUserMessage>; options: Options }) => {
       async function* messages(): AsyncGenerator<SDKMessage> {
-        const { text: prompt, attachments } = await readPrompt(request);
-        fake.seen.push({ prompt, options, attachments });
+        const { text: prompt, attachments, names } = await readPrompt(request);
+        fake.seen.push({ prompt, options, attachments, names });
         const config = options.mcpServers?.[MCP_SERVER] as { instance: McpServer } | undefined;
         const toolName = options.allowedTools?.[0]?.replace(`mcp__${MCP_SERVER}__`, "");
         if (config === undefined || toolName === undefined) throw new Error("the call did not set up its tool server");
@@ -87,7 +92,7 @@ export function fakeQuery(script: Script): FakeQuery {
         },
       });
     },
-    { seen: [] as { prompt: string; options: Options; attachments: SeenAttachment[] }[], closed: 0 },
+    { seen: [] as { prompt: string; options: Options; attachments: SeenAttachment[]; names: string[] }[], closed: 0 },
   );
   return fake;
 }

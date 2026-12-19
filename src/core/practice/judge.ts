@@ -24,11 +24,11 @@ import { testsText } from "./code-item.ts";
 import { openCodeTool, withCodeRules } from "../containers/code-tool.ts";
 import { asksFinalAnswer, compareFinal, numbersDiffer } from "./answer-key.ts";
 import { callDeps, type DoingDeps } from "./hints.ts";
-import { addedInWords, asTyped, figureAttachments, isWritten, itemContext, pictureNoun, problemText, typedWhere, workAttachments, type ItemContext } from "./item-context.ts";
+import { addedInWords, answerPictureIn, asTyped, figureAttachments, isWritten, itemContext, pictureNoun, problemText, typedWhere, workAttachments, type ItemContext } from "./item-context.ts";
 import { patchItemContent, setItemReferenceBasis } from "./items.ts";
 import { passesByKeyPoints } from "./rules.ts";
 import { entriesOf, rungsOf } from "./store.ts";
-import { hasShownWork, pagesOf, photosOf } from "./work.ts";
+import { hasShownWork, pagesOf, photosOf, type ImageRef } from "./work.ts";
 import { undoubleTex } from "../../shared/markdown-dollars.ts";
 
 const text = z.string().trim().min(1);
@@ -178,7 +178,8 @@ export const FINAL_ANSWER_RULES = `- The answer key is your reference, not the o
 - Take the problem as clear and its key as right. A final answer whose value differs from the key's is wrong, unless the problem has several right answers and it is another of them, or the problem allows more precision than the key shows ("to at least 2 decimal places") and the answer rounds to the key.
 - Decide from the final answer alone. Work that reaches the right answer does not make a wrong final answer right, and a mistake in the work does not make a right final answer wrong.
 - Words around the answer do not matter ("The area is 3.14 cm²" for 3.14) unless they change what it says or the problem asked for the number alone and the words are the unit it did not ask for.
-- How the app let the learner enter the answer is never part of the form: a matrix as LaTeX, as a table or as rows, values parted by commas or by lines, a formula drawn or typed. Any clear way of writing the right answer is right.`;
+- How the app let the learner enter the answer is never part of the form: a matrix as LaTeX, as a table or as rows, values parted by commas or by lines, a formula drawn or typed. Any clear way of writing the right answer is right.
+- A final answer that is a drawing is the picture named the learner's final answer. Its key says, entry by entry, what a right drawing shows. It is right when you can see every one of those things in it, drawn with the care a sketch by hand allows: not to scale unless the problem asks, with its labels in any clear hand. It is wrong when one of them is missing, wrong or cannot be made out, or when it shows something the problem rules out. Over one of the problem's figures, the learner's marks are the blue ones; the black figure is the problem's and earns nothing.`;
 
 export const JUDGE_BRIEF = `You are the judge in a personal study app. A learner worked on one practice problem. You read their work beside the problem's key points and say which points the work covers.
 
@@ -268,7 +269,7 @@ export function judgePrompt(ctx: ItemContext, mode: JudgeMode, skills: readonly 
     if (pages.length > 0) {
       parts.push(
         "",
-        `The learner wrote ${pages.length === 1 ? "a page" : `${pages.length} pages`} by hand in the app, with a pen or a mouse. ${pages.length === 1 ? "It is the last picture" : `They are the last ${pages.length} pictures`} attached, in this order: ${pages.map((p) => p.name).join(", ")}. Before you judge, write out in read what you read from ${pages.length === 1 ? "it" : "them"}, page by page, faithfully as written (keep the learner's mistakes, put any maths in LaTeX between $ signs, and write [unclear] for what you cannot read). Then judge the work from what you wrote.`,
+        `The learner wrote ${pages.length === 1 ? "a page" : `${pages.length} pages`} by hand in the app, with a pen or a mouse. ${pages.length === 1 ? "It is the picture" : "They are the pictures"} named as the handwritten ${pages.length === 1 ? "page" : "pages"}, in this order: ${pages.map((p) => p.name).join(", ")}. Before you judge, write out in read what you read from ${pages.length === 1 ? "it" : "them"}, page by page, faithfully as written (keep the learner's mistakes, put any maths in LaTeX between $ signs, and write [unclear] for what you cannot read). Then judge the work from what you wrote.`,
       );
     }
     if (tests !== null) parts.push("", "THE TEST RESULTS (every test passed)", testsText(tests));
@@ -287,9 +288,9 @@ function untickedOf(c: ItemContent, final: ReturnType<typeof finalOf>): boolean 
 }
 
 /** How code settled an item's final answer before the judge, and whether work was shown beside it; undefined for an item that asks for none or has none typed. */
-function finalOf(c: ItemContent, work: { code: string; images: readonly unknown[]; finalAnswer: string; finalRecord: AnswerRecord | null } | null): { byCode: "right" | "judge"; noWork: boolean } | undefined {
+function finalOf(c: ItemContent, work: { code: string; images: readonly ImageRef[]; finalAnswer: string; finalRecord: AnswerRecord | null } | null): { byCode: "right" | "judge"; noWork: boolean } | undefined {
   if (work === null || !asksFinalAnswer(c) || work.finalAnswer.trim() === "") return undefined;
-  const shown = hasShownWork(work);
+  const shown = hasShownWork(work, answerPictureIn(work)?.file);
   // Code's sure "wrong" never comes here (Submit counts it with no call), so anything not right is the judge's to decide.
   return { byCode: compareFinal(c, work.finalAnswer, shown, work.finalRecord) === "right" ? "right" : "judge", noWork: !shown };
 }
@@ -337,8 +338,8 @@ export async function runJudge(deps: DoingDeps, itemId: number, mode: JudgeMode,
   const referenceCosts = c.costs !== null;
   const missing: string[] = [];
   const work = mode === "judge" ? await workAttachments(deps.studyDir, ctx.work, pictureNoun(c.workspace), missing) : [];
-  // The problem's own figure goes first, so the judge reads the work against the problem as the user saw it.
-  const attachments = [...(await figureAttachments(deps.studyDir, ctx.item)), ...work];
+  // The problem's own figures go first, so the judge reads the work against the problem as the user saw it.
+  const attachments = [...(await figureAttachments(deps.db, deps.studyDir, ctx.item)), ...work];
   // A photo, file or page that cannot be read is work the judge would not see: say which, now, rather than judge the work without it.
   if (missing.length > 0) return { ok: false, reason: unreadWork(missing) };
   const final = mode === "judge" ? finalOf(c, ctx.work) : undefined;

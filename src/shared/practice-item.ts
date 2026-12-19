@@ -4,6 +4,7 @@
 import type { AnswerEditor, AnswerRecord } from "./answer-record.ts";
 import type { Byline } from "./byline.ts";
 import type { InkDoc } from "./ink.ts";
+import type { PartSet } from "./part-sets.ts";
 import type { ContestView, ConversationOffer } from "./practice-conversation.ts";
 import type { Workspace } from "./practice.ts";
 
@@ -104,6 +105,8 @@ export interface ImageView {
   name: string;
   /** Set (counted from 1) for a picture made from a handwritten page; absent for a photo, a screenshot or a file the user added. */
   page?: number;
+  /** Set for the picture of a final answer drawn on the pad. */
+  answer?: true;
   /** Set for a file that is not a picture (the window shows its name, not a thumbnail): a PDF, a workbook, a deck or a text file. */
   kind?: "pdf" | "sheet" | "slides" | "text";
 }
@@ -194,6 +197,8 @@ export interface ItemScreen {
   answerEditor: AnswerEditor | null;
   /** The groups of the Symbols picker this problem's learner needs, shown first; empty when the usual order serves. */
   symbols: string[];
+  /** The set of parts the drawing pad offers for this problem (a circuit's symbols); null when it offers none. */
+  partSet: PartSet | null;
   /** For an item that marks the method: the part of the work to show; null when the item asks for none, or names none (an older item). */
   showWork: string | null;
   /** The reference design and its key points, only once Finish was pressed; never sent before, so it cannot be read early. */
@@ -403,8 +408,12 @@ export interface ResultView {
   ticks: PointView[] | null;
   /** The skills the judge named as used badly in a capstone's work (PD-39), from the Practice entries; empty for any other result. */
   weak: WeakView[];
-  /** How many photos of paper work the user added (the handwritten pages are not counted). */
-  photos: number;
+  /** The photos and files the user added to the work, which the window shows as the Upload tab does; the handwritten pages are apart. */
+  added: ImageView[];
+  /** The picture of a final answer that is a drawing (drawn on the pad, or a picture the learner added and chose); null for any other answer. */
+  answerPicture: ImageView | null;
+  /** A drawn answer typed in its notation (stage F2): the notation's name and the text as typed, shown with the app's picture of it; null otherwise. */
+  typedDrawing: { label: string; text: string } | null;
   /** The pictures of the handwritten pages, in page order; empty when none. The window shows one with `getPracticeImage(itemId, id)`, which still works once the item is finished. */
   handwritten: ImageView[];
   /** What the judge read from the handwritten pages, as it wrote it out; null when the work had none or the judge did not read them. */
@@ -473,6 +482,15 @@ export interface PracticeItemApi {
    * Returns every picture of the item, photos and pages (a page has `page`).
    */
   savePracticeInkPages(itemId: number, pages: Uint8Array[]): Promise<AddImageResult>;
+  /**
+   * The picture of a final answer drawn on the pad (a PNG), replacing the one kept before; null takes it off. The window calls it with the
+   * pages, just before Submit and before a hint or Give up reads the work.
+   */
+  savePracticeAnswerPicture(itemId: number, picture: Uint8Array | null): Promise<AddImageResult>;
+  /** A drawing typed in its box's notation, drawn by the app: a PNG as a data address, or why it could not be drawn (`unavailable`: the tools could not run). */
+  drawPracticeNotation(itemId: number, text: string): Promise<{ ok: true; picture: string } | { ok: false; reason: string; unavailable: boolean }>;
+  /** A typed drawing's picture kept as the final answer's picture (none for a netlist); the window calls it where it saves a drawn one. */
+  savePracticeTypedPicture(itemId: number): Promise<AddImageResult>;
   /** A saved screenshot as a data address the window can show; null when the file is gone. */
   getPracticeImage(itemId: number, imageId: number): Promise<string | null>;
   /** The picture of the page that holds an item's figure, as a data address; null when the item has none. */
@@ -522,6 +540,9 @@ export const PRACTICE_ITEM_CHANNELS = {
   addPracticeImage: "otto:add-practice-image",
   removePracticeImage: "otto:remove-practice-image",
   savePracticeInkPages: "otto:save-practice-ink-pages",
+  savePracticeAnswerPicture: "otto:save-practice-answer-picture",
+  drawPracticeNotation: "otto:draw-practice-notation",
+  savePracticeTypedPicture: "otto:save-practice-typed-picture",
   getPracticeImage: "otto:get-practice-image",
   getPracticeFigure: "otto:get-practice-figure",
   askPracticeHint: "otto:ask-practice-hint",
