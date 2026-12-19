@@ -29,7 +29,7 @@ import type { ItemSpec } from "../../shared/practice.ts";
 import { groundedEditor, keyAnswer, splitQuantity, type StructuredEditor } from "../../shared/answer-record.ts";
 import { onlyMatrixCells } from "../../shared/final-answer.ts";
 import { SYMBOL_GROUP_NAMES } from "../../shared/symbols.ts";
-import { partSetNames } from "../parts/store.ts";
+import { partSetList } from "../parts/store.ts";
 import { NOTATION_NAMES } from "../../shared/notations.ts";
 import type { PartSet } from "../../shared/part-sets.ts";
 import { ANSWER_KINDS, type AnswerKindName, type Basis, type CodeParts, type ItemContent, type ItemSource } from "../../shared/practice-lists.ts";
@@ -160,6 +160,12 @@ export const itemOutputSchema = z.object({
     .nullable()
     .default(null)
     .describe("Only with the drawing box, when the drawing is built from a field's standard symbols or pieces (a circuit, a position on a chess board): the set of parts the learner draws with. One of the app's sets by its exact name when one fits; otherwise the kind of set in a few words (\"Circuit symbols\", \"Chess board and pieces\"), which the app then makes. Null for a free drawing (a sketch, a graph, a figure marked up), and for every other item."),
+  partsNeeded: z
+    .array(z.string().trim().min(1).max(60))
+    .min(1)
+    .nullable()
+    .default(null)
+    .describe("Only with parts: each part a right answer is drawn with that the set does not hold under any name (for a new kind of set, each part a right answer is drawn with), named as the field names it, with its colour or kind where the field tells such parts apart (\"Black knight\", \"Ammeter\"). Single parts only, never an arrangement. The app adds them to the set before the problem is served. Null when the set holds every part a right answer needs."),
   showWork: text
     .nullable()
     .default(null)
@@ -466,6 +472,7 @@ function keyShapeLine(editor: StructuredEditor): string {
 function editorProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   const editor = out.answerEditor ?? null;
   if (out.parts != null && editor?.kind !== "drawing") return ["parts: a set of parts is only for the drawing box, so parts is null."];
+  if (out.partsNeeded != null && out.parts == null) return ["partsNeeded: it names parts of the set in parts, so with no set it is null."];
   if (out.answerKind?.kind === "drawing" && editor?.kind !== "drawing") return ["answerEditor: an answer of the kind drawing is handed in as a drawing, so answerEditor is the drawing box (kind drawing)."];
   if (editor === null || editor.kind === "text") return [];
   if (!asksFinal(ctx.spec)) return ["answerEditor: this item asks for no final answer, so answerEditor must be null."];
@@ -632,8 +639,11 @@ export interface PracticeWriterInput {
   codeLanguage: string | null;
   /** The problem's own page must be read with read_page (an outside problem the app can read). */
   readFrom: string | null;
-  /** The names of the sets of parts the app keeps for drawn answers (core/parts). Absent in an item stored before sets of parts. */
-  partSets?: string[];
+  /**
+   * The sets of parts the app keeps for drawn answers (core/parts), each with its parts' names. Absent in an item stored before sets of
+   * parts; names alone in one stored before the writer saw what each set holds.
+   */
+  partSets?: (string | { name: string; parts: string[] })[];
 }
 
 export const PRACTICE_WRITER_BRIEF = `You are the item writer in a personal study app. You write one practice item for one skill, from the notes you are given, and give it to the app by calling the write_practice_item tool once. A practice item is one problem the learner works on to learn to use an idea. The learner may spend half an hour on it, so they must be able to solve it from what they are given, and every answer you give must be right.
@@ -686,7 +696,7 @@ Do this as you write. The learner gets the finished problem and the worked refer
 - For an item that asks for a final answer, answerEditor is the box the learner gives it in. Choose the one that fits what the problem asks for:
   - text: the plain box of several lines, with symbols, formulas and tables. For a word, a name, a sentence, an answer of formulas and words together, or any answer the other boxes do not fit.
   - formula: the formula box, where one formula is built as it is drawn. For an answer that is one expression or one equation (answerKind expression). It opens empty.
-  - drawing: a drawing, on a page of the app's pad or as a photo of paper. For an answer that is a sketch, a graph, a diagram, or one of the problem's figures marked up (answerKind drawing). An answer that is itself something the field draws (a position, a circuit, a tune, a structure) is a drawing, never a description of it in words. on: when the problem asks the learner to draw on one of its figures (to mark, complete or label it), that figure's id from its mark in the statement (f1), and the page opens with the figure on it; otherwise null, a blank page. Draw such a figure as one of the problem's figures, without what the learner must add. When the answer is drawn on a ground the field always draws on (a staff for notes, a board for a position) and the drawing has no parts, give that ground as one of the problem's figures, empty, and open the page on it; with parts, the set holds the ground and the page starts with it, so give no figure of it and keep on null. parts: when the drawing is built from a field's standard symbols or pieces (a circuit diagram, a position on a chess board, notes on a staff), the set of parts the learner draws with, which the pad then offers, each with the points lines join to: one of the app's sets by its exact name when one fits, otherwise the kind of set in a few words, and the app makes it. Name the field's whole kind of drawing, never only what your answer uses: the learner chooses the parts. Null for a free drawing. notation: when the field also writes such a drawing in a standard text notation that a learner of the subject may know (fen for a chess position, smiles for a molecule, abc for a tune in staff notation, dot for a graph of nodes and edges, netlist for a circuit), name it: the learner may then type the drawing instead of drawing it, and the app draws what they type. It is only a way in for a learner who knows the notation: never write the statement or the hand-in line so that the notation is needed or named, and keep answerKey in words. What is typed is the whole drawing, ground and all. Null when the field has no such notation, or when the learner marks up one of the problem's own figures (a ground, such as an empty staff, keeps its notation).
+  - drawing: a drawing, on a page of the app's pad or as a photo of paper. For an answer that is a sketch, a graph, a diagram, or one of the problem's figures marked up (answerKind drawing). An answer that is itself something the field draws (a position, a circuit, a tune, a structure) is a drawing, never a description of it in words. on: when the problem asks the learner to draw on one of its figures (to mark, complete or label it), that figure's id from its mark in the statement (f1), and the page opens with the figure on it; otherwise null, a blank page. Draw such a figure as one of the problem's figures, without what the learner must add. When the answer is drawn on a ground the field always draws on (a staff for notes, a board for a position) and the drawing has no parts, give that ground as one of the problem's figures, empty, and open the page on it; with parts, the set holds the ground and the page starts with it, so give no figure of it and keep on null. parts: when the drawing is built from a field's standard symbols or pieces (a circuit diagram, a position on a chess board, notes on a staff), the set of parts the learner draws with, which the pad then offers, each with the points lines join to: one of the app's sets by its exact name when one fits, otherwise the kind of set in a few words, and the app makes it. Name the field's whole kind of drawing, never only what your answer uses: the learner chooses the parts. Null for a free drawing. partsNeeded: check a right answer's parts against the parts the set holds, as the prompt lists them, and name each one it lacks; the app adds them, and the pad offers them with the rest. A part the set holds under another name is not lacking. notation: when the field also writes such a drawing in a standard text notation that a learner of the subject may know (fen for a chess position, smiles for a molecule, abc for a tune in staff notation, dot for a graph of nodes and edges, netlist for a circuit), name it: the learner may then type the drawing instead of drawing it, and the app draws what they type. It is only a way in for a learner who knows the notation: never write the statement or the hand-in line so that the notation is needed or named, and keep answerKey in words. What is typed is the whole drawing, ground and all. Null when the field has no such notation, or when the learner marks up one of the problem's own figures (a ground, such as an empty staff, keeps its notation).
   - number: one number. unit: none for a number with no unit; learner when the learner gives the unit, in a box of its own after the number; given when the statement states the unit the answer is in (givenUnit, written exactly as the statement writes it), which then stands after the box.
   - values: several values, one box each. order: in_order when each value has its place, any_order when the order does not matter. count: how many, only when the statement says. labels: the name of each place, only when the statement names them (x, y, z).
   - grid: a matrix or a table. rows and columns: only when the statement states the size or gives the cells to complete. divider: the column after which a matrix the statement gives has its dividing line. headings: a table's column headings, only when the statement gives them. given: the cells of a matrix or table the statement gives to complete, "" for each cell the learner fills.
@@ -775,7 +785,9 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
         : "- The statement holds the problem and its requirements, and never how to enter the answer in the app. Choose the answer box in answerEditor; handIn is only for what that box does not make plain.",
     );
     const sets = input.partSets ?? [];
-    parts.push(sets.length === 0 ? "- The app has no sets of parts for drawings yet." : `- The app's sets of parts for drawings: ${sets.map((n) => `"${n}"`).join(", ")}.`);
+    if (sets.length === 0) parts.push("- The app has no sets of parts for drawings yet.");
+    else if (sets.every((set) => typeof set === "string")) parts.push(`- The app's sets of parts for drawings: ${sets.map((n) => `"${n}"`).join(", ")}.`);
+    else parts.push("- The app's sets of parts for drawings, each with its parts:", ...sets.map((set) => (typeof set === "string" ? `  - "${set}"` : `  - "${set.name}": ${set.parts.join("; ")}`)));
   }
   if (input.recipeReason !== null) parts.push(`- Why the skill is practised this way: ${input.recipeReason}`);
   if (input.variantOf !== null) {
@@ -1049,7 +1061,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
       broken: brokenOf(db, subject),
       codeLanguage: wanted,
       readFrom: read.kind === "readable" ? read.url : null,
-      partSets: partSetNames(db),
+      partSets: partSetList(db),
     },
   };
 }
@@ -1080,13 +1092,14 @@ async function figureAttachments(studyDir: string, bankRow: BankRow | null): Pro
 }
 
 /**
- * The set of parts a written problem's drawing is built from: a kept one, or one made now (stage F1 of "Answers that fit the problem").
+ * The set of parts a written problem's drawing is built from: a kept one, grown first by the parts the writer says it lacks, or one made
+ * now (stage F1 of "Answers that fit the problem").
  * When none can be had the problem is kept without parts, and the learner draws with the pad's own tools: a missing tool never stops a
  * problem.
  */
-export async function partSetOf(out: Pick<ItemOutput, "answerEditor" | "parts">, spec: ItemSpec, figures: TextFigures | undefined): Promise<PartSet | null> {
+export async function partSetOf(out: Pick<ItemOutput, "answerEditor" | "parts"> & Partial<Pick<ItemOutput, "partsNeeded">>, spec: ItemSpec, figures: TextFigures | undefined): Promise<PartSet | null> {
   const wanted = out.answerEditor?.kind === "drawing" && asksFinal(spec) && out.parts != null ? out.parts.trim() : "";
-  return wanted === "" ? null : ((await figures?.partSet?.(wanted)) ?? null);
+  return wanted === "" ? null : ((await figures?.partSet?.(wanted, out.partsNeeded ?? [])) ?? null);
 }
 
 /** The content of an item made from a writer's answer. */

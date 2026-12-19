@@ -1752,4 +1752,13 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 59,
+    name: "How a set of parts was drawn, so it can grow",
+    sql: `
+      -- A kept set grows when a problem needs parts it lacks (the user, 2026-12-19; core/parts/make.ts, growPartSet). The parts added are
+      -- drawn the way the set's own were, so the set's loading lines and each part's TikZ are kept, as JSON. NULL for a set kept before.
+      ALTER TABLE part_sets ADD COLUMN source TEXT;
+    `,
+  },
 ];

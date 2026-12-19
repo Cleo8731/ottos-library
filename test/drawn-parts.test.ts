@@ -7,7 +7,7 @@ import { describeDrawing, GROUND_ID, joinsOf, readInk, squaredPaper, type InkDoc
 import { endsOf, flippedPart, followed, idsOf, isGround, joinAt, joinedAtDot, markAt, moveMarks, partArea, placedPart, pointOf, settled, snapped, turnedPart, type Measure } from "../src/shared/ink-shapes.ts";
 import { inkedSvg, partSetProblems, readPartSet, type PartDef, type PartSet } from "../src/shared/part-sets.ts";
 import { openDbFile } from "../src/core/db.ts";
-import { keepPartSet, keptPartSet, partSetNamed, partSetNames } from "../src/core/parts/store.ts";
+import { keepGrowth, keepPartSet, keptPartSet, partSetList, partSetNamed, partSetSource } from "../src/core/parts/store.ts";
 
 const measure: Measure = (text, size) => text.length * size * 0.5;
 const SVG = "<svg version='1.1' xmlns='http://www.w3.org/2000/svg' width='30pt' height='10pt' viewBox='0 0 30 10'><path d='M0 5H30' stroke='#000'/></svg>";
@@ -204,7 +204,34 @@ test("the app keeps one set for each kind of drawing, found by its name in any c
     const again = keepPartSet(db, { name: "circuit symbols", parts: [RESISTOR] }, null);
     assert.equal(again.parts.length, 2, "a second set of the same name is not kept; the first is used");
     assert.equal(keepPartSet(db, { name: "Circuit symbols!", parts: [CELL] }, null).id, "circuit-symbols-2", "another name with the same id gets one of its own");
-    assert.deepEqual(partSetNames(db), ["Circuit symbols", "Circuit symbols!"]);
+    assert.deepEqual(partSetList(db).map((s) => s.name), ["Circuit symbols", "Circuit symbols!"]);
+  } finally {
+    db.close();
+  }
+});
+
+test("a kept set grows: parts are added and the order may change, and every kept part stays exactly as it was", () => {
+  const db = openDbFile(":memory:");
+  try {
+    const kept = keepPartSet(db, { name: "Circuit symbols", parts: [RESISTOR, CELL] }, null, undefined, { loading: [], tikz: { resistor: "R", cell: "C" } });
+    const LAMP: PartDef = { ...RESISTOR, id: "lamp", name: "Lamp" };
+    const grown = keepGrowth(db, kept.id, [LAMP], ["cell", "lamp", "resistor"], { loading: ["\\usepackage{x}"], tikz: { lamp: "L" } });
+    assert.deepEqual(grown?.parts.map((p) => p.id), ["cell", "lamp", "resistor"]);
+    assert.deepEqual(keptPartSet(db, kept.id)?.parts.find((p) => p.id === "resistor"), RESISTOR, "a kept part is kept byte for byte");
+    assert.deepEqual(partSetSource(db, kept.id), { loading: ["\\usepackage{x}"], tikz: { resistor: "R", cell: "C", lamp: "L" } });
+    assert.deepEqual(partSetList(db), [{ name: "Circuit symbols", parts: ["Cell", "Lamp", "Resistor"] }]);
+
+    // A new part that takes a kept id, or an order that leaves a part out, changes nothing: a kept part is never replaced or taken away.
+    const source = { loading: [], tikz: {} };
+    assert.equal(keepGrowth(db, kept.id, [{ ...CELL, name: "Other cell" }], ["cell", "lamp", "resistor"], source), null);
+    assert.equal(keepGrowth(db, kept.id, [{ ...RESISTOR, id: "switch", name: "Switch" }], ["cell", "lamp", "switch"], source), null);
+    assert.equal(keepGrowth(db, "no-such-set", [], [], source), null);
+    assert.deepEqual(keptPartSet(db, kept.id)?.parts.map((p) => p.id), ["cell", "lamp", "resistor"]);
+    // A set kept before sources were has none, and grows all the same.
+    const old = keepPartSet(db, { name: "Chess", parts: [CELL] }, null);
+    assert.equal(partSetSource(db, old.id), null);
+    assert.equal(keepGrowth(db, old.id, [LAMP], ["lamp", "cell"], { loading: [], tikz: { lamp: "L" } })?.parts.length, 2);
+    assert.deepEqual(partSetSource(db, old.id), { loading: [], tikz: { lamp: "L" } });
   } finally {
     db.close();
   }

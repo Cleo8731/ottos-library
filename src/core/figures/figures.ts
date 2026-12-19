@@ -31,8 +31,8 @@ import type { NoteStore } from "../notes/store.ts";
 import { figureMarks, type FigureAsk, type FigureDrawing, type FigureView, type FiguresNeed, type FiguresView, type NoteFigure, type NoteFigureOffer, type ToolsProgress } from "../../shared/figures.ts";
 import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
 import type { PartSet } from "../../shared/part-sets.ts";
-import { makePartSet, type MakeResult } from "../parts/make.ts";
-import { keepPartSet, nameKey, partSetNamed } from "../parts/store.ts";
+import { growPartSet, makePartSet, type GrowResult, type MakeResult } from "../parts/make.ts";
+import { keepGrowth, keepPartSet, keptPartSet, nameKey, partSetNamed, partSetSource } from "../parts/store.ts";
 import type { FigureCompiler } from "./compile.ts";
 import { FIGURE_JOB, drawFigure, type DrawResult, type EarlierFigure, type FigureContext } from "./draw.ts";
 import { keepText, keptFigures, keptOwnersToDraw, keptSvg, keptText, saveKeptDrawing, type KeptText, type NewKeptFigure } from "./kept.ts";
@@ -125,8 +125,11 @@ export interface TextFigures {
   drawNow(text: KeptText, figures: readonly NewKeptFigure[]): Promise<NewKeptFigure[] | null>;
   /** Keeps a text's figures under its key; those without a drawing are drawn in the background. */
   keep(owner: string, text: KeptText, figures: readonly NewKeptFigure[]): void;
-  /** The set of parts for a kind of drawing (core/parts): the kept set of that name, else one made now. Null when there is none and none can be made now. */
-  partSet?(kind: string): Promise<PartSet | null>;
+  /**
+   * The set of parts for a kind of drawing (core/parts): the kept set of that name, else one made now. `wanted` names parts a problem
+   * needs: a kept set that lacks some grows by them first. Null when there is no set and none can be made now.
+   */
+  partSet?(kind: string, wanted?: readonly string[]): Promise<PartSet | null>;
   /** A drawing typed in a notation, drawn in the drawing tools (core/notations/draw.ts). */
   drawNotation?(kind: NotationName, text: string): Promise<NotationPicture>;
 }
@@ -149,6 +152,8 @@ export class Figures implements TextFigures {
   private readonly drawing = new Set<string>();
   /** Sets of parts being made now, by the key of their kind, so two problems that name one kind wait for one making. */
   private readonly makingParts = new Map<string, Promise<PartSet | null>>();
+  /** Sets of parts growing now, by their id: one growth at a time for a set, so two never add a part of the same id. */
+  private readonly growingParts = new Map<string, Promise<PartSet>>();
 
   constructor(deps: FiguresDeps) {
     this.deps = deps;
@@ -392,15 +397,70 @@ export class Figures implements TextFigures {
     return this.deps.notations?.draw(kind, text) ?? Promise.resolve({ ok: false, problems: ["This copy of the app does not draw typed notations."], unavailable: true });
   }
 
-  partSet(kind: string): Promise<PartSet | null> {
+  partSet(kind: string, wanted: readonly string[] = []): Promise<PartSet | null> {
     const kept = partSetNamed(this.deps.db, kind);
-    if (kept !== null) return Promise.resolve(kept);
+    if (kept !== null) {
+      const growing = this.growingParts.get(kept.id);
+      // A set growing now is waited for, and what this problem lacks is asked of the set as it is after.
+      if (growing !== undefined) return growing.then(() => this.partSet(kind, wanted));
+      const lacking = this.lacking(kept, wanted);
+      if (lacking.length === 0) return Promise.resolve(kept);
+      const growth = this.growParts(kept, lacking).finally(() => this.growingParts.delete(kept.id));
+      this.growingParts.set(kept.id, growth);
+      return growth;
+    }
     const key = nameKey(kind);
     const going = this.makingParts.get(key);
-    if (going !== undefined) return going;
-    const making = this.makeParts(kind, key).finally(() => this.makingParts.delete(key));
+    if (going !== undefined) return going.then((made) => (made === null ? null : this.partSet(kind, wanted)));
+    const making = this.makeParts(kind, key, wanted).finally(() => this.makingParts.delete(key));
     this.makingParts.set(key, making);
     return making;
+  }
+
+  /**
+   * The parts a problem wants that a set has under no name and that were never asked of it before. A part asked for once is not asked
+   * again: the maker either added it, said the set holds it under another name, or could not add it, and asking again would only spend
+   * the same long call on the same answer.
+   */
+  private lacking(set: PartSet, wanted: readonly string[]): string[] {
+    const has = new Set(set.parts.map((p) => nameKey(p.name)));
+    const rows = this.deps.db.prepare("SELECT data FROM events WHERE kind IN ('parts_made', 'parts_grown', 'parts_grow_failed') AND json_extract(data, '$.set') = ?").all(set.id) as { data: string }[];
+    for (const row of rows) for (const name of (JSON.parse(row.data) as { asked?: string[] }).asked ?? []) has.add(name);
+    const out = new Map<string, string>();
+    for (const name of wanted) {
+      const key = nameKey(name);
+      if (key !== "" && !has.has(key) && !out.has(key)) out.set(key, name.trim());
+    }
+    return [...out.values()];
+  }
+
+  /**
+   * Adds parts to a kept set and returns the set as it is after. When they cannot be added the set is returned as it was: the problem is
+   * kept with it, and the learner draws what is missing with the pad's own tools. As with making, an addition that failed is not tried
+   * again by itself, and tools not ready or a provider out of reach leave the parts to a later problem.
+   */
+  private async growParts(set: PartSet, lacking: readonly string[]): Promise<PartSet> {
+    const { db, usage } = this.deps;
+    if (!(await this.ready())) return set;
+    const call = { ...this.deps.call, db, clock: this.clock, ...(usage === undefined ? {} : { usage }) };
+    const asked = lacking.map(nameKey);
+    let result: GrowResult | undefined;
+    for (let starts = 1; starts <= AUTOMATIC_STARTS; starts++) {
+      result = await growPartSet({ call, compiler: this.deps.compiler }, set, partSetSource(db, set.id), lacking);
+      if (result.ok || result.kind !== "passing") break;
+    }
+    if (result === undefined || !result.ok) {
+      if (result?.kind === "failed") logEvent(db, "parts_grow_failed", { set: set.id, asked, reason: result.text }, this.clock);
+      else logEvent(db, "parts_grow_waiting", { set: set.id, asked, reason: result?.text ?? "It was not started." }, this.clock);
+      return keptPartSet(db, set.id) ?? set;
+    }
+    const grown = keepGrowth(db, set.id, result.added, result.order, result.source);
+    if (grown === null) {
+      logEvent(db, "parts_grow_failed", { set: set.id, asked, reason: "The set changed while the parts were being added." }, this.clock);
+      return keptPartSet(db, set.id) ?? set;
+    }
+    logEvent(db, "parts_grown", { set: set.id, asked, added: result.added.map((p) => p.id), parts: grown.parts.length, mended: result.mended }, this.clock);
+    return grown;
   }
 
   /**
@@ -408,7 +468,7 @@ export class Figures implements TextFigures {
    * that name it are kept without parts. Drawing tools that are not ready, or a provider out of reach, are no failure of the kind, so a
    * later problem tries again.
    */
-  private async makeParts(kind: string, key: string): Promise<PartSet | null> {
+  private async makeParts(kind: string, key: string, wanted: readonly string[]): Promise<PartSet | null> {
     const { db, usage } = this.deps;
     const failedBefore = db.prepare("SELECT 1 FROM events WHERE kind = 'parts_failed' AND json_extract(data, '$.key') = ? LIMIT 1").get(key) !== undefined;
     if (failedBefore || !(await this.ready())) return null;
@@ -416,7 +476,7 @@ export class Figures implements TextFigures {
     let result: MakeResult | undefined;
     // The same count of starts as a figure: once more after a failure that may pass.
     for (let starts = 1; starts <= AUTOMATIC_STARTS; starts++) {
-      result = await makePartSet({ call, compiler: this.deps.compiler }, kind);
+      result = await makePartSet({ call, compiler: this.deps.compiler }, kind, wanted);
       if (result.ok || result.kind !== "passing") break;
     }
     if (result === undefined || !result.ok) {
@@ -424,8 +484,9 @@ export class Figures implements TextFigures {
       else logEvent(db, "parts_waiting", { kind, key, reason: result?.text ?? "It was not started." }, this.clock);
       return null;
     }
-    const kept = keepPartSet(db, result.set, { by: result.author.model, effort: result.author.effort }, this.clock);
-    logEvent(db, "parts_made", { kind, key, set: kept.id, parts: kept.parts.length, mended: result.mended }, this.clock);
+    const kept = keepPartSet(db, result.set, { by: result.author.model, effort: result.author.effort }, this.clock, result.source);
+    // The parts the first problem wanted were asked of the maker with the set, so they count as asked of it.
+    logEvent(db, "parts_made", { kind, key, set: kept.id, parts: kept.parts.length, mended: result.mended, asked: wanted.map(nameKey).filter((k) => k !== "") }, this.clock);
     return kept;
   }
 

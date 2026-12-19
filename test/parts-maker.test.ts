@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { JOBS, JOB_INFO, SETTINGS_JOBS } from "../src/core/calls/jobs.ts";
 import type { Compiled, FigureCompiler } from "../src/core/figures/compile.ts";
-import { PARTS_JOB, PART_UNITS_PER_CM, makePartSet, partFromDrawing, partTikz } from "../src/core/parts/make.ts";
-import { keepPartSet, partSetNamed } from "../src/core/parts/store.ts";
+import { PARTS_JOB, PART_UNITS_PER_CM, growPartSet, makePartSet, partFromDrawing, partTikz } from "../src/core/parts/make.ts";
+import { keepPartSet, keptPartSet, partSetNamed, partSetSource } from "../src/core/parts/store.ts";
 import { checkItemOutput, itemOutputSchema, partSetOf, practiceWriterPrompt, type ItemCheckContext, type ItemOutput } from "../src/core/practice/item-writer.ts";
 import { PageReads } from "../src/core/practice/shapes.ts";
 import type { TextFigures } from "../src/core/figures/figures.ts";
@@ -123,6 +123,103 @@ test("the parts maker compiles each part once, looks at a sheet of them once, an
   }
 });
 
+const lamp = { id: "lamp", name: "Lamp", width: 2, height: 0.8, tikz: "\\draw (0,0.4) to[lamp] (2,0.4);", points: [{ name: "a", x: 0, y: 0.4 }, { name: "b", x: 2, y: 0.4 }], places: [] };
+
+/** A fake maker of additions: `grow(n, prompt)` is its n-th answer to the grow call; `look` what it says of the grown sheet. */
+function grower(grow: (n: number, prompt: string) => Record<string, unknown>, look: () => true | Record<string, unknown> = () => true) {
+  let grows = 0;
+  const sheets: number[] = [];
+  const prompts: string[] = [];
+  const query = fakeQuery(async (ctx: ScriptContext): Promise<SDKMessage[]> => {
+    if (ctx.prompt.startsWith("You added parts to a kept set earlier")) {
+      sheets.push(ctx.attachments.length);
+      const verdict = look();
+      await ctx.callTool(verdict === true ? { keep: true, reason: "Nothing is wrong." } : { keep: false, reason: "The lamp was too small.", growth: verdict });
+      return [resultOk()];
+    }
+    prompts.push(ctx.prompt);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      grows++;
+      const reply = await ctx.callTool(grow(grows, ctx.prompt));
+      if (!reply.isError) break;
+    }
+    return [resultOk()];
+  });
+  return { query, sheets, prompts, grows: () => grows };
+}
+
+test("a set grows by the parts asked for: only new parts are drawn, in the set's style, and the whole set may be put in a new order", async () => {
+  const s = tempStudy();
+  try {
+    const made = await makePartSet({ call: { db: s.db, query: maker(() => SET).query, tempRoot: s.dir }, compiler: partCompiler() }, "circuit symbols");
+    assert.ok(made.ok);
+    assert.deepEqual(made.source, { loading: [], tikz: { resistor: resistor.tikz, cell: cell.tikz } }, "a made set keeps how its parts were drawn");
+    const set = keepPartSet(s.db, made.set, null, undefined, made.source);
+
+    const compiler = partCompiler();
+    const g = grower((n) =>
+      n === 1
+        ? // A new part may not take a kept id or name, and order must hold every part once: both go back.
+          { loading: [], parts: [{ ...lamp, id: "cell" }], order: ["cell", "resistor"], reason: "Added a lamp." }
+        : { loading: [], parts: [lamp], order: ["cell", "lamp", "resistor"], reason: "Added a lamp." },
+    );
+    const grown = await growPartSet({ call: { db: s.db, query: g.query, tempRoot: s.dir }, compiler }, set, partSetSource(s.db, set.id), ["Lamp"]);
+    assert.ok(grown.ok);
+    assert.equal(g.grows(), 2);
+    assert.deepEqual(grown.added.map((p) => p.id), ["lamp"]);
+    assert.deepEqual(grown.order, ["cell", "lamp", "resistor"]);
+    assert.deepEqual(grown.source.tikz, { lamp: lamp.tikz });
+    assert.equal(compiler.seen.length, 1, "only the new part is compiled; the kept parts are not drawn again");
+    assert.deepEqual(g.sheets, [1], "one look, at a sheet of the grown set");
+    const prompt = g.prompts[0] ?? "";
+    assert.ok(prompt.includes('"Lamp"') && prompt.includes(resistor.tikz), "the maker is given what was asked and how the kept parts were drawn");
+
+    // A set kept before sources were is shown on its sheet alone, and nothing added (the part is there under another name) is no growth.
+    const none = grower(() => ({ loading: [], parts: [], order: ["resistor", "cell"], reason: "The set holds a resistor already." }));
+    const nothing = await growPartSet({ call: { db: s.db, query: none.query, tempRoot: s.dir }, compiler: partCompiler() }, set, null, ["Resistance"]);
+    assert.ok(!nothing.ok);
+    assert.equal(nothing.kind, "failed");
+    assert.match(none.prompts[0] ?? "", /Its loading lines were not kept/);
+    assert.match(none.prompts[0] ?? "", /a part given with no tikz was kept without it/);
+    assert.doesNotMatch(prompt, /given with no tikz/, "a set whose parts all kept their TikZ says nothing of it");
+  } finally {
+    s.dispose();
+  }
+});
+
+test("the figures service grows a kept set by what a problem lacks, once for each part, and keeps the set as it was when it cannot", async () => {
+  const s = tempStudy();
+  try {
+    const notes = await NoteStore.open(s.dir, s.db);
+    const made = await makePartSet({ call: { db: s.db, query: maker(() => SET).query, tempRoot: s.dir }, compiler: partCompiler() }, "circuit symbols");
+    assert.ok(made.ok);
+    const set = keepPartSet(s.db, made.set, null, undefined, made.source);
+    const g = grower(() => ({ loading: [], parts: [lamp], order: ["resistor", "lamp", "cell"], reason: "Added a lamp." }));
+    const r = rig(s, notes, { query: g.query } as never);
+    const callsBefore = (s.db.prepare("SELECT COUNT(*) AS n FROM model_calls").get() as { n: number }).n;
+
+    // Parts the set holds, by name in any case, are not asked for; two problems that lack the lamp at once share one growth.
+    assert.deepEqual(await r.figures.partSet("Circuit symbols", ["resistor", " CELL "]), keptPartSet(s.db, set.id));
+    const [first, second] = await Promise.all([r.figures.partSet("circuit symbols", ["Lamp"]), r.figures.partSet("Circuit symbols", ["lamp", "Cell"])]);
+    assert.deepEqual(first?.parts.map((p) => p.id), ["resistor", "lamp", "cell"]);
+    assert.deepEqual(second, first);
+    assert.equal(g.grows(), 1);
+    assert.deepEqual(keptPartSet(s.db, set.id)?.parts.find((p) => p.id === "resistor"), set.parts.find((p) => p.id === "resistor"));
+
+    // A part asked for once is never asked for again, and an addition that fails leaves the set as it was, once.
+    const failing = grower(() => ({ loading: [], parts: [], order: ["resistor", "lamp", "cell"], reason: "A voltmeter is not drawn in this set." }));
+    const r2 = rig(s, notes, { query: failing.query } as never);
+    assert.equal((await r2.figures.partSet("Circuit symbols", ["Voltmeter"]))?.parts.length, 3);
+    assert.equal((await r2.figures.partSet("Circuit symbols", ["voltmeter", "Lamp"]))?.parts.length, 3);
+    assert.equal(failing.grows(), 1);
+    assert.equal((s.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'parts_grow_failed'").get() as { n: number }).n, 1);
+    assert.equal((s.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'parts_grown'").get() as { n: number }).n, 1);
+    assert.ok((s.db.prepare("SELECT COUNT(*) AS n FROM model_calls").get() as { n: number }).n > callsBefore);
+  } finally {
+    s.dispose();
+  }
+});
+
 test("the figures service gives a kept set at once, keeps a set it made, and does not make a failed kind again by itself", async () => {
   const s = tempStudy();
   try {
@@ -188,13 +285,14 @@ test("the problem writer may name a set of parts only with the drawing box; it h
 test("a problem that names a set of parts gets the set; one with no drawing box, or whose set cannot be had, gets none", async () => {
   const SETS: Record<string, PartSet> = { "circuit symbols": { id: "circuit-symbols", name: "Circuit symbols", parts: [] } };
   const asked: string[] = [];
+  const lacks: string[][] = [];
   const figures: TextFigures = {
     ready: () => Promise.resolve(true),
     offers: () => [],
     resolve: () => [],
     drawNow: () => Promise.resolve([]),
     keep: () => undefined,
-    partSet: (kind) => (asked.push(kind), Promise.resolve(SETS[kind.toLowerCase()] ?? null)),
+    partSet: (kind, wanted) => (asked.push(kind), lacks.push([...(wanted ?? [])]), Promise.resolve(SETS[kind.toLowerCase()] ?? null)),
   };
   const spec = ctx().spec;
   const drawing = { kind: "drawing", on: null, notation: null } as const;
@@ -205,6 +303,10 @@ test("a problem that names a set of parts gets the set; one with no drawing box,
   assert.equal(await partSetOf({ answerEditor: drawing, parts: "Circuit symbols" }, { ...spec, checks: ["judge"] }, figures), null, "an item that asks for no final answer has no answer box");
   assert.equal(await partSetOf({ answerEditor: drawing, parts: "Circuit symbols" }, spec, undefined), null, "without the figures service, as in a test, there is none");
   assert.deepEqual(asked, ["Circuit symbols", "Molecule parts"]);
+  assert.deepEqual(lacks, [[], []]);
+  await partSetOf({ answerEditor: drawing, parts: "Circuit symbols", partsNeeded: ["Ammeter"] }, spec, figures);
+  assert.deepEqual(lacks.at(-1), ["Ammeter"], "the parts the writer says the set lacks are asked for with it");
+  assert.match(problemsOf(circuit({ parts: null, partsNeeded: ["Ammeter"] })), /partsNeeded: it names parts of the set in parts, so with no set it is null\./);
 });
 
 test("the problem writer's prompt lists the sets of parts the app keeps, or says there are none", () => {
@@ -229,5 +331,7 @@ test("the problem writer's prompt lists the sets of parts the app keeps, or says
     readFrom: null,
   } as never;
   assert.ok(practiceWriterPrompt(input).includes("- The app has no sets of parts for drawings yet."));
-  assert.ok(practiceWriterPrompt({ ...(input as object), partSets: ["Circuit symbols", "Chess board and pieces"] } as never).includes('- The app\'s sets of parts for drawings: "Circuit symbols", "Chess board and pieces".'));
+  assert.ok(practiceWriterPrompt({ ...(input as object), partSets: ["Circuit symbols", "Chess board and pieces"] } as never).includes('- The app\'s sets of parts for drawings: "Circuit symbols", "Chess board and pieces".'), "an item stored with names alone is written as it was");
+  const listed = practiceWriterPrompt({ ...(input as object), partSets: [{ name: "Circuit symbols", parts: ["Resistor", "Cell"] }] } as never);
+  assert.ok(listed.includes('- The app\'s sets of parts for drawings, each with its parts:\n  - "Circuit symbols": Resistor; Cell'));
 });

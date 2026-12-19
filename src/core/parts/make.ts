@@ -9,6 +9,11 @@
 //
 // The maker is given the kind of drawing and never the problem, so a set is the field's ordinary set and never the parts of one answer
 // (the user, 2026-12-18, with the rule that specialist tools never do the exercise).
+//
+// A kept set grows (the user, 2026-12-19): when a problem's writer names parts the set lacks, the same job adds them (growPartSet), in the
+// set's own style, and may put the whole set in a better order. The parts already kept never change and are never taken away, since kept
+// problems and the learner's answers name them; what they draw, their names, points and places stay as they were. Each part's TikZ and the
+// set's loading lines are kept beside the set (PartSource), so the parts added later can be drawn the way the first ones were.
 import * as z from "zod/v4";
 import type { AuthorTag } from "../calls/author.ts";
 import { noAnswerWords, runModelCall, type CallDeps } from "../calls/call.ts";
@@ -160,12 +165,18 @@ function partTextProblems(loading: readonly string[], part: MadePart): string[] 
 }
 
 export type MakeResult =
-  | { ok: true; set: Omit<PartSet, "id">; author: AuthorTag; /** True when the look call changed the first set. */ mended: boolean }
+  | { ok: true; set: Omit<PartSet, "id">; source: PartSource; author: AuthorTag; /** True when the look call changed the first set. */ mended: boolean }
   /**
    * Why there is no set. "unavailable": the drawing tools could not run. "outage": the provider is out of reach or over its limit.
    * "passing": a failure that may pass (a dropped connection). "failed": the maker could not make it; `text` says why.
    */
   | { ok: false; kind: "unavailable" | "outage" | "passing" | "failed"; text: string; outage?: Outage };
+
+/** How a set's parts were drawn: the set's loading lines and each part's TikZ, by its id. A set kept before sources were kept has none. */
+export interface PartSource {
+  loading: string[];
+  tikz: Record<string, string>;
+}
 
 export interface MakeDeps {
   call: CallDeps;
@@ -186,29 +197,35 @@ async function eachAtOnce<T, R>(items: readonly T[], work: (item: T) => Promise<
   return out;
 }
 
-/** Makes a set of parts for a kind of drawing: the make call, then the look call. A set that passed its checks is kept even when the look call fails. */
-export async function makePartSet(deps: MakeDeps, kind: string): Promise<MakeResult> {
-  /** Each compiled part, by its whole text, so the accepted answer is not compiled twice. */
+/** The loading lines of two lists as one, each once, in order. */
+const joined = (a: readonly string[], b: readonly string[]): string[] => [...new Set([...a, ...b].map((l) => l.trim()).filter((l) => l !== ""))];
+
+/** The source of parts drawn with these loading lines. */
+const sourceOf = (loading: readonly string[], parts: readonly MadePart[]): PartSource => ({ loading: joined(loading, []), tikz: Object.fromEntries(parts.map((p) => [p.id, p.tikz])) });
+
+/**
+ * Compiles a maker's parts into the parts the pad keeps, each text once however often a call's answers repeat it, and says what is wrong
+ * with them. When the drawing tools could not run, that is not the parts' fault: `unavailable` says so and the answer is let through.
+ */
+function partBuilder(compiler: FigureCompiler) {
   const compiled = new Map<string, Compiled>();
   let unavailable: string | null = null;
   const compileOne = async (text: string): Promise<Compiled> => {
     const known = compiled.get(text);
     if (known !== undefined) return known;
-    const result = await deps.compiler.compile(text);
+    const result = await compiler.compile(text);
     compiled.set(text, result);
     return result;
   };
-  /** The set as the pad keeps it, or what is wrong with it. */
-  const built = async (made: Omit<MadeSet, "problem">): Promise<{ set: Omit<PartSet, "id"> } | { problems: string[] }> => {
-    const before = made.parts.flatMap((part) => partTextProblems(made.loading, part));
+  const build = async (loading: readonly string[], made: readonly MadePart[]): Promise<{ parts: PartDef[] } | { problems: string[] }> => {
+    const before = made.flatMap((part) => partTextProblems(loading, part));
     if (before.length > 0) return { problems: before };
-    const results = await eachAtOnce(made.parts, (part) => compileOne(partTikz(made.loading, part)));
+    const results = await eachAtOnce(made, (part) => compileOne(partTikz(loading, part)));
     const problems: string[] = [];
     const parts: PartDef[] = [];
     for (const [i, result] of results.entries()) {
-      const part = made.parts[i] as MadePart;
+      const part = made[i] as MadePart;
       if (!result.ok) {
-        // The tools failing is not the set's fault: the answer is let through and the set waits.
         if (result.unavailable === true) unavailable = result.problems[0] ?? "The drawing tools could not run.";
         else problems.push(...result.problems.map((p) => `The part "${part.name}": ${p}`));
         continue;
@@ -217,9 +234,33 @@ export async function makePartSet(deps: MakeDeps, kind: string): Promise<MakeRes
       if (typeof def === "string") problems.push(def);
       else parts.push(def);
     }
-    if (unavailable !== null) return { problems: [] };
-    const set = { name: made.name.trim(), parts };
-    problems.push(...partSetProblems({ id: "set", ...set }));
+    return unavailable !== null ? { problems: [] } : problems.length > 0 ? { problems } : { parts };
+  };
+  return { build, unavailable: (): string | null => unavailable };
+}
+
+/** A failed call as the maker's result. */
+function failureOf(result: { outcome: string; reason: string; outage?: Outage }, what: string): { ok: false; kind: "outage" | "passing" | "failed"; text: string; outage?: Outage } {
+  if (result.outage !== undefined) return { ok: false, kind: "outage", text: result.reason, outage: result.outage };
+  if (result.outcome === "error") return { ok: false, kind: "passing", text: result.reason };
+  return { ok: false, kind: "failed", text: result.outcome === "timeout" ? `${what} took too long, so it was stopped.` : result.outcome === "refused_shape" ? (noAnswerWords(result) ?? "The parts did not pass their checks, twice.") : result.reason };
+}
+
+/** The sheet's words for the maker: what the picture attached shows. */
+const SHEET_WORDS = "The picture attached is a sheet of its parts, each at its size on the page inside a faint dashed frame, with its name under it. Red dots with names are its connection points; blue dots with names are a board's places.";
+
+/**
+ * Makes a set of parts for a kind of drawing: the make call, then the look call. A set that passed its checks is kept even when the look
+ * call fails. `mustHold` names parts a problem's writer said it needs, which the set is to hold among the rest.
+ */
+export async function makePartSet(deps: MakeDeps, kind: string, mustHold: readonly string[] = []): Promise<MakeResult> {
+  const builder = partBuilder(deps.compiler);
+  /** The set as the pad keeps it, or what is wrong with it. */
+  const built = async (made: Omit<MadeSet, "problem">): Promise<{ set: Omit<PartSet, "id"> } | { problems: string[] }> => {
+    const result = await builder.build(made.loading, made.parts);
+    if ("problems" in result) return result;
+    const set = { name: made.name.trim(), parts: result.parts };
+    const problems = partSetProblems({ id: "set", ...set });
     return problems.length > 0 ? { problems } : { set };
   };
   const checked = async (made: Omit<MadeSet, "problem">): Promise<string[]> => {
@@ -227,20 +268,17 @@ export async function makePartSet(deps: MakeDeps, kind: string): Promise<MakeRes
     const result = await built(made);
     return "problems" in result ? result.problems : [];
   };
-  const failure = (result: { outcome: string; reason: string; outage?: Outage }): MakeResult => {
-    if (result.outage !== undefined) return { ok: false, kind: "outage", text: result.reason, outage: result.outage };
-    if (result.outcome === "error") return { ok: false, kind: "passing", text: result.reason };
-    return { ok: false, kind: "failed", text: result.outcome === "timeout" ? "Making the parts took too long, so it was stopped." : result.outcome === "refused_shape" ? (noAnswerWords(result) ?? "The parts did not pass their checks, twice.") : result.reason };
-  };
 
-  const prompt = `The kind of drawing: ${kind.trim()}\n\nMake the set of parts for it.`;
+  const asked = mustHold.length === 0 ? "" : `\n\nAmong the rest, the set must hold these parts, which a problem needs: ${mustHold.map((n) => `"${n}"`).join(", ")}.`;
+  const prompt = `The kind of drawing: ${kind.trim()}${asked}\n\nMake the set of parts for it.`;
   const made = await runModelCall(deps.call, {
     job: PARTS_JOB,
     system: PARTS_SYSTEM,
     prompt,
     shape: defineShape({ name: "give_parts", description: "Give the set of parts.", schema: setSchema, laterChecks: (v) => checked(v) }),
   });
-  if (!made.ok) return failure(made);
+  if (!made.ok) return failureOf(made, "Making the parts");
+  const unavailable = builder.unavailable();
   if (unavailable !== null) return { ok: false, kind: "unavailable", text: unavailable };
   const said = made.value.problem?.trim() ?? "";
   if (said !== "" || made.value.parts.length === 0) return { ok: false, kind: "failed", text: `The parts maker made no set for "${kind.trim()}": ${said === "" ? "it gave no parts." : said}` };
@@ -252,7 +290,7 @@ export async function makePartSet(deps: MakeDeps, kind: string): Promise<MakeRes
   const looked = await runModelCall(deps.call, {
     job: PARTS_JOB,
     system: PARTS_SYSTEM,
-    prompt: `You made this set of parts earlier. The picture attached is a sheet of its parts, each at its size on the page inside a faint dashed frame, with its name under it. Red dots with names are its connection points; blue dots with names are a board's places.\n\n${prompt}\n\nYour set:\n${JSON.stringify({ name: made.value.name, loading: made.value.loading, parts: made.value.parts })}\n\nLook at each part as the learner will see it. Check that it looks as the field's printed diagrams draw it and can be told apart from the others; that nothing is cut off at its frame; that each red dot sits exactly where a line should join, at the end of a lead; that each blue dot is at the centre of its place, under the right name; and that the set holds what an ordinary drawing of this kind needs. If the set is right, keep it. Otherwise give the corrected set, whole.`,
+    prompt: `You made this set of parts earlier. ${SHEET_WORDS}\n\n${prompt}\n\nYour set:\n${JSON.stringify({ name: made.value.name, loading: made.value.loading, parts: made.value.parts })}\n\nLook at each part as the learner will see it. Check that it looks as the field's printed diagrams draw it and can be told apart from the others; that nothing is cut off at its frame; that each red dot sits exactly where a line should join, at the end of a lead; that each blue dot is at the centre of its place, under the right name; and that the set holds what an ordinary drawing of this kind needs. If the set is right, keep it. Otherwise give the corrected set, whole.`,
     shape: defineShape({
       name: "give_verdict",
       description: "Say whether the set is right, and give the corrected set when it is not.",
@@ -265,7 +303,129 @@ export async function makePartSet(deps: MakeDeps, kind: string): Promise<MakeRes
   // An outage or a failed look leaves the first set, which passed its checks.
   if (looked.ok && !looked.value.keep && looked.value.set !== undefined) {
     const mend = await built(looked.value.set);
-    if ("set" in mend) return { ok: true, set: mend.set, author: looked.author, mended: true };
+    if ("set" in mend) return { ok: true, set: mend.set, source: sourceOf(looked.value.set.loading, looked.value.set.parts), author: looked.author, mended: true };
   }
-  return { ok: true, set: first.set, author: made.author, mended: false };
+  return { ok: true, set: first.set, source: sourceOf(made.value.loading, made.value.parts), author: made.author, mended: false };
+}
+
+const growSchema = z.object({
+  loading: z.array(z.string()).describe("The \\usepackage, \\usetikzlibrary or \\usepgfplotslibrary lines the new parts need beyond the set's own and what the app gives; usually empty."),
+  parts: z.array(partSchema).describe("Only the new parts. Empty only when every part asked for is already in the set, under another name."),
+  order: z.array(z.string()).describe("Every part's id once, the set's and the new ones: the order a learner looks for them in, the most used first, related parts together."),
+  reason: z.string().describe("One sentence: what was added, and any part asked for that the set already holds under another name."),
+});
+
+const growLookSchema = z.object({
+  keep: z.boolean().describe("True when the new parts and the order are right as they are."),
+  reason: z.string().describe("One or two sentences: what is wrong on the sheet, or that nothing is."),
+  growth: growSchema.optional().describe("Only when keep is false: the corrected addition, whole: loading, the new parts and the order."),
+});
+
+type Growth = z.infer<typeof growSchema>;
+
+export type GrowResult =
+  | {
+      ok: true;
+      /** The new parts, as the pad keeps them. */
+      added: PartDef[];
+      /** Every part's id, old and new, in the set's new order. */
+      order: string[];
+      /** How the new parts were drawn. */
+      source: PartSource;
+      author: AuthorTag;
+      /** True when the look call changed the first addition. */
+      mended: boolean;
+    }
+  /** As MakeResult's: "failed" also when the maker added nothing, every part asked for being in the set already. */
+  | { ok: false; kind: "unavailable" | "outage" | "passing" | "failed"; text: string; outage?: Outage };
+
+/** A length in page units, in a part's centimetres, as the maker gives sizes and points. */
+const inCm = (units: number): number => Number((units / PART_UNITS_PER_CM).toFixed(2));
+
+/** A kept part as the maker wrote it, in centimetres from its frame's bottom left, with its TikZ where it was kept. */
+function partAsMade(part: PartDef, tikz: string | undefined): Record<string, unknown> {
+  const at = (p: PartPoint): { name: string; x: number; y: number } => ({ name: p.id, x: inCm(p.x), y: inCm(part.height - p.y) });
+  return { id: part.id, name: part.name, width: inCm(part.width), height: inCm(part.height), ...(tikz === undefined ? {} : { tikz }), points: part.points.map(at), places: part.places.map(at) };
+}
+
+/**
+ * Adds parts a problem needs to a kept set: the grow call, then a look at the whole set on a sheet. The set's parts stay exactly as they
+ * are; the maker gives only the new parts, drawn as the set's own, and the order of the whole set. Null source: a set kept before sources
+ * were, whose parts the maker sees only on the sheet.
+ */
+export async function growPartSet(deps: MakeDeps, set: PartSet, source: PartSource | null, wanted: readonly string[]): Promise<GrowResult> {
+  const builder = partBuilder(deps.compiler);
+  const ids = new Set(set.parts.map((p) => p.id));
+  const names = new Set(set.parts.map((p) => p.name.trim().toLowerCase()));
+  const loadingOf = (g: Pick<Growth, "loading">): string[] => joined(source?.loading ?? [], g.loading);
+  /** The new parts as the pad keeps them and the set in its new order, or what is wrong. */
+  const built = async (g: Growth): Promise<{ added: PartDef[]; parts: PartDef[] } | { problems: string[] }> => {
+    const problems: string[] = [];
+    const fresh = new Set<string>();
+    for (const part of g.parts) {
+      if (ids.has(part.id) || fresh.has(part.id)) problems.push(`The new part "${part.name}" has the id "${part.id}", which the set already uses: give a new part an id of its own.`);
+      if (names.has(part.name.trim().toLowerCase())) problems.push(`The set already holds a part named "${part.name}": leave it as it is, and give only new parts.`);
+      fresh.add(part.id);
+    }
+    const every = [...ids, ...fresh];
+    const missing = every.filter((id) => !g.order.includes(id));
+    const unknown = g.order.filter((id) => !ids.has(id) && !fresh.has(id));
+    if (missing.length > 0 || unknown.length > 0 || new Set(g.order).size !== g.order.length) {
+      problems.push(`order lists every part's id once, the set's and the new ones${missing.length > 0 ? `; it leaves out ${missing.map((i) => `"${i}"`).join(", ")}` : ""}${unknown.length > 0 ? `; no part has the id ${unknown.map((i) => `"${i}"`).join(", ")}` : ""}.`);
+    }
+    if (problems.length > 0) return { problems };
+    const result = await builder.build(loadingOf(g), g.parts);
+    if ("problems" in result) return result;
+    const byId = new Map([...set.parts, ...result.parts].map((p) => [p.id, p]));
+    const parts = g.order.map((id) => byId.get(id) as PartDef);
+    const setProblems = partSetProblems({ id: set.id, name: set.name, parts });
+    return setProblems.length > 0 ? { problems: setProblems } : { added: result.parts, parts };
+  };
+  const checked = async (g: Growth): Promise<string[]> => {
+    if (g.parts.length === 0) return [];
+    const result = await built(g);
+    return "problems" in result ? result.problems : [];
+  };
+
+  const asked = wanted.map((n) => `"${n}"`).join(", ");
+  const kept = JSON.stringify(set.parts.map((p) => partAsMade(p, source?.tikz[p.id])));
+  const loadingLine = source === null ? "Its loading lines were not kept: give any your new parts need." : `Its loading lines: ${source.loading.length === 0 ? "none" : JSON.stringify(source.loading)}.`;
+  const prompt = `The kind of drawing: ${set.name}\n\nThe app keeps this set of parts for it, and every problem of the kind draws with it. ${SHEET_WORDS}\n${loadingLine}\nIts parts, in their order${set.parts.some((p) => source?.tikz[p.id] === undefined) ? " (a part given with no tikz was kept without it: see it on the sheet)" : ""}:\n${kept}\n\nA problem needs parts the set lacks: ${asked}.\n\nAdd them. Draw each new part as the set's own are drawn: at the size the set's parts of that kind have (a new piece as large as the pieces there), with the same lines and style, the same way of naming points and places, and with the same package where the set draws with one. With them, add the other parts of their family that the set lacks (asked for a white queen, add the black queen too, and any other chess piece the set lacks): the learner then chooses among the field's parts, and the new parts never point to one answer. Leave out a part asked for that the set already holds under another name, and say so in reason.\nThe parts already in the set stay exactly as they are: never change, rename or take away one, and give a new part an id and a name the set does not use.\nThen give order: every part's id once, the set's and the new ones, in the order a learner looks for them, the most used first, related parts together (a new piece among the pieces, a new note value beside the other notes). You may move the set's own parts too.`;
+  const sheetBefore = await partsSheet(set);
+  const grown = await runModelCall(deps.call, {
+    job: PARTS_JOB,
+    system: PARTS_SYSTEM,
+    prompt,
+    shape: defineShape({ name: "give_new_parts", description: "Give the new parts and the order of the whole set.", schema: growSchema, laterChecks: (v) => checked(v) }),
+    attachments: [{ kind: "images", images: [sheetBefore], label: "the sheet of the set's parts" }],
+  });
+  if (!grown.ok) return failureOf(grown, "Adding the parts");
+  const unavailable = builder.unavailable();
+  if (unavailable !== null) return { ok: false, kind: "unavailable", text: unavailable };
+  if (grown.value.parts.length === 0) return { ok: false, kind: "failed", text: `Nothing was added to "${set.name}": ${grown.value.reason}` };
+  const first = await built(grown.value);
+  if ("problems" in first) return { ok: false, kind: "failed", text: "The new parts were lost before they could be kept." };
+
+  // The look: the whole set, in its new order, on one sheet, so the new parts are seen beside the old.
+  const sheet = await partsSheet({ parts: first.parts });
+  const looked = await runModelCall(deps.call, {
+    job: PARTS_JOB,
+    system: PARTS_SYSTEM,
+    prompt: `You added parts to a kept set earlier. ${SHEET_WORDS} It shows the whole set, in the order you gave.\n\n${prompt}\n\nYour addition:\n${JSON.stringify(grown.value)}\n\nLook at each new part beside the set's own. Check that it is drawn as they are, at the size of its kind, and can be told apart from them; that nothing is cut off at its frame; that each red dot sits where a line should join and each blue dot at the centre of its place; and that the order puts related parts together. If the addition is right, keep it. Otherwise give the corrected addition, whole. The set's own parts stay as they are.`,
+    shape: defineShape({
+      name: "give_verdict",
+      description: "Say whether the addition is right, and give the corrected addition when it is not.",
+      schema: growLookSchema,
+      extraChecks: (v) => (v.keep || (v.growth !== undefined && v.growth.parts.length > 0) ? [] : ["keep is false, so give the corrected addition, with its new parts, in growth."]),
+      laterChecks: (v) => (v.keep || v.growth === undefined ? Promise.resolve([]) : checked(v.growth)),
+    }),
+    attachments: [{ kind: "images", images: [sheet], label: "the sheet of the grown set" }],
+  });
+  // An outage or a failed look leaves the first addition, which passed its checks.
+  if (looked.ok && !looked.value.keep && looked.value.growth !== undefined) {
+    const g = looked.value.growth;
+    const mend = await built(g);
+    if ("added" in mend) return { ok: true, added: mend.added, order: g.order, source: sourceOf(g.loading, g.parts), author: looked.author, mended: true };
+  }
+  return { ok: true, added: first.added, order: grown.value.order, source: sourceOf(grown.value.loading, grown.value.parts), author: grown.author, mended: false };
 }

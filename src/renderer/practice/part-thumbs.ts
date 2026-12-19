@@ -2,6 +2,8 @@
 // head, so that the head sits on the place it is put on. Fitted whole into a small frame, such a note shrinks to a dot. So each picture is
 // cut to what it draws, and the set's pieces are drawn at one scale, so a whole note never looks larger than the quarter note beside it.
 // A piece too large for its frame at that scale (a brace, a clef), and a board, are made smaller until they fit (the agent, 2026-12-19).
+// Sizes are compared in the page's units, as the pad draws the parts, never by the size a picture states for itself, which a set's parts
+// need not share: a part added to a set later may state its size at another scale.
 import type { PartDef, PartSet } from "../../shared/part-sets.ts";
 
 /** A box in a picture's own pixels, at its natural size. */
@@ -14,7 +16,7 @@ export type Thumb = { url: string; width: number; height: number };
 export const THUMB_ROOM = { width: 38, height: 26 } as const;
 
 /**
- * Each picture's scale in the menu, for boxes in the order of the set's parts. A picture is never drawn larger than its own size. The
+ * Each picture's scale in the menu, for boxes in the order of the set's parts, in page units. A picture is never drawn larger than its size on the page. The
  * pieces share one scale: the middle one of the scales at which each would fit its room, so most of them fit whole at it. A piece that is
  * too large at that scale, and a board, are made smaller until they fit.
  */
@@ -84,14 +86,16 @@ export function partThumbs(set: PartSet, picture: (part: PartDef) => HTMLImageEl
     const image = picture(part);
     const box = image === null ? null : inkBox(image, doc);
     const svg = image === null || box === null ? null : cutSvg(part.svg, box, { width: image.naturalWidth, height: image.naturalHeight });
-    return svg === null || box === null ? [] : [{ part, box, svg }];
+    if (image === null || box === null || svg === null) return [];
+    // The ink's size on the page: its share of the picture, times the part's size in page units.
+    return [{ part, svg, w: (box.w * part.width) / image.naturalWidth, h: (box.h * part.height) / image.naturalHeight }];
   });
-  const scales = thumbScales(cut.map((c) => ({ w: c.box.w, h: c.box.h, board: c.part.places.length > 0 })));
+  const scales = thumbScales(cut.map((c) => ({ w: c.w, h: c.h, board: c.part.places.length > 0 })));
   return new Map(
     cut.map((c, i) => {
       const s = scales[i] ?? 1;
       const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.svg)}`;
-      return [c.part.id, { url, width: Number((c.box.w * s).toFixed(2)), height: Number((c.box.h * s).toFixed(2)) }] as const;
+      return [c.part.id, { url, width: Number((c.w * s).toFixed(2)), height: Number((c.h * s).toFixed(2)) }] as const;
     }),
   );
 }
