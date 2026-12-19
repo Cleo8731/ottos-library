@@ -321,6 +321,17 @@
   width: 44px;
 }
 
+/* A set of parts' button: the set's name in words, since its parts are how such a drawing is answered and a bare icon was missed (the
+   user agreed, 2026-12-19); the arrow says it opens the menu of parts. As wide as the name, in the face of the pad's other worded buttons. */
+.ink-icon.ink-part-pick {
+  grid-auto-flow: column;
+  gap: 6px;
+  width: auto;
+  padding: 0 6px 0 8px;
+  font: 500 var(--fs-2) / 1 var(--sans);
+  white-space: nowrap;
+}
+
 /* The menu of widths: each with its dot in a slot as wide as the thickest, so the names line up; the chosen one in the accent, as the
    app's other menus of one choice show it (learn.css, .learn-filter-menu). */
 .ink-width-menu {
@@ -351,24 +362,28 @@
   font-weight: 600;
 }
 
+/* The frame of a part's picture: 38 by 26 pixels inside its padding and edge, the room part-thumbs.ts fits a picture to (THUMB_ROOM). */
 .ink-part-thumb {
-  display: grid;
+  display: flex;
   flex: none;
-  place-items: center;
-  width: 40px;
-  height: 28px;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 32px;
   padding: 2px;
   border: 1px solid var(--hair);
   border-radius: 3px;
   background: #ffffff;
 }
 
-/* The part's whole picture inside its frame, at its own shape: a tall piece or a square board is made smaller, never let out past the frame. */
+/* A part's picture, cut to what it draws and sized by part-thumbs.ts, centred in its frame. One not yet cut is shown whole at its own
+   shape: made smaller to fit, never let out past the frame (its height is a share of the frame's, which a grid did not give) and never
+   drawn larger than its own size. */
 .ink-part-thumb img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: scale-down;
 }
 
 .ink-width-slot {

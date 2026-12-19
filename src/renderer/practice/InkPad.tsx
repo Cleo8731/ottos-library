@@ -13,8 +13,8 @@
 // can be dragged at once, and dragging a line's middle bends it. Select chooses marks (a press, Shift and a press, or a frame dragged
 // around them) to move, reshape, delete or give another width; a double-click on a box, an oval or words changes their words.
 // Every change is one step that Undo takes back (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z to redo).
-// A problem that names a set of parts (part-sets.ts; a circuit's symbols, a chess board and its pieces) adds Parts and Junction to the tool
-// bar. A line's end dropped on a part joins the part's nearest named point and stays on it when the part moves, turns (Turn, or R) or is
+// A problem that names a set of parts (part-sets.ts; a circuit's symbols, a chess board and its pieces) puts the set's button, under the
+// set's name, first on the tool bar, with Junction, Turn and Flip beside it. A line's end dropped on a part joins the part's nearest named point and stays on it when the part moves, turns (Turn, or R) or is
 // mirrored (Flip). A junction dropped on a line joins the lines that meet there; lines that only cross are not joined. A part dropped on a
 // board sits on the board's nearest place and moves with the board.
 // The pages are kept as marks, and turned into pictures for the judge only when the work is handed in (renderInkPages, ink-draw.ts).
@@ -73,6 +73,7 @@ import {
 } from "../../shared/ink-shapes.ts";
 import { drawMarks, drawStroke, drawUnder, inkFor, loadPartPictures, loadUnderFigure, measureWith, noPartPictures, type PartPictures, type UnderFigure } from "./ink-draw.ts";
 import { useHostWindow } from "../host-window.ts";
+import { partThumbs } from "./part-thumbs.ts";
 import "../materials/materials.css";
 import "./ink.css";
 
@@ -1169,6 +1170,8 @@ export function InkPad({ initial, disabled, onChange, figures = [], single = fal
   const zoomRef = useRef<((factor: number | null) => void) | null>(null);
   const typeRef = useRef<((index: number) => void) | null>(null);
   const host = useHostWindow();
+  // The menu's pictures, cut to what each part draws (part-thumbs.ts), made when the menu opens from the pictures already loaded.
+  const thumbs = useMemo(() => (partMenu && parts !== null ? partThumbs(parts, (part) => pictures(parts.id, part.id, inkFor(null)), host.document) : null), [partMenu, parts, pictures, host]);
   // Words are measured on a canvas of the window the pad is in, in the face they are drawn in. The canvas is made at the first
   // measure, which comes after the pad is on screen, so drawing the pad needs no canvas.
   const measure = useMemo((): Measure => {
@@ -1271,6 +1274,59 @@ export function InkPad({ initial, disabled, onChange, figures = [], single = fal
   return (
     <div className="ink-pad" tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="ink-tools" role="toolbar" aria-label="Handwriting and drawing tools">
+        {/* A drawing built from a set's parts is answered with them, so the set's button comes first, under the set's name. */}
+        {parts !== null && (
+          <div className="ink-group" role="group" aria-label="Parts">
+            <button
+              ref={partButton}
+              type="button"
+              className="ink-icon ink-part-pick"
+              aria-haspopup="menu"
+              aria-expanded={partMenu}
+              aria-pressed={tool === "part"}
+              aria-label={tool === "part" && placing !== null ? `${parts.name}: ${placing.name}` : parts.name}
+              title={tool === "part" && placing !== null ? `${parts.name}: ${placing.name}` : undefined}
+              disabled={disabled}
+              onClick={() => setPartMenu(!partMenu)}
+            >
+              <Shapes {...ICON} />
+              {parts.name}
+              <ChevronDown size={13} aria-hidden="true" />
+            </button>
+            {partMenu && (
+              <Popover anchor={partButton} onClose={() => setPartMenu(false)} className="pop-menu ink-part-menu" label={parts.name} role="menu">
+                {/* Over a figure, the figure is the ground: no second board is laid on it. */}
+                {parts.parts.filter((part) => underId === null || part.places.length === 0).map((part) => (
+                  <button
+                    key={part.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={tool === "part" && placing?.id === part.id}
+                    onClick={() => {
+                      setPlacing(part);
+                      setTool("part");
+                      setPartMenu(false);
+                    }}
+                  >
+                    <span className="ink-part-thumb" aria-hidden="true">
+                      {((thumb) => (thumb === undefined ? <img src={pictureUrl(part.svg)} alt="" /> : <img src={thumb.url} alt="" style={{ width: thumb.width, height: thumb.height }} />))(thumbs?.get(part.id))}
+                    </span>
+                    {part.name}
+                  </button>
+                ))}
+              </Popover>
+            )}
+            <button type="button" className="ink-icon" aria-pressed={tool === "dot"} aria-label="Junction" title="Junction: joins the lines that meet where it is put" disabled={disabled} onClick={() => setTool("dot")}>
+              <JunctionIcon />
+            </button>
+            <button type="button" className="ink-icon" aria-label="Turn" title="Turn the chosen part a quarter clockwise (R)" disabled={disabled || chosenParts.length === 0} onClick={() => changeParts(turnedPart)}>
+              <RotateCw {...ICON} />
+            </button>
+            <button type="button" className="ink-icon" aria-label="Flip" title="Mirror the chosen part left to right" disabled={disabled || chosenParts.length === 0} onClick={() => changeParts(flippedPart)}>
+              <FlipHorizontal2 {...ICON} />
+            </button>
+          </div>
+        )}
         <div className="ink-group" role="radiogroup" aria-label="Tool">
           {TOOLS.slice(0, 4).map(toolButton)}
         </div>
@@ -1305,57 +1361,6 @@ export function InkPad({ initial, disabled, onChange, figures = [], single = fal
             </Popover>
           )}
         </div>
-        {parts !== null && (
-          <div className="ink-group" role="group" aria-label="Parts">
-            <button
-              ref={partButton}
-              type="button"
-              className="ink-icon ink-width-pick"
-              aria-haspopup="menu"
-              aria-expanded={partMenu}
-              aria-pressed={tool === "part"}
-              aria-label={tool === "part" && placing !== null ? `Parts: ${placing.name}` : "Parts"}
-              title={tool === "part" && placing !== null ? `Parts: ${placing.name}` : `Parts: ${parts.name}`}
-              disabled={disabled}
-              onClick={() => setPartMenu(!partMenu)}
-            >
-              <Shapes {...ICON} />
-              <ChevronDown size={13} aria-hidden="true" />
-            </button>
-            {partMenu && (
-              <Popover anchor={partButton} onClose={() => setPartMenu(false)} className="pop-menu ink-part-menu" label={parts.name} role="menu">
-                {/* Over a figure, the figure is the ground: no second board is laid on it. */}
-                {parts.parts.filter((part) => underId === null || part.places.length === 0).map((part) => (
-                  <button
-                    key={part.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={tool === "part" && placing?.id === part.id}
-                    onClick={() => {
-                      setPlacing(part);
-                      setTool("part");
-                      setPartMenu(false);
-                    }}
-                  >
-                    <span className="ink-part-thumb" aria-hidden="true">
-                      <img src={pictureUrl(part.svg)} alt="" />
-                    </span>
-                    {part.name}
-                  </button>
-                ))}
-              </Popover>
-            )}
-            <button type="button" className="ink-icon" aria-pressed={tool === "dot"} aria-label="Junction" title="Junction: joins the lines that meet where it is put" disabled={disabled} onClick={() => setTool("dot")}>
-              <JunctionIcon />
-            </button>
-            <button type="button" className="ink-icon" aria-label="Turn" title="Turn the chosen part a quarter clockwise (R)" disabled={disabled || chosenParts.length === 0} onClick={() => changeParts(turnedPart)}>
-              <RotateCw {...ICON} />
-            </button>
-            <button type="button" className="ink-icon" aria-label="Flip" title="Mirror the chosen part left to right" disabled={disabled || chosenParts.length === 0} onClick={() => changeParts(flippedPart)}>
-              <FlipHorizontal2 {...ICON} />
-            </button>
-          </div>
-        )}
         <div className="ink-group">
           <button type="button" className="ink-icon" disabled={disabled || !history.canUndo} onClick={undo} title="Undo (Ctrl+Z)" aria-label="Undo">
             <Undo size={17} aria-hidden="true" />
