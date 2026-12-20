@@ -5,7 +5,7 @@ import type { StudyDb } from "../db.ts";
 import { SNIPPET_CLOSE, SNIPPET_OPEN, isNoteId, type SearchHit, type ShellNote } from "../../shared/notes.ts";
 import type { ShellView } from "../../shared/courses.ts";
 import { notesNeeded, pendingNotes, waitingFor } from "./ahead.ts";
-import { conceptRows, getPause, getUsageStopped, planRow, type ConceptRow } from "./state.ts";
+import { conceptRows, courseForwardLinks, getPause, getUsageStopped, planRow, type ConceptRow } from "./state.ts";
 
 /** A concept is a shell while its note is not written: released or not, being written, or failed. */
 const SHELL_STATUSES: ReadonlySet<string> = new Set(["shell", "queued", "writing", "failed"]);
@@ -75,10 +75,10 @@ export function shellView(db: StudyDb, id: string, written: ReadonlySet<string>)
   const plan = planRow(db, row.subject)?.plan ?? null;
   const section = plan === null ? null : (plan.sections.find((sec) => sec.concepts.some((c) => c.key === row.key))?.title ?? ((plan.additions ?? []).some((a) => a.key === row.key) ? "Recommended additions" : null));
   const all = conceptRows(db);
-  const waiting = row.status === "failed" || row.status === "shell" ? [] : waitingFor(row, plan?.forwardLinks ?? [], byKey, pendingNotes(all));
+  const waiting = row.status === "failed" || row.status === "shell" ? [] : waitingFor(row, courseForwardLinks(db, row.subject, plan), byKey, pendingNotes(all));
   // The notes that could not be written which this one waits on, however far down what it builds on, in any course: until each is
   // written again or dropped, this note is not written, and Write now would change nothing.
-  const courses = [...new Set(all.map((r) => r.subject))].map((subject) => ({ subject, rows: all.filter((r) => r.subject === subject), forward: planRow(db, subject)?.plan?.forwardLinks ?? [] }));
+  const courses = [...new Set(all.map((r) => r.subject))].map((subject) => ({ subject, rows: all.filter((r) => r.subject === subject), forward: courseForwardLinks(db, subject) }));
   const failedFirst = notesNeeded(courses, [{ subject: row.subject, key: row.key }], ["failed"]).flatMap((ref) => {
     const failed = all.find((r) => r.subject === ref.subject && r.key === ref.key);
     return failed === undefined ? [] : [{ id: failed.noteId, title: failed.title }];

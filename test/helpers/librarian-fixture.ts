@@ -124,6 +124,8 @@ export function goodNote(opts: { prerequisites?: string[]; unsavedSource?: boole
 }
 
 export interface Behaviour {
+  /** Hold a planner after it receives the index, until a test lets it answer. */
+  beforePlan?: (subject: string) => Promise<void>;
   /** The answer to a plan call; return null to make the call fail like an outage. */
   plan?: (subject: string, n: number) => CoursePlan | "limit" | "error";
   /** The answer to a writer call for a note id, given how many times it has been called. */
@@ -218,6 +220,7 @@ export async function fixture(behaviour: Behaviour = {}, options: Partial<Librar
     if (tool.endsWith("give_course_plan")) {
       const subject = /subject code (\w+)/.exec(ctx.prompt)?.[1] ?? "cd";
       calls.push(`plan:${subject}`);
+      if (behaviour.beforePlan) await behaviour.beforePlan(subject);
       await ctx.callAppTool("save_page", { url: PAGE_URL, short_name: "Search docs" });
       for (const id of behaviour.planReads?.(subject) ?? []) noteReads.push((await ctx.callAppTool("read_note", { id })).text);
       // A refused answer is asked for again inside the call (once), as for the other planners.

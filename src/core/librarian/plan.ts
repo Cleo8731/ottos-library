@@ -7,6 +7,7 @@ import { plannedFilesField } from "../materials/sort.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { DEPTHS, type CoursePlan, type PlanAddition, type PlanConcept, type PlanEdits } from "../../shared/courses.ts";
 import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
+import { dependenciesOf } from "./ahead.ts";
 
 const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -95,6 +96,7 @@ const conceptSchemaFor = (sourceHint: string, passagesRule: string) =>
     prerequisites: z.array(z.string()).describe("Concepts to study before this one: plan keys, or ids of notes the Library already has. Only real dependencies."),
     kindOf: z.string().nullable().describe("The parent idea this is a kind of (a plan key or an existing note id), or null."),
     existingNote: z.string().nullable().describe("The id of a note the Library already has for this same concept (nothing will be written), or null. Name it for a reused note too: the note is then part of this course, with its own depth and reason."),
+    needs: z.string().nullable().default(null).describe("When existingNote is set, give one or two sentences on what this course needs the learner to know or do from that note. The note must cover all of it. Null otherwise."),
     // No cap on a concept's passages (the user, 2026-11-27; the most in a real plan was 6).
     passages: z.array(passageSchema(sourceHint)).describe(passagesRule),
     whyHere: whyHereSchema,
@@ -103,7 +105,7 @@ const conceptSchemaFor = (sourceHint: string, passagesRule: string) =>
       .nullable()
       .optional()
       .describe(
-        "Only for a general concept that the Library already holds mixed into an older note, which is written for another course's specifics: the id of that older note. The app then writes this concept as a new general note and trims the older note to what is only about its own course. Null or left out otherwise.",
+        "Only for a general concept that the Library already holds mixed into an older note, which is written for another course's specifics: the id of that older note. The app then writes this concept as a new general note and trims the older note to what the general note leaves out. Null or left out otherwise.",
       ),
   });
 
@@ -195,7 +197,7 @@ const pageConceptSchema = conceptSchemaFor(
 );
 
 /** A concept the pages need but never teach (a recommended addition): written from the web if the user ticks it. */
-const additionSchema = conceptSchema.omit({ passages: true, existingNote: true, splitFrom: true }).extend({
+const additionSchema = conceptSchema.omit({ passages: true, existingNote: true, needs: true, splitFrom: true }).extend({
   reason: z
     .string()
     .min(10)
@@ -248,7 +250,7 @@ interface ImportedOutput {
   summary: string;
   sections: CoursePlan["sections"];
   forwardLinks?: CoursePlan["forwardLinks"];
-  additions: Omit<PlanAddition, "passages" | "existingNote" | "splitFrom">[];
+  additions: Omit<PlanAddition, "passages" | "existingNote" | "needs" | "splitFrom">[];
   padding?: CoursePlan["padding"];
   unsure?: CoursePlan["unsure"];
   files?: CoursePlan["files"];
@@ -261,7 +263,7 @@ export function importedPlanOf(out: ImportedOutput): CoursePlan {
     references: [],
     sections: out.sections,
     forwardLinks: out.forwardLinks ?? [],
-    additions: out.additions.map((a) => ({ ...a, passages: [], existingNote: null, splitFrom: null })),
+    additions: out.additions.map((a) => ({ ...a, passages: [], existingNote: null, needs: null, splitFrom: null })),
     padding: out.padding ?? [],
     unsure: out.unsure ?? [],
     ...(out.files === undefined ? {} : { files: out.files }),
@@ -343,6 +345,70 @@ export function prerequisiteLoop(concepts: readonly Pick<PlanConcept, "key" | "p
 
 const normName = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
 
+/** Spelling variants suggest a comparison. They never establish that two concepts mean the same thing. */
+export function comparisonNames(c: Pick<PlanConcept, "title" | "terms">, allTerms = false): Set<string> {
+  const names = [c.title, ...(allTerms ? c.terms : c.terms.slice(0, 1))];
+  return new Set(names.map((s) => s.toLowerCase().replace(/[\p{P}\s]/gu, "").replace(/s$/, "")).filter(Boolean));
+}
+
+/** A note can be named by its id or by the key that reuses it. The writer waits on all three kinds of link. */
+export function dependencyLoop(concepts: readonly PlanConcept[], forward: CoursePlan["forwardLinks"]): string[] | null {
+  const aliases = new Map(concepts.flatMap((c) => c.existingNote === null ? [] : [[c.existingNote, c.key] as const]));
+  const keys = new Set(concepts.map((c) => c.key));
+  return prerequisiteLoop(concepts.map((entry) => ({
+    key: entry.key,
+    prerequisites: dependenciesOf({ key: entry.key, entry }, forward).map((ref) => keys.has(ref) ? ref : aliases.get(ref) ?? ref),
+  })));
+}
+
+/** After the planner has tried again, unresolved name matches are shown on Repairs. The yes still checks the kept concepts. */
+type ReportMatch = (message: string, ...keys: string[]) => void;
+
+/** Checks shared by the planner (including its proposed additions) and confirmation (only what the course will hold). */
+export function proposalProblems(concepts: readonly PlanConcept[], forward: CoursePlan["forwardLinks"], report?: ReportMatch): string[] {
+  const problems: string[] = [];
+  const reused = new Map<string, PlanConcept>();
+  const byName = new Map<string, PlanConcept[]>();
+  const names = (c: PlanConcept): string => `"${c.title}" (${c.key})`;
+  const namesOther = (a: PlanConcept, b: PlanConcept): boolean => a.prerequisites.includes(b.key) || a.kindOf === b.key;
+  for (const c of concepts) {
+    if (c.existingNote !== null) {
+      const other = reused.get(c.existingNote);
+      if (other !== undefined) problems.push(`${names(other)} and ${names(c)} both reuse the same note (${c.existingNote}).`);
+      reused.set(c.existingNote, c);
+      continue;
+    }
+    const matches = new Set<PlanConcept>();
+    for (const name of comparisonNames(c)) {
+      const others = byName.get(name) ?? [];
+      for (const other of others) matches.add(other);
+      others.push(c);
+      byName.set(name, others);
+    }
+    for (const other of matches) {
+      if (namesOther(c, other) || namesOther(other, c)) continue;
+      const message = `${names(other)} and ${names(c)} have a matching title or main term. If they are different ideas, give each a distinct title and main term.`;
+      if (report) report(message, other.key, c.key);
+      else problems.push(message);
+    }
+  }
+  const splits = new Map<string, PlanConcept>();
+  for (const c of concepts) {
+    if (!c.splitFrom) continue;
+    const reuse = reused.get(c.splitFrom);
+    if (reuse !== undefined) problems.push(`${names(reuse)} reuses the note that ${names(c)} splits (${c.splitFrom}).`);
+    const other = splits.get(c.splitFrom);
+    if (other !== undefined) problems.push(`Two concepts are split from the note "${c.splitFrom}" (${names(other)} and ${names(c)}). Split a note into one general concept only.`);
+    splits.set(c.splitFrom, c);
+  }
+  const loop = dependencyLoop(concepts, forward);
+  if (loop !== null) {
+    const titles = new Map(concepts.map((c) => [c.key, c.title]));
+    problems.push(`The concepts depend on each other in a loop: ${loop.join(" -> ")} (${loop.map((k) => titles.get(k)).join(" → ")}).`);
+  }
+  return problems;
+}
+
 /**
  * The titles that two or more sections of a plan share, each once, as the first of them wrote it. The app tells a course's sections
  * apart by their titles (the "Studied before" ticks, a goal's scope, Practice's sections), so two sections with one title would be
@@ -389,7 +455,7 @@ export function tidySections(plan: CoursePlan, course: KnownSections = new Map()
   return { ...plan, sections };
 }
 
-/** The Library's notes by the names a concept can match them by: each note's title and main term, lower-cased. */
+/** The Library's notes by title and main term. */
 export function libraryNames(ctx: PlanCheckContext): Map<string, string[]> {
   const byName = new Map<string, string[]>();
   const add = (name: string, id: string): void => {
@@ -398,8 +464,7 @@ export function libraryNames(ctx: PlanCheckContext): Map<string, string[]> {
     if (!ids.includes(id)) byName.set(name, [...ids, id]);
   };
   for (const [id, title] of ctx.existing) {
-    add(normName(title), id);
-    add(normName(ctx.existingTerms?.get(id) ?? ""), id);
+    for (const name of comparisonNames({ title, terms: [ctx.existingTerms?.get(id) ?? ""] })) add(name, id);
   }
   return byName;
 }
@@ -412,15 +477,19 @@ export function libraryNames(ctx: PlanCheckContext): Map<string, string[]> {
 export function unnamedLookAlikes(c: PlanConcept, library: ReadonlyMap<string, string[]>): string[] {
   const named = new Set<string>([...c.prerequisites, ...(c.kindOf === null ? [] : [c.kindOf]), ...((c.splitFrom ?? null) === null ? [] : [c.splitFrom as string])]);
   const matches = new Set<string>();
-  for (const name of [normName(c.title), normName(c.terms[0] ?? "")]) for (const id of library.get(name) ?? []) matches.add(id);
+  for (const name of comparisonNames(c)) for (const id of library.get(name) ?? []) matches.add(id);
   return [...matches].filter((id) => !named.has(id));
 }
 
 /** The planner-facing message of the code check on the three moves (SN-7), in plain words. */
-function movesProblems(c: PlanConcept, here: string, library: ReadonlyMap<string, string[]>, ctx: PlanCheckContext): string[] {
+function movesProblems(c: PlanConcept, here: string, library: ReadonlyMap<string, string[]>, ctx: PlanCheckContext, report?: ReportMatch): string[] {
+  if (report) {
+    for (const id of unnamedLookAlikes(c, library)) report(`"${c.title}" shares a name with "${ctx.existing.get(id)}" (${id}) in your Library. It remains a new concept.`, c.key);
+    return [];
+  }
   return unnamedLookAlikes(c, library).map(
     (id) =>
-      `${here} looks like the Library's note ${id} ("${ctx.existing.get(id) ?? id}"): its title or main term is the same. Pick one of three moves. Reuse it: set existingNote to "${id}" if that note already holds what this course needs. Specialize it: keep this concept only for the facts that are new in this course, give it its own title and main term, and name "${id}" under prerequisites. Split it: set splitFrom to "${id}" if that note mixes the general idea with the specifics of the course it was written for, and this concept is the general idea.`,
+      `${here} looks like the Library's note ${id} ("${ctx.existing.get(id) ?? id}"). Compare the ideas. If they only share a name, keep them separate and give the new one a distinct title and main term. Otherwise pick one of three moves. Reuse it: set existingNote to "${id}" if that note already holds what this course needs. Specialize it: keep this concept only for the facts that are new in this course, give it its own title and main term, and name "${id}" under prerequisites. Split it: set splitFrom to "${id}" if that note mixes the general idea with the specifics of the course it was written for, and this concept is the general idea.`,
   );
 }
 
@@ -431,7 +500,7 @@ function movesProblems(c: PlanConcept, here: string, library: ReadonlyMap<string
  * planner's rewrite) a passage whose source was never saved is not a problem either: code
  * drops it afterwards (`withoutLostPassages`) instead of failing the whole plan.
  */
-export function planProblems(plan: CoursePlan, ctx: PlanCheckContext, lenient = false): string[] {
+export function planProblems(plan: CoursePlan, ctx: PlanCheckContext, lenient = false, report?: ReportMatch): string[] {
   const problems: string[] = [];
   const concepts = conceptsOf(plan);
   const additions = plan.additions ?? [];
@@ -451,12 +520,17 @@ export function planProblems(plan: CoursePlan, ctx: PlanCheckContext, lenient = 
   }
 
   const library = libraryNames(ctx);
+  const reused = new Map(concepts.map((c) => [c.key, c.existingNote]));
+  const noteOf = (ref: string): string => reused.get(ref) ?? ref;
   const takenTitles = new Map([...(ctx.taken ?? [])].map(([key, title]) => [title.trim().toLowerCase(), title]));
   const known = (ref: string): boolean => keys.has(ref) || ctx.existing.has(ref) || ctx.taken?.has(ref) === true;
   everything.forEach((c) => {
     const here = `Concept "${c.key}"`;
     const planned = takenTitles.get(c.title.trim().toLowerCase());
-    if (planned !== undefined) problems.push(`${here} has the title of "${planned}", which the course already has; plan only what is new.`);
+    if (planned !== undefined) {
+      if (report) report(`"${c.title}" shares a title with a concept already in this course. Both are kept.`, c.key);
+      else problems.push(`${here} has the title of "${planned}", which the course already has; plan only what is new.`);
+    }
     for (const p of c.prerequisites) {
       if (p === c.key) problems.push(`${here} lists itself as a prerequisite.`);
       else if (!known(p)) problems.push(`${here} has the prerequisite "${p}", which is neither a concept in the plan nor a note in the Library.`);
@@ -466,7 +540,9 @@ export function planProblems(plan: CoursePlan, ctx: PlanCheckContext, lenient = 
     if (c.existingNote !== null && !ctx.existing.has(c.existingNote)) problems.push(`${here} names the existing note "${c.existingNote}", which the Library does not have.`);
     if (c.existingNote !== null && ctx.ownNotes?.has(c.existingNote) === true) problems.push(`${here} names the existing note "${c.existingNote}", which this course already holds; name that note under prerequisites instead.`);
     if (c.existingNote === null) {
-      problems.push(...movesProblems(c, here, library, ctx));
+      // A link to the local placement of a reused note names that note as surely as its id does.
+      const linked = { ...c, prerequisites: c.prerequisites.map(noteOf), kindOf: c.kindOf === null ? null : noteOf(c.kindOf) };
+      problems.push(...movesProblems(linked, here, library, ctx, report));
       const split = (c.splitFrom ?? null) !== null;
       if (split && !ctx.existing.has(c.splitFrom as string)) problems.push(`${here} is split from the note "${c.splitFrom}", which the Library does not have.`);
       else if (split && ctx.unwritten?.has(c.splitFrom as string) === true) problems.push(`${here} is split from the note "${c.splitFrom}", which is not written yet; only a written note can be split. Reuse it or specialize it instead.`);
@@ -492,16 +568,16 @@ export function planProblems(plan: CoursePlan, ctx: PlanCheckContext, lenient = 
     if (a.existingNote !== null || a.passages.length > 0) problems.push(`The recommended addition "${a.key}" must have no existing note and no passages.`);
   }
 
-  const splitNotes = new Set<string>();
   for (const c of everything) {
-    if ((c.splitFrom ?? null) === null) continue;
-    if (additions.includes(c as PlanAddition)) problems.push(`The recommended addition "${c.key}" cannot be split from a note.`);
-    if (splitNotes.has(c.splitFrom as string)) problems.push(`Two concepts are split from the note "${c.splitFrom}"; split a note into one general concept only.`);
-    splitNotes.add(c.splitFrom as string);
+    if (c.existingNote !== null && !c.needs?.trim()) {
+      problems.push(`Concept "${c.key}" reuses "${c.existingNote}". In needs, say in one or two sentences what this course needs the learner to know or do from that note. Give anything it lacks a concept of its own.`);
+    } else if (c.existingNote === null && c.needs != null) {
+      problems.push(`Concept "${c.key}" has no existingNote. Set needs to null.`);
+    }
   }
 
-  const loop = prerequisiteLoop(everything);
-  if (loop !== null) problems.push(`The prerequisites form a loop: ${loop.join(" -> ")}. A concept cannot need something that needs it.`);
+  for (const c of additions) if (c.splitFrom) problems.push(`The recommended addition "${c.key}" cannot be split from a note.`);
+  problems.push(...proposalProblems(everything, plan.forwardLinks, report));
 
   const position = new Map(concepts.map((c, i) => [c.key, i]));
   const seenLinks = new Set<string>();
@@ -577,9 +653,8 @@ export function withDepthChoice<C extends Pick<PlanConcept, "key" | "depth" | "d
  * needs itself); one that nothing needs comes last. An addition left unticked is not written,
  * and the concepts that listed it as a prerequisite go on without it.
  *
- * A split concept (`splitFrom`) whose tick box was unticked, or that was dropped, is not written: the
- * split is not made (SN-8). What named it as a prerequisite or as its parent idea names the older note
- * instead, so the plan goes on as a reuse of that note (Move B).
+ * An unticked split keeps its place as a reuse of the older note. Dropping the concept takes it out of
+ * the course. In either case the older note stands in for the general note in other concepts' links.
  */
 export function conceptsToWrite(plan: CoursePlan, edits: Pick<PlanEdits, "dropped" | "added" | "unsplit"> & Partial<Pick<PlanEdits, "depth">>): PlanConcept[] {
   return keptInOrder(plan, edits).map((c) => withDepthChoice(c, edits));
@@ -608,7 +683,13 @@ function keptInOrder(plan: CoursePlan, edits: Pick<PlanEdits, "dropped" | "added
   for (const c of conceptsOf(plan)) if ((c.splitFrom ?? null) !== null && (unsplit.has(c.key) || dropped.has(c.key))) olderNote.set(c.key, c.splitFrom as string);
   if (olderNote.size === 0) return order;
   const repoint = (refs: readonly string[]): string[] => [...new Set(refs.map((r) => olderNote.get(r) ?? r))];
-  return order
-    .filter((c) => !olderNote.has(c.key))
-    .map((c) => (c.prerequisites.some((p) => olderNote.has(p)) || (c.kindOf !== null && olderNote.has(c.kindOf)) ? { ...c, prerequisites: repoint(c.prerequisites), kindOf: c.kindOf === null ? null : (olderNote.get(c.kindOf) ?? c.kindOf) } : c));
+  return order.map((c) => {
+    const reuse = olderNote.get(c.key);
+    return {
+      ...c,
+      ...(reuse === undefined ? {} : { existingNote: reuse, needs: c.idea, splitFrom: null }),
+      prerequisites: repoint(c.prerequisites),
+      kindOf: c.kindOf === null ? null : (olderNote.get(c.kindOf) ?? c.kindOf),
+    };
+  });
 }

@@ -9,10 +9,11 @@ import { createSimulation, layOut, seedPlaces, settle, type GraphDot } from "../
 import { colorRegions, hexOfHsl, hslOf } from "../src/renderer/library/graph/region-colors.ts";
 import { RegionLayer } from "../src/renderer/library/graph/region-layer.ts";
 import { shadeRegions } from "../src/renderer/library/graph/region-shading.ts";
-import { OTHER_NOTES, buildRegions, courseColourSlots, packCircles, regionSeeds, sectionAnchors, type RegionModel } from "../src/renderer/library/graph/regions.ts";
+import { OTHER_NOTES, buildRegions, coreMembers, courseColourSlots, courseRegions, packCircles, regionSeeds, sectionAnchors, sharedNotes, type RegionModel } from "../src/renderer/library/graph/regions.ts";
+import { drawnGraphOf, graphOfNotes } from "../src/renderer/library/graph/derive.ts";
 import { readFileSync } from "node:fs";
-import type { NotePlacement } from "../src/shared/notes.ts";
-import { BEFORE_SETTINGS, scoreLayout } from "../scripts/graph-tuning.ts";
+import type { NoteGraph, NotePlacement } from "../src/shared/notes.ts";
+import { BEFORE_SETTINGS, areasOf, grouping, scoreLayout } from "../scripts/graph-tuning.ts";
 import { largeLibrary, largeLibraryGraph } from "../scripts/design-graph-large.ts";
 import { addSubject } from "./helpers/review-fixture.ts";
 import { tempStudy } from "./helpers/temp.ts";
@@ -359,4 +360,102 @@ test("the sliders do something: no pull leaves the regions mixed, and a stronger
   const strong = scoreLayout(DEFAULT_SETTINGS, true);
   assert.ok(strong.nearestSection > weak.nearestSection + 0.1, `${strong.nearestSection} against ${weak.nearestSection}`);
   assert.ok(strong.intrudingSection < weak.intrudingSection);
+});
+
+// ---- Two courses that share many notes ----
+
+/**
+ * Two courses of 72 notes each, as an algorithms course and a data structures course might be: six sections of twelve, where the second
+ * course's Trees, Hashing and Graphs share eight notes each with the first's, and its Heaps share four with the first's Sorting. A
+ * third of the second course's notes are shared. Each section's notes are a chain of prerequisites, with a few links across sections.
+ */
+function overlapping(): { graph: NoteGraph; placements: Record<string, NotePlacement[]> } {
+  const at = (course: string, section: string): NotePlacement => ({ course, courseName: course === "alg" ? "Algorithms" : "Data structures", courseOrder: course === "alg" ? 0 : 1, section });
+  const graph: NoteGraph = { notes: [], prerequisites: [], arguments: [], kindOf: [] };
+  const placements: Record<string, NotePlacement[]> = {};
+  const add = (id: string, course: string, section: string): void => {
+    if (placements[id] === undefined) graph.notes.push({ id, title: id, subject: course, term: id });
+    (placements[id] ??= []).push(at(course, section));
+  };
+  const sectionIds = new Map<string, string[]>();
+  for (const section of ["Sorting", "Graphs", "Dynamic programming", "Greedy", "Trees", "Hashing"]) {
+    const ids = Array.from({ length: 12 }, (_, i) => `alg-${section}-${i}`);
+    ids.forEach((id) => add(id, "alg", section));
+    sectionIds.set(`alg/${section}`, ids);
+  }
+  const sharedFrom: Record<string, [string, number]> = { Trees: ["Trees", 8], Hashing: ["Hashing", 8], Graphs: ["Graphs", 8], Heaps: ["Sorting", 4] };
+  for (const section of ["Arrays", "Linked lists", "Trees", "Hashing", "Graphs", "Heaps"]) {
+    const [from, count] = sharedFrom[section] ?? ["", 0];
+    const reused = (sectionIds.get(`alg/${from}`) ?? []).slice(0, count);
+    const ids = [...reused, ...Array.from({ length: 12 - count }, (_, i) => `dat-${section}-${i}`)];
+    ids.forEach((id) => add(id, "dat", section));
+    sectionIds.set(`dat/${section}`, ids);
+  }
+  for (const ids of sectionIds.values()) for (let i = 1; i < ids.length; i++) graph.prerequisites.push({ from: ids[i - 1] as string, to: ids[i] as string });
+  graph.prerequisites.push({ from: "dat-Arrays-0", to: "alg-Sorting-5" }, { from: "alg-Trees-11", to: "alg-Dynamic programming-0" }, { from: "dat-Linked lists-3", to: "alg-Hashing-2" });
+  graph.kindOf.push({ child: "dat-Heaps-0", parent: "alg-Trees-0" }, { child: "alg-Greedy-1", parent: "alg-Graphs-9" });
+  graph.arguments.push({ id: "dat-Heaps-1#0", conclusion: "dat-Heaps-1", premises: ["alg-Sorting-0", "alg-Greedy-0"], basis: "" });
+  return { graph, placements };
+}
+
+test("a course's own graph holds only its notes, each in its section of that course, and only the links between them", () => {
+  const { graph, placements } = overlapping();
+  const shared = sharedNotes(placements);
+  assert.equal(shared.size, 28);
+  const model = courseRegions(graph.notes, placements, "dat");
+  assert.equal(model.courses.length, 1);
+  assert.equal(model.sections.length, 6);
+  const members = new Set(model.sections.flatMap((s) => s.members));
+  assert.equal(members.size, 72);
+  assert.ok([...members].every((id) => id.startsWith("dat-") || shared.has(id)), "no note of the other course alone");
+  // A shared note sits in this course's section only, so nothing pulls it toward the other course.
+  assert.deepEqual(model.sectionsOf.get("alg-Trees-0"), ["dat/Trees"]);
+  assert.deepEqual(model.coursesOf.get("alg-Trees-0"), ["dat"]);
+
+  const own = graphOfNotes(graph, members);
+  assert.equal(own.notes.length, 72);
+  assert.ok(own.prerequisites.every((l) => members.has(l.from) && members.has(l.to)));
+  assert.ok(own.prerequisites.some((l) => l.from === "alg-Trees-0"), "a link between two shared notes stays");
+  assert.ok(!own.prerequisites.some((l) => l.to === "alg-Sorting-5" && l.from === "dat-Arrays-0"), "a link to the other course's note goes");
+  assert.deepEqual(own.kindOf, [{ child: "dat-Heaps-0", parent: "alg-Trees-0" }]);
+  // An argument keeps the premises the course holds.
+  assert.deepEqual(own.arguments.map((a) => a.premises), [["alg-Sorting-0"]]);
+});
+
+test("a course's own graph is laid out by its sections even when a third of its notes are shared with another course", () => {
+  const { graph, placements } = overlapping();
+  const model = courseRegions(graph.notes, placements, "dat");
+  const members = new Set(model.sections.flatMap((s) => s.members));
+  const drawn = drawnGraphOf(graphOfNotes(graph, members));
+  const dots: GraphDot[] = drawn.dots.map((d) => ({ ...d }));
+  layOut(dots, drawn.lines, new Map(), { forces: forcesOf(DEFAULT_SETTINGS), regions: model });
+  const places = new Map(dots.filter((d) => d.kind === "note").map((d) => [d.id, { x: d.x as number, y: d.y as number }] as const));
+  const sections = grouping(areasOf(model.sections, places), model.sectionsOf, places);
+  assert.ok(sections.nearest >= 0.95, `${(sections.nearest * 100).toFixed(0)}% of notes nearest their own section`);
+
+  // On every course, a shared note sits between its two sections; the course's own notes still gather by section.
+  const whole = buildRegions(graph.notes, placements);
+  const all = drawnGraphOf(graph);
+  const wholeDots: GraphDot[] = all.dots.map((d) => ({ ...d }));
+  layOut(wholeDots, all.lines, new Map(), { forces: forcesOf(DEFAULT_SETTINGS), regions: whole });
+  const wholePlaces = new Map(wholeDots.filter((d) => d.kind === "note").map((d) => [d.id, { x: d.x as number, y: d.y as number }] as const));
+  const lone = new Map([...whole.sectionsOf].filter(([id]) => !sharedNotes(placements).has(id)));
+  const wholeScore = grouping(areasOf(whole.sections, wholePlaces), lone, wholePlaces);
+  assert.ok(wholeScore.nearest >= 0.9, `${(wholeScore.nearest * 100).toFixed(0)}% of unshared notes nearest their own section on every course`);
+});
+
+test("a region is shaded and named by its own notes: shared notes are left out, unless the region has fewer than two of its own", () => {
+  const { graph, placements } = overlapping();
+  const model = buildRegions(graph.notes, placements);
+  const core = coreMembers(model);
+  assert.deepEqual(core.sections.get("dat/Trees"), ["dat-Trees-0", "dat-Trees-1", "dat-Trees-2", "dat-Trees-3"]);
+  assert.equal(core.sections.get("alg/Trees")?.length, 4);
+  assert.equal(core.sections.get("alg/Greedy")?.length, 12, "a section with no shared note keeps all of them");
+  assert.equal(core.courses.get("dat")?.length, 44);
+  // A section whose notes are all shared still has its notes to be shaded by.
+  const allShared = buildRegions(
+    [{ id: "x1", subject: "A" }, { id: "x2", subject: "A" }],
+    { x1: [place("a", "One"), place("b", "Two")], x2: [place("a", "One"), place("b", "Two")] },
+  );
+  assert.deepEqual(coreMembers(allShared).sections.get("a/One"), ["x1", "x2"]);
 });

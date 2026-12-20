@@ -4,8 +4,8 @@
 // A lesson is a row in `lessons`. It is written once and kept as shown. A lesson the user
 // has opened and not finished reopens where they left it, with no rewrite (M22.6), unless
 // its note has changed since: then a fresh lesson is written. A note is taught once, at the
-// depth the course that asks the most of it needs; when a course planned later needs a note
-// deeper than its finished lesson taught it, a second lesson goes deeper for that course.
+// depth the course that asks the most of it needs. A course that asks more than the
+// learner already knows gets a lesson that goes deeper.
 import type { Clock } from "../clock.ts";
 import { systemClock, timestamp } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
@@ -17,14 +17,13 @@ import type { PlanUsage } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { classCourses } from "../learner.ts";
-import { classWaits } from "../librarian/in-class.ts";
 import { bylineFromJson } from "../../shared/byline.ts";
 import { isReady } from "../../shared/claims.ts";
 import type { FinishLessonResult, LearnEntry, LearnEvent, LearnList, LessonStatus, LessonView, OpenLessonResult, WriteLessonResult } from "../../shared/learn.ts";
 import { allAnswered, mergeAnswer, questionsOf, type Answers, type Lesson } from "../../shared/lesson.ts";
 import type { Note } from "../../shared/notes.ts";
 import type { LadderOfferPlace } from "../../shared/practice.ts";
-import { aheadPicks, isEligibleNew, nextAfterFinish } from "../../shared/learn-next.ts";
+import { aheadPicks, inCourse, isEligibleNew, nextAfterFinish, nextOfEachCourse } from "../../shared/learn-next.ts";
 import { noteHash, readClaims, readSourceText } from "./claims-io.ts";
 import { deepestTaught, type Taught } from "./taught.ts";
 import { sourceFactsFor } from "./source-facts.ts";
@@ -32,9 +31,10 @@ import { openCodeTool, withCodeRules, type CodeChecking } from "../containers/co
 import { lessonLearner, type LessonLearner } from "./learner-context.ts";
 import { deepestLens, isDeeper, lensesOf, type Lens } from "../librarian/lenses.ts";
 import { notePlaces, placesIn, type NotePlace } from "../librarian/sections.ts";
+import { unfinishedSplitIds } from "../librarian/state.ts";
 import type { Depth } from "../../shared/courses.ts";
 import { buildLesson, lessonShape, type EarlierLesson, type LessonContext, type LessonLens, type NoteContext } from "./lesson-shape.ts";
-import { planRanks, teachingOrder } from "./order.ts";
+import { lessonPlans, planRanks, teachingOrder } from "./order.ts";
 import { lessonPrompt } from "./prompt.ts";
 import { TEACHER_SKILL } from "./skill.ts";
 import { lessonFigures } from "../../shared/figures.ts";
@@ -89,22 +89,22 @@ interface LessonRow {
   /** The code of the course the lesson was written for, and the depth that course asked; null for a note no plan held. */
   course: string | null;
   depth: Depth | null;
+  opened_from: string | null;
+  deeper_from: string | null;
 }
 
-const ROW_FIELDS = "id, note_id, note_hash, lesson, state, opened_at, answers, author, written_at, course, depth";
+const ROW_FIELDS = "id, note_id, note_hash, lesson, state, opened_at, answers, author, written_at, course, depth, opened_from, deeper_from";
 
 type Written = { ok: true; lessonId: number } | { ok: false; message: string };
 
-/** A concept whose finished lesson a course now needs taken deeper: what was taught, and the course that asks more. */
+/** What the learner knows, and the course that asks more. */
 interface Owed {
   taught: Taught;
   lens: Lens;
 }
 
 /**
- * The concepts a lesson that goes deeper is owed for, by note id: a course that holds the note asks a higher depth than any
- * finished lesson on it taught (the user, 2026-12-15). That happens when a course planned later reuses a note at a deeper level
- * than the course that taught it. A lesson kept with no depth, one on a note no plan held, owes nothing.
+ * A course needs a Deeper lesson when it asks more than the learner knows, however the note started.
  */
 export function deeperOwed(db: StudyDb): Map<string, Owed> {
   const owed = new Map<string, Owed>();
@@ -168,10 +168,12 @@ export class LessonService {
    */
   list(): LearnList {
     const db = this.deps.db;
-    const notes = this.deps.notes.list();
-    const titles = new Map(notes.map((n) => [n.id, n.title] as const));
+    const unfinishedSplits = unfinishedSplitIds(db);
+    const notes = this.deps.notes.list().filter((n) => !unfinishedSplits.has(n.id));
+    const plan = lessonPlans(db, studyDayOf(this.clock()));
+    const titles = new Map([...plan.titles, ...notes.map((n) => [n.id, n.title] as const)]);
+    const codes = new Map([...plan.names].map(([code, name]) => [name, code]));
     const started = this.startedIds();
-    const forClass = classWaits(db, studyDayOf(this.clock()));
     const learned = this.learnedIds();
     const owed = deeperOwed(db);
     const places = notePlaces(db);
@@ -182,17 +184,32 @@ export class LessonService {
       if (!coursePlaces.has(course)) coursePlaces.set(course, placesIn(db, course));
       return coursePlaces.get(course)?.get(id);
     };
-    const candidates = notes.filter((n) => (!learned.has(n.id) || owed.has(n.id)) && isReady(readClaims(this.deps.studyDir, n.id)));
-    const byId = new Map(candidates.map((n) => [n.id, n] as const));
-    // A lesson that goes deeper is the asking course's: it stands in that course, and among that course's lessons.
-    const subjectOf = (id: string): string | undefined => owed.get(id)?.lens.subjectName ?? byId.get(id)?.subject;
+    // A new tick or class can meet the requirement while the learner is partway
+    // through a Deeper lesson. The answers and the option to finish stay.
+    const underWay = new Set(db.prepare("SELECT note_id FROM lessons WHERE state = 'written' AND answers <> '{}'").all().map((r) => r.note_id));
+    const ready = notes.filter((n) => (!learned.has(n.id) || owed.has(n.id) || underWay.has(n.id)) && isReady(readClaims(this.deps.studyDir, n.id)));
+    const byId = new Map(ready.map((n) => [n.id, n] as const));
+    // A plan can name a prerequisite even when another course has yet to write it.
+    // Keep it in the order so Next can offer the actual writer's Write now action.
+    const candidates = new Set(byId.keys());
+    for (const [id, deps] of plan.needs) {
+      if (plan.writers.has(id) && (deps.size > 0 || (plan.places.get(id)?.length ?? 0) > 1)) candidates.add(id);
+    }
+    const needs = new Map<string, string[]>();
+    for (const id of candidates) {
+      const deps = new Set([...(byId.get(id)?.prerequisites ?? []), ...(plan.needs.get(id) ?? [])]);
+      const missing = [...deps].filter((p) => p !== id && !started.has(p));
+      needs.set(id, missing);
+      for (const p of missing) if (plan.writers.has(p)) candidates.add(p);
+    }
+    const ranks = planRanks(db, new Map([...owed].map(([id, o]) => [id, o.lens.subject] as const)));
+    const order = teachingOrder([...candidates].map((id) => ({ id, prerequisites: needs.get(id) ?? [] })), ranks);
     const withoutLesson = this.startedWithoutLesson();
     const startedBy = new Map([...withoutLesson].filter(([id]) => !owed.has(id)));
-    const order = teachingOrder(candidates, planRanks(db, new Map([...owed].map(([id, o]) => [id, o.lens.subject] as const))));
 
     const rows = new Map<string, LessonRow>();
-    for (const id of order) {
-      const row = this.currentRow(id);
+    for (const id of byId.keys()) {
+      const row = this.currentRow(id, owed.get(id)?.taught.depth);
       if (row !== undefined) rows.set(id, row);
     }
     // Unfinished lessons come first, the one opened earliest at the top (M22.6). A lesson counts
@@ -208,28 +225,50 @@ export class LessonService {
     // lessons after it do not build on this lesson.
     const holding = unfinished.filter((id) => startedBy.get(id) !== "studied");
 
+    // A lesson under way belongs to the course the learner was following, including when
+    // the lesson itself was written for another course or is an outside prerequisite.
+    const subjectOf = (id: string): string => {
+      const row = rows.get(id);
+      const followed = row?.opened_from != null && openedAt(id) !== "" ? plan.names.get(row.opened_from) : undefined;
+      return followed ?? owed.get(id)?.lens.subjectName ?? byId.get(id)?.subject ?? plan.places.get(id)?.[0]?.subject ?? "";
+    };
     const entryOf = (id: string): LearnEntry => {
-      const note = byId.get(id) as Note;
       const row = rows.get(id);
       const by = startedBy.get(id) ?? null;
       const deeper = owed.get(id);
+      const subject = subjectOf(id);
+      const courseCode = codes.get(subject);
+      const noteToWrite = plan.writers.get(id);
       let status: LessonStatus = "none";
       if (this.writing.has(id)) status = "writing";
       else if (row !== undefined) status = unfinished.includes(id) ? "in_progress" : "written";
-      const blocker = status === "in_progress" || by === "studied" ? undefined : holding.find((u) => subjectOf(u) === subjectOf(id));
+      const blocker = (name: string) => {
+        const other = status === "in_progress" || by === "studied" ? undefined : holding.find((u) => subjectOf(u) === name);
+        return { waitsFor: other === undefined ? null : (titles.get(other) ?? other), waitsForId: other ?? null };
+      };
+      const courses = plan.places.get(id)
+        ?.filter((p) => deeper === undefined || isDeeper(p.depth, deeper.taught.depth))
+        .map((p) => ({ ...p, ...blocker(p.subject), waitsForClass: by === null ? p.waitsForClass : null }));
+      // Only a wait common to all the courses still needing this lesson belongs on the shared entry.
+      const waitsForClass = status === "in_progress" && row?.opened_from != null
+        ? courses?.find((p) => p.courseCode === row.opened_from)?.waitsForClass ?? null
+        : courses?.every((p) => p.waitsForClass !== null) ? courses[0]?.waitsForClass ?? null : null;
+      const prerequisites = needs.get(id) ?? [];
       return {
         id,
-        title: note.title,
-        subject: subjectOf(id) ?? note.subject,
+        title: titles.get(id) ?? id,
+        subject,
+        ...(courseCode === undefined ? {} : { courseCode }),
+        ...(courses === undefined ? {} : { courses }),
+        ...(noteToWrite === undefined ? {} : { noteToWrite }),
         section: placeOf(id)?.section ?? null,
         chapter: placeOf(id)?.chapter ?? null,
         status,
-        buildsOn: note.prerequisites.filter((p) => !started.has(p) && titles.has(p)).map((p) => titles.get(p) as string),
-        waitsFor: blocker === undefined ? null : (titles.get(blocker) ?? blocker),
-        waitsForId: blocker ?? null,
+        prerequisites,
+        buildsOn: prerequisites.map((p) => titles.get(p) ?? p),
+        ...blocker(subject),
         startedBy: by,
-        // A lesson that goes deeper is the asking course's own lesson, so its class's timetable is not looked at.
-        waitsForClass: by === null && deeper === undefined ? (forClass.get(id)?.topic.title ?? null) : null,
+        waitsForClass,
         deeper: deeper === undefined ? null : { from: deeper.taught.depth, fromCourse: courseName(db, deeper.taught.course), to: deeper.lens.depth },
       };
     };
@@ -245,15 +284,20 @@ export class LessonService {
   // ---- Opening, answering, finishing -----------------------------------------------
 
   /** Opens a concept's lesson: the kept one, or a new one written now. Marks it opened. */
-  async open(noteId: string): Promise<OpenLessonResult> {
-    const entry = this.entryOf(noteId);
+  async open(noteId: string, courseCode?: string): Promise<OpenLessonResult> {
+    const entry = this.entryOf(noteId, courseCode);
     if (entry === undefined) return { ok: false, message: "This concept is not ready to learn, or you have started it already." };
     if (entry.waitsFor !== null) return { ok: false, message: `Finish your lesson on ${entry.waitsFor} first.` };
 
-    const written = await this.ensureLesson(noteId);
+    const written = await this.ensureLesson(entry);
     if (!written.ok) return written;
     const row = this.row(written.lessonId);
     if (row === undefined) return { ok: false, message: "The lesson could not be found." };
+    const followed = courseCode !== undefined && entry.courseCode === courseCode ? courseCode : row.answers === "{}" ? null : row.opened_from;
+    if (row.opened_from !== followed) {
+      this.deps.db.prepare("UPDATE lessons SET opened_from = ? WHERE id = ?").run(followed, row.id);
+      row.opened_from = followed;
+    }
     if (row.opened_at === null) {
       const at = this.clock();
       this.deps.db.prepare("UPDATE lessons SET opened_at = ? WHERE id = ?").run(timestamp(at), row.id);
@@ -291,7 +335,7 @@ export class LessonService {
     const lesson = JSON.parse(row.lesson) as Lesson;
     if (!allAnswered(lesson, JSON.parse(row.answers) as Answers)) return { ok: false, message: "Answer the questions first." };
 
-    const before = this.entryOf(row.note_id);
+    const before = this.entryOf(row.note_id, row.opened_from ?? undefined);
     const at = this.clock();
     const db = this.deps.db;
     let startedNow = false;
@@ -314,9 +358,17 @@ export class LessonService {
     this.deps.onEvent?.({ kind: "changed", noteId: row.note_id });
     // The next lesson is the same course's (shared/learn-next.ts): the user chose the course by opening this lesson.
     const next = nextAfterFinish(before, this.list());
-    // The offer is for the course the lesson was written for (for a lesson that goes deeper, the course that asked for it).
-    const ladders = row.course === null ? null : (this.deps.ladderOffer?.(row.course, row.note_id) ?? null);
-    return { ok: true, next: next === null ? null : { id: next.id, title: next.title }, course: before?.subject ?? null, started: startedNow, ladders };
+    // A prerequisite outside the course being followed may have ladders only in the writing course.
+    const offer = (code: string | null) => code === null ? null : this.deps.ladderOffer?.(code, row.note_id) ?? null;
+    const ladders = offer(row.opened_from) ?? (row.opened_from === row.course ? null : offer(row.course));
+    return {
+      ok: true,
+      next: next === null ? null : { id: next.id, title: next.title, ...(next.neededFor === undefined ? {} : { neededFor: next.neededFor }) },
+      course: before?.subject ?? null,
+      ...(before?.courseCode === undefined ? {} : { courseCode: before.courseCode }),
+      started: startedNow,
+      ladders,
+    };
   }
 
   // ---- Writing ahead ---------------------------------------------------------------
@@ -335,16 +387,20 @@ export class LessonService {
       // A lesson the model declined keeps its place but is not sent again by itself (the user's own ask still tries it).
       const declined = new Set((db.prepare("SELECT note_id FROM lesson_declines").all() as { note_id: string }[]).map((r) => r.note_id));
       // Nothing is written ahead for a Studied before concept, a lesson under way, or one that waits for an unfinished lesson.
-      const entries = this.list().entries.filter((e) => e.startedBy !== "studied" && e.status !== "in_progress" && e.waitsFor === null);
-      const inClass = inClassOnly(db, entries.map((e) => e.id));
+      const list = this.list().entries;
+      const ready = new Set(list.filter((e) => e.noteToWrite === undefined).map((e) => e.id));
+      const entries = list.filter((e) => ready.has(e.id) && e.prerequisites?.every((id) => ready.has(id)) !== false && e.startedBy !== "studied" && e.status !== "in_progress" && e.waitsFor === null);
+      const inClass = inClassOnly(db, [...ready]);
       const order = (db.prepare("SELECT name FROM subjects ORDER BY position, code").all() as { name: string }[]).map((r) => r.name);
-      const taught = aheadPicks(entries.filter((e) => !inClass.has(e.id) && isEligibleNew(e)), this.deps.ahead?.() ?? WRITE_AHEAD, order, first);
+      const next = nextOfEachCourse(list).filter((e) => e.noteToWrite === undefined && !inClass.has(e.id));
+      const rest = entries.filter((e) => !inClass.has(e.id) && isEligibleNew(e) && !next.some((n) => n.id === e.id));
+      const taught = aheadPicks([...next, ...rest], this.deps.ahead?.() ?? WRITE_AHEAD, order, first);
       const fromClass = aheadPicks(entries.filter((e) => inClass.has(e.id)), this.deps.aheadInClass?.() ?? CLASS_WRITE_AHEAD, order, first);
       for (const entry of [...taught, ...fromClass]) {
         if (entry.status !== "none" || declined.has(entry.id)) continue;
         // Nothing is written ahead while the usage stop holds; a lesson the user asks for is still written.
         if ((await this.usageStop()) !== null) break;
-        const written = await this.ensureLesson(entry.id);
+        const written = await this.ensureLesson(entry);
         if (!written.ok) break;
       }
     })().finally(() => {
@@ -361,7 +417,7 @@ export class LessonService {
   async write(noteId: string): Promise<WriteLessonResult> {
     const entry = this.entryOf(noteId);
     if (entry === undefined) return { ok: false, message: "This concept is not ready to learn, or you have started it already." };
-    const written = await this.ensureLesson(noteId);
+    const written = await this.ensureLesson(entry);
     return written.ok ? { ok: true } : written;
   }
 
@@ -376,9 +432,13 @@ export class LessonService {
   }
 
   /** The concept's entry, on either list (ready to learn, or Studied before), or undefined when Learn does not list it. */
-  private entryOf(noteId: string): LearnEntry | undefined {
+  private entryOf(noteId: string, courseCode?: string): LearnEntry | undefined {
     const list = this.list();
-    return list.entries.find((e) => e.id === noteId) ?? list.studiedBefore.find((e) => e.id === noteId);
+    const entry = list.entries.find((e) => e.id === noteId) ?? list.studiedBefore.find((e) => e.id === noteId);
+    if (entry?.noteToWrite !== undefined) return undefined;
+    if (entry === undefined || courseCode === undefined) return entry;
+    const name = courseName(this.deps.db, courseCode);
+    return name === null ? entry : inCourse(entry, courseCode, name);
   }
 
   /** The concepts started with no lesson, by their class or by a Studied before mark, with which of the two. */
@@ -412,14 +472,15 @@ export class LessonService {
    * note is marked replaced, and so is one nobody has answered in that was written for a lower depth than the note now needs (a
    * course planned since asks more of it), so the lesson written in its place serves every course.
    */
-  private currentRow(noteId: string): LessonRow | undefined {
+  private currentRow(noteId: string, earlier?: Depth): LessonRow | undefined {
     const rows = this.deps.db.prepare(`SELECT ${ROW_FIELDS} FROM lessons WHERE note_id = ? AND state = 'written' ORDER BY id DESC`).all(noteId) as unknown as LessonRow[];
     const hash = noteHash(this.deps.studyDir, noteId);
     const needed = rows.length === 0 ? undefined : deepestLens(lensesOf(this.deps.db, noteId))?.depth;
     const tooShallow = (row: LessonRow): boolean => row.answers === "{}" && row.depth !== null && needed !== undefined && isDeeper(needed, row.depth);
     let good: LessonRow | undefined;
     for (const row of rows) {
-      if (good === undefined && row.note_hash === hash && !tooShallow(row)) good = row;
+      const changedStart = row.answers === "{}" && row.deeper_from !== (earlier ?? null);
+      if (good === undefined && row.note_hash === hash && !tooShallow(row) && !changedStart) good = row;
       else this.deps.db.prepare("UPDATE lessons SET state = 'replaced' WHERE id = ?").run(row.id);
     }
     return good;
@@ -430,6 +491,7 @@ export class LessonService {
     return {
       lessonId: row.id,
       noteId: row.note_id,
+      ...(row.opened_from === null ? {} : { courseCode: row.opened_from }),
       // A kept lesson holds the name its course had when it was written; the page shows the name that course has now.
       lesson: { ...lesson, subject: courseName(this.deps.db, row.course) ?? this.deps.notes.read(row.note_id)?.subject ?? lesson.subject },
       byline: bylineFromJson(row.author, row.written_at),
@@ -439,8 +501,9 @@ export class LessonService {
   }
 
   /** The kept lesson for a note, or a new one written now; two requests for one note share one writing. */
-  private ensureLesson(noteId: string): Promise<Written> {
-    const kept = this.currentRow(noteId);
+  private ensureLesson(entry: LearnEntry): Promise<Written> {
+    const noteId = entry.id;
+    const kept = this.currentRow(noteId, entry.deeper?.from);
     if (kept !== undefined) return Promise.resolve({ ok: true, lessonId: kept.id });
     let running = this.writing.get(noteId);
     if (running === undefined) {
@@ -494,13 +557,16 @@ export class LessonService {
     return { course: chosen.subjectName, subject: chosen.subject, depth: chosen.depth, depthReason: chosen.depthReason, whyHere: chosen.whyHere, otherCourses: others };
   }
 
-  /** The user's finished lesson on the note that taught it at a lower depth than `depth`, for a lesson that goes deeper; undefined when there is none. */
+  /** The starting point for the new depth. Only a real lesson can supply an earlier text. */
   private earlierFor(noteId: string, depth: Depth): EarlierLesson | undefined {
     const taught = deepestTaught(this.deps.db, noteId).get(noteId);
     if (taught === undefined || !isDeeper(depth, taught.depth)) return undefined;
+    const course = courseName(this.deps.db, taught.course);
+    if (taught.how !== "lesson") return { how: taught.how, depth: taught.depth, course };
+    if (taught.lessonId === null) return undefined;
     const row = this.row(taught.lessonId);
     if (row === undefined) return undefined;
-    return { depth: taught.depth, course: courseName(this.deps.db, taught.course), text: lessonFigureText(JSON.parse(row.lesson) as Lesson) };
+    return { how: "lesson", depth: taught.depth, course, text: lessonFigureText(JSON.parse(row.lesson) as Lesson) };
   }
 
   private async writeLesson(noteId: string): Promise<Written> {
@@ -561,8 +627,8 @@ export class LessonService {
     const lesson = buildLesson(result.value, ctx);
     const at = this.clock();
     const saved = db
-      .prepare("INSERT INTO lessons (note_id, note_hash, written_at, study_day, call_id, author, lesson, state, course, depth) VALUES (?, ?, ?, ?, ?, ?, ?, 'written', ?, ?)")
-      .run(noteId, hash, timestamp(at), studyDayOf(at), result.callId, JSON.stringify(result.author), JSON.stringify(lesson), ctx.lens?.subject ?? null, ctx.lens?.depth ?? null);
+      .prepare("INSERT INTO lessons (note_id, note_hash, written_at, study_day, call_id, author, lesson, state, course, depth, deeper_from) VALUES (?, ?, ?, ?, ?, ?, ?, 'written', ?, ?, ?)")
+      .run(noteId, hash, timestamp(at), studyDayOf(at), result.callId, JSON.stringify(result.author), JSON.stringify(lesson), ctx.lens?.subject ?? null, ctx.lens?.depth ?? null, ctx.earlier?.depth ?? null);
     const lessonId = Number(saved.lastInsertRowid);
     logEvent(db, "lesson_written", { lessonId, noteId, callId: result.callId }, this.clock);
     if (figures !== undefined) {

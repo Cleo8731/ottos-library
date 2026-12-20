@@ -22,7 +22,7 @@ import { parseNote, serializeNote } from "../notes/format.ts";
 import { ownPageLines, pictureLines, splitByRole, type OwnPage } from "../sources/own-pages.ts";
 import { sourceTools } from "../sources/tools.ts";
 import type { PageDeps } from "../sources/page.ts";
-import type { SourceStore } from "../sources/store.ts";
+import type { SourceRecord, SourceStore } from "../sources/store.ts";
 import type { LearnerContext } from "../learner.ts";
 import { CLAIM_ANCHOR, claimSpans, type Claim, type ClaimsFile } from "../../shared/claims.ts";
 import { figureMarks, type FiguresFile } from "../../shared/figures.ts";
@@ -30,6 +30,7 @@ import { markProblems } from "../figures/asks.ts";
 import { NOTE_ID_PATTERN, noteIdsIn, type Note, type NoteDraft } from "../../shared/notes.ts";
 import { checkWorking } from "./arithmetic.ts";
 import { formulaProblems } from "./formula-checks.ts";
+import type { Lens } from "./lenses.ts";
 import { passageLines, type PassageNote, type PromptGoal } from "./sifting.ts";
 import { goalDetailParts, goalWords } from "../../shared/goals.ts";
 
@@ -47,7 +48,7 @@ const basisSchema = z.discriminatedUnion("kind", [
 ]);
 
 export const writtenNoteSchema = z.object({
-  terms: z.array(z.string().min(1)).min(1).describe("Key terms; the first is the main one, used everywhere. Start from the plan's terms."),
+  terms: z.array(z.string().min(1)).min(1).describe("Key terms. The first is the main one, used everywhere. Start from the plan's terms and keep alternate names for the same idea."),
   prerequisites: z.array(z.string()).describe("The ids of the notes to study first. Include every planned prerequisite you were given; add another existing note only if the text truly needs it."),
   kindOf: z.string().nullable().describe("The id of the parent idea this is a kind of, or null."),
   followsFrom: z.array(z.object({ premises: z.array(z.string()).min(1), basis: z.string() })).describe("Arguments: ids of notes whose ideas together give this note's idea, with a short statement of why. Usually empty."),
@@ -124,7 +125,7 @@ export interface WriterCheckContext {
    * Whether a claim may rest on this saved source. A file the course marks as solutions, as a marking guide or as not used is never
    * written from, so a quote from it is refused even when the words are right. Every saved source when absent.
    */
-  mayCite?: (source: { id: string; kind: string }) => boolean;
+  mayCite?: (source: SourceRecord) => boolean;
 }
 
 /** The text of a note without its code blocks and inline code, with the same length (so places still line up). */
@@ -322,6 +323,17 @@ export interface WrittenResult {
 
 // ---- The request ---------------------------------------------------------------------
 
+/** Only the requirements of a course cross into another course's writing request. */
+export type CourseRequirement = Pick<Lens, "subjectName" | "depth" | "whyHere" | "needs">;
+
+export function requirementLines(courses: readonly CourseRequirement[]): string[] {
+  return courses.map((c) => {
+    const why = c.whyHere === null ? "" : ` Why here: ${c.whyHere}`;
+    const needs = c.needs === null ? "" : ` Needs: ${c.needs}`;
+    return `- ${c.subjectName} (depth ${c.depth}).${why}${needs}`;
+  });
+}
+
 export interface WriterInput {
   learner: LearnerContext;
   /** All the learner's goals, in their order. */
@@ -335,6 +347,8 @@ export interface WriterInput {
   keyInsight: string | null;
   depth: string;
   depthReason: string;
+  /** Other courses holding this note when writing begins, without their passages or source choices. */
+  otherCourses?: readonly CourseRequirement[];
   /** Notes to study first, with a summary of each so the writer builds on them. */
   prerequisites: { id: string; title: string; summary: string }[];
   kindOf: { id: string; title: string } | null;
@@ -415,6 +429,14 @@ function entryLines(input: WriterInput): string[] {
   lines.push(`The idea it holds: ${input.idea}`, `Terms: ${input.terms.join(", ")}`, `Depth: ${input.depth}. ${input.depthReason}`);
   if (input.kind === "pattern") lines.push(`This is a pattern. Its key insight, as planned: ${input.keyInsight ?? "(not given)"}`);
   lines.push("");
+  if (input.otherCourses?.length) {
+    lines.push(
+      "Other courses holding this note and what they need from it (requirements only, never sources):",
+      ...requirementLines(input.otherCourses),
+      "Write what the courses share. Check that the note teaches that idea fully enough to meet every course's requirements at its depth. Work or details only one course needs belong in that course's own concept. Write from this plan's passages and permitted sources. Never cite a course's requirements or use them as evidence.",
+      "",
+    );
+  }
   if (input.splitFrom !== undefined && input.splitFrom !== null) lines.push(...splitLines(input.splitFrom));
   if (input.prerequisites.length === 0) lines.push("Prerequisites: none.");
   else {

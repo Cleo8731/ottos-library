@@ -16,8 +16,7 @@ import type { PreTick, ReviewedAnswer, ReviewGrade, ReviewRow, ReviewScreen } fr
 import { closeRows, openDifficulties } from "./difficulties.ts";
 import { studyDayOf } from "../study-day.ts";
 import { reviewQuestionRow } from "./question-store.ts";
-import { readSubjects } from "./inputs.ts";
-import { loadConceptInfos } from "./schedule.ts";
+import { loadConceptInfos, reviewTarget, targetInputs } from "./schedule.ts";
 
 interface Rec {
   id: number;
@@ -128,7 +127,7 @@ export function buildScreen(db: StudyDb, sessionId: number, clock: Clock = syste
   const day = studyDayOf(clock());
   for (const r of [...earlier, ...own]) db.prepare("UPDATE review_rows SET shown_day = ? WHERE answer_id = ? AND (shown_day IS NULL OR shown_day <> ?)").run(day, r.id, day);
   const infos = loadConceptInfos(db);
-  const subjectNames = new Map(readSubjects(db).map((s) => [s.code, s.name] as const));
+  const inputs = targetInputs(db, day);
 
   const notes = new Set([...own, ...earlier].map((r) => r.noteId));
   const rowFor = (noteId: string): ReviewRow | null => {
@@ -143,6 +142,7 @@ export function buildScreen(db: StudyDb, sessionId: number, clock: Clock = syste
     const earlierAnswers = before.map((r) => reviewedOf(db, r)).filter((a): a is ReviewedAnswer => a !== null);
     if (currentAnswer === null && earlierAnswers.length === 0) return null;
     const info = infos.get(noteId);
+    const target = info === undefined ? null : reviewTarget(inputs, info);
     const ticked = latest?.ticked === 1;
     const ticksFromBefore = states.some((s) => s.ticked === 1 && s.session_id !== sessionId);
     let preTick: PreTick | null = null;
@@ -150,7 +150,7 @@ export function buildScreen(db: StudyDb, sessionId: number, clock: Clock = syste
     return {
       noteId,
       title: info?.title ?? noteId,
-      subject: subjectNames.get(info?.subject ?? noteId.replace(/-\d+$/, "")) ?? "",
+      subject: target?.course.name ?? inputs.subjects.get(info?.subject ?? noteId.replace(/-\d+$/, ""))?.name ?? "",
       current: currentAnswer,
       earlier: earlierAnswers,
       ticked,

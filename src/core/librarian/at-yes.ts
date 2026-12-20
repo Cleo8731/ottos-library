@@ -3,10 +3,82 @@
 // (ahead.ts): the concepts ticked studied before are written with the notes they build on, a note another course has planned and
 // this plan reuses is written by that course, and the notes kept ahead of the user in Learn are written in teaching order. Nothing is
 // saved, and the number follows the ticks as the user changes them.
-import type { AtYesView, PlanConcept } from "../../shared/courses.ts";
-import { isNoteId } from "../../shared/notes.ts";
-import { nextShells, notesNeeded, shellsToRelease, type ConceptRef, type CourseRows } from "./ahead.ts";
-import type { ConceptRow } from "./state.ts";
+import type { AtYesView, CoursePlan, PlanConcept, PlanCounts, PlanEdits, PlanPart } from "../../shared/courses.ts";
+import type { StudyDb } from "../db.ts";
+import { deeperOwed } from "../teach/lessons.ts";
+import { deepestTaught } from "../teach/taught.ts";
+import { notesAhead, notesForMarks, type ConceptRef, type CourseRows } from "./ahead.ts";
+import { isDeeper } from "./lenses.ts";
+import { conceptsToWrite } from "./plan.ts";
+import { courseSections, OTHER_SECTION } from "./sections.ts";
+import { conceptRows, courseForwardLinks, planRows, startedNoteIds, type ConceptRow } from "./state.ts";
+import { studiedConceptKeys, studiedMarks, type StudiedMark } from "./studied.ts";
+
+/** The proposal used by both the page and the transaction. A later plan can extend a marked section without
+ * changing any older concept. Its own explicit choices take precedence for the concepts it adds. */
+export function proposal(db: StudyDb, subject: string, plan: CoursePlan, edits: PlanEdits, part: PlanPart) {
+  const kept = conceptsToWrite(plan, edits);
+  const keptKeys = new Set(kept.map((c) => c.key));
+  const marks = studiedMarks(db, subject);
+  const earlierSections = new Set(part === "more" ? courseSections(db, subject).map((s) => s.title) : []);
+  const newMarks = new Map<string, StudiedMark>();
+  const ticks = new Map<string, boolean>();
+  const sectionOf = new Map<string, string>();
+  for (const s of plan.sections) {
+    const earlier = marks.get(s.title);
+    const choice = edits.studied?.[s.title];
+    const section = choice ?? (earlier?.setBy === "user" ? earlier.studied : s.studiedBefore != null || earlier?.studied === true);
+    if (!earlier && !earlierSections.has(s.title) && s.concepts.some((c) => keptKeys.has(c.key))) {
+      if (choice !== undefined) newMarks.set(s.title, { studied: choice, setBy: "user", why: "" });
+      else if (s.studiedBefore) newMarks.set(s.title, { studied: true, setBy: "planner", why: s.studiedBefore });
+    }
+    for (const c of s.concepts) {
+      ticks.set(c.key, edits.studiedConcepts?.[c.key] ?? section);
+      sectionOf.set(c.key, s.title);
+    }
+  }
+  const before = part === "more" ? conceptRows(db, subject) : [];
+  const added = kept.map((concept) => {
+    const title = sectionOf.get(concept.key) ?? OTHER_SECTION;
+    const section = (newMarks.get(title) ?? marks.get(title))?.studied ?? false;
+    const studied = ticks.get(concept.key) ?? false;
+    return { concept, studied, exception: studied !== section };
+  });
+  return { kept, ticks, before, added, newMarks };
+}
+
+export type Proposal = ReturnType<typeof proposal>;
+
+/** Existing lessons owed and the extra depth this proposed course would ask of each shared note. */
+export function countProposal(db: StudyDb, subject: string, plan: CoursePlan, part: PlanPart, inClass: boolean, { kept, added, before }: Proposal) {
+  const started = startedNoteIds(db);
+  const hasReuse = kept.some((c) => c.existingNote !== null);
+  const taught = hasReuse ? deepestTaught(db) : null;
+  const owed = hasReuse ? deeperOwed(db) : null;
+  const deeper = new Set<string>();
+  let lessons = 0;
+  for (const { concept: c, studied } of added) {
+    const id = c.existingNote;
+    const known = id === null ? undefined : owed?.get(id)?.taught ?? taught?.get(id);
+    if (!studied && known && isDeeper(c.depth, known.depth)) deeper.add(c.key);
+    if (!studied && (id === null || !started.has(id) || deeper.has(c.key))) lessons++;
+  }
+  const counts: PlanCounts = {
+    concepts: kept.length,
+    newNotes: kept.filter((c) => c.existingNote === null).length,
+    lessons,
+    deeper: deeper.size,
+  };
+  const others = planRows(db)
+    .filter((p) => p.status === "approved" && p.subject !== subject)
+    .map((p) => ({ subject: p.subject, rows: conceptRows(db, p.subject), forward: courseForwardLinks(db, p.subject, p.plan) }));
+  const atYes = writtenAtYes({
+    subject, before, added, started, inClass, others,
+    studiedBefore: part === "more" ? studiedConceptKeys(db, subject) : new Set(),
+    forward: part === "more" ? [...courseForwardLinks(db, subject), ...plan.forwardLinks] : plan.forwardLinks,
+  });
+  return { counts, atYes, deeper };
+}
 
 export interface AtYesInput {
   subject: string;
@@ -62,34 +134,34 @@ function play(input: AtYesInput, added: AtYesInput["added"]): Map<string, boolea
     asked: false,
   }));
   const rows = [...input.before, ...newRows].map((r) => ({ ...r }));
-  const courses: CourseRows[] = [{ subject, rows, forward }, ...input.others.map((c) => ({ ...c, rows: c.rows.map((r) => ({ ...r })) }))];
+  const course = { subject, rows, forward };
+  const courses: CourseRows[] = [course, ...input.others.map((c) => ({ ...c, rows: c.rows.map((r) => ({ ...r })) }))];
   const studied = new Set([...input.studiedBefore, ...added.filter((a) => a.studied).map((a) => a.concept.key)]);
   // By note, so a ticked concept whose note another course writes counts that course's note as the ticked one.
   const studiedNotes = new Set(rows.filter((r) => studied.has(r.key)).map((r) => r.noteId));
-  const started = new Set(input.started);
+  const started = new Set([...input.started, ...studiedNotes]);
+  // Starting a written reuse also makes room for another note in each course where it counted towards the next lessons.
+  const advance = courses.filter((c) => c === course || c.rows.some((r) =>
+    (r.status === "done" || r.status === "queued" || r.status === "writing" || r.status === "existing") &&
+    studiedNotes.has(r.noteId) && !input.started.has(r.noteId),
+  ));
+  const byKey = new Map(courses.flatMap((c) => c.rows.map((r) => [`${c.subject}/${r.key}`, r] as const)));
   const written = new Map<string, boolean>();
   const write = (refs: readonly ConceptRef[]): void => {
     for (const ref of refs) {
-      const row = courses.find((c) => c.subject === ref.subject)?.rows.find((r) => r.key === ref.key);
+      const row = byKey.get(`${ref.subject}/${ref.key}`);
       if (row === undefined || row.status !== "shell") continue;
       row.status = "done";
-      const ticked = studiedNotes.has(row.noteId);
-      // A concept studied before starts as known the moment its note is written, so its note is not one of the notes kept ahead.
-      if (ticked) started.add(row.noteId);
-      written.set(`${ref.subject}/${row.key}`, ticked);
+      written.set(`${ref.subject}/${row.key}`, studiedNotes.has(row.noteId));
     }
   };
-  // The ticked concepts with the notes they build on (afterMarks), and the notes of other courses the added concepts reuse or build on
-  // (releaseNotesNeededBy).
-  const ticked = rows.filter((r) => studied.has(r.key) && (r.status === "shell" || r.status === "existing")).map((r) => ({ subject, key: r.key }));
-  const reused = added.flatMap(({ concept: c }) => [c.existingNote, c.kindOf, ...c.prerequisites]).filter(isNoteId).map((id) => ({ subject, key: id }));
-  write(notesNeeded(courses, [...ticked, ...reused], ["shell"]));
+  write(notesForMarks(courses, subject, studied));
   // The notes kept ahead, each with what it needs in any course (releaseAhead, shellsQueuedNotesNeed), until no more would start. Each
   // round writes at least the shells it releases, so the loop ends.
   for (;;) {
-    const keys = input.inClass ? nextShells(rows, Number.POSITIVE_INFINITY, forward) : shellsToRelease(rows, started, forward);
-    if (keys.length === 0) break;
-    write(notesNeeded(courses, keys.map((key) => ({ subject, key })), ["shell"]));
+    const needed = advance.flatMap((c) => notesAhead(courses, c, started, c === course && input.inClass));
+    if (needed.length === 0) break;
+    write(needed);
   }
   return written;
 }

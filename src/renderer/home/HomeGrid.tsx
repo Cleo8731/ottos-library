@@ -15,7 +15,7 @@ interface Props {
   onOpenGoals: () => void;
   onOpenPractice: (entryId?: number) => void;
   onOpenConversation: () => void;
-  onStartLesson: (noteId: string, title: string) => void;
+  onStartLesson: (noteId: string, title: string, courseCode?: string) => void;
 }
 
 /** What the Explore box says until Explore is built. */

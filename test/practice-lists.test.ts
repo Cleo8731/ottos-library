@@ -219,7 +219,7 @@ test("in a course learned in class a skill needs no lesson: it joins New once it
     assert.deepEqual(
       page(rig).waiting.flatMap((g) => g.rows).map((x) => [x.title, x.waitsFor, x.topic]),
       [
-        ["Two pointers", "class", { id: later, title: "Week 2: two pointers", day: addDays(todayOf(rig), 4) }],
+        ["Two pointers", "class", { subject: "cd", id: later, title: "Week 2: two pointers", day: addDays(todayOf(rig), 4) }],
         ["Whole searches", "skills", null],
       ],
     );
@@ -240,6 +240,28 @@ test("in a course learned in class a skill needs no lesson: it joins New once it
         ["Whole searches", "skills"],
       ],
     );
+  } finally {
+    rig.dispose();
+  }
+});
+
+test("Start the topic now carries the course that owns the topic, even in another course's waiting row", async () => {
+  const rig = await practiceRig();
+  try {
+    const db = rig.f.study.db;
+    subjectsAndGoals(rig);
+    db.exec(`
+      UPDATE subjects SET mode = 'course', in_class = 1 WHERE code = 'sd';
+      INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at)
+      VALUES ('sd', 'find', 'cd-02', 1, 'Search', 'Apply', '', '{}', 'existing', 'x');
+    `);
+    const id = add(rig, { key: "binary-search" });
+    db.prepare("UPDATE practice_entries SET note_id = 'cd-02' WHERE id = ?").run(id);
+    setTimetable(db, "sd", { state: "read", own: true });
+    const topic = insertTopic(db, "sd", { kind: "topic", title: "Search", date: addDays(todayOf(rig), 3), concepts: ["find"] });
+    const group = page(rig).waiting.find((g) => g.subject === "cd");
+    assert.equal(group?.rows[0]?.topic?.subject, "sd");
+    assert.equal(group?.rows[0]?.topic?.id, topic);
   } finally {
     rig.dispose();
   }

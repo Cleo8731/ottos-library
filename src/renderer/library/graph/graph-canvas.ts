@@ -79,6 +79,15 @@ export interface Pt {
 // ---- Sizes (graph units: the dots and arrows grow and shrink with the zoom) -------------
 
 const NODE_RADIUS = 4.2;
+/**
+ * The mark of a note more than one course holds: two short arcs just outside its dot, at its upper left and lower right, so it reads
+ * as one dot that belongs to several places. Neither the shell's pale ring nor the marked note's blue ring is used for it, since
+ * each already means something (the user, 2026-12-19, chose a graph of one course with shared notes marked).
+ */
+const SHARED_GAP = 2.2;
+const SHARED_ARC = Math.PI / 3.2;
+const SHARED_WIDTH_PX = 1.3;
+const SHARED_ALPHA = 0.6;
 const JUNCTION_RADIUS = 1.7;
 const ARROW_LENGTH = 4.2;
 
@@ -263,6 +272,8 @@ export class GraphCanvasRenderer {
   private discPaths = new Map<string, Path2D>();
   /** The shells (notes not written yet): drawn as outlined rings, not filled discs. */
   private shellPath = new Path2D();
+  /** The arcs that mark notes more than one course holds. */
+  private sharedPath = new Path2D();
   private junctionPath = new Path2D();
   private linePaths: LinePaths = emptyLinePaths();
   /** Each note's title, wrapped for the screen, and how wide it is. */
@@ -418,6 +429,21 @@ export class GraphCanvasRenderer {
     this.hasFit = true;
     if (glide) this.glideTo(camera);
     else select(this.canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(camera.x, camera.y).scale(camera.k));
+  }
+
+  /**
+   * Puts the camera where a view of the graph last left it, at once; with null, frames the whole graph. For a switch between the whole
+   * Library and one course, which each keep their own camera.
+   */
+  setCamera(camera: Camera | null): void {
+    this.glide = null;
+    this.zoomTarget = null;
+    if (camera === null || ![camera.k, camera.x, camera.y].every(Number.isFinite) || camera.k <= 0) {
+      this.fit();
+      return;
+    }
+    this.hasFit = true;
+    select(this.canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(camera.x, camera.y).scale(camera.k));
   }
 
   /** Zooms to a course or a section: the same move as pressing its name on the canvas, for the keyboard route (the list of regions under the canvas). */
@@ -780,10 +806,18 @@ export class GraphCanvasRenderer {
 
     this.discPaths = new Map();
     this.shellPath = new Path2D();
+    this.sharedPath = new Path2D();
     this.junctionPath = new Path2D();
     for (const d of data.dots) {
       const x = d.x ?? 0;
       const y = d.y ?? 0;
+      if (d.shared === true) {
+        const r = NODE_RADIUS + SHARED_GAP;
+        for (const middle of [Math.PI * 1.25, Math.PI * 0.25]) {
+          this.sharedPath.moveTo(x + r * Math.cos(middle - SHARED_ARC / 2), y + r * Math.sin(middle - SHARED_ARC / 2));
+          this.sharedPath.arc(x, y, r, middle - SHARED_ARC / 2, middle + SHARED_ARC / 2);
+        }
+      }
       if (d.kind === "junction") {
         this.junctionPath.moveTo(x + JUNCTION_RADIUS, y);
         this.junctionPath.arc(x, y, JUNCTION_RADIUS, 0, Math.PI * 2);
@@ -910,6 +944,11 @@ export class GraphCanvasRenderer {
     ctx.globalAlpha = baseAlpha;
     this.drawDiscs(this.discPaths, colors.ring, k);
     this.drawShells(this.shellPath, colors, k);
+    ctx.globalAlpha = baseAlpha * SHARED_ALPHA;
+    ctx.strokeStyle = colors.label;
+    ctx.lineWidth = SHARED_WIDTH_PX / k;
+    ctx.lineCap = "round";
+    ctx.stroke(this.sharedPath);
     ctx.globalAlpha = 1;
 
     // The pointed-at note's links, drawn again at full strength and a little thicker.

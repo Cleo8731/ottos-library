@@ -29,6 +29,8 @@ export interface GraphDot extends SimulationNodeDatum {
   label: string;
   /** True for a shell: a note that is not written yet, drawn as a pale ring. */
   shell?: boolean;
+  /** True for a note more than one course holds: it carries a small mark (graph-canvas.ts). */
+  shared?: boolean;
 }
 
 export interface GraphLink {

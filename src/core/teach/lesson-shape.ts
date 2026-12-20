@@ -296,19 +296,15 @@ export interface LessonContext {
   sourceUrls?: Readonly<Record<string, string>>;
   /** Which figures the lesson may use: whether a new one can be drawn, and the notes' drawn ones. Without it, none. */
   figures?: FigureChoices;
-  /** For a lesson that goes deeper: the user's finished lesson on the note, which taught it at a lower depth. */
+  /** What the learner already knows when a lesson goes deeper. */
   earlier?: EarlierLesson;
 }
 
-/** A finished lesson on the note that a deeper lesson builds on. */
-export interface EarlierLesson {
-  /** The depth it taught. */
+/** A finished lesson supplies its text. Knowledge gained elsewhere supplies its source instead. */
+export type EarlierLesson = {
   depth: Depth;
-  /** The course it was written for, by name; null when no course holds it any more. */
   course: string | null;
-  /** The lesson as plain text, piece by piece (lessonFigureText). */
-  text: string;
-}
+} & ({ how: "lesson"; text: string } | { how: "studied" | "class" | "split" | "work" });
 
 // ---- The checks ---------------------------------------------------------------------
 

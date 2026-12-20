@@ -40,6 +40,8 @@ export interface PlanConcept {
   kindOf: string | null;
   /** The id of a note the Library already has for this concept (nothing is written), or null. */
   existingNote: string | null;
+  /** What this course needs the learner to know or do from that note. Null for a new note, absent in older plans and lenses. */
+  needs?: string | null | undefined;
   passages: PlanPassage[];
   /**
    * One sentence on why the idea matters in this course: the course's lens on the note (SN-2). Plans made
@@ -235,10 +237,13 @@ export interface ConceptView {
   depth: Depth;
   depthReason: string;
   dropped: boolean;
+  /** Present in the effective proposal after drops and split choices. */
+  kept: boolean;
   /** Whether the concept is ticked "Studied before": the user's tick on it, else its section's. */
   studied: boolean;
   /** The note the Library already has for it, or null. */
   existingNote: string | null;
+  unwritten: boolean;
   /** For a note the Library has: whether the depth asked here goes deeper than its finished lessons taught, so a lesson that goes deeper is owed. */
   deeper: boolean;
   /** Titles of the concepts to study first. */
@@ -286,10 +291,10 @@ export interface SplitView {
   key: string;
   /** The general concept's title. */
   title: string;
-  /** The older note's id and title, and the name of the first course that holds it. */
+  /** The older note's id and title, and every course still holding it. */
   fromId: string;
   fromTitle: string;
-  fromCourse: string;
+  fromCourses: string[];
   ticked: boolean;
 }
 
@@ -351,6 +356,10 @@ export interface QueueItemView {
   noteId: string;
   title: string;
   status: QueueStatus;
+  /** Where a reused note stands in the course writing it. Its own placement stays "existing". */
+  sharedStatus?: QueueStatus;
+  /** Other courses will still hold this failed note if it is dropped here. */
+  sharedFailure?: boolean;
   /** Plain words on why a note failed, or null. */
   problem: string | null;
   /** Titles of the notes this one waits for. */
@@ -425,6 +434,18 @@ export interface AtYesView {
   studied: number;
 }
 
+export interface PlanCounts {
+  concepts: number;
+  newNotes: number;
+  lessons: number;
+  deeper: number;
+}
+
+export interface LibraryChange {
+  courses: string[];
+  matches: { key: string; concept: string; id: string; note: string; course: string }[];
+}
+
 export interface PlanPartView {
   /** The plan's summary line. */
   summary: string | null;
@@ -443,6 +464,8 @@ export interface PlanPartView {
   repairs: string[] | null;
   /** What the yes sets writing at once; null when no plan waits for its yes. */
   atYes: AtYesView | null;
+  counts: PlanCounts | null;
+  libraryChange: LibraryChange | null;
   refine: RefineView;
 }
 

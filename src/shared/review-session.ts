@@ -174,6 +174,9 @@ export interface GoalProgress {
 export interface HomeLesson {
   noteId: string;
   title: string;
+  courseCode?: string;
+  neededFor?: string;
+  noteToWrite?: import("./learn.ts").PendingNote;
   /** The subject's name. */
   subject: string;
   status: "none" | "writing" | "written" | "in_progress";

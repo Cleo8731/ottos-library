@@ -84,7 +84,7 @@ export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, Timetable
   /** Learn: writes one concept's lesson now without opening it ("Write lesson"); this can take a minute or two. */
   writeLesson(noteId: string): Promise<WriteLessonResult>;
   /** Learn: opens a concept's lesson (writes it first when there is none; this can take a minute or two). */
-  openLesson(noteId: string): Promise<OpenLessonResult>;
+  openLesson(noteId: string, courseCode?: string): Promise<OpenLessonResult>;
   /** Learn: saves the user's answers to a lesson's inline questions. */
   saveLessonAnswers(lessonId: number, answers: Answers): Promise<void>;
   /** Learn: finishes a lesson, which starts its concept. */

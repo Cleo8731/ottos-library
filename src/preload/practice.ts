@@ -27,6 +27,7 @@ export function practiceApi(ipc: IpcRenderer): PracticeApi & PracticeListsApi & 
     refinePractice: (subject, text) => ipc.invoke(CH.refinePractice, subject, text),
     askForCapstones: (subject) => ipc.invoke(CH.askForCapstones, subject),
     setPracticeRecipe: (subject, concept, preset) => ipc.invoke(CH.setPracticeRecipe, subject, concept, preset),
+    setPracticeShared: (subject, concept, share) => ipc.invoke(CH.setPracticeShared, subject, concept, share),
     setPracticeSourceTicked: (subject, url, ticked) => ipc.invoke(CH.setPracticeSourceTicked, subject, url, ticked),
     readPracticeFileAgain: (subject, id) => ipc.invoke(CH.readPracticeFileAgain, subject, id),
     setPracticeFileTicked: (subject, id, ticked) => ipc.invoke(CH.setPracticeFileTicked, subject, id, ticked),

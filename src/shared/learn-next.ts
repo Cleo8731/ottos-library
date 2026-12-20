@@ -14,28 +14,81 @@ export function isEligibleNew(entry: LearnEntry): boolean {
   return entry.status !== "in_progress" && entry.waitsFor === null && !isOptional(entry);
 }
 
-/** Each course's next lesson: its first eligible new lesson in teaching order, courses in the order they first appear. */
+/** Put one lesson in the context it was opened from. A prerequisite can be outside that course. */
+export function inCourse(entry: LearnEntry, courseCode: string, subject: string): LearnEntry {
+  const place = entry.courses?.find((p) => p.courseCode === courseCode);
+  if (place !== undefined) return { ...entry, ...place };
+  if (entry.courseCode === courseCode) return entry;
+  return { ...entry, courseCode, subject, waitsForClass: null, waitsFor: null, waitsForId: null };
+}
+
+/** Follow unmet prerequisites by id. Teaching order breaks ties between independent branches.
+ * A prerequisite without checked claims holds back the suggestion, never the outline's Start button. */
+function firstNeeded(goal: LearnEntry, entries: readonly LearnEntry[], byId: ReadonlyMap<string, LearnEntry>): LearnEntry | undefined {
+  if (!goal.prerequisites?.length) return goal;
+  const needs = new Set(goal.prerequisites);
+  for (const id of needs) {
+    const entry = byId.get(id);
+    if (entry === undefined) continue;
+    if (entry.status === "in_progress") return undefined;
+    for (const parent of entry.prerequisites ?? []) needs.add(parent);
+  }
+  const first = entries.find((e) => needs.has(e.id) && !e.prerequisites?.length);
+  if (first === undefined) return undefined;
+  const lesson = goal.courseCode === undefined ? { ...first, subject: goal.subject } : inCourse(first, goal.courseCode, goal.subject);
+  return { ...lesson, neededFor: { id: goal.id, title: goal.title } };
+}
+
+/** Each course's intended next lesson in its own plan, or the earliest outstanding prerequisite for it. */
 export function nextOfEachCourse(entries: readonly LearnEntry[]): LearnEntry[] {
-  const firsts = new Map<string, LearnEntry>();
-  for (const entry of entries) if (!firsts.has(entry.subject) && isEligibleNew(entry)) firsts.set(entry.subject, entry);
-  return [...firsts.values()];
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  const firsts = new Map<string, { lesson: LearnEntry; position: number }>();
+  const consider = (lesson: LearnEntry, position: number): void => {
+    if (!isEligibleNew(lesson)) return;
+    const key = lesson.courseCode ?? lesson.subject;
+    const first = firsts.get(key);
+    if (first === undefined || position < first.position) firsts.set(key, { lesson, position });
+  };
+  for (const entry of entries) {
+    if (entry.courses === undefined) consider(entry, Infinity);
+    else for (const place of entry.courses) consider({ ...entry, ...place }, place.position);
+  }
+  const out: LearnEntry[] = [];
+  for (const { lesson } of firsts.values()) {
+    const next = firstNeeded(lesson, entries, byId);
+    if (next !== undefined) out.push(next);
+  }
+  return out;
+}
+
+/** Home includes resumable work first and keeps just one continuation for each course. */
+export function homeLessons(entries: readonly LearnEntry[]): LearnEntry[] {
+  const unfinished = entries.filter((e) => e.status === "in_progress" && !isOptional(e));
+  const busy = new Set(unfinished.map((e) => e.courseCode ?? e.subject));
+  return [...unfinished, ...nextOfEachCourse(entries).filter((e) => !busy.has(e.courseCode ?? e.subject))];
 }
 
 /**
  * The lesson the page after a finished one offers, always in the finished lesson's course (`before`, its entry from before it was
- * finished; for a lesson that goes deeper, the course that asked for it). After a Studied before refresher: the course's next one.
+ * finished, in the course being followed). After a Studied before refresher: the course's next one.
  * Otherwise: the course's unfinished lesson when it has one, so the user resumes it; else, after a lesson that was not optional, the
  * course's next eligible new lesson. Null when the course has none: the page offers Done alone, never another course's lesson.
  */
 export function nextAfterFinish(before: LearnEntry | undefined, after: LearnList): LearnEntry | null {
   if (before === undefined) return null;
-  const sameCourse = (e: LearnEntry): boolean => e.subject === before.subject && e.id !== before.id;
-  if (before.startedBy === "studied") return after.studiedBefore.find(sameCourse) ?? null;
+  const sameCourse = (e: LearnEntry): boolean => e.id !== before.id && (before.courseCode === undefined ? e.subject === before.subject : e.courseCode === before.courseCode);
+  if (before.startedBy === "studied") {
+    for (const e of after.studiedBefore) {
+      if (before.courseCode !== undefined && e.courses?.some((p) => p.courseCode === before.courseCode)) return inCourse(e, before.courseCode, before.subject);
+      if (sameCourse(e)) return e;
+    }
+    return null;
+  }
   // A refresher under way holds back no other lesson (teach/lessons.ts), so it is left in Learn's unfinished lessons.
   const unfinished = after.entries.find((e) => sameCourse(e) && e.status === "in_progress" && e.startedBy !== "studied");
   if (unfinished !== undefined) return unfinished;
   if (isOptional(before)) return null;
-  return after.entries.find((e) => sameCourse(e) && isEligibleNew(e)) ?? null;
+  return nextOfEachCourse(after.entries).find(sameCourse) ?? null;
 }
 
 /**
@@ -51,11 +104,18 @@ export function aheadPicks(candidates: readonly LearnEntry[], places: number, or
   const rank = (course: string): number => (course === first ? -1 : order.includes(course) ? order.indexOf(course) : order.length);
   const courses = [...byCourse.keys()].sort((a, b) => rank(a) - rank(b));
   const picks: LearnEntry[] = [];
-  for (let round = 0; picks.length < places; round += 1) {
+  const seen = new Set<string>();
+  while (picks.length < places) {
     const before = picks.length;
     for (const course of courses) {
-      const e = byCourse.get(course)?.[round];
-      if (e !== undefined && picks.length < places) picks.push(e);
+      const queue = byCourse.get(course);
+      let next = queue?.shift();
+      while (next !== undefined && seen.has(next.id)) next = queue?.shift();
+      if (next !== undefined) {
+        picks.push(next);
+        seen.add(next.id);
+        if (picks.length === places) break;
+      }
     }
     if (picks.length === before) break;
   }

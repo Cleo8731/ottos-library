@@ -22,6 +22,7 @@ import { conceptsToWrite } from "../librarian/plan.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { Allowed, LadderOfferPlace, LadderOfferState, PracticePlanAnswer, PracticeEdits, PracticeResult, Recipe } from "../../shared/practice.ts";
 import { withdrawUnstarted } from "./items.ts";
+import { follow, proposedMatch } from "./overlap.ts";
 import { failureText } from "./failure.ts";
 import { fileIndexOf, fileSourcesOf, setFileTicked, usableBank } from "./files-store.ts";
 import { presetRecipes, PLANNED } from "./presets.ts";
@@ -47,6 +48,7 @@ import {
   getPlan,
   getSettings,
   insertEntry,
+  localEntry,
   normalizeUrl,
   patchEntry,
   removeLink,
@@ -147,6 +149,7 @@ export function carriedEdits(previous: PracticeEdits, answer: PracticePlanAnswer
   }
   return {
     recipes,
+    separate: Object.fromEntries(Object.entries(previous.separate ?? {}).filter(([key, id]) => answer.recipes.some((r) => r.concept === key && r.match?.kind === "same" && r.match.entry === id))),
     unticked: previous.unticked.filter((u) => urls.has(normalizeUrl(u) ?? u)),
     capstonesDropped: previous.capstonesDropped.filter((k) => answer.capstones.some((c) => c.key === k)),
   };
@@ -434,6 +437,23 @@ export class PracticePlanner {
     return row === null || row.status !== "ready" || row.plan === null || this.refiningNow.has(subject) ? null : { plan: row.plan, edits: row.edits };
   }
 
+  /** The last row of the Skills table sets every available match in one edit. */
+  setShared(subject: string, concept: string | null, share: boolean): void {
+    const ready = this.readyPlan(subject);
+    if (ready === null) return;
+    const { plan, edits } = ready;
+    const separate = { ...edits.separate };
+    for (const c of applyConcepts(this.o.db, subject)) {
+      if (concept !== null && concept !== c.key) continue;
+      const match = proposedMatch(this.o.db, subject, c, plan, edits);
+      if (match === null || match.blocked) continue;
+      if (share) delete separate[c.key];
+      else separate[c.key] = match.other.id;
+    }
+    updatePlan(this.o.db, subject, { edits: { ...edits, separate } });
+    this.changed();
+  }
+
   /** Changes a concept's recipe to one of the menu's ways ("planned" puts the planner's own back). */
   setRecipe(subject: string, concept: string, preset: string): void {
     const ready = this.readyPlan(subject);
@@ -501,27 +521,36 @@ export class PracticePlanner {
         const n = normalizeUrl(p.source) ?? p.source;
         if (ticked.has(n)) saveBankProblem(db, subject, p, sourceIds.get(n) ?? null, this.clock);
       }
-      const place = (key: string, kind: "skill" | "capstone", fields: { section: string; position: number; title: string; recipe: Recipe; conceptKey: string | null; noteId: string | null; needs: string[] }): void => {
-        const existing = entryByKey(db, subject, key);
+      const place = (key: string, kind: "skill" | "capstone", fields: { section: string; position: number; title: string; recipe: Recipe; conceptKey: string | null; noteId: string | null; needs: string[] }): number => {
+        const existing = localEntry(db, subject, key);
         if (existing === null) {
-          insertEntry(db, { kind, subject, key, ...fields }, this.clock);
           made += 1;
-          return;
+          return insertEntry(db, { kind, subject, key, ...fields }, this.clock);
         }
         const changed = existing.recipe === null || JSON.stringify(existing.recipe) !== JSON.stringify(fields.recipe);
         db.prepare("UPDATE practice_entries SET section = ?, position = ?, title = ?, needs = ? WHERE id = ?").run(fields.section, fields.position, fields.title, JSON.stringify(fields.needs), existing.id);
         if (changed) {
           setEntryRecipe(db, existing.id, fields.recipe, false);
-          if (existing.phase === "new") {
+          if (untouched(db, existing)) {
             deleteRungs(db, existing.id);
             withdrawUnstarted(db, existing.id, "its practice plan changed");
           }
         }
+        return existing.id;
       };
       for (const c of concepts) {
         const recipe = recipeFor(plan, edits, c.key);
         if (recipe === null) continue;
-        place(c.key, "skill", { section: c.section, position: c.position, title: c.title, recipe, conceptKey: c.key, noteId: c.noteId, needs: [] });
+        const proposal = plan.recipes.find((p) => p.concept === c.key);
+        const match = proposedMatch(db, subject, c, plan, edits);
+        const performance = proposal?.performance ?? null;
+        const title = performance && performance !== c.title ? `${c.title} · ${performance}` : c.title;
+        const id = place(c.key, "skill", { section: c.section, position: c.position, title, recipe, conceptKey: c.key, noteId: c.noteId, needs: [] });
+        const owner = match?.share && !match.reverse ? match.other.id : null;
+        if (entryById(db, id)?.sameAs !== owner) follow(db, id, owner);
+        if (match?.share && match.reverse) follow(db, match.other.id, id);
+        const related = proposal?.match?.kind === "related" ? proposal.match.entry : null;
+        db.prepare("UPDATE practice_entries SET performance = ?, related_to = ? WHERE id = ?").run(performance, related, id);
       }
       for (const cap of plan.capstones) {
         if (edits.capstonesDropped.includes(cap.key)) continue;
@@ -592,7 +621,7 @@ export class PracticePlanner {
 
   /** A concept was started (a lesson ended): the first started concept of a section brings its ladders, in the background. */
   conceptStarted(noteId: string): void {
-    // A note several courses hold is started for each of them: Practice is kept by course and concept (SN-11).
+    // Several courses can have distinct skills on the same note.
     const subjects = this.o.db.prepare("SELECT DISTINCT subject_code FROM plan_concepts WHERE note_id = ? AND status <> 'dropped'").all(noteId) as { subject_code: string }[];
     const approved = subjects.filter((s) => getPlan(this.o.db, s.subject_code)?.status === "approved");
     if (approved.length === 0) return;
@@ -629,7 +658,7 @@ export class PracticePlanner {
   private queueNeeded(subject: string, scope: { open: true } | { sections: ReadonlySet<string> }): void {
     if (!this.auto()) return;
     const db = this.o.db;
-    const entries = entriesOf(db, subject);
+    const entries = entriesOf(db, subject).filter((e) => e.sameAs === null);
     const started = startedNotes(db);
     const inClass = classCourses(db).has(subject);
     const startedSections = new Set(courseConcepts(db, subject).filter((c) => started.has(c.noteId)).map((c) => c.section));
@@ -657,7 +686,7 @@ export class PracticePlanner {
   planSection(subject: string, section: string, scope: "missing" | "all"): void {
     const db = this.o.db;
     if (getPlan(db, subject)?.status !== "approved" && entriesOf(db, subject).length === 0) return;
-    if (!entriesOf(db, subject).some((e) => e.section === section)) return;
+    if (!entriesOf(db, subject).some((e) => e.section === section && e.sameAs === null)) return;
     if (this.sectionsRunning.has(sectionKey(subject, section))) return;
     this.track(this.runSection(subject, section, scope));
   }
@@ -670,16 +699,17 @@ export class PracticePlanner {
   ladderOffer(subject: string, noteId: string): LadderOfferPlace | null {
     const db = this.o.db;
     if (this.auto() || getPlan(db, subject)?.status !== "approved") return null;
-    const entry = entriesOf(db, subject).find((e) => e.kind === "skill" && e.noteId === noteId);
-    if (entry === undefined || entry.section === null || rungsOf(db, entry.id).length > 0) return null;
-    if (this.sectionsRunning.has(sectionKey(subject, entry.section))) return null;
-    return { subject, section: entry.section };
+    const local = entriesOf(db, subject).find((e) => e.kind === "skill" && e.noteId === noteId);
+    const entry = local?.sameAs == null ? local : entryById(db, local.sameAs);
+    if (entry == null || entry.subject === null || entry.section === null || rungsOf(db, entry.id).length > 0) return null;
+    if (this.sectionsRunning.has(sectionKey(entry.subject, entry.section))) return null;
+    return { subject: entry.subject, section: entry.section };
   }
 
   /** The offered section's ladders now: how many lack one, whether they are being planned or failed, and whether a press runs past the usage stop. */
   async ladderOfferState(subject: string, section: string): Promise<LadderOfferState | null> {
     const db = this.o.db;
-    const entries = entriesOf(db, subject).filter((e) => e.section === section);
+    const entries = entriesOf(db, subject).filter((e) => e.section === section && e.sameAs === null);
     if (entries.length === 0) return null;
     const missing = entries.filter((e) => rungsOf(db, e.id).length === 0).length;
     const run = sectionRun(db, subject, section);
@@ -750,7 +780,7 @@ export class PracticePlanner {
     saveSectionRun(db, subject, section, { status: "planning" }, this.clock);
     this.changed();
     try {
-      const all = entriesOf(db, subject).filter((e) => e.section === section);
+      const all = entriesOf(db, subject).filter((e) => e.section === section && e.sameAs === null);
       const entries = scope === "all" ? all : all.filter((e) => rungsOf(db, e.id).length === 0);
       if (entries.length === 0) {
         saveSectionRun(db, subject, section, { status: "planned" }, this.clock);
@@ -821,7 +851,8 @@ export class PracticePlanner {
         const planStart = entries.find((e) => e.key === planned.entry);
         if (planStart === undefined) continue;
         // The call took a while: the entry may have moved since, so its phase and rung are read again.
-        const entry = entryById(db, planStart.id) ?? planStart;
+        const entry = entryById(db, planStart.id);
+        if (entry === null || entry.sameAs !== null) continue;
         if (entry.recipe === null && planned.recipe !== null) setEntryRecipe(db, entry.id, planned.recipe, true);
         const rungs = planned.rungs.map((r, i) => ({ number: i + 1, kind: r.kind, items: r.items }));
         for (const r of rungs) for (const item of r.items) if (item.origin === "outside" && item.url !== null && item.name !== null) saveLadderProblem(db, subject, item.name, item.url, this.clock);
@@ -829,7 +860,7 @@ export class PracticePlanner {
         if (entry.phase !== "new" && entry.rung > rungs.length) patchEntry(db, entry.id, { rung: rungs.length });
         withdrawUnstarted(db, entry.id, "its ladder was planned again");
         // An untouched entry takes the start suggested for its new ladder; one with results keeps the start its record began from (replay.ts).
-        if (untouched(db, entry)) setPlannedStart(db, entry.id, planned.start.rung, planned.start.rung > 1 ? planned.start.reason.trim() : null);
+        if (untouched(db, entry)) setPlannedStart(db, entry.id, planned.start.rung, planned.start.reason.trim() || null);
         placeEntry(db, entry.id);
         laid.push(entry.id);
       }
@@ -870,13 +901,13 @@ export class PracticePlanner {
   /** Changes the recipe of an entry to one of the menu's ways; its ladder is planned again when the entry was never tried. */
   setEntryRecipe(subject: string, key: string, preset: string): void {
     const db = this.o.db;
-    const entry = entryByKey(db, subject, key);
-    if (entry === null || entry.kind === "rehearsal") return;
+    const entry = localEntry(db, subject, key);
+    if (entry === null || entry.sameAs !== null || entry.kind === "rehearsal") return;
     const sources = sourcesOf(db, subject).filter((s) => s.ticked);
     const chosen = presetRecipes(allowedFor(db, subject).allowed, sources).find((p) => p.id === preset);
     if (chosen === undefined) return;
     setEntryRecipe(db, entry.id, chosen.recipe, false);
-    if (entry.phase === "new") {
+    if (untouched(db, entry)) {
       deleteRungs(db, entry.id);
       withdrawUnstarted(db, entry.id, "its way of practising changed");
     }

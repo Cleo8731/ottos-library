@@ -31,10 +31,22 @@ interface Props {
   existing?: readonly { code: string; name: string }[];
   /** The goals each subject can serve (RD-53). Left out, no goal is asked about. */
   goals?: GoalPicker | undefined;
+  /** Whether the add form is open, for a page that hides its own buttons while a course is being added (the Library's Add a
+   *  course). Left out, the editor keeps this itself. */
+  adding?: boolean;
+  onAddingChange?: (open: boolean) => void;
+  /** With no course listed, the add form's Cancel calls this (the Library's page closes). Left out, the form has no Cancel
+   *  then (the first run, where the form is one part of a longer page). */
+  onCancel?: () => void;
 }
 
-export function SubjectsEditor({ subjects, onChange, saved, existing = [], goals }: Props) {
-  const [adding, setAdding] = useState(subjects.length === 0);
+export function SubjectsEditor({ subjects, onChange, saved, existing = [], goals, adding: shownAdding, onAddingChange, onCancel }: Props) {
+  const [ownAdding, setOwnAdding] = useState(subjects.length === 0);
+  const adding = shownAdding ?? ownAdding;
+  function setAdding(open: boolean): void {
+    setOwnAdding(open);
+    onAddingChange?.(open);
+  }
   const [name, setName] = useState("");
   const [kind, setKind] = useState<CourseKind>("taught");
   const [problem, setProblem] = useState<string | null>(null);
@@ -54,6 +66,13 @@ export function SubjectsEditor({ subjects, onChange, saved, existing = [], goals
     setAdding(false);
   }
 
+  /** Removing the last course opens the add form again, so the form looks as it did before any course was added. */
+  function remove(code: string): void {
+    const rest = subjects.filter((o) => o.code !== code);
+    onChange(rest);
+    if (rest.length === 0) setAdding(true);
+  }
+
   /** Enter in the name box adds the subject instead of sending the whole form. */
   function onEnter(event: KeyboardEvent<HTMLInputElement>): void {
     if (event.key !== "Enter") return;
@@ -63,9 +82,8 @@ export function SubjectsEditor({ subjects, onChange, saved, existing = [], goals
 
   return (
     <div className="subjects-editor">
-      {subjects.length === 0 && !adding && <p className="muted">No course yet.</p>}
       {subjects.map((s) => (
-        <SubjectCard key={s.code} subject={s} saved={saved[s.code] ?? []} goals={goals} onRemove={() => onChange(subjects.filter((o) => o.code !== s.code))} />
+        <SubjectCard key={s.code} subject={s} saved={saved[s.code] ?? []} goals={goals} onRemove={() => remove(s.code)} />
       ))}
       {adding ? (
         // Not a form of its own: on the first run this sits inside the first-run form, and forms do not nest.
@@ -97,10 +115,16 @@ export function SubjectsEditor({ subjects, onChange, saved, existing = [], goals
             <button type="button" className="primary" onClick={add}>
               Add this course
             </button>
-            {subjects.length > 0 && (
+            {subjects.length > 0 ? (
               <button type="button" className="quiet" onClick={() => setAdding(false)}>
                 Cancel
               </button>
+            ) : (
+              onCancel !== undefined && (
+                <button type="button" className="quiet" onClick={onCancel}>
+                  Cancel
+                </button>
+              )
             )}
           </div>
         </div>

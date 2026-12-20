@@ -73,7 +73,7 @@ export function ShellReader({ shell, lenses, graph, run, onOpenNote, onCourse, o
           )}
         </section>
 
-        <WritingStatus shell={shell} link={link} />
+        <WritingStatus shell={shell} link={link} run={run} />
 
         <NoteLenses lenses={lenses} />
 
@@ -113,7 +113,7 @@ export function ShellReader({ shell, lenses, graph, run, onOpenNote, onCourse, o
  * Where the note's writing stands, and the button that writes it now. A note that builds on one that could not be written is not
  * written until that one is, so the page says so and links to it, where Try again and Drop are, instead of offering Write now.
  */
-function WritingStatus({ shell, link }: { shell: ShellView; link: (id: string) => ReactElement }) {
+function WritingStatus({ shell, link, run }: { shell: ShellView; link: (id: string) => ReactElement; run: NoteRunView | null }) {
   const work = useWork(`write-now/${shell.id}`);
   const writeNow = (): void => void work.run(() => window.otto.writeNow(shell.subject, shell.key));
   const retry = (): void => void work.run(() => window.otto.retryNote(shell.subject, shell.key));
@@ -140,11 +140,11 @@ function WritingStatus({ shell, link }: { shell: ShellView; link: (id: string) =
           <WorkButton className="primary" working={work.working} workingLabel="Writing this note again…" failed={work.error !== null} doneLabel="Started" onClick={retry}>
             Try again
           </WorkButton>
-          <button type="button" className="quiet" disabled={work.working} onClick={() => void window.otto.dropNote(shell.subject, shell.key)}>
-            Drop this concept from {shell.subjectName}
+          <button type="button" className="quiet" disabled={work.working} onClick={() => void window.otto.dropNote(run?.course.code ?? shell.subject, run?.place.note.key ?? shell.key)}>
+            Drop from {run?.course.name ?? shell.subjectName}
           </button>
         </div>
-        <p className="muted">Dropping takes this concept out of {shell.subjectName}: it gets no note and no lesson.</p>
+        {run && run.courses.length > 1 && <p className="muted">Your other courses keep this note.</p>}
         {failure}
       </div>
     );

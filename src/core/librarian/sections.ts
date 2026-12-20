@@ -4,9 +4,12 @@
 import type { StudyDb } from "../db.ts";
 import { conceptRows, moreRows, planRow } from "./state.ts";
 
-/** The section a course has put each concept in, by concept key: the course's own plan, and the plans for later concepts the user said yes to. */
+/** A lens's stored section takes precedence over the plans, which have no entry for a lens added by another course's split. */
 export function sectionOfConcepts(db: StudyDb, subject: string): Map<string, string> {
+  const rows = db.prepare("SELECT key, section FROM plan_concepts WHERE subject_code = ? ORDER BY position").all(subject) as { key: string; section: string | null }[];
   const map = new Map<string, string>();
+  for (const row of rows) if (row.section !== null) map.set(row.key, row.section);
+  if (rows.length > 0 && map.size === rows.length) return map;
   const take = (sections: { title: string; concepts: { key: string }[] }[] | undefined): void => {
     for (const s of sections ?? []) for (const c of s.concepts) if (!map.has(c.key)) map.set(c.key, s.title);
   };

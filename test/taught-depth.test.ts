@@ -5,11 +5,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NoteStore } from "../src/core/notes/store.ts";
 import { noteHash } from "../src/core/teach/claims-io.ts";
-import { askedDepth, skillOpenDay, type Taught } from "../src/core/teach/taught.ts";
+import { askedDepth, deepestTaught, skillOpenDay } from "../src/core/teach/taught.ts";
+import { deeperOwed } from "../src/core/teach/lessons.ts";
+import { markConceptStudied } from "../src/core/librarian/studied.ts";
+import { DEPTHS } from "../src/shared/courses.ts";
 import { loadConceptInfos, loadScheduleContext, schedulesOf } from "../src/core/review/schedule.ts";
 import { outOfDateQuestions } from "../src/core/review/freshness.ts";
 import { syncNew } from "../src/core/practice/rules.ts";
-import { entryById, insertEntry } from "../src/core/practice/store.ts";
+import { entryById, insertEntry, skillOpening } from "../src/core/practice/store.ts";
 import type { StudyDb } from "../src/core/db.ts";
 import type { Depth } from "../src/shared/courses.ts";
 import { writeFixtureNotes } from "./helpers/lesson-fixtures.ts";
@@ -112,15 +115,60 @@ test("a skill taught at a shallower depth for another course opens for Practice 
   }
 });
 
-test("when a skill opens: a start with no lesson or a class opens it at once; a lesson must have taught it at Apply", () => {
-  const taught = (depth: Depth, finishedDay: string): Taught => ({ lessonId: 1, course: "cd", depth, finishedDay });
-  assert.equal(skillOpenDay(undefined, undefined, false), null);
-  assert.equal(skillOpenDay({ day: "2026-12-10", how: "studied" }, taught("Recognize", "2026-12-12"), false), "2026-12-10", "a Studied before mark is the user's word");
-  assert.equal(skillOpenDay({ day: "2026-12-10", how: "lesson" }, taught("Understand", "2026-12-10"), true), "2026-12-10", "a course learned in class needs no lesson");
-  assert.equal(skillOpenDay({ day: "2026-12-10", how: "lesson" }, undefined, false), "2026-12-10", "a lesson kept with no depth");
-  assert.equal(skillOpenDay({ day: "2026-12-10", how: "lesson" }, taught("Understand", "2026-12-10"), false), null);
-  assert.equal(skillOpenDay({ day: "2026-12-10", how: "lesson" }, taught("Apply", "2026-12-14"), false), "2026-12-14");
+test("a skill waits for Apply whatever started the note, except for a legacy lesson with no recorded depth", () => {
+  assert.equal(skillOpenDay(undefined, undefined), null);
+  const start = { day: "2026-12-10", how: "lesson" };
+  assert.equal(skillOpenDay(start, undefined), start.day);
+  for (const how of ["lesson", "studied", "class", "split"]) {
+    assert.equal(skillOpenDay({ ...start, how }, { depth: "Understand", finishedDay: start.day }), null);
+    assert.equal(skillOpenDay({ ...start, how }, { depth: "Apply", finishedDay: "2026-12-14" }), "2026-12-14");
+  }
   assert.equal(askedDepth("Apply", "Recognize"), "Recognize");
   assert.equal(askedDepth("Recognize", "Apply"), "Recognize", "a course that asks less is asked at what it asks");
   assert.equal(askedDepth("Understand", null), "Understand");
+});
+
+test("a tick before or after the second course's yes gives the same lesson, Review and Practice at every pair of depths", () => {
+  const study = tempStudy();
+  try {
+    const db = study.db;
+    const subject = db.prepare("INSERT INTO subjects (code, name, mode, position, rank, priority, created_at) VALUES (?, ?, 'taught', ?, 1, 'medium', 'x')");
+    subject.run("pt", "Patterns", 1);
+    subject.run("we", "Weaving", 2);
+    const add = db.prepare("INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES (?, ?, ?, ?, 'Weave', ?, '', '{}', ?, 'x')");
+    let i = 0;
+    for (const known of DEPTHS) for (const need of DEPTHS) for (const before of [true, false]) {
+      const key = `weave-${++i}`;
+      const id = `pt-${i}`;
+      add.run("pt", key, id, i, known, "done");
+      if (before) markConceptStudied(db, "pt", key, true, clock);
+      add.run("we", key, id, i, need, "existing");
+      if (!before) markConceptStudied(db, "pt", key, true, clock);
+      assert.equal(deeperOwed(db).has(id), DEPTHS.indexOf(need) > DEPTHS.indexOf(known), `${known} to ${need}`);
+      assert.equal(loadConceptInfos(db).get(id)?.depth, known);
+      if (need === "Apply") assert.equal(skillOpening(db)("we", id), known === "Apply" ? TODAY : null);
+      assert.equal(schedulesOf(loadScheduleContext(db, TODAY, clock)).has(id), known !== "Reference");
+    }
+  } finally {
+    study.dispose();
+  }
+});
+
+test("a deeper tick after a shallow lesson opens Practice on the tick's day without moving Review", async () => {
+  const study = await setup("Understand", "Apply");
+  try {
+    const db = study.db;
+    finish(db, "Understand", "2026-12-10");
+    assert.ok(deeperOwed(db).has("cd-05"));
+    markConceptStudied(db, "al", "a1", true, clock);
+    assert.equal(deepestTaught(db).get("cd-05")?.depth, "Apply");
+    assert.equal(deeperOwed(db).size, 0);
+    assert.equal(skillOpening(db)("al", "cd-05"), TODAY);
+    assert.equal(db.prepare("SELECT study_day FROM concept_starts").get()?.study_day, "2026-12-10");
+    markConceptStudied(db, "al", "a1", false, clock);
+    assert.equal(skillOpening(db)("al", "cd-05"), null);
+    assert.ok(deeperOwed(db).has("cd-05"));
+  } finally {
+    study.dispose();
+  }
 });

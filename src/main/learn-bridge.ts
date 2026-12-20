@@ -86,9 +86,9 @@ export function registerLearnBridge(
     if (typeof noteId !== "string") return { ok: false, message: "No concept was named." };
     return service.write(noteId);
   });
-  ipcMain.handle(CHANNELS.openLesson, (_event, noteId: unknown): Promise<OpenLessonResult> | OpenLessonResult => {
+  ipcMain.handle(CHANNELS.openLesson, (_event, noteId: unknown, courseCode: unknown): Promise<OpenLessonResult> | OpenLessonResult => {
     if (typeof noteId !== "string") return { ok: false, message: "No concept was named." };
-    return service.open(noteId);
+    return service.open(noteId, typeof courseCode === "string" ? courseCode : undefined);
   });
   ipcMain.handle(CHANNELS.saveLessonAnswers, (_event, lessonId: unknown, answers: unknown): void => {
     if (typeof lessonId === "number") service.saveAnswers(lessonId, answers);

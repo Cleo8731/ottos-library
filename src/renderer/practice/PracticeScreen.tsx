@@ -984,7 +984,7 @@ function WaitingList({ view, onLesson }: { view: PracticePageView; onLesson: (no
         </PageMessage>
       ) : (
         view.waiting.map((g) => (
-          <div key={`${g.subject}\u0000${g.section}`} className="practice-tier">
+          <div key={`${g.subject}\u0000${g.section}\u0000${g.subjectName}`} className="practice-tier">
             <h3 className="practice-goal">
               <span className="practice-goal-name">{g.section === "" ? "Other skills" : g.section}</span>
               <span className="practice-waiting-subject">{g.subjectName}</span>
@@ -1020,7 +1020,7 @@ function WaitingList({ view, onLesson }: { view: PracticePageView; onLesson: (no
                           Take the lesson
                         </button>
                       )}
-                      {r.waitsFor === "class" && r.topic !== null && <StartTopic subject={g.subject} topicId={r.topic.id} />}
+                      {r.waitsFor === "class" && r.topic !== null && <StartTopic subject={r.topic.subject} topicId={r.topic.id} />}
                     </div>
                   </div>
                 </li>

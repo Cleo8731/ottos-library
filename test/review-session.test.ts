@@ -12,6 +12,8 @@ import { addDays } from "../src/core/review/days.ts";
 import { openDifficulties } from "../src/core/review/difficulties.ts";
 import { homeReview } from "../src/core/review/home.ts";
 import { skipOffset } from "../src/core/review/targets.ts";
+import { conceptSkip } from "../src/core/review/goals.ts";
+import { loadScheduleContext, schedulesOf } from "../src/core/review/schedule.ts";
 import { currentReviewQuestion, reviewQuestionRow } from "../src/core/review/question-store.ts";
 import { goalProgress } from "../src/core/review/progress.ts";
 import { QuestionQueue } from "../src/core/review/queue.ts";
@@ -251,6 +253,42 @@ test("Skip lowers the concept's target and is neither a pass nor a miss; the con
     assert.equal(asked.length, 2);
   } finally {
     await finish(s);
+  }
+});
+
+test("Skip, the quiz, its timing and the review screen use the strictest course, including on a general note", async () => {
+  for (const id of ["cd-05", "lib-01"]) {
+    const s = await setup({ started: [] });
+    try {
+      const db = s.study.db;
+      addSubject(db, "we", "high");
+      startConcept(db, id, addDays(TODAY, -30), { subject: "cd", position: 1, title: "Weave" });
+      db.prepare("INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES ('we', 'pattern', ?, 2, 'Weave', 'Understand', '', '{}', 'existing', 'x')").run(id);
+      addQuestion(db, id, { hash: noteHash(s.study.dir, id) });
+      if (id === "lib-01") addGoal(db, { subjects: ["we"], level: "amazing", dueDate: addDays(TODAY, 10) });
+      const normal = id === "lib-01" ? 0.95 : 0.9;
+      const scheduled = () => schedulesOf(loadScheduleContext(db, TODAY, () => s.clock.value)).get(id);
+      assert.equal(scheduled()?.target, normal);
+      const first = quizOf(s.sessions.open());
+      assert.equal(first.question.subject, "WE");
+      assert.equal(db.prepare("SELECT json_extract(time_factors, '$.subject') AS code FROM review_answers").get()?.code, "we");
+      const { skipped } = s.sessions.skip(first.question.answerId);
+      assert.equal(skipped.target, id === "lib-01" ? 0.92 : 0.87);
+      assert.equal(skipped.target, scheduled()?.target);
+      const line = conceptSkip(db, id, TODAY);
+      assert.deepEqual(line, { subjectName: "WE", normalTarget: normal, target: skipped.target, liftedByGoal: id === "lib-01" });
+      s.clock.value = noon(addDays(TODAY, 1));
+      const next = quizOf(s.sessions.open());
+      assert.deepEqual(next.corner, line);
+      s.sessions.cornerBackToNormal(id);
+      assert.equal(conceptSkip(db, id, TODAY), null);
+      assert.equal(scheduled()?.target, normal);
+      const view = answer(s, next, "pass");
+      assert.equal(view.kind, "review");
+      assert.equal(view.screen.rows[0]?.subject, "WE");
+    } finally {
+      await finish(s);
+    }
   }
 });
 

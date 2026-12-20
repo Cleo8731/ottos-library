@@ -266,6 +266,24 @@
   gap: 12px;
 }
 
+/* Which courses the graph shows: all, or the one the courses' side has open. It stands at the top left, across from the zoom. */
+.graph-view {
+  position: absolute;
+  top: var(--s4);
+  left: var(--s4);
+  max-width: calc(100% - 260px);
+}
+
+.graph-view button {
+  min-width: 0;
+}
+
+.graph-view-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .graph-zoom {
   display: flex;
   overflow: hidden;

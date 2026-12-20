@@ -386,7 +386,7 @@ export async function runJudge(deps: DoingDeps, itemId: number, mode: JudgeMode,
 export function weakCandidates(db: StudyDb, subject: string): WeakCandidate[] {
   return entriesOf(db, subject)
     .filter((e) => e.kind === "skill")
-    .map((e) => ({ key: e.key, title: e.title, rungs: rungsOf(db, e.id).map((r) => r.kind) }));
+    .map((e) => ({ key: e.key, title: e.title, rungs: rungsOf(db, e.sameAs ?? e.id).map((r) => r.kind) }));
 }
 
 /** Whether judged work passes: 80% of the key points or more, and not a slower approach than the reference's (PD-5, M29.3). `slower` is false when the item has no costs (`speedCounts`). */

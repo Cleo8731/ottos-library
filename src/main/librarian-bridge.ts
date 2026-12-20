@@ -22,7 +22,7 @@ import type { FirstRunGoal, FirstRunInput, FirstRunState, NewSubject, SubjectGoa
 import { GOAL_LEVELS, type GoalLevel } from "../shared/review.ts";
 import { aboutMeTooLong, firstRunTooLong, refineTooLong } from "../shared/input-caps.ts";
 import { SUBJECT_CODE } from "../shared/subject-codes.ts";
-import { LIBRARIAN_CHANNELS as CH, type CompleteFirstRunResult, type RefinePlanResult } from "../shared/librarian-api.ts";
+import { LIBRARIAN_CHANNELS as CH, type ApprovePlanResult, type CompleteFirstRunResult, type RefinePlanResult } from "../shared/librarian-api.ts";
 import { isNoteId } from "../shared/notes.ts";
 
 /** Tells every window something changed, after a short wait so a burst of changes is one message. */
@@ -159,7 +159,7 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
     return { ok: true };
   });
 
-  ipcMain.handle(CH.getCourses, () => coursesView(db, sources, undefined, hooks.sorting));
+  ipcMain.handle(CH.getCourses, () => coursesView(db, sources, notes, hooks.sorting));
   const guarded = (action: () => void): void => {
     try {
       action();
@@ -211,8 +211,23 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
   ipcMain.handle(CH.setInClass, (_e, subject: unknown, inClass: unknown) => {
     if (isText(subject, 4) && typeof inClass === "boolean") guarded(() => librarian.setInClass(subject, inClass));
   });
-  ipcMain.handle(CH.approvePlan, (_e, subject: unknown, part: unknown) => {
-    if (isText(subject, 4)) guarded(() => librarian.approve(subject, partOf(part)));
+  ipcMain.handle(CH.approvePlan, (_e, subject: unknown, part: unknown): ApprovePlanResult => {
+    if (!isText(subject, 4)) return { ok: false, reason: "The course could not be found." };
+    try {
+      librarian.approve(subject, partOf(part));
+      return { ok: true };
+    } catch (e) {
+      coursesChanged();
+      return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    }
+  });
+  ipcMain.handle(CH.comparePlan, (_e, subject: unknown, part: unknown): RefinePlanResult => {
+    if (!isText(subject, 4)) return { ok: false, reason: "The course could not be found." };
+    try {
+      return librarian.comparePlan(subject, partOf(part));
+    } catch (e) {
+      return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    }
   });
   ipcMain.handle(CH.planAgain, (_e, subject: unknown, part: unknown) => {
     if (isText(subject, 4)) guarded(() => librarian.planAgain(subject, partOf(part)));

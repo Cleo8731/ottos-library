@@ -28,7 +28,7 @@ import { gradeResponse, isResponseFor, type Question, type Response } from "../.
 import type { OpenReviewOptions, QuizBody, QuizQuestion, ReviewView, SkipResult } from "../../shared/review-session.ts";
 import { answerQuestion, showQuestion, skipQuestion, unskipQuestion } from "./answers.ts";
 import { closeUntickedRows, buildScreen, hasScreenContent, setTick } from "./screen.ts";
-import { conceptSkip } from "./goals.ts";
+import { skipOf } from "./goals.ts";
 import { endSummary } from "./home.ts";
 import { markKeyWrong } from "./key-wrong.ts";
 import { dayPlanFor, questionFailures, remainingOf } from "./plan.ts";
@@ -38,9 +38,9 @@ import { ConversationRunner } from "./conversation.ts";
 import { saveReply, teachMeNow as endConversationNow, tickedRowsOf, turnsOf, turnView } from "./probe.ts";
 import { finishReteach, reteachById, reteachOf, saveReteachProgress, unitViews } from "./reteach.ts";
 import type { QuestionQueue } from "./queue.ts";
-import { loadConceptInfos, loadScheduleContext, schedulesOf } from "./schedule.ts";
+import { loadConceptInfos, reviewTarget, targetInputs } from "./schedule.ts";
 import { openSitting, sittingById, type SittingEnd, type SittingRow, type SittingStep } from "./sittings.ts";
-import { backToNormal, seeMoreOften, skipConcept, undoSkip as undoTargetSkip } from "./targets.ts";
+import { backToNormal, effectiveTarget, seeMoreOften, skipConcept, undoSkip as undoTargetSkip } from "./targets.ts";
 import { factorsOf, loadTimingFit, plannedMinutes } from "./timing.ts";
 
 export interface SessionDeps {
@@ -240,14 +240,15 @@ export class ReviewSessions {
       skipQuestion(db, served.answerId, this.clock);
       return this.quizView(sitting);
     }
-    const info = loadConceptInfos(db).get(served.noteId);
-    const subjects = new Map((db.prepare("SELECT code, name FROM subjects").all() as { code: string; name: string }[]).map((s) => [s.code, s.name] as const));
+    const info = loadConceptInfos(db, served.noteId).get(served.noteId);
+    const inputs = targetInputs(db, sitting.studyDay);
+    const target = info === undefined ? null : reviewTarget(inputs, info);
     const question: QuizQuestion = {
       answerId: served.answerId,
       questionId: served.questionId,
       noteId: served.noteId,
       title: info?.title ?? served.noteId,
-      subject: subjects.get(info?.subject ?? "") ?? "",
+      subject: target?.course.name ?? inputs.subjects.get(info?.subject ?? "")?.name ?? "",
       stem: stored.written.question.stem,
       body: quizBodyOf(stored.written.question),
     };
@@ -258,7 +259,7 @@ export class ReviewSessions {
       number: answered + this.skippedIn(sitting.id) + 1,
       total: answered + this.skippedIn(sitting.id) + 1 + this.othersWaiting(sitting, served.noteId),
       question,
-      corner: conceptSkip(db, served.noteId, sitting.studyDay),
+      corner: skipOf(target),
       canFinish: answered > 0,
     };
   }
@@ -306,8 +307,9 @@ export class ReviewSessions {
       const waitingFor = this.prep?.outstanding.has(noteId) === true;
       const stored = currentReviewQuestion(db, noteId);
       if (stored !== undefined && !waitingFor) {
-        const info = loadConceptInfos(db).get(noteId);
-        const factors = factorsOf(stored.written.question, info?.subject ?? noteId.replace(/-\d+$/, ""), info?.depth ?? "Understand");
+        const info = loadConceptInfos(db, noteId).get(noteId);
+        const target = info === undefined ? null : reviewTarget(targetInputs(db, day), info);
+        const factors = factorsOf(stored.written.question, target?.course.code ?? info?.subject ?? noteId.replace(/-\d+$/, ""), info?.depth ?? "Understand");
         const minutes = plannedMinutes(loadTimingFit(db), factors);
         const answerId = showQuestion(db, { noteId, questionId: stored.id, sessionId: sitting.id, studyDay: day, minutes, factors }, this.clock);
         setReviewQuestionState(db, stored.id, "served");
@@ -349,12 +351,12 @@ export class ReviewSessions {
     if (row === undefined || sitting === undefined) throw new Error(`Question ${answerId} is not waiting to be answered.`);
     db.prepare("UPDATE review_answers SET session_id = ? WHERE id = ?").run(sitting.id, answerId);
     skipQuestion(db, answerId, this.clock);
-    const base = schedulesOf(loadScheduleContext(db, studyDayOf(this.clock()), this.clock)).get(row.note_id)?.baseTarget;
-    if (base !== undefined) skipConcept(db, row.note_id, base, this.clock);
+    const info = loadConceptInfos(db, row.note_id).get(row.note_id);
+    const merged = info === undefined ? null : reviewTarget(targetInputs(db, sitting.studyDay), info);
+    const target = merged === null ? null : effectiveTarget(merged.base, skipConcept(db, row.note_id, merged.base, this.clock));
     if (row.question_id !== null && reviewQuestionRow(db, row.question_id)?.state === "served") setReviewQuestionState(db, row.question_id, "ready");
     logEvent(db, "review_skipped", { answerId, noteId: row.note_id }, this.clock);
-    const title = loadConceptInfos(db).get(row.note_id)?.title ?? row.note_id;
-    const target = conceptSkip(db, row.note_id, sitting.studyDay)?.target ?? null;
+    const title = info?.title ?? row.note_id;
     return { view: this.viewOf(sitting), skipped: { answerId, noteId: row.note_id, title, target } };
   }
 

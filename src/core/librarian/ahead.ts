@@ -19,7 +19,7 @@ const AHEAD_STATUSES: ReadonlySet<string> = new Set(["queued", "writing", "done"
 type Forward = readonly { earlier: string; later: string }[];
 
 /** The keys a concept must wait for before it is written: prerequisites, its parent idea and a detail an earlier concept sets up. */
-export function dependenciesOf(row: ConceptRow, forward: Forward): string[] {
+export function dependenciesOf(row: Pick<ConceptRow, "key" | "entry">, forward: Forward): string[] {
   const keys = new Set<string>(row.entry.prerequisites);
   if (row.entry.kindOf !== null) keys.add(row.entry.kindOf);
   for (const f of forward) if (f.later === row.key) keys.add(f.earlier);
@@ -94,6 +94,26 @@ export interface ConceptRef {
   key: string;
 }
 
+/**
+ * Which notes the next lessons of this course need, wherever they are written. Each unstarted reuse occupies
+ * one place in teaching order. Only the actual writer can release a shell or supply its dependencies.
+ */
+export function notesAhead(courses: readonly CourseRows[], course: CourseRows, started: ReadonlySet<string>, inClass: boolean): ConceptRef[] {
+  const rows = course.rows.map((r): ConceptRow => {
+    if (r.status !== "existing" || (!inClass && started.has(r.noteId))) return r;
+    return { ...r, status: "shell", entry: { ...r.entry, prerequisites: [], kindOf: null } };
+  });
+  const keys = inClass ? nextShells(rows, Infinity, course.forward) : shellsToRelease(rows, started, course.forward);
+  return notesNeeded(courses, keys.map((key) => ({ subject: course.subject, key })), ["shell"]);
+}
+
+/** Studied concepts can enter Review as soon as their notes exist, even beyond the next lessons. */
+export function notesForMarks(courses: readonly CourseRows[], subject: string, studied: ReadonlySet<string>): ConceptRef[] {
+  const rows = courses.find((c) => c.subject === subject)?.rows ?? [];
+  const ticked = rows.filter((r) => studied.has(r.key) && (r.status === "shell" || r.status === "existing"));
+  return notesNeeded(courses, ticked.map((r) => ({ subject, key: r.key })), ["shell"]);
+}
+
 /** The statuses of a note that is still to be written, and so has needs of its own that must be written first. */
 const TO_WRITE: ReadonlySet<string> = new Set(["shell", "queued"]);
 
@@ -104,6 +124,7 @@ const TO_WRITE: ReadonlySet<string> = new Set(["shell", "queued"]);
  * prerequisites) is followed into the course that writes it. A row given that is "existing" stands for the row that writes its note.
  */
 export function notesNeeded(courses: readonly CourseRows[], given: readonly ConceptRef[], statuses: readonly string[]): ConceptRef[] {
+  if (given.length === 0) return [];
   type At = { course: CourseRows; row: ConceptRow };
   const writer = new Map<string, At>();
   for (const course of courses) for (const row of course.rows) if (row.status !== "existing" && row.status !== "dropped") writer.set(row.noteId, { course, row });

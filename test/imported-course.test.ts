@@ -3,6 +3,7 @@
 // ticked, pages added later, and a planned subject that just reads the pages it was given.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { MOVES_RULES } from "../src/core/librarian/library-index.ts";
 import { conceptsToWrite, importedPlanOf, importedPlanSchema, moreConceptsSchema, planProblems, type PlanCheckContext } from "../src/core/librarian/plan.ts";
 import { conceptRows, moreRows, planRow } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
@@ -207,6 +208,16 @@ test("an imported subject is planned from its pages alone, its plan lists additi
     // The imported planner reads only the user's pages: no web search, no saving of web pages.
     const imported = f.model.seen.find((s) => s.prompt.includes("from the learner's own pages"));
     assert.ok(imported);
+    for (const planner of [imported, f.model.seen.find((s) => s.prompt.includes("subject code cd"))]) {
+      const rules = String(planner?.options.systemPrompt);
+      assert.ok(rules.includes(MOVES_RULES));
+      assert.match(rules, /breadth-first search and BFS.*stable marriage and stable matching.*merge sort and mergesort/);
+      assert.match(rules, /two meanings.*distinct titles.*heap memory and a binary heap/);
+      assert.match(rules, /passages from each source.*proof, variant or analysis.*indexing from 0 or 1.*conventions/);
+      assert.match(rules, /Running an algorithm and proving it correct may both be Apply/);
+      assert.match(rules, /Move A.*only if it holds everything.*requirements in needs/);
+      assert.match(rules, /Move B.*implementation in a particular language.*prerequisites/);
+    }
     const allowed = imported.options.allowedTools ?? [];
     assert.ok(!allowed.includes("WebSearch") && !allowed.some((t) => t.endsWith("save_page")), allowed.join(", "));
     assert.ok(allowed.some((t) => t.endsWith("search_sources")) && allowed.some((t) => t.endsWith("read_source")));
@@ -370,6 +381,10 @@ test("pages added to an imported course get a plan of their own, shown for a yes
 
     // The planner is told the concepts the course has and the addition the user left out, and reads the new page only.
     const prompt = promptOf(f, "added pages to their System design course");
+    const rules = String(f.model.seen.find((s) => s.prompt === prompt)?.options.systemPrompt);
+    assert.ok(rules.includes(MOVES_RULES));
+    assert.match(rules, /second telling of the same facts adds nothing.*add a concept for that new material.*existing concept's key under prerequisites/);
+    assert.match(prompt, /- cache: Cache\..*\(note sd-01\)/);
     assert.match(prompt, /yours-03 "Monitoring"/);
     assert.ok(!/- yours-01/.test(prompt) && !/- yours-02/.test(prompt), "only the new page is listed to read");
     assert.match(prompt, /- cache: Cache\. /);

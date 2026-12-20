@@ -140,7 +140,7 @@ export function PracticeYes({ subject, practice, yes }: Props) {
           <WorkButton className="primary" working={sending || practice.refining} workingLabel={practice.refining ? "Refining…" : "Setting up Practice…"} tick={false} onClick={() => void approve()}>
             Yes, set up Practice
           </WorkButton>
-          <HelpTip place="above-end" label="What happens after you confirm" tip="Each skill becomes an entry in Practice. A skill's ladder of problems is planned when you start its section." />
+          <HelpTip place="above-end" label="What happens after you confirm" tip="A skill opens for Practice when you have learned it. Matching skills can share their progress and upkeep." />
         </footer>
         {planAgain.error !== null && <WorkError onRetry={again}>{planAgain.error}</WorkError>}
         {problem !== null && <WorkError onRetry={() => void approve()}>{problem}</WorkError>}
@@ -153,11 +153,13 @@ export function PracticeYes({ subject, practice, yes }: Props) {
 
 /** The plan's own table: a sub-heading row for each section and, inside it, a row for each skill with the menu that sets how it is practised. */
 function SkillTable({ subject, yes }: { subject: string; yes: PracticeYesView }) {
+  const matches = yes.skills.filter((s) => s.same && !s.same.blocked);
+  const sharing = matches.filter((s) => s.same?.share).length;
   const sections = [...new Set(yes.skills.map((s) => s.section))];
   const collapsedIds = sections.map((s) => pageKey(subject, "collapsed", s));
   const expanded = useOpenCount(collapsedIds) < collapsedIds.length;
   return (
-    <table className="plan-table grouped practice-skills">
+    <table className={`plan-table grouped practice-skills${matches.length ? " with-matches" : ""}`}>
       <thead>
         <tr>
           <th scope="col" className="plan-col-name">
@@ -169,16 +171,32 @@ function SkillTable({ subject, yes }: { subject: string; yes: PracticeYesView })
           <th scope="col" className="practice-col-way">
             <ColumnName name="How it is practised" tip="Where you do a skill's problems, and how your work is checked. The first line of each menu is the way the app planned." />
           </th>
+          {matches.length > 0 && (
+            <th scope="col" className="plan-col-tick">
+              <ColumnName name="Shared progress" tip="A ticked skill has one ladder and one upkeep schedule in both courses. An unticked skill keeps its own progress in each." />
+            </th>
+          )}
         </tr>
       </thead>
       {sections.map((section) => (
-        <SkillSection key={section} subject={subject} section={section} skills={yes.skills.filter((s) => s.section === section)} presets={yes.presets} />
+        <SkillSection key={section} subject={subject} section={section} skills={yes.skills.filter((s) => s.section === section)} presets={yes.presets} matches={matches.length > 0} />
       ))}
+      {matches.length > 0 && (
+        <tfoot>
+          <tr className="plan-all-row">
+            <th scope="row" className="plan-name">All matching skills <span className="plan-count">({matches.length})</span></th>
+            <td />
+            <td className="plan-tick">
+              <TickBox checked={sharing === matches.length} some={sharing > 0} label="Use the same progress for all matching skills" onChange={(on) => void window.otto.setPracticeShared(subject, null, on)} />
+            </td>
+          </tr>
+        </tfoot>
+      )}
     </table>
   );
 }
 
-function SkillSection({ subject, section, skills, presets }: { subject: string; section: string; skills: readonly SkillYesView[]; presets: PracticeYesView["presets"] }) {
+function SkillSection({ subject, section, skills, presets, matches }: { subject: string; section: string; skills: readonly SkillYesView[]; presets: PracticeYesView["presets"]; matches: boolean }) {
   const [collapsed, toggle] = useFold(pageKey(subject, "collapsed", section));
   return (
     <tbody>
@@ -188,10 +206,11 @@ function SkillSection({ subject, section, skills, presets }: { subject: string; 
             <span className="name">{section}</span>
             <span className="plan-count">({skills.length})</span>
             {/* A collapsed section stands for what it hides: a way the user chose for one of its skills. */}
-            {collapsed && skills.some((s) => s.edited) && <RowState tone="changed">Changed</RowState>}
+            {collapsed && skills.some((s) => s.edited || (s.same && !s.same.blocked && !s.same.share)) && <RowState tone="changed">Changed</RowState>}
           </RowButton>
         </th>
         <td />
+        {matches && <td />}
       </tr>
       {!collapsed &&
         skills.map((s) => (
@@ -200,19 +219,30 @@ function SkillSection({ subject, section, skills, presets }: { subject: string; 
               <HoverNote note={s.recipe.reason} className="name">
                 {s.title}
               </HoverNote>
-              {s.edited && <RowState tone="changed">Changed</RowState>}
+              {s.same?.blocked && <RowState tone="wait" about={`Your progress in ${s.same.course} stays separate.`}>Separate progress</RowState>}
+              {s.same && !s.same.blocked && <RowState tone={s.same.share ? "wait" : "changed"}>{`Same as in ${s.same.course}`}</RowState>}
+              {!s.same && s.edited && <RowState tone="changed">Changed</RowState>}
             </th>
             <td className="practice-way">
-              <select aria-label={`How ${s.title} is practised`} title={s.recipeText} value={s.presetId} onChange={(e) => void window.otto.setPracticeRecipe(subject, s.key, e.target.value)}>
-                <option value="planned">{s.planned}</option>
-                {s.presetId === "custom" && <option value="custom">Your choice</option>}
-                {presets.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
+              {s.same?.share ? (
+                <span title={s.recipeText}>{s.planned}</span>
+              ) : (
+                <select aria-label={`How ${s.title} is practised`} title={s.recipeText} value={s.presetId} onChange={(e) => void window.otto.setPracticeRecipe(subject, s.key, e.target.value)}>
+                  <option value="planned">{s.planned}</option>
+                  {s.presetId === "custom" && <option value="custom">Your choice</option>}
+                  {presets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </td>
+            {matches && (
+              <td className="plan-tick">
+                {s.same && !s.same.blocked && <TickBox checked={s.same.share} label={`Use the same progress as in ${s.same.course} for ${s.title}`} onChange={(on) => void window.otto.setPracticeShared(subject, s.key, on)} />}
+              </td>
+            )}
           </tr>
         ))}
     </tbody>

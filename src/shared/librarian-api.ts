@@ -10,6 +10,8 @@ export type CompleteFirstRunResult = { ok: true } | { ok: false; reason: string 
 /** The answer to starting a refine: started, or why not in plain words. */
 export type RefinePlanResult = { ok: true } | { ok: false; reason: string };
 
+export type ApprovePlanResult = { ok: true } | { ok: false; reason: string };
+
 export interface LibrarianApi {
   getFirstRun(): Promise<FirstRunState>;
   /** The user's own pages already saved for each of the given subject codes (kept across a restart), for the screens that add a subject. */
@@ -36,7 +38,6 @@ export interface LibrarianApi {
   setSectionDropped(subject: string, section: string, dropped: boolean, part?: PlanPart): Promise<void>;
   /** Ticks or unticks a recommended addition of an imported course; only ticked ones are written. */
   setAdditionTicked(subject: string, key: string, ticked: boolean, part?: PlanPart): Promise<void>;
-  /** The user's yes: writing the plan's notes starts. */
   /** Ticks or unticks a passage of the user's files the planner was unsure about; only ticked ones are taught. */
   setUnsureTicked(subject: string, key: string, ticked: boolean, part?: PlanPart): Promise<void>;
   /** Ticks or unticks the split of a general concept on the yes page (SN-8). */
@@ -53,7 +54,10 @@ export interface LibrarianApi {
   setConceptStudiedBefore(subject: string, key: string, studied: boolean): Promise<CompleteFirstRunResult>;
   /** Sets whether a course made from the user's pages is learned in class, after its yes (in-class.ts). */
   setInClass(subject: string, inClass: boolean): Promise<void>;
-  approvePlan(subject: string, part?: PlanPart): Promise<void>;
+  /** Confirm the plan, or say why the proposal still needs attention. */
+  approvePlan(subject: string, part?: PlanPart): Promise<ApprovePlanResult>;
+  /** Refine a waiting proposal against the notes added to the Library since it was planned. */
+  comparePlan(subject: string, part: PlanPart): Promise<RefinePlanResult>;
   planAgain(subject: string, part?: PlanPart): Promise<void>;
   /** Clears the line that says pages added to an imported course brought nothing new. */
   dismissMore(subject: string): Promise<void>;
@@ -117,6 +121,7 @@ export const LIBRARIAN_CHANNELS = {
   retryRefine: "otto:retry-refine",
   dismissRefine: "otto:dismiss-refine",
   approvePlan: "otto:approve-plan",
+  comparePlan: "otto:compare-plan",
   planAgain: "otto:plan-again",
   retryNote: "otto:retry-note",
   dropNote: "otto:drop-note",

@@ -11,15 +11,23 @@ import { addSubject as addCourse, subjectProblem } from "../src/core/learner.ts"
 import { subjectCodeFor } from "../src/shared/subject-codes.ts";
 import { libraryIndex, indexLine, readNoteTool } from "../src/core/librarian/library-index.ts";
 import { lensesOf } from "../src/core/librarian/lenses.ts";
+import { notePlacements } from "../src/core/librarian/placements.ts";
+import { courseSections } from "../src/core/librarian/sections.ts";
+import { studiedConceptKeys } from "../src/core/librarian/studied.ts";
 import { CHOSEN_DEPTH_REASON, conceptsToWrite, libraryChecks, planProblems, type PlanCheckContext } from "../src/core/librarian/plan.ts";
 import { repairedPlan } from "../src/core/librarian/repair.ts";
-import { conceptRows, insertConcept, startedNoteIds } from "../src/core/librarian/state.ts";
+import { conceptRows, insertConcept, planRow, startedNoteIds } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
+import { PracticePlanner } from "../src/core/practice/planner.ts";
+import { entryByKey, startPlan, updatePlan as updatePracticePlan } from "../src/core/practice/store.ts";
 import { outOfDateQuestions } from "../src/core/review/freshness.ts";
 import { loadConceptInfos, loadScheduleContext, schedulesOf } from "../src/core/review/schedule.ts";
 import { goalProgress } from "../src/core/review/progress.ts";
+import { coveredByPart, readScopes, writeScope } from "../src/core/review/scope.ts";
 import { reviewWriterPrompt } from "../src/core/review/writer-brief.ts";
 import { planRanks, teachingOrder } from "../src/core/teach/order.ts";
+import { learnOutline } from "../src/core/teach/outline.ts";
+import { LessonService } from "../src/core/teach/lessons.ts";
 import { lessonPrompt } from "../src/core/teach/prompt.ts";
 import { noteHash } from "../src/core/teach/claims-io.ts";
 import { studyDayOf } from "../src/core/study-day.ts";
@@ -44,6 +52,7 @@ function concept(key: string, title: string, over: Partial<PlanConcept> = {}): P
     prerequisites: [],
     kindOf: null,
     existingNote: null,
+    needs: over.existingNote ? `Explain how ${title} works.` : null,
     passages: [{ source: "web-01", startsWith: "A hash map finds an item by turning its key", about: "how a lookup works" }],
     whyHere: `You need ${title} in this course.`,
     ...over,
@@ -85,7 +94,7 @@ test("a second course reuses a written note (Move A) and adds a note of its own 
     plan: (subject) =>
       subject === "sd"
         ? planOf([
-            concept("hash-map-sd", "Hash map", { existingNote: "cd-01", passages: [], whyHere: "You need it to design a cache.", depth: "Apply" }),
+            concept("hash-map-sd", "Hash map", { existingNote: "cd-01", needs: "Find the position of a cached value by its key.", passages: [], whyHere: "You need it to design a cache.", depth: "Apply" }),
             concept("load-factor", "Load factor", { prerequisites: ["cd-01"] }),
           ])
         : planFor(),
@@ -114,6 +123,8 @@ test("a second course reuses a written note (Move A) and adds a note of its own 
       ["load-factor", "sd-01", "done", "Understand"],
     ]);
     assert.equal(conceptRows(f.study.db, "cd").find((r) => r.noteId === "cd-01")?.depth, "Understand", "the first course's row is untouched");
+    assert.equal(rows[0]?.entry.needs, "Find the position of a cached value by its key.");
+    assert.equal(lensesOf(f.study.db, "cd-01").find((l) => l.subject === "sd")?.needs, rows[0]?.entry.needs);
     assert.deepEqual(
       lensesOf(f.study.db, "cd-01").map((l) => [l.subject, l.depth, l.whyHere]),
       [["cd", "Understand", "You need it for this course."], ["sd", "Apply", "You need it to design a cache."]],
@@ -140,8 +151,11 @@ test("the yes page shows a reused note's depth and lets the user change it; a de
       .run();
     const row = () => sdView(f).sections[0]?.concepts[0];
     assert.deepEqual([row()?.depth, row()?.deeper], ["Understand", false], "asked at what was taught: no lesson is owed");
+    startConcept(f.study.db, "cd-01", "2026-12-10");
+    assert.equal(sdView(f).counts?.lessons, 0);
     f.librarian.setDepth("sd", "hash-map-sd", "Apply");
     assert.deepEqual([row()?.depth, row()?.depthReason, row()?.deeper], ["Apply", CHOSEN_DEPTH_REASON, true], "a deeper depth owes a lesson that goes deeper");
+    assert.deepEqual(sdView(f).counts, { concepts: 1, newNotes: 0, lessons: 1, deeper: 1 });
     f.librarian.setDepth("sd", "hash-map-sd", "Understand");
     assert.equal(row()?.depthReason, "The course uses it.", "the planner's depth brings its reason back");
     f.librarian.setDepth("sd", "hash-map-sd", "Apply");
@@ -172,8 +186,12 @@ test("the same note cannot be reused twice by one course, but two courses may ea
 
 test("a course that reuses a note another course has planned but not written waits for it, and the note's course is asked to write it", async () => {
   // No note is written until the test says so: the first course's notes stay shells.
+  const reuse = concept("hash-map-sd", "Hash map", {
+    existingNote: "cd-01", depth: "Apply", whyHere: "You use a map for the cache index.", needs: "Trace a lookup with two colliding keys.",
+    passages: [{ source: "yours-01", startsWith: "The cache index stores the locations", about: "The index in the second book" }],
+  });
   const f = await fixture(
-    { plan: (subject) => (subject === "sd" ? planOf([concept("hash-map-sd", "Hash map", { existingNote: "cd-01", passages: [] }), concept("load-factor", "Load factor", { prerequisites: ["hash-map-sd"] })]) : planFor()) },
+    { plan: (subject) => (subject === "sd" ? planOf([reuse, concept("load-factor", "Load factor", { prerequisites: ["hash-map-sd"] })]) : planFor()) },
     { concurrency: 0 },
   );
   try {
@@ -185,6 +203,7 @@ test("a course that reuses a note another course has planned but not written wai
     assert.match(indexLine(libraryIndex(f.study.db, f.notes)[0]!), /^- cd-01: Hash map \(hash map\) \[not written yet; the plan's idea: A hash map turns a key into a position/);
     assert.match((await readNoteTool(f.study.db, f.notes).run({ id: "cd-01" })).text, /not written yet; this is its plan entry/);
 
+    f.sources.add({ text: "The cache index stores the locations of the records.", original: new Uint8Array(), originalExtension: "txt", url: "", kind: "yours", title: "Cache book", short: "Cache book", subject: "sd", contentType: "text/plain" });
     await addSystemDesign(f);
     f.librarian.approve("sd");
     const queue = sdView(f).queue;
@@ -196,7 +215,44 @@ test("a course that reuses a note another course has planned but not written wai
     f.librarian.kick();
     await f.librarian.idle();
     assert.ok(f.calls.indexOf("write:cd-01") < f.calls.indexOf("write:sd-01"), `cd-01 is written before sd-01 (${f.calls.join(", ")})`);
+    const prompt = f.model.seen.find((s) => s.prompt.startsWith("Write the note cd-01"))?.prompt ?? "";
+    assert.match(prompt, /System design \(depth Apply\).*You use a map for the cache index\..*Trace a lookup with two colliding keys\./);
+    assert.match(prompt, /requirements only, never sources/);
+    assert.match(prompt, /only one course needs belong in that course's own concept/);
+    assert.match(prompt, /web-01.*how a lookup works/);
+    assert.doesNotMatch(prompt, /yours-01|Cache book|The cache index stores|second book/);
+    assert.match(f.model.seen.find((s) => s.prompt.startsWith("Write the note sd-01"))?.prompt ?? "", /yours-01 "Cache book"/);
+    assert.deepEqual(conceptRows(f.study.db, "sd")[0]?.entry.passages, reuse.passages, "the second holder keeps its own passage");
     assert.deepEqual(f.notes.read("sd-01")?.prerequisites, ["cd-01"]);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a course joining while a shared note is being written keeps its needs without restarting the writer", async () => {
+  const reuse = concept("lookup", "Hash map", { existingNote: "cd-01", passages: [], needs: "Trace a lookup of a cached key." });
+  const f = await fixture({
+    plan: (subject) => subject === "sd" ? planOf([reuse]) : planFor(),
+    note: (id, attempt) => {
+      if (id === "cd-01" && attempt === 1) f.librarian.approve("sd");
+      return undefined;
+    },
+  }, { concurrency: 0 });
+  try {
+    firstRun(f, { cd: "taught" });
+    f.librarian.start();
+    await f.librarian.idle();
+    f.librarian.approve("cd");
+    await addSystemDesign(f);
+    Object.assign(f.librarian, { concurrency: 1 });
+    f.librarian.kick();
+    await f.librarian.idle();
+
+    const requests = f.model.seen.filter((s) => s.prompt.startsWith("Write the note cd-01"));
+    assert.equal(requests.length, 1);
+    assert.doesNotMatch(requests[0]!.prompt, /Other courses holding this note|Trace a lookup of a cached key/);
+    assert.equal(lensesOf(f.study.db, "cd-01").find((l) => l.subject === "sd")?.needs, reuse.needs);
+    assert.equal((await f.notes.history("cd-01")).length, 1);
   } finally {
     f.dispose();
   }
@@ -224,13 +280,14 @@ test("a new concept with the title or main term of a Library note is sent back u
     assert.match(byTitle[0] ?? "", /looks like the Library's note lip-07/);
     assert.match(byTitle[0] ?? "", /Reuse it.*existingNote.*Specialize it.*prerequisites.*Split it.*splitFrom/s);
     assert.equal(problems(concept("b", "Hash tables", { terms: ["Hash Table"] })).length, 1, "the main term matches, ignoring case");
-    assert.deepEqual(problems(concept("c", "Hash tables", { terms: ["hashing"] })), [], "no match");
+    assert.equal(problems(concept("c", "Hash tables", { terms: ["hashing"] })).length, 1, "the plural title matches a singular main term");
+    assert.deepEqual(problems(concept("c", "Hash functions", { terms: ["hashing"] })), [], "no match");
 
     assert.deepEqual(problems(concept("a", "Dict and Set", { prerequisites: ["lip-07"] })), [], "named as a prerequisite: a specialization");
     assert.deepEqual(problems(concept("a", "Dict and Set", { kindOf: "lip-07" })), [], "named as the idea it is a kind of");
     assert.deepEqual(problems(concept("a", "Hash tables", { terms: ["hash table"], splitFrom: "lip-07", passages: [] })), [], "named in splitFrom: a split needs no passage of its own");
     assert.deepEqual(problems(concept("a", "Dict and Set", { existingNote: "lip-07", passages: [] })), [], "a reuse is not a new concept");
-    assert.match(problems(concept("a", "Hash tables", { splitFrom: "lip-99" }))[0] ?? "", /which the Library does not have/);
+    assert.match(problems(concept("a", "Hash tables", { splitFrom: "lip-99" })).join(" "), /which the Library does not have/);
     assert.match(problems(concept("a", "Hash tables", { terms: ["hashing"], existingNote: "lip-07", splitFrom: "lip-07", passages: [] }))[0] ?? "", /does one or the other/);
     // A note can be split into one general concept only, and only once it is written.
     const twice = planProblems(planOf([concept("a", "Hash tables", { terms: ["h1"], splitFrom: "lip-07", passages: [] }), concept("b", "Hash maps", { terms: ["h2"], splitFrom: "lip-07", passages: [] })]), ctx);
@@ -245,38 +302,39 @@ test("a new concept with the title or main term of a Library note is sent back u
   }
 });
 
-test("a plan the checks refused twice is repaired the way the moves ask: the note's own title reuses it, a shared main term makes it a prerequisite, a split that cannot be made is cleared", async () => {
+test("a refused plan reports matching names without choosing reuse or a prerequisite and still clears an invalid split", async () => {
   const f = await fixture();
   try {
     f.sources.add({ text: PAGE_TEXT, original: Buffer.from(PAGE_TEXT), originalExtension: "txt", url: "https://docs.example/search", title: "Search docs", short: "Search docs", subject: "sd", contentType: "text/plain" });
     const ctx = checkCtx(f);
     const plan = planOf([
-      concept("same-title", "dict and set", { passages: [] }),
+      concept("same-title", "dict and set", { idea: "A dictionary and a set of type are tools for a printer." }),
       concept("same-term", "Properties of hash tables", { terms: ["hash table"] }),
       concept("bad-split", "Open addressing", { terms: ["open addressing"], splitFrom: "lip-99" }),
     ]);
     const fixed = repairedPlan(plan, ctx);
     assert.ok(fixed);
     const [a, b, c] = fixed.plan.sections[0]?.concepts ?? [];
-    assert.equal(a?.existingNote, "lip-07");
-    assert.deepEqual([b?.existingNote, b?.prerequisites], [null, ["lip-07"]]);
+    assert.equal(a?.existingNote, null);
+    assert.deepEqual(a?.passages, plan.sections[0]?.concepts[0]?.passages);
+    assert.deepEqual([b?.existingNote, b?.prerequisites], [null, []]);
     assert.equal(c?.splitFrom, null);
     assert.equal(fixed.repairs.problems.length, 3, "each change is told to the yes page");
-    assert.deepEqual(planProblems(fixed.plan, ctx), []);
+    assert.match(fixed.repairs.problems.join(" "), /dict and set.*lip-07.*new concept/);
+    assert.equal(planProblems(fixed.plan, ctx).length, 2);
   } finally {
     f.dispose();
   }
 });
 
-test("a split concept that was unticked or dropped is not written, and what named it names the older note", () => {
+test("unticking a split keeps a reuse, dropping the concept leaves it out, and both keep links to the older note", () => {
   const split = concept("hash-tables", "Hash tables", { splitFrom: "cd-01", passages: [] });
   const user = concept("consistent-hashing", "Consistent hashing", { prerequisites: ["hash-tables", "x"], kindOf: "hash-tables" });
   const plan = planOf([split, user]);
   assert.deepEqual(conceptsToWrite(plan, { dropped: [], added: [] }).map((c) => c.key), ["hash-tables", "consistent-hashing"]);
-  for (const edits of [{ dropped: [], added: [], unsplit: ["hash-tables"] }, { dropped: ["hash-tables"], added: [] }]) {
-    const kept = conceptsToWrite(plan, edits);
-    assert.deepEqual(kept.map((c) => [c.key, c.prerequisites, c.kindOf]), [["consistent-hashing", ["cd-01", "x"], "cd-01"]]);
-  }
+  const kept = conceptsToWrite(plan, { dropped: [], added: [], unsplit: ["hash-tables"] });
+  assert.deepEqual(kept, [{ ...split, existingNote: "cd-01", splitFrom: null, needs: split.idea }, { ...user, prerequisites: ["cd-01", "x"], kindOf: "cd-01" }]);
+  assert.deepEqual(conceptsToWrite(plan, { dropped: ["hash-tables"], added: [] }), kept.slice(1));
   assert.deepEqual(plan.sections[0]?.concepts[1]?.prerequisites, ["hash-tables", "x"], "the plan itself is not changed");
 });
 
@@ -300,7 +358,7 @@ test("the split: the yes page shows it ticked, the general note gets a lib- id, 
 
     await addSystemDesign(f);
     // The yes page: one split, ticked to start.
-    assert.deepEqual(sdView(f).splits, [{ key: "hash-tables", title: "Hash tables", fromId: "cd-01", fromTitle: "Hash map", fromCourse: "Coding", ticked: true }]);
+    assert.deepEqual(sdView(f).splits, [{ key: "hash-tables", title: "Hash tables", fromId: "cd-01", fromTitle: "Hash map", fromCourses: ["Coding"], ticked: true }]);
     assert.deepEqual(sdView(f).sections[0]?.concepts.map((c) => c.split), [{ from: "cd-01", ticked: true }, null]);
     assert.equal(sdView(f).sections[0]?.concepts[0]?.whyHere, "You need the general idea before the caches.");
 
@@ -351,6 +409,67 @@ test("the split: the yes page shows it ticked, the general note gets a lib- id, 
   }
 });
 
+test("a split names and serves every older holder in its own section, including the goal, Studied before and Practice for Apply", async () => {
+  const added: string[] = [];
+  const reuse = concept("hash-tables", "Lookup by key", {
+    existingNote: "cd-01", depth: "Apply", passages: [], whyHere: "You need it to index records.", needs: "Find a record after a collision.",
+  });
+  const f = await codingWritten(
+    { plan: (code) => code === "sd" ? splitPlan() : code === "ix" ? planOf([reuse], "Indexes") : planFor() },
+    { onConceptsAdded: (code) => { added.push(code); practice.conceptsAdded(code); } },
+  );
+  const { db } = f.study;
+  const practice = new PracticePlanner({ db, autoLadders: () => false, call: { query: f.model, tempRoot: f.study.dir } });
+  try {
+    addCourse(db, { code: "ix", name: "Record keeping", mode: "taught" }, undefined, () => f.now.value);
+    f.librarian.kick();
+    await f.librarian.idle();
+    f.librarian.approve("ix");
+    await f.librarian.idle();
+    startPlan(db, "ix", {});
+    updatePracticePlan(db, "ix", { status: "approved" });
+    practice.conceptsAdded("ix");
+    const original = entryByKey(db, "ix", "hash-tables")!;
+    const goal = addGoal(db, { subjects: ["cd"], dueDate: null });
+    writeScope(db, goal, "cd", { kind: "part", sections: ["Basics"], ticked: [], unticked: [] }, courseSections(db, "cd"));
+    addSubject(db, "zz");
+    insertConcept(db, { subject: "zz", key: reuse.key, title: reuse.title, noteId: "cd-01", depth: "Apply", depthReason: reuse.depthReason, entry: reuse, position: 0, status: "dropped" }, f.now.value);
+
+    await addSystemDesign(f);
+    assert.deepEqual(sdView(f).splits[0]?.fromCourses, ["Coding", "Record keeping"]);
+    f.librarian.approve("sd");
+    await f.librarian.idle();
+
+    const sections = (subject: string) => courseSections(db, subject).map((s) => [s.title, s.concepts.map((c) => c.key)]);
+    assert.deepEqual(sections("cd"), [["Basics", ["hash-tables", "hash-map", "binary-search"]], ["Patterns", ["two-pointers"]]]);
+    assert.deepEqual(sections("ix"), [["Indexes", ["hash-tables-2", "hash-tables"]]], "a new key still inherits the right section");
+    assert.deepEqual(notePlacements(db)["lib-01"]?.map((p) => [p.course, p.section]), [["cd", "Basics"], ["ix", "Indexes"], ["sd", "Basics"]]);
+    assert.equal(conceptRows(db, "zz").length, 1, "a course that dropped the note gains no lens");
+    const outline = learnOutline(db, f.notes, { entries: [], studiedBefore: [], startedCount: 0 });
+    const section = outline.courses.find((s) => s.code === "ix")?.chapters[0]?.sections[0];
+    assert.deepEqual([section?.title, section?.lessons.map((l) => l.id)], ["Indexes", ["lib-01", "cd-01"]]);
+    assert.ok(coveredByPart(db, readScopes(db).get(goal)!).get("cd")?.has("hash-tables"));
+    assert.deepEqual(added, ["ix"], "only the older Apply course needs Practice");
+    const skill = entryByKey(db, "ix", "hash-tables-2");
+    assert.deepEqual([skill?.kind, skill?.noteId, skill?.section], ["skill", "lib-01", "Indexes"]);
+    assert.equal(entryByKey(db, "ix", "hash-tables")?.id, original.id);
+    const general = conceptRows(db, "ix")[0]!;
+    assert.deepEqual([general.depth, general.entry.depth, general.entry.needs], ["Apply", "Apply", general.entry.idea]);
+
+    const trim = f.model.seen.find((s) => s.prompt.startsWith("Trim the note cd-01"))!;
+    assert.match(trim.prompt, /Coding \(depth Understand\).*You need it for this course/);
+    assert.match(trim.prompt, /Record keeping \(depth Apply\).*You need it to index records.*Find a record after a collision/);
+    assert.doesNotMatch(trim.prompt, /ZZ|System design/);
+    assert.match(String(trim.options.systemPrompt), /Check every course holding the older note/);
+    f.librarian.setStudiedBefore("ix", "Indexes", true);
+    assert.ok(studiedConceptKeys(db, "ix").has("hash-tables-2"));
+    await f.librarian.idle();
+  } finally {
+    practice.stop();
+    f.dispose();
+  }
+});
+
 test("a split of a note that was not started makes the general note an ordinary new concept, and the numbers of general notes are never reused", async () => {
   const f = await codingWritten({ plan: (subject) => (subject === "sd" ? splitPlan() : planFor()) });
   try {
@@ -359,6 +478,8 @@ test("a split of a note that was not started makes the general note an ordinary 
     await f.librarian.idle();
     assert.equal(f.study.db.prepare("SELECT COUNT(*) AS n FROM concept_starts").get()?.["n"], 0);
     assert.ok(f.notes.read("lib-01") !== null);
+    const lessons = new LessonService({ db: f.study.db, studyDir: f.study.dir, notes: f.notes, tempRoot: f.study.dir, query: f.model });
+    assert.ok(lessons.list().entries.some((e) => e.id === "lib-01"), "the finished split is ready to learn");
     // The next general note takes lib-02, from the notes themselves and from the numbers a plan has handed out.
     assert.equal(f.notes.nextId("lib"), "lib-02");
     const counter = JSON.parse((await import("node:fs")).readFileSync(`${f.study.dir}/notes/.ids.json`, "utf8")) as Record<string, number>;
@@ -374,42 +495,63 @@ test("a split of a note that was not started makes the general note an ordinary 
   }
 });
 
-test("unticking a split leaves the older note as it is: the general concept is not written, and the new course's own note builds on the older note", async () => {
+test("unticking a split leaves the older note unchanged and keeps it in the new course with the chosen depth and a needs line", async () => {
   const f = await codingWritten({ plan: (subject) => (subject === "sd" ? splitPlan() : planFor()) });
   try {
     await addSystemDesign(f);
     f.librarian.setSplit("sd", "hash-tables", false);
+    f.librarian.setDepth("sd", "hash-tables", "Apply");
     assert.equal(sdView(f).splits[0]?.ticked, false);
     assert.equal(sdView(f).sections[0]?.concepts[0]?.split?.ticked, false);
     f.calls.length = 0;
     f.librarian.approve("sd");
     await f.librarian.idle();
-    assert.deepEqual(conceptRows(f.study.db, "sd").map((r) => [r.key, r.noteId]), [["consistent-hashing", "sd-01"]]);
+    const rows = conceptRows(f.study.db, "sd");
+    assert.deepEqual(rows.map((r) => [r.key, r.noteId, r.status, r.section]), [["hash-tables", "cd-01", "existing", "Basics"], ["consistent-hashing", "sd-01", "done", "Basics"]]);
+    const reuse = rows[0]!.entry;
+    assert.deepEqual([reuse.existingNote, reuse.splitFrom, reuse.depth, reuse.needs], ["cd-01", null, "Apply", reuse.idea]);
+    assert.equal(reuse.whyHere, "You need the general idea before the caches.");
     assert.deepEqual(f.calls.filter((c) => /^(write|trim):/.test(c)), ["write:sd-01"]);
     assert.deepEqual(f.notes.read("sd-01")?.prerequisites, ["cd-01"]);
     assert.equal(f.notes.read("cd-01")?.prerequisites.length, 0);
     assert.equal(f.notes.ids().has("lib-01"), false);
     assert.equal(conceptRows(f.study.db, "cd").length, 3, "the older course gets no new row");
-    f.librarian.setSplit("sd", "no-such-concept", false); // ignored: only a plan waiting for its yes has tick boxes (and this one is approved)
-  } catch (e) {
-    if (!(e instanceof Error && /not waiting to be confirmed/.test(e.message))) throw e;
+    assert.throws(() => f.librarian.setSplit("sd", "no-such-concept", false), /not waiting to be confirmed/);
   } finally {
     f.dispose();
   }
 });
 
-test("a trim that fails leaves the general note written and the older note as it was; Try again does only the trim", async () => {
-  const f = await codingWritten({ plan: (subject) => (subject === "sd" ? splitPlan() : planFor()), trim: (_id, n) => (n === 1 ? "error" : undefined) });
+test("a failed trim leaves the general note written but unstarted until Try again completes the trim", async () => {
+  const starts: string[] = [];
+  const f = await codingWritten(
+    { plan: (subject) => (subject === "sd" ? splitPlan() : planFor()), trim: (_id, n) => (n <= 2 ? "error" : undefined) },
+    { onConceptsStarted: (ids) => starts.push(...ids) },
+  );
   try {
+    startConcept(f.study.db, "cd-01", "2026-11-20");
     await addSystemDesign(f);
     f.calls.length = 0;
     f.librarian.approve("sd");
     await f.librarian.idle();
-    // The passing failure is started once more by itself; the second one is shown.
-    const row = conceptRows(f.study.db, "sd").find((r) => r.noteId === "lib-01");
-    assert.equal(row?.status, "done", "a passing failure is tried once more by itself, and the second try worked");
-    assert.deepEqual(f.calls.filter((c) => /^(write|trim):/.test(c)), ["write:lib-01", "trim:cd-01", "trim:cd-01", "write:sd-01"], "the general note was not written twice");
+    const status = () => conceptRows(f.study.db, "sd").find((r) => r.noteId === "lib-01")?.status;
+    assert.equal(status(), "failed");
+    assert.ok(f.notes.read("lib-01"));
+    assert.deepEqual(f.notes.read("cd-01")?.prerequisites, []);
+    assert.equal(startedNoteIds(f.study.db).has("lib-01"), false);
+    assert.deepEqual(starts, []);
+    const lessons = new LessonService({ db: f.study.db, studyDir: f.study.dir, notes: f.notes, tempRoot: f.study.dir, query: f.model });
+    // Learn offers no lesson while the trim is unfinished: the note shows only as the next lesson's prerequisite, with Try again.
+    const general = lessons.list().entries.filter((e) => e.id === "lib-01");
+    assert.deepEqual(general.map((e) => e.noteToWrite), [{ subject: "sd", key: "hash-tables", status: "failed" }]);
+    f.now.value = new Date("2026-11-26T20:00:00.000Z");
+    f.librarian.retryNote("sd", "hash-tables");
+    await f.librarian.idle();
+    assert.equal(status(), "done");
+    assert.deepEqual(f.calls.filter((c) => /^(write|trim):/.test(c)), ["write:lib-01", "trim:cd-01", "trim:cd-01", "trim:cd-01", "write:sd-01"]);
     assert.deepEqual(f.notes.read("cd-01")?.prerequisites, ["lib-01"]);
+    assert.deepEqual(starts, ["lib-01"]);
+    assert.equal(f.study.db.prepare("SELECT study_day FROM concept_starts WHERE note_id = 'lib-01'").get()?.["study_day"], studyDayOf(f.now.value));
   } finally {
     f.dispose();
   }
@@ -498,7 +640,6 @@ test("the lesson writer is told the course that asks the most of the note, its d
     f.librarian.approve("sd");
     await f.librarian.idle();
 
-    const { LessonService } = await import("../src/core/teach/lessons.ts");
     let lessonPromptText = "";
     const model = fakeQuery(async (ctx) => {
       lessonPromptText = ctx.prompt;
@@ -522,6 +663,38 @@ test("the lesson writer is told the course that asks the most of the note, its d
     assert.ok(lessonPrompt !== undefined);
   } finally {
     f.dispose();
+  }
+});
+
+test("an older split inherits each holder's section from the first plan or later material, and plans and lenses without needs still load", () => {
+  const db = openDbFile(":memory:", MIGRATIONS.filter((m) => m.version <= 59));
+  try {
+    for (const code of ["cd", "ix", "sd"]) addSubject(db, code);
+    const base = concept("maps", "Hash map");
+    const reused = concept("lookup", "Lookup", { existingNote: "cd-01", passages: [] });
+    const split = concept("tables", "Hash tables", { splitFrom: "cd-01", passages: [] });
+    const lens = concept("tables-2", "Hash tables", { existingNote: "lib-01", passages: [], whyHere: undefined });
+    for (const c of [base, reused, split, lens]) delete c.needs;
+    const plan = db.prepare("INSERT INTO course_plans (subject_code, status, plan) VALUES (?, 'approved', ?)");
+    plan.run("cd", JSON.stringify(planOf([base], "Collections")));
+    plan.run("ix", JSON.stringify(planOf([concept("record", "A record")], "Records")));
+    plan.run("sd", JSON.stringify(planOf([split], "Caching")));
+    db.prepare("INSERT INTO course_more (subject_code, status, pages, plan) VALUES ('ix', 'approved', '[]', ?)").run(JSON.stringify(planOf([reused], "Indexes")));
+    const add = (subject: string, entry: PlanConcept, note: string, position: number) =>
+      db.prepare("INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES (?, ?, ?, ?, ?, 'Understand', 'r', ?, ?, 'x')")
+        .run(subject, entry.key, note, position, entry.title, JSON.stringify(entry), entry.existingNote === null ? "done" : "existing");
+    add("cd", base, "cd-01", 1);
+    add("ix", reused, "cd-01", 1);
+    add("sd", split, "lib-01", 0);
+    add("cd", lens, "lib-01", 0);
+    add("ix", lens, "lib-01", 0);
+    migrate(db, MIGRATIONS);
+    assert.equal(planRow(db, "cd")?.plan?.sections[0]?.concepts[0]?.idea, base.idea);
+    assert.deepEqual(lensesOf(db, "lib-01").map((l) => [l.subject, l.needs]), [["cd", null], ["ix", null], ["sd", null]]);
+    assert.deepEqual(conceptRows(db, "ix").map((r) => [r.key, r.section]), [["tables-2", "Indexes"], ["lookup", "Indexes"]]);
+    assert.deepEqual(notePlacements(db)["lib-01"]?.map((p) => [p.course, p.section]), [["cd", "Collections"], ["ix", "Indexes"], ["sd", "Caching"]]);
+  } finally {
+    db.close();
   }
 });
 
@@ -564,9 +737,9 @@ test("the reader shows one line under a note for each course that holds it, with
     assert.match(html, /<b>Statistics<\/b><span class="muted"> · Apply<\/span><\/li>/, "a course planned before the line existed shows no reason");
 
     const { SplitRow } = await r.load<{ SplitRow: ComponentType<{ subject: string; part: string; split: SplitView }> }>("src/renderer/courses/PlanYes.tsx");
-    const split = r.html(createElement(SplitRow, { subject: "sd", part: "course", split: { key: "hash-tables", title: "Hash tables", fromId: "lip-07", fromTitle: "dict and set", fromCourse: "Leetcoding in Python", ticked: true } }));
+    const split = r.html(createElement(SplitRow, { subject: "sd", part: "course", split: { key: "hash-tables", title: "Hash tables", fromId: "lip-07", fromTitle: "dict and set", fromCourses: ["Coding", "Cache design"], ticked: true } }));
     assert.match(split, /<input[^>]*type="checkbox"[^>]*aria-label="Split lip-07"[^>]*checked=""/);
-    assert.match(split, /lip-07 dict and set<\/span><\/th><td class="plan-words-cell">Leetcoding in Python<\/td>/, "the row names the older note and its course");
+    assert.match(split, /lip-07 dict and set<\/span><\/th><td class="plan-words-cell">Coding, Cache design<\/td>/, "the row names the older note and all its courses");
     assert.match(split, /<td class="plan-words-cell">Hash tables<\/td>/, "and the general note the app would write from it");
   } finally {
     await r.close();

@@ -3,24 +3,39 @@
 // regions (a shaded area and a name for each course and section of the plans) and settings
 // for the layout and the display, set in the Library settings window (GraphSettingsPanel.tsx).
 // It is one side of the Library's split page: the courses' side asks it to glide to a course, a
-// section or a note, and a press here marks the same place there (LibraryScreen.tsx).
+// section or a note, and a press here marks the same place there (LibraryScreen.tsx). While the courses' side shows one course,
+// the graph shows that course alone, every note in its own section of the course, a note other courses share too, with "All courses"
+// one press away (the user, 2026-12-19).
 import { ChevronUp } from "lucide-react";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import type { LibraryGraph } from "../../shared/notes.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { dotColor, readPalette, readRegionPalette, type GraphPalette } from "./graph/colors.ts";
-import { drawnGraphOf } from "./graph/derive.ts";
+import { drawnGraphOf, graphOfNotes } from "./graph/derive.ts";
 import { GraphCanvasRenderer, type Camera } from "./graph/graph-canvas.ts";
 import { forcesOf, sameForces, type GraphSettings } from "./graph/graph-settings.ts";
 import { GRAPH_SETTINGS_CHANGED, loadGraphSettings } from "./graph/graph-settings-store.ts";
 import { layOut } from "./graph/layout.ts";
-import { buildRegions } from "./graph/regions.ts";
+import { buildRegions, courseRegions, sharedNotes, type RegionModel } from "./graph/regions.ts";
+
+/** The key of the view of the whole Library; a course's view is keyed by its code. */
+const ALL = "";
+
+/** Where one view of the graph was left: its dots, its camera, and the sections each note was in then. */
+interface ViewPlace {
+  places: Map<string, { x: number; y: number }>;
+  camera: Camera | null;
+  sections: Map<string, string>;
+}
 
 /**
- * Where the dots and the camera were when the user last left the graph, so opening a
- * note and coming back finds it as it was. It lasts until the app closes.
+ * Where the dots and the camera of each view (the whole Library, and each course's own graph) were when the user last left it, so
+ * opening a note or switching views and coming back finds it as it was. It lasts until the app closes.
  */
-const remembered: { places: Map<string, { x: number; y: number }>; camera: Camera | null } = { places: new Map(), camera: null };
+const remembered = new Map<string, ViewPlace>();
+
+/** Each note's sections in a view, as one string, so a note whose sections changed is placed afresh. */
+const sectionsByNote = (regions: RegionModel): Map<string, string> => new Map([...regions.sectionsOf].map(([id, keys]) => [id, keys.join("\n")] as const));
 
 /** What the page can ask the graph for: the courses' side moves it. */
 export interface GraphHandle {
@@ -45,6 +60,11 @@ interface Props {
   handle: Ref<GraphHandle>;
   /** What stands at the foot of the graph, beside the key: the marked note's name and buttons while the courses' side is closed. */
   foot?: ReactNode;
+  /** The course the courses' side shows, or null when it shows the list. */
+  course: { code: string; name: string } | null;
+  /** True when the user chose to see all courses while one is open on the courses' side. */
+  whole: boolean;
+  onWhole: (whole: boolean) => void;
 }
 
 export function GraphView(props: Props) {
@@ -59,7 +79,7 @@ export function GraphView(props: Props) {
   return <GraphPane {...props} />;
 }
 
-function GraphPane({ library, chosen, onPress, onRegion, handle, foot }: Props) {
+function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, whole, onWhole }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<GraphCanvasRenderer | null>(null);
   const pressRef = useRef(onPress);
@@ -69,8 +89,31 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot }: Props) 
   const [palette, setPalette] = useState<GraphPalette>(readPalette);
   const [regionPalette, setRegionPalette] = useState<string[]>(readRegionPalette);
   const [settings, setSettings] = useState<GraphSettings>(loadGraphSettings);
-  const drawn = useMemo(() => drawnGraphOf(library.graph), [library.graph]);
-  const regions = useMemo(() => buildRegions(library.graph.notes, library.placements), [library.graph, library.placements]);
+  const shared = useMemo(() => sharedNotes(library.placements), [library.placements]);
+  // The notes of the course on the courses' side, when the graph shows that course alone; null for the whole Library. A course with no
+  // notes in the graph yet is shown among the others.
+  const courseNotes = useMemo(() => {
+    if (course === null) return null;
+    const own = new Set(Object.entries(library.placements).flatMap(([id, placed]) => (placed.some((p) => p.course === course.code) ? [id] : [])));
+    return library.graph.notes.some((n) => own.has(n.id)) ? own : null;
+  }, [course, library.graph, library.placements]);
+  const ownNotes = whole ? null : courseNotes;
+  const viewKey = ownNotes === null || course === null ? ALL : course.code;
+  const drawn = useMemo(() => {
+    const graph = ownNotes === null ? library.graph : graphOfNotes(library.graph, ownNotes);
+    const d = drawnGraphOf(graph);
+    return { ...d, dots: d.dots.map((dot) => (shared.has(dot.id) ? { ...dot, shared: true } : dot)) };
+  }, [library.graph, ownNotes, shared]);
+  const regions = useMemo(
+    () => (ownNotes === null || course === null ? buildRegions(library.graph.notes, library.placements) : courseRegions(library.graph.notes, library.placements, course.code)),
+    [library.graph, library.placements, ownNotes, course],
+  );
+  /** The view drawn now, and the sections its notes were in when it was drawn. */
+  const shown = useRef<{ key: string; sections: Map<string, string> } | null>(null);
+  const viewKeyRef = useRef(viewKey);
+  viewKeyRef.current = viewKey;
+  const courseRef = useRef(course);
+  courseRef.current = course;
   /** The settings now, for the effects that must not run again when only a setting changes. */
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -87,33 +130,50 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot }: Props) 
         onSelect: (id) => pressRef.current(id),
         onRegion: (kind, key) => regionRef.current(kind, key),
         onCameraMove: (camera) => {
-          remembered.camera = camera;
+          const key = shown.current?.key;
+          const view = key === undefined ? undefined : remembered.get(key);
+          if (view !== undefined) view.camera = camera;
         },
       },
-      remembered.camera,
+      remembered.get(viewKeyRef.current)?.camera ?? null,
     );
     rendererRef.current = renderer;
     return () => {
-      remembered.places = renderer.getPlaces();
-      remembered.camera = renderer.getCamera();
+      if (shown.current !== null) remembered.set(shown.current.key, { places: renderer.getPlaces(), camera: renderer.getCamera(), sections: shown.current.sections });
       renderer.destroy();
       rendererRef.current = null;
     };
   }, []);
 
-  // The dots and lines: placed once per graph, from where they were if the graph is the same.
+  // The dots and lines: placed once per graph, from where they were if the graph is the same. A switch between the whole Library and a
+  // course keeps where the view being left was, and puts the other back where it was left. A note whose sections changed since is
+  // placed afresh (the layout would otherwise keep every remembered place and not move at all).
   useEffect(() => {
     const renderer = rendererRef.current;
     if (renderer === null) return;
+    const before = shown.current;
+    if (before !== null && before.key !== viewKey) remembered.set(before.key, { places: renderer.getPlaces(), camera: renderer.getCamera(), sections: before.sections });
+    const switching = before === null || before.key !== viewKey;
+    const saved = switching ? remembered.get(viewKey) : { places: renderer.getPlaces(), camera: null, sections: before.sections };
+    const sections = sectionsByNote(regions);
+    const places = new Map([...(saved?.places ?? [])].filter(([id]) => saved?.sections.get(id) === undefined || saved.sections.get(id) === sections.get(id)));
     const dots = drawn.dots.map((d) => ({ ...d })); // the simulation changes these objects
-    const current = renderer.getPlaces();
     const forces = forcesOf(settingsRef.current);
-    layOut(dots, drawn.lines, current.size > 0 ? current : remembered.places, { forces, regions });
+    layOut(dots, drawn.lines, places, { forces, regions });
     appliedForces.current = forces;
     renderer.setForces(forces, false);
     renderer.setDisplay(settingsRef.current);
     renderer.setData({ dots, lines: drawn.lines, regions });
-  }, [drawn, regions]);
+    shown.current = { key: viewKey, sections };
+    remembered.set(viewKey, { places: renderer.getPlaces(), camera: saved?.camera ?? null, sections });
+    if (!switching || before === null) return;
+    // A course's own graph opens where it was left, or framed whole. Back on the whole Library, the view goes to the course on the
+    // courses' side, so the user sees where it sits among the others; with no course there, the whole Library is framed.
+    renderer.setCamera(saved?.camera ?? null);
+    const open = courseRef.current;
+    if (viewKey === ALL && open !== null) renderer.zoomToRegion("course", open.code);
+    else if (viewKey === ALL) renderer.fit();
+  }, [drawn, regions, viewKey]);
 
   // A setting changed: the forces move the layout, the display settings redraw it.
   useEffect(() => {
@@ -177,6 +237,16 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot }: Props) 
     <div className="graph">
       <div className="graph-stage">
         <canvas ref={canvasRef} className="graph-canvas" aria-label="Graph of your notes. The courses' side lists every note for the keyboard." />
+        {course !== null && courseNotes !== null && (
+          <div className="lib-sides graph-view" role="group" aria-label="Courses the graph shows">
+            <button type="button" aria-pressed={whole} onClick={() => onWhole(true)}>
+              All courses
+            </button>
+            <button type="button" aria-pressed={!whole} title={course.name} onClick={() => onWhole(false)}>
+              <span className="graph-view-name">{course.name}</span>
+            </button>
+          </div>
+        )}
         <div className="graph-controls">
           <div className="graph-zoom">
             <button type="button" className="tool" aria-label="Zoom out" onClick={() => rendererRef.current?.zoomBy(1 / 1.4)}>
@@ -197,7 +267,7 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot }: Props) 
           </p>
         )}
         <div className="graph-foot">
-          <Key shells={library.graph.notes.filter((n) => n.shell === true).length} regions={regions.sections.length} />
+          <Key shells={drawn.dots.filter((d) => d.shell === true).length} regions={regions.sections.length} shared={drawn.dots.some((d) => d.shared === true)} />
           {foot}
         </div>
       </div>
@@ -222,7 +292,7 @@ function keyStartsOpen(): boolean {
  * Each entry is a name of one or two words; the sentence that explains it is its tooltip. `shells` is how many notes are not written
  * yet; `regions` how many sections are shaded.
  */
-function Key({ shells, regions }: { shells: number; regions: number }) {
+function Key({ shells, regions, shared }: { shells: number; regions: number; shared: boolean }) {
   const [open, setOpen] = useState(keyStartsOpen);
   const flip = (): void => {
     setOpen(!open);
@@ -281,6 +351,16 @@ function Key({ shells, regions }: { shells: number; regions: number }) {
             <li title="A shaded area holds the notes of one section of a course, which is named over it. A course's sections share a colour. Click a name to zoom to it.">
               <i className="swatch regions" aria-hidden="true" />
               Section
+            </li>
+          )}
+          {shared && (
+            <li title="A note more than one course holds. It is one note, with one memory, in each of its courses.">
+              {/* A dot as large as the key's other dots, with the graph's two arcs at its upper left and lower right. */}
+              <svg viewBox="0 -1 28 18" aria-hidden="true">
+                <circle cx="14" cy="8" r="5.5" fill="var(--graph-never)" />
+                <path d="M6.35 5.66 A8 8 0 0 1 11.66 0.35 M21.65 10.34 A8 8 0 0 1 16.34 15.65" fill="none" stroke="var(--graph-label)" strokeOpacity="0.6" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+              Shared
             </li>
           )}
           {shells > 0 && (

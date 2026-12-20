@@ -15,7 +15,7 @@ import type { NoteStore } from "../notes/store.ts";
 import { ConversationRunner } from "../review/conversation.ts";
 import type { LadderNext, PracticeFacts, PracticeSource } from "../review/practice-seam.ts";
 import { reteachById, reteachOf, unitViews } from "../review/reteach.ts";
-import { assessmentOf, assessmentText, latestAssessment, saveReply, teachMeNow as endConversationNow, turnView, turnsOf } from "../review/probe.ts";
+import { assessmentOf, assessmentsAbout, assessmentText, saveReply, teachMeNow as endConversationNow, turnView, turnsOf } from "../review/probe.ts";
 import type { PastAssessment } from "../../shared/review.ts";
 import { sittingById } from "../review/sittings.ts";
 import { studyDayOf } from "../study-day.ts";
@@ -46,7 +46,7 @@ const RUNG_LINE: Record<string, string> = { plain: "plain", varied: "varied", ha
 function earlierSkills(db: StudyDb, entry: EntryRow): { key: string; title: string; rungs: string[] }[] {
   return entriesOf(db, entry.subject ?? "")
     .filter((e) => e.kind === "skill" && e.id !== entry.id && (entry.kind === "capstone" || e.position < entry.position))
-    .map((e) => ({ key: e.key, title: e.title, rungs: rungsOf(db, e.id).map((r) => r.kind) }));
+    .map((e) => ({ key: e.key, title: e.title, rungs: rungsOf(db, e.sameAs ?? e.id).map((r) => r.kind) }));
 }
 
 /** The concepts an entry is about: a skill's own, or the skills a capstone needs (the ones with notes). */
@@ -475,7 +475,14 @@ function stepWords(step: LadderNext, entry: EntryRow, top: number, weak: readonl
  * (Review's and Practice's are one record); for a capstone, which has no concept, the latest assessment of a conversation about it.
  */
 export function latestEntryAssessment(db: StudyDb, entry: Pick<EntryRow, "id" | "noteId">): PastAssessment | undefined {
-  if (entry.noteId !== null) return latestAssessment(db, entry.noteId);
+  if (entry.noteId !== null) {
+    // Review's assessments belong to the note. A Practice assessment belongs to the performance being practised.
+    const rows = assessmentsAbout(db, entry.noteId);
+    const other = db.prepare("SELECT 1 FROM practice_conversations WHERE session_id = ? AND entry_id <> ?");
+    const latest = rows.find((a) => !other.get(a.sessionId, entry.id));
+    if (!latest) return undefined;
+    return { date: latest.studyDay, text: rows.filter((a) => a.sessionId === latest.sessionId).map(assessmentText).join("\n") };
+  }
   const row = db.prepare("SELECT session_id FROM practice_conversations WHERE entry_id = ? AND step IS NOT NULL ORDER BY id DESC LIMIT 1").get(entry.id) as { session_id: number } | undefined;
   const found = row === undefined ? [] : assessmentOf(db, row.session_id);
   const first = found[0];

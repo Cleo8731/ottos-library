@@ -12,10 +12,10 @@ import { GOAL_LEVELS, PRIORITIES, type Priority } from "../../shared/review.ts";
 import { courseSections } from "../librarian/sections.ts";
 import { ALL_OF_IT, scopeProblem, type SubjectScope } from "../../shared/goal-scope.ts";
 import { isGoalKind, type AfterDateGoal, type ConceptSkip, type GoalChange, type GoalFields, type GoalsPage, type NewGoalInput } from "../../shared/goals.ts";
-import { goalsCovering, readGoals, readStudyTime, readSubjects, type GoalSetting } from "./inputs.ts";
+import { readGoals, readStudyTime, readSubjects, type GoalSetting } from "./inputs.ts";
 import { dropScopes, writeScope } from "./scope.ts";
 import { unlinkGoal } from "../timetable/store.ts";
-import { baseTarget, effectiveTarget, skipOffset, subjectTarget } from "./targets.ts";
+import { loadConceptInfos, reviewTarget, targetInputs } from "./schedule.ts";
 
 export class GoalsRefused extends Error {}
 
@@ -339,20 +339,13 @@ function checkMinutes(minutes: unknown): asserts minutes is number {
 
 // ---- A concept's skip (RD-57) ---------------------------------------------------------
 
-/**
- * A skipped concept's target now and what "Back to normal schedule" returns it to, for its note page; null when the
- * concept has no skip, or its subject is not scheduled. The note's subject is the prefix of its id.
- */
+/** What the note page and the quiz corner show for a skip on the shared Review record. */
+export function skipOf(target: ReturnType<typeof reviewTarget>): ConceptSkip | null {
+  if (target === null || target.offset <= 0) return null;
+  return { subjectName: target.course.name, target: target.target, normalTarget: target.base, liftedByGoal: target.liftedBy !== null };
+}
+
 export function conceptSkip(db: StudyDb, noteId: string, today: string): ConceptSkip | null {
-  const offset = skipOffset(db, noteId);
-  if (offset <= 0) return null;
-  const code = noteId.replace(/-\d+$/, "");
-  const subject = readSubjects(db).find((s) => s.code === code);
-  if (subject === undefined) return null;
-  // The concept's plan key in its subject: a goal that covers only part of the subject lifts the concept only when it ticks it (PD-41).
-  const row = db.prepare("SELECT key FROM plan_concepts WHERE subject_code = ? AND note_id = ?").get(code, noteId) as { key: string } | undefined;
-  const normal = baseTarget(subject.priority, goalsCovering(readGoals(db), code, row === undefined ? null : [row.key], today));
-  if (normal === null) return null;
-  const own = subjectTarget(subject.priority);
-  return { subjectName: subject.name, target: effectiveTarget(normal, offset), normalTarget: normal, liftedByGoal: own !== null && normal > own };
+  const info = loadConceptInfos(db, noteId).get(noteId);
+  return info === undefined ? null : skipOf(reviewTarget(targetInputs(db, today), info));
 }

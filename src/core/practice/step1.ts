@@ -14,8 +14,10 @@ import { RECIPE_BLOCKS } from "./recipe-blocks.ts";
 import { PageReads, step1Shape } from "./shapes.ts";
 import type { IndexRow } from "./files-store.ts";
 import type { CourseConcept, PracticeSettings } from "./store.ts";
+import { otherSkills, type SkillEvidence } from "./overlap.ts";
 
 export interface Step1Input {
+  others?: ReadonlyMap<string, readonly SkillEvidence[]>;
   learner: LearnerContext;
   subject: LearnerSubject;
   /** The course's concepts that are still part of it, in teaching order (every depth). */
@@ -42,6 +44,11 @@ export const PRACTICE_SYSTEM = `You are the practice planner of a personal study
 ${RECIPE_BLOCKS}
 
 A subject never uses one mode for all its items. Pick, for every Apply concept, the recipe that fits that skill: the workspaces and checks its items use, with a one-line reason. The learner may change any recipe afterwards.
+
+Name the performance of every skill in a short action phrase, for example "Prove termination with an invariant" or "Implement a bounded search in C++". When another course has Practice on that note, compare every candidate and give one match:
+- same: the same givens, product, required method, correctness bar, level of proof and language where language matters. Each ladder's top demand must satisfy the other course. Notation and examples may differ. Propose that entry's id to share progress. Still give a complete recipe in case the learner chooses separate practice.
+- related: another performance has some demands in common but this course asks for new work. Give the most relevant entry's id so real passes can inform a starting suggestion on a separate ladder. In match.weak name only findings about demands this skill also tests. Leave out language or proof issues unique to that other skill.
+- different: the work is independent. Leave entry null. Writing a C++ implementation and proving an algorithm correct are different. Never equate skills from a shared title, note or rung number.
 
 How you work:
 1. Read the course's concepts in the request. Plan a recipe for every Apply concept, and only for those.
@@ -91,6 +98,7 @@ export function step1Prompt(input: Step1Input): string {
     const prereq = c.entry.prerequisites.length === 0 ? "" : ` Builds on: ${c.entry.prerequisites.join(", ")}.`;
     const insight = c.entry.keyInsight === undefined || c.entry.keyInsight.trim() === "" ? "" : ` Key insight: ${c.entry.keyInsight.trim()}`;
     lines.push(`- ${c.key}: ${c.title} [${c.depth === "Apply" ? "APPLY" : c.depth}] ${c.entry.idea}${insight}${prereq}`);
+    for (const other of input.others?.get(c.key) ?? []) lines.push(`  Practice in another course for ${c.key}: ${JSON.stringify(other)}`);
   }
   lines.push("");
   if (input.fileIndex.length === 0) {
@@ -119,12 +127,14 @@ export function step1Prompt(input: Step1Input): string {
  */
 export async function runStep1(deps: Step1Deps, input: Step1Input): Promise<CallResult<PracticePlanAnswer>> {
   const reads = new PageReads();
+  const others = input.others ?? otherSkills(deps.call.db, input.subject.code, input.concepts);
   const code = await openCodeTool({ db: deps.call.db, ...(deps.call.clock === undefined ? {} : { clock: deps.call.clock }), ...(deps.call.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, input.subject.code, "practice_planner");
   const result = await runModelCall(deps.call, {
     job: "practice_planner",
     system: withCodeRules(PRACTICE_SYSTEM, code),
-    prompt: step1Prompt(input),
+    prompt: step1Prompt({ ...input, others }),
     shape: step1Shape({
+      others,
       applyKeys: input.concepts.filter((c) => c.depth === "Apply").map((c) => c.key),
       conceptKeys: new Set(input.concepts.map((c) => c.key)),
       allowed: input.allowed,

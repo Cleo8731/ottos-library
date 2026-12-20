@@ -1761,4 +1761,98 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE part_sets ADD COLUMN source TEXT;
     `,
   },
+  {
+    version: 60,
+    name: "The Library each plan was compared with",
+    sql: `
+      -- Keep the note ids from the planner's index so confirmation can check notes added during or after the call.
+      -- NULL means unknown. Only plans still waiting for confirmation need to compare with the whole Library.
+      ALTER TABLE course_plans ADD COLUMN library_ids TEXT;
+      ALTER TABLE course_more ADD COLUMN library_ids TEXT;
+    `,
+  },
+  {
+    version: 61,
+    name: "What a class covered, what a split carried over and which course a lesson continues",
+    sql: `
+      -- Class coverage belongs to each course, even if another course started the note first. The timetable
+      -- fills in the other courses when it checks their pace. Marks already keep their own course and time.
+      ALTER TABLE plan_concepts ADD COLUMN class_day TEXT;
+      UPDATE plan_concepts SET class_day = (SELECT study_day FROM concept_starts cs WHERE cs.note_id = plan_concepts.note_id AND how = 'class')
+        WHERE status IN ('done', 'existing') AND subject_code IN (SELECT code FROM subjects WHERE in_class = 1);
+
+      -- A split inherits the older note's knowledge at the time of the split. A start kept solely by
+      -- the learner's work also needs a depth once its last mark or class has gone.
+      ALTER TABLE concept_starts ADD COLUMN known_depth TEXT;
+      ALTER TABLE concept_starts ADD COLUMN known_course TEXT;
+      -- For an existing split use the older note's lesson as of the split, falling back
+      -- to its original course's depth when there was no recorded lesson.
+      UPDATE concept_starts AS cs SET (known_course, known_depth) = (
+        SELECT COALESCE(l.course, old.subject_code), COALESCE(l.depth, old.depth)
+        FROM plan_concepts split JOIN plan_concepts old ON old.note_id = json_extract(split.entry, '$.splitFrom')
+        LEFT JOIN lessons l ON l.note_id = old.note_id AND l.state = 'finished' AND l.finished_at <= cs.started_at AND l.depth IS NOT NULL
+        WHERE split.note_id = cs.note_id AND old.status <> 'dropped'
+        ORDER BY l.finished_at DESC, old.position LIMIT 1
+      ) WHERE how = 'split';
+
+      -- The course being followed can differ from the course a lesson was written for. NULL keeps the
+      -- usual course for a lesson opened without one. Keep the starting depth of an untried Deeper lesson
+      -- so a new mark can change what the Teacher builds on.
+      ALTER TABLE lessons ADD COLUMN opened_from TEXT;
+      ALTER TABLE lessons ADD COLUMN deeper_from TEXT;
+      UPDATE lessons AS next SET deeper_from = (
+        SELECT depth FROM lessons earlier WHERE earlier.note_id = next.note_id
+          AND earlier.state = 'finished' AND earlier.finished_at <= next.written_at
+        ORDER BY earlier.finished_at DESC LIMIT 1
+      ) WHERE state = 'written';
+    `,
+  },
+  {
+    version: 62,
+    name: "Practice shared by courses that ask for the same skill",
+    sql: `
+      -- Keep a course's own concept key for goals and capstones. Only a confirmed match follows another entry's
+      -- ladder, attempts and upkeep. Related skills keep their own ladder and may use the other's passes for placement.
+      -- Existing entries keep all their work and stay independent until the learner confirms a match.
+      ALTER TABLE practice_entries ADD COLUMN same_as INTEGER REFERENCES practice_entries (id);
+      ALTER TABLE practice_entries ADD COLUMN related_to INTEGER REFERENCES practice_entries (id);
+      ALTER TABLE practice_entries ADD COLUMN performance TEXT;
+      CREATE INDEX practice_entries_by_progress ON practice_entries (same_as);
+
+      -- Each item already keeps its actual demand and checks. Keep the revision too so a new ladder gets
+      -- its own slots, and the height at the time so replay uses the top the learner was working towards.
+      -- Earlier items belong to revision zero. Where known, their writer's input supplies the original height.
+      ALTER TABLE practice_entries ADD COLUMN ladder_revision INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE practice_items ADD COLUMN ladder_revision INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE practice_items ADD COLUMN ladder_top INTEGER;
+      ALTER TABLE practice_word ADD COLUMN ladder_top INTEGER;
+      UPDATE practice_items SET ladder_top = json_extract(input, '$.entry.rungCount') WHERE input IS NOT NULL;
+    `,
+  },
+  {
+    version: 63,
+    name: "Each course keeps its own section for a shared note",
+    sql: `
+      -- Keep the section on the course's lens. A split inserts lenses in older courses whose approved plans never named
+      -- the general note. Learn, the graph, goals, Studied before and Practice all need its place in each course.
+      ALTER TABLE plan_concepts ADD COLUMN section TEXT;
+
+      -- Use both the first plan and later approved material. Recommended additions without a section keep NULL.
+      WITH approved AS (
+        SELECT subject_code, plan FROM course_plans WHERE status = 'approved'
+        UNION ALL
+        SELECT subject_code, plan FROM course_more WHERE status = 'approved'
+      )
+      UPDATE plan_concepts AS lens SET section = json_extract(s.value, '$.title')
+      FROM approved AS p, json_each(p.plan, '$.sections') AS s, json_each(s.value, '$.concepts') AS c
+      WHERE lens.subject_code = p.subject_code AND lens.key = json_extract(c.value, '$.key');
+
+      -- The writing row records which older note was split. Follow that id into each older course so its lens inherits
+      -- the section of its own older note, even when the two courses use different keys or section names.
+      UPDATE plan_concepts AS lens SET section = older.section
+      FROM plan_concepts AS writer JOIN plan_concepts AS older ON older.note_id = json_extract(writer.entry, '$.splitFrom')
+      WHERE lens.note_id = writer.note_id AND lens.subject_code = older.subject_code
+        AND lens.subject_code <> writer.subject_code AND lens.status = 'existing' AND lens.section IS NULL;
+    `,
+  },
 ];

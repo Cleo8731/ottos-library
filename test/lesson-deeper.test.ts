@@ -6,11 +6,15 @@ import assert from "node:assert/strict";
 import { NoteStore } from "../src/core/notes/store.ts";
 import { LessonService, deeperOwed } from "../src/core/teach/lessons.ts";
 import { learnOutline, lessonHistory } from "../src/core/teach/outline.ts";
+import { markConceptStudied } from "../src/core/librarian/studied.ts";
+import { startClassNotes } from "../src/core/librarian/in-class.ts";
+import { insertEntry as insertTopic, setTimetable } from "../src/core/timetable/store.ts";
+import { homeLessons, nextOfEachCourse } from "../src/shared/learn-next.ts";
 import { libraryLayout, libraryLines } from "../src/core/librarian/library-index.ts";
 import type { StudyDb } from "../src/core/db.ts";
 import type { Depth } from "../src/shared/courses.ts";
 import { questionsOf, type Answers, type Lesson } from "../src/shared/lesson.ts";
-import { goodLesson, scriptedTeacher, writeFixtureNotes } from "./helpers/lesson-fixtures.ts";
+import { goodLesson, scriptedTeacher, simpleLesson, writeFixtureNotes } from "./helpers/lesson-fixtures.ts";
 import type { FakeQuery } from "./helpers/fake-query.ts";
 import { tempStudy, type TempStudy } from "./helpers/temp.ts";
 
@@ -145,6 +149,9 @@ test("the lesson that goes deeper is written for the asking course with the earl
 
     // History keeps both lessons, each in the course it was written for.
     const history = lessonHistory(db, s.store);
+    const outline = learnOutline(db, s.store, s.service.list());
+    const versions = outline.courses.map((course) => course.chapters.flatMap((ch) => ch.sections.flatMap((x) => x.lessons)).find((l) => l.id === "cd-05")?.finished?.lessonId);
+    assert.deepEqual(versions, [first, opened.view.lessonId], "Revisit opens the version that served each course");
     assert.deepEqual(
       history.map((h) => [h.id, h.course, h.chapter]),
       [
@@ -152,6 +159,151 @@ test("the lesson that goes deeper is written for the asking course with the earl
         [first, "Coding", "Arrays"],
       ],
     );
+  } finally {
+    s.study.dispose();
+  }
+});
+
+test("a Deeper lesson builds on a tick even if a full lesson had already been written ahead", async () => {
+  const teacher = scriptedTeacher([goodLesson(), goodLesson()]);
+  const s = await setup("Apply", teacher);
+  try {
+    assert.ok((await s.service.write("cd-05")).ok);
+    markConceptStudied(s.study.db, "cd", "k5", true, () => NOW);
+    const entry = s.service.list().entries.find((e) => e.id === "cd-05");
+    assert.deepEqual(entry?.deeper, { from: "Understand", fromCourse: "Coding", to: "Apply" });
+    assert.equal(entry?.status, "none");
+    const opened = await s.service.open("cd-05", "al");
+    assert.ok(opened.ok);
+    const prompt = teacher.seen[1]?.prompt ?? "";
+    assert.match(prompt, /Studied before at Understand in Coding.*Apply, the depth Algorithms needs/);
+    assert.match(prompt, /Do not refer to a previous lesson/);
+    assert.doesNotMatch(prompt, /has finished a lesson|The earlier lesson, as the user saw it/);
+    assert.ok(s.service.saveAnswers(opened.view.lessonId, idk(opened.view.lesson)));
+    assert.ok(s.service.finish(opened.view.lessonId).ok);
+    assert.equal(deeperOwed(s.study.db).size, 0);
+  } finally {
+    s.study.dispose();
+  }
+});
+
+test("a course chosen in the outline stays with an unfinished shared lesson, Home, the next lesson and the ladder offer", async () => {
+  const s = await setup("Apply");
+  try {
+    const db = s.study.db;
+    const service = new LessonService({
+      db, studyDir: s.study.dir, notes: s.store, clock: () => NOW, tempRoot: s.study.dir,
+      query: scriptedTeacher([goodLesson()]), ladderOffer: (subject) => ({ subject, section: "Basics" }),
+    });
+    const outline = learnOutline(db, s.store, service.list());
+    const picked = outline.courses[0]?.chapters[0]?.sections[0]?.lessons[1]?.entry;
+    assert.equal(picked?.courseCode, "cd");
+    const opened = await service.open(picked.id, picked.courseCode);
+    assert.ok(opened.ok);
+    assert.equal(opened.view.lesson.subject, "Algorithms");
+    assert.equal(opened.view.depth, "Apply");
+    assert.equal(opened.view.courseCode, "cd");
+    service.saveAnswers(opened.view.lessonId, idk(opened.view.lesson));
+    const home = homeLessons(service.list().entries);
+    assert.deepEqual(home.filter((e) => e.status === "in_progress").map((e) => [e.id, e.courseCode, e.subject]), [["cd-05", "cd", "Coding"]]);
+    const resumed = await service.open("cd-05");
+    assert.ok(resumed.ok);
+    assert.equal(resumed.view.courseCode, "cd");
+    const done = service.finish(resumed.view.lessonId);
+    assert.ok(done.ok);
+    assert.equal(done.courseCode, "cd");
+    assert.equal(done.course, "Coding");
+    assert.equal(done.next?.id, "cd-01");
+    assert.equal(done.ladders?.subject, "cd");
+    const history = lessonHistory(db, s.store);
+    assert.equal(history.length, 1);
+    assert.equal(history[0]?.courseCode, "al");
+    assert.deepEqual(history[0]?.alsoServed, ["cd"]);
+  } finally {
+    s.study.dispose();
+  }
+});
+
+test("a second course can continue a lesson supplied and written by the first course", async () => {
+  const s = await setup("Recognize", scriptedTeacher([goodLesson()]));
+  try {
+    const db = s.study.db;
+    concept(db, "al", "a2", "cd-09", 2, "Halving", "Understand");
+    markConceptStudied(db, "cd", "k1", true, () => NOW);
+    const next = nextOfEachCourse(s.service.list().entries);
+    assert.deepEqual(next.filter((e) => e.id === "cd-05").map((e) => e.courseCode).sort(), ["al", "cd"]);
+    const opened = await s.service.open("cd-05", "al");
+    assert.ok(opened.ok);
+    assert.equal(opened.view.lesson.subject, "Coding");
+    s.service.saveAnswers(opened.view.lessonId, idk(opened.view.lesson));
+    const home = homeLessons(s.service.list().entries);
+    assert.equal(home.find((e) => e.status === "in_progress")?.subject, "Algorithms");
+    const done = s.service.finish(opened.view.lessonId);
+    assert.ok(done.ok);
+    assert.equal(done.course, "Algorithms");
+    assert.equal(done.next?.id, "cd-09");
+  } finally {
+    s.study.dispose();
+  }
+});
+
+test("Next and Home follow a far prerequisite across courses, then continue in the course that needed it", async () => {
+  const s = await setup("Apply", scriptedTeacher([simpleLesson()]));
+  try {
+    const db = s.study.db;
+    db.prepare("UPDATE plan_concepts SET position = 50 WHERE key = 'k1'").run();
+    const next = () => nextOfEachCourse(s.service.list().entries).find((e) => e.courseCode === "al");
+    const first = next();
+    assert.equal(first?.id, "cd-01");
+    assert.deepEqual(first.neededFor, { id: "cd-05", title: "Binary search" });
+    assert.equal(homeLessons(s.service.list().entries).find((e) => e.courseCode === "al")?.id, first.id);
+    const opened = await s.service.open(first.id, first.courseCode);
+    assert.ok(opened.ok);
+    s.service.saveAnswers(opened.view.lessonId, idk(opened.view.lesson));
+    assert.equal(s.service.list().entries[0]?.subject, "Algorithms");
+    const done = s.service.finish(opened.view.lessonId);
+    assert.ok(done.ok);
+    assert.equal(done.courseCode, "al");
+    assert.equal(done.next?.id, "cd-05");
+    assert.equal(next()?.id, "cd-05");
+  } finally {
+    s.study.dispose();
+  }
+});
+
+test("an unwritten prerequisite follows the other course's writing row, through a reused plan key", async () => {
+  const s = await setup("Apply");
+  try {
+    const db = s.study.db;
+    concept(db, "cd", "k8", "cd-08", 55, "Ranges", "Understand");
+    db.prepare("UPDATE plan_concepts SET status = 'shell' WHERE key = 'k8'").run();
+    concept(db, "al", "reuse", "cd-08", 6, "Ranges", "Understand");
+    db.prepare("UPDATE plan_concepts SET entry = ? WHERE key = 'a1'").run(JSON.stringify({ prerequisites: ["reuse"] }));
+    markConceptStudied(db, "cd", "k1", true, () => NOW);
+    const first = nextOfEachCourse(s.service.list().entries).find((e) => e.courseCode === "al");
+    assert.equal(first?.id, "cd-08");
+    assert.equal(first.neededFor?.id, "cd-05");
+    assert.deepEqual(first.noteToWrite, { subject: "cd", key: "k8", status: "shell" });
+  } finally {
+    s.study.dispose();
+  }
+});
+
+test("a future class topic leaves a taught course's lesson on Next", async () => {
+  const s = await setup("Apply");
+  try {
+    const db = s.study.db;
+    db.prepare("UPDATE subjects SET mode = 'course', in_class = 1 WHERE code = 'al'").run();
+    setTimetable(db, "al", { state: "read", own: true });
+    insertTopic(db, "al", { kind: "topic", title: "Ranges", date: "2026-12-24", concepts: ["a1"] });
+    assert.deepEqual(startClassNotes(db, () => NOW), []);
+    markConceptStudied(db, "cd", "k1", true, () => NOW);
+    const list = s.service.list();
+    const next = nextOfEachCourse(list.entries);
+    assert.equal(next.find((e) => e.courseCode === "cd")?.id, "cd-05");
+    assert.equal(next.find((e) => e.courseCode === "al"), undefined);
+    const outline = learnOutline(db, s.store, list);
+    assert.equal(outline.courses[1]?.chapters[0]?.sections[0]?.lessons[0]?.entry?.waitsForClass, "Ranges");
   } finally {
     s.study.dispose();
   }

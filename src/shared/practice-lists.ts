@@ -359,7 +359,7 @@ export interface PracticeWaitingRow {
    */
   waitsFor: "lesson" | "note" | "skills" | "class";
   /** For "class": the timetable's topic the class has not covered yet, with the day it counts as covered. Null otherwise. */
-  topic: { id: number; title: string; day: string } | null;
+  topic: { subject: string; id: number; title: string; day: string } | null;
   /** A capstone's skills that are not mastered yet, by title; empty for a skill. */
   needs: string[];
 }

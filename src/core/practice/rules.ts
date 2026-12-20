@@ -23,7 +23,7 @@ import { dayNumber } from "../review/days.ts";
 import { afterRating, recallOn, startMemory, type ConceptMemory, type Rating } from "../review/memory.ts";
 import type { WeakNaming } from "../../shared/practice-item.ts";
 import { attemptById, attemptsOf, insertAttempt, insertWord, itemById, markWordUndone, setAttemptAfter, setAttemptChoice, setAttemptWeak, setItemSpare, setItemState, unstart, waitingItem, withdrawWaiting, wordById, type CountedAs } from "./items.ts";
-import { allEntries, entryByKey, entryById, patchEntry, rungsOf, skillOpening, type EntryRow, type TwoPass } from "./store.ts";
+import { allEntries, entryByKey, entryById, patchEntry, rungsOf, skillOpening, workByKey, type EntryRow, type TwoPass } from "./store.ts";
 import { currentPracticeFit } from "./theta.ts";
 import { memoryFromClimb } from "./upkeep.ts";
 import { topRung } from "./ladder.ts";
@@ -74,15 +74,30 @@ export function syncNew(deps: RulesDeps): number[] {
   const { db } = deps;
   const clock = deps.clock ?? systemClock;
   const today = studyDayOf(clock());
-  const waiting = allEntries(db).filter((e) => e.phase === "new" && e.joinedNewDay === null);
+  const entries = allEntries(db);
+  const waiting = entries.filter((e) => e.phase === "new" && e.joinedNewDay === null);
   if (waiting.length === 0) return [];
   const opening = skillOpening(db);
-  const phaseOf = new Map(allEntries(db).map((e) => [`${e.subject}\u0000${e.key}`, e.phase]));
+  const byKey = workByKey(entries);
+  // A note can be shared before it has any Practice at all. Its first skill still joins on the Apply lesson's day.
+  const firstSkill = new Map<string, number>();
+  for (const e of entries) {
+    if (e.noteId !== null) firstSkill.set(e.noteId, Math.min(firstSkill.get(e.noteId) ?? e.id, e.id));
+  }
   const joined: number[] = [];
   for (const e of waiting) {
     let day: string | null = null;
-    if (e.kind === "skill") day = e.noteId === null || e.subject === null ? null : opening(e.subject, e.noteId);
-    else if (e.needs.length > 0 && e.needs.every((k) => phaseOf.get(`${e.subject}\u0000${k}`) === "mastered")) day = today;
+    if (e.kind === "skill" && e.noteId !== null) {
+      for (const course of e.courses) {
+        if (course.subject === null) continue;
+        const opened = opening(course.subject, e.noteId);
+        if (opened === null) continue;
+        // A second course can add a skill long after the note was taught. It first became available with that course.
+        const created = course.id === firstSkill.get(e.noteId) ? opened : studyDayOf(new Date(course.createdAt));
+        const available = opened > created ? opened : created;
+        if (day === null || available < day) day = available;
+      }
+    } else if (e.needs.length > 0 && e.needs.every((k) => byKey(e.subject, k)?.phase === "mastered")) day = today;
     if (day === null) continue;
     patchEntry(db, e.id, { joinedNewDay: day });
     joined.push(e.id);
@@ -91,7 +106,7 @@ export function syncNew(deps: RulesDeps): number[] {
 }
 
 /** True when the entry is on one of the three lists: it has joined New, or it has been tried. */
-export const isListed = (e: Pick<EntryRow, "phase" | "joinedNewDay">): boolean => e.phase !== "new" || e.joinedNewDay !== null;
+export const isListed = (e: Pick<EntryRow, "phase" | "joinedNewDay" | "sameAs">): boolean => e.sameAs === null && (e.phase !== "new" || e.joinedNewDay !== null);
 
 // ---- A result ---------------------------------------------------------------------------------------------
 
@@ -306,7 +321,7 @@ function nameWeak(deps: RulesDeps, subject: string, attemptId: number, naming: r
   const rewrite: number[] = [];
   for (const w of naming) {
     const skill = entryByKey(db, subject, w.key);
-    if (skill === null || skill.kind !== "skill" || named.some((n) => n.key === skill.key)) continue;
+    if (skill === null || skill.kind !== "skill" || named.some((n) => n.key === w.key || n.entryId === skill.id)) continue;
     const rung = Math.min(Math.max(1, Math.round(w.rung)), Math.max(1, topRung(rungsOf(db, skill.id))));
     const listed = isListed(skill);
     const findingId = listed ? insertWeak(db, { entryId: skill.id, attemptId, rung, why: w.why }, deps.clock) : null;
@@ -314,7 +329,7 @@ function nameWeak(deps: RulesDeps, subject: string, attemptId: number, naming: r
       withdrawWaiting(db, skill.id, "a capstone found this skill weak", false);
       rewrite.push(skill.id);
     }
-    named.push({ key: skill.key, title: skill.title, rung, why: w.why, entryId: listed ? skill.id : null, findingId });
+    named.push({ key: w.key, title: skill.title, rung, why: w.why, entryId: listed ? skill.id : null, findingId });
   }
   if (named.length > 0) setAttemptWeak(db, attemptId, named);
   return rewrite;

@@ -6,9 +6,10 @@
 // progress, not New. Any other entry stays in New until it joins, on its starting rung. An entry planned before starts were suggested has
 // no suggestion, and starts as it did: on rung 1, or on the middle rung when studied before.
 import type { StudyDb } from "../db.ts";
+import { studiedTimes } from "../librarian/marks.ts";
 import { withdrawUnstarted } from "./items.ts";
 import { topRung } from "./ladder.ts";
-import { entryById, patchEntry, rungsOf, type EntryRow } from "./store.ts";
+import { entryById, patchEntry, rungsOf, skillOpening, type EntryRow } from "./store.ts";
 
 /** The rung a skill studied before starts on at the least: the middle rung, so the plain first rungs are skipped. */
 export const studiedStartRung = (top: number): number => Math.max(1, Math.ceil(top / 2));
@@ -30,10 +31,12 @@ export function effectiveStart(entry: StartFields, top: number, studied: boolean
   return entry.startChosen === null ? suggestedStart(entry, top, studied) : within(entry.startChosen, top);
 }
 
-/** True when the entry is a skill whose concept was started by a "studied before" mark. */
-export function isStudied(db: StudyDb, entry: Pick<EntryRow, "kind" | "noteId">): boolean {
-  if (entry.kind !== "skill" || entry.noteId === null) return false;
-  return db.prepare("SELECT 1 FROM concept_starts WHERE note_id = ? AND how = 'studied'").get(entry.noteId) !== undefined;
+/** A tick lifts only its own course's skill. A replay counts it only if it predates the first result. */
+export function isStudied(db: StudyDb, entry: Pick<EntryRow, "kind" | "noteId" | "subject">, by?: string): boolean {
+  if (entry.kind !== "skill" || entry.noteId === null || entry.subject === null) return false;
+  const at = studiedTimes(db, entry.subject, entry.noteId).get(entry.noteId);
+  if (at === undefined || (by !== undefined && at > by)) return false;
+  return db.prepare("SELECT 1 FROM concept_starts WHERE note_id = ?").get(entry.noteId) !== undefined;
 }
 
 /**
@@ -66,4 +69,23 @@ export function placeEntry(db: StudyDb, entryId: number): boolean {
   if (phase === "new" && entry.phase !== "new") db.prepare("UPDATE practice_entries SET joined_new_day = NULL WHERE id = ?").run(entryId);
   if (rung !== entry.rung) withdrawUnstarted(db, entryId, "its starting rung changed");
   return true;
+}
+
+/** Recheck untouched skills after a mark or class changes. A shared note may still be
+ * started, even though the record no longer covers Apply. Keep real work and choices. */
+export function checkSkillStarts(db: StudyDb, noteId?: string): void {
+  const rows = db.prepare(
+    `SELECT id FROM practice_entries WHERE kind = 'skill' AND phase <> 'mastered' AND
+     ${noteId === undefined ? "note_id IN (SELECT note_id FROM plan_concepts WHERE status <> 'dropped' GROUP BY note_id HAVING COUNT(*) > 1)" : "note_id = ?"}`,
+  ).all(...(noteId === undefined ? [] : [noteId])) as { id: number }[];
+  if (rows.length === 0) return;
+  const opening = skillOpening(db, noteId);
+  for (const { id } of rows) {
+    const entry = entryById(db, id);
+    if (entry === null || entry.noteId === null || entry.subject === null || !untouched(db, entry)) continue;
+    placeEntry(db, id);
+    if (entry.joinedNewDay !== null && opening(entry.subject, entry.noteId) === null) {
+      db.prepare("UPDATE practice_entries SET joined_new_day = NULL WHERE id = ?").run(id);
+    }
+  }
 }

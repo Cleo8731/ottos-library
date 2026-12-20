@@ -66,11 +66,11 @@ export function NextLessons({ list, outline, handlers, onOutline }: Props): Reac
                   {next.map((entry) => {
                     const { course, chapter } = where(entry);
                     return (
-                      <tr key={entry.id}>
+                      <tr key={entry.courseCode ?? entry.subject}>
                         <td>{course}</td>
                         <td>{chapter}</td>
                         <td className="learn-lesson-cell">
-                          {entry.title}
+                          <LessonName entry={entry} />
                           <DeeperTag entry={entry} />
                         </td>
                         <td className="learn-act-col">
@@ -89,9 +89,25 @@ export function NextLessons({ list, outline, handlers, onOutline }: Props): Reac
   );
 }
 
+/** An outside prerequisite keeps the destination lesson and its course in view. */
+function LessonName({ entry }: { entry: LearnEntry }): ReactElement {
+  if (entry.neededFor === undefined) return <>{entry.title}</>;
+  const reason = `Needed for ${entry.neededFor.title}`;
+  return (
+    <span className="learn-needed" title={`${entry.title} · ${reason}`}>
+      <span>{entry.title}</span>
+      <span className="learn-caption">{reason}</span>
+    </span>
+  );
+}
+
 /** A lesson's course and chapter, each a link to Course outline there; a concept no course holds has its course's name alone. */
 function lessonPlace(outline: LearnOutline, entry: LearnEntry, onOutline: (at: OutlineAt) => void): { course: ReactElement; chapter: ReactElement | null } {
-  const place = placeOfLesson(outline, entry.id, entry.subject);
+  const place = placeOfLesson(outline, entry.neededFor?.id ?? entry.id, entry.subject);
+  if (entry.courseCode !== undefined && place?.course.code !== entry.courseCode) {
+    const code = entry.courseCode;
+    return { course: <button type="button" className="learn-link" onClick={() => onOutline({ course: code, chapter: null })}>{entry.subject}</button>, chapter: null };
+  }
   if (place === null) return { course: <span>{entry.subject}</span>, chapter: null };
   const { course, chapter } = place;
   return {
@@ -119,7 +135,7 @@ export function LessonCard({ entry, outline, handlers, onOutline, as = "div" }: 
     <Tag className="tray-card learn-item">
       <div className="learn-item-main">
         <p className="learn-row-name">
-          <span className="learn-row-title">{entry.title}</span>
+          <span className="learn-row-title"><LessonName entry={entry} /></span>
           <DeeperTag entry={entry} />
           {entry.startedBy === "studied" && <LessonTags startedBy={entry.startedBy} waitsForClass={null} buildsOn={[]} />}
         </p>

@@ -11,6 +11,8 @@ export type PlanStatus = "queued" | "planning" | "ready" | "approved" | "failed"
 
 export interface PlanRow {
   subject: string;
+  /** The ids in the index given to the planner, or null when unknown. */
+  libraryIds: string[] | null;
   status: PlanStatus;
   plan: CoursePlan | null;
   edits: PlanEdits;
@@ -26,6 +28,7 @@ export interface PlanRow {
 
 interface RawPlan {
   subject_code: string;
+  library_ids: string | null;
   status: PlanStatus;
   plan: string | null;
   edits: string;
@@ -41,6 +44,7 @@ const editsFrom = (json: string): PlanEdits => ({ ...NO_EDITS(), ...(JSON.parse(
 
 const fromRaw = (r: RawPlan): PlanRow => ({
   subject: r.subject_code,
+  libraryIds: r.library_ids === null ? null : (JSON.parse(r.library_ids) as string[]),
   status: r.status,
   plan: r.plan === null ? null : (JSON.parse(r.plan) as CoursePlan),
   edits: editsFrom(r.edits),
@@ -65,6 +69,7 @@ export function planRow(db: StudyDb, subject: string): PlanRow | null {
 
 interface PlanPatch {
   status?: PlanStatus;
+  libraryIds?: string[];
   note?: string | null;
   plan?: CoursePlan | null;
   edits?: PlanEdits;
@@ -88,6 +93,7 @@ function patchRow(db: StudyDb, table: "course_plans" | "course_more", where: { c
     values.push(value);
   };
   if (patch.status !== undefined) add("status", patch.status);
+  if (patch.libraryIds !== undefined) add("library_ids", JSON.stringify(patch.libraryIds));
   if (patch.note !== undefined) add("note", patch.note);
   if (patch.plan !== undefined) add("plan", patch.plan === null ? null : JSON.stringify(patch.plan));
   if (patch.edits !== undefined) add("edits", JSON.stringify(patch.edits));
@@ -122,6 +128,7 @@ export type MoreStatus = "queued" | "planning" | "ready" | "nothing" | "failed" 
 /** The plan for the concepts that pages added to an imported course later bring. */
 export interface MoreRow {
   id: number;
+  libraryIds: string[] | null;
   subject: string;
   status: MoreStatus;
   /** The ids of the pages it reads. */
@@ -138,6 +145,7 @@ export interface MoreRow {
 
 interface RawMore {
   id: number;
+  library_ids: string | null;
   subject_code: string;
   status: MoreStatus;
   pages: string;
@@ -152,6 +160,7 @@ interface RawMore {
 
 const moreFromRaw = (r: RawMore): MoreRow => ({
   id: r.id,
+  libraryIds: r.library_ids === null ? null : (JSON.parse(r.library_ids) as string[]),
   subject: r.subject_code,
   status: r.status,
   pages: JSON.parse(r.pages) as string[],
@@ -170,6 +179,12 @@ type MorePatch = Omit<PlanPatch, "status"> & { status?: MoreStatus };
 export function moreRows(db: StudyDb, subject?: string): MoreRow[] {
   const raw = (subject === undefined ? db.prepare("SELECT * FROM course_more ORDER BY id").all() : db.prepare("SELECT * FROM course_more WHERE subject_code = ? ORDER BY id").all(subject)) as unknown as RawMore[];
   return raw.map(moreFromRaw);
+}
+
+/** A refine of later material can introduce forward links of its own. Every approved part contributes to the writer's waits. */
+export function courseForwardLinks(db: StudyDb, subject: string, plan = planRow(db, subject)?.plan): CoursePlan["forwardLinks"] {
+  const later = db.prepare("SELECT json_extract(plan, '$.forwardLinks') AS links FROM course_more WHERE subject_code = ? AND status = 'approved'").all(subject) as { links: string | null }[];
+  return [...(plan?.forwardLinks ?? []), ...later.flatMap((r) => r.links === null ? [] : JSON.parse(r.links) as CoursePlan["forwardLinks"])];
 }
 
 /** The subject's plan for pages added later that is still open (not yet given its yes, and not dismissed), or null. */
@@ -325,6 +340,8 @@ export interface ConceptRow {
   subject: string;
   key: string;
   noteId: string;
+  /** The course's own section, including for a lens added by a split. Null for a concept outside its sections. */
+  section?: string | null;
   position: number;
   title: string;
   depth: Depth;
@@ -343,6 +360,7 @@ interface RawConcept {
   subject_code: string;
   key: string;
   note_id: string;
+  section: string | null;
   position: number;
   title: string;
   depth: Depth;
@@ -359,6 +377,7 @@ const conceptFromRaw = (r: RawConcept): ConceptRow => ({
   subject: r.subject_code,
   key: r.key,
   noteId: r.note_id,
+  section: r.section,
   position: r.position,
   title: r.title,
   depth: r.depth,
@@ -388,18 +407,17 @@ export function conceptRow(db: StudyDb, subject: string, key: string): ConceptRo
 
 export function insertConcept(db: StudyDb, row: Omit<ConceptRow, "attempts" | "problem" | "urgent" | "asked">, now: Date): void {
   db.prepare(
-    `INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(row.subject, row.key, row.noteId, row.position, row.title, row.depth, row.depthReason, JSON.stringify(row.entry), row.status, timestamp(now));
+    `INSERT INTO plan_concepts (subject_code, key, note_id, section, position, title, depth, depth_reason, entry, status, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(row.subject, row.key, row.noteId, row.section ?? null, row.position, row.title, row.depth, row.depthReason, JSON.stringify(row.entry), row.status, timestamp(now));
 }
 
 /**
- * Puts a row in a course just before the place `position` holds: the rows from that place on move one place later, so the
- * new row is taught right before the one that held it (a lens a split adds to the older course, SN-8).
+ * A split puts the general note in the older note's section and just before it in teaching order (SN-8).
  */
-export function insertConceptBefore(db: StudyDb, row: Omit<ConceptRow, "attempts" | "problem" | "urgent" | "asked">, position: number, now: Date): void {
-  db.prepare("UPDATE plan_concepts SET position = position + 1 WHERE subject_code = ? AND position >= ?").run(row.subject, position);
-  insertConcept(db, { ...row, position }, now);
+export function insertConceptBefore(db: StudyDb, row: Omit<ConceptRow, "attempts" | "problem" | "urgent" | "asked" | "position" | "section">, older: ConceptRow, now: Date): void {
+  db.prepare("UPDATE plan_concepts SET position = position + 1 WHERE subject_code = ? AND position >= ?").run(row.subject, older.position);
+  insertConcept(db, { ...row, position: older.position, section: older.section ?? null }, now);
 }
 
 /** Changes a concept's status and what the screen says about it. */
@@ -407,11 +425,12 @@ export function setConceptState(
   db: StudyDb,
   subject: string,
   key: string,
-  patch: { status?: ConceptStatus; problem?: string | null; attempts?: number; urgent?: number; asked?: boolean },
+  patch: { status?: ConceptStatus; problem?: string | null; attempts?: number; urgent?: number; asked?: boolean; entry?: PlanConcept },
   now: Date,
 ): void {
   const sets = ["updated_at = ?"];
   const values: (string | number | null)[] = [timestamp(now)];
+  if (patch.entry !== undefined) (sets.push("entry = ?"), values.push(JSON.stringify(patch.entry)));
   if (patch.asked !== undefined) (sets.push("asked = ?"), values.push(patch.asked ? 1 : 0));
   if (patch.status !== undefined) (sets.push("status = ?"), values.push(patch.status));
   if (patch.problem !== undefined) (sets.push("problem = ?"), values.push(patch.problem));
@@ -428,6 +447,14 @@ export function nextUrgent(db: StudyDb): number {
 /** The ids of the notes the user has started in Learn (a row in concept_starts, written when a lesson ends). */
 export function startedNoteIds(db: StudyDb): Set<string> {
   return new Set((db.prepare("SELECT note_id FROM concept_starts").all() as { note_id: string }[]).map((r) => r.note_id));
+}
+
+/** A general note can already have a file while its older note still needs trimming. Its writing row stays unfinished until both are ready. */
+export function unfinishedSplitIds(db: StudyDb): Set<string> {
+  const rows = db.prepare(
+    "SELECT note_id FROM plan_concepts WHERE status IN ('shell', 'queued', 'writing', 'failed') AND json_extract(entry, '$.splitFrom') IS NOT NULL",
+  ).all() as { note_id: string }[];
+  return new Set(rows.map((r) => r.note_id));
 }
 
 // ---- Passages of the user's files, left out or chosen at a yes ---------------------------

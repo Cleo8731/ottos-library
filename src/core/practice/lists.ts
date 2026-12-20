@@ -21,7 +21,7 @@ import { EFFECTIVE_COUNTED_AS } from "./regrades.ts";
 import { openConversationOfEntry } from "./conversation-records.ts";
 import { savedConversation } from "./conversation.ts";
 import { isListed, syncNew } from "./rules.ts";
-import { allEntries, entryById, hostOf, sectionRun, sectionRuns, sourcesOf, type EntryRow, type RungRow, type SectionRun } from "./store.ts";
+import { allEntries, courseNames, entriesOf, entryById, hostOf, sectionRun, sectionRuns, sourcesOf, workByKey, type EntryRow, type RungRow, type SectionRun } from "./store.ts";
 import { entryTarget, loadTargetContext } from "./targets.ts";
 import { currentPracticeFit } from "./theta.ts";
 import { nextUpkeepDay, recallOnDay } from "./upkeep.ts";
@@ -128,7 +128,7 @@ function shownBy(options: Pick<PracticePageOptions, "subjects" | "sections">): S
 
 /** A subject's sections that have Practice entries, in the course plan's order, each with its chapter; a section no plan lists comes last. */
 function filterSections(db: StudyDb, subject: string): { title: string; chapter: string | null }[] {
-  const used = new Set(allEntries(db).filter((e) => e.subject === subject && e.kind !== "rehearsal").map((e) => e.section ?? ""));
+  const used = new Set(entriesOf(db, subject).filter((e) => e.kind !== "rehearsal").map((e) => e.section ?? ""));
   const planned = plannedSections(db, subject).filter((s) => used.has(s.title));
   const known = new Set(planned.map((s) => s.title));
   return [...planned, ...[...used].filter((t) => t !== "" && !known.has(t)).map((title) => ({ title, chapter: null }))];
@@ -140,10 +140,10 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
   const clock = deps.clock ?? systemClock;
   const today = studyDayOf(clock());
   syncNew({ db, clock });
-  const entries = allEntries(db).filter((e) => isListed(e) && shown(e.subject, e.section));
+  const entries = allEntries(db).filter((e) => isListed(e) && e.courses.some((c) => shown(c.subject, c.section)));
   if (entries.length === 0) return { today, items: [] };
 
-  const targets = loadTargetContext(db, today);
+  const targets = loadTargetContext(db, today, entries);
   const theta = currentPracticeFit(db, today, clock).theta;
   const names = new Map((learnerContext(db)?.subjects ?? []).map((s) => [s.code, s.name]));
   const rungsBy = new Map<number, RungRow[]>();
@@ -209,7 +209,11 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
       note = needs ?? failure?.message ?? null;
     }
 
-    const covering = goalsCovering(targets.goals, subject, entryConceptKeys(entry), today);
+    const priorities = entry.courses.map((c) => targets.subjects.get(c.subject ?? "")?.priority);
+    const priority = PRIORITIES.find((p) => priorities.includes(p));
+    const covering = entry.courses.flatMap((c) =>
+      c.subject === null || targets.subjects.get(c.subject)?.priority === "off" ? [] : goalsCovering(targets.goals, c.subject, entryConceptKeys(c), today),
+    );
     const goal = nearestGoal(covering);
     const lastDay = [...attempts.map((a) => a.day), ...(wordDays.has(entry.id) ? [wordDays.get(entry.id) as string] : [])].sort().at(-1) ?? null;
 
@@ -225,7 +229,6 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
       }
     } else if (entry.phase === "climbing") {
       const since = lastDay ?? entry.joinedNewDay ?? today;
-      const priority = targets.subjects.get(subject)?.priority;
       const figure = priority === undefined ? null : PRIORITY_INFO[priority].target;
       timeFactor = clamp01(((dayNumber(today) - dayNumber(since)) / CLIMB_FULL_DAYS) * ((figure ?? MEDIUM_TARGET) / MEDIUM_TARGET));
     }
@@ -238,7 +241,7 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
     const row: PracticeRow = {
       entryId: entry.id,
       subject,
-      subjectName: names.get(subject) ?? subject,
+      subjectName: courseNames(entry, names),
       section: entry.section ?? "",
       key: entry.key,
       title: entry.title,
@@ -254,7 +257,6 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
       lastDay,
       ...(waiting?.content.source == null ? {} : { from: sourceLine(waiting.content.source) }),
     };
-    const priority = targets.subjects.get(subject)?.priority;
     items.push({
       entry,
       row,
@@ -310,7 +312,7 @@ export function practicePage(deps: ListsDeps, options: PracticePageOptions): Pra
     .filter((p) => p.entry.phase === "mastered")
     .map((p) => p.row)
     .sort((a, b) => (a.dueOn ?? "9999-12-31").localeCompare(b.dueOn ?? "9999-12-31") || a.title.localeCompare(b.title));
-  const withEntries = new Set(allEntries(db).map((e) => e.subject));
+  const withEntries = new Set(allEntries(db).flatMap((e) => e.courses.map((c) => c.subject)));
   return {
     today,
     sort: options.sort,
@@ -336,26 +338,27 @@ function waitingSections(db: StudyDb, shown: Shown, today: string): PracticeWait
   const written = new Set((db.prepare("SELECT note_id FROM plan_concepts WHERE status IN ('done', 'existing')").all() as { note_id: string }[]).map((r) => r.note_id));
   const all = allEntries(db);
   const names = new Map((learnerContext(db)?.subjects ?? []).map((s) => [s.code, s.name]));
-  const byKey = new Map(all.map((e) => [`${e.subject}\u0000${e.key}`, e]));
+  const byKey = workByKey(all);
   const inClass = classCourses(db);
   const out: PracticeWaitingSection[] = [];
   for (const e of all) {
-    if (isListed(e) || e.kind === "rehearsal" || e.subject === null || !shown(e.subject, e.section)) continue;
+    if (isListed(e) || e.kind === "rehearsal" || e.subject === null || !e.courses.some((c) => shown(c.subject, c.section))) continue;
     const subject = e.subject;
     const section = e.section ?? "";
-    let group = out.find((g) => g.subject === subject && g.section === section);
-    if (group === undefined) out.push((group = { subject, subjectName: names.get(subject) ?? subject, section, rows: [] }));
+    const subjectName = courseNames(e, names);
+    let group = out.find((g) => g.subject === subject && g.section === section && g.subjectName === subjectName);
+    if (group === undefined) out.push((group = { subject, subjectName, section, rows: [] }));
     const needs =
       e.kind === "capstone"
         ? e.needs.flatMap((k) => {
-            const need = byKey.get(`${subject}\u0000${k}`);
+            const need = byKey(subject, k);
             return need === undefined || need.phase === "mastered" ? [] : [need.title];
           })
         : [];
     // A written note of a course learned in class waits only for its class; the row then names the topic, which can be started now.
     const wait = e.kind === "skill" && e.noteId !== null && written.has(e.noteId) ? forClass.get(e.noteId) : undefined;
     const waitsFor = e.kind === "capstone" ? "skills" : wait !== undefined ? "class" : inClass.has(subject) ? "note" : "lesson";
-    const topic = wait === undefined ? null : { id: wait.topic.id, title: wait.topic.title, day: wait.topic.coverDay as string };
+    const topic = wait === undefined ? null : { subject: wait.subject, id: wait.topic.id, title: wait.topic.title, day: wait.topic.coverDay as string };
     group.rows.push({ entryId: e.id, kind: e.kind, title: e.title, noteId: e.kind === "skill" ? e.noteId : null, waitsFor, topic, needs });
   }
   return out;
@@ -364,13 +367,14 @@ function waitingSections(db: StudyDb, shown: Shown, today: string): PracticeWait
 /** A mastered entry's next upkeep day now, or null when it has none (its subject is Off, or it is not mastered). */
 export function nextUpkeepOf(deps: Pick<ListsDeps, "db" | "clock">, entryId: number): string | null {
   const clock = deps.clock ?? systemClock;
-  const entry = entryById(deps.db, entryId);
+  const local = entryById(deps.db, entryId);
+  const entry = local?.sameAs == null ? local : entryById(deps.db, local.sameAs);
   if (entry === null || entry.memory === null) return null;
   const today = studyDayOf(clock());
   const target = entryTarget(loadTargetContext(deps.db, today), entry);
   if (target === null) return null;
   const due = nextUpkeepDay(entry.memory, target, currentPracticeFit(deps.db, today, clock).theta);
-  const found = weakDueDay(deps.db, entryId);
+  const found = weakDueDay(deps.db, entry.id);
   return found !== null && found < due ? found : due;
 }
 

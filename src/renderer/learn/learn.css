@@ -438,6 +438,23 @@
   font: var(--card-name);
 }
 
+.learn-needed {
+  display: flex;
+  gap: var(--s2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.learn-next-table .learn-needed {
+  contain: inline-size;
+}
+
+.learn-needed > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* A tag after a lesson's name in the table, 8 px after it, as in Course outline's rows. */
 .learn-next-table .learn-lesson-cell .tag {
   margin-left: var(--s2);

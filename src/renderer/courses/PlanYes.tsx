@@ -22,7 +22,7 @@
 // Which sections and chapters are collapsed is kept by stable keys (a section's title, a chapter's), so the live refreshes of the
 // plan never move them.
 import { ChevronRight, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { HoverNote } from "../HoverNote.tsx";
@@ -32,7 +32,7 @@ import { TabsBox, type TabSpec } from "../TabsBox.tsx";
 import { TickBox } from "../TickBox.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { ICON } from "../icons.tsx";
-import { DEPTHS, LESSON_MINUTES, chapterRuns, lessonPace, type AdditionView, type AtYesView, type ChapterRun, type ConceptMark, type ConceptView, type Depth, type GoalDate, type PlanPart, type PlanPartView, type SectionView, type SplitView, type UnsureView } from "../../shared/courses.ts";
+import { DEPTHS, LESSON_MINUTES, chapterRuns, lessonPace, type AdditionView, type AtYesView, type LibraryChange, type ChapterRun, type ConceptMark, type ConceptView, type Depth, type GoalDate, type PlanPart, type PlanPartView, type SectionView, type SplitView, type UnsureView } from "../../shared/courses.ts";
 import { formatDay } from "../goals/format-day.ts";
 import { PracticeChoice } from "../practice/PracticeChoice.tsx";
 import { useSubjectPractice } from "../practice/usePractice.ts";
@@ -58,7 +58,7 @@ function pageKey(subject: string, part: PlanPart, kind: "tab" | "collapsed" | "c
 
 // ---- A row's state, said in a tag after its name ----------------------------------------------------
 
-type State = "new" | "changed" | "repaired" | "library" | "dropped";
+type State = "new" | "changed" | "repaired" | "library" | "unwritten" | "dropped" | "unsplit";
 
 /** Each state's words, and what it asks of the user (the colour of its tag). */
 const STATES: Record<State, { label: string; tone: RowTone }> = {
@@ -66,6 +66,8 @@ const STATES: Record<State, { label: string; tone: RowTone }> = {
   changed: { label: "Changed", tone: "changed" },
   repaired: { label: "Repaired", tone: "due" },
   library: { label: "In your Library", tone: "wait" },
+  unwritten: { label: "In your Library · Not written yet", tone: "wait" },
+  unsplit: { label: "Split declined", tone: "wait" },
   dropped: { label: "Dropped", tone: "bad" },
 };
 
@@ -73,9 +75,12 @@ const STATES: Record<State, { label: string; tone: RowTone }> = {
  * A row's state. A dropped row is shown as dropped whatever else is true of it. A row the app repaired is shown as repaired
  * whatever the refine did to it: it is the one to look at first.
  */
-function stateOf(row: { mark: ConceptMark | null; fixed: boolean; existingNote?: string | null; dropped?: boolean }): State | null {
+function stateOf(row: { mark: ConceptMark | null; fixed: boolean; existingNote?: string | null; dropped?: boolean; kept?: boolean; unwritten?: boolean; split?: { ticked: boolean } | null }): State | null {
   if (row.dropped === true) return "dropped";
+  // A split the user unticked keeps the concept as a reuse of the older note.
+  if (row.kept === false || row.split?.ticked === false) return "unsplit";
   if (row.fixed) return "repaired";
+  if (row.unwritten) return "unwritten";
   if (row.mark !== null) return row.mark;
   return (row.existingNote ?? null) !== null ? "library" : null;
 }
@@ -87,8 +92,8 @@ function stateOf(row: { mark: ConceptMark | null; fixed: boolean; existingNote?:
  * refine added or changed one.
  */
 function groupState(concepts: readonly ConceptView[], collapsed: boolean): State | null {
-  const kept = concepts.filter((c) => !c.dropped);
-  if (kept.length === 0) return "dropped";
+  const kept = concepts.filter((c) => c.kept);
+  if (kept.length === 0) return concepts.every((c) => c.dropped) ? "dropped" : "unsplit";
   if (kept.every((c) => c.mark === "new")) return "new";
   if (!collapsed) return null;
   if (kept.some((c) => c.fixed)) return "repaired";
@@ -108,20 +113,15 @@ const droppedClass = (state: State | null): string => (state === "dropped" ? " i
 type TabId = "proposal" | "additions" | "splits" | "unsure" | "repairs" | "references" | "practice" | "refine";
 
 export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = null }: Props) {
-  const [sending, setSending] = useState(false);
+  const approve = useWork(`approve/${subject}/${part}/${plan.refined?.summary ?? ""}`);
   const planAgain = useWork(`plan-again/${subject}/${part}`);
   const concepts = plan.sections.flatMap((s) => s.concepts);
-  const ticked = plan.additions.filter((a) => a.ticked).length;
-  const unticked = concepts.filter((c) => !c.dropped && c.split !== null && !c.split.ticked).length;
-  // What the yes writes: the concepts kept that the Library does not have yet, less the splits the user unticked, and the additions ticked.
-  const kept = concepts.filter((c) => !c.dropped && c.existingNote === null).length - unticked + ticked;
-  // The lessons the plan asks for: a concept ticked "Studied before" starts as known, and a note the Library has is taught again only by a
-  // lesson that goes deeper, when this course asks more of it than its lessons taught.
-  const lessons = concepts.filter((c) => !c.dropped && !c.studied && (c.existingNote === null || c.deeper)).length - unticked + ticked;
+  const { concepts: kept, lessons, newNotes, deeper } = plan.counts ?? { concepts: 0, lessons: 0, newNotes: 0, deeper: 0 };
+  const held = (plan.libraryChange?.matches.length ?? 0) > 0;
   const refining = plan.refine.stage === "refining";
   // Practice is made of the concepts at Apply depth, and is planned after the yes unless the user switches it off here.
   const practice = useSubjectPractice(subject);
-  const applies = concepts.some((c) => !c.dropped && c.depth === "Apply") || plan.additions.some((a) => a.ticked && a.depth === "Apply");
+  const applies = concepts.some((c) => c.kept && c.depth === "Apply") || plan.additions.some((a) => a.ticked && a.depth === "Apply");
   const practised = part === "course" && practice !== null && practice.settings.on && applies;
   // The first time the plan is shown, the app chooses how the course is practised: the Practice tab shows the ways it ticked and the
   // sites it added, as settings the user can change (practice/suggest.ts). The main process makes the call once.
@@ -178,36 +178,33 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
 
   return (
     <div className="plan">
+      {plan.libraryChange && <LibraryChanged subject={subject} part={part} change={plan.libraryChange} refining={refining} />}
       {plan.refined !== null && <RefineSummary subject={subject} part={part} refined={plan.refined} />}
       <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Parts of the plan" place={`plan/${subject}/${part}`} />
       <div className="plan-end bottom-bar" data-design-rules>
         <footer className="plan-foot action-row">
-          {/* The facts the yes turns on stay in view with its button: the pace a goal asks for, and how many notes the yes writes at
-              once (the user, 2026-12-16), which the ticks under "Studied before?" change. */}
-          {((goalDate !== null && lessons > 0) || (plan.atYes !== null && kept > 0)) && (
-            <div className="plan-facts row-start">
-              {goalDate !== null && lessons > 0 && <Pace lessons={lessons} goal={goalDate} />}
-              {plan.atYes !== null && kept > 0 && <p className="plan-at-yes">{writtenNow(plan.atYes.total)}</p>}
-            </div>
-          )}
-          <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} disabled={refining} onClick={() => void planAgain.run(() => window.otto.planAgain(subject, part))}>
+          <div className="plan-facts row-start">
+            <p className="plan-at-yes">New notes ({newNotes}) · Already in your Library ({kept - newNotes})</p>
+            <p className="plan-at-yes">Lessons ({lessons}){deeper > 0 && ` · Including Deeper (${deeper})`}</p>
+            {goalDate !== null && lessons > 0 && <Pace lessons={lessons} goal={goalDate} />}
+            {plan.atYes !== null && kept > 0 && <p className="plan-at-yes">Notes to write on confirmation ({plan.atYes.total})</p>}
+          </div>
+          <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} disabled={refining || approve.working} onClick={() => void planAgain.run(() => window.otto.planAgain(subject, part))}>
             Plan again
           </WorkButton>
           <WorkButton
             className="primary"
-            working={sending || refining}
+            working={approve.working || refining}
             workingLabel={refining ? "Refining…" : part === "more" ? "Adding the concepts…" : "Starting the course…"}
             tick={false}
-            disabled={kept === 0}
-            onClick={() => {
-              setSending(true);
-              void window.otto.approvePlan(subject, part);
-            }}
+            disabled={kept === 0 || held || planAgain.working}
+            onClick={() => void approve.run(() => window.otto.approvePlan(subject, part))}
           >
-            {kept === 0 ? "Nothing to add" : part === "more" ? `Yes, add ${kept === 1 ? "this concept" : `these ${kept} concepts`}` : "Yes, start this course"}
+            {kept === 0 ? "Nothing to add" : part === "more" ? `Yes, add concepts (${kept})` : `Yes, start this course (${kept})`}
           </WorkButton>
-          {kept > 0 && <HelpTip place="above-end" label="What happens after you confirm" tip={afterYes(kept, keepAhead === null, plan.atYes, practised)} />}
+          {kept > 0 && <HelpTip place="above-end" label="What happens after you confirm" tip={afterYes(keepAhead === null, plan.atYes, practised)} />}
         </footer>
+        {approve.error !== null && !refining && <WorkError>{approve.error}</WorkError>}
         {planAgain.error !== null && <WorkError onRetry={() => void planAgain.run(() => window.otto.planAgain(subject, part))}>{planAgain.error}</WorkError>}
       </div>
     </div>
@@ -226,43 +223,53 @@ function Pace({ lessons, goal }: { lessons: number; goal: GoalDate }) {
   const time = minutes < 90 ? `${minutes} minutes` : `${Math.round(minutes / 30) / 2} hours`;
   return (
     <p className="plan-pace">
-      {lessons === 1 ? "1 lesson" : `${lessons} lessons`} before {formatDay(goal.dueDate)}: {pace.count} a {pace.per}, about {time}
+      Before {formatDay(goal.dueDate)} · {pace.count} a {pace.per}, about {time}
       <HelpTip
         place="above-start"
         label="About: the pace"
-        tip={`The goal "${goal.name}" is on ${formatDay(goal.dueDate)}, ${goal.days === 1 ? "1 day" : `${goal.days} days`} from today. A lesson is counted at about ${LESSON_MINUTES} minutes. A concept ticked Studied before needs no lesson.`}
+        tip={`The goal "${goal.name}" is on ${formatDay(goal.dueDate)}, ${goal.days === 1 ? "1 day" : `${goal.days} days`} from today. A lesson is counted at about ${LESSON_MINUTES} minutes.`}
       />
     </p>
   );
 }
 
-const notesOf = (n: number): string => (n === 1 ? "1 note" : `${n} notes`);
-
-/** How many notes the yes writes at once, in the line beside the yes button (at-yes.ts). */
-function writtenNow(total: number): string {
-  if (total === 0) return "No notes are written until you get close to them in Learn";
-  return `${notesOf(total)} ${total === 1 ? "is" : "are"} written as soon as you confirm`;
+/** The count includes work in another course if it provides a note needed now. */
+function afterYes(inClass: boolean, atYes: AtYesView | null, practised: boolean): string {
+  const writing = !atYes?.total
+    ? "No extra notes need writing now."
+    : inClass
+      ? "The remaining notes are written now for your class."
+      : atYes.studied > 0
+        ? `Notes for concepts marked Studied before (${atYes.studied}) are written now for Review. This includes any notes they build on and the notes your next lessons need.`
+        : "The notes your next lessons need are written now, including any they build on in other courses.";
+  const later = inClass ? "" : " Other unwritten notes are written as you reach them in Learn.";
+  const practice = practised ? " You’ll also get a Practice plan to confirm." : "";
+  return `The course includes every concept you keep. ${writing}${later}${practice}`;
 }
 
-/**
- * What the yes does to the concepts and their notes, for the tip beside the yes button: which notes the line beside it counts.
- * `inClass`: every note is written at once. `practised`: the yes also has the course's Practice planned.
- */
-function afterYes(kept: number, inClass: boolean, atYes: AtYesView | null, practised: boolean): string {
-  const join = kept === 1 ? "This concept joins the Library." : `All ${kept} concepts join the Library at once.`;
-  const practice = practised ? " Practice is planned beside them, and its plan comes back for you to confirm." : "";
-  return `${join} ${notesNow(kept, inClass, atYes)}${practice}`;
-}
-
-function notesNow(kept: number, inClass: boolean, atYes: AtYesView | null): string {
-  if (inClass) return `${kept === 1 ? "Its note is" : "Every note is"} written now, and goes to Review as soon as it is written.`;
-  if (atYes === null || atYes.total === 0) return `${kept === 1 ? "Its note is" : "Their notes are"} written as you get close to ${kept === 1 ? "it" : "them"} in Learn.`;
-  const later = atYes.total >= kept ? "" : " Every other note is written as you get close to it in Learn.";
-  if (atYes.studied === 0) return `The ${notesOf(atYes.total)} written as soon as you confirm ${atYes.total === 1 ? "is the one" : "are the ones"} your first lessons need.${later}`;
-  const rest = atYes.total - atYes.studied;
-  const ticked = `Of the ${notesOf(atYes.total)} written as soon as you confirm, ${atYes.studied} ${atYes.studied === 1 ? "is" : "are"} of concepts ticked Studied before, so Review can ask about them.`;
-  const others = rest === 0 ? "" : ` The other ${rest} ${rest === 1 ? "is a note" : "are notes"} your first lessons need, or that the ticked concepts build on.`;
-  return `${ticked}${others}${later}`;
+function LibraryChanged({ subject, part, change, refining }: { subject: string; part: PlanPart; change: LibraryChange; refining: boolean }) {
+  const compare = useWork(`compare-plan/${subject}/${part}`);
+  const held = change.matches.length > 0;
+  return (
+    <aside className="plan-banner" role="status" aria-label="Library changed" data-design-rules>
+      <div className="plan-banner-words">
+        {held ? (
+          <>
+            <p className="plan-banner-name">The Library changed. Please compare again before you confirm.</p>
+            <div className="plan-matches">
+              {change.matches.map((m) => (
+                <p key={`${m.key}/${m.id}`}>{m.concept} looks like {m.note} in {m.course}.</p>
+              ))}
+            </div>
+          </>
+        ) : <p>New in your Library since this plan · {change.courses.join(", ")}</p>}
+        {compare.error !== null && <WorkError>{compare.error}</WorkError>}
+      </div>
+      <WorkButton className="quiet" working={compare.working || refining} workingLabel="Comparing…" tick={false} onClick={() => void compare.run(() => window.otto.comparePlan(subject, part))}>
+        Compare again
+      </WorkButton>
+    </aside>
+  );
 }
 
 /**
@@ -343,7 +350,7 @@ function ConceptTable({ subject, part, sections }: { subject: string; part: Plan
   const collapsedIds = [...chapters.map((r) => pageKey(subject, part, "collapsed-chapter", r.key)), ...sections.map((s) => pageKey(subject, part, "collapsed", s.title))];
   const groups = chapters.length > 0 ? "chapters and sections" : "sections";
   const expanded = useOpenCount(collapsedIds) < collapsedIds.length;
-  const kept = sections.flatMap((s) => s.concepts).filter((c) => !c.dropped);
+  const kept = sections.flatMap((s) => s.concepts).filter((c) => c.kept);
   const studied = kept.filter((c) => c.studied).length;
   return (
     <table className="plan-table grouped">
@@ -366,7 +373,7 @@ function ConceptTable({ subject, part, sections }: { subject: string; part: Plan
             <ColumnName name="Depth" tip={DEPTH_TIP} />
           </th>
           <th scope="col" className="plan-col-tick">
-            <ColumnName name="Studied before?" about="About: Studied before" tip="A ticked concept counts as known: no lesson, Review asks about it later, and Practice starts it partway up. Its note is still written." />
+            <ColumnName name="Studied before?" about="About: Studied before" tip="A tick counts as studying this concept at the depth shown here. Review can ask about it once its note is written. Another course may still have a Deeper lesson." />
           </th>
           <th scope="col" className="plan-col-tick">
             Drop?
@@ -413,10 +420,9 @@ function ChapterRows({ subject, part, run }: { subject: string; part: PlanPart; 
   const [collapsed, toggle] = useFold(pageKey(subject, part, "collapsed-chapter", run.key));
   const name = run.again ? `${run.chapter} (continued)` : (run.chapter as string);
   const concepts = run.sections.flatMap((s) => s.concepts);
-  const kept = concepts.filter((c) => !c.dropped);
+  const kept = concepts.filter((c) => c.kept);
   const studied = kept.filter((c) => c.studied).length;
-  // A concept the Library already has a note for is not written by this plan, so it cannot be dropped.
-  const droppable = concepts.filter((c) => c.existingNote === null);
+  const droppable = concepts;
   const dropped = droppable.filter((c) => c.dropped).length;
   const state = groupState(concepts, collapsed);
   return (
@@ -465,9 +471,8 @@ function ChapterRows({ subject, part, run }: { subject: string; part: PlanPart; 
 /** A section: a sub-heading row with the number of concepts it keeps, then its concepts. Its two boxes set the boxes of all its concepts. */
 function SectionRows({ subject, part, section, inChapter = false }: { subject: string; part: PlanPart; section: SectionView; inChapter?: boolean }) {
   const [collapsed, toggle] = useFold(pageKey(subject, part, "collapsed", section.title));
-  const kept = section.concepts.filter((c) => !c.dropped);
-  // A concept the Library already has a note for is not written by this plan, so it cannot be dropped.
-  const droppable = section.concepts.filter((c) => c.existingNote === null);
+  const kept = section.concepts.filter((c) => c.kept);
+  const droppable = section.concepts;
   const dropped = droppable.filter((c) => c.dropped).length;
   const allDropped = kept.length === 0;
   const state = groupState(section.concepts, collapsed);
@@ -506,7 +511,6 @@ function SectionRows({ subject, part, section, inChapter = false }: { subject: s
 /** A concept: its name, which shows its one-line description under the pointer, then its depth and its two boxes. A dropped concept keeps only the box that puts it back. */
 function ConceptRow({ subject, part, concept: c }: { subject: string; part: PlanPart; concept: ConceptView }) {
   const state = stateOf(c);
-  const inLibrary = c.existingNote !== null;
   return (
     <tr className={`plan-item-row${droppedClass(state)}`}>
       <th scope="row" className="plan-name">
@@ -515,9 +519,9 @@ function ConceptRow({ subject, part, concept: c }: { subject: string; part: Plan
         </HoverNote>
         <StateTag state={state} />
       </th>
-      <td className="plan-depth">{!c.dropped && <DepthSelect title={c.title} value={c.depth} onChange={(depth) => void window.otto.setConceptDepth(subject, c.key, depth, part)} />}</td>
-      <td className="plan-tick">{!c.dropped && <TickBox checked={c.studied} label={`Studied before: ${c.title}`} onChange={(checked) => void window.otto.setConceptStudiedTicked(subject, c.key, checked, part)} />}</td>
-      <td className="plan-tick">{!inLibrary && <TickBox checked={c.dropped} label={`Drop ${c.title}`} onChange={(checked) => void window.otto.setConceptDropped(subject, c.key, checked, part)} />}</td>
+      <td className="plan-depth">{c.kept && <DepthSelect title={c.title} value={c.depth} onChange={(depth) => void window.otto.setConceptDepth(subject, c.key, depth, part)} />}</td>
+      <td className="plan-tick">{c.kept && <TickBox checked={c.studied} label={`Studied before: ${c.title}`} onChange={(checked) => void window.otto.setConceptStudiedTicked(subject, c.key, checked, part)} />}</td>
+      <td className="plan-tick"><TickBox checked={c.dropped} label={`Drop ${c.title}`} onChange={(checked) => void window.otto.setConceptDropped(subject, c.key, checked, part)} /></td>
     </tr>
   );
 }
@@ -584,13 +588,13 @@ function SplitTable({ subject, part, splits }: { subject: string; part: PlanPart
           <th scope="col" className="plan-col-name">
             Note
           </th>
-          <th scope="col">Course</th>
+          <th scope="col">Courses affected</th>
           <th scope="col">New general note</th>
           <th scope="col" className="plan-col-tick">
             <ColumnName
               name="Split?"
               about="About: Split"
-              tip="A note that mixes a general idea with one course's details. Ticked, the general idea becomes a note of its own, and the older note keeps its history and what is only about its course."
+              tip="Each course listed gets the general note. The older note keeps the remaining details and its history. Without a split, this course uses the older note unchanged."
             />
           </th>
         </tr>
@@ -612,7 +616,7 @@ function SplitTable({ subject, part, splits }: { subject: string; part: PlanPart
   );
 }
 
-/** A split, ticked to start: the older note, the course that holds it, the general note the app would write from it, and the tick. */
+/** A split, ticked to start: the older note, its courses, the proposed general note and the tick. */
 export function SplitRow({ subject, part, split: s }: { subject: string; part: PlanPart; split: SplitView }) {
   return (
     <tr className="plan-pick-row">
@@ -621,7 +625,7 @@ export function SplitRow({ subject, part, split: s }: { subject: string; part: P
           {s.fromId} {s.fromTitle}
         </span>
       </th>
-      <td className="plan-words-cell">{s.fromCourse}</td>
+      <td className="plan-words-cell">{s.fromCourses.join(", ") || "—"}</td>
       <td className="plan-words-cell">{s.title}</td>
       <td className="plan-tick">
         <TickBox checked={s.ticked} label={`Split ${s.fromId}`} onChange={(checked) => void window.otto.setSplit(subject, s.key, checked, part)} />

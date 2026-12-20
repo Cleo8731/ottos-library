@@ -66,7 +66,7 @@ function depthOf(lenses: readonly Lens[]): Depth {
 }
 
 /**
- * The depth Review asks the concept at now: what its courses ask, never deeper than its lessons taught (`askedDepth`). The question writer
+ * The depth Review asks the concept at now: what its courses ask, never deeper than the learner knows (`askedDepth`). The question writer
  * is given it, and a waiting question written at another level is out of date (`freshness.ts`).
  */
 export function reviewDepthOf(db: StudyDb, noteId: string, lenses: readonly Lens[] = lensesOf(db, noteId)): Depth {

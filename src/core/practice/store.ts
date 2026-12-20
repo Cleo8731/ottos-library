@@ -9,7 +9,6 @@ import { getFind } from "../containers/finder-state.ts";
 import { conceptRows, type ConceptRow } from "../librarian/state.ts";
 import { OTHER_SECTION, sectionOfConcepts } from "../librarian/sections.ts";
 import { languageById } from "../containers/languages.ts";
-import { classCourses } from "../learner.ts";
 import { deepestTaught, skillOpenDay, startsOf } from "../teach/taught.ts";
 import type { ConceptMemory } from "../review/memory.ts";
 import { normalizeUrl, type Account, type Allowed, type CanRead, type FileRef, type PlanBankProblem, type PlanSource, type PracticeEdits, type PracticePlanAnswer, type Recipe, type RungSpec } from "../../shared/practice.ts";
@@ -459,6 +458,12 @@ export interface TwoPass {
 
 export interface EntryRow {
   id: number;
+  /** Only the course's placement and key belong to a follower. All work belongs to the entry it follows. */
+  sameAs: number | null;
+  relatedTo: number | null;
+  performance: string | null;
+  ladderRevision: number;
+  createdAt: string;
   kind: "skill" | "capstone" | "rehearsal";
   subject: string | null;
   section: string | null;
@@ -491,6 +496,11 @@ export interface EntryRow {
 
 interface RawEntry {
   id: number;
+  same_as: number | null;
+  related_to: number | null;
+  performance: string | null;
+  ladder_revision: number;
+  created_at: string;
   kind: EntryRow["kind"];
   subject_code: string | null;
   section: string | null;
@@ -517,6 +527,11 @@ interface RawEntry {
 
 const entryFromRaw = (r: RawEntry): EntryRow => ({
   id: r.id,
+  sameAs: r.same_as,
+  relatedTo: r.related_to,
+  performance: r.performance,
+  ladderRevision: r.ladder_revision,
+  createdAt: r.created_at,
   kind: r.kind,
   subject: r.subject_code,
   section: r.section,
@@ -541,7 +556,7 @@ const entryFromRaw = (r: RawEntry): EntryRow => ({
   startChosen: r.start_chosen ?? null,
 });
 
-/** A subject's entries in teaching order. */
+/** A subject's own keys and placements, including those whose progress belongs to another entry. */
 export function entriesOf(db: StudyDb, subject: string): EntryRow[] {
   return (db.prepare("SELECT * FROM practice_entries WHERE subject_code = ? ORDER BY position, id").all(subject) as unknown as RawEntry[]).map(entryFromRaw);
 }
@@ -551,9 +566,28 @@ export function entryById(db: StudyDb, id: number): EntryRow | null {
   return r === undefined ? null : entryFromRaw(r);
 }
 
-/** Every entry of every subject, in each subject's teaching order. */
-export function allEntries(db: StudyDb): EntryRow[] {
-  return (db.prepare("SELECT * FROM practice_entries WHERE kind <> 'rehearsal' ORDER BY subject_code, position, id").all() as unknown as RawEntry[]).map(entryFromRaw);
+/** One ladder, with every course's key and placement. The entry that keeps the work comes first. */
+export interface PracticeWork extends EntryRow {
+  courses: EntryRow[];
+}
+
+export function allEntries(db: StudyDb): PracticeWork[] {
+  const rows = (db.prepare("SELECT * FROM practice_entries WHERE kind <> 'rehearsal' ORDER BY subject_code, position, id").all() as unknown as RawEntry[]).map(entryFromRaw);
+  const work = new Map<number, PracticeWork>();
+  for (const e of rows) if (e.sameAs === null) work.set(e.id, { ...e, courses: [e] });
+  for (const e of rows) if (e.sameAs !== null) work.get(e.sameAs)?.courses.push(e);
+  return [...work.values()];
+}
+
+export function courseNames(entry: PracticeWork, names: ReadonlyMap<string, string>): string {
+  return entry.courses.map((c) => names.get(c.subject ?? "") ?? c.subject).join(", ");
+}
+
+/** Resolve a capstone's course-local needs even when another course's key names the work. */
+export function workByKey(entries: readonly PracticeWork[]): (subject: string | null, key: string) => PracticeWork | undefined {
+  const byKey = new Map<string, PracticeWork>();
+  for (const e of entries) for (const c of e.courses) byKey.set(`${c.subject}\u0000${c.key}`, e);
+  return (subject, key) => byKey.get(`${subject}\u0000${key}`);
 }
 
 /** What the rules change on an entry: its phase, rung, FSRS state and the days that go with them. */
@@ -584,9 +618,15 @@ export function patchEntry(db: StudyDb, id: number, patch: EntryPatch): void {
   db.prepare(`UPDATE practice_entries SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
 }
 
-export function entryByKey(db: StudyDb, subject: string, key: string): EntryRow | null {
+export function localEntry(db: StudyDb, subject: string, key: string): EntryRow | null {
   const r = db.prepare("SELECT * FROM practice_entries WHERE subject_code = ? AND key = ?").get(subject, key) as RawEntry | undefined;
   return r === undefined ? null : entryFromRaw(r);
+}
+
+/** The entry to read or work on for a course's key. Joins always point directly to the entry with the work. */
+export function entryByKey(db: StudyDb, subject: string, key: string): EntryRow | null {
+  const local = localEntry(db, subject, key);
+  return local?.sameAs == null ? local : entryById(db, local.sameAs);
 }
 
 export interface NewEntry {
@@ -601,20 +641,25 @@ export interface NewEntry {
   recipe: Recipe | null;
   recipeNotice?: boolean;
   needs?: string[];
+  sameAs?: number | null;
+  relatedTo?: number | null;
+  performance?: string | null;
 }
 
 export function insertEntry(db: StudyDb, e: NewEntry, clock: Clock = systemClock): number {
   const r = db
     .prepare(
-      `INSERT INTO practice_entries (kind, subject_code, section, key, concept_key, note_id, title, position, recipe, recipe_notice, needs, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO practice_entries (kind, subject_code, section, key, concept_key, note_id, title, position, recipe, recipe_notice, needs, created_at, same_as, related_to, performance)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(e.kind, e.subject, e.section, e.key, e.conceptKey, e.noteId, e.title, e.position, e.recipe === null ? null : JSON.stringify(e.recipe), e.recipeNotice === true ? 1 : 0, JSON.stringify(e.needs ?? []), timestamp(clock()));
+    .run(e.kind, e.subject, e.section, e.key, e.conceptKey, e.noteId, e.title, e.position, e.recipe === null ? null : JSON.stringify(e.recipe), e.recipeNotice === true ? 1 : 0, JSON.stringify(e.needs ?? []), timestamp(clock()), e.sameAs ?? null, e.relatedTo ?? null, e.performance ?? null);
   return Number(r.lastInsertRowid);
 }
 
 export function setEntryRecipe(db: StudyDb, entryId: number, recipe: Recipe, notice: boolean): void {
-  db.prepare("UPDATE practice_entries SET recipe = ?, recipe_notice = ? WHERE id = ?").run(JSON.stringify(recipe), notice ? 1 : 0, entryId);
+  db.prepare(`UPDATE practice_entries SET recipe = ?, recipe_notice = ?,
+    ladder_revision = ladder_revision + (json_extract(recipe, '$.codeLanguage') IS NOT ?) WHERE id = ?`)
+    .run(JSON.stringify(recipe), notice ? 1 : 0, recipe.codeLanguage, entryId);
 }
 
 export function clearRecipeNotice(db: StudyDb, entryId: number): void {
@@ -636,6 +681,7 @@ export function rungsOf(db: StudyDb, entryId: number): RungRow[] {
 
 /** Replaces an entry's ladder with the rungs one section call planned. */
 export function replaceRungs(db: StudyDb, entryId: number, rungs: readonly RungSpec[], callId: number | null, clock: Clock = systemClock): void {
+  db.prepare("UPDATE practice_entries SET ladder_revision = ladder_revision + 1 WHERE id = ?").run(entryId);
   db.prepare("DELETE FROM practice_rungs WHERE entry_id = ?").run(entryId);
   const insert = db.prepare("INSERT INTO practice_rungs (entry_id, number, kind, items, call_id, planned_at) VALUES (?, ?, ?, ?, ?, ?)");
   const now = timestamp(clock());
@@ -733,16 +779,21 @@ export function startedNotes(db: StudyDb): Set<string> {
   return new Set((db.prepare("SELECT note_id FROM concept_starts").all() as { note_id: string }[]).map((r) => r.note_id));
 }
 
+/** A course can hold a note without requiring Practice on it. */
+export function sharedNotes(db: StudyDb): Set<string> {
+  const notes = db.prepare("SELECT note_id FROM plan_concepts WHERE status <> 'dropped' GROUP BY note_id HAVING COUNT(DISTINCT subject_code) > 1").all();
+  return new Set(notes.map((r) => String(r.note_id)));
+}
+
 /**
  * When a course's skill opens for Practice: the study day, or null while it waits for its concept's start or for the lesson that takes it
  * to Apply (`skillOpenDay`). Loaded once; the same test decides when a skill joins New, which skills a mixed problem may use, and whether a
  * dated schedule still waits for a lesson.
  */
-export function skillOpening(db: StudyDb): (subject: string, noteId: string) => string | null {
-  const starts = startsOf(db);
-  const taught = deepestTaught(db);
-  const inClass = classCourses(db);
-  return (subject, noteId) => skillOpenDay(starts.get(noteId), taught.get(noteId), inClass.has(subject));
+export function skillOpening(db: StudyDb, only?: string): (subject: string, noteId: string) => string | null {
+  const starts = startsOf(db, only);
+  const taught = deepestTaught(db, only);
+  return (_subject, noteId) => skillOpenDay(starts.get(noteId), taught.get(noteId));
 }
 
 /**

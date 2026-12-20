@@ -23,6 +23,7 @@ import { studyDayOf } from "../study-day.ts";
 import { AUTOMATIC_TRIES, QUEUE_CONCURRENCY } from "../review/queue.ts";
 import { clearWriteFailure, failureHoldsWriting, itemsOfEntry, recordWriteFailure, setItemState, waitingItem, writeFailures, type ItemRow } from "./items.ts";
 import { openConversationOfEntry } from "./conversation-records.ts";
+import { waitingDuplicate } from "./exposure.ts";
 import { writeItem, type WriteItemDeps } from "./item-writer.ts";
 import { nextPlanOf, waitsForSkill } from "./partners.ts";
 import { isListed, syncNew } from "./rules.ts";
@@ -185,6 +186,10 @@ export class PracticeWriter {
     if (entry === null || !isListed(entry)) return { ok: false, message: "That entry is not on the lists." };
     if (rungsOf(db, entryId).length === 0) return { ok: false, message: "Its ladder is not planned yet. Press Plan it now." };
     let item = waitingItem(db, entryId);
+    if (item && waitingDuplicate(db, entry, item)) {
+      setItemState(db, item.id, "withdrawn", "another skill already has this problem", this.clock);
+      item = null;
+    }
     if (item === null) {
       clearWriteFailure(db, entryId);
       const outcome = (await this.writeNow([entryId]))[0] as WriteOutcome;
@@ -320,7 +325,7 @@ export class PracticeWriter {
     const { db } = this.o;
     for (let tries = 1; ; tries++) {
       const entry = entryById(db, entryId);
-      if (entry === null) return { entryId, ok: false, message: "That entry is not there any more.", outage: false };
+      if (entry === null || entry.sameAs !== null) return { entryId, ok: false, message: "That entry is not there any more.", outage: false };
       // An item written meanwhile (by a press, or by an earlier try) is the entry's next item already.
       const waiting = waitingItem(db, entryId);
       if (waiting !== null) return { entryId, ok: true, itemId: waiting.id };
@@ -341,6 +346,8 @@ export class PracticeWriter {
         logEvent(db, "practice_item_written", { entryId, itemId: result.itemId, callId: result.callId, pressed }, this.clock);
         return { entryId, ok: true, itemId: result.itemId };
       }
+      // A changed ladder or an exercise already taken calls for a fresh choice, not a failure on the skill.
+      if (result.changed) continue;
       // A dropped connection or a crashed process is tried once more by itself; nothing else is.
       if (result.outcome === "error" && tries < AUTOMATIC_TRIES) continue;
       recordWriteFailure(db, entryId, result.outcome ?? "unreadable", result.message, this.clock);

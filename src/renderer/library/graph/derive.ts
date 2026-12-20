@@ -37,3 +37,19 @@ export function drawnGraphOf(graph: NoteGraph): DrawnGraph {
   }
   return { dots, lines };
 }
+
+/**
+ * The part of a graph one course holds: its notes, and the links whose ends are both among them. An argument keeps the premises the
+ * course holds, and goes when its conclusion or every premise is elsewhere. A note's links to other courses stay in its page.
+ */
+export function graphOfNotes(graph: NoteGraph, keep: ReadonlySet<string>): NoteGraph {
+  return {
+    notes: graph.notes.filter((n) => keep.has(n.id)),
+    prerequisites: graph.prerequisites.filter((p) => keep.has(p.from) && keep.has(p.to)),
+    kindOf: graph.kindOf.filter((k) => keep.has(k.child) && keep.has(k.parent)),
+    arguments: graph.arguments.flatMap((a) => {
+      const premises = a.premises.filter((id) => keep.has(id));
+      return keep.has(a.conclusion) && premises.length > 0 ? [{ ...a, premises }] : [];
+    }),
+  };
+}

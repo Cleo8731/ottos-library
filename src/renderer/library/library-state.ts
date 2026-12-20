@@ -48,6 +48,14 @@ export function useLeftAt(): [LeftAt, (next: LeftAt) => void] {
 }
 
 /**
+ * The course whose own graph is shown, or null for every course. Picking a course on the courses' side shows its graph (the user,
+ * 2026-12-19); "All courses" over the graph sets it back to null. It counts only while the courses' side shows that course.
+ */
+export function useGraphCourse(): [string | null, (next: string | null) => void] {
+  return useLasting<string | null>("library/graph-course", null);
+}
+
+/**
  * Where the Library is, as the app's list of places keeps it (nav.ts): what is open across it and what the courses' side shows.
  * "" is the Library's first screen, the two sides with the list of courses. Each place is written one way only, so two
  * writings of the same place are equal.

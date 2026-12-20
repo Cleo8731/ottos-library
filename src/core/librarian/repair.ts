@@ -1,22 +1,9 @@
-// Repairing a plan the planner got wrong. The planner gets one rewrite inside its call when the
-// app's checks (plan.ts) refuse its plan. If the rewrite is refused too, the plan is not thrown
-// away: when it has the plan's shape, code repairs what it can, the plan waits for the yes as
-// usual, and the yes page lists what was wrong and what the app changed (the user, 2026-11-27:
-// "Show it, problems marked"). No new call is made for the repair.
-//
-// A repair changes the least it can and never drops work the planner did:
-// - a concept is only removed when it is a copy of one the course or the Library already has, or
-//   when it repeats another concept of the plan under the same key and title (the two are joined);
-// - a link that cannot be true (a prerequisite naming nothing, a passage of an unknown page, a
-//   forward link that goes backwards) is removed, and the concept keeps everything else;
-// - a section with the title of an earlier section is joined to it when the two stand together, and is given a title of its own
-//   otherwise (the app tells sections apart by their titles), so no section is moved out of the teaching order;
-// - a plan with more concepts than the guard is kept whole, with one line saying so.
-// After the repairs the plan must pass the same checks as any plan, or it is not repaired at all.
+// After the planner's rewrite, mend structural problems and show the changes on Repairs. A similar name alone
+// cannot establish reuse or a prerequisite. Keep those matches for the learner to compare (the user, 2026-12-19).
 import type { CallResult } from "../calls/call.ts";
 import type { CoursePlan, PlanAddition, PlanConcept, PlanPassage, PlanRepairs, PlanSection } from "../../shared/courses.ts";
 import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
-import { conceptsOf, libraryNames, planProblems, prerequisiteLoop, unnamedLookAlikes, type PlanCheckContext } from "./plan.ts";
+import { conceptsOf, dependencyLoop, planProblems, type PlanCheckContext } from "./plan.ts";
 
 /** What code changed in a plan, as it goes: one plain sentence for each change, and the concepts it touched. */
 export class RepairLog {
@@ -40,20 +27,6 @@ const norm = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
 const quote = (s: string): string => `"${s}"`;
 const list = (items: readonly string[]): string => items.map(quote).join(", ");
 
-/** Points every reference to the concept key `from` (a prerequisite, a parent idea, a forward link, an unsure passage) at `to`. */
-export function renameKey(plan: CoursePlan, from: string, to: string): void {
-  if (from === to) return;
-  for (const c of everything(plan)) {
-    if (c.prerequisites.includes(from)) c.prerequisites = [...new Set(c.prerequisites.map((p) => (p === from ? to : p)))];
-    if (c.kindOf === from) c.kindOf = to;
-  }
-  for (const f of plan.forwardLinks) {
-    if (f.earlier === from) f.earlier = to;
-    if (f.later === from) f.later = to;
-  }
-  for (const u of plan.unsure ?? []) if (u.concept === from) u.concept = to;
-}
-
 /** Takes the concepts in `gone` out of the plan's sections and additions; a section left empty goes too. */
 function removeConcepts(plan: CoursePlan, gone: ReadonlySet<PlanConcept>): void {
   if (gone.size === 0) return;
@@ -71,16 +44,15 @@ export function repairPlan(input: CoursePlan, ctx: PlanCheckContext, log: Repair
   if ([...ctx.existing.keys()].some((id) => !NOTE_ID_PATTERN.test(id))) return null;
   const plan = structuredClone(input);
   fixSectionTitles(plan, log);
-  removeCopiesOfKnownConcepts(plan, ctx, log);
   fixKeys(plan, ctx, log);
   fixConcepts(plan, ctx, log);
   if (ctx.pages !== undefined) moveUnsourced(plan, log);
-  breakLoops(plan, log);
   fixForwardLinks(plan, log);
+  breakLoops(plan, log);
   fixSifting(plan, ctx, log);
   noteSize(plan, ctx, log);
   // The size line above is all the app says about the count, so the count is not checked again.
-  const left = planProblems(plan, { ...ctx, size: { min: 0, max: Number.POSITIVE_INFINITY } }, ctx.pages === undefined);
+  const left = planProblems(plan, { ...ctx, size: { min: 0, max: Number.POSITIVE_INFINITY } }, ctx.pages === undefined, (line, ...keys) => log.say(line, ...keys));
   return left.length === 0 ? plan : null;
 }
 
@@ -143,33 +115,6 @@ function fixSectionTitles(plan: CoursePlan, log: RepairLog): void {
   plan.sections = kept;
 }
 
-/**
- * A concept with the title of one the course or the Library already has is a copy: it is taken out,
- * and whatever named it points at the one that exists.
- */
-function removeCopiesOfKnownConcepts(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): void {
-  const inCourse = new Map([...(ctx.taken ?? [])].map(([key, title]) => [norm(title), key]));
-  const inLibrary = new Map([...ctx.existing].map(([id, title]) => [norm(title), id]));
-  const gone = new Set<PlanConcept>();
-  const additions = new Set(plan.additions ?? []);
-  for (const c of everything(plan)) {
-    const course = inCourse.get(norm(c.title));
-    // A plan concept that is not an addition and has the title of a Library note is pointed at that note instead (fixConcepts).
-    const library = additions.has(c as PlanAddition) ? inLibrary.get(norm(c.title)) : undefined;
-    const target = course ?? library;
-    if (target === undefined) continue;
-    gone.add(c);
-    const others = everything(plan).filter((o) => o !== c && o.key === c.key);
-    if (others.length === 0) renameKey(plan, c.key, target);
-    log.say(
-      course !== undefined
-        ? `${quote(c.title)} is already in your course, so the app removed this second copy from the plan.`
-        : `${quote(c.title)} is already a note in your Library, so the app removed it from the plan instead of writing it twice.`,
-    );
-  }
-  removeConcepts(plan, gone);
-}
-
 /** A key a plan concept may take: not used by the plan, the course or the Library. */
 function freshKey(base: string, taken: ReadonlySet<string>): string {
   for (let n = 2; ; n++) {
@@ -189,7 +134,7 @@ function fixKeys(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): void 
     const course = ctx.taken?.get(c.key);
     if (earlier === undefined && course === undefined) {
       first.set(c.key, c);
-    } else if (earlier !== undefined && norm(earlier.title) === norm(c.title)) {
+    } else if (earlier !== undefined && norm(earlier.title) === norm(c.title) && norm(earlier.idea) === norm(c.idea) && earlier.existingNote === c.existingNote && earlier.splitFrom === c.splitFrom) {
       // The same concept twice: keep the first, with the second's passages and prerequisites too.
       const seen = new Set(earlier.passages.map((p) => `${p.source}|${p.startsWith}`));
       earlier.passages.push(...c.passages.filter((p: PlanPassage) => !seen.has(`${p.source}|${p.startsWith}`)));
@@ -216,7 +161,6 @@ function fixKeys(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): void 
 function fixConcepts(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): void {
   const keys = new Set(everything(plan).map((c) => c.key));
   const known = (ref: string): boolean => keys.has(ref) || ctx.existing.has(ref) || ctx.taken?.has(ref) === true;
-  const names = libraryNames(ctx);
   const additions = new Set<PlanConcept>(plan.additions ?? []);
   const splitNotes = new Set<string>();
   for (const c of everything(plan)) {
@@ -224,6 +168,7 @@ function fixConcepts(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): v
     if (additions.has(c)) {
       if (c.existingNote !== null || c.passages.length > 0) {
         c.existingNote = null;
+        c.needs = null;
         c.passages = [];
         log.say(`${here} is a recommended addition, which has no existing note and no passages. The app cleared them.`, c.key);
       }
@@ -231,10 +176,16 @@ function fixConcepts(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): v
       if (c.existingNote !== null && !ctx.existing.has(c.existingNote)) {
         log.say(`${here} named the note ${quote(c.existingNote)} as already in your Library, but the Library has no such note. The app cleared that.`, c.key);
         c.existingNote = null;
+        c.needs = null;
       }
     }
     fixSplit(c, here, additions.has(c), ctx, splitNotes, log);
-    fixLookAlikes(c, here, additions.has(c), names, ctx, log);
+    // A reuse must say what the course needs from the note. A planner that still left it out after being asked gets the concept's own
+    // idea there, so the plan is not lost for one missing line; a line kept on a concept with no note is cleared.
+    if (c.existingNote !== null && !c.needs?.trim()) {
+      c.needs = c.idea;
+      log.say(`${here} reuses the note ${quote(c.existingNote)} without saying what this course needs from it. The app used the concept's own idea for that.`, c.key);
+    } else if (c.existingNote === null && c.needs != null) c.needs = null;
     if (c.kind === "pattern" && (c.keyInsight ?? "").trim().length < 20) {
       c.kind = "idea";
       log.say(`${here} was marked as a pattern but has no key insight. The app made it a plain idea.`, c.key);
@@ -300,25 +251,6 @@ function fixSplit(c: PlanConcept, here: string, isAddition: boolean, ctx: PlanCh
   log.say(`${here} was to be split from ${quote(from)}, but ${why}. The app cleared the split.`, c.key);
 }
 
-/**
- * A new concept with the title or main term of a Library note that it does not name (SN-7). With the note's own title
- * the planner meant the note itself, so the concept reuses it (Move A); a main term alone more likely means a
- * specialization, so the note becomes one of its prerequisites (Move B). Either way the yes page tells the user.
- */
-function fixLookAlikes(c: PlanConcept, here: string, isAddition: boolean, names: ReadonlyMap<string, string[]>, ctx: PlanCheckContext, log: RepairLog): void {
-  if (c.existingNote !== null) return;
-  for (const id of unnamedLookAlikes(c, names)) {
-    const sameTitle = norm(ctx.existing.get(id) ?? "") === norm(c.title);
-    if (sameTitle && !isAddition && c.existingNote === null && ctx.ownNotes?.has(id) !== true) {
-      c.existingNote = id;
-      log.say(`${here} has the title of a note your Library already has (${id}). The app pointed it at that note instead of writing it twice.`, c.key);
-    } else {
-      c.prerequisites = [...new Set([...c.prerequisites, id])];
-      log.say(`${here} has the same title or main term as the note ${id} in your Library, which it did not name. The app made that note one of its Study first notes. If it is the same idea, drop this concept and reuse the note instead.`, c.key);
-    }
-  }
-}
-
 /** A passage is usable when its source is one of the user's pages (an imported course) or a saved source (a Taught course). */
 function passageUsable(p: { source: string }, ctx: PlanCheckContext): boolean {
   if (ctx.pages !== undefined) return ctx.pages.has(p.source);
@@ -344,16 +276,25 @@ function moveUnsourced(plan: CoursePlan, log: RepairLog): void {
   plan.additions = additions;
 }
 
-/** A loop of study-first links is broken at its last link. */
+/** Break the last link of a dependency loop, including a parent or forward link that makes two writers wait for each other. */
 function breakLoops(plan: CoursePlan, log: RepairLog): void {
   const all = everything(plan);
-  const title = new Map(all.map((c) => [c.key, c.title]));
-  for (let loop = prerequisiteLoop(all); loop !== null; loop = prerequisiteLoop(all)) {
-    const from = all.find((c) => c.key === loop[loop.length - 2]);
-    const to = loop[loop.length - 1] as string;
-    if (from === undefined) return;
-    from.prerequisites = from.prerequisites.filter((p) => p !== to);
-    log.say(`The Study first links formed a loop (${loop.map((k) => title.get(k) ?? k).join(" -> ")}). The app removed ${quote(title.get(to) ?? to)} from the Study first list of ${quote(from.title)}.`, from.key);
+  const byKey = new Map(all.map((c) => [c.key, c]));
+  for (let loop = dependencyLoop(all, plan.forwardLinks); loop !== null; loop = dependencyLoop(all, plan.forwardLinks)) {
+    const from = byKey.get(loop.at(-2)!)!;
+    const to = byKey.get(loop.at(-1)!)!;
+    const names = (ref: string): boolean => ref === to.key || (!byKey.has(ref) && ref === to.existingNote);
+    const path = loop.map((k) => byKey.get(k)?.title ?? k).join(" -> ");
+    if (from.prerequisites.some(names)) {
+      from.prerequisites = from.prerequisites.filter((p) => !names(p));
+      log.say(`The Study first links formed a loop (${path}). The app removed ${quote(to.title)} from the Study first list of ${quote(from.title)}.`, from.key);
+    } else if (from.kindOf !== null && names(from.kindOf)) {
+      from.kindOf = null;
+      log.say(`The link to the parent idea ${quote(to.title)} formed a loop (${path}). The app removed that link.`, from.key);
+    } else {
+      plan.forwardLinks = plan.forwardLinks.filter((f) => !(f.later === from.key && f.earlier === to.key));
+      log.say(`The forward link from ${quote(to.title)} to ${quote(from.title)} formed a loop (${path}). The app removed that link.`, from.key);
+    }
   }
 }
 

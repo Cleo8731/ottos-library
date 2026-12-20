@@ -61,7 +61,7 @@ function writtenVariantSpec(spec: ItemSpec, recipe: Recipe | null): ItemSpec {
  * on it, in the same place and with the same checks. An item done on an outside site is done in the app instead, as for a variant.
  */
 function modelledSpec(spec: ItemSpec, recipe: Recipe | null): ItemSpec {
-  if (spec.workspace === "outside_site") return writtenVariantSpec(spec, recipe);
+  if (spec.workspace === "outside_site" || spec.origin === "outside") return writtenVariantSpec(spec, recipe);
   return {
     ...spec,
     origin: "written",
@@ -104,7 +104,7 @@ export function missedItemAwaitingVariant(entry: EntryRow, rungs: readonly RungR
 
 /**
  * The entry's next item, or null when its ladder is not planned. `missed` is the item a variant is due for (`missedItemAwaitingVariant`).
- * `givenElsewhere` holds the bank problems other skills were already given as themselves (`bankGivenElsewhere`): a rung that names one gets
+ * `givenElsewhere` checks whether a bank or outside original was taken already (`bankGivenElsewhere`): a rung that names one gets
  * a new problem modelled on it, so the user never meets the same problem under two skills. `needsUnstarted` says whether a bank or outside
  * problem also needs a concept the user has not learned (`unlearnedNeeds`).
  */
@@ -113,7 +113,7 @@ export function nextItemPlan(
   rungs: readonly RungRow[],
   items: readonly ItemRow[],
   missed: ItemRow | null = null,
-  givenElsewhere: ReadonlySet<string> = new Set(),
+  givenElsewhere: (spec: ItemSpec) => boolean = () => false,
   needsUnstarted: (spec: ItemSpec) => boolean = () => false,
 ): ItemPlan | null {
   if (rungs.length === 0) return null;
@@ -130,7 +130,7 @@ export function nextItemPlan(
   const free = rung.items.findIndex((_, idx) => !taken.has(idx + 1));
   if (free >= 0) {
     const spec = rung.items[free] as ItemSpec;
-    const repeat = spec.origin === "bank" && spec.bank !== null && givenElsewhere.has(spec.bank);
+    const repeat = givenElsewhere(spec);
     const early = rung.kind !== "mixed" && spec.origin !== "written" && needsUnstarted(spec);
     return { rung: number, slot: free + 1, spec: repeat ? modelledSpec(spec, entry.recipe) : early ? startedOnlySpec(spec, entry.recipe) : spec, kind: "ladder", variantOf: null };
   }

@@ -25,7 +25,7 @@ import { FormulaPassCard } from "./FormulaPassCard.tsx";
 import { dotColor, readPalette, type GraphPalette } from "./graph/colors.ts";
 import { GraphView, type GraphHandle } from "./GraphView.tsx";
 import { DEFAULT_LAYOUT, GRAPH_MIN, LEFT_MIN, setLibraryLayout, toggleSide, useLibraryLayout } from "./layout-store.ts";
-import { libraryPlace, readLibraryPlace, useChosen, useLeftAt, useLibraryPage, type LeftAt, type LibraryPage } from "./library-state.ts";
+import { libraryPlace, readLibraryPlace, useChosen, useGraphCourse, useLeftAt, useLibraryPage, type LeftAt, type LibraryPage } from "./library-state.ts";
 import { NoteReader } from "./NoteReader.tsx";
 import { openNoteInWindow } from "./NoteWindowHost.tsx";
 import { NoteButtons, Outline } from "./Outline.tsx";
@@ -80,6 +80,7 @@ export function LibraryScreen({ onCourseSettings }: Props) {
   const [page, setPage] = useLibraryPage();
   const [chosen, setChosen] = useChosen();
   const [at, setAt] = useLeftAt();
+  const [graphCourse, setGraphCourse] = useGraphCourse();
   const layout = useLibraryLayout();
   /** The courses' side's width while the divider is being dragged; null otherwise. */
   const [dragged, setDragged] = useState<number | null>(null);
@@ -136,7 +137,8 @@ export function LibraryScreen({ onCourseSettings }: Props) {
   /** Shows the list of courses, or one course, on the left, and moves the graph to the same place. */
   function showAt(next: LeftAt): void {
     setAt(next);
-    if (next.kind === "course") graph.current?.showRegion("course", next.code);
+    // A course picked on the left shows its own graph, which frames itself; the list shows every course.
+    if (next.kind === "course") setGraphCourse(next.code);
     else graph.current?.showAll();
   }
 
@@ -148,6 +150,8 @@ export function LibraryScreen({ onCourseSettings }: Props) {
     const place = outline === null ? null : placeOf(outline, id, course ?? courseFor(id) ?? null);
     setChosen({ id, course: place?.course ?? null });
     if (place !== null && outline !== null) {
+      // A note marked in another course than the one whose graph is shown leaves the graph on every course, so the note is in it.
+      if (graphCourse !== null && graphCourse !== place.course) setGraphCourse(null);
       setAt({ kind: "course", code: place.course });
       showSection(outline, place.course, place.section);
     } else setAt({ kind: "loose" });
@@ -427,6 +431,9 @@ export function LibraryScreen({ onCourseSettings }: Props) {
                     onPress={(id) => pressNote(id)}
                     onRegion={onRegion}
                     handle={graph}
+                    course={at.kind === "course" ? { code: at.code, name: courses?.subjects.find((c) => c.code === at.code)?.name ?? at.code } : null}
+                    whole={at.kind !== "course" || graphCourse !== at.code}
+                    onWhole={(whole) => setGraphCourse(whole || at.kind !== "course" ? null : at.code)}
                     foot={
                       // With the courses closed there is no row to hold the marked note's buttons, so they stand here.
                       !layout.courses && chosen !== null && chosenTitle !== undefined ? (

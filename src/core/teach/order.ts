@@ -7,6 +7,45 @@
 // comes next is chosen course by course from this order (shared/learn-next.ts), never by taking
 // the first entry of the whole list.
 import type { StudyDb } from "../db.ts";
+import { conceptRows } from "../librarian/state.ts";
+import { classPace } from "../librarian/in-class.ts";
+import type { Depth } from "../../shared/courses.ts";
+import type { PendingNote } from "../../shared/learn.ts";
+
+interface Placement {
+  courseCode: string;
+  subject: string;
+  position: number;
+  depth: Depth;
+  waitsForClass: string | null;
+}
+
+/** A note can have several places but only one writer. Follow plan keys as well as
+ * note ids so a prerequisite can be found before its note has been written. */
+export function lessonPlans(db: StudyDb, today: string) {
+  const subjects = db.prepare("SELECT code, name FROM subjects ORDER BY position").all() as { code: string; name: string }[];
+  const names = new Map(subjects.map((s) => [s.code, s.name]));
+  const places = new Map<string, Placement[]>();
+  const needs = new Map<string, Set<string>>();
+  const titles = new Map<string, string>();
+  const writers = new Map<string, PendingNote>();
+  for (const { code, name } of subjects) {
+    const rows = conceptRows(db, code).filter((r) => r.status !== "dropped");
+    const ids = new Map(rows.map((r) => [r.key, r.noteId]));
+    const pace = classPace(db, code, today);
+    for (const row of rows) {
+      const { noteId, key, position, depth, status } = row;
+      const waitsForClass = pace?.waits.get(key)?.title ?? null;
+      places.set(noteId, [...(places.get(noteId) ?? []), { courseCode: code, subject: name, position, depth, waitsForClass }]);
+      const dependencies = needs.get(noteId) ?? new Set<string>();
+      for (const ref of row.entry.prerequisites ?? []) dependencies.add(ids.get(ref) ?? ref);
+      needs.set(noteId, dependencies);
+      if (status !== "existing") titles.set(noteId, row.title);
+      if (status === "shell" || status === "queued" || status === "writing" || status === "failed") writers.set(noteId, { subject: code, key, status });
+    }
+  }
+  return { names, places, needs, titles, writers };
+}
 
 export interface OrderNote {
   id: string;
@@ -24,6 +63,7 @@ export function planRanks(db: StudyDb, inCourse: ReadonlyMap<string, string> = n
   const rows = db
     .prepare(
       `SELECT pc.note_id AS id, pc.subject_code AS subject FROM plan_concepts pc JOIN subjects s ON s.code = pc.subject_code
+       WHERE pc.status <> 'dropped'
        ORDER BY pc.position, s.position, pc.note_id`,
     )
     .all() as { id: string; subject: string }[];

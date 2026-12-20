@@ -2,6 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import React, { createElement, type ComponentType } from "react";
 import { buildLesson } from "../src/core/teach/lesson-shape.ts";
+import type { LearnEntry } from "../src/shared/learn.ts";
 import { questionsOf, type Answers, type Citation, type Lesson, type LessonBlock, type Question } from "../src/shared/lesson.ts";
 import { SOURCE_TEXT, goodLesson, noteContext } from "./helpers/lesson-fixtures.ts";
 import { buildCiteIndex, citesOf, type CiteIndex } from "../src/renderer/learn/citations.ts";
@@ -55,6 +56,29 @@ after(async () => {
 
 const render = (component: ComponentType<Record<string, unknown>>, props: Record<string, unknown>): string => r.html(createElement(component, props));
 const noop = (): void => undefined;
+
+test("the prerequisite, its course, the lesson that needs it and the note action share one Next lessons row", async () => {
+  const { NextLessons } = await r.load<{ NextLessons: ComponentType<Record<string, unknown>> }>("src/renderer/learn/NextLessons.tsx");
+  const goal: LearnEntry = {
+    id: "we-01", title: "Weaving", subject: "Textiles", courseCode: "we", section: null, chapter: null, status: "none",
+    buildsOn: ["Colour"], prerequisites: ["pt-10"], waitsFor: null, waitsForId: null, startedBy: null, waitsForClass: null, deeper: null,
+  };
+  const first: LearnEntry = {
+    ...goal, id: "pt-10", title: "Colour", subject: "Patterns", courseCode: "pt", buildsOn: [], prerequisites: [],
+    noteToWrite: { subject: "pt", key: "colour", status: "shell" },
+  };
+  const html = render(NextLessons, {
+    list: { entries: [first, goal], studiedBefore: [], startedCount: 0 },
+    outline: { courses: [] },
+    handlers: { onOpen: noop, onWrite: noop, writing: [], problem: null },
+    onOutline: noop,
+  });
+  const row = html.split("<tr>").find((part) => part.includes("Textiles")) ?? "";
+  assert.match(row, />Colour</);
+  assert.match(row, />Needed for Weaving</);
+  assert.match(row, />Write note</);
+});
+
 const block = <K extends LessonBlock["kind"]>(kind: K): Extract<LessonBlock, { kind: K }> => lesson.blocks.find((b) => b.kind === kind) as Extract<LessonBlock, { kind: K }>;
 
 const optionId = (right: boolean): string => (pickQ.body as Extract<Question["body"], { format: "pick" }>).options.find((o) => o.right === right)?.id as string;

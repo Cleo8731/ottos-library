@@ -88,7 +88,7 @@ export function App() {
   const collapsed = useSidebarCollapsed();
   // What opened Review (Home's Keep going), and a lesson Home's Start opens in Learn.
   const [reviewIntent, setReviewIntent] = useState<OpenReviewOptions | undefined>(undefined);
-  const [lessonStart, setLessonStart] = useState<{ noteId: string; title: string } | undefined>(undefined);
+  const [lessonStart, setLessonStart] = useState<{ noteId: string; title: string; courseCode?: string | undefined } | undefined>(undefined);
   // The Practice entry Home's card opened.
   const [practiceEntry, setPracticeEntry] = useState<{ entryId?: number; conversation?: boolean } | undefined>(undefined);
   const [firstRun, setFirstRun] = useState<FirstRunState | undefined>(undefined);
@@ -144,8 +144,8 @@ export function App() {
     open("practice");
   }
 
-  function startLesson(noteId: string, title: string): void {
-    setLessonStart({ noteId, title });
+  function startLesson(noteId: string, title: string, courseCode?: string): void {
+    setLessonStart({ noteId, title, courseCode });
     open("learn");
   }
 
@@ -156,6 +156,7 @@ export function App() {
 
   /** Home's course banner: opens the Library on the page of the course that answers what waits (its plan's yes, its tools). */
   function openCourse(code: string, page: CoursePageKind): void {
+    if (page === "writing") return openCourseSettings(code);
     showLibraryPage({ kind: "course", code, what: page });
     open("library");
   }

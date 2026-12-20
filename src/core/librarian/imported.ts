@@ -34,10 +34,10 @@ export function importedSize(override?: PlanSize): { min: number; max: number } 
   return { min: 1, max: override === undefined ? MAX_CONCEPTS : override.max };
 }
 
-/** What a course already has when pages are added to it: so the new plan skips it. */
+/** What a course already has, for comparison with later material. */
 export interface CourseSoFar {
-  /** The concepts the course has (written or waiting to be): plan key and title, with the idea. */
-  concepts: { key: string; title: string; idea: string }[];
+  /** The key a prerequisite names, the idea and the note to check with read_note. */
+  concepts: { key: string; title: string; idea: string; noteId?: string }[];
   /**
    * The course's sections in teaching order, each with its chapter (null when it stands outside one) and the keys of its concepts:
    * the arrangement the learner said yes to, so a plan for later concepts can put each new one where it belongs. A concept no
@@ -83,10 +83,13 @@ export interface ImportedDeps {
  */
 export const PLACING_RULE = `Where the new concepts go. The request lists the course's sections, each with its chapter when it has one. Put each new concept where it belongs: in a section the course has (give that section's title exactly as listed), or in a new section. A new section may join a chapter the course has (give the chapter's title exactly as listed), start a new chapter, or stand outside a chapter. Never rename or regroup what the course has: the learner has said yes to it.`;
 
+/** Later material adds to an approved course without duplicating or rewriting the concepts already in it. */
+export const LATER_MATERIAL_RULE = `Compare the new material with what each existing concept's note actually holds, using read_note. A second telling of the same facts adds nothing. When the new pages teach something the note lacks, add a concept for that new material with its own passages and the existing concept's key under prerequisites. This is Move B with the base already in the course. Do not plan that base again or change the approved notes.`;
+
 /** The course's concepts as a plan for later concepts is told them: under their sections, each section with its chapter. */
 export function soFarConceptLines(soFar: CourseSoFar): string[] {
   if (soFar.concepts.length === 0) return ["(none)"];
-  const line = (c: CourseSoFar["concepts"][number]): string => `- ${c.key}: ${c.title}. ${c.idea}`;
+  const line = (c: CourseSoFar["concepts"][number]): string => `- ${c.key}: ${c.title}. ${c.idea}${c.noteId === undefined ? "" : ` (note ${c.noteId})`}`;
   const byKey = new Map(soFar.concepts.map((c) => [c.key, c]));
   const listed = new Set<string>();
   const lines: string[] = [];
@@ -104,7 +107,7 @@ export function soFarConceptLines(soFar: CourseSoFar): string[] {
 export const SHARED_RULES = `How you plan:
 - Notes are small: one idea each, linked by prerequisites. A big topic is several notes, not one. A concept is something the learner can be asked a question about. Give each idea the pages teach its own note, however many that makes: do not pad the course and do not cut it.
 - Put the concepts in teaching order: what builds on what comes first, and where the pages' own order already does that, follow it. A concept's prerequisites are real dependencies, never "nice to have", and never form a loop. A prerequisite is a concept's key, or the id of a Library note.
-- Every concept names where the pages teach it: one to a few passages, each with the page's source id (yours-01 and so on) and the passage's first words, copied from the page's text. Name only the pages you were given.
+- Every concept names where the pages teach it: one to a few passages from each source that teaches it, each with the page's source id (yours-01 and so on) and the passage's first words, copied from the page's text. Name only the pages you were given.
 - The course covers all of the pages' material, whatever the goals are. A goal that names only part of it (one part of a course, the topics of one exam) does not make the rest padding and does not shrink the course: plan every idea the pages teach. The app uses the goals to choose what Review and Practice put first, and how they pace it before a date.
 - Suggest a depth for each concept and say why, from what the pages ask of the learner and what the learner already knows: Recognize (say what it is, tell it from look-alikes), Understand (explain how and why), Apply (use it on unseen problems). An idea the pages set problems or exercises on is Apply. Give an idea the same depth whether or not a goal covers it. Write each reason to the learner in plain words, as "you", never as "the learner".
 - ${PATTERN_RULE}
@@ -134,7 +137,7 @@ const MORE_SYSTEM = `You are the course planner of a personal study app. The lea
 
 How you work:
 1. Read the new pages in full (they are listed in the request): search_sources finds passages and read_source reads a page from a place on, a few thousand characters at a time. If the learner wrote a request, read it with care: it says what they want added or covered more deeply. When it has no new pages, look for what it asks in the learner's other pages (also listed in the request).
-2. Plan only the concepts the new pages teach, or the request asks for, that the course does not already have. The request lists the concepts the course has. Never plan one of those again, even when a new page teaches it a second time; and do not offer a concept the learner left out earlier unless their request asks for it. A new concept may name a concept the course already has as a prerequisite (by its key). The notes already written are never changed: you only add.
+2. Plan only the concepts the new pages teach, or the request asks for, that the course does not already have. The request lists the concepts the course has. ${LATER_MATERIAL_RULE} Do not offer a concept the learner left out earlier unless their request asks for it.
 3. If the new pages and the request bring nothing the course lacks, say so in the summary and leave the sections and additions empty. That is a good answer, not a failure.
 4. Give the result by calling the output tool.
 

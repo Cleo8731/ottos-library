@@ -1,13 +1,16 @@
 // Lessons on Home (RD-44): in the Lessons box, each course's next lesson in Learn's order, with Start. No lessons-a-day count
 // and no pacing (C-4).
 import { HomeBox } from "./HomeBox.tsx";
+import { WriteNote } from "../learn/LessonActions.tsx";
 import { useEffect, useState, type ReactElement } from "react";
 import type { HomeLesson } from "../../shared/review-session.ts";
 import "./home.css";
 
 const ACTION: Record<HomeLesson["status"], string> = { none: "Start", writing: "Start", written: "Start", in_progress: "Continue" };
 
-export function HomeLessonsView({ lessons, onStart }: { lessons: readonly HomeLesson[]; onStart: (noteId: string, title: string) => void }): ReactElement {
+type StartLesson = (noteId: string, title: string, courseCode?: string) => void;
+
+export function HomeLessonsView({ lessons, onStart }: { lessons: readonly HomeLesson[]; onStart: StartLesson }): ReactElement {
   if (lessons.length === 0) {
     return (
       <HomeBox mode="learn">
@@ -19,14 +22,16 @@ export function HomeLessonsView({ lessons, onStart }: { lessons: readonly HomeLe
     <HomeBox mode="learn">
       <ul className="lesson-rows">
         {lessons.map((l) => (
-          <li key={l.noteId} className="lesson-row home-tile">
+          <li key={l.courseCode ?? l.subject} className="lesson-row home-tile">
             <span className="lesson-row-text">
               <span className="lesson-row-title">{l.title}</span>
-              <span className="lesson-row-subject muted">{l.subject}</span>
+              <span className="lesson-row-subject muted">{l.subject}{l.neededFor === undefined ? "" : ` · Needed for ${l.neededFor}`}</span>
             </span>
-            <button type="button" className="quiet" onClick={() => onStart(l.noteId, l.title)}>
-              {ACTION[l.status]}
-            </button>
+            {l.noteToWrite !== undefined ? <WriteNote id={l.noteId} note={l.noteToWrite} plain /> : (
+              <button type="button" className="quiet" onClick={() => onStart(l.noteId, l.title, l.courseCode)}>
+                {ACTION[l.status]}
+              </button>
+            )}
           </li>
         ))}
       </ul>
@@ -35,7 +40,7 @@ export function HomeLessonsView({ lessons, onStart }: { lessons: readonly HomeLe
 }
 
 /** Home's lessons: the next one of each course. They are read again as lessons finish. */
-export function HomeLessons({ onStart }: { onStart: (noteId: string, title: string) => void }): ReactElement {
+export function HomeLessons({ onStart }: { onStart: StartLesson }): ReactElement {
   const [lessons, setLessons] = useState<HomeLesson[] | null>(null);
   useEffect(() => {
     const load = (): void => void window.otto.getHomeLessons().then(setLessons);

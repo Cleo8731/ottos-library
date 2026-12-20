@@ -93,3 +93,11 @@ test("a course learned in class counts every note of the plan", () => {
   const added = [concept("a"), concept("b", ["a"]), concept("c")].map((c) => ({ concept: c, studied: false }));
   assert.deepEqual(writtenAtYes({ subject: "cd", before: [], added, studiedBefore: new Set(), forward: [], others: [], started: new Set(), inClass: true }), { total: 3, studied: 0 });
 });
+
+test("starting a written reuse frees one place for the other course's next lesson", () => {
+  const rows = [...Array.from({ length: 10 }, (_, i) => row("sd", `k${i + 1}`, "done")), row("sd", "k11", "shell")];
+  const input = { subject: "cd", before: [], studiedBefore: new Set<string>(), forward: [], others: [{ subject: "sd", rows, forward: [] }], started: new Set<string>(), inClass: false };
+  const shared = concept("shared", [], "sd-k1");
+  assert.deepEqual(writtenAtYes({ ...input, added: [{ concept: shared, studied: false }] }), { total: 0, studied: 0 });
+  assert.deepEqual(writtenAtYes({ ...input, added: [{ concept: shared, studied: true }] }), { total: 1, studied: 0 });
+});

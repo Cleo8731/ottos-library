@@ -16,6 +16,8 @@ export interface Lens {
   depthReason: string;
   /** Why the idea matters in this course; null for a row made before lenses, or for a lens a split added to the older course. */
   whyHere: string | null;
+  /** What this course needs from a reuse. Null for an original concept or a reuse planned without this line. */
+  needs: string | null;
 }
 
 interface RawLens {
@@ -41,8 +43,16 @@ export function lensesOf(db: StudyDb, noteId: string): Lens[] {
     )
     .all(noteId) as unknown as RawLens[];
   return rows.map((r) => {
-    const whyHere = (JSON.parse(r.entry) as Partial<PlanConcept>).whyHere;
-    return { subject: r.subject_code, subjectName: r.name, key: r.key, depth: r.depth, depthReason: r.depth_reason, whyHere: typeof whyHere === "string" && whyHere.trim() !== "" ? whyHere.trim() : null };
+    const { whyHere, needs } = JSON.parse(r.entry) as Partial<PlanConcept>;
+    return {
+      subject: r.subject_code,
+      subjectName: r.name,
+      key: r.key,
+      depth: r.depth,
+      depthReason: r.depth_reason,
+      whyHere: whyHere?.trim() || null,
+      needs: needs?.trim() || null,
+    };
   });
 }
 

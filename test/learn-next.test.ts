@@ -79,12 +79,24 @@ test("Next lessons shows each course's first lesson that is new, not held back a
   assert.deepEqual(nextOfEachCourse([...entries, entry("co-09", CODING)]).map((e) => e.id), ["ma-02", "co-09"]);
 });
 
+test("a prerequisite can be far down a different course, behind unrelated work and another prerequisite", () => {
+  const goal = entry("ma-01", MATHS, { courseCode: "ma", prerequisites: ["co-45"] });
+  const entries = [entry("co-01", CODING), entry("co-30", CODING), entry("co-45", CODING, { prerequisites: ["co-30"] }), goal];
+  const next = nextOfEachCourse(entries);
+  assert.deepEqual(next.map((e) => [e.subject, e.id]), [[CODING, "co-01"], [MATHS, "co-30"]]);
+  assert.deepEqual(next[1]?.neededFor, { id: "ma-01", title: goal.title });
+  assert.equal(nextAfterFinish(entry("ma-00", MATHS, { courseCode: "ma" }), list(entries))?.id, "co-30");
+  assert.equal(nextOfEachCourse([goal]).length, 0, "the dependent lesson stays out of Next while its prerequisite lacks checked claims");
+});
+
 test("lessons written ahead are taken one course at a time, the course just studied first, and a written one keeps its place", () => {
   const maths = [entry("ma-04", MATHS), entry("ma-05", MATHS), entry("ma-06", MATHS)];
   const coding = [entry("co-01", CODING), entry("co-02", CODING)];
   const order = [CODING, MATHS];
   // Two places, two courses: one from each, in the courses' order.
   assert.deepEqual(aheadPicks([...coding, ...maths], 2, order).map((e) => e.id), ["co-01", "ma-04"]);
+  const shared = entry("co-01", MATHS);
+  assert.deepEqual(aheadPicks([...coding, shared, ...maths], 2, order).map((e) => e.id), ["co-01", "ma-04"], "one shared lesson takes one place");
   // Three places after a maths lesson: maths first in each round.
   assert.deepEqual(aheadPicks([...coding, ...maths], 3, order, MATHS).map((e) => e.id), ["ma-04", "co-01", "ma-05"]);
   // One course alone takes every place.

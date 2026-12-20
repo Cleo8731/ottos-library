@@ -6,6 +6,7 @@
 // The page stands still under its title: each view's lists scroll in their own boxes.
 import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { inCourse } from "../../shared/learn-next.ts";
 import type { HistoryEntry, KeptLessonView, LearnEvent, LearnList, LearnOutline, LearnStage, LessonView } from "../../shared/learn.ts";
 import type { LadderOfferPlace } from "../../shared/practice.ts";
 import { ICON } from "../icons.tsx";
@@ -37,11 +38,13 @@ const VIEWS: { id: LearnView; label: string }[] = [
 type KeptKey = { kind: "lesson"; id: number } | { kind: "reteach"; id: number; unit: number };
 
 /** What the screen shows: a view, a lesson being opened, a lesson, the end of one, or a finished one read again. */
+type LessonStart = { noteId: string; title: string; courseCode?: string | undefined };
+
 type Page =
   | { kind: "views" }
-  | { kind: "opening"; noteId: string; title: string }
-  | { kind: "lesson"; noteId: string; title: string; view: LessonView }
-  | { kind: "done"; noteId: string; title: string; next: { id: string; title: string } | null; started: boolean; ladders: LadderOfferPlace | null }
+  | ({ kind: "opening" } & LessonStart)
+  | ({ kind: "lesson"; view: LessonView } & LessonStart)
+  | ({ kind: "done"; course: string | null; next: { id: string; title: string; neededFor?: { id: string; title: string } } | null; started: boolean; ladders: LadderOfferPlace | null } & LessonStart)
   | { kind: "kept"; key: KeptKey; title: string; view: KeptLessonView };
 
 /**
@@ -51,11 +54,11 @@ type Page =
 type Place =
   | { v: "outline"; at: OutlineAt | null }
   | { v: "history" }
-  | { v: "lesson"; noteId: string; title: string }
+  | ({ v: "lesson" } & LessonStart)
   | { v: "kept"; key: KeptKey; title: string };
 
 function placeOf(page: Page, view: LearnView, at: OutlineAt | null): string {
-  if (page.kind === "opening" || page.kind === "lesson" || page.kind === "done") return JSON.stringify({ v: "lesson", noteId: page.noteId, title: page.title } satisfies Place);
+  if (page.kind === "opening" || page.kind === "lesson" || page.kind === "done") return JSON.stringify({ v: "lesson", noteId: page.noteId, title: page.title, courseCode: page.courseCode } satisfies Place);
   if (page.kind === "kept") return JSON.stringify({ v: "kept", key: page.key, title: page.title } satisfies Place);
   if (view === "next") return "";
   return JSON.stringify(view === "history" ? ({ v: "history" } satisfies Place) : ({ v: "outline", at } satisfies Place));
@@ -69,7 +72,7 @@ const STAGE_TEXT: Record<LearnStage, string> = {
 
 interface LearnProps {
   /** A lesson to open at once: Home's Start on a course's next lesson (RD-44). */
-  start?: { noteId: string; title: string } | undefined;
+  start?: LessonStart | undefined;
 }
 
 const NONE_WRITING: readonly string[] = [];
@@ -106,15 +109,20 @@ export function LearnScreen({ start }: LearnProps = {}) {
   useEffect(() => {
     refresh();
     void window.otto.prepareLessons();
-    return window.otto.onLearnEvent((event: LearnEvent) => {
+    const stopCourses = window.otto.onCoursesChanged(refresh);
+    const stopLessons = window.otto.onLearnEvent((event: LearnEvent) => {
       if (event.kind === "stage") setStages((now) => ({ ...now, [event.noteId]: event.stage }));
       else refresh();
     });
+    return () => {
+      stopCourses();
+      stopLessons();
+    };
   }, [refresh]);
 
   // Opened from Home's Start: the lesson opens at once.
   useEffect(() => {
-    if (start !== undefined) void open(start.noteId, start.title);
+    if (start !== undefined) void open(start.noteId, start.title, start.courseCode);
     // Only the opening one.
   }, []);
 
@@ -143,19 +151,19 @@ export function LearnScreen({ start }: LearnProps = {}) {
   /** The lesson being opened: a lesson the user has left while it opened does not take the page when it is ready. */
   const opening = useRef<string | null>(null);
 
-  async function open(id: string, title: string): Promise<void> {
+  async function open(id: string, title: string, courseCode?: string): Promise<void> {
     setProblem(null);
     setProblemFor(null);
     opening.current = id;
-    setPage({ kind: "opening", noteId: id, title });
-    const result = await window.otto.openLesson(id);
+    setPage({ kind: "opening", noteId: id, title, courseCode });
+    const result = await window.otto.openLesson(id, courseCode);
     if (opening.current !== id) {
       refresh();
       return;
     }
     opening.current = null;
     if (result.ok) {
-      setPage({ kind: "lesson", noteId: id, title, view: result.view });
+      setPage({ kind: "lesson", noteId: id, title, courseCode: result.view.courseCode, view: result.view });
     } else {
       setProblem(result.message);
       setProblemFor(id);
@@ -180,7 +188,7 @@ export function LearnScreen({ start }: LearnProps = {}) {
     const result = await window.otto.finishLesson(lesson.lessonId);
     setFinishing(false);
     if (result.ok) {
-      setPage({ kind: "done", noteId, title: lesson.lesson.conceptTitle, next: result.next, started: result.started, ladders: result.ladders });
+      setPage({ kind: "done", noteId, title: lesson.lesson.conceptTitle, course: result.course, courseCode: result.courseCode, next: result.next, started: result.started, ladders: result.ladders });
       refresh();
     } else {
       setProblem(result.message);
@@ -226,12 +234,13 @@ export function LearnScreen({ start }: LearnProps = {}) {
       return shown;
     }
     const now = await window.otto.getLearnList();
-    const entry = [...now.entries, ...now.studiedBefore].find((e) => e.id === want.noteId);
+    const shared = [...now.entries, ...now.studiedBefore].find((e) => e.id === want.noteId);
+    const entry = shared !== undefined && want.courseCode !== undefined ? inCourse(shared, want.courseCode, shared.subject) : shared;
     if (entry === undefined || entry.waitsFor !== null || (entry.status !== "written" && entry.status !== "in_progress")) {
       leave();
       return false;
     }
-    await open(want.noteId, want.title);
+    await open(want.noteId, want.title, want.courseCode);
     return true;
   });
 
@@ -243,7 +252,7 @@ export function LearnScreen({ start }: LearnProps = {}) {
   const handlers: LessonHandlers = {
     writing,
     problem: problemFor === null ? null : { id: problemFor, message: problem ?? "" },
-    onOpen: (id, title) => void open(id, title),
+    onOpen: (id, title, courseCode) => void open(id, title, courseCode),
     onWrite: (id) => void write(id),
   };
 
@@ -287,7 +296,9 @@ export function LearnScreen({ start }: LearnProps = {}) {
 
   if (page.kind === "done") {
     // The next lesson as the lists show it now, so its button follows its state: Start, Write, Writing lesson…, Resume.
-    const next = page.next === null || list === null ? undefined : [...list.entries, ...list.studiedBefore].find((e) => e.id === page.next?.id);
+    const listed = page.next === null || list === null ? undefined : [...list.entries, ...list.studiedBefore].find((e) => e.id === page.next?.id);
+    const next = listed === undefined || page.courseCode === undefined || page.course === null ? listed : inCourse(listed, page.courseCode, page.course);
+    const card = next !== undefined && page.next?.neededFor !== undefined ? { ...next, neededFor: page.next.neededFor } : next;
     return (
       <main className="screen learn">
         <div className="panel panel-pad glass" data-design-rules>
@@ -298,11 +309,11 @@ export function LearnScreen({ start }: LearnProps = {}) {
             </h1>
             {/* A concept its class or a Studied before mark started keeps that start: the lesson moves none of its reviews. */}
             <p>{page.started ? "You have started this concept. Its reviews are planned from today." : "You had already started this concept. Your review dates stay the same."}</p>
-            {next !== undefined && outline !== null && (
+            {card !== undefined && outline !== null && (
               <section className="tray-section" aria-label="Next lesson">
                 <h2 className="tray-head">Next lesson</h2>
                 <div className="tray">
-                  <LessonCard entry={next} outline={outline} handlers={handlers} onOutline={showOutline} />
+                  <LessonCard entry={card} outline={outline} handlers={handlers} onOutline={showOutline} />
                 </div>
               </section>
             )}
@@ -357,7 +368,7 @@ export function LearnScreen({ start }: LearnProps = {}) {
             {/* The course filter offers the courses History has lessons of. */}
             <LessonHistory
               history={history}
-              courses={outline.courses.filter((c) => history.some((h) => h.courseCode === c.code)).map((c) => ({ code: c.code, name: c.name }))}
+              courses={outline.courses.filter((c) => history.some((h) => h.courseCode === c.code || h.alsoServed?.includes(c.code))).map((c) => ({ code: c.code, name: c.name }))}
               onOpen={(entry) => void openKept(entry.kind === "lesson" ? { kind: "lesson", id: entry.id } : { kind: "reteach", id: entry.id, unit: entry.unit }, entry.title)}
             />
           </div>

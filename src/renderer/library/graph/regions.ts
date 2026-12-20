@@ -37,6 +37,8 @@ export interface RegionModel {
   sectionsOf: Map<string, string[]>;
   /** For each note, the keys of its courses. */
   coursesOf: Map<string, string[]>;
+  /** True when the graph shows one course alone (courseRegions): the switch over the graph names it, so the canvas does not. */
+  oneCourse?: boolean;
 }
 
 /** The title of the region that holds a course's notes that no plan section lists. */
@@ -82,6 +84,45 @@ export function buildRegions(notes: readonly Pick<GraphNote, "id" | "subject">[]
     }
   }
   return { courses: [...courses.values()], sections: [...sections.values()], sectionsOf, coursesOf };
+}
+
+/**
+ * The notes that stand for each region when it is shaded and named: its own notes, the ones no other region of the same level holds.
+ * A note several courses share sits between their regions, so counting it in each would wash the colour where they meet and pull
+ * every name toward the shared notes. A region with fewer than two notes of its own keeps all its notes, so it is still shaded and
+ * named. Zooming to a region still frames every note in it.
+ */
+export function coreMembers(model: RegionModel): { sections: Map<string, string[]>; courses: Map<string, string[]> } {
+  const core = (members: readonly string[], holders: (id: string) => number): string[] => {
+    const own = members.filter((id) => holders(id) <= 1);
+    return own.length >= 2 ? own : [...members];
+  };
+  return {
+    sections: new Map(model.sections.map((s) => [s.key, core(s.members, (id) => model.sectionsOf.get(id)?.length ?? 1)])),
+    courses: new Map(model.courses.map((c) => [c.key, core(c.members, (id) => model.coursesOf.get(id)?.length ?? 1)])),
+  };
+}
+
+/**
+ * The regions of one course alone: each of its notes in the section its plan gives it there, so a note it shares with other courses
+ * sits in that section like any other (the user, 2026-12-19: a course chosen in the Library shows that course's own graph). The other
+ * courses' placements are left out.
+ */
+export function courseRegions(notes: readonly Pick<GraphNote, "id" | "subject">[], placements: Readonly<Record<string, readonly NotePlacement[]>>, courseKey: string): RegionModel {
+  const own: Record<string, NotePlacement[]> = {};
+  const held: Pick<GraphNote, "id" | "subject">[] = [];
+  for (const note of notes) {
+    const here = (placements[note.id] ?? []).filter((p) => p.course === courseKey);
+    if (here.length === 0) continue;
+    own[note.id] = here;
+    held.push(note);
+  }
+  return { ...buildRegions(held, own), oneCourse: true };
+}
+
+/** The notes more than one course holds, by the plans' placements. */
+export function sharedNotes(placements: Readonly<Record<string, readonly NotePlacement[]>>): Set<string> {
+  return new Set(Object.entries(placements).flatMap(([id, placed]) => (new Set(placed.map((p) => p.course)).size > 1 ? [id] : [])));
 }
 
 // ---- Where regions start -------------------------------------------------------------------------------------------

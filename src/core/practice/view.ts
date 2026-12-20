@@ -23,6 +23,7 @@ import {
 import { bankOfFile, fileSourcesOf, unfinishedFiles, whereInFile } from "./files-store.ts";
 import { presetOf, presetRecipes, PLANNED } from "./presets.ts";
 import { recipeFor, tickedUrls } from "./planner.ts";
+import { proposedMatch } from "./overlap.ts";
 import { effectiveStart, isStudied, suggestedStart, untouched } from "./start.ts";
 import { recipeShort, recipeText } from "./step2.ts";
 import { suggestStatus } from "./suggest.ts";
@@ -73,10 +74,17 @@ function yesView(db: StudyDb, subject: string, plan: PracticePlanRow): PracticeY
   for (const c of concepts.values()) {
     const recipe = recipeFor(answer, plan.edits, c.key);
     if (recipe === null) continue;
-    const edited = plan.edits.recipes[c.key] !== undefined;
+    const match = proposedMatch(db, subject, c, answer, plan.edits);
+    const used = match?.share && !match.reverse ? match.other.recipe ?? recipe : recipe;
+    const edited = !match?.share && plan.edits.recipes[c.key] !== undefined;
     // The planner's own recipe, as it would be used now: without the sites the user unticked.
     const own = recipeFor(answer, { ...plan.edits, recipes: {} }, c.key) ?? recipe;
-    skills.push({ key: c.key, title: c.title, section: c.section, recipe, recipeText: recipeText(recipe), planned: recipeShort(own), presetId: edited ? presetOf(recipe, presets) : PLANNED, edited });
+    const performance = answer.recipes.find((p) => p.concept === c.key)?.performance;
+    skills.push({
+      key: c.key, title: performance && performance !== c.title ? `${c.title} · ${performance}` : c.title, section: c.section,
+      recipe: used, recipeText: recipeText(used), planned: recipeShort(match?.share ? used : own), presetId: edited ? presetOf(recipe, presets) : PLANNED, edited,
+      ...(match === null ? {} : { same: { course: match.course, share: match.share, blocked: match.blocked } }),
+    });
   }
   const sources: SourceView[] = answer.sources.map((s) => ({ ...s, ticked: ticked.has(normalizeUrl(s.url) ?? s.url) }));
   const capstones: CapstoneYesView[] = answer.capstones.map((c) => ({
@@ -88,7 +96,7 @@ function yesView(db: StudyDb, subject: string, plan: PracticePlanRow): PracticeY
     why: c.why,
     dropped: plan.edits.capstonesDropped.includes(c.key),
   }));
-  const needsTools = [...skills.map((s) => s.recipe), ...answer.capstones.map((c) => c.recipe)].some((r) => r.workspaces.includes("code_box") && r.codeLanguage !== null && !ready.includes(r.codeLanguage));
+  const needsTools = [...skills.filter((s) => !s.same?.share).map((s) => s.recipe), ...answer.capstones.map((c) => c.recipe)].some((r) => r.workspaces.includes("code_box") && r.codeLanguage !== null && !ready.includes(r.codeLanguage));
   return {
     paragraph: answer.paragraph,
     sources,
@@ -109,7 +117,8 @@ function startView(db: StudyDb, entry: EntryRow, top: number): EntryStartView | 
   const studied = isStudied(db, entry);
   const suggested = suggestedStart(entry, top, studied);
   const planned = entry.startReason?.trim() ?? "";
-  const reason = suggested === 1 ? "" : planned !== "" && (entry.startPlanned ?? 1) >= suggested ? planned : studied ? "You marked it as studied before, so it starts partway up." : planned;
+  const raisedByMark = studied && suggested > 1 && (planned === "" || (entry.startPlanned ?? 1) < suggested);
+  const reason = raisedByMark ? "You marked it as studied before, so it starts partway up." : planned;
   return { rung: effectiveStart(entry, top, studied), suggested, reason };
 }
 
@@ -117,7 +126,7 @@ function laddersView(db: StudyDb, subject: string): SectionLaddersView[] {
   const bank = new Map(bankOf(db, subject).map((b) => [b.key, b]));
   const bySection = new Map<string, { position: number; entries: EntryLadderView[]; lacking: number }>();
   for (const e of entriesOf(db, subject)) {
-    if (e.kind === "rehearsal") continue;
+    if (e.kind === "rehearsal" || e.sameAs !== null) continue;
     const rungs = rungsOf(db, e.id);
     const section = e.section ?? "";
     const group = bySection.get(section) ?? { position: e.position, entries: [], lacking: 0 };

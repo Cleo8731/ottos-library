@@ -8,7 +8,7 @@
 import { systemClock, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import type { Depth } from "../../shared/courses.ts";
-import type { Priority } from "../../shared/review.ts";
+import { GOAL_LEVEL_INFO, type Priority } from "../../shared/review.ts";
 import { highestDepth } from "../librarian/lenses.ts";
 import { planRanks } from "../teach/order.ts";
 import { askedDepth, deepestTaught } from "../teach/taught.ts";
@@ -17,7 +17,7 @@ import { currentFit } from "./fit.ts";
 import { goalsCovering, readGoals, readStudyTime, readSubjects, limitFor, type GoalSetting, type SubjectSetting } from "./inputs.ts";
 import { loadHistories, memoryOf, moverOf, saveDue, type ConceptHistory, type StoredDue } from "./history.ts";
 import { dueDay, recallOn, type ConceptMemory, type ForgettingFit } from "./memory.ts";
-import { baseTarget, beforeGoalDay, chooseDueDay, chooseFirstReviewDay, effectiveTarget, firstReviewWindow, skipOffsets, type FirstReviewWindow } from "./targets.ts";
+import { baseTarget, beforeGoalDay, chooseDueDay, chooseFirstReviewDay, effectiveTarget, firstReviewWindow, skipOffsets, subjectTarget, type FirstReviewWindow } from "./targets.ts";
 import { loadTimingFit, subjectAverageMinutes, type TimingFit } from "./timing.ts";
 
 /** What the course plans say about a started concept. A note several courses hold has one record: Review's merged view of its lenses (SN-9). */
@@ -32,7 +32,7 @@ export interface ConceptInfo {
   keys: Record<string, string>;
   /**
    * The depth Review asks the note at: the highest any of those courses gives it (Reference, Recognize, Understand, then Apply), never
-   * deeper than its lessons taught (`askedDepth`). A note asked at Reference is not scheduled.
+   * deeper than the learner knows (`askedDepth`). A note asked at Reference is not scheduled.
    */
   depth: Depth;
   /** Its place in teaching order, the tie-break inside a subject's share (planRanks). */
@@ -41,20 +41,20 @@ export interface ConceptInfo {
 
 /**
  * The started concepts with their courses and depth. A note held by several courses has one record: every course that holds
- * it (rows not dropped; a note every course dropped keeps its dropped rows), and the highest depth among them (SN-9), kept to what its
- * lessons taught. A concept with no plan entry takes its subject from its id's prefix and Understand as its depth.
+ * it (rows not dropped; a note every course dropped keeps its dropped rows), and the highest depth among them (SN-9), kept to what the
+ * learner knows. A concept with no plan entry takes its subject from its id's prefix and Understand as its depth.
  */
-export function loadConceptInfos(db: StudyDb): Map<string, ConceptInfo> {
+export function loadConceptInfos(db: StudyDb, only?: string): Map<string, ConceptInfo> {
   const ranks = planRanks(db);
-  const taught = deepestTaught(db);
+  const taught = deepestTaught(db, only);
   const rows = db
     .prepare(
       `SELECT cs.note_id AS note_id, pc.subject_code AS subject, pc.key AS key, pc.depth AS depth, pc.title AS title, pc.status AS status
-       FROM concept_starts cs LEFT JOIN plan_concepts pc ON pc.note_id = cs.note_id
+       FROM ${only === undefined ? "concept_starts" : "(SELECT ? AS note_id)"} cs LEFT JOIN plan_concepts pc ON pc.note_id = cs.note_id
        LEFT JOIN subjects s ON s.code = pc.subject_code
        ORDER BY cs.note_id, pc.position, s.position`,
     )
-    .all() as { note_id: string; subject: string | null; key: string | null; depth: Depth | null; title: string | null; status: string | null }[];
+    .all(...(only === undefined ? [] : [only])) as { note_id: string; subject: string | null; key: string | null; depth: Depth | null; title: string | null; status: string | null }[];
   const byNote = new Map<string, typeof rows>();
   for (const r of rows) byNote.set(r.note_id, [...(byNote.get(r.note_id) ?? []), r]);
   return new Map(
@@ -105,18 +105,49 @@ export function loadScheduleContext(db: StudyDb, today: string, clock: Clock = s
   return {
     db,
     clock,
-    today,
+    ...targetInputs(db, today),
     todayNumber: dayNumber(today),
-    subjects: new Map(readSubjects(db).map((s) => [s.code, s])),
-    goals: readGoals(db),
     studyTime: readStudyTime(db),
     concepts: loadConceptInfos(db),
     histories,
-    offsets: skipOffsets(db),
     skills: new Set((db.prepare("SELECT DISTINCT note_id FROM practice_entries WHERE kind = 'skill' AND note_id IS NOT NULL").all() as { note_id: string }[]).map((r) => r.note_id)),
     fit: currentFit(db, today, histories, clock),
     timing: loadTimingFit(db),
   };
+}
+
+type TargetInputs = Pick<ScheduleContext, "today" | "subjects" | "goals" | "offsets">;
+
+/** Only the inputs that set targets, for a screen that needs no memory fit or due-day changes. */
+export function targetInputs(db: StudyDb, today: string): TargetInputs {
+  return { today, subjects: new Map(readSubjects(db).map((s) => [s.code, s])), goals: readGoals(db), offsets: skipOffsets(db) };
+}
+
+/**
+ * The scheduler and every explanation of one note use the same strictest course (SN-9).
+ * Only a goal covering this course's key can lift it. All covering goals still affect dates.
+ */
+export function reviewTarget(ctx: TargetInputs, info: ConceptInfo) {
+  if (info.depth === "Reference") return null;
+  const held = info.subjects.flatMap((code) => {
+    const course = ctx.subjects.get(code);
+    if (course === undefined) return [];
+    const goals = goalsCovering(ctx.goals, code, info.keys[code] === undefined ? null : [info.keys[code]], ctx.today);
+    const base = baseTarget(course.priority, goals);
+    return base === null ? [] : [{ course, goals, base }];
+  });
+  const best = held.reduce<(typeof held)[number] | undefined>((best, h) => {
+    if (best === undefined || h.base > best.base) return h;
+    if (h.base === best.base && !best.goals.some((g) => g.putFirst) && h.goals.some((g) => g.putFirst)) return h;
+    return best;
+  }, undefined);
+  if (best === undefined) return null;
+  const { course, base } = best;
+  const goals = [...new Map(held.flatMap((h) => h.goals).map((g) => [g.id, g] as const)).values()];
+  const own = subjectTarget(course.priority);
+  const liftedBy = own !== null && base > own ? best.goals.find((g) => GOAL_LEVEL_INFO[g.level].target === base) ?? null : null;
+  const offset = ctx.offsets.get(info.noteId) ?? 0;
+  return { course, base, goals, liftedBy, offset, target: effectiveTarget(base, offset) };
 }
 
 /** A scheduled concept as of the context's day. */
@@ -169,24 +200,10 @@ export function schedulesOf(ctx: ScheduleContext): Map<string, ConceptSchedule> 
   for (const history of ctx.histories.values()) {
     const found = ctx.concepts.get(history.noteId);
     if (found === undefined || found.depth === "Reference") continue;
-    // A note several courses hold is held to the strictest of them (SN-9, RD-54): the highest base target, which each course's
-    // priority and dated goals give. The course that sets it stands for the note (its priority gives the note's weight), and the goals
-    // of every course that holds the note keep its due day before their days.
-    const held = found.subjects.flatMap((code) => {
-      const course = ctx.subjects.get(code);
-      if (course === undefined) return [];
-      // Only the goals that cover this concept lift it, and only they keep its due day before their day (PD-41).
-      const goals = goalsCovering(ctx.goals, code, found.keys[code] === undefined ? null : [found.keys[code]], ctx.today);
-      const base = baseTarget(course.priority, goals);
-      return base === null ? [] : [{ course, goals, base }];
-    });
-    const strictest = held.reduce<(typeof held)[number] | undefined>((best, h) => (best === undefined || h.base > best.base || (h.base === best.base && !best.goals.some((g) => g.putFirst) && h.goals.some((g) => g.putFirst)) ? h : best), undefined);
-    if (strictest === undefined) continue;
-    const { course: subject, base } = strictest;
-    const goals = [...new Map(held.flatMap((h) => h.goals).map((g) => [g.id, g] as const)).values()];
+    const merged = reviewTarget(ctx, found);
+    if (merged === null) continue;
+    const { course: subject, base, goals, offset, target } = merged;
     const info: ConceptInfo = { ...found, subject: subject.code };
-    const offset = ctx.offsets.get(history.noteId) ?? 0;
-    const target = effectiveTarget(base, offset);
     const goalDates = goals.map((g) => g.dueDate as string);
     pendings.push({ info, priority: subject.priority, history, memory: memoryOf(history), base, offset, target, goalDates, putFirst: goals.some((g) => g.putFirst), basis: basisOf(target, goalDates, ctx.skills.has(history.noteId)), stored: moverOf(history).due });
   }

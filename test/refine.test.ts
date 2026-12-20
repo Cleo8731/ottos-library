@@ -5,7 +5,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { takeFile } from "../src/core/sources/files.ts";
 import { removalProblem, removeOwnSource } from "../src/core/sources/remove.ts";
-import { carriedEdits, mergedPlan, refineMarks } from "../src/core/librarian/refine.ts";
+import { MOVES_RULES } from "../src/core/librarian/library-index.ts";
+import { carriedEdits, currentPlanJson, mergedPlan, refineMarks } from "../src/core/librarian/refine.ts";
 import { clearRefineFiles, conceptRows, markGapFiles, moreRows, noEdits, planRow, refineFiles, refineRows } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import type { CoursePlan, PlanEdits } from "../src/shared/courses.ts";
@@ -122,6 +123,7 @@ test("a refine before the yes keeps the user's edits, marks what is new and chan
     assert.equal(concepts.find((c) => c.key === "two-pointers")?.dropped, true);
     // The planner was told the plan with the user's edits, their words, the new file, and which concept was dropped.
     const prompt = f.model.seen.map((s) => s.prompt).find((p) => p.includes("Refine the Coding course plan")) ?? "";
+    assert.ok(String(f.model.seen.find((s) => s.prompt === prompt)?.options.systemPrompt).includes(MOVES_RULES));
     assert.match(prompt, /Add heaps, and say more about how binary search finds a position\./);
     assert.match(prompt, /yours-01 "Heaps"/);
     assert.match(prompt, /"key": "two-pointers"[\s\S]*?"droppedByLearner": true/);
@@ -296,6 +298,10 @@ test("a refine after the yes only adds: new concepts are shown for a yes, then j
     assert.deepEqual(conceptRows(f.study.db, "cd").map((r) => [r.key, r.status]), before, "nothing is written before the yes");
     assert.deepEqual(writes(f), []);
     const prompt = f.model.seen.map((s) => s.prompt).find((p) => p.includes("Extend the Coding course")) ?? "";
+    const rules = String(f.model.seen.find((s) => s.prompt === prompt)?.options.systemPrompt);
+    assert.ok(rules.includes(MOVES_RULES));
+    assert.match(rules, /second telling of the same facts adds nothing.*add a concept for that new material.*existing concept's key under prerequisites/);
+    assert.match(prompt, /- hash-map: Hash map\..*\(note cd-01\)/);
     assert.match(prompt, /Go deeper: I also want heaps\./);
     assert.match(prompt, /yours-01 "Heaps"/);
     assert.match(prompt, /- hash-map: Hash map\. /, "the planner is told what the course has");
@@ -334,8 +340,8 @@ test("the plan for new concepts can itself be refined before its yes: it may cha
       summary: "The new concepts, with tries added.",
       whatChanged: "You asked for tries as well, so they are in the new concepts now.",
       // The first answer plans a concept the course already has; it is sent back inside the call.
-      sections: [{ title: "More", concepts: [heaps({ idea: "A heap keeps the smallest item on top, so the minimum is read in one step." }), n === 1 ? heaps({ key: "hash-map", title: "Hash maps again" }) : heaps({ key: "tries", title: "Tries" })] }],
-      forwardLinks: [],
+      sections: [{ title: "More", concepts: [heaps({ idea: "A heap keeps the smallest item on top, so the minimum is read in one step." }), n === 1 ? heaps({ key: "hash-map", title: "Hash maps again" }) : heaps({ key: "tries", title: "Tries", terms: ["trie"], idea: "A trie shares the prefixes of words along paths." })] }],
+      forwardLinks: [{ earlier: "heaps", later: "tries", detail: "Use the same root and child labels in both drawings." }],
       putBack: [],
       newReferences: [],
     }),
@@ -359,6 +365,9 @@ test("the plan for new concepts can itself be refined before its yes: it may cha
     f.librarian.approve("cd", "more");
     await f.librarian.idle();
     assert.deepEqual(conceptRows(f.study.db, "cd").map((r) => r.key), ["hash-map", "binary-search", "two-pointers", "heaps", "tries"]);
+    const writer = f.model.seen.find((call) => call.prompt.includes("Write the note cd-05"));
+    assert.match(writer?.prompt ?? "", /builds on a detail an earlier note set up/);
+    assert.match(writer?.prompt ?? "", /same root and child labels/);
   } finally {
     f.dispose();
   }
@@ -498,6 +507,7 @@ test("a refine before the yes of an imported course reads the new page with the 
     f.librarian.pagesAdded("sd");
     assert.equal(course(f, "sd").more, null);
     const prompt = f.model.seen.map((s) => s.prompt).find((p) => p.includes("Refine the System design course plan")) ?? "";
+    assert.ok(String(f.model.seen.find((s) => s.prompt === prompt)?.options.systemPrompt).includes(MOVES_RULES));
     assert.match(prompt, /new gap files \(read these in full, first\):\n- yours-02 "Tries"/i);
     assert.match(prompt, /Gap material\. The learner dropped the gap files on this plan's Refine area/);
     assert.match(prompt, /earlier pages[^\n]*\n- yours-01 "Caching"/);
@@ -507,6 +517,17 @@ test("a refine before the yes of an imported course reads the new page with the 
 });
 
 // ---- The code that carries edits and finds the marks --------------------------------------
+
+test("the refine sees the course's needs for a reused note and a change to those needs marks the concept", () => {
+  const before = { plan: planFor(), edits: noEdits() };
+  const map = before.plan.sections[0]!.concepts[0]!;
+  map.existingNote = "sd-01";
+  map.needs = "Explain how to find a record by key.";
+  assert.match(currentPlanJson(before), /"needs": "Explain how to find a record by key\."/);
+  const after = structuredClone(before.plan);
+  after.sections[0]!.concepts[0]!.needs = "Trace the lookup in a bucket with two records.";
+  assert.deepEqual(refineMarks(before, after, "Changed the lookup.").changed, [map.key]);
+});
 
 test("edits are carried only to what remains, and the marks name new, changed and dropped concepts", () => {
   const before = planFor();

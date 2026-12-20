@@ -36,12 +36,14 @@ import { ANSWER_KINDS, type AnswerKindName, type Basis, type CodeParts, type Ite
 import { compareFinal, isNumericKey } from "./answer-key.ts";
 import { fileSourcesOf, fromText, whereInFile } from "./files-store.ts";
 import { imageForModel, readImage } from "./images.ts";
-import { attemptsOf, insertItem, type AttemptRow, type ItemRow } from "./items.ts";
+import { attemptsOf, insertItem, waitingItem, type AttemptRow, type ItemRow } from "./items.ts";
+import { releaseProblem, reserveProblem, stillReserved, type Reservation } from "./exposure.ts";
 import type { ItemPlan } from "./ladder.ts";
 import { readPageTool } from "./page-tool.ts";
 import { PageReads } from "./shapes.ts";
-import { bankOf, brokenOf, courseConcepts, entryByKey, hostOf, rungsOf, sourcesOf, type BankRow, type EntryRow } from "./store.ts";
-import { partnerSkills, recordedNeeds } from "./partners.ts";
+import { bankOf, bankRowOf, brokenOf, courseConcepts, entryById, entryByKey, getPlan, hostOf, rungsOf, setBankStatement, sourcesOf, type BankRow, type EntryRow } from "./store.ts";
+import { EFFECTIVE_COUNTED_AS } from "./regrades.ts";
+import { nextPlanOf, partnerSkills, recordedNeeds } from "./partners.ts";
 import { markWeakAnswered, weakForWriter, type WeakForWriter } from "./weak.ts";
 import { WORKSPACE_LABEL } from "../../shared/practice.ts";
 import { itemFigures } from "../../shared/figures.ts";
@@ -624,6 +626,9 @@ export interface PracticeWriterInput {
   needs: WriterNote[];
   prerequisites: WriterNote[];
   recent: RecentItem[];
+  otherCourses?: { course: string; skill: string; statement: string; result: string | null; demand: string }[];
+  relatedWeak?: WeakForWriter[];
+  requiredSkills?: string[];
   assessment: PastAssessment | null;
   /** What a capstone's judge found weak in this skill and no item has answered yet (PD-39); empty for an item stored before slice 2. */
   weak: WeakForWriter[];
@@ -830,6 +835,7 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
 
   if (input.concept !== null) parts.push("", noteSection(asContext(input.concept), "THE SKILL"));
   for (const n of input.needs) parts.push("", noteSection(asContext(n), "A SKILL THE CAPSTONE NEEDS"));
+  if (input.requiredSkills?.length) parts.push("Required performances:", ...input.requiredSkills.map((skill) => `- ${skill}`));
   for (const n of input.prerequisites) parts.push("", noteSection(asContext(n), "A NOTE IT BUILDS ON"));
   if (input.lesson != null) {
     parts.push("", "WHAT THE SKILL'S LESSON SHOWED (what the learner was taught; never a source of facts)");
@@ -856,6 +862,14 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
     });
   } else {
     parts.push("", "The learner has no earlier items on this entry.");
+  }
+  if (input.otherCourses?.length) {
+    parts.push("", "OTHER COURSES' WORK ON THE SAME NOTE (latest first). Give a new problem. Avoid repeating these settings or merely changing numbers. Their results belong to those skills alone.");
+    for (const p of input.otherCourses) parts.push(`- ${p.course} · ${p.skill} (${p.result ?? "no result"}). Demand: ${p.demand}\n  Problem: ${p.statement}`);
+  }
+  if (input.relatedWeak?.length) {
+    parts.push("", "Findings from related work in another course. Use only what this particular demand also tests.");
+    for (const w of input.relatedWeak) parts.push(`- In "${w.from}" (${w.day}): ${w.why}`);
   }
   if (input.assessment !== null) parts.push("", `What the last conversation on this skill found (${input.assessment.date}). Background, not a source of facts.`, input.assessment.text.trim());
   if (input.weak.length > 0) {
@@ -984,6 +998,28 @@ function replacedProblem(items: readonly ItemRow[], plan: ItemPlan): { statement
   return { statement: last.content.statement, reason: last.stateReason ?? "marked broken" };
 }
 
+/** Other courses supply examples to avoid. Their attempts never count towards this entry's progress. */
+function otherCourseItems(db: StudyDb, entry: EntryRow): NonNullable<PracticeWriterInput["otherCourses"]> {
+  if (entry.noteId === null) return [];
+  return db.prepare(`
+    SELECT COALESCE(s.name, e.subject_code) AS course, e.title AS skill, ${EFFECTIVE_COUNTED_AS} AS result,
+           json_extract(i.spec, '$.insight') AS demand,
+           COALESCE(json_extract(i.content, '$.statement'), json_extract(i.content, '$.name'), json_extract(i.content, '$.url'), '') AS statement
+    FROM practice_entries e JOIN practice_items i ON i.entry_id = e.id
+    LEFT JOIN subjects s ON s.code = e.subject_code LEFT JOIN practice_attempts a ON a.item_id = i.id
+    WHERE e.note_id = ? AND e.subject_code <> ? AND i.state = 'finished'
+    ORDER BY i.finished_at DESC, i.id DESC LIMIT 3`).all(entry.noteId, entry.subject) as NonNullable<PracticeWriterInput["otherCourses"]>;
+}
+
+/** Only findings the planner identified as relevant to both performances. They stay open on the skill that earned them. */
+function relatedFindings(db: StudyDb, entry: EntryRow): WeakForWriter[] {
+  if (entry.relatedTo === null || entry.subject === null) return [];
+  const match = getPlan(db, entry.subject)?.plan?.recipes.find((r) => r.concept === entry.key)?.match;
+  return match?.kind === "related" && match.entry === entry.relatedTo
+    ? weakForWriter(db, entry.relatedTo).filter((w) => match.weak?.includes(w.id))
+    : [];
+}
+
 /** The writer's input for one item, or the reason it cannot be gathered (a note that is not ready). */
 export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: ItemPlan, items: readonly ItemRow[], read: Readability): { ok: true; input: PracticeWriterInput } | { ok: false; message: string } {
   const { db } = deps;
@@ -996,6 +1032,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
   let prerequisites: WriterNote[] = [];
   let lesson: { win?: string; taught: string } | null = null;
   const needs: WriterNote[] = [];
+  const requiredSkills: string[] = [];
   if (entry.kind === "skill") {
     const gathered = entry.noteId === null ? null : gatherWriterInput({ db, studyDir: deps.studyDir, notes: deps.notes }, entry.noteId);
     if (gathered === null) return { ok: false, message: "The skill's note could not be read, or it has no claims file yet." };
@@ -1008,13 +1045,15 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
       const skill = entryByKey(db, subject, key);
       const note = skill?.noteId === null || skill === null ? null : deps.notes.read(skill.noteId);
       const given = note === null ? null : writerNote({ db, studyDir: deps.studyDir, notes: deps.notes }, note);
-      if (given !== null) needs.push(given);
+      if (given === null || skill === null) return { ok: false, message: `The note for “${skill?.title ?? key}” could not be read.` };
+      needs.push(given);
+      requiredSkills.push(skill.title);
     }
     if (needs.length === 0) return { ok: false, message: "The notes of the skills this capstone needs could not be read." };
   }
   const attempts = attemptsOf(db, entry.id);
   const earlier = plan.spec.varies === null ? null : /^(\d+)\.(\d+)$/.exec(plan.spec.varies);
-  const variesItem = earlier === null ? undefined : items.find((i) => i.rung === Number(earlier[1]) && i.slot === Number(earlier[2]) && i.state !== "withdrawn" && i.state !== "set_aside");
+  const variesItem = earlier === null ? undefined : items.find((i) => i.ladderRevision === entry.ladderRevision && i.rung === Number(earlier[1]) && i.slot === Number(earlier[2]) && i.state !== "withdrawn" && i.state !== "set_aside");
   const variantAttempt = plan.variantOf === null ? undefined : [...attempts].reverse().find((a) => a.itemId === (plan.variantOf as ItemRow).id);
   const assessment = latestEntryAssessment(db, entry);
   const learner = lessonLearner(db);
@@ -1051,6 +1090,9 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
       needs,
       prerequisites,
       recent: recentItems(items, attempts),
+      otherCourses: otherCourseItems(db, entry),
+      relatedWeak: relatedFindings(db, entry),
+      requiredSkills,
       assessment: assessment ?? null,
       weak: weakForWriter(db, entry.id),
       lesson,
@@ -1070,7 +1112,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
 
 export type WriteItemResult =
   | { ok: true; itemId: number; callId: number | null }
-  | { ok: false; message: string; outcome?: Exclude<CallOutcome, "ok">; outage?: Outage };
+  | { ok: false; message: string; changed?: boolean; outcome?: Exclude<CallOutcome, "ok">; outage?: Outage };
 
 /** Whether the item is a bank problem served as itself: its saved words go to the user as they are (a problem of the user's files, or one the user pasted). */
 function servesAsItself(plan: ItemPlan, bankRow: BankRow | null): boolean {
@@ -1137,6 +1179,16 @@ function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { s
  * read makes the item with no call. A failed call comes back as it is: the queue records it and never starts the same entry again by itself.
  */
 export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: ItemPlan, items: readonly ItemRow[]): Promise<WriteItemResult> {
+  const claim = plan.spec.origin === "written" ? null : reserveProblem(deps.db, entry, plan.spec);
+  if (!claim && plan.spec.origin !== "written") return { ok: false, changed: true, message: "Another skill already has this problem." };
+  try {
+    return await writeReserved(deps, entry, plan, items, claim);
+  } finally {
+    if (claim) releaseProblem(deps.db, claim);
+  }
+}
+
+async function writeReserved(deps: WriteItemDeps, entry: EntryRow, plan: ItemPlan, items: readonly ItemRow[], claim: Reservation | null): Promise<WriteItemResult> {
   const { db } = deps;
   const clock = deps.clock ?? systemClock;
   const read = readabilityOf(db, entry, plan);
@@ -1191,7 +1243,7 @@ export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: Item
     tests: code?.tests,
     servesSaved: input.bank?.asItself === true,
     ...(input.availableSkills === undefined ? {} : { mixedOffers: input.availableSkills.map((s) => s.key) }),
-    earlier: [input.variantOf?.statement, input.varies?.statement, input.replaces?.statement, input.bank !== null && !input.bank.asItself ? input.bank.statement : null].filter((t): t is string => typeof t === "string"),
+    earlier: [input.variantOf?.statement, input.varies?.statement, input.replaces?.statement, input.bank !== null && !input.bank.asItself ? input.bank.statement : null, ...(input.otherCourses ?? []).map((p) => p.statement)].filter((t): t is string => typeof t === "string"),
     rungKind: input.entry.rungKind,
   };
   /** One writing of the item, with the figures it may use. Each writing is a call of its own, so the runs of an earlier one count for nothing. */
@@ -1241,6 +1293,21 @@ export async function writeItem(deps: WriteItemDeps, entry: EntryRow, plan: Item
   // The reference is the source's own when the bank problem came with one (and the writer says so); every other reference is the app's (P-9).
   const referenceBy = out.basis === "source_solution" ? "source" : "app";
   const partSet = await partSetOf(out, plan.spec, deps.figures);
+  // The learner may have changed the start, joined this skill or replanned its ladder during the call.
+  // Check after the last await, in the same turn as the insert. An unreadable link above has no await.
+  const current = entryById(db, entry.id);
+  const next = current && current.sameAs === null ? nextPlanOf(db, current, claim ?? undefined) : null;
+  if (!current || !next || waitingItem(db, entry.id) || current.phase !== entry.phase || current.ladderRevision !== entry.ladderRevision || next.rung !== plan.rung || next.slot !== plan.slot ||
+      next.variantOf?.id !== plan.variantOf?.id || JSON.stringify(next.spec) !== JSON.stringify(plan.spec)) {
+    return { ok: false, changed: true, message: "The next problem has changed." };
+  }
+  if (claim && !stillReserved(db, claim, plan.spec, out.statement)) {
+    // A problem read from a new address may only now be recognisable by its words. Keep them so the next choice uses it as a model.
+    const row = bankRowOf(db, entry.subject ?? "", plan.spec, input.readFrom);
+    if (!row) return { ok: false, message: "The original problem is no longer in the bank." };
+    if (!row.statement) setBankStatement(db, row.id, out.statement);
+    return { ok: false, changed: true, message: "Another skill already has this problem." };
+  }
   // With a set that holds the drawing's ground, the page starts with that board (groundedEditor).
   const editor = out.answerEditor == null || out.answerEditor.kind === "text" ? null : groundedEditor(out.answerEditor, out.statement, out.answerKind?.form ?? null, partSet);
   const itemId = insertItem(db, { ...base, content: contentOf(out, plan, read, { source: itemSourceOf(db, entry.subject ?? "", plan, bankRow), figure: served === null ? null : (bankRow?.figureFile ?? null), partSet: partSet?.id ?? null, editor }), basis: out.basis, referenceBy, author: result.author, callId: result.callId, input }, clock);

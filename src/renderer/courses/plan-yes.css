@@ -75,6 +75,14 @@
   padding: var(--s1) 0;
 }
 
+/* A long comparison leaves the proposal, its tabs and the action in view. */
+.plan-matches {
+  max-height: 16vh;
+  overflow: auto;
+  white-space: nowrap;
+  padding-right: var(--s2);
+}
+
 .plan-banner p {
   margin: 0;
 }

@@ -44,6 +44,7 @@ import type { Materials } from "../core/materials/materials.ts";
 import { movePracticeFiles } from "../core/materials/move-practice-files.ts";
 import type { Librarian } from "../core/librarian/librarian.ts";
 import { startClassNotes } from "../core/librarian/in-class.ts";
+import { checkSkillStarts } from "../core/practice/start.ts";
 import { QuestionQueue } from "../core/review/queue.ts";
 import { registerLearnBridge } from "./learn-bridge.ts";
 import { CHANNELS, VIEWS, type AppInfo, type View } from "../shared/api.ts";
@@ -319,6 +320,8 @@ async function startApp(fakes: Fakes): Promise<void> {
   // The written notes of a course learned in class start as the app opens when they are not started yet (written before the course
   // was one learned in class), just as a note written now would.
   conceptsStarted(startClassNotes(db));
+  // An untouched shared skill may have been placed from another course's mark.
+  checkSkillStarts(db);
   const lessons = registerLearnBridge(
     db,
     studyDirPath(),

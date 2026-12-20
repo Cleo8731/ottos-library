@@ -51,9 +51,22 @@ function lensSection(lens: LessonLens): string[] {
   ];
 }
 
-/** A lesson that goes deeper than the user's finished one: what it taught, and what this lesson adds. */
+/** A deeper lesson can build on a mark, a class or a split without inventing a previous lesson. */
 function earlierSection(earlier: EarlierLesson, lens: LessonLens | undefined): string[] {
   const to = lens === undefined ? "a deeper level" : `${lens.depth}, the depth ${lens.course} needs`;
+  if (earlier.how !== "lesson") {
+    const source = {
+      studied: "The learner marked this concept Studied before",
+      class: "The learner's class covered this concept",
+      split: "The learner knows this idea from the note it was split out of",
+      work: "The learner has worked on this concept",
+    }[earlier.how];
+    return [
+      "THIS LESSON GOES DEEPER",
+      `${source} at ${earlier.depth}${earlier.course === null ? "" : ` in ${earlier.course}`}. This lesson takes the idea to ${to}.`,
+      "Do not refer to a previous lesson or assume the learner saw any particular example. Briefly recall the idea, then teach and practise what the new depth adds.",
+    ];
+  }
   return [
     "THIS LESSON GOES DEEPER",
     `The user has finished a lesson on this note already, at the depth ${earlier.depth}${earlier.course === null ? "" : `, written for ${earlier.course}`}. This lesson takes the idea to ${to}.`,

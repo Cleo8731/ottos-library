@@ -24,12 +24,12 @@ import { sourceTools } from "../sources/tools.ts";
 import { studyDayOf } from "../study-day.ts";
 import type { CoursePlan, PlanAddition, PlanConcept, PlanEdits, PlanRepairs, RefineMarks } from "../../shared/courses.ts";
 import { gapLines, type GapSetting } from "./gap-material.ts";
-import { PLACING_RULE, SHARED_RULES, soFarConceptLines, type CourseSoFar } from "./imported.ts";
+import { LATER_MATERIAL_RULE, PLACING_RULE, SHARED_RULES, soFarConceptLines, type CourseSoFar } from "./imported.ts";
 import { importedPlanOf, importedPlanSchema, libraryChecks, planProblems, planRunawayProblems, planSchema, taughtMoreSchema, conceptsOf, withDepthChoice, type PlanCheckContext } from "./plan.ts";
 import type { AppTool } from "../calls/app-tools.ts";
 import { MOVES_RULES, libraryLines } from "./library-index.ts";
 import { PATTERN_RULE, SECTIONS_RULE, type LibraryIndexEntry } from "./planner.ts";
-import { RepairLog, renameKey, repairPlan, repairedPlan, settle, type PlanCallResult } from "./repair.ts";
+import { RepairLog, repairPlan, repairedPlan, settle, type PlanCallResult } from "./repair.ts";
 import { SIFTING_RULES, goalLines, type PromptGoal } from "./sifting.ts";
 
 /** The note reader a refine's planner is given, when there is one. */
@@ -86,7 +86,7 @@ export interface RefineAnswer {
 const CHANGE_RULES = `How you refine:
 - Start from the current plan and keep it as it is, except where the learner's input calls for a change. Fill gaps in it from the new files; add the concepts the input calls for; merge concepts the input says overlap; reorder, change a depth or remove a concept only when the learner's words ask for it, or new course files (never gap files) clearly make it right.
 - A concept the plan already has is never planned twice. When a new file also teaches a concept the plan has, give the concept the new passage as well (add it to its passages) and keep the concept. Never add a second concept for the same idea, even under another name.
-- Copy every concept you do not change exactly as it is in the current plan: the same key, title, idea, terms, kind, key insight, depth, depth reason, prerequisites, parent idea, existing note and passages. The app marks each concept you change, so rewording one for no reason marks it falsely.
+- Copy every concept you do not change exactly as it is in the current plan: the same key, title, idea, terms, kind, key insight, depth, depth reason, prerequisites, parent idea, existing note, needs, whyHere, splitFrom and passages. For a reuse missing needs, supply it after checking the note. The app marks each concept you change, so rewording one for no reason marks it falsely.
 - A concept you change keeps its key. When you merge two, keep one of their keys. A new concept gets a new key, never the key of a concept you removed. Everything that names a removed concept (a prerequisite, a parent idea, a forward link) must be fixed.
 - A concept with "droppedByLearner": true was dropped by the learner. Keep it in the plan, exactly as it is. Only if the learner's words clearly ask for it back, put its key in putBack.
 - A depth the learner chose is already in the plan: do not argue with it.
@@ -96,7 +96,7 @@ const CHANGE_RULES = `How you refine:
 
 const ADD_RULES = `How you add:
 - The notes of the course are written or being written, so you never change or remove a concept. You only add new ones, which join after the course's concepts.
-- Plan a concept only when the learner's request or the new files call for it and the course does not have it yet. The request lists what the course has: never plan one of those again, even when a new file teaches it a second time. A new concept may name a concept the course has as a prerequisite, by its key.
+- Plan a concept only when the learner's request or the new files call for it and the course does not have it yet. The request lists what the course has. ${LATER_MATERIAL_RULE}
 - Give a new concept a key the course does not use.
 - If the input brings nothing the course lacks, say so in the summary and leave the sections empty. That is a good answer, not a failure.`;
 
@@ -115,6 +115,7 @@ function conceptJson(planned: PlanConcept, edits: PlanEdits, extra: Record<strin
     prerequisites: c.prerequisites,
     kindOf: c.kindOf,
     existingNote: c.existingNote,
+    needs: c.needs ?? null,
     passages: c.passages,
     whyHere: c.whyHere ?? null,
     splitFrom: c.splitFrom ?? null,
@@ -186,7 +187,7 @@ export function refinePrompt(input: RefineInput): string {
     lines.push(`THIS IS A SMALL TEST RUN. The plan may have up to ${input.maxConcepts} concepts after your refine (it has ${conceptsOf(input.current.plan).length} now): add only the few concepts the input needs. Keep the plan short but complete in every field.`, "");
   }
   if (input.soFar !== undefined) {
-    lines.push("This plan is for later concepts, which join a course that is already approved. It never repeats a concept of the course.", PLACING_RULE, "", ...soFarLines(input.soFar));
+    lines.push("This plan is for later concepts, which join a course that is already approved.", LATER_MATERIAL_RULE, PLACING_RULE, "", ...soFarLines(input.soFar));
   }
   lines.push(...libraryLines(input.index, input.layout), "");
   lines.push("The current plan, with the learner's own changes to it applied (JSON):", currentPlanJson(input.current));
@@ -257,14 +258,16 @@ function checkContext(input: RefineInput, sources: SourceStore): PlanCheckContex
 const norm = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
 
 /** What is wrong with a refined plan beyond the planner's own checks, one plain sentence each. */
-function refineProblems(answer: RefineAnswer, input: RefineInput): string[] {
+function refineProblems(answer: RefineAnswer, input: RefineInput, log?: RepairLog): string[] {
   const problems: string[] = [];
   const old = [...conceptsOf(input.current.plan), ...(input.current.plan.additions ?? [])];
   const oldKeys = new Set(old.map((c) => c.key));
   const oldTitles = new Map(old.map((c) => [norm(c.title), c.key]));
   for (const c of [...conceptsOf(answer.plan), ...(answer.plan.additions ?? [])]) {
     const same = oldTitles.get(norm(c.title));
-    if (!oldKeys.has(c.key) && same !== undefined) problems.push(`The new concept "${c.key}" has the title of the plan's concept "${same}". A concept the plan already has is reused, never planned twice: keep the key "${same}" (change that concept if it needs more).`);
+    if (oldKeys.has(c.key) || same === undefined) continue;
+    if (log) log.say(`"${c.title}" has the title of an earlier concept in this plan. It remains a separate concept.`, c.key);
+    else problems.push(`The new concept "${c.key}" has the title of the plan's concept "${same}". Keep the key "${same}" for the same idea. Give different ideas distinct titles and main terms.`);
   }
   const droppedKeys = new Set(input.current.edits.dropped);
   for (const k of answer.putBack) if (!droppedKeys.has(k)) problems.push(`putBack names "${k}", which the learner did not drop.`);
@@ -280,49 +283,16 @@ function answerOf(out: RefinedTaught | RefinedImported): RefineAnswer {
   return { plan, whatChanged: out.whatChanged, putBack: out.putBack };
 }
 
-/**
- * A refined plan the checks refused twice, repaired by code. A concept that is an old one planned
- * again under a new key is joined into the old one (or takes its key), the plan itself is repaired
- * as any plan is (repair.ts), and a putBack that names a concept the learner did not drop is ignored.
- */
+/** Keep new keys distinct after a refused rewrite. A matching title alone cannot tell us which edits belong to a concept. */
 function repairedRefine(answer: RefineAnswer, input: RefineInput, ctx: PlanCheckContext): { answer: RefineAnswer; repairs: PlanRepairs } | null {
   const log = new RepairLog();
-  const plan = structuredClone(answer.plan);
-  rejoinOldConcepts(plan, input, log);
-  const repaired = repairPlan(plan, ctx, log);
+  const repaired = repairPlan(answer.plan, ctx, log);
   if (repaired === null) return null;
   const dropped = new Set(input.current.edits.dropped);
   const putBack = answer.putBack.filter((k) => dropped.has(k));
   if (putBack.length < answer.putBack.length) log.say("The refine asked to put back a concept you had not dropped. The app ignored that.");
   const fixed: RefineAnswer = { ...answer, plan: repaired, putBack };
-  return refineProblems(fixed, input).length === 0 ? { answer: fixed, repairs: log.repairs(repaired) } : null;
-}
-
-/** A new concept with the title of one the plan had is that concept again: it is joined into it when the plan still has it, otherwise it takes its key. */
-function rejoinOldConcepts(plan: CoursePlan, input: RefineInput, log: RepairLog): void {
-  const old = [...conceptsOf(input.current.plan), ...(input.current.plan.additions ?? [])];
-  const oldKeys = new Set(old.map((c) => c.key));
-  const oldKeyOf = new Map(old.map((c) => [norm(c.title), c.key]));
-  const gone = new Set<PlanConcept>();
-  for (const c of [...conceptsOf(plan), ...(plan.additions ?? [])]) {
-    const was = oldKeyOf.get(norm(c.title));
-    if (oldKeys.has(c.key) || was === undefined) continue;
-    const kept = [...conceptsOf(plan), ...(plan.additions ?? [])].find((o) => o !== c && o.key === was);
-    renameKey(plan, c.key, was);
-    if (kept !== undefined) {
-      const seen = new Set(kept.passages.map((p) => `${p.source}|${p.startsWith}`));
-      kept.passages.push(...c.passages.filter((p) => !seen.has(`${p.source}|${p.startsWith}`)));
-      gone.add(c);
-      log.say(`"${c.title}" was planned as a new concept, but the plan already had it. The app joined the two.`, was);
-    } else {
-      c.key = was;
-      log.say(`"${c.title}" was planned as a new concept, but the plan already had it. The app gave it the old key, so it counts as a change to that concept.`, was);
-    }
-  }
-  if (gone.size === 0) return;
-  for (const sec of plan.sections) sec.concepts = sec.concepts.filter((c) => !gone.has(c));
-  plan.sections = plan.sections.filter((sec) => sec.concepts.length > 0);
-  if (plan.additions !== undefined) plan.additions = plan.additions.filter((a) => !gone.has(a));
+  return refineProblems(fixed, input, log).length === 0 ? { answer: fixed, repairs: log.repairs(repaired) } : null;
 }
 
 /** Runs the planner for a "change" refine: before the yes of the course's plan or of a plan for later concepts. A refined plan the checks refused twice is repaired by code when it can be, without a new call. */
@@ -461,7 +431,7 @@ export function mergedPlan(old: CoursePlan, answer: CoursePlan): CoursePlan {
  * dropped stays dropped unless the planner was told by their words to put it back; a ticked
  * recommended addition and a ticked unsure passage stay ticked while they are in the plan.
  */
-export function carriedEdits(edits: PlanEdits, plan: CoursePlan, putBack: readonly string[]): PlanEdits {
+export function carriedEdits(edits: PlanEdits, plan: CoursePlan, putBack: readonly string[], previous?: CoursePlan): PlanEdits {
   const concepts = new Set(conceptsOf(plan).map((c) => c.key));
   const all = new Set(entries(plan).map((c) => c.key));
   const additions = new Set((plan.additions ?? []).map((a) => a.key));
@@ -474,6 +444,15 @@ export function carriedEdits(edits: PlanEdits, plan: CoursePlan, putBack: readon
   const studied = Object.fromEntries(Object.entries(edits.studied ?? {}).filter(([title]) => titles.has(title)));
   // So does a tick on one concept, while the refined plan still has that concept.
   const studiedConcepts = Object.fromEntries(Object.entries(edits.studiedConcepts ?? {}).filter(([key]) => concepts.has(key)));
+  // A section may have been renamed or reorganised. Carry its user's choice to the concepts that moved.
+  const sectionOf = new Map(plan.sections.flatMap((s) => s.concepts.map((c) => [c.key, s.title] as const)));
+  for (const section of previous?.sections ?? []) {
+    const choice = edits.studied?.[section.title];
+    if (choice === undefined) continue;
+    for (const c of section.concepts) {
+      if (concepts.has(c.key) && sectionOf.get(c.key) !== section.title) studiedConcepts[c.key] ??= choice;
+    }
+  }
   return {
     depth: Object.fromEntries(Object.entries(edits.depth).filter(([key]) => all.has(key))),
     dropped: edits.dropped.filter((k) => concepts.has(k) && !putBack.includes(k)),
@@ -496,6 +475,7 @@ function fingerprint(c: PlanConcept, edits: PlanEdits): string {
     [...c.prerequisites].sort(),
     c.kindOf,
     c.existingNote,
+    norm(c.needs ?? ""),
     c.terms.map(norm),
     c.passages.map((p) => `${p.source}|${norm(p.startsWith)}`).sort(),
     "reason" in c ? norm((c as PlanAddition).reason) : "",

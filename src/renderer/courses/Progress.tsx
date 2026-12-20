@@ -11,12 +11,12 @@ import { HelpTip } from "../HelpTip.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 
 /**
- * The notes a course will write (a dropped concept or one the Library already has is not counted): how many
+ * The notes of this course, including those another course writes: how many
  * are written, how many are not written yet (not released for writing, waiting their turn or being written),
  * how many are being written or waiting their turn, and how many could not be written.
  */
 export function writingCounts(course: SubjectCourse): { written: number; total: number; failed: number; notWritten: number; onTheWay: number } {
-  const items = notesToWrite(course);
+  const items = courseNotes(course);
   const written = items.filter((q) => q.status === "done").length;
   const failed = items.filter((q) => q.status === "failed").length;
   return {
@@ -28,8 +28,8 @@ export function writingCounts(course: SubjectCourse): { written: number; total: 
   };
 }
 
-function notesToWrite(course: SubjectCourse): QueueItemView[] {
-  return course.queue.filter((q) => q.status !== "dropped" && q.status !== "existing");
+function courseNotes(course: SubjectCourse): QueueItemView[] {
+  return course.queue.filter((q) => q.status !== "dropped").map((q) => q.status === "existing" ? { ...q, status: q.sharedStatus ?? "done" } : q);
 }
 
 /**
@@ -38,13 +38,13 @@ function notesToWrite(course: SubjectCourse): QueueItemView[] {
  * `atOnce`: how many notes are written at the same time now.
  */
 export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pause: LibrarianPause | null; atOnce: number }) {
-  const items = notesToWrite(course);
+  const items = courseNotes(course);
   const { written, notWritten } = writingCounts(course);
   const now = items.filter((q) => q.status === "writing");
   const failed = items.filter((q) => q.status === "failed");
-  const waiting = items.filter((q) => q.status === "queued");
+  const waiting = course.queue.filter((q) => q.status === "queued");
   // Notes "Write more now" can still ask for: shells, and notes the app queued by itself.
-  const askable = items.filter((q) => q.status === "shell" || (q.status === "queued" && !q.asked));
+  const askable = course.queue.filter((q) => q.status === "shell" || (q.status === "queued" && !q.asked));
   // Notes Write more now asked for that have not started: what "Put them back" returns.
   const askedWaiting = waiting.filter((q) => q.asked && !q.urgent);
   const share = (n: number): number => (items.length === 0 ? 0 : (n / items.length) * 100);
@@ -103,13 +103,13 @@ function FailedNote({ subject, item }: { subject: string; item: QueueItemView })
         <b>{item.title}</b> is not ready.
       </p>
       {item.problem !== null && <p>{item.problem}</p>}
-      <p className="muted">Notes that build on this one wait for it. You can send it back for another try, or drop the concept and the notes after it go on without it.</p>
+      {item.sharedFailure && <p className="muted">Your other courses keep this note.</p>}
       <div className="button-row">
         <WorkButton className="quiet" working={retry.working} workingLabel="Writing this note again…" failed={retry.error !== null} doneLabel="Started" onClick={() => void retry.run(() => window.otto.retryNote(subject, item.key))}>
           Try again
         </WorkButton>
         <button type="button" className="quiet" disabled={retry.working} onClick={() => void window.otto.dropNote(subject, item.key)}>
-          Drop this concept
+          Drop from this course
         </button>
       </div>
       {retry.error !== null && <WorkError>{retry.error}</WorkError>}

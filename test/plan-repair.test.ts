@@ -204,7 +204,7 @@ function messyPlan(): CoursePlan {
   );
 }
 
-test("a plan with many problems is repaired so that it passes every check, each change is told in plain words, and nothing the planner did is dropped without a line", () => {
+test("structural repairs keep the planner's work and report a matching name without deciding what it means", () => {
   const { ctx, dispose } = messyContext();
   try {
     const plan = messyPlan();
@@ -214,8 +214,10 @@ test("a plan with many problems is repaired so that it passes every check, each 
     assert.ok(fixed !== null);
     assert.equal(JSON.stringify(plan), before, "the planner's answer itself is not changed");
 
-    // It now passes the same checks as any plan (except the count, which has its own line).
-    assert.deepEqual(planProblems(fixed.plan, { ...ctx, size: { min: 0, max: 1000 } }), []);
+    // Only the look-alike still needs a comparison.
+    const left = planProblems(fixed.plan, { ...ctx, size: { min: 0, max: 1000 } });
+    assert.equal(left.length, 1);
+    assert.match(left[0]!, /looks like the Library's note sd-90/);
     const lines = fixed.repairs.problems.join("\n");
     assert.match(lines, /"Cache eviction" had the same key/);
     assert.match(lines, /"TTL" listed "ghost" under Study first, but nothing in the plan or your Library has that name/);
@@ -226,7 +228,7 @@ test("a plan with many problems is repaired so that it passes every check, each 
     assert.match(lines, /"Lonely idea" named no passage of your pages\. The app moved it to the recommended additions/);
     assert.match(lines, /"Hot key" was marked as a pattern but has no key insight/);
     assert.match(lines, /The Study first links formed a loop \(Loop one -> Loop two -> Loop one\)/);
-    assert.match(lines, /"Hashing" has the title of a note your Library already has \(sd-90\)/);
+    assert.match(lines, /"Hashing" shares a name with "Hashing" \(sd-90\)/);
     assert.match(lines, /forward link from "TTL" to "Cache" does not go from an earlier concept to a later one/);
     assert.match(lines, /forward link from "Cache" to "missing" names a concept that is not in the plan/);
     assert.match(lines, /"Not sure: teach these\?" passage .* named "gone-concept", which is not a concept of this plan/);
@@ -239,7 +241,7 @@ test("a plan with many problems is repaired so that it passes every check, each 
     assert.equal(byKey.get("ttl")?.kindOf, null);
     assert.deepEqual(byKey.get("ttl")?.passages.map((p) => p.source), ["yours-01"]);
     assert.equal(byKey.get("hot-key")?.kind, "idea");
-    assert.equal(byKey.get("hashing")?.existingNote, "sd-90");
+    assert.equal(byKey.get("hashing")?.existingNote, null);
     assert.deepEqual((fixed.plan.additions ?? []).map((a) => a.key), ["lonely"]);
     assert.deepEqual(fixed.plan.forwardLinks.map((f) => [f.earlier, f.later]), [["cache", "ttl"]]);
     assert.deepEqual(fixed.plan.unsure, []);
@@ -250,7 +252,7 @@ test("a plan with many problems is repaired so that it passes every check, each 
   }
 });
 
-test("two entries for the same concept are joined, a copy of a concept the course has is removed, and a plan that is fine is returned without changes", () => {
+test("an identical key and idea keep both passages, while a title shared with an earlier plan keeps its own concept", () => {
   const { ctx, dispose } = messyContext({ size: { min: 0, max: 100 }, taken: new Map([["metrics", "Metrics"]]) });
   try {
     const plan = importedPlanOf(
@@ -270,14 +272,34 @@ test("two entries for the same concept are joined, a copy of a concept the cours
     );
     const fixed = repairedPlan(plan, ctx);
     assert.ok(fixed !== null);
-    assert.deepEqual(conceptsOf(fixed.plan).map((c) => c.key), ["cache", "alerts"]);
+    assert.deepEqual(conceptsOf(fixed.plan).map((c) => c.key), ["cache", "metrics-again", "alerts"]);
     assert.deepEqual(conceptsOf(fixed.plan)[0]?.passages.map((p) => p.source), ["yours-01", "yours-02"], "the joined concept has both passages");
-    assert.deepEqual(conceptsOf(fixed.plan)[1]?.prerequisites, ["metrics"], "what needed the copy needs the course's own concept");
-    assert.match(fixed.repairs.problems.join("\n"), /"Metrics" is already in your course/);
+    assert.deepEqual(conceptsOf(fixed.plan)[2]?.prerequisites, ["metrics-again"]);
+    assert.match(fixed.repairs.problems.join("\n"), /"Metrics" shares a title/);
     assert.match(fixed.repairs.problems.join("\n"), /The plan listed "cache" twice, under the same key\. The app joined the two into one\./);
 
     const clean = repairedPlan(importedPlanOf(importedPlanSchema.parse(importedAnswer([{ title: "Caching", concepts: [concept("cache", "Cache")] }]))), ctx);
     assert.deepEqual(clean?.repairs, { problems: [], fixed: [] });
+  } finally {
+    dispose();
+  }
+});
+
+test("a reuse the planner left without saying what the course needs from the note gets the concept's idea there, with a line", () => {
+  const { ctx, dispose } = messyContext({ size: { min: 0, max: 100 } });
+  try {
+    const plan = importedPlanOf(
+      importedPlanSchema.parse(
+        importedAnswer([{ title: "Caching", concepts: [concept("cache", "Cache"), concept("hashing", "Hashing", { existingNote: "sd-90", passages: [] })] }]),
+      ),
+    );
+    assert.ok(planProblems(plan, ctx).some((p) => /reuses "sd-90"\. In needs/.test(p)), "the check asks the planner first");
+    const fixed = repairedPlan(plan, ctx);
+    assert.ok(fixed !== null);
+    const hashing = conceptsOf(fixed.plan).find((c) => c.key === "hashing");
+    assert.equal(hashing?.needs, hashing?.idea);
+    assert.equal(conceptsOf(fixed.plan).find((c) => c.key === "cache")?.needs, null);
+    assert.match(fixed.repairs.problems.join("\n"), /"Hashing" reuses the note "sd-90" without saying what this course needs from it/);
   } finally {
     dispose();
   }
@@ -437,7 +459,7 @@ test("a plan for pages added later that the checks refuse twice is repaired and 
   }
 });
 
-test("a refine that the checks refuse twice is repaired: a new concept that is an old one again takes the old key, and the marks and the list both show", async () => {
+test("a refused refine keeps both keys when names match and reports the comparison alongside structural repairs", async () => {
   const refined = (): Json => {
     const answer = structuredClone(planFor()) as unknown as Json & { sections: { concepts: Json[] }[] };
     delete answer["references"];
@@ -458,8 +480,12 @@ test("a refine that the checks refuse twice is repaired: a new concept that is a
     assert.deepEqual(refineRows(f.study.db, "cd").map((r) => r.status), ["done"]);
     const view = course(f, "cd");
     assert.equal(view.stage, "ready");
-    assert.deepEqual(view.sections.flatMap((s) => s.concepts.map((c) => c.key)), ["hash-map", "binary-search", "two-pointers"], "the copy was joined into the concept the plan has");
-    assert.match(view.repairs?.join("\n") ?? "", /"hash MAP" was planned as a new concept, but the plan already had it/);
+    assert.deepEqual(view.sections.flatMap((s) => s.concepts.map((c) => c.key)), ["hash-map", "binary-search", "hash-table", "two-pointers"]);
+    assert.match(view.repairs?.join("\n") ?? "", /"hash MAP" has the title of an earlier concept/);
+    assert.throws(() => f.librarian.approve("cd"), /Hash map.*hash MAP/);
+    f.librarian.setDropped("cd", "hash-table", true);
+    f.librarian.approve("cd");
+    await f.librarian.idle();
     assert.match(view.repairs?.join("\n") ?? "", /"Two pointers" listed "ghost" under Study first/);
     assert.match(view.repairs?.join("\n") ?? "", /asked to put back a concept you had not dropped/);
     assert.equal(view.sections[1]?.concepts[0]?.fixed, true);

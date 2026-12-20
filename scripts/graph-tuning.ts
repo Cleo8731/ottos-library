@@ -34,7 +34,7 @@ export interface LayoutScore {
 type Place = { x: number; y: number };
 
 /** The middle of each group of notes, and the distance within which 90 in 100 of its notes lie (its area). */
-function areasOf(groups: ReadonlyMap<string, readonly string[]> | { key: string; members: string[] }[], places: ReadonlyMap<string, Place>): { key: string; x: number; y: number; r: number; members: Set<string> }[] {
+export function areasOf(groups: ReadonlyMap<string, readonly string[]> | { key: string; members: string[] }[], places: ReadonlyMap<string, Place>): { key: string; x: number; y: number; r: number; members: Set<string> }[] {
   const list = Array.isArray(groups) ? groups : [...groups].map(([key, members]) => ({ key, members: [...members] }));
   return list.map((g) => {
     const at = g.members.map((id) => places.get(id)).filter((p): p is Place => p !== undefined);
@@ -46,7 +46,7 @@ function areasOf(groups: ReadonlyMap<string, readonly string[]> | { key: string;
 }
 
 /** The share of notes (those in a group) whose nearest group middle is a group they are in, and the share lying inside a group area they are not in. */
-function grouping(areas: ReturnType<typeof areasOf>, ownOf: ReadonlyMap<string, readonly string[]>, places: ReadonlyMap<string, Place>): { nearest: number; intruding: number } {
+export function grouping(areas: ReturnType<typeof areasOf>, ownOf: ReadonlyMap<string, readonly string[]>, places: ReadonlyMap<string, Place>): { nearest: number; intruding: number } {
   let counted = 0;
   let right = 0;
   let inside = 0;

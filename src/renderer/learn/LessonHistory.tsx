@@ -32,7 +32,7 @@ export function historyDays(history: readonly HistoryEntry[], words: string, cou
   const needle = words.trim().toLowerCase();
   const days: { day: string; entries: HistoryEntry[] }[] = [];
   for (const entry of history) {
-    if (course !== null && entry.courseCode !== course) continue;
+    if (course !== null && entry.courseCode !== course && !entry.alsoServed?.includes(course)) continue;
     if (from !== "" && entry.day < from) continue;
     if (to !== "" && entry.day > to) continue;
     if (needle !== "" && ![entry.title, entry.course ?? "", entry.chapter ?? ""].some((text) => text.toLowerCase().includes(needle))) continue;

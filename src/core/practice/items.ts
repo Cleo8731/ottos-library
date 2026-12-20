@@ -31,6 +31,7 @@ export const WAITING_STATES: readonly ItemState[] = ["written", "served", "start
 export interface ItemRow {
   id: number;
   entryId: number;
+  ladderRevision: number;
   rung: number;
   slot: number;
   kind: "ladder" | "variant";
@@ -56,6 +57,7 @@ export interface ItemRow {
 interface RawItem {
   id: number;
   entry_id: number;
+  ladder_revision: number;
   rung: number;
   slot: number;
   kind: "ladder" | "variant";
@@ -80,6 +82,7 @@ interface RawItem {
 const itemFromRaw = (r: RawItem): ItemRow => ({
   id: r.id,
   entryId: r.entry_id,
+  ladderRevision: r.ladder_revision,
   rung: r.rung,
   slot: r.slot,
   kind: r.kind,
@@ -122,8 +125,9 @@ export function insertItem(db: StudyDb, n: NewItem, clock: Clock = systemClock):
   const at = clock();
   const r = db
     .prepare(
-      `INSERT INTO practice_items (entry_id, rung, slot, kind, variant_of, layer, spec, content, basis, reference_by, author, call_id, input, spare, state, written_at, study_day)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'written', ?, ?)`,
+      `INSERT INTO practice_items (entry_id, rung, slot, kind, variant_of, layer, spec, content, basis, reference_by, author, call_id, input, spare, state, written_at, study_day, ladder_revision, ladder_top)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'written', ?, ?, ladder_revision,
+         (SELECT MAX(number) FROM practice_rungs WHERE entry_id = practice_entries.id) FROM practice_entries WHERE id = ?`,
     )
     .run(
       n.entryId,
@@ -141,6 +145,7 @@ export function insertItem(db: StudyDb, n: NewItem, clock: Clock = systemClock):
       n.input === undefined ? null : JSON.stringify(n.input),
       timestamp(at),
       studyDayOf(at),
+      n.entryId,
     );
   return Number(r.lastInsertRowid);
 }
@@ -153,22 +158,6 @@ export function itemById(db: StudyDb, id: number): ItemRow | null {
 /** All of an entry's items, oldest first. */
 export function itemsOfEntry(db: StudyDb, entryId: number): ItemRow[] {
   return (db.prepare("SELECT * FROM practice_items WHERE entry_id = ? ORDER BY id").all(entryId) as unknown as RawItem[]).map(itemFromRaw);
-}
-
-/**
- * The bank problems already given as themselves to another entry of the same subject (in any state but withdrawn). Ladders are planned one
- * section at a time, so two skills' ladders may name the same problem; the user meets it once, and the second skill gets a new problem
- * modelled on it (`nextItemPlan`).
- */
-export function bankGivenElsewhere(db: StudyDb, entryId: number): Set<string> {
-  const rows = db
-    .prepare(
-      `SELECT DISTINCT json_extract(i.spec, '$.bank') AS bank FROM practice_items i JOIN practice_entries e ON e.id = i.entry_id
-       WHERE i.entry_id != ? AND i.state != 'withdrawn' AND json_extract(i.spec, '$.origin') = 'bank' AND json_extract(i.spec, '$.bank') IS NOT NULL
-         AND e.subject_code IS (SELECT subject_code FROM practice_entries WHERE id = ?)`,
-    )
-    .all(entryId, entryId) as { bank: string }[];
-  return new Set(rows.map((r) => r.bank));
 }
 
 /** The entry's next item: written, served or started, and not a spare. An entry has at most one. */
@@ -540,8 +529,8 @@ const wordFromRaw = (r: RawWord): WordRow => ({
 export function insertWord(db: StudyDb, w: { entryId: number; kind: WordKind; rung: number | null; itemId?: number | null; fsrsBefore?: ConceptMemory | null }, clock: Clock = systemClock): number {
   const at = clock();
   const r = db
-    .prepare("INSERT INTO practice_word (entry_id, kind, rung, item_id, fsrs_before, study_day, at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .run(w.entryId, w.kind, w.rung, w.itemId ?? null, w.fsrsBefore === undefined || w.fsrsBefore === null ? null : JSON.stringify(w.fsrsBefore), studyDayOf(at), timestamp(at));
+    .prepare("INSERT INTO practice_word (entry_id, kind, rung, item_id, fsrs_before, study_day, at, ladder_top) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT MAX(number) FROM practice_rungs WHERE entry_id = ?))")
+    .run(w.entryId, w.kind, w.rung, w.itemId ?? null, w.fsrsBefore === undefined || w.fsrsBefore === null ? null : JSON.stringify(w.fsrsBefore), studyDayOf(at), timestamp(at), w.entryId);
   return Number(r.lastInsertRowid);
 }
 

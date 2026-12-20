@@ -8,7 +8,8 @@
 // climb never stalls on a later concept.
 import type { StudyDb } from "../db.ts";
 import type { ItemSpec } from "../../shared/practice.ts";
-import { attemptsOf, bankGivenElsewhere, itemsOfEntry, type ItemRow } from "./items.ts";
+import { attemptsOf, itemsOfEntry, type ItemRow } from "./items.ts";
+import { bankGivenElsewhere, type Reservation } from "./exposure.ts";
 import { missedItemAwaitingVariant, nextItemPlan, type ItemPlan } from "./ladder.ts";
 import { bankOf, courseConcepts, readyNotes, rungsOf, type CourseConcept, type EntryRow } from "./store.ts";
 
@@ -63,10 +64,10 @@ export function unlearnedNeeds(db: StudyDb, entry: EntryRow): (spec: ItemSpec) =
 }
 
 /** The entry's next place on its ladder, as the writer's queue and the Practice page both read it. */
-export function nextPlanOf(db: StudyDb, entry: EntryRow): ItemPlan | null {
-  const items = itemsOfEntry(db, entry.id);
+export function nextPlanOf(db: StudyDb, entry: EntryRow, claim?: Reservation): ItemPlan | null {
+  const items = itemsOfEntry(db, entry.id).filter((i) => i.ladderRevision === entry.ladderRevision);
   const rungs = rungsOf(db, entry.id);
-  return nextItemPlan(entry, rungs, items, missedItemAwaitingVariant(entry, rungs, items, attemptsOf(db, entry.id)), bankGivenElsewhere(db, entry.id), unlearnedNeeds(db, entry));
+  return nextItemPlan(entry, rungs, items, missedItemAwaitingVariant(entry, rungs, items, attemptsOf(db, entry.id)), (spec) => bankGivenElsewhere(db, entry, spec, claim), unlearnedNeeds(db, entry));
 }
 
 /** The other skills an item recorded that it needs: its writer's alsoUses, or a fixed problem's recorded concepts. */

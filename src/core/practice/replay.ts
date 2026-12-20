@@ -13,7 +13,7 @@ import { conversationsOfEntry } from "./conversation-records.ts";
 import { attemptsOf, wordsOf, type AttemptRow, type CountedAs, type WordRow } from "./items.ts";
 import { topRung } from "./ladder.ts";
 import { twoPassAfterMiss } from "./rules.ts";
-import { effectiveStart } from "./start.ts";
+import { effectiveStart, isStudied } from "./start.ts";
 import { entryById, rungsOf, type EntryRow, type TwoPass } from "./store.ts";
 import { memoryFromClimb } from "./upkeep.ts";
 
@@ -50,10 +50,8 @@ export const freshState = (): EntryState => ({ phase: "new", rung: 1, twoPass: n
 function startState(db: StudyDb, entry: EntryRow, top: number, attempts: readonly AttemptRow[]): EntryState {
   const fresh = freshState();
   if (top === 0) return fresh;
-  const start =
-    entry.kind === "skill" && entry.noteId !== null ? (db.prepare("SELECT started_at FROM concept_starts WHERE note_id = ? AND how = 'studied'").get(entry.noteId) as { started_at: string } | undefined) : undefined;
   const first = attempts.map((a) => a.finishedAt).sort()[0];
-  const studied = start !== undefined && (first === undefined || first >= start.started_at);
+  const studied = isStudied(db, entry, first);
   const rung = effectiveStart(entry, top, studied);
   return studied && rung > 1 ? { ...fresh, phase: "climbing", rung } : { ...fresh, rung };
 }
@@ -62,7 +60,7 @@ function startState(db: StudyDb, entry: EntryRow, top: number, attempts: readonl
 export function replayEntry(db: StudyDb, entryId: number): Replayed | null {
   const entry = entryById(db, entryId);
   if (entry === null) return null;
-  const top = topRung(rungsOf(db, entryId));
+  const currentTop = topRung(rungsOf(db, entryId));
   const attempts = attemptsOf(db, entryId);
   const missedRungOf = new Map(attempts.map((a) => [a.id, a.rung]));
   const events: Event[] = [
@@ -73,6 +71,12 @@ export function replayEntry(db: StudyDb, entryId: number): Replayed | null {
       .map((c): Event => ({ at: c.appliedAt as string, order: 1, id: c.id, kind: "step", decision: (c.step as NonNullable<typeof c.step>).decision, rung: (c.step as NonNullable<typeof c.step>).rung, missedRung: missedRungOf.get(c.attemptId) ?? 1 })),
   ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.order - b.order || a.id - b.id));
 
+  // A pass on the old top stays a pass on the top after a replan. Conversely, shortening a ladder cannot
+  // turn a past intermediate pass into mastery. The same applies to the user's Too easy and Back to rung N.
+  const itemHeights = new Map(db.prepare("SELECT id, ladder_top FROM practice_items WHERE entry_id = ? AND ladder_top IS NOT NULL").all(entryId).map((r) => [Number(r.id), Number(r.ladder_top)]));
+  const wordHeights = new Map(db.prepare("SELECT id, ladder_top FROM practice_word WHERE entry_id = ? AND ladder_top IS NOT NULL").all(entryId).map((r) => [Number(r.id), Number(r.ladder_top)]));
+  const height = (e: Event): number | undefined => e.kind === "attempt" ? itemHeights.get(e.attempt.itemId) : e.kind === "word" ? wordHeights.get(e.id) : undefined;
+  let top = events[0] ? height(events[0]) ?? currentTop : currentTop;
   let s = startState(db, entry, top, attempts);
   /** The days of the climb's clean passes since the entry was last sent back down, for the FSRS state at mastery. */
   const clean: { day: string; at: string }[] = [];
@@ -101,6 +105,8 @@ export function replayEntry(db: StudyDb, entryId: number): Replayed | null {
   };
 
   for (const e of events) {
+    top = height(e) ?? top;
+    if (top > 0 && s.rung > top) s.rung = top;
     if (e.kind === "attempt") {
       const a = e.attempt;
       const counted = a.countedAs;
@@ -133,5 +139,6 @@ export function replayEntry(db: StudyDb, entryId: number): Replayed | null {
       s = { ...s, phase: "climbing", rung: to, twoPass: twoPassAfterMiss({ twoPass: s.twoPass, rung: to }, Math.max(e.missedRung, s.twoPass?.upTo ?? 0)) };
     }
   }
+  if (currentTop > 0 && s.rung > currentTop) s.rung = currentTop;
   return { ...s, after };
 }

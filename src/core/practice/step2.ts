@@ -14,9 +14,11 @@ import { readPageTool } from "./page-tool.ts";
 import { RECIPE_BLOCKS } from "./recipe-blocks.ts";
 import { PageReads, step2Shape } from "./shapes.ts";
 import { fromText, type FileSourceRow } from "./files-store.ts";
+import { relatedSkills, type SkillEvidence } from "./overlap.ts";
 import { hostOf, normalizeUrl, type BankRow, type CourseConcept, type EntryRow, type SourceRow } from "./store.ts";
 
 export interface Step2Input {
+  related?: ReadonlyMap<string, SkillEvidence>;
   learner: LearnerContext;
   subject: LearnerSubject;
   section: string;
@@ -110,11 +112,13 @@ Each item says where the learner works (its workspace) and how the work is check
 
 A capstone (marked "a capstone" below) is one whole piece of work that needs several skills together, such as an essay, a proof, a program or a design. It is never a bank problem or done on an outside site: every item is "written" by the app, a whole problem of its own, done in the app's text box or on paper. Its rungs go from a small whole problem to a larger one with harder requirements and more trade-offs, and its first rung is already a whole problem, not a single skill shown plainly. A piece of work done on paper (a design, a proof, a translation) may use the check "ticks" (the learner does it, then ticks the reference answer's key points) beside "judge", where the entry's recipe allows both.
 
-Build each ladder from the skill alone, the same for any learner: rung 1 is always the skill at its plainest. Then choose the rung this learner starts on (start), from About me and from whether the entry's concept is marked studied before. Start on rung 1 unless About me or the mark plainly shows the learner can already do the lower rungs: a start too high costs the learner misses and a stricter climb, while a start too low costs them only a press of "Too easy". A concept marked studied before starts at least on its middle rung (rung 2 of 3 or 4, rung 3 of 5 or 6); start it higher only when About me shows more. For a start above rung 1, give the reason in one plain sentence to the learner, as "you" ("You took a data structures course, so you can skip the plain hash map problems."); for rung 1, leave the reason empty. The learner sees the start and its reason, and can choose another rung. A start is used only while the learner has no results on the entry.
+Build each ladder from the skill alone, the same for any learner. Rung 1 is always the skill at its plainest. Then choose the rung this learner starts on (start). A concept marked studied before starts at least on its middle rung (rung 2 of 3 or 4, rung 3 of 5 or 6). When there is no related work, start at that minimum or at rung 1 for an unmarked skill unless About me plainly shows the learner can already do more. Give a reason above rung 1 in one plain sentence to the learner as "you". The learner sees the start and can choose any other rung. A start is used only while the learner has no results on the entry.
 
 For an entry whose recipe is marked "not set yet" (a concept the course gained later), also propose its recipe the way the course's other recipes were chosen: the workspaces and checks that fit that skill, with a one-line reason to the learner, as "you". Use only the workspaces and checks the request says the learner allows; a recipe that needs the code box names one of the languages the request lists, and a recipe on an outside site names only sites the learner has ticked. The building blocks:
 ${RECIPE_BLOCKS}
 For every other entry, leave "recipe" null.
+
+For an entry with related work in another course, keep the full ladder. Compare each new demand with what the learner actually passed cleanly there. Match the required operation, novelty and checks. Consider dates, later misses and current weaknesses. A phase, mark, assisted attempt or reported familiarity is not a clean pass. Never copy a rung number or grant mastery. Start at the first unproven demand, respecting this course's own studied-before minimum. Cite the actual clean attempt ids in start.passes for every advance beyond that minimum. Even at rung 1 give a one-line reason naming what the learner has shown and what is new here, without ids or rung numbers.
 
 Never use a problem or a link that is marked broken. There is no limit on rungs or items. Write in plain words. Give the answer by calling the output tool.`;
 
@@ -133,6 +137,9 @@ export function step2Prompt(input: Step2Input): string {
   const byKey = new Map(input.allConcepts.map((c) => [c.key, c]));
   for (const e of entries) {
     lines.push(`- ${e.key}: ${e.title} (${e.kind === "capstone" ? "a capstone" : "a skill"})`);
+    if (e.performance) lines.push(`    required performance: ${e.performance}`);
+    const related = input.related?.get(e.key);
+    if (related) lines.push(`    related work in another course: ${JSON.stringify(related)}`);
     lines.push(`    recipe: ${e.recipe === null ? "not set yet (propose one)" : `workspaces ${e.recipe.workspaces.join(", ")}; checks ${e.recipe.checks.join(", ")}${e.recipe.codeLanguage === null ? "" : `; code language ${e.recipe.codeLanguage}`}${e.recipe.sources.length === 0 ? "" : `; sources ${e.recipe.sources.join(", ")}`}. Reason: ${e.recipe.reason}`}`);
     if (e.kind === "skill") {
       const c = byKey.get(e.conceptKey ?? "");
@@ -191,19 +198,20 @@ function bankLine(b: BankRow, files: readonly FileSourceRow[]): string {
 }
 
 export interface Step2Answer {
-  entries: { entry: string; recipe: Recipe | null; rungs: { kind: RungSpec["kind"]; items: RungSpec["items"] }[]; start: { rung: number; reason: string } }[];
+  entries: { entry: string; recipe: Recipe | null; rungs: { kind: RungSpec["kind"]; items: RungSpec["items"] }[]; start: { rung: number; reason: string; passes?: number[] } }[];
 }
 
 /** Runs step 2 for one section. A failed call comes back as it is; only this section is lost. */
 export async function runStep2(deps: Step2Deps, input: Step2Input): Promise<CallResult<Step2Answer>> {
   const reads = new PageReads();
+  const related = input.related ?? relatedSkills(deps.call.db, input.entries);
   const code = await openCodeTool({ db: deps.call.db, ...(deps.call.clock === undefined ? {} : { clock: deps.call.clock }), ...(deps.call.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, input.subject.code, "practice_ladder_planner");
   const result = await runModelCall(deps.call, {
     job: "practice_ladder_planner",
     system: withCodeRules(SECTION_SYSTEM, code),
-    prompt: step2Prompt(input),
+    prompt: step2Prompt({ ...input, related }),
     shape: step2Shape({
-      entries: input.entries.map((e) => ({ key: e.key, recipe: e.recipe, studied: e.kind === "skill" && e.conceptKey !== null && input.studied.has(e.conceptKey) })),
+      entries: input.entries.map((e) => ({ key: e.key, recipe: e.recipe, related: related.get(e.key), studied: e.kind === "skill" && e.conceptKey !== null && input.studied.has(e.conceptKey) })),
       bank: new Map(input.bank.map((b) => [b.key, { broken: b.brokenReason !== null, figureMissing: b.origin === "file" && b.needsFigure && b.figureFile === null }])),
       brokenUrls: new Set([...input.broken.problems.flatMap((p) => (p.url === null ? [] : (normalizeUrl(p.url) ?? []))), ...input.broken.links.flatMap((l) => normalizeUrl(l.url) ?? [])]),
       allowed: input.allowed,

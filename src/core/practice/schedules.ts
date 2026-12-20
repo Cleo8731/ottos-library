@@ -44,7 +44,7 @@ import { topRung } from "./ladder.ts";
 import { whereText, siteNames } from "./lists.ts";
 import { fakeScheduleAnswer, runScheduleCall, type ScheduleAnswer, type SchedulerEntry, type SchedulerInput } from "./schedule-call.ts";
 import { fewestMinutes, fitDays, minutesDone, studyDaysBefore, unitsOf, wontFitLines, type FitEntry } from "./schedule-fit.ts";
-import { allEntries, rungsOf, sectionRun, skillOpening, type EntryRow } from "./store.ts";
+import { allEntries, courseNames, rungsOf, sectionRun, skillOpening, workByKey, type EntryRow, type PracticeWork } from "./store.ts";
 
 /**
  * The minutes a lesson is counted at when the plan has no estimate for it (a concept that needed no lesson when the plan was made, such
@@ -110,6 +110,12 @@ const ended = (goal: GoalSetting, today: string): boolean => goal.dueDate === nu
 
 const sectionId = (subject: string, section: string): string => `${subject}\u0000${section}`;
 
+const covered = (goal: GoalSetting, course: EntryRow): boolean => course.subject !== null && goalCovers(goal, course.subject, entryConceptKeys(course));
+
+function needsLesson(e: PracticeWork, opening: ReturnType<typeof skillOpening>, inClass: ReadonlySet<string>): boolean {
+  return e.kind === "skill" && e.phase === "new" && e.courses.every((c) => c.noteId !== null && c.subject !== null && !inClass.has(c.subject) && opening(c.subject, c.noteId) === null);
+}
+
 /** Today's list as it was first shown, with the numbers it was fitted at. */
 interface KeptDay {
   basis: string;
@@ -158,8 +164,8 @@ export class PracticeSchedules {
   }
 
   /** The skills and capstones a goal covers, in each subject's teaching order. */
-  private entriesOf(goal: GoalSetting): EntryRow[] {
-    return allEntries(this.o.db).filter((e) => (e.kind === "skill" || e.kind === "capstone") && e.subject !== null && goal.subjects.includes(e.subject) && goalCovers(goal, e.subject, entryConceptKeys(e)));
+  private entriesOf(goal: GoalSetting): PracticeWork[] {
+    return allEntries(this.o.db).filter((e) => e.courses.some((c) => covered(goal, c)));
   }
 
   /** How many sections of the goal's entries have an entry with no ladder: the sections a schedule for it plans first. */
@@ -344,7 +350,7 @@ export class PracticeSchedules {
   }
 
   /** The scheduler's input for a goal: its entries that have ladders, each with where the user stands. */
-  private input(goal: GoalSetting, entries: readonly EntryRow[]): SchedulerInput {
+  private input(goal: GoalSetting, entries: readonly PracticeWork[]): SchedulerInput {
     const db = this.o.db;
     const today = studyDayOf(this.clock());
     const learner = learnerContext(db);
@@ -362,27 +368,28 @@ export class PracticeSchedules {
       studiedSections.set(code, studiedSectionTitles(db, code));
     }
     const withLadders = entries.filter((e) => rungsOf(db, e.id).length > 0);
-    const idOfKey = new Map(withLadders.map((e) => [`${e.subject}\u0000${e.key}`, e.id]));
-    const all = allEntries(db);
+    const byKey = workByKey(allEntries(db));
+    const planned = new Set(withLadders.map((e) => e.id));
     const out: SchedulerEntry[] = withLadders.map((e) => {
-      const subject = e.subject as string;
+      const course = e.courses.find((c) => covered(goal, c)) ?? e;
+      const subject = course.subject as string;
       const rungs = rungsOf(db, e.id);
       const attempts = attemptsOf(db, e.id);
       return {
         entryId: e.id,
         kind: e.kind === "capstone" ? "capstone" : "skill",
-        subjectName: names.get(subject) ?? subject,
-        section: e.section ?? "",
+        subjectName: courseNames(e, names),
+        section: course.section ?? "",
         title: e.title,
-        idea: e.conceptKey === null ? "" : (ideas.get(`${subject}\u0000${e.conceptKey}`) ?? ""),
+        idea: course.conceptKey === null ? "" : (ideas.get(`${subject}\u0000${course.conceptKey}`) ?? ""),
         needs: e.needs.map((key) => {
-          const need = all.find((x) => x.subject === subject && x.key === key);
-          return { key, title: need?.title ?? key, entryId: idOfKey.get(`${subject}\u0000${key}`) ?? null, mastered: need?.phase === "mastered" };
+          const need = byKey(subject, key);
+          return { key, title: need?.title ?? key, entryId: need && planned.has(need.id) ? need.id : null, mastered: need?.phase === "mastered" };
         }),
-        studiedBefore: e.conceptKey !== null ? (studiedConcepts.get(subject)?.has(e.conceptKey) ?? false) : e.section !== null && (studiedSections.get(subject)?.has(e.section) ?? false),
+        studiedBefore: course.conceptKey !== null ? (studiedConcepts.get(subject)?.has(course.conceptKey) ?? false) : e.section !== null && (studiedSections.get(subject)?.has(e.section) ?? false),
         // A skill waits for its lesson until it opens, a note taught at a shallower depth for another course for the lesson that takes it to
         // Apply. A course learned in class needs no lessons (the user, 2026-12-07).
-        lessonNeeded: e.kind === "skill" && e.noteId !== null && !inClass.has(subject) && opening(subject, e.noteId) === null,
+        lessonNeeded: needsLesson(e, opening, inClass),
         phase: e.phase,
         rung: e.rung,
         rungs: rungs.map((r) => {
@@ -452,19 +459,25 @@ export class PracticeSchedules {
     const names = new Map((learnerContext(db)?.subjects ?? []).map((s) => [s.code, s.name]));
     const opening = skillOpening(db);
     const inClass = classCourses(db);
-    const byId = new Map(allEntries(db).map((e) => [e.id, e]));
-    const out: FitEntry[] = [];
+    // A saved schedule can predate a join. Resolve its old ids too, and keep only one target per ladder.
+    const byId = new Map(allEntries(db).flatMap((e) => e.courses.map((c) => [c.id, e] as const)));
+    const byWork = new Map<number, FitEntry>();
     for (const t of plan.topics) {
       const e = byId.get(t.entry);
       if (e === undefined || e.subject === null) continue;
       const rungCount = topRung(rungsOf(db, e.id));
       if (rungCount === 0) continue;
-      const lessonDue = e.kind === "skill" && e.noteId !== null && !inClass.has(e.subject) && opening(e.subject, e.noteId) === null;
-      out.push({
+      const lessonDue = needsLesson(e, opening, inClass);
+      const earlier = byWork.get(e.id);
+      if (earlier !== undefined) {
+        earlier.target = Math.max(earlier.target, Math.min(t[level], rungCount));
+        continue;
+      }
+      byWork.set(e.id, {
         entryId: e.id,
         kind: e.kind === "capstone" ? "capstone" : "skill",
         title: e.title,
-        subjectName: names.get(e.subject) ?? e.subject,
+        subjectName: courseNames(e, names),
         section: e.section ?? "",
         why: t.why,
         rungCount,
@@ -474,7 +487,7 @@ export class PracticeSchedules {
         lesson: lessonDue ? { noteId: e.noteId as string, minutes: t.lessonMinutes ?? LESSON_MINUTES_FALLBACK } : null,
       });
     }
-    return out;
+    return [...byWork.values()];
   }
 
   /**
@@ -541,8 +554,14 @@ export class PracticeSchedules {
     if (row.plan === null) return base;
     const plan = row.plan;
     const fit = this.fitEntries(plan, goal.level);
+    // Keep today's assignments through a change of name. Only a change of work (two ids becoming one) needs new assignments.
     const basis = `${goal.level}:${row.minutes ?? "auto"}`;
     let kept = days.length === 0 ? null : this.keptToday(goal.id, today, basis);
+    if (kept) {
+      const current = new Map(fit.map((e) => [e.entryId, e]));
+      if (kept.topics.some((t) => !current.has(t.entryId))) kept = null;
+      else for (const topic of kept.topics) topic.subjectName = current.get(topic.entryId)!.subjectName;
+    }
     if (kept === null) {
       const recommendedNow = Object.fromEntries(GOAL_LEVELS.map((l) => [l, fewestMinutes(unitsOf(this.fitEntries(plan, l)), days.length) ?? SCHEDULE_MINUTES_MAX])) as Record<GoalLevel, number>;
       const fresh = fitDays(fit, days, row.minutes ?? recommendedNow[goal.level], null);
@@ -560,7 +579,7 @@ export class PracticeSchedules {
         ? null
         : { minutesDone: todayDone ? todayMinutes : minutesDone(todayTopics, new Map(fit.map((e) => [e.entryId, e]))), minutes: todayMinutes };
     const nextTopic = todayTopics.find((t) => !t.done) ?? fitted.days.slice(1).flatMap((d) => d.topics)[0];
-    const subjectOf = new Map(entries.map((e) => [e.id, e.subject ?? ""]));
+    const subjectOf = new Map(entries.map((e) => [e.id, e.courses.find((c) => covered(goal, c))?.subject ?? ""]));
     const next: ScheduleNext | null =
       nextTopic === undefined
         ? null

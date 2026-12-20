@@ -52,8 +52,30 @@ test("a good plan passes; the plan's checks name each problem in plain words", a
     // A concept the Library already holds is not planned twice.
     const library = { ...w.planCtx, existing: new Map([["cd-01", "Hash map"]]) };
     assert.match(planProblems(plan, library).join("\n"), /looks like the Library's note cd-01.*Reuse it: set existingNote/s);
-    const reused = withConcept(plan, "hash-map", { existingNote: "cd-01", passages: [] });
+    const reused = withConcept(plan, "hash-map", { existingNote: "cd-01", needs: "Explain how the map finds an item by its key.", passages: [] });
     assert.deepEqual(planProblems(reused, library), []);
+  } finally {
+    w.study.dispose();
+  }
+});
+
+test("the planner must say what a reuse needs, even on a rewrite, and leave needs null for a new note", async () => {
+  const w = await world();
+  try {
+    const shape = planShape({ ...w.planCtx, existing: new Map([["sd-01", "Hash map"]]) });
+    const reuse = withConcept(planFor(), "hash-map", { existingNote: "sd-01", passages: [] });
+    for (const needs of [undefined, null, "", "   "]) {
+      const result = checkOutput(shape, withConcept(reuse, "hash-map", { needs }));
+      assert.ok(!result.ok && result.parsed, "the separate check gives the planner a repairable problem");
+      assert.match(result.problems.join(" "), /hash-map.*sd-01.*needs.*know or do/);
+    }
+    const needs = "Look up a record by its key.";
+    const valid = checkOutput(shape, withConcept(reuse, "hash-map", { needs }));
+    assert.ok(valid.ok);
+    assert.deepEqual(valid.value.sections[0]?.concepts.map((c) => c.needs), [needs, null]);
+    const extra = checkOutput(shape, withConcept(planFor(), "binary-search", { needs }));
+    assert.ok(!extra.ok);
+    assert.match(extra.problems.join(" "), /binary-search.*needs to null/);
   } finally {
     w.study.dispose();
   }

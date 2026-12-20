@@ -427,7 +427,17 @@ test("the user can try again now instead of waiting out a pause", async () => {
 });
 
 test("a yes given while another course's notes are being written starts at once", async () => {
-  const f = await fixture({ hold: true });
+  const f = await fixture({
+    hold: true,
+    plan: (subject) => {
+      const plan = planFor();
+      if (subject === "sd") for (const c of plan.sections.flatMap((s) => s.concepts)) {
+        c.title = `Distributed ${c.title}`;
+        c.terms = [c.title];
+      }
+      return plan;
+    },
+  });
   try {
     await planned(f);
     f.calls.length = 0;

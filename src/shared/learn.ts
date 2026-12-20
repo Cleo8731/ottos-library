@@ -18,10 +18,37 @@ export type LessonStatus =
   /** Opened and not finished: it reopens where the user left it (M22.6). */
   | "in_progress";
 
+/** Where a shared lesson fits in one course and what else is under way in that course. */
+export interface LessonPlace {
+  courseCode: string;
+  subject: string;
+  position: number;
+  waitsForClass: string | null;
+  waitsFor: string | null;
+  waitsForId: string | null;
+}
+
+/** The course and key of the row that actually writes a prerequisite note. */
+export interface PendingNote {
+  subject: string;
+  key: string;
+  status: "shell" | "queued" | "writing" | "failed";
+}
+
 export interface LearnEntry {
   id: string;
   title: string;
   subject: string;
+  /** The course to continue, independent of the one the Teacher writes for. */
+  courseCode?: string;
+  /** The courses that can take this lesson, each in its own order. */
+  courses?: LessonPlace[];
+  /** Outstanding prerequisites, by stable note id. */
+  prerequisites?: string[];
+  /** A prerequisite offered in place of the lesson that needs it. */
+  neededFor?: { id: string; title: string };
+  /** The prerequisite is planned but its note has yet to be written. */
+  noteToWrite?: PendingNote;
   /** The section of its course's plan that holds the concept, by title; null for a note no plan lists. */
   section: string | null;
   /** The chapter that section belongs to, by title; null when the section stands outside a chapter. */
@@ -46,8 +73,7 @@ export interface LearnEntry {
    */
   waitsForClass: string | null;
   /**
-   * For a lesson that goes deeper: the user finished a lesson on this concept at `from`, and the course this entry names (`subject`)
-   * needs it at `to`. Null for a concept's first lesson.
+   * For a lesson that goes deeper, what the learner knows and what the new lesson teaches.
    */
   deeper: { from: Depth; fromCourse: string | null; to: Depth } | null;
 }
@@ -77,6 +103,8 @@ export type LearnEvent =
 export interface LessonView {
   lessonId: number;
   noteId: string;
+  /** The course being followed. The lesson itself names the course it was written for. */
+  courseCode?: string;
   lesson: Lesson;
   /** Who wrote the lesson and when, for the line under its title. */
   byline: Byline;
@@ -157,6 +185,8 @@ export interface HistoryEntry {
   course: string | null;
   /** The course's code, so the row can be told to a course filter; null with `course`. */
   courseCode: string | null;
+  /** Other courses this version of the lesson served, for the course filter. */
+  alsoServed?: string[];
   /** Its chapter, or its section when the section stands outside a chapter; null when no plan places it. */
   chapter: string | null;
   /** When it was finished, ISO 8601 in UTC, and the study day that was (R20: a day starts at 4 a.m.). */
@@ -236,9 +266,10 @@ export type FinishLessonResult =
        * The lesson the page offers next, always in the finished lesson's course (`nextAfterFinish`, shared/learn-next.ts); null when that
        * course has none to offer, whatever other courses have.
        */
-      next: { id: string; title: string } | null;
-      /** The course the finished lesson counts for, by name (for a lesson that goes deeper, the course that asked for it); null when unknown. */
+      next: { id: string; title: string; neededFor?: { id: string; title: string } } | null;
+      /** The course to continue, by name and stable code where known. */
       course: string | null;
+      courseCode?: string;
       /** True when this lesson started the concept; false when its class or a Studied before mark had started it, so no review moved. */
       started: boolean;
       /** The section whose Practice ladders the page offers to plan, when ladders are planned only when asked; null when there is no offer. */

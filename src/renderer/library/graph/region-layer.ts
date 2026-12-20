@@ -7,7 +7,7 @@ import { shadeRegions, type ShadeImage } from "./region-shading.ts";
 import type { DisplaySettings } from "./graph-settings.ts";
 import { labelOf } from "./graph-text.ts";
 import { nameAlphas, typicalSpacing } from "./label-fade.ts";
-import type { RegionModel } from "./regions.ts";
+import { coreMembers, type RegionModel } from "./regions.ts";
 
 /** A box in graph units (a region's notes) or in pixels (a drawn name). */
 export interface Box {
@@ -52,6 +52,8 @@ const touches = (a: Box, b: Box): boolean => a.minX < b.maxX && a.maxX > b.minX 
 
 export class RegionLayer {
   private model: RegionModel | null = null;
+  /** Each region's own notes, which its shading and its name follow (regions.ts, coreMembers). */
+  private core: { sections: Map<string, string[]>; courses: Map<string, string[]> } = { sections: new Map(), courses: new Map() };
   private colors: { courses: Map<string, RegionColor>; sections: Map<string, RegionColor> } = { courses: new Map(), sections: new Map() };
   private display: DisplaySettings | null = null;
   private linkDistance = 40;
@@ -69,6 +71,7 @@ export class RegionLayer {
   /** Gives the layer its regions, the theme's palette of region colours and the colour of the page under the graph. */
   setRegions(model: RegionModel | null, palette: readonly string[], page?: string): void {
     this.model = model;
+    this.core = model === null ? { sections: new Map(), courses: new Map() } : coreMembers(model);
     this.colors = model === null ? { courses: new Map(), sections: new Map() } : colorRegions(model, palette, page);
     this.stale = true;
   }
@@ -106,7 +109,7 @@ export class RegionLayer {
       this.stale = false;
       this.picture = shadeRegions(
         model.sections.map((section) => ({
-          points: section.members.flatMap((id) => {
+          points: (this.core.sections.get(section.key) ?? section.members).flatMap((id) => {
             const at = places.get(id);
             return at === undefined ? [] : [{ x: at.x ?? 0, y: at.y ?? 0 }];
           }),
@@ -178,8 +181,8 @@ export class RegionLayer {
     if (alphas.section >= 0.02) {
       const order = [...model.sections].sort((a, b) => b.members.length - a.members.length || a.key.localeCompare(b.key));
       for (const section of order) {
-        if (sectionCount.get(section.courseKey) === 1) continue;
-        const middle = middleOf(section.members);
+        if (sectionCount.get(section.courseKey) === 1 && model.oneCourse !== true) continue;
+        const middle = middleOf(this.core.sections.get(section.key) ?? section.members);
         if (middle === null || !onScreen(middle)) continue;
         const label = labelOf(measure, section.title, SECTION_MAX_WIDTH_PX, SECTION_MAX_LINES);
         const height = label.lines.length * SECTION_LINE_PX;
@@ -198,15 +201,17 @@ export class RegionLayer {
     ctx.font = `700 ${COURSE_FONT_PX}px ${fontFamily}`;
     (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "3px";
     const courseBoxes: Box[] = [];
-    for (const course of [...model.courses].sort((a, b) => b.members.length - a.members.length || a.key.localeCompare(b.key))) {
+    // A course shown alone is named by the switch over the graph, so its name is not drawn again here.
+    for (const course of model.oneCourse === true ? [] : [...model.courses].sort((a, b) => b.members.length - a.members.length || a.key.localeCompare(b.key))) {
       const alone = sectionCount.get(course.key) === 1;
       const alpha = alone ? Math.max(alphas.course, alphas.section) : alphas.course;
-      const middle = middleOf(course.members);
+      const members = this.core.courses.get(course.key) ?? course.members;
+      const middle = middleOf(members);
       if (alpha < 0.02 || middle === null || !onScreen(middle)) continue;
       const text = course.name.toUpperCase();
       const width = ctx.measureText(text).width;
       // Where the course's notes begin and end on the screen, leaving out the few furthest out (a note two courses share can lie far off).
-      const ys = course.members.flatMap((id) => (places.has(id) ? [(places.get(id)?.y ?? 0) * camera.k + camera.y] : [])).sort((a, b) => a - b);
+      const ys = members.flatMap((id) => (places.has(id) ? [(places.get(id)?.y ?? 0) * camera.k + camera.y] : [])).sort((a, b) => a - b);
       const top = ys[Math.floor(ys.length * 0.04)] ?? middle.y;
       const bottom = ys[Math.ceil(ys.length * 0.96) - 1] ?? middle.y;
       const boxAt = (y: number): Box => ({ minX: middle.x - width / 2, maxX: middle.x + width / 2, minY: y - COURSE_FONT_PX * 0.7, maxY: y + COURSE_FONT_PX * 0.7 });

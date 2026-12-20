@@ -16,7 +16,7 @@ import { providerOf } from "../calls/models.ts";
 import { describeOutage, type Outage } from "../calls/outage.ts";
 import type { PlanUsage, UsageStop } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
-import { systemClock, type Clock } from "../clock.ts";
+import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { learnerContext, type LearnerContext } from "../learner.ts";
@@ -25,21 +25,25 @@ import type { PageDeps } from "../sources/page.ts";
 import { ownPageIds, ownPagesOf, type OwnPage } from "../sources/own-pages.ts";
 import { factsOnlyIds, isUnsorted, materialRows, readableBy } from "../materials/uses.ts";
 import { locateQuote } from "../sources/quote.ts";
-import type { SourceStore } from "../sources/store.ts";
+import type { SourceRecord, SourceStore } from "../sources/store.ts";
 import { CLAIM_ANCHOR } from "../../shared/claims.ts";
 import { withoutFigures } from "../../shared/figures.ts";
 import type { CoursePlan, Depth, PlanAddition, PlanConcept, PlanEdits, PlanPart } from "../../shared/courses.ts";
 import { DEPTHS } from "../../shared/courses.ts";
-import { nextShells, nextToAsk, notesNeeded, pendingNotes, shellsQueuedNotesNeed, shellsToRelease, unwrittenNeededBy, waitingFor, type CourseRows } from "./ahead.ts";
+import { nextToAsk, notesAhead, notesForMarks, notesNeeded, pendingNotes, shellsQueuedNotesNeed, waitingFor, type CourseRows } from "./ahead.ts";
 import { importedSize, runImportedPlanner, runMorePlanner, type CourseSoFar } from "./imported.ts";
 import { libraryIndex, libraryLayout, readNoteTool } from "./library-index.ts";
-import { conceptsOf, conceptsToWrite, knownSections, tidySections } from "./plan.ts";
+import { lensesOf } from "./lenses.ts";
+import { conceptsOf, knownSections, proposalProblems, tidySections } from "./plan.ts";
+import { proposal, type Proposal } from "./at-yes.ts";
+import { comparisonRequest, libraryChange } from "./compare.ts";
 import { runPlanner, planSize, type PlanSize } from "./planner.ts";
 import { carriedEdits, mergedPlan, refineMarks, runRefine as runRefinePlanner, runTaughtMore } from "./refine.ts";
 import { choicesOf, goalsForCourse, type PassageNote, type PromptGoal } from "./sifting.ts";
 import { OTHER_SECTION, courseSections, plannedSections } from "./sections.ts";
-import { markConceptStudied, markStudied, startIfStudied, studiedConceptKeys, studiedMarks } from "./studied.ts";
-import { setInClass, startIfInClass, type ClassEffect } from "./in-class.ts";
+import { markConceptStudied, markStudied, startIfStudied, studiedConceptKeys } from "./studied.ts";
+import { setInClass, startClassNotes, startIfInClass, type ClassEffect } from "./in-class.ts";
+import { startSplit } from "../teach/taught.ts";
 import { classCourses } from "../learner.ts";
 import {
   addRefineFiles,
@@ -47,6 +51,7 @@ import {
   filesRead,
   conceptRow,
   conceptRows,
+  courseForwardLinks,
   gapFileIds,
   getPause,
   getUsageStopped,
@@ -83,11 +88,8 @@ import {
 import { refineBlocked } from "./view.ts";
 import { runTrim, trimContext } from "./trim.ts";
 import { resultOf, runWriter, type WriterCheckContext, type WriterDeps, type WriterInput } from "./writer.ts";
-import { studyDayOf } from "../study-day.ts";
 import { forgetAtOnceWhenDone, isAtOnce, notesAtOnce, setAskedAtOnce, WRITE_CONCURRENCY } from "./at-once.ts";
-import { isNoteId } from "../../shared/notes.ts";
 import { GENERAL_NOTE_PREFIX } from "../../shared/subject-codes.ts";
-import { timestamp } from "../clock.ts";
 
 export { WRITE_CONCURRENCY } from "./at-once.ts";
 /** How long to wait after a usage limit whose reset time is not known. */
@@ -128,7 +130,7 @@ export interface LibrarianOptions {
   onPlanReady?: (subject: string, plan: CoursePlan) => void;
   /** Called after a course's own plan has had its yes (not a plan for pages added later): the tool finder starts then (RD-61). */
   onCourseApproved?: (subject: string) => void;
-  /** Called after the plan for concepts added later (a refine after the course's yes, or new pages) had its yes: the Practice planner makes entries for the new concepts. */
+  /** A later plan or a split added concepts to an approved course. Practice makes entries for its new Apply concepts. */
   onConceptsAdded?: (subject: string) => void;
   /** Called after a note has been committed to the Library. */
   onNoteCommitted?: (id: string) => void;
@@ -245,13 +247,10 @@ export class Librarian {
     this.saveEdits(subject, part, { ...edits, dropped: dropped ? [...rest, key] : rest });
   }
 
-  /**
-   * Drops every concept of a section, or puts them all back, before the yes. A concept the Library already has a note for is not
-   * written by this plan, so there is nothing of it to drop: it stays.
-   */
+  /** Remove or restore the whole section in this proposal. Other courses still hold their notes. */
   setSectionDropped(subject: string, section: string, dropped: boolean, part: PlanPart = "course"): void {
     const { plan, edits } = this.readyPlan(subject, part);
-    const keys = plan.sections.find((s) => s.title === section)?.concepts.filter((c) => c.existingNote === null).map((c) => c.key);
+    const keys = plan.sections.find((s) => s.title === section)?.concepts.map((c) => c.key);
     if (keys === undefined) return;
     const rest = edits.dropped.filter((k) => !keys.includes(k));
     this.saveEdits(subject, part, { ...edits, dropped: dropped ? [...rest, ...keys] : rest });
@@ -349,10 +348,9 @@ export class Librarian {
   private afterMarks(subject: string, started: readonly string[]): void {
     const studied = studiedConceptKeys(this.o.db, subject);
     const now = this.clock();
-    const ticked = conceptRows(this.o.db, subject)
-      .filter((r) => studied.has(r.key) && (r.status === "shell" || r.status === "existing"))
-      .map((r) => ({ subject, key: r.key }));
-    if (ticked.length > 0) for (const n of notesNeeded(this.approvedCourses(), ticked, ["shell"])) setConceptState(this.o.db, n.subject, n.key, { status: "queued" }, now);
+    if (studied.size > 0) {
+      for (const n of notesForMarks(this.approvedCourses(), subject, studied)) setConceptState(this.o.db, n.subject, n.key, { status: "queued" }, now);
+    }
     if (started.length > 0) this.o.onConceptsStarted?.([...started]);
   }
 
@@ -360,39 +358,35 @@ export class Librarian {
   private approvedCourses(): CourseRows[] {
     return planRows(this.o.db)
       .filter((plan) => plan.status === "approved")
-      .map((plan) => ({ subject: plan.subject, rows: conceptRows(this.o.db, plan.subject), forward: plan.plan?.forwardLinks ?? [] }));
+      .map((plan) => ({ subject: plan.subject, rows: conceptRows(this.o.db, plan.subject), forward: courseForwardLinks(this.o.db, plan.subject, plan.plan) }));
   }
 
   /**
-   * The marks a plan's yes sets. A section is studied when the user ticked it, or when they left it and the planner marked it; an
-   * untick is saved only when it was the user's own, and a section the user marked on the course's page keeps their mark. A concept
-   * the user ticked or unticked by itself keeps a tick of its own where that differs from its section's mark.
+   * Save the final marks in the approval transaction before starting any note. A mark on an existing
+   * section stays in place. Only the new concepts get exceptions, so older starts are never toggled.
    */
-  private applyPlanMarks(subject: string, plan: CoursePlan, edits: PlanEdits): void {
+  private applyPlanMarks(subject: string, effective: Proposal, now: Date): string[] {
     const db = this.o.db;
-    const existing = studiedMarks(db, subject);
-    const inCourse = new Set(conceptRows(db, subject).filter((r) => r.status !== "dropped").map((r) => r.key));
+    const section = db.prepare("INSERT INTO studied_sections (subject_code, section, studied, why, set_by, set_at) VALUES (?, ?, ?, ?, ?, ?)");
+    const single = db.prepare("INSERT INTO studied_concepts (subject_code, key, studied, set_at) VALUES (?, ?, ?, ?)");
+    for (const [title, mark] of effective.newMarks) {
+      section.run(subject, title, mark.studied ? 1 : 0, mark.why, mark.setBy, timestamp(now));
+    }
+    for (const { concept, studied, exception } of effective.added) {
+      if (exception) single.run(subject, concept.key, studied ? 1 : 0, timestamp(now));
+    }
     const started: string[] = [];
-    for (const s of plan.sections) {
-      if (existing.get(s.title)?.setBy !== "user") {
-        const chosen = edits.studied?.[s.title];
-        const planner = s.studiedBefore ?? null;
-        if (chosen === undefined) {
-          if (planner !== null) started.push(...markStudied(db, subject, s.title, true, "planner", planner, this.clock).started);
-        } else if (chosen || existing.get(s.title)?.studied === true) started.push(...markStudied(db, subject, s.title, chosen, "user", "", this.clock).started);
-      }
-      const sectionMark = studiedMarks(db, subject).get(s.title)?.studied ?? false;
-      for (const c of s.concepts) {
-        const own = edits.studiedConcepts?.[c.key];
-        if (own !== undefined && own !== sectionMark && inCourse.has(c.key)) started.push(...markConceptStudied(db, subject, c.key, own, this.clock).started);
+    for (const { concept, studied } of effective.added) {
+      if (studied && concept.existingNote !== null) {
+        const id = startIfStudied(db, subject, concept.key, this.clock);
+        if (id !== null) started.push(id);
       }
     }
-    this.afterMarks(subject, started);
+    return started;
   }
 
   /**
-   * Ticks the split of a general concept (`splitFrom`, SN-8), or unticks it, before the yes. A split starts ticked. Unticked, the
-   * note is not split: the general concept is not written, and what named it names the older note instead.
+   * A split (`splitFrom`, SN-8) starts ticked. Unticked, the concept reuses the older note as it stands.
    */
   setSplit(subject: string, key: string, ticked: boolean, part: PlanPart = "course"): void {
     const { plan, edits } = this.readyPlan(subject, part);
@@ -402,10 +396,10 @@ export class Librarian {
   }
 
   /** The plan that waits for the user's yes: the course's own, or the plan for pages added later. */
-  private readyPlan(subject: string, part: PlanPart): { plan: CoursePlan; edits: PlanEdits } {
+  private readyPlan(subject: string, part: PlanPart) {
     const row = part === "more" ? openMore(this.o.db, subject) : planRow(this.o.db, subject);
     if (row === null || row.status !== "ready" || row.plan === null) throw new Error("This plan is not waiting to be confirmed.");
-    return { plan: row.plan, edits: row.edits };
+    return { plan: row.plan, edits: row.edits, libraryIds: row.libraryIds };
   }
 
   private saveEdits(subject: string, part: PlanPart, edits: PlanEdits): void {
@@ -424,12 +418,27 @@ export class Librarian {
    * comes close to them in Learn.
    */
   approve(subject: string, part: PlanPart = "course"): void {
-    const { plan, edits } = this.readyPlan(subject, part);
-    // A plan being refined is about to change: the yes waits for the refined plan.
+    const { plan, edits, libraryIds } = this.readyPlan(subject, part);
     if (this.refineActive(subject, part)) throw new Error("This plan is being refined.");
-    this.dismissFailedRefine(subject, part);
+    const effective = proposal(this.o.db, subject, plan, edits, part);
+    const { kept, before } = effective;
+    if (kept.length === 0) throw new Error("There are no concepts to add.");
+    const problems = proposalProblems(kept, plan.forwardLinks);
+    if (problems.length > 0) throw new Error(problems.join(" "));
+    const index = libraryIndex(this.o.db, this.o.notes);
+    const change = libraryChange(this.o.db, index, libraryIds, kept);
+    if (change?.matches.length) {
+      const pairs = change.matches.map((m) => `"${m.concept}" looks like "${m.note}" in ${m.course}.`);
+      throw new Error(`The Library changed. Please compare again. ${pairs.join(" ")}`);
+    }
+    const notes = new Map(index.map((n) => [n.id, n]));
+    for (const c of kept) {
+      const previous = before.find((r) => r.key === c.key || r.noteId === c.existingNote);
+      if (previous) throw new Error(`"${c.title}" conflicts with "${previous.title}" in this course.`);
+      if (c.existingNote && !notes.has(c.existingNote)) throw new Error(`The note for "${c.title}" is no longer in the Library. Please refine the plan.`);
+      if (c.splitFrom && notes.get(c.splitFrom)?.written !== true) throw new Error(`"${c.title}" needs a written note to split. Please refine the plan.`);
+    }
     const now = this.clock();
-    const kept = conceptsToWrite(plan, edits);
     // Note numbers go on from the highest the subject has, in teaching order; concepts that join
     // later go after the ones already there, so the Learn list shows them last (src/core/teach/order.ts).
     // A general note made by a split takes the next `lib-` number instead (SN-5).
@@ -440,7 +449,10 @@ export class Librarian {
       return `${prefix}-${String(n).padStart(2, "0")}`;
     };
     const firstPosition = Math.max(-1, ...conceptRows(this.o.db, subject).map((r) => r.position)) + 1;
+    const sections = new Map(plan.sections.flatMap((s) => s.concepts.map((c) => [c.key, s.title] as const)));
     const splits: { concept: PlanConcept; noteId: string }[] = [];
+    const practice = new Set<string>();
+    const started: string[] = [];
     this.o.db.exec("BEGIN");
     try {
       kept.forEach((c, i) => {
@@ -450,15 +462,17 @@ export class Librarian {
         if (split) splits.push({ concept: c, noteId });
         insertConcept(
           this.o.db,
-          { subject, key: c.key, noteId, position: firstPosition + i, title: c.title, depth: c.depth, depthReason: c.depthReason, entry: c, status: existing ? "existing" : "shell" },
+          { subject, key: c.key, noteId, section: sections.get(c.key) ?? null, position: firstPosition + i, title: c.title, depth: c.depth, depthReason: c.depthReason, entry: c, status: existing ? "existing" : "shell" },
           now,
         );
       });
-      for (const s of splits) this.addSplitLenses(s.concept, s.noteId, subject, now);
+      for (const s of splits) this.addSplitLenses(s.concept, s.noteId, subject, now, practice);
       // What the yes decided about the user's own passages is what every note's writer is told.
       insertPassageChoices(this.o.db, subject, choicesOf(plan, edits, new Set(kept.map((c) => c.key))));
       if (part === "more") updateMore(this.o.db, (openMore(this.o.db, subject) as { id: number }).id, { status: "approved", approvedAt: now });
       else updatePlan(this.o.db, subject, { status: "approved", approvedAt: now });
+      this.dismissFailedRefine(subject, part);
+      started.push(...this.applyPlanMarks(subject, effective, now));
       this.o.db.exec("COMMIT");
     } catch (e) {
       this.o.db.exec("ROLLBACK");
@@ -466,13 +480,14 @@ export class Librarian {
     }
     const additionsWritten = kept.filter((c) => (plan.additions ?? []).some((a) => a.key === c.key)).length;
     logEvent(this.o.db, part === "more" ? "course_more_approved" : "course_plan_approved", { subject, concepts: kept.length, additions: additionsWritten, dropped: edits.dropped.length }, this.clock);
-    this.applyPlanMarks(subject, plan, edits);
-    this.releaseNotesNeededBy(kept);
+    // A reused note may already be written when a class first takes it on.
+    this.afterMarks(subject, [...started, ...startClassNotes(this.o.db, this.clock, subject)]);
     this.changed();
     this.kick();
     // A later part of a course does not look for tools again; "Find tools again" on the card does.
     if (part === "course") this.o.onCourseApproved?.(subject);
     else this.o.onConceptsAdded?.(subject);
+    for (const older of practice) this.o.onConceptsAdded?.(older);
   }
 
   /**
@@ -490,35 +505,23 @@ export class Librarian {
   }
 
   /**
-   * A split's older course gets a lens on the general note too, just before the older note and at the older note's depth, with no
-   * "why here" line (SN-8). Its row is "existing": the general note is written by the new course's row. A course that holds the
-   * older note and is the course making the split already has the general concept's own row, so it gets no second one.
+   * Each older holder gets the general note in its own section at the older note's depth (SN-8). The new course writes it.
+   * Collect courses gaining Apply concepts so Practice sees all the new lenses together after the yes commits.
    */
-  private addSplitLenses(concept: PlanConcept, noteId: string, newSubject: string, now: Date): void {
+  private addSplitLenses(concept: PlanConcept, noteId: string, newSubject: string, now: Date, practice: Set<string>): void {
     const db = this.o.db;
     for (const old of conceptRows(db)) {
       if (old.noteId !== concept.splitFrom || old.subject === newSubject || old.status === "dropped") continue;
       const taken = new Set(conceptRows(db, old.subject).map((r) => r.key));
       let key = concept.key;
       for (let n = 2; taken.has(key); n++) key = `${concept.key}-${n}`;
-      const entry: PlanConcept = { ...concept, key, existingNote: noteId, splitFrom: null, passages: [], prerequisites: [], kindOf: null, whyHere: undefined };
-      insertConceptBefore(db, { subject: old.subject, key, noteId, position: old.position, title: concept.title, depth: old.depth, depthReason: `Split out of "${old.title}" and taught at the same depth.`, entry, status: "existing" }, old.position, now);
-    }
-  }
-
-  /**
-   * A course that reuses a note another course has planned but not written, or names one under its prerequisites, must wait for
-   * it, so the course that holds it is asked to write it now: its shell and the shells it builds on are released.
-   */
-  private releaseNotesNeededBy(kept: readonly PlanConcept[]): void {
-    const written = this.o.notes.ids();
-    const wanted = new Set(kept.flatMap((c) => [c.existingNote, c.kindOf, ...c.prerequisites]).filter((id): id is string => id !== null && isNoteId(id) && !written.has(id)));
-    if (wanted.size === 0) return;
-    const now = this.clock();
-    for (const owner of conceptRows(this.o.db)) {
-      if (!wanted.has(owner.noteId) || owner.status !== "shell") continue;
-      const forward = planRow(this.o.db, owner.subject)?.plan?.forwardLinks ?? [];
-      for (const k of unwrittenNeededBy(conceptRows(this.o.db, owner.subject), owner.key, forward)) setConceptState(this.o.db, owner.subject, k, { status: "queued" }, now);
+      const depthReason = `Split out of "${old.title}" and taught at the same depth.`;
+      const entry: PlanConcept = {
+        ...concept, key, depth: old.depth, depthReason, existingNote: noteId, needs: concept.idea,
+        splitFrom: null, passages: [], prerequisites: [], kindOf: null, whyHere: undefined,
+      };
+      insertConceptBefore(db, { subject: old.subject, key, noteId, title: concept.title, depth: old.depth, depthReason, entry, status: "existing" }, old, now);
+      if (old.depth === "Apply") practice.add(old.subject);
     }
   }
 
@@ -683,6 +686,20 @@ export class Librarian {
     return { ok: true };
   }
 
+  /** A comparison uses the refine planner without consuming files waiting for the learner's own request.
+   * Only this refine has neither words nor files. Its instruction is built from the index at call time. */
+  comparePlan(subject: string, part: PlanPart): { ok: true } | { ok: false; reason: string } {
+    const blocked = refineBlocked(this.o.db, subject, part);
+    if (blocked !== null) return { ok: false, reason: blocked };
+    this.readyPlan(subject, part);
+    this.dismissFailedRefine(subject, part);
+    const moreId = part === "more" ? openMore(this.o.db, subject)!.id : null;
+    insertRefine(this.o.db, { subject, target: part === "more" ? "more" : "plan", moreId, text: "", sources: [], status: "queued" }, this.clock());
+    this.changed();
+    this.kick();
+    return { ok: true };
+  }
+
   /** Sends a refine that failed back for another try, with the same words and files. */
   retryRefine(subject: string, part: PlanPart): void {
     const row = openRefine(this.o.db, subject, part);
@@ -714,9 +731,10 @@ export class Librarian {
 
   /** Sends a note that failed back for another try. The user pressed for it, so it passes the usage stop. */
   retryNote(subject: string, key: string): void {
-    const row = conceptRow(this.o.db, subject, key);
-    if (row === null || row.status !== "failed") return;
-    setConceptState(this.o.db, subject, key, { status: "queued", problem: null, attempts: 0, asked: true }, this.clock());
+    const here = conceptRow(this.o.db, subject, key);
+    const row = here?.status === "existing" ? conceptRows(this.o.db).find((r) => r.noteId === here.noteId && r.status === "failed") : here;
+    if (row?.status !== "failed") return;
+    setConceptState(this.o.db, row.subject, row.key, { status: "queued", problem: null, attempts: 0, asked: true }, this.clock());
     this.changed();
     this.kick();
   }
@@ -750,7 +768,7 @@ export class Librarian {
    */
   writeMore(subject: string, count: number, atOnce?: number): void {
     if (planRow(this.o.db, subject)?.status !== "approved" || count < 1) return;
-    const forward = planRow(this.o.db, subject)?.plan?.forwardLinks ?? [];
+    const forward = courseForwardLinks(this.o.db, subject);
     const keys = nextToAsk(conceptRows(this.o.db, subject), count, forward);
     if (keys.length === 0) return;
     const now = this.clock();
@@ -778,14 +796,57 @@ export class Librarian {
     return back.length;
   }
 
-  /** Drops a concept that is not written; notes that waited for it go on without it (M28.4). */
+  /** Drop just this course's placement. A shared shell keeps a writer and a failed note keeps its Try again action. */
   dropNote(subject: string, key: string): void {
-    const row = conceptRow(this.o.db, subject, key);
-    if (row === null || row.status === "done" || row.status === "writing" || row.status === "existing") return;
-    setConceptState(this.o.db, subject, key, { status: "dropped" }, this.clock());
-    logEvent(this.o.db, "concept_dropped", { subject, key }, this.clock);
+    const db = this.o.db;
+    const row = conceptRow(db, subject, key);
+    if (row === null || row.status === "done" || row.status === "writing" || row.status === "dropped") return;
+    const others = conceptRows(db).filter((r) => r.subject !== subject && r.noteId === row.noteId && r.status !== "dropped");
+    if (row.status === "existing" && !others.some((r) => r.status === "failed")) return;
+    const next = others.find((r) => r.status === "existing");
+    const now = this.clock();
+    db.exec("BEGIN");
+    try {
+      if (row.status !== "existing" && next !== undefined) {
+        const entry = this.transferEntry(row, next);
+        setConceptState(db, next.subject, next.key, { entry, status: row.status, attempts: row.attempts, problem: row.problem, urgent: row.urgent, asked: row.asked }, now);
+        const choices = passageChoices(db, subject).filter((p) => p.conceptKey === key).map((p) => ({ ...p, conceptKey: next.key }));
+        insertPassageChoices(db, next.subject, choices);
+      }
+      setConceptState(db, subject, key, { status: "dropped", asked: false, urgent: 0, problem: null }, now);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    logEvent(db, "concept_dropped", { subject, key }, this.clock);
     this.changed();
     this.kick();
+  }
+
+  /** Keep the receiving course's key, depth and reason. Resolve links from the old plan before leaving its key space. */
+  private transferEntry(writer: ConceptRow, holder: ConceptRow): PlanConcept {
+    const old = writer.entry;
+    const rows = new Map(conceptRows(this.o.db, writer.subject).map((r) => [r.key, r]));
+    const resolve = (ref: string): string | null => {
+      const row = rows.get(ref);
+      return row?.status === "dropped" ? null : row?.noteId ?? ref;
+    };
+    const passages = [...old.passages, ...holder.entry.passages];
+    const forward = courseForwardLinks(this.o.db, writer.subject);
+    const earlier = forward.filter((f) => f.later === writer.key).map((f) => f.earlier);
+    return {
+      ...holder.entry,
+      existingNote: null,
+      splitFrom: old.splitFrom ?? null,
+      idea: old.idea,
+      kind: old.kind,
+      keyInsight: old.keyInsight,
+      terms: [...new Set([...old.terms, ...holder.entry.terms])],
+      passages: [...new Map(passages.map((p) => [`${p.source}|${p.startsWith}`, p])).values()],
+      prerequisites: [...new Set([...old.prerequisites, ...earlier].flatMap((p) => resolve(p) ?? []))],
+      kindOf: old.kindOf === null ? null : resolve(old.kindOf),
+    };
   }
 
   /** Tries again now instead of waiting out a pause. */
@@ -859,10 +920,12 @@ export class Librarian {
     const inClass = classCourses(this.o.db);
     const now = this.clock();
     let released = 0;
-    for (const { subject, rows, forward } of this.approvedCourses()) {
-      const keys = inClass.has(subject) ? nextShells(rows, Number.POSITIVE_INFINITY, forward) : shellsToRelease(rows, started, forward);
-      for (const key of keys) setConceptState(this.o.db, subject, key, { status: "queued" }, now);
-      released += keys.length;
+    const courses = this.approvedCourses();
+    for (const course of courses) {
+      for (const { subject, key } of notesAhead(courses, course, started, inClass.has(course.subject))) {
+        setConceptState(this.o.db, subject, key, { status: "queued" }, now);
+        released++;
+      }
     }
     const needed = shellsQueuedNotesNeed(this.approvedCourses());
     for (const { subject, key } of needed) setConceptState(this.o.db, subject, key, { status: "queued" }, now);
@@ -979,7 +1042,7 @@ export class Librarian {
       if (plan.status !== "approved") continue;
       const rows = conceptRows(this.o.db, plan.subject);
       const byKey = new Map(rows.map((r) => [r.key, r]));
-      const forward = plan.plan?.forwardLinks ?? [];
+      const forward = courseForwardLinks(this.o.db, plan.subject, plan.plan);
       for (const row of rows) {
         if (row.status !== "queued" || this.runningWrites.has(`${row.subject}/${row.key}`)) continue;
         // A key with no row is a note the Library already has, or a concept the user dropped.
@@ -1102,11 +1165,11 @@ export class Librarian {
       updatePlan(this.o.db, subject, { status: "failed", note: "This course is made from your pages, and it has none to teach from yet. Give it files on its Materials, then press Plan again." });
       return;
     }
-    updatePlan(this.o.db, subject, { status: "planning", note: null });
+    const index = libraryIndex(this.o.db, this.o.notes);
+    updatePlan(this.o.db, subject, { status: "planning", note: null, libraryIds: index.map((n) => n.id) });
     // The planner reads every file the subject has, so none waits for a refine any more. A gap file stays gap material.
     clearRefineFiles(this.o.db, subject);
     this.changed();
-    const index = libraryIndex(this.o.db, this.o.notes);
     const layout = libraryLayout(this.o.db);
     const readNote = readNoteTool(this.o.db, this.o.notes);
     // The planner reads every file anyway, so it also says what each file nobody has sorted is used for; no call is made for that alone.
@@ -1148,10 +1211,10 @@ export class Librarian {
       updateMore(this.o.db, id, { status: "dismissed" });
       return;
     }
-    updateMore(this.o.db, id, { status: "planning", note: null });
+    const index = libraryIndex(this.o.db, this.o.notes);
+    updateMore(this.o.db, id, { status: "planning", note: null, libraryIds: index.map((n) => n.id) });
     this.changed();
     const imported = subjectInfo.mode === "course";
-    const index = libraryIndex(this.o.db, this.o.notes);
     const layout = libraryLayout(this.o.db);
     const readNote = readNoteTool(this.o.db, this.o.notes);
     const otherPages = own.filter((p) => !pages.some((q) => q.id === p.id));
@@ -1184,9 +1247,9 @@ export class Librarian {
   }
 
   /** The plan a refine works on, if it still waits for its yes: the course's own plan, or the open plan for later concepts. */
-  private refineTarget(refine: RefineRow): { plan: CoursePlan; edits: PlanEdits; pages: string[] } | null {
+  private refineTarget(refine: RefineRow) {
     const row = refine.target === "plan" ? planRow(this.o.db, refine.subject) : moreRows(this.o.db, refine.subject).find((m) => m.id === refine.moreId);
-    return row === null || row === undefined || row.status !== "ready" || row.plan === null ? null : { plan: row.plan, edits: row.edits, pages: row.pages };
+    return row === null || row === undefined || row.status !== "ready" || row.plan === null ? null : { plan: row.plan, edits: row.edits, pages: row.pages, libraryIds: row.libraryIds };
   }
 
   /**
@@ -1213,15 +1276,23 @@ export class Librarian {
     const newPages = own.filter((p) => refine.sources.includes(p.id));
     const imported = subjectInfo.mode === "course";
     const size = imported ? importedSize(this.o.planSize) : planSize(this.o.planSize);
+    // Capture the index now, but replace the waiting plan's snapshot only if its refine succeeds.
+    const index = libraryIndex(this.o.db, this.o.notes);
+    const libraryIds = index.map((n) => n.id);
+    const comparing = refine.text === "" && refine.sources.length === 0;
+    const part = refine.target === "more" ? "more" : "course";
+    const text = comparing
+      ? comparisonRequest(libraryChange(this.o.db, index, target.libraryIds, proposal(this.o.db, subject, target.plan, target.edits, part).kept))
+      : refine.text;
     const result = await runRefinePlanner(
       { call: this.callDeps(), sources: this.o.sources, readNote: readNoteTool(this.o.db, this.o.notes), ...(this.o.page === undefined ? {} : { page: this.o.page }) },
       {
         learner,
         subject: subjectInfo,
         goals: this.goalsOf(learner, subject),
-        index: libraryIndex(this.o.db, this.o.notes),
+        index,
         layout: libraryLayout(this.o.db),
-        text: refine.text,
+        text,
         newPages,
         otherPages: own.filter((p) => !refine.sources.includes(p.id)),
         current: { plan: target.plan, edits: target.edits },
@@ -1238,12 +1309,12 @@ export class Librarian {
         return;
       }
       const plan = tidySections(mergedPlan(now.plan, result.value.plan), refine.target === "more" ? knownSections(plannedSections(this.o.db, subject)) : undefined);
-      const edits = carriedEdits(now.edits, plan, result.value.putBack);
+      const edits = carriedEdits(now.edits, plan, comparing ? [] : result.value.putBack, now.plan);
       const marks = refineMarks({ plan: now.plan, edits: now.edits }, plan, result.value.whatChanged);
       const pages = [...new Set([...now.pages, ...refine.sources])];
       const repairs = repairsOrNull(result.repairs);
-      if (refine.target === "plan") updatePlan(this.o.db, subject, { plan, edits, marks, pages, repairs });
-      else updateMore(this.o.db, refine.moreId as number, { plan, edits, marks, pages, repairs });
+      if (refine.target === "plan") updatePlan(this.o.db, subject, { plan, edits, marks, pages, repairs, libraryIds });
+      else updateMore(this.o.db, refine.moreId as number, { plan, edits, marks, pages, repairs, libraryIds });
       updateRefine(this.o.db, id, { status: "done", summary: result.value.whatChanged, callId: result.callId, finishedAt: this.clock() });
       logEvent(this.o.db, "course_refine_done", { subject, refine: id, added: marks.added.length, changed: marks.changed.length, dropped: marks.dropped.length, repaired: result.repairs?.problems.length ?? 0 }, this.clock);
       return;
@@ -1265,7 +1336,7 @@ export class Librarian {
     for (const more of moreRows(this.o.db, subject)) if (more.status === "approved") collect(more.plan, more.edits);
     for (const r of rows) if (r.status === "dropped") leftOut.push(r.title);
     return {
-      concepts: rows.filter((r) => r.status !== "dropped").map((r) => ({ key: r.key, title: r.title, idea: r.entry.idea })),
+      concepts: rows.filter((r) => r.status !== "dropped").map((r) => ({ key: r.key, title: r.title, idea: r.entry.idea, noteId: r.noteId })),
       // A concept no section holds (a recommended addition) is listed after the sections, not under a section of its own.
       sections: courseSections(this.o.db, subject)
         .filter((s) => s.title !== OTHER_SECTION)
@@ -1324,10 +1395,13 @@ export class Librarian {
       }
     }
     setConceptState(db, row.subject, row.key, { status: "done", problem: null }, this.clock());
+    // Only a completed trim transfers the older note's start. A failed trim leaves the general note ready for a retry.
+    const splitStarted = olderId !== null && this.startSplit(row.noteId, olderId);
     // A note of a section studied before starts as known the moment it is written.
     // A note of a course learned in class starts the moment it is written too: the class teaches it, not a lesson.
-    const started = startIfStudied(db, row.subject, row.key, this.clock) ?? startIfInClass(db, row.subject, row.key, this.clock);
-    if (started !== null) this.o.onConceptsStarted?.([started]);
+    const studied = startIfStudied(db, row.subject, row.key, this.clock);
+    const inClass = startIfInClass(db, row.subject, row.key, this.clock);
+    if (splitStarted || studied !== null || inClass !== null) this.o.onConceptsStarted?.([row.noteId]);
   }
 
   /**
@@ -1342,24 +1416,29 @@ export class Librarian {
   }
 
   /**
-   * The rest of a split (SN-8), after the general note is written: if the older note was started, the general note starts too, on
-   * the day of the split (Learn does not teach it; Review asks about it soon); then the older note is trimmed to what the general
-   * note does not say and gains the general note as a prerequisite, committed with the note's history kept. Returns what went
-   * wrong, or null. It does nothing for a trim that is already done, so it is safe to run again.
+   * Once both notes are ready, a general note split from a started note starts on the day of the split (SN-8), knowing the older
+   * note as far as it was known then.
    */
+  private startSplit(noteId: string, olderId: string): boolean {
+    const { db } = this.o;
+    if (!startedNoteIds(db).has(olderId)) return false;
+    return startSplit(db, noteId, olderId, this.clock());
+  }
+
+  /** Trim the older note and add the general note as a prerequisite. A retry keeps the written general note. */
   private async finishSplit(row: ConceptRow, olderId: string, deps: WriterDeps, starts: number): Promise<{ kind: Failure; text: string } | null> {
     const { db, notes } = this.o;
     const older = notes.read(olderId);
     const general = notes.read(row.noteId);
-    if (older === null || general === null) return null;
-    if (startedNoteIds(db).has(olderId)) {
-      const at = this.clock();
-      db.prepare("INSERT OR IGNORE INTO concept_starts (note_id, started_at, study_day, how, lesson_id) VALUES (?, ?, ?, 'split', NULL)").run(row.noteId, timestamp(at), studyDayOf(at));
-    }
+    if (older === null || general === null) return { kind: "failed", text: `The Library could not find note ${older === null ? olderId : row.noteId} for this split.` };
     if (older.prerequisites.includes(row.noteId)) return null;
-    const input = { older, olderClaims: notes.claimsOf(olderId), general };
-    const learnerCodes = new Set<string>([...(learnerContext(db)?.subjects.map((s) => s.code) ?? []), ...notes.list().map((n) => n.id.slice(0, n.id.indexOf("-")))]);
-    const ctx = trimContext(input, { notes, sources: this.o.sources, subjectCodes: learnerCodes, subjectCode: row.subject });
+    const input = { older, olderClaims: notes.claimsOf(olderId), general, courses: lensesOf(db, olderId) };
+    const subjects = learnerContext(db)?.subjects ?? [];
+    const learnerCodes = new Set<string>([...subjects.map((s) => s.code), ...notes.list().map((n) => n.id.slice(0, n.id.indexOf("-")))]);
+    // The older note keeps the source choices of the course it came from, even if the split was proposed by another course.
+    const subjectCode = subjects.find((s) => s.name === older.subject)?.code ?? older.id.slice(0, older.id.indexOf("-"));
+    const { mayCite } = this.writerSources(subjectCode, [olderId]);
+    const ctx = trimContext(input, { notes, sources: this.o.sources, subjectCodes: learnerCodes, subjectCode, mayCite });
     const trimmed = await runTrim(deps, input, ctx);
     if (!trimmed.ok) return this.failure(trimmed, starts);
     const made = resultOf(trimmed.value, ctx, trimmed.author, trimmed.callId);
@@ -1367,13 +1446,24 @@ export class Librarian {
       draft: made.draft,
       by: modelWriter(made.author),
       what: `Trim the note on ${older.title} to what the general note ${general.id} does not say`,
-      why: `The general idea now has its own note, ${general.id} "${general.title}", so this note keeps only what is specific to the ${older.subject} course and builds on it.`,
+      why: `The general idea now has its own note, ${general.id} "${general.title}". This note builds on it and keeps the remaining material for every course that uses it.`,
       meaningChanged: true,
       claims: made.claims,
     });
     logEvent(db, "note_split_trimmed", { older: olderId, general: general.id, commit: result.commit }, this.clock);
     this.o.onNoteCommitted?.(olderId);
     return null;
+  }
+
+  /**
+   * Only the writing course's own files and uses apply, as in sourceTools. A quote already cited by a note being rewritten
+   * or split stays citable without making its whole source available to another course.
+   */
+  private writerSources(subject: string, noteIds: string[]) {
+    const allowed = readableBy(this.o.db, subject, "writer");
+    const mayRead = (source: SourceRecord): boolean => (source.kind !== "yours" || source.subjects.includes(subject)) && allowed(source);
+    const cited = new Set(noteIds.flatMap((id) => (this.o.notes.claimsOf(id)?.claims ?? []).flatMap((c) => (c.basis.kind === "quote" ? [c.basis.source] : []))));
+    return { mayRead, mayCite: (source: SourceRecord) => mayRead(source) || cited.has(source.id) };
   }
 
   /** What the writer is given, and what code checks its note against. */
@@ -1399,11 +1489,15 @@ export class Librarian {
       return n === null ? [] : [{ id: n.id, title: n.title, summary: firstParagraph(n.body) }];
     });
     const parent = entry.kindOf === null ? null : noteFor(entry.kindOf);
-    const forward = plan.forwardLinks;
+    const forward = courseForwardLinks(db, row.subject, plan);
+    const olderId = entry.splitFrom ?? null;
+    const older = olderId === null ? null : notes.read(olderId);
+    const { mayRead, mayCite } = this.writerSources(row.subject, older === null ? [row.noteId] : [row.noteId, older.id]);
     const passages = entry.passages.flatMap((p) => {
       const record = sources.record(p.source);
+      if (record === null || !mayRead(record)) return [];
       const text = sources.text(p.source);
-      if (record === null || text === null) return [];
+      if (text === null) return [];
       // Best effort: the passage's first words are the planner's, and may not be in the text word for word.
       // Then the writer gets them as given, with the source's name, and looks the passage up itself.
       const at = locateQuote(text, p.startsWith);
@@ -1411,10 +1505,11 @@ export class Librarian {
     });
     // What the yes pages decided about the user's own passages: left out for every note, or material for this one.
     const note = (c: { source: string; startsWith: string; about: string }): PassageNote => ({ source: c.source, short: sources.record(c.source)?.short ?? c.source, startsWith: c.startsWith, about: c.about });
-    const choices = passageChoices(db, row.subject);
+    const choices = passageChoices(db, row.subject).filter((c) => {
+      const source = sources.record(c.source);
+      return source !== null && mayRead(source);
+    });
     const all = notes.list();
-    const olderId = entry.splitFrom ?? null;
-    const older = olderId === null ? null : notes.read(olderId);
     const subjectName = learner.subjects.find((s) => s.code === row.subject)?.name ?? row.subject;
     const input: WriterInput = {
       learner,
@@ -1428,6 +1523,7 @@ export class Librarian {
       keyInsight: entry.keyInsight ?? null,
       depth: row.depth,
       depthReason: row.depthReason,
+      otherCourses: lensesOf(db, row.noteId).filter((l) => l.subject !== row.subject),
       prerequisites,
       kindOf: parent === null ? null : { id: parent.id, title: parent.title },
       passages,
@@ -1440,7 +1536,7 @@ export class Librarian {
       linkable: all.filter((n) => n.id !== row.noteId).map((n) => ({ id: n.id, title: n.title })),
       origin: typeof (entry as Partial<PlanAddition>).reason === "string" ? "recommended" : learner.subjects.find((s) => s.code === row.subject)?.mode === "course" ? "pages" : "plan",
       // A gap file is first place only for a concept whose planned passages come from it (the concepts it added).
-      ownPages: ownPagesOf(sources, row.subject, gapFileIds(db, row.subject), readableBy(db, row.subject, "writer")).map((p) => (p.forGaps && entry.passages.some((q) => q.source === p.id) ? { ...p, forGaps: false } : p)),
+      ownPages: ownPagesOf(sources, row.subject, gapFileIds(db, row.subject), mayRead).map((p) => (p.forGaps && entry.passages.some((q) => q.source === p.id) ? { ...p, forGaps: false } : p)),
       leftOut: choices.filter((c) => c.verdict === "left_out").map(note),
       chosen: choices.filter((c) => c.verdict === "material" && c.conceptKey === row.key).map(note),
       splitFrom:
@@ -1455,15 +1551,11 @@ export class Librarian {
             },
     };
     const codes = new Set<string>([...learner.subjects.map((s) => s.code), ...all.map((n) => n.id.slice(0, n.id.indexOf("-")))]);
-    // What the note being written again, or the note it is split from, already cites stays citable: taking a use away from a file
-    // stops new work from it and leaves the notes that rest on it as they are.
-    const mayWrite = readableBy(db, row.subject, "writer");
-    const cited = new Set([row.noteId, ...(older === null ? [] : [older.id])].flatMap((id) => (notes.claimsOf(id)?.claims ?? []).flatMap((c) => (c.basis.kind === "quote" ? [c.basis.source] : []))));
     const ctx: WriterCheckContext = {
       noteId: row.noteId,
       notes,
       sources,
-      mayCite: (source) => mayWrite(source) || cited.has(source.id),
+      mayCite,
       plannedPrerequisites: prerequisites.map((p) => p.id),
       subjectCodes: codes,
       subjectName,

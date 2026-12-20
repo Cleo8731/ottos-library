@@ -8,7 +8,7 @@ import type { StudyDb } from "../core/db.ts";
 import type { NoteStore } from "../core/notes/store.ts";
 import { dayPlanFor } from "../core/review/plan.ts";
 import { couldNotWriteIds, homeReview } from "../core/review/home.ts";
-import { readSubjects } from "../core/review/inputs.ts";
+import { homeLessons } from "../shared/learn-next.ts";
 import { goalProgress } from "../core/review/progress.ts";
 import type { QuestionQueue } from "../core/review/queue.ts";
 import { ReviewSessions } from "../core/review/session.ts";
@@ -134,18 +134,12 @@ export function registerReviewBridge(db: StudyDb, studyDir: string, queue: Quest
     return planned.ready ? planned.plan : null;
   });
   ipcMain.handle(CH.getHomeLessons, (): HomeLesson[] => {
-    const names = new Map(readSubjects(db).map((s) => [s.code, s.name] as const));
-    const seen = new Set<string>();
-    const out: HomeLesson[] = [];
-    // The next lesson of each course in Learn's order: the first entry of its subject that is not waiting for another. A concept
-    // started with no lesson (a course learned in class, or a Studied before mark) is never a next lesson: its lesson is there only
-    // when the user wants one. The same holds for a concept that waits for its class to cover its topic.
-    for (const e of lessons().entries) {
-      if (e.waitsFor !== null || e.startedBy !== null || e.waitsForClass !== null || seen.has(e.subject)) continue;
-      seen.add(e.subject);
-      out.push({ noteId: e.id, title: e.title, subject: names.get(e.subject) ?? e.subject, status: e.status });
-    }
-    return out;
+    return homeLessons(lessons().entries).map((e) => ({
+      noteId: e.id, title: e.title, subject: e.subject, status: e.status,
+      ...(e.courseCode === undefined ? {} : { courseCode: e.courseCode }),
+      ...(e.neededFor === undefined ? {} : { neededFor: e.neededFor.title }),
+      ...(e.noteToWrite === undefined ? {} : { noteToWrite: e.noteToWrite }),
+    }));
   });
 
   return { sessions, changed };

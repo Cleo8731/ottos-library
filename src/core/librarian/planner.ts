@@ -84,7 +84,7 @@ How you work:
 1. If the learner gave files of their own for this subject, they are listed in the request. Read them first, with search_sources and read_source: they are the learner's own material, so use their passages for every concept they cover, and use the web only for what they leave out. They still do not limit the course: you plan the whole course. Files the request calls gap files are the exception: the request says how to use them.
 2. Use WebSearch to find tables of contents and syllabi for this subject (university course pages, well-known textbooks' contents, respected guides). Use them as references for what a course should contain and in what order.
 3. Save the trusted pages the notes will be written from with save_page: official documentation, university course notes, open textbooks, well-edited reference sites. Prefer pages with plain HTML text. A page that needs JavaScript or a sign-in is refused; pick another. Save enough pages that every concept has a passage to be written from.
-4. Use search_sources and read_source to find the passages each concept should be written from. Quote nothing yourself: a concept's passage is named by its saved source and its first words, copied from the saved text. The sources include the learner's own files.
+4. Use search_sources and read_source to find the passages each concept should be written from. Quote nothing yourself: a concept's passage is named by its saved source and its first words, copied from the saved text. The sources include the learner's own files. Compare what each source teaches with the proposed concepts and the Library before deciding what to reuse.
 5. Give the finished plan by calling the output tool.
 
 How you plan:

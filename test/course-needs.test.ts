@@ -92,6 +92,16 @@ test("notes that could not be written get a line of their own, once the course i
   assert.equal(failedNotes(course({ stage: "ready", queue: queue(0, 0, 1) })), null);
 });
 
+test("a failed shared note shows in both courses and has one Home alert leading to the writer's settings", () => {
+  const writer = course({ queue: [item("failed", 1)] });
+  const holder = course({ queue: [{ ...item("existing", 1), sharedStatus: "failed" }] });
+  assert.equal(failedNotes(writer), "1 note could not be written");
+  assert.equal(failedNotes(holder), failedNotes(writer));
+  assert.equal(waiting(holder, null, null)?.kind, "trouble");
+  assert.deepEqual(attention(writer, null, null), { text: "1 note could not be written", kind: "trouble", page: "writing" });
+  assert.equal(attention(holder, null, null), null);
+});
+
 test("Home's banner shows the most urgent thing that waits and counts the rest; an offer gets no banner", () => {
   const writing = course({ queue: queue(3, 5) });
   assert.deepEqual(banner(writing, tools({ stage: "pick" }), null), ["Please confirm the checking tools", "yes"]);

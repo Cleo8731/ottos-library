@@ -536,6 +536,10 @@ test("Find tools again replaces the card with a new pick; the built container st
 test("a course approved before the finder existed gets a one-time offer; pressing it runs the finder, dismissing hides it for good", async () => {
   const r = await rig([goodAnswer()], { hook: false });
   try {
+    // The two planners use the same fixture. Keep different concepts so both courses can be confirmed independently.
+    r.f.librarian.setDropped("cd", "hash-map", true);
+    r.f.librarian.setDropped("sd", "binary-search", true);
+    r.f.librarian.setDropped("sd", "two-pointers", true);
     r.f.librarian.approve("cd");
     r.f.librarian.approve("sd");
     // Two approved courses with no finder row: both are offered, with no card shown for a plan that is not approved.

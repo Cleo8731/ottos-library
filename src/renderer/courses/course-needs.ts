@@ -13,7 +13,7 @@ export const WRITING_STAGES: ReadonlySet<SubjectCourse["stage"]> = new Set(["wri
  * A page of one course that opens across the Library: the course's plan (its yes page, or the plan that stopped), the new
  * concepts that wait for a yes, its checking tools, its Practice plan, Refine the plan, its Materials, or its Timetable.
  */
-export type CoursePageKind = "plan" | "more" | "tools" | "practice" | "refine" | "materials" | "timetable";
+export type CoursePageKind = "plan" | "more" | "tools" | "practice" | "refine" | "materials" | "timetable" | "writing";
 
 export interface Need {
   text: string;
@@ -128,6 +128,13 @@ export interface Attention {
  */
 export function attention(course: SubjectCourse, tools: SubjectToolsView | null, practice: SubjectPracticeView | null): Attention | null {
   const list = courseNeeds(course, tools, practice).filter((n) => n.kind !== "offer");
+  // Each note has one writer. Its other courses show the failure locally without adding another request on Home.
+  const failed = WRITING_STAGES.has(course.stage) ? course.queue.filter((q) => q.status === "failed").length : 0;
+  if (failed > 0) list.push({ text: `${count(failed, "note", "notes")} could not be written`, kind: "trouble", why: "", page: "writing" });
+  return firstNeed(list);
+}
+
+function firstNeed(list: Need[]): Attention | null {
   const label = needLabel(list.map((n) => n.text));
   const first = list[0];
   return label === null || first === undefined ? null : { text: label, kind: first.kind === "trouble" ? "trouble" : "yes", page: first.page };
@@ -139,7 +146,7 @@ export function attention(course: SubjectCourse, tools: SubjectToolsView | null,
  * the user now.
  */
 export function waiting(course: SubjectCourse, tools: SubjectToolsView | null, practice: SubjectPracticeView | null): Pick<Attention, "text" | "kind"> | null {
-  const waits = attention(course, tools, practice);
+  const waits = firstNeed(courseNeeds(course, tools, practice).filter((n) => n.kind !== "offer"));
   if (waits !== null) return { text: waits.text, kind: waits.kind };
   const failed = failedNotes(course);
   return failed === null ? null : { text: failed, kind: "trouble" };

@@ -12,7 +12,7 @@ import type { CallDeps } from "../calls/call.ts";
 import type { ClaimsFile } from "../../shared/claims.ts";
 import type { Note } from "../../shared/notes.ts";
 import { withoutAnchors } from "./library-index.ts";
-import { writtenNoteSchema, writerProblems, type WriterCheckContext, type WrittenNote } from "./writer.ts";
+import { requirementLines, writtenNoteSchema, writerProblems, type CourseRequirement, type WriterCheckContext, type WrittenNote } from "./writer.ts";
 
 export interface TrimInput {
   /** The older note, as it is now, and its claims file. */
@@ -20,14 +20,16 @@ export interface TrimInput {
   olderClaims: ClaimsFile | null;
   /** The general note the app has just written. */
   general: Note;
+  /** Every course still holding the older note. */
+  courses: readonly CourseRequirement[];
 }
 
 const SYSTEM = `You are the note writer of a personal study app. A note in the learner's Library was written for one course and mixes the general idea with that course's own specifics. The app has just written a general note on the idea. Your job is to trim the older note: it keeps only what the general note does not say, so that the two notes read as one idea in two parts, with no overlap.
 
 What to keep and what to cut:
-- Cut what the general note already says: the general definition, the general example, the general traps, and the general reasons the idea matters.
-- Keep what is only about the older note's own course or setting: its own facts, its own example, its own traps, and the rules and details that hold only there. Keep the note's id, its title and its place in its course.
-- The trimmed note builds on the general note. Start it so the reader knows that: its first paragraph is the course's own statement of the idea, and the general note is listed in prerequisites. Link to the general note once, as [term](id), using the id you are given.
+- Cut only what the general note actually says, such as the general definition, example, traps and reasons the idea matters.
+- Check every course holding the older note. Together the two notes must still cover what each needs at its depth. Keep all the older note's remaining facts, methods, examples, traps and details, even those needed by just one of its courses. The course requirements are context only and cannot supply facts or sources. Keep the older note's id, title and place in each course.
+- The trimmed note builds on the general note. Start it with a statement of the more specific idea and list the general note in prerequisites. Link to the general note once, as [term](id), using the id you are given.
 - Keep the note's shape (a first paragraph, **Why it matters.**, **Definition.**, **Example.**, **Traps.**), each part now holding only what is specific. A part with nothing specific to say is one plain sentence that points to the general note.
 
 Claims. Every anchored sentence of the older note rests on a claim, listed in the request. Keep a claim (with the same basis, copied exactly) for each anchored sentence you keep. Number the anchors c1, c2, c3 in order again, and give every anchor a claim and every claim an anchor. Do not invent a quote, and do not add a claim that rests on a source the older note did not cite, unless you read it with search_sources or read_source first. A sentence you write yourself has no anchor.
@@ -50,6 +52,9 @@ export function trimPrompt(input: TrimInput): string {
   const lines = [
     `Trim the note ${older.id}, "${older.title}", written for the ${older.subject} course.`,
     "",
+    "Courses holding the older note and what they need from it:",
+    ...requirementLines(input.courses),
+    "",
     `The general note the app has just written, ${general.id} "${general.title}" (the older note must build on it; do not repeat what it says):`,
     withoutAnchors(general.body).trim().replace(/^/gm, "  > "),
     "",
@@ -68,7 +73,7 @@ export function trimPrompt(input: TrimInput): string {
 }
 
 /** The code checks of a trimmed note: the note writer's own, with the general note as a planned prerequisite. */
-export function trimContext(input: TrimInput, base: Pick<WriterCheckContext, "notes" | "sources" | "subjectCodes"> & { subjectCode: string }): WriterCheckContext {
+export function trimContext(input: TrimInput, base: Pick<WriterCheckContext, "notes" | "sources" | "subjectCodes" | "mayCite"> & { subjectCode: string }): WriterCheckContext {
   return {
     ...base,
     noteId: input.older.id,

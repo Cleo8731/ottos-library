@@ -1,6 +1,5 @@
 // Courses learned in class (M27, the user, 2026-12-07). The user's class teaches such a course, so a concept does not wait for a lesson in
-// Learn: it is started the
-// day its note is written, with no lesson (concept_starts.how = 'class'). Review then treats it like a concept whose lesson went well
+// Learn. Its coverage starts once the note is written and the class reaches it. Review then treats it like a concept whose lesson went well
 // (its first review comes about 16 days on, sooner when a goal raises its target) and Practice lists its skill in New. Learn still lists
 // the concept until the user finishes a lesson on it, for when they want one.
 //
@@ -12,16 +11,13 @@ import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { studyDayOf } from "../study-day.ts";
 import { timetablePace, type Pace, type PacedTopic } from "../timetable/pace.ts";
-import { takeBackStart } from "./studied.ts";
-import { conceptRows, type ConceptRow } from "./state.ts";
+import { isWritten, reconsiderStart } from "./studied.ts";
+import { conceptRow, conceptRows } from "./state.ts";
 
 /** True when the course is learned in class. */
 export function isInClass(db: StudyDb, subject: string): boolean {
   return db.prepare("SELECT 1 FROM subjects WHERE code = ? AND in_class = 1").get(subject) !== undefined;
 }
-
-/** A concept's note is there to study: written by this course, or an existing note it reuses. */
-const isWritten = (row: ConceptRow): boolean => row.status === "done" || row.status === "existing";
 
 /** The class's pace on a course's timetable; null when the course is not learned in class, or its timetable gives no pace. */
 export function classPace(db: StudyDb, subject: string, today: string): Pace | null {
@@ -57,36 +53,28 @@ export function classWaits(db: StudyDb, today: string): Map<string, ClassWait> {
   return waits;
 }
 
-/** Starts a concept with no lesson, as learned in class; true when it was not started before. */
-function startInClass(db: StudyDb, noteId: string, at: Date): boolean {
-  return Number(db.prepare("INSERT OR IGNORE INTO concept_starts (note_id, started_at, study_day, how, lesson_id) VALUES (?, ?, ?, 'class', NULL)").run(noteId, timestamp(at), studyDayOf(at)).changes) > 0;
+/** Record the course's own day even when another course already started Review. */
+function startInClass(db: StudyDb, subject: string, key: string, noteId: string, at: Date, day: string): boolean {
+  db.prepare("UPDATE plan_concepts SET class_day = ? WHERE subject_code = ? AND key = ? AND class_day IS NULL").run(day, subject, key);
+  return Number(db.prepare("INSERT OR IGNORE INTO concept_starts (note_id, started_at, study_day, how, lesson_id) VALUES (?, ?, ?, 'class', NULL)").run(noteId, timestamp(at), day).changes) > 0;
 }
 
-/**
- * Starts a concept whose note has just been written, when its course is learned in class; returns its note id, or null when it was
- * not started now (the course is taught by the app, the concept was started already, or it waits for its class).
- */
+/** The writing course may be taught by the app. Check every class that holds the newly written note. */
 export function startIfInClass(db: StudyDb, subject: string, key: string, clock: Clock = systemClock): string | null {
-  if (!isInClass(db, subject)) return null;
-  const row = conceptRows(db, subject).find((c) => c.key === key);
-  if (row === undefined || !isWritten(row)) return null;
+  const row = conceptRow(db, subject, key);
+  if (row === null || !isWritten(db, row)) return null;
   const at = clock();
-  if (classWaits(db, studyDayOf(at)).has(row.noteId)) return null;
-  return startInClass(db, row.noteId, at) ? row.noteId : null;
-}
-
-/**
- * Starts every written note of the courses learned in class (or of one course) that is not started yet and does not wait for its
- * class, and returns their ids. The app runs it as it opens, so the notes written before a course became one learned in class
- * start too, and so do the notes of the topics a class has covered since the app was last open.
- */
-export function startClassNotes(db: StudyDb, clock: Clock = systemClock, subject?: string): string[] {
-  const at = clock();
-  const codes = subject === undefined ? (db.prepare("SELECT code FROM subjects WHERE in_class = 1").all() as { code: string }[]).map((r) => r.code) : isInClass(db, subject) ? [subject] : [];
-  const waits = classWaits(db, studyDayOf(at));
-  const started: string[] = [];
-  for (const code of codes) for (const row of conceptRows(db, code)) if (row.status !== "dropped" && isWritten(row) && !waits.has(row.noteId) && startInClass(db, row.noteId, at)) started.push(row.noteId);
-  return started;
+  const day = studyDayOf(at);
+  const holders = db.prepare(
+    `SELECT pc.subject_code, pc.key FROM plan_concepts pc JOIN subjects s ON s.code = pc.subject_code
+     WHERE pc.note_id = ? AND pc.status <> 'dropped' AND s.in_class = 1`,
+  ).all(row.noteId) as { subject_code: string; key: string }[];
+  let fresh = false;
+  for (const h of holders) {
+    if (timetablePace(db, h.subject_code, day)?.waits.has(h.key)) continue;
+    if (startInClass(db, h.subject_code, h.key, row.noteId, at, day)) fresh = true;
+  }
+  return fresh ? row.noteId : null;
 }
 
 export interface ClassEffect {
@@ -96,54 +84,49 @@ export interface ClassEffect {
   kept: number;
 }
 
-/**
- * Brings a course's class starts in step with its class's pace, after its timetable changed or a day passed. The notes of the
- * topics the class has covered start. The class starts of the notes that now wait are taken back, unless the user has worked on
- * the concept since (a Review answer, a Practice result): such a concept stays started.
- */
-export function keepClassPace(db: StudyDb, subject: string, clock: Clock = systemClock): ClassEffect {
-  if (!isInClass(db, subject)) return { started: [], kept: 0 };
-  let started: string[] = [];
+/** Record only what this course's class has reached. If it moves back, other
+ * courses' evidence still counts and the shared Review dates stay put. */
+function followPace(db: StudyDb, subject: string, at: Date, active: boolean): ClassEffect {
+  const day = studyDayOf(at);
+  const waits = active ? timetablePace(db, subject, day)?.waits : undefined;
+  const started: string[] = [];
   let kept = 0;
-  db.exec("BEGIN");
-  try {
-    started = startClassNotes(db, clock, subject);
-    const waits = classWaits(db, studyDayOf(clock()));
-    const byClass = new Set((db.prepare("SELECT note_id FROM concept_starts WHERE how = 'class'").all() as { note_id: string }[]).map((r) => r.note_id));
-    for (const row of conceptRows(db, subject)) if (waits.has(row.noteId) && byClass.has(row.noteId) && !takeBackStart(db, row.noteId, "class")) kept += 1;
-    db.exec("COMMIT");
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
+  const clear = db.prepare("UPDATE plan_concepts SET class_day = NULL WHERE subject_code = ? AND key = ? AND class_day IS NOT NULL");
+  for (const row of conceptRows(db, subject)) {
+    if (active && !waits?.has(row.key) && isWritten(db, row)) {
+      if (startInClass(db, subject, row.key, row.noteId, at, day)) started.push(row.noteId);
+    } else if (clear.run(subject, row.key).changes && reconsiderStart(db, row)) kept += 1;
   }
   return { started, kept };
 }
 
-/**
- * Sets whether a course made from the user's pages is learned in class. Turning it on starts every written note at once. Turning it off
- * takes back the class starts of the concepts the user has not worked on since (no Review answer, no Practice result), so they wait for
- * their lessons in Learn again; a concept they have answered or practised stays started.
- */
-export function setInClass(db: StudyDb, subject: string, inClass: boolean, clock: Clock = systemClock): ClassEffect {
-  let started: string[] = [];
-  let kept = 0;
+/** Start written notes on opening the app, or when a course approves a plan with reused notes. */
+export function startClassNotes(db: StudyDb, clock: Clock = systemClock, subject?: string): string[] {
+  const codes = db.prepare(`SELECT code FROM subjects WHERE in_class = 1${subject === undefined ? "" : " AND code = ?"}`)
+    .all(...(subject === undefined ? [] : [subject])) as { code: string }[];
+  const at = clock();
+  return codes.flatMap(({ code }) => followPace(db, code, at, true).started);
+}
+
+function applyClass(db: StudyDb, subject: string, clock: Clock, inClass?: boolean): ClassEffect {
   db.exec("BEGIN");
   try {
-    db.prepare("UPDATE subjects SET in_class = ? WHERE code = ? AND mode = 'course'").run(inClass ? 1 : 0, subject);
-    if (inClass) started = startClassNotes(db, clock, subject);
-    else {
-      const notes = new Set(conceptRows(db, subject).map((r) => r.noteId));
-      const starts = (db.prepare("SELECT note_id FROM concept_starts WHERE how = 'class'").all() as { note_id: string }[]).map((r) => r.note_id);
-      // A note several courses hold keeps its start while another course that holds it is still learned in class.
-      const otherClass = new Set(
-        (db.prepare("SELECT pc.note_id FROM plan_concepts pc JOIN subjects s ON s.code = pc.subject_code WHERE s.in_class = 1 AND pc.status <> 'dropped'").all() as { note_id: string }[]).map((r) => r.note_id),
-      );
-      for (const noteId of starts) if (notes.has(noteId) && !otherClass.has(noteId) && !takeBackStart(db, noteId, "class")) kept += 1;
-    }
+    if (inClass !== undefined) db.prepare("UPDATE subjects SET in_class = ? WHERE code = ? AND mode = 'course'").run(inClass ? 1 : 0, subject);
+    const effect = followPace(db, subject, clock(), isInClass(db, subject));
     db.exec("COMMIT");
+    return effect;
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
   }
-  return { started, kept };
+}
+
+/** Bring the course's starts in step with its timetable after a change of pace or day. */
+export function keepClassPace(db: StudyDb, subject: string, clock: Clock = systemClock): ClassEffect {
+  return isInClass(db, subject) ? applyClass(db, subject, clock) : { started: [], kept: 0 };
+}
+
+/** Turning a class off withdraws its coverage. Lessons, ticks, other classes and real work still count. */
+export function setInClass(db: StudyDb, subject: string, inClass: boolean, clock: Clock = systemClock): ClassEffect {
+  return applyClass(db, subject, clock, inClass);
 }
