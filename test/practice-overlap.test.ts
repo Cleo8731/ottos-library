@@ -1,7 +1,7 @@
 // The same note can support one performance in two courses and a different one in a third.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { openDbFile } from "../src/core/db.ts";
+import { migrate, openDbFile } from "../src/core/db.ts";
 import { MIGRATIONS } from "../src/core/migrations.ts";
 import { addDays } from "../src/core/review/days.ts";
 import { skipConcept } from "../src/core/review/targets.ts";
@@ -10,15 +10,14 @@ import { startMemory } from "../src/core/review/memory.ts";
 import { studyDayOf } from "../src/core/study-day.ts";
 import { entryTarget, loadTargetContext } from "../src/core/practice/targets.ts";
 import { homePractice, practicePage } from "../src/core/practice/lists.ts";
-import { allEntries, applyConcepts, entryById, entryByKey, getPlan, insertEntry, localEntry, patchEntry, replaceRungs, rungsOf } from "../src/core/practice/store.ts";
-import { attemptsOf, insertAttempt, insertItem, itemsOfEntry, setItemState, waitingItem } from "../src/core/practice/items.ts";
+import { allEntries, applyConcepts, entryById, entryByKey, getPlan, insertEntry, saveLadderProblem, reached, patchEntry, replaceRungs, rungsOf } from "../src/core/practice/store.ts";
+import { attemptsOf, insertAttempt, insertItem, itemsOfEntry, setItemState, waitingItem, withdrawForNote } from "../src/core/practice/items.ts";
 import { recordResult, syncNew, tooEasy } from "../src/core/practice/rules.ts";
 import { replayEntry } from "../src/core/practice/replay.ts";
 import { nextPlanOf } from "../src/core/practice/partners.ts";
 import { PracticeSchedules } from "../src/core/practice/schedules.ts";
-import { practiceView } from "../src/core/practice/view.ts";
-import { fileSourceById, insertFileSource, saveFileProblems } from "../src/core/practice/files-store.ts";
-import { bankGivenElsewhere, releaseProblem, reserveProblem, stillReserved } from "../src/core/practice/exposure.ts";
+import { fileSourceById, insertFileSource, saveFileProblems, setFileTicked } from "../src/core/practice/files-store.ts";
+import { bankGivenElsewhere, releaseProblem, reserveProblem } from "../src/core/practice/exposure.ts";
 import { insertWeak, weakById, weakOfAttempt } from "../src/core/practice/weak.ts";
 import { otherSkills, relatedSkills } from "../src/core/practice/overlap.ts";
 import { weakCandidates } from "../src/core/practice/judge.ts";
@@ -33,18 +32,33 @@ const way = recipe() as unknown as Recipe;
 const plain: ItemSpec = { origin: "written", bank: null, name: null, url: null, like: "Trace the two markers.", insight: "Only one marker moves.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] };
 const ladder = (count: number, item = plain) => Array.from({ length: count }, (_, i) => ({ number: i + 1, kind: i === 0 ? "plain" as const : "harder" as const, items: [{ ...item, insight: `Demand ${i + 1}. ${item.insight}` }] }));
 
-test("migration 62 leaves progress in both courses where it was until a match is confirmed", () => {
-  const db = openDbFile(":memory:", MIGRATIONS.filter((m) => m.version < 62));
+test("migration 68 keeps every attempt on one skill, one ladder and one Library problem", () => {
+  const db = openDbFile(":memory:", MIGRATIONS.filter((m) => m.version < 68));
   try {
-    for (const code of ["tr", "pr"]) {
-      db.prepare(`INSERT INTO practice_entries (kind, subject_code, key, concept_key, note_id, title, phase, rung, created_at)
-        VALUES ('skill', ?, 'map', 'map', 'tr-01', 'Mapping', 'climbing', ?, '2026-01-02')`).run(code, code === "tr" ? 3 : 2);
-    }
-    db.exec(MIGRATIONS.find((m) => m.version === 62)!.sql);
-    assert.deepEqual(allEntries(db).map((e) => [e.subject, e.rung, e.phase, e.sameAs, e.relatedTo]), [
-      ["pr", 2, "climbing", null, null],
-      ["tr", 3, "climbing", null, null],
-    ]);
+    db.exec(`
+      INSERT INTO practice_entries (id, kind, subject_code, key, concept_key, note_id, title, phase, rung, created_at, performance, same_as) VALUES
+        (1, 'skill', 'tr', 'map', 'map', 'tr-01', 'Mapping', 'climbing', 2, '2026-01-02', 'Plot a path', NULL),
+        (2, 'skill', 'pr', 'path', 'path', 'tr-01', 'Paths', 'new', 1, '2026-01-03', 'Plot it', 1);
+      INSERT INTO practice_rungs (entry_id, number, kind, items, planned_at) VALUES
+        (1, 1, 'plain', '[]', '2026-01-02'), (1, 2, 'mixed', '[]', '2026-01-02');
+      INSERT INTO practice_bank (subject_code, key, origin, title, url, added_at) VALUES
+        ('tr','trail','plan','Find the fork','https://paths.example/fork','2026-01-02'),
+        ('pr','route','plan','Find a fork','https://www.paths.example/fork/','2026-01-03');
+      INSERT INTO practice_items (entry_id, rung, slot, spec, content, basis, state, written_at, study_day) VALUES
+        (1,1,1,'{"origin":"bank","bank":"trail"}','{}','key_points','finished','2026-01-02','2026-01-02'),
+        (2,2,1,'{"origin":"bank","bank":"route"}','{}','key_points','finished','2026-01-03','2026-01-03');
+      INSERT INTO practice_attempts (item_id, entry_id, rung, phase, counted_as, finished_at, created_at, study_day)
+        SELECT id, entry_id, rung, 'climbing', 'pass', written_at, written_at, study_day FROM practice_items;
+    `);
+    migrate(db, MIGRATIONS);
+    const [skill] = allEntries(db);
+    assert.deepEqual(allEntries(db).map((e) => [e.id, e.rung, e.task]), [[1, 2, "Plot a path"]]);
+    assert.deepEqual(skill!.courses.map((c) => [c.key, c.target]), [["map", 2], ["path", 2]]);
+    assert.deepEqual(attemptsOf(db, 1).map((a) => a.id), [1, 2]);
+    assert.equal(rungsOf(db, 1).length, 2);
+    assert.deepEqual(db.prepare("SELECT problem_id FROM practice_items").all().map((i) => i.problem_id), [1, 1]);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM practice_bank").get()?.n, 1);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   } finally {
     db.close();
   }
@@ -79,7 +93,7 @@ function addCourse(r: PracticeRig, code = "tr", name = "Trail maps", key = "mark
   db.prepare("INSERT INTO subjects(code, name, mode, position, created_at) VALUES (?, ?, 'taught', 2, ?)").run(code, name, clock().toISOString());
   db.prepare(`INSERT INTO plan_concepts(subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at)
     SELECT ?, ?, note_id, 1, title, depth, depth_reason, json_set(entry, '$.key', ?), 'existing', updated_at FROM plan_concepts WHERE note_id = 'cd-03' AND subject_code = 'cd'`).run(code, key, key);
-  const id = insertEntry(db, { kind: "skill", subject: code, key, section: "Trails", position: 1, conceptKey: key, noteId: "cd-03", title: "Trace two markers", recipe: how }, clock);
+  const id = insertEntry(db, { kind: "skill", subject: code, key, section: "Trails", position: 1, conceptKey: key, noteId: "cd-03", title: "Trace two markers", task: code === "pr" ? "Prove it" : "Trace both markers", recipe: how }, clock);
   replaceRungs(db, id, ladder(3), null, clock);
   return id;
 }
@@ -94,69 +108,15 @@ function attempt(r: PracticeRig, entryId: number, rung: number, result: "pass" |
   return insertAttempt(db, { itemId, entryId, studyDay: today(r), phase: "climbing", rung, recallBefore: null, score: null, verdict: null, countedAs: result, movedFsrs: false, rating: null, memoryBefore: null, rungAfter: rung, phaseAfter: "climbing" }, clock);
 }
 
-const proposal = (kind: "same" | "different" | "related", id: number) => goodStep1({
+const proposal = (kind: "same" | "different" | "related", id: number, target = 3) => goodStep1({
   recipes: [
     { concept: "binary-search", recipe: recipe() },
-    { concept: "two-pointers", recipe: recipe(), performance: kind === "different" ? "Prove the stopping condition" : "Trace both markers", match: { kind, entry: kind === "different" ? null : id } },
+    { concept: "two-pointers", recipe: recipe(), task: kind === "same" ? "Trace both markers" : "Prove the stopping condition",
+      reuse: kind === "same" ? id : null, target: kind === "same" ? target : null },
   ],
 });
 
-test("a learner can decline a match, and two histories stay separate on a later proposal", async () => {
-  let id = 0;
-  const r = await practiceRig({ step1: () => proposal("same", id) }, { autoLadders: () => false });
-  try {
-    const { db } = deps(r);
-    id = addCourse(r);
-    r.planner.setUp("cd");
-    await r.planner.idle();
-    r.planner.setShared("cd", "two-pointers", false);
-    assert.ok(r.planner.approve("cd").ok);
-    const local = localEntry(db, "cd", "two-pointers")!;
-    assert.equal(local.sameAs, null);
-    attempt(r, id, 1);
-    attempt(r, local.id, 1, "miss");
-    r.planner.setUp("cd");
-    await r.planner.idle();
-    r.planner.setShared("cd", null, true);
-    const skill = practiceView(db).subjects.find((s) => s.subject === "cd")!.yes!.skills.find((s) => s.key === "two-pointers")!;
-    assert.deepEqual(skill.same, { course: "Trail maps", share: false, blocked: true });
-    assert.ok(r.planner.approve("cd").ok);
-    assert.equal(entryByKey(db, "cd", "two-pointers")?.id, local.id);
-    assert.equal(attemptsOf(db, id)[0]?.countedAs, "pass");
-    assert.equal(attemptsOf(db, local.id)[0]?.countedAs, "miss");
-  } finally {
-    r.dispose();
-  }
-});
-
-test("a match proposed on the course already being practised keeps the only history and its unfinished problem", async () => {
-  let id = 0;
-  const r = await practiceRig({ step1: () => id ? proposal("same", id) : goodStep1() }, { autoLadders: () => false });
-  try {
-    const { db } = deps(r);
-    await approvePlan(r);
-    const local = entryByKey(db, "cd", "two-pointers")!;
-    startConcept(r, "cd-03");
-    syncNew(deps(r));
-    replaceRungs(db, local.id, ladder(3), null);
-    await r.writer.writeNow([local.id]);
-    recordResult(deps(r), { itemId: waitingItem(db, local.id)!.id, outcome: "pass" });
-    await r.writer.writeNow([local.id]);
-    const next = waitingItem(db, local.id)!;
-    setItemState(db, next.id, "started");
-    id = addCourse(r);
-    await approvePlan(r);
-    assert.equal(entryByKey(db, "tr", "markers")?.id, local.id);
-    assert.equal(entryById(db, local.id)?.rung, 2);
-    assert.equal(waitingItem(db, local.id)?.id, next.id);
-    assert.equal(homePractice(deps(r)).inProgress, 1);
-    assert.equal(waitingItem(db, id), null);
-  } finally {
-    r.dispose();
-  }
-});
-
-test("two writers reserve one original across different bank keys, including when only the source and place agree", async () => {
+test("writers reserve one file problem by id, and an unrelated file with the same words stays distinct", async () => {
   const r = await practiceRig({}, { autoLadders: () => false });
   try {
     const { db, clock } = deps(r);
@@ -165,18 +125,18 @@ test("two writers reserve one original across different bank keys, including whe
     const b = entryById(db, addCourse(r))!;
     startConcept(r, "cd-03");
     syncNew(deps(r));
-    const file = (subject: string, fileName: string, key: string, statement: string) => {
-      const fileId = insertFileSource(db, subject, { fileId: key, fileName, title: "Exercises" }, clock);
-      saveFileProblems(db, subject, fileSourceById(db, subject, fileId)!, [{
-        key, statement, title: key, summary: "Locate the right marker.", solution: null, difficulty: 2, needsFigure: false, skills: [],
-        ref: { page: 3, label: "Exercise 2" },
+    const file = (subject: string, fileId: string, key: string) => {
+      const id = insertFileSource(db, subject, { fileId, fileName: "map.pdf", title: "Exercises" }, clock);
+      const [saved] = saveFileProblems(db, subject, fileSourceById(db, subject, id)!, [{
+        key, statement: "Where is the right marker now?", title: key, summary: "Locate the right marker.", solution: null, difficulty: 2,
+        needsFigure: false, skills: [], ref: { page: 3, label: "Exercise 2" },
       }], clock);
-      return { ...plain, origin: "bank" as const, like: null, bank: key };
+      return { ...plain, origin: "bank" as const, like: null, bank: saved!.key };
     };
-    const original = file("cd", "markers.pdf", "right", "Where is the right marker now?");
-    const copy = file("tr", "more.pdf", "copy", "  WHERE is the right\nmarker now?  ");
-    const samePage = file("tr", "markers.pdf", "reworded", "Locate the marker on the right.");
-    const other = file("tr", "paths.pdf", "right", "Which marker is nearer?");
+    const original = file("cd", "markers", "right");
+    const copy = file("tr", "markers", "copy");
+    const other = file("tr", "paths", "right");
+    assert.equal(copy.bank, original.bank);
     replaceRungs(db, a.id, ladder(1, original), null);
     replaceRungs(db, b.id, ladder(1, copy), null);
     const results = await r.writer.writeNow([a.id, b.id]);
@@ -185,28 +145,49 @@ test("two writers reserve one original across different bank keys, including whe
     const second = waitingItem(db, b.id)!;
     assert.equal(first.spec.origin, "bank");
     assert.equal(first.content.statement, "Where is the right marker now?");
-    assert.deepEqual([second.spec.origin, second.spec.modelledOn], ["written", "copy"]);
-    assert.notEqual(second.content.statement, first.content.statement);
+    assert.deepEqual([second.spec.origin, second.spec.modelledOn], ["written", "right"]);
     recordResult(deps(r), { itemId: first.id, outcome: "pass" });
     assert.equal(bankGivenElsewhere(db, b, copy), true);
-    assert.equal(bankGivenElsewhere(db, b, samePage), true);
-    assert.equal(bankGivenElsewhere(db, b, other), false, "a coincidentally identical local bank key is free");
-    const claim = reserveProblem(db, b, other)!;
-    assert.equal(stillReserved(db, claim, other, first.content.statement), false, "a problem recognised only when read cannot be saved again");
-    releaseProblem(db, claim);
     assert.equal(bankGivenElsewhere(db, b, other), false);
-    const link = { ...plain, origin: "outside" as const, url: "https://www.puzzles.example/markers/#start" };
-    const outside = reserveProblem(db, a, link)!;
-    assert.equal(bankGivenElsewhere(db, b, { ...link, url: "https://puzzles.example/markers" }), true);
-    releaseProblem(db, outside);
-
-    // An original written before the duplicate was known is checked on opening too.
+    const claim = reserveProblem(db, b, other)!;
+    assert.ok(claim);
+    releaseProblem(db, claim);
+    const link = "https://puzzles.example/markers";
+    assert.equal(saveLadderProblem(db, "cd", "Markers", link), saveLadderProblem(db, "tr", "Map", link + "/#start"));
     setItemState(db, second.id, "withdrawn");
     const old = insertItem(db, { entryId: b.id, rung: 1, slot: 1, kind: "ladder", layer: "skill", spec: copy, content: first.content, basis: first.basis, referenceBy: first.referenceBy });
     const opened = await r.writer.openItem(b.id);
     assert.ok(opened.ok);
-    assert.equal(opened.item.spec.modelledOn, "copy");
+    assert.equal(opened.item.spec.modelledOn, "right");
     assert.equal(itemsOfEntry(db, b.id).find((i) => i.id === old)?.state, "withdrawn");
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a file may supply a skill only while an active holder offers it", async () => {
+  let id = 0;
+  const r = await practiceRig({ step1: () => proposal("same", id) }, { autoLadders: () => false });
+  try {
+    const { db, clock } = deps(r);
+    id = addCourse(r);
+    await approvePlan(r);
+    const file = { fileId: "paths", title: "Maps", fileName: "maps.txt" };
+    const source = insertFileSource(db, "cd", file, clock);
+    const [problem] = saveFileProblems(db, "cd", fileSourceById(db, "cd", source)!, [{
+      key: "roads", statement: "Which road is shorter?", summary: "Find the distance.", title: "Roads", solution: null,
+      skills: ["two-pointers"], difficulty: 1, needsFigure: false, ref: { page: null, label: "Part A" },
+    }]);
+    assert.equal(db.prepare("SELECT entry_id FROM practice_problem_skills WHERE problem_id = ?").get(problem!.id)?.entry_id, id);
+    replaceRungs(db, id, ladder(2, { ...plain, origin: "bank", like: null, bank: "roads" }), null);
+    const next = () => nextPlanOf(db, entryById(db, id)!)?.spec.origin;
+    assert.equal(next(), "bank");
+    setFileTicked(db, "cd", source, false);
+    assert.equal(next(), "written");
+    assert.equal(insertFileSource(db, "tr", file, clock), source);
+    assert.equal(next(), "bank");
+    db.exec("UPDATE plan_concepts SET status = 'dropped' WHERE subject_code = 'tr'");
+    assert.equal(next(), "written");
   } finally {
     r.dispose();
   }
@@ -238,7 +219,7 @@ test("a start changed during writing discards the obsolete problem and releases 
   }
 });
 
-test("a confirmed match keeps one history, waiting row and ladder under either course and either section", async () => {
+test("a skill reused by the planner keeps one history, waiting row and ladder under either course and either section", async () => {
   let id = 0;
   let prompt = "";
   const r = await practiceRig({ step1: (_, text) => { prompt = text; return proposal("same", id); } }, { autoLadders: () => false });
@@ -247,20 +228,15 @@ test("a confirmed match keeps one history, waiting row and ladder under either c
     id = addCourse(r);
     r.planner.setUp("cd");
     await r.planner.idle();
-    assert.match(prompt, /Trail maps/);
+    assert.match(prompt, /Library skill for two-pointers/);
+    assert.doesNotMatch(prompt, /Library skill for binary-search/);
     assert.match(prompt, /Demand 3/);
     assert.equal(getPlan(db, "cd")?.status, "ready");
-    const choice = () => practiceView(db).subjects.find((s) => s.subject === "cd")!.yes!.skills.find((s) => s.key === "two-pointers")!.same;
-    assert.deepEqual(choice(), { course: "Trail maps", share: true, blocked: false });
-    r.planner.setShared("cd", null, false);
-    assert.equal(choice()?.share, false);
-    assert.equal(getPlan(db, "cd")?.edits.separate?.["two-pointers"], id);
-    r.planner.setShared("cd", "two-pointers", true);
     assert.deepEqual(r.planner.approve("cd"), { ok: true });
-    const local = localEntry(db, "cd", "two-pointers")!;
-    assert.equal(local.sameAs, id);
+    const local = entryByKey(db, "cd", "two-pointers")!;
+    assert.equal(local.id, id);
     assert.equal(entryByKey(db, "cd", local.key)?.id, id);
-    assert.deepEqual(rungsOf(db, local.id), []);
+    assert.equal(rungsOf(db, local.id).length, 3);
     assert.equal(weakCandidates(db, "cd").find((c) => c.key === local.key)?.rungs.length, 3);
     const page = (subjects: string[] | null, sections: string[] | null = null) => practicePage(deps(r), { subjects, sections, sort: "best" });
     assert.deepEqual(page(["cd", "tr"]).waiting.flatMap((g) => g.rows).filter((x) => x.noteId === "cd-03").map((x) => x.entryId), [id]);
@@ -268,14 +244,23 @@ test("a confirmed match keeps one history, waiting row and ladder under either c
     for (const subjects of [["tr"], ["cd"], ["tr", "cd"], null]) {
       const rows = page(subjects).fresh.tier2;
       assert.deepEqual(rows.map((x) => x.entryId), [id]);
-      assert.match(rows[0]!.subjectName, /Trail maps, Coding/);
+      assert.equal(rows[0]!.subjectName, subjects?.length === 1 ? subjects[0] === "tr" ? "Trail maps" : "Coding" : "Trail maps, Coding");
     }
     for (const section of [filterSectionKey("tr", "Trails"), filterSectionKey("cd", local.section!)]) assert.equal(page(null, [section]).fresh.count, 1);
     assert.equal(homePractice(deps(r)).fresh, 1);
     assert.equal(allEntries(db).length, 2);
+    await r.writer.writeNow([local.id]);
+    const waiting = waitingItem(db, id)!;
+    assert.deepEqual(withdrawForNote(db, "cd-03"), [id]);
+    assert.equal(waitingItem(db, local.id), null);
+    await r.writer.writeNow([id]);
+    const replacement = waitingItem(db, local.id)!;
+    assert.notEqual(replacement.id, waiting.id);
+    setItemState(db, replacement.id, "started");
+    assert.deepEqual(withdrawForNote(db, "cd-03"), []);
     r.planner.planSection("cd", local.section!, "all");
     await r.planner.idle();
-    assert.equal(rungsOf(db, local.id).length, 0);
+    assert.equal(rungsOf(db, local.id).length, 3);
     assert.equal(rungsOf(db, id).length, 3);
     const schedules = new PracticeSchedules({
       ...deps(r), call: { query: r.model, tempRoot: r.f.study.dir }, onChange: () => {},
@@ -289,6 +274,106 @@ test("a confirmed match keeps one history, waiting row and ladder under either c
     assert.deepEqual(schedule.entryIds, [id]);
     assert.equal(schedule.days[0]?.topics[0]?.subjectName, "Trail maps, Coding");
     assert.equal(schedule.next?.entryId, id);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a higher target adds rungs to a mastered skill and preserves its upkeep and both courses' history", async () => {
+  let id = 0;
+  const r = await practiceRig({
+    step1: () => proposal("same", id, 5),
+    step2: (_section, _n, text) => {
+      assert.match(text, /only 2 additional rungs/);
+      return goodStep2(["two-pointers"], { "two-pointers": { rungs: ladder(2) } });
+    },
+  }, { autoLadders: () => false });
+  try {
+    const { db, clock } = deps(r);
+    id = addCourse(r);
+    startConcept(r, "cd-03");
+    syncNew(deps(r));
+    const pass = async () => {
+      const [out] = await r.writer.writeNow([id]);
+      assert.ok(out?.ok, JSON.stringify(out));
+      recordResult(deps(r), { itemId: waitingItem(db, id)!.id, outcome: "pass" });
+      r.f.now.value = new Date(clock().getTime() + 86400000);
+    };
+    for (let n = 0; n < 4; n++) await pass();
+    const mastered = entryById(db, id)!;
+    const before = rungsOf(db, id);
+    assert.ok(mastered.memory);
+    assert.equal(mastered.phase, "mastered");
+    await approvePlan(r);
+    const local = () => entryByKey(db, "cd", "two-pointers")!;
+    const first = () => entryByKey(db, "tr", "markers")!;
+    r.planner.planSection("cd", local().section!, "missing");
+    await r.planner.idle();
+    assert.deepEqual([first().target, local().target, first().rung, local().phase], [3, 5, 4, "climbing"]);
+    assert.deepEqual(rungsOf(db, id).slice(0, 3), before);
+    assert.equal(rungsOf(db, id).length, 5);
+    assert.deepEqual(first().memory, mastered.memory);
+    // Filtered to the course that needs only 3 rungs, the skill past rung 3 is mastered there; it climbs on for the other course.
+    const trOnly = practicePage(deps(r), { subjects: ["tr"], sort: "best" });
+    assert.equal(trOnly.inProgress.count, 0);
+    assert.deepEqual(trOnly.mastered.map((row) => [row.entryId, row.phase, row.target, row.inProgressFor]), [[id, "mastered", 3, "Coding"]]);
+    const both = practicePage(deps(r), { subjects: null, sort: "best" });
+    assert.deepEqual([both.inProgress.tier2.map((row) => [row.entryId, row.target, row.inProgressFor]), both.mastered.length], [[[id, 5, undefined]], 0]);
+    assert.equal(practicePage(deps(r), { subjects: ["cd"], sort: "best" }).inProgress.tier2[0]?.entryId, id);
+    assert.equal(reached(first()), true);
+    assert.equal(reached(local()), false);
+    const cap = insertEntry(db, { kind: "capstone", subject: "tr", key: "route", title: "Survey a route", section: "Trails",
+      position: 2, conceptKey: null, noteId: null, needs: ["markers"], recipe: way }, clock);
+    assert.ok(syncNew(deps(r)).includes(cap));
+    await pass();
+    assert.deepEqual([first().rung, local().rung, attemptsOf(db, id).length], [5, 5, 5]);
+    assert.equal(replayEntry(db, id)?.rung, 5);
+    db.exec("UPDATE course_plans SET status = 'paused' WHERE subject_code = 'cd'");
+    assert.equal(rungsOf(db, id).length, 3);
+    db.exec("UPDATE course_plans SET status = 'approved' WHERE subject_code = 'cd'");
+    db.exec("UPDATE subjects SET priority = 'off' WHERE code = 'cd'");
+    syncNew(deps(r));
+    assert.equal(rungsOf(db, id).length, 3);
+    assert.equal(first().phase, "mastered");
+    assert.equal(replayEntry(db, id)?.phase, "mastered");
+    db.exec("UPDATE subjects SET priority = 'off' WHERE code = 'tr'");
+    assert.equal(allEntries(db).length, 0);
+    await r.writer.writeNow([id]);
+    assert.equal(waitingItem(db, id), null);
+    db.exec("UPDATE subjects SET priority = 'medium'");
+    syncNew(deps(r));
+    assert.equal(first().rung, 5);
+    await pass();
+    assert.equal(local().phase, "mastered");
+    assert.ok(local().memory!.moved > mastered.memory.moved);
+    assert.equal(attemptsOf(db, id).length, 6);
+    assert.equal(replayEntry(db, id)?.phase, "mastered");
+    assert.deepEqual(replayEntry(db, id)?.memory, local().memory);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a judge can name a prerequisite task held only by another course", async () => {
+  const r = await practiceRig({}, { autoLadders: () => false });
+  try {
+    const { db } = deps(r);
+    const earlier = addCourse(r);
+    await approvePlan(r);
+    const problem = entryByKey(db, "cd", "binary-search")!;
+    db.exec(`UPDATE plan_concepts SET entry = json_set(entry, '$.prerequisites', json_array('two-pointers'))
+             WHERE subject_code = 'cd' AND key = 'binary-search'`);
+    const linked = weakCandidates(db, "cd", problem).find((s) => s.key === "@" + earlier);
+    assert.ok(linked);
+    startConcept(r, "cd-03");
+    startConcept(r, "cd-02");
+    syncNew(deps(r));
+    replaceRungs(db, problem.id, ladder(2), null);
+    await r.writer.writeNow([problem.id]);
+    const result = recordResult(deps(r), { itemId: waitingItem(db, problem.id)!.id, outcome: "miss",
+      weak: [{ key: linked.key, rung: 2, why: "The second marker stopped early." }] });
+    assert.deepEqual(result.weakEntryIds, [earlier]);
+    assert.equal(weakOfAttempt(db, result.attemptId)[0]?.entryId, earlier);
   } finally {
     r.dispose();
   }
@@ -378,13 +463,17 @@ test("a C++ implementation and a proof have separate results, even with the same
     const checks = (target: number) => step1Problems({ ...proposal("same", target), sources: [], bank: [] } as unknown as PracticePlanAnswer, ctx).join(" ");
     assert.match(checks(id), /code requirements differ/);
     assert.match(checks(id + 1), /listed for this concept/);
+    const duplicate = proposal("same", id) as unknown as PracticePlanAnswer;
+    duplicate.recipes[1]!.reuse = null;
+    duplicate.recipes[1]!.task = " trace   BOTH markers ";
+    assert.match(step1Problems(duplicate, ctx).join(" "), /already exists/);
     startConcept(r, "cd-03");
     patchEntry(db, id, { phase: "climbing", rung: 2 });
     for (let n = 1; n <= 4; n++) attempt(r, id, 1, "pass", `Program ${n}`);
     await approvePlan(r);
     const proof = entryByKey(db, "cd", "two-pointers")!;
     assert.notEqual(proof.id, id);
-    assert.equal(proof.relatedTo, null);
+    assert.equal(proof.task, "Prove the stopping condition");
     replaceRungs(db, proof.id, ladder(3), null);
     syncNew(deps(r));
     skipConcept(db, "cd-03", 0.85, deps(r).clock);
@@ -394,16 +483,45 @@ test("a C++ implementation and a proof have separate results, even with the same
     await r.writer.writeNow([proof.id]);
     const item = waitingItem(db, proof.id)!;
     const last = r.model.seen.at(-1)!.prompt;
-    assert.match(last, /OTHER COURSES' WORK/);
-    assert.match(last, /Machine shop/);
-    assert.match(last, /Program 4[\s\S]*Program 3[\s\S]*Program 2/);
-    assert.doesNotMatch(last, /Program 1/);
+    assert.doesNotMatch(last, /Program 4/);
     recordResult(deps(r), { itemId: item.id, outcome: "miss" });
     assert.equal(entryById(db, proof.id)!.twoPass?.upTo, 1);
     assert.equal(entryById(db, id)!.twoPass, null);
     assert.equal(attemptsOf(db, id).length, 4);
     assert.equal(attemptsOf(db, proof.id).length, 1);
     assert.equal(homePractice(deps(r)).inProgress, 2);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a ladder planned ahead gets a suggestion from work done before the skill opens", async () => {
+  let clean = 0;
+  const r = await practiceRig({
+    step2: (_section, _n, prompt) => {
+      assert.match(prompt, /Suggest only a start/);
+      assert.match(prompt, /Trace both markers/);
+      return goodStep2(["two-pointers"], { "two-pointers": { rungs: [], start: {
+        rung: 2, passes: [clean], reason: "You traced the markers correctly on the shorter path.",
+      } } });
+    },
+  });
+  try {
+    const { db } = deps(r);
+    await approvePlan(r);
+    const skill = entryByKey(db, "cd", "two-pointers")!;
+    replaceRungs(db, skill.id, ladder(4), null);
+    const prior = addCourse(r);
+    clean = attempt(r, prior, 1);
+    startConcept(r, "cd-03");
+    r.planner.conceptStarted("cd-03");
+    await r.planner.idle();
+    assert.equal(entryById(db, skill.id)?.startPlanned, 2);
+    assert.equal(rungsOf(db, skill.id).length, 4);
+    assert.equal(r.planner.setEntryStart("cd", skill.key, 1), skill.id);
+    r.planner.conceptStarted("cd-03");
+    await r.planner.idle();
+    assert.equal(entryById(db, skill.id)?.startChosen, 1);
   } finally {
     r.dispose();
   }
@@ -417,11 +535,7 @@ test("related work gives evidence for a six-rung start from a three-rung ladder,
   const start = { rung: 4, reason, passes: [0] };
   const answer = () => goodStep2(["two-pointers"], { "two-pointers": { rungs: ladder(6), start } });
   const r = await practiceRig({
-    step1: () => {
-      const plan = proposal("related", id) as unknown as PracticePlanAnswer;
-      plan.recipes[1]!.match!.weak = [finding];
-      return { ...plan };
-    },
+    step1: () => proposal("related", id),
     step2: (_, _n, text) => { prompt = text; return answer(); },
   }, { autoLadders: () => false });
   try {
@@ -440,10 +554,9 @@ test("related work gives evidence for a six-rung start from a three-rung ladder,
     syncNew(deps(r));
     const local = () => entryByKey(db, "cd", "two-pointers")!;
     assert.equal(local().joinedNewDay, today(r), "the second course's own first day");
-    assert.equal(local().relatedTo, id);
     r.planner.planSection("cd", local().section!, "missing");
     await r.planner.idle();
-    assert.match(prompt, /related work in another course/);
+    assert.match(prompt, /related work/);
     assert.match(prompt, /Demand 3/);
     assert.match(prompt, /"result":"miss"/);
     assert.deepEqual([local().rung, local().startReason, local().phase], [4, reason, "new"]);
@@ -463,7 +576,7 @@ test("related work gives evidence for a six-rung start from a three-rung ladder,
     assert.equal(local().rung, 1);
     assert.equal(entryById(db, id)!.rung, 2);
     await r.writer.writeNow([local().id]);
-    assert.match(r.model.seen.at(-1)!.prompt, /The markers crossed/);
+    assert.match(prompt, /The markers crossed/);
     assert.doesNotMatch(r.model.seen.at(-1)!.prompt, /omitted units/);
     assert.equal(weakById(db, finding)?.answeredBy, null, "context alone cannot settle another skill's finding");
   } finally {

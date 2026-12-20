@@ -15,12 +15,16 @@ import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { classCourses, learnerContext } from "../learner.ts";
+import { classPace } from "../librarian/in-class.ts";
+import { isDeeper } from "../librarian/lenses.ts";
 import { studiedConceptKeys, studiedSectionTitles } from "../librarian/studied.ts";
 import { conceptRows } from "../librarian/state.ts";
+import { dayNumber } from "../review/days.ts";
 import { goalCovers, readGoals, type GoalSetting } from "../review/inputs.ts";
 import { updateGoal } from "../review/goals.ts";
 import { studyDayOf } from "../study-day.ts";
-import { LESSON_MINUTES } from "../../shared/courses.ts";
+import { deepestTaught, skillOpenDay, startsOf } from "../teach/taught.ts";
+import { LESSON_MINUTES, type Depth } from "../../shared/courses.ts";
 import { KIND_PRESETS } from "../../shared/goals.ts";
 import {
   SCHEDULE_COLORS,
@@ -34,17 +38,19 @@ import {
   type ScheduleResult,
   type ScheduleState,
   type ScheduleTopic,
+  type ScheduleWait,
 } from "../../shared/practice-schedule.ts";
 import { GOAL_LEVELS, type GoalLevel } from "../../shared/review.ts";
 import { failureText } from "./failure.ts";
 import { fileSourcesOf } from "./files-store.ts";
 import { entryConceptKeys } from "./goal-scope.ts";
 import { attemptsOf } from "./items.ts";
+import { syncTargets } from "./rules.ts";
 import { topRung } from "./ladder.ts";
 import { whereText, siteNames } from "./lists.ts";
 import { fakeScheduleAnswer, runScheduleCall, type ScheduleAnswer, type SchedulerEntry, type SchedulerInput } from "./schedule-call.ts";
 import { fewestMinutes, fitDays, minutesDone, studyDaysBefore, unitsOf, wontFitLines, type FitEntry } from "./schedule-fit.ts";
-import { allEntries, courseNames, rungsOf, sectionRun, skillOpening, workByKey, type EntryRow, type PracticeWork } from "./store.ts";
+import { allEntries, courseNames, reached, rungsOf, sectionRun, workByKey, type EntryRow, type PracticeWork } from "./store.ts";
 
 /**
  * The minutes a lesson is counted at when the plan has no estimate for it (a concept that needed no lesson when the plan was made, such
@@ -108,19 +114,78 @@ const rowOf = (r: RawRow): ScheduleRow => ({
 /** A schedule whose goal's day has come (or that lost its date): it has no study days left, so it belongs in the archive. */
 const ended = (goal: GoalSetting, today: string): boolean => goal.dueDate === null || goal.dueDate <= today;
 
-const sectionId = (subject: string, section: string): string => `${subject}\u0000${section}`;
+const courseKey = (subject: string, key: string): string => `${subject}\u0000${key}`;
 
 const covered = (goal: GoalSetting, course: EntryRow): boolean => course.subject !== null && goalCovers(goal, course.subject, entryConceptKeys(course));
 
-function needsLesson(e: PracticeWork, opening: ReturnType<typeof skillOpening>, inClass: ReadonlySet<string>): boolean {
-  return e.kind === "skill" && e.phase === "new" && e.courses.every((c) => c.noteId !== null && c.subject !== null && !inClass.has(c.subject) && opening(c.subject, c.noteId) === null);
+type Preparation =
+  | { kind: "lesson"; noteId: string; depth: Depth; subject: string; deeper: boolean }
+  | { kind: "class"; topic: ScheduleWait["topic"] }
+  | null;
+
+/** A class sets the pace of its own placement. For one shared ladder, an independent
+ * course can supply the lesson now. Among classes alone the first to cover it opens it.
+ * A lesson or mark that actually meets the depth counts across courses, as in Learn. */
+function preparationFor(db: StudyDb, goal: GoalSetting, today: string): (e: PracticeWork) => Preparation {
+  const starts = startsOf(db);
+  const taught = deepestTaught(db);
+  const inClass = classCourses(db);
+  const waits = new Map(goal.subjects.map((code) => [code, classPace(db, code, today)?.waits]));
+  const rows = db.prepare("SELECT subject_code, key, depth FROM plan_concepts WHERE status <> 'dropped'").all() as { subject_code: string; key: string; depth: Depth }[];
+  const depths = new Map(rows.map((r) => [courseKey(r.subject_code, r.key), r.depth]));
+  return (e) => {
+    if (e.kind !== "skill" || e.phase !== "new" || e.noteId === null) return null;
+    const known = taught.get(e.noteId);
+    if (skillOpenDay(starts.get(e.noteId), known) !== null) return null;
+    let lesson: Preparation = null;
+    let wait: Preparation = null;
+    for (const c of e.courses) {
+      if (c.subject === null || !covered(goal, c)) continue;
+      const key = c.conceptKey ?? c.key;
+      const depth = depths.get(courseKey(c.subject, key)) ?? "Apply";
+      if (known && !isDeeper(depth, known.depth)) continue;
+      if (inClass.has(c.subject)) {
+        const topic = waits.get(c.subject)?.get(key);
+        if (topic?.coverDay == null) return null;
+        if (wait === null || topic.coverDay < wait.topic.day) {
+          wait = { kind: "class", topic: { subject: c.subject, id: topic.id, title: topic.title, day: topic.coverDay } };
+        }
+      } else if (lesson === null || isDeeper(depth, lesson.depth)) {
+        lesson = { kind: "lesson", noteId: e.noteId, depth, subject: c.subject, deeper: known !== undefined };
+      }
+    }
+    return lesson ?? wait;
+  };
+}
+
+interface PlannedEntry extends FitEntry {
+  targets: Record<GoalLevel, number>;
+  wait: ScheduleWait["topic"] | null;
 }
 
 /** Today's list as it was first shown, with the numbers it was fitted at. */
 interface KeptDay {
   basis: string;
+  /** A withdrawn mark can put a lesson back in front of rungs already assigned to today. */
+  lessons: string[];
   recommended: Record<GoalLevel, number>;
+  unreachable: GoalLevel[];
   topics: ScheduleTopic[];
+}
+
+/** When a topic falls on or after the goal, still fit all the other work at its own pace.
+ * Keep the late work in the plan and the shortfall, even at the automatic minutes. */
+function recommendations(entries: readonly PlannedEntry[], dayCount: number): Pick<KeptDay, "recommended" | "unreachable"> {
+  const recommended = {} as Record<GoalLevel, number>;
+  const unreachable: GoalLevel[] = [];
+  for (const level of GOAL_LEVELS) {
+    const units = unitsOf(entries.map((e) => ({ ...e, target: e.targets[level] })));
+    const available = units.filter((u) => (u.entry.availableFrom ?? 0) < dayCount);
+    const minutes = fewestMinutes(available, dayCount);
+    if (available.length < units.length || minutes === null) unreachable.push(level);
+    recommended[level] = minutes ?? SCHEDULE_MINUTES_MAX;
+  }
+  return { recommended, unreachable };
 }
 
 export class PracticeSchedules {
@@ -165,18 +230,23 @@ export class PracticeSchedules {
 
   /** The skills and capstones a goal covers, in each subject's teaching order. */
   private entriesOf(goal: GoalSetting): PracticeWork[] {
-    return allEntries(this.o.db).filter((e) => e.courses.some((c) => covered(goal, c)));
+    syncTargets({ db: this.o.db, clock: this.clock });
+    return allEntries(this.o.db).flatMap((e) => {
+      const courses = e.courses.filter((c) => covered(goal, c));
+      const highest = courses.sort((a, b) => (b.target ?? 0) - (a.target ?? 0))[0];
+      return highest ? [{ ...highest, courses }] : [];
+    });
   }
 
   /** How many sections of the goal's entries have an entry with no ladder: the sections a schedule for it plans first. */
   private sectionsToPlan(goal: GoalSetting): number {
-    return new Set(this.entriesOf(goal).flatMap((e) => (e.subject === null || e.section === null || rungsOf(this.o.db, e.id).length > 0 ? [] : [sectionId(e.subject, e.section)]))).size;
+    return new Set(this.entriesOf(goal).flatMap((e) => (e.subject === null || e.section === null || rungsOf(this.o.db, e.id).length >= (e.target ?? 1) ? [] : [courseKey(e.subject, e.section)]))).size;
   }
 
   /** The entries and the sizes of their ladders, to tell when a plan no longer matches the goal. */
   private entriesKey(entries: readonly EntryRow[]): string {
     return entries
-      .map((e) => `${e.id}:${topRung(rungsOf(this.o.db, e.id))}`)
+      .map((e) => `${e.id}:${Math.min(e.target ?? Infinity, topRung(rungsOf(this.o.db, e.id)))}`)
       .sort()
       .join(",");
   }
@@ -186,8 +256,8 @@ export class PracticeSchedules {
     const seen = new Set<string>();
     const out: { subject: string; section: string }[] = [];
     for (const e of entries) {
-      if (e.subject === null || e.section === null || rungsOf(this.o.db, e.id).length > 0) continue;
-      const id = sectionId(e.subject, e.section);
+      if (e.subject === null || e.section === null || rungsOf(this.o.db, e.id).length >= (e.target ?? 1)) continue;
+      const id = courseKey(e.subject, e.section);
       if (seen.has(id)) continue;
       seen.add(id);
       const run = sectionRun(this.o.db, e.subject, e.section);
@@ -306,8 +376,8 @@ export class PracticeSchedules {
     this.asking.add(goalId);
     try {
       for (const e of this.entriesOf(goal)) {
-        if (e.subject === null || e.section === null || rungsOf(this.o.db, e.id).length > 0) continue;
-        const id = sectionId(e.subject, e.section);
+        if (e.subject === null || e.section === null || rungsOf(this.o.db, e.id).length >= (e.target ?? 1)) continue;
+        const id = courseKey(e.subject, e.section);
         if (asked.has(id)) continue;
         asked.add(id);
         const run = sectionRun(this.o.db, e.subject, e.section);
@@ -355,15 +425,14 @@ export class PracticeSchedules {
     const today = studyDayOf(this.clock());
     const learner = learnerContext(db);
     const names = new Map((learner?.subjects ?? []).map((s) => [s.code, s.name]));
-    const opening = skillOpening(db);
-    const inClass = classCourses(db);
+    const preparation = preparationFor(db, goal, today);
     const siteName = siteNames(db);
     const ideas = new Map<string, string>();
     // Studied before: a skill by its concept's tick; a capstone, which has no concept of its own, by its section's mark.
     const studiedConcepts = new Map<string, Set<string>>();
     const studiedSections = new Map<string, Set<string>>();
     for (const code of goal.subjects) {
-      for (const c of conceptRows(db, code)) ideas.set(`${code}\u0000${c.key}`, c.entry.idea);
+      for (const c of conceptRows(db, code)) ideas.set(courseKey(code, c.key), c.entry.idea);
       studiedConcepts.set(code, studiedConceptKeys(db, code));
       studiedSections.set(code, studiedSectionTitles(db, code));
     }
@@ -371,9 +440,11 @@ export class PracticeSchedules {
     const byKey = workByKey(allEntries(db));
     const planned = new Set(withLadders.map((e) => e.id));
     const out: SchedulerEntry[] = withLadders.map((e) => {
-      const course = e.courses.find((c) => covered(goal, c)) ?? e;
+      const before = preparation(e);
+      const supplier = before?.kind === "lesson" ? before.subject : before?.topic.subject;
+      const course = e.courses.find((c) => supplier === undefined ? covered(goal, c) : c.subject === supplier) ?? e;
       const subject = course.subject as string;
-      const rungs = rungsOf(db, e.id);
+      const rungs = rungsOf(db, e.id).slice(0, e.target ?? undefined);
       const attempts = attemptsOf(db, e.id);
       return {
         entryId: e.id,
@@ -381,17 +452,16 @@ export class PracticeSchedules {
         subjectName: courseNames(e, names),
         section: course.section ?? "",
         title: e.title,
-        idea: course.conceptKey === null ? "" : (ideas.get(`${subject}\u0000${course.conceptKey}`) ?? ""),
+        idea: course.conceptKey === null ? "" : (ideas.get(courseKey(subject, course.conceptKey)) ?? ""),
         needs: e.needs.map((key) => {
           const need = byKey(subject, key);
-          return { key, title: need?.title ?? key, entryId: need && planned.has(need.id) ? need.id : null, mastered: need?.phase === "mastered" };
+          return { key, title: need?.title ?? key, entryId: need && planned.has(need.id) ? need.id : null, target: need?.target ?? null, mastered: need !== undefined && reached(need) };
         }),
         studiedBefore: course.conceptKey !== null ? (studiedConcepts.get(subject)?.has(course.conceptKey) ?? false) : e.section !== null && (studiedSections.get(subject)?.has(e.section) ?? false),
-        // A skill waits for its lesson until it opens, a note taught at a shallower depth for another course for the lesson that takes it to
-        // Apply. A course learned in class needs no lessons (the user, 2026-12-07).
-        lessonNeeded: needsLesson(e, opening, inClass),
-        phase: e.phase,
-        rung: e.rung,
+        lesson: before?.kind === "lesson" ? before : null,
+        ...(before?.kind === "class" ? { classDay: before.topic.day } : {}),
+        phase: reached(e) ? "mastered" : e.phase,
+        rung: Math.min(e.rung, rungs.length),
         rungs: rungs.map((r) => {
           const first = r.items[0];
           const what = first === undefined ? "" : (first.origin === "written" ? (first.like ?? "") : (first.name ?? first.bank ?? "")).trim();
@@ -454,25 +524,27 @@ export class PracticeSchedules {
   // ---- The view ------------------------------------------------------------------------------------------------------
 
   /** The plan's entries at a level, with where the user stands on each now. Entries the plan names that are gone are left out. */
-  private fitEntries(plan: StoredPlan, level: GoalLevel): FitEntry[] {
+  private fitEntries(plan: StoredPlan, goal: GoalSetting, today: string, entries: readonly PracticeWork[]): PlannedEntry[] {
     const db = this.o.db;
     const names = new Map((learnerContext(db)?.subjects ?? []).map((s) => [s.code, s.name]));
-    const opening = skillOpening(db);
-    const inClass = classCourses(db);
-    // A saved schedule can predate a join. Resolve its old ids too, and keep only one target per ladder.
-    const byId = new Map(allEntries(db).flatMap((e) => e.courses.map((c) => [c.id, e] as const)));
-    const byWork = new Map<number, FitEntry>();
+    const preparation = preparationFor(db, goal, today);
+    const byId = new Map(entries.map((e) => [e.id, e]));
+    const byKey = workByKey(entries);
+    const byWork = new Map<number, PlannedEntry>();
     for (const t of plan.topics) {
       const e = byId.get(t.entry);
       if (e === undefined || e.subject === null) continue;
-      const rungCount = topRung(rungsOf(db, e.id));
+      const rungCount = Math.min(e.target ?? Infinity, topRung(rungsOf(db, e.id)));
       if (rungCount === 0) continue;
-      const lessonDue = needsLesson(e, opening, inClass);
-      const earlier = byWork.get(e.id);
-      if (earlier !== undefined) {
-        earlier.target = Math.max(earlier.target, Math.min(t[level], rungCount));
-        continue;
-      }
+      const before = preparation(e);
+      const wait = before?.kind === "class" ? before.topic : null;
+      // The scheduler puts each capstone after its skills. Those skills can now move
+      // to later days while other, independent work goes ahead.
+      const needs = e.needs.flatMap((key) => {
+        const skill = byKey(e.subject, key);
+        return skill && !reached(skill) ? [skill.id] : [];
+      });
+      const availableFrom = wait ? dayNumber(wait.day) - dayNumber(today) : Math.max(0, ...needs.map((id) => byWork.get(id)?.availableFrom ?? 0));
       byWork.set(e.id, {
         entryId: e.id,
         kind: e.kind === "capstone" ? "capstone" : "skill",
@@ -482,18 +554,21 @@ export class PracticeSchedules {
         why: t.why,
         rungCount,
         at: e.phase === "mastered" ? rungCount + 1 : e.rung,
-        target: Math.min(t[level], rungCount),
+        target: Math.min(t[goal.level], rungCount),
+        targets: { good: Math.min(t.good, rungCount), strong: Math.min(t.strong, rungCount), amazing: Math.min(t.amazing, rungCount) },
         rungMinutes: t.rungMinutes,
-        lesson: lessonDue ? { noteId: e.noteId as string, minutes: t.lessonMinutes ?? LESSON_MINUTES_FALLBACK } : null,
+        lesson: before?.kind === "lesson" ? { noteId: before.noteId, depth: before.depth, subject: before.subject, minutes: t.lessonMinutes ?? LESSON_MINUTES_FALLBACK } : null,
+        wait,
+        availableFrom,
+        needs,
       });
     }
     return [...byWork.values()];
   }
 
   /**
-   * Today's list and minutes as they were first shown, or null before they have been. `basis` is the level and the user's own minutes
-   * (or "auto"): a day kept at another level or other minutes (the level changed on the Goals page, say) is made again. The recommended
-   * minutes are kept with the list, because they shrink as the user works through the day, and the day's numbers should not move under them.
+   * Today's list and minutes as they were first shown. A change to the plan, goal or class dates
+   * refits today. Ordinary progress leaves the list and its recommended minutes in place.
    */
   private keptToday(goalId: number, today: string, basis: string): KeptDay | null {
     const r = this.o.db.prepare("SELECT topics FROM practice_schedule_days WHERE goal_id = ? AND day = ?").get(goalId, today) as { topics: string } | undefined;
@@ -512,8 +587,8 @@ export class PracticeSchedules {
   private leftOut(entries: readonly EntryRow[]): string[] {
     const bySection = new Map<string, { section: string; count: number; note: string | null }>();
     for (const e of entries) {
-      if (e.subject === null || rungsOf(this.o.db, e.id).length > 0) continue;
-      const id = sectionId(e.subject, e.section ?? "");
+      if (e.subject === null || rungsOf(this.o.db, e.id).length >= (e.target ?? 1)) continue;
+      const id = courseKey(e.subject, e.section ?? "");
       const run = sectionRun(this.o.db, e.subject, e.section ?? "");
       const g = bySection.get(id) ?? { section: e.section ?? "", count: 0, note: run?.status === "failed" ? run.note : null };
       g.count += 1;
@@ -538,6 +613,8 @@ export class PracticeSchedules {
       replanning: (row.state === "ladders" || row.state === "planning") && row.plan !== null,
       level: goal.level,
       recommended: null,
+      unreachable: [],
+      waitingForClass: [],
       minutesPerDay: row.minutes,
       minutesChanged: row.minutes !== null,
       summary: row.plan?.summary ?? "",
@@ -553,19 +630,22 @@ export class PracticeSchedules {
     };
     if (row.plan === null) return base;
     const plan = row.plan;
-    const fit = this.fitEntries(plan, goal.level);
-    // Keep today's assignments through a change of name. Only a change of work (two ids becoming one) needs new assignments.
-    const basis = `${goal.level}:${row.minutes ?? "auto"}`;
+    const fit = this.fitEntries(plan, goal, today, entries);
+    const current = new Map(fit.map((e) => [e.entryId, e]));
+    // A class moving or starting early can change today's work and all three recommendations.
+    // Passing a rung or taking the scheduled lesson still just ticks off today's list.
+    const basis = JSON.stringify([goal.level, row.minutes, goal.dueDate, fit.map((e) => [e.entryId, e.availableFrom, e.target])]);
+    const lessons = [...new Set(fit.flatMap(({ lesson }) => lesson ? [JSON.stringify([lesson.noteId, lesson.subject, lesson.depth])] : []))];
     let kept = days.length === 0 ? null : this.keptToday(goal.id, today, basis);
     if (kept) {
-      const current = new Map(fit.map((e) => [e.entryId, e]));
-      if (kept.topics.some((t) => !current.has(t.entryId))) kept = null;
+      const planned = new Set(kept.lessons);
+      if (lessons.some((key) => !planned.has(key))) kept = null;
       else for (const topic of kept.topics) topic.subjectName = current.get(topic.entryId)!.subjectName;
     }
     if (kept === null) {
-      const recommendedNow = Object.fromEntries(GOAL_LEVELS.map((l) => [l, fewestMinutes(unitsOf(this.fitEntries(plan, l)), days.length) ?? SCHEDULE_MINUTES_MAX])) as Record<GoalLevel, number>;
-      const fresh = fitDays(fit, days, row.minutes ?? recommendedNow[goal.level], null);
-      kept = { basis, recommended: recommendedNow, topics: fresh.days[0]?.topics ?? [] };
+      const costs = recommendations(fit, days.length);
+      const fresh = fitDays(fit, days, row.minutes ?? costs.recommended[goal.level], null);
+      kept = { basis, lessons, ...costs, topics: fresh.days[0]?.topics ?? [] };
       if (days.length > 0) this.keepToday(goal.id, today, kept);
     }
     const recommended = kept.recommended;
@@ -577,18 +657,19 @@ export class PracticeSchedules {
     const todayProgress =
       fitted.days[0]?.day !== today || todayMinutes === 0
         ? null
-        : { minutesDone: todayDone ? todayMinutes : minutesDone(todayTopics, new Map(fit.map((e) => [e.entryId, e]))), minutes: todayMinutes };
-    const nextTopic = todayTopics.find((t) => !t.done) ?? fitted.days.slice(1).flatMap((d) => d.topics)[0];
-    const subjectOf = new Map(entries.map((e) => [e.id, e.courses.find((c) => covered(goal, c))?.subject ?? ""]));
+        : { minutesDone: todayDone ? todayMinutes : minutesDone(todayTopics, current), minutes: todayMinutes };
+    const nextTopic = todayTopics.find((t) => !t.done) ?? fitted.days.slice(1).flatMap((d) => d.topics).find((t) => !current.get(t.entryId)?.availableFrom);
     const next: ScheduleNext | null =
       nextTopic === undefined
         ? null
         : nextTopic.kind === "lesson"
-          ? { kind: "lesson", entryId: nextTopic.entryId, noteId: nextTopic.noteId as string, title: nextTopic.title, subject: subjectOf.get(nextTopic.entryId) ?? "" }
+          ? { kind: "lesson", entryId: nextTopic.entryId, noteId: nextTopic.noteId as string, title: nextTopic.title, subject: nextTopic.lessonSubject! }
           : { kind: "practice", entryId: nextTopic.entryId, title: nextTopic.title, targetRung: nextTopic.toRung };
     return {
       ...base,
       recommended,
+      unreachable: kept.unreachable,
+      waitingForClass: fit.flatMap((e) => e.wait && e.at <= e.target ? [{ entryId: e.entryId, title: e.title, topic: e.wait }] : []),
       minutesPerDay,
       days: fitted.days,
       todayDone,
@@ -602,8 +683,8 @@ export class PracticeSchedules {
   }
 
   /** A schedule in the archive: how many of the plan's entries reached the rung the goal's level asked for. */
-  private archivedOf(row: ScheduleRow, goal: GoalSetting): ArchivedSchedule {
-    const asked = row.plan === null ? [] : this.fitEntries(row.plan, goal.level).filter((e) => e.target > 0);
+  private archivedOf(row: ScheduleRow, goal: GoalSetting, today: string): ArchivedSchedule {
+    const asked = row.plan === null ? [] : this.fitEntries(row.plan, goal, today, this.entriesOf(goal)).filter((e) => e.target > 0);
     return {
       goalId: goal.id,
       goalName: goal.name,
@@ -626,7 +707,7 @@ export class PracticeSchedules {
       const goal = goals.find((g) => g.id === r.goalId);
       if (goal === undefined) continue;
       if (ended(goal, today)) {
-        archived.push(this.archivedOf(r, goal));
+        archived.push(this.archivedOf(r, goal, today));
         continue;
       }
       schedules.push(this.viewOf(r, goal, today));

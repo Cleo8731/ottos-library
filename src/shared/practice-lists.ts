@@ -256,6 +256,8 @@ export interface PracticeRow {
   rung: number;
   /** How many rungs the ladder has; 0 while it is not planned. */
   rungCount: number;
+  /** The last rung the selected courses need. */
+  target?: number | null;
   /** Where the next item is done, in words: "on Khan Academy", "in the app", "on paper", "in the code box". Null when there is no ladder. */
   where: string | null;
   /** About how many minutes the next item takes, once it is written. */
@@ -267,6 +269,8 @@ export interface PracticeRow {
   dueOn: string | null;
   /** The last day the user worked on it: a result or their word. */
   lastDay: string | null;
+  /** For a skill mastered for the shown courses that still climbs for courses the filter leaves out: those courses' names. */
+  inProgressFor?: string;
   /** Where the next item's problem came from, when it is or models a problem of the user's own files: `"Exam 2024", page 3`. Absent otherwise. */
   from?: string | null;
 }

@@ -1,13 +1,13 @@
 // Instant keyword search over the notes (M45): a SQLite FTS5 table with one row per note.
-// The table is only a copy of what the note files say, so it is rebuilt from them when the
-// app opens and updated each time the store writes a note. No model is involved.
+// The store rebuilds it from the files and the approved plans when the app opens. A write
+// replaces one note, and changes to its course names update that same row (migration 65).
 import type { StudyDb } from "../db.ts";
 import { CLAIM_ANCHOR } from "../../shared/claims.ts";
 import { withoutFigures } from "../../shared/figures.ts";
 import { SNIPPET_CLOSE, SNIPPET_OPEN, type Note, type SearchHit } from "../../shared/notes.ts";
 
 /** How much each column counts in the ranking: a match in the title beats one in the terms, which beats the text. */
-const COLUMN_WEIGHTS = "0.0, 0.0, 10.0, 6.0, 1.0"; // id, subject (not searched), title, terms, body
+const COLUMN_WEIGHTS = "0.0, 0.0, 10.0, 6.0, 1.0, 10.0, 6.0"; // id, subject (not searched), title, terms, body, course titles and terms
 
 /** Puts a note in the index, replacing its earlier row. */
 export function indexNote(db: StudyDb, note: Note): void {
@@ -42,14 +42,36 @@ function plainText(markdown: string): string {
 }
 
 function insert(db: StudyDb, note: Note): void {
-  // The id sits in the terms column too, so typing "ab-07" finds that note.
-  const terms = [...note.terms, note.id].join(" ");
-  db.prepare("INSERT INTO note_search (id, subject, title, terms, body) VALUES (?, ?, ?, ?, ?)").run(note.id, note.subject, note.title, terms, plainText(note.body));
+  // Keep a line per name so the result can show which one matched. The id is searchable too.
+  const terms = [...note.terms, note.id].join("\n");
+  const names = db.prepare("SELECT titles, terms FROM note_course_names WHERE note_id = ?").get(note.id);
+  db.prepare("INSERT INTO note_search (id, subject, title, terms, body, course_titles, course_terms) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(note.id, note.subject, note.title, terms, plainText(note.body), names?.titles ?? null, names?.terms ?? null);
 }
 
 /** The words of a query: letters and digits only, which are what the index's tokenizer keeps. */
-function queryWords(query: string): string[] {
-  return query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+export function queryWords(query: string): string[] {
+  return query.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+/** Prefer the note's title. Show the other name that explains the most words missing from that title. */
+export function matchedName(typed: readonly string[], title: string, names: readonly string[]): Pick<SearchHit, "matchedName"> {
+  const own = queryWords(title);
+  const missing = typed.filter((t) => !own.some((w) => w.startsWith(t)));
+  if (missing.length === 0) return {};
+  let best: string | undefined;
+  let score = 0;
+  for (const name of names) {
+    const words = queryWords(name);
+    const matches = (t: string) => words.some((w) => w.startsWith(t));
+    if (typed.every(matches)) return { matchedName: name };
+    const hits = missing.filter(matches).length;
+    if (hits > score) {
+      best = name;
+      score = hits;
+    }
+  }
+  return best === undefined ? {} : { matchedName: best };
 }
 
 /**
@@ -65,14 +87,20 @@ export function searchNotes(db: StudyDb, query: string, limit: number | null = n
   if (words.length === 0) return [];
   const terms = words.map((w) => `"${w}"*`);
   const run = db.prepare(`
-    SELECT id, subject, title, snippet(note_search, 4, ?, ?, '…', 14) AS snippet
+    SELECT id, subject, title, terms, course_titles, course_terms, snippet(note_search, 4, ?, ?, '…', 14) AS snippet
     FROM note_search
     WHERE note_search MATCH ?
     ORDER BY bm25(note_search, ${COLUMN_WEIGHTS})
     LIMIT ?
   `);
   // SQLite reads a negative LIMIT as no limit.
-  const find = (match: string): SearchHit[] => run.all(SNIPPET_OPEN, SNIPPET_CLOSE, match, limit ?? -1) as unknown as SearchHit[];
+  const find = (match: string): SearchHit[] => {
+    const rows = run.all(SNIPPET_OPEN, SNIPPET_CLOSE, match, limit ?? -1) as unknown as (SearchHit & { terms: string; course_titles: string | null; course_terms: string | null })[];
+    return rows.map(({ course_titles, course_terms, terms, ...hit }) => ({
+      ...hit,
+      ...matchedName(words, hit.title, [course_titles, course_terms, terms].join("\n").split("\n").filter((name) => name !== hit.id)),
+    }));
+  };
   const all = find(terms.join(" "));
   return all.length > 0 || terms.length === 1 ? all : find(terms.join(" OR "));
 }

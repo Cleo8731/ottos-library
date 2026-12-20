@@ -27,7 +27,8 @@ import { callDeps, type DoingDeps } from "./hints.ts";
 import { addedInWords, answerPictureIn, asTyped, figureAttachments, isWritten, itemContext, pictureNoun, problemText, typedWhere, workAttachments, type ItemContext } from "./item-context.ts";
 import { patchItemContent, setItemReferenceBasis } from "./items.ts";
 import { passesByKeyPoints } from "./rules.ts";
-import { entriesOf, rungsOf } from "./store.ts";
+import { weakCandidates } from "./weak.ts";
+import { checkingHolders } from "./store.ts";
 import { hasShownWork, pagesOf, photosOf, type ImageRef } from "./work.ts";
 import { undoubleTex } from "../../shared/markdown-dollars.ts";
 
@@ -75,7 +76,7 @@ export const judgeSchema = z.object({
       }),
     )
     .default([])
-    .describe("Only when the request lists the subject's skills (a capstone): the skills from that list the work used badly, with where and why. Name only skills from the list, only when the work really used one badly, and none when it used them all well. Otherwise an empty list."),
+    .describe("Only when the request lists skills: the skills from that list the work used badly, with where and why. Name only skills from the list, only when the work really used one badly, and none when it used them all well. Otherwise an empty list."),
 });
 
 export type JudgeOutput = z.infer<typeof judgeSchema>;
@@ -190,7 +191,7 @@ export const JUDGE_BRIEF = `You are the judge in a personal study app. A learner
 - For a problem done on an outside site, the work is code for a coding problem and the learner's answer (words, numbers, a worked solution) for any other. When the site accepted the work, it has checked that the work is correct. For a problem done in the app's code box with tests, the tests were run on the learner's code in a sealed box and every one passed. In those two cases, do not re-judge correctness line by line: judge the approach (for work that is not code, the way the learner got to the answer), and the key points about it. When the learner reports a problem done on a site with no check, nothing has checked the work: judge whether it is correct as well as its approach. Say "slower" only when the request gives the reference's cost and the learner's approach has a worse time or space cost than that. When the request says speed is not part of this skill, never say slower.
 - Your reasons and verdicts are shown to the learner. When the approach is slower, say only that a faster approach exists and what each cost is. Do not name or describe the faster approach: the learner is meant to find it.
 - Screenshots and photos may be attached: they are part of the learner's work. Read them for code, results, handwriting and sketches (boxes, arrows, labels). A photo of paper or a whiteboard is read as the learner drew it. When a photo is too blurry or cut off to read a point, say so in that point's reason and do not count the point as covered. Files of the work may be attached too, such as a spreadsheet of the working: a PDF comes as itself, and any other file as its text under a heading with its name (a spreadsheet comes cell by cell: each cell's address and the value it last saved, then its formula in brackets when it has one, which shows how the learner reached the number). They are part of the learner's work in the same way.
-- When the request lists the subject's skills, the work is a capstone: a whole piece of work that uses many skills. Besides ticking the key points, name in weak each listed skill the work used badly (a wrong idea, a missing step, a skill left out that the problem needed). Name a skill only from the list, by its key, with the rung of its ladder whose demand the work failed to meet and one sentence why. Name none when the work used the skills well. A capstone passed on its key points may still name a weak skill.
+- The request may list skills a problem builds on, including skills a capstone combines. Besides ticking the key points, name in weak each listed skill the work used badly (a wrong idea, a missing step, a skill left out that the problem needed). Name a skill only from the list, by its key, with the rung of its ladder whose demand the work failed to meet and one sentence why. Name none when the work used the skills well. A capstone passed on its key points may still name a weak skill.
 - When the request gives the learner's final answer, it either says code found it right, and then it is right, or asks you to decide it, by the rules below. It says too whether to tick the key points: only work the problem marks is ticked. Work the problem does not mark is read only to find where a wrong final answer went wrong: give it no ticks and no reasons, and do not judge it otherwise.
 - Give your answer by calling the give_practice_verdict tool once.
 
@@ -274,7 +275,7 @@ export function judgePrompt(ctx: ItemContext, mode: JudgeMode, skills: readonly 
     }
     if (tests !== null) parts.push("", "THE TEST RESULTS (every test passed)", testsText(tests));
     if (skills.length > 0) {
-      parts.push("", "THIS IS A CAPSTONE. THE SUBJECT'S SKILLS YOU MAY NAME IN weak (key: name; its ladder's rungs in order)");
+      parts.push("", ctx.entry.kind === "skill" ? "SKILLS THIS PROBLEM BUILDS ON (key: name and rungs), available for weak" : "THIS IS A CAPSTONE. THE SUBJECT'S SKILLS YOU MAY NAME IN weak (key: name; its ladder's rungs in order)");
       for (const s of skills) parts.push(`- ${s.key}: ${s.title}; ${s.rungs.length === 0 ? "rung 1 (its ladder is not planned yet)" : s.rungs.map((k, i) => `${i + 1} ${k}`).join(", ")}`);
     }
   }
@@ -346,9 +347,9 @@ export async function runJudge(deps: DoingDeps, itemId: number, mode: JudgeMode,
   const unticked = mode === "judge" && untickedOf(c, final);
   const check: JudgeCheckContext = { existing, mode, referenceCosts, ...(final === undefined ? {} : { final: final.byCode === "right" ? "right" : "decide", ...(final.noWork ? { noWork: true } : unticked ? { unmarked: true } : {}) }) };
   const pages = mode === "judge" && pagesOf(ctx.work?.images ?? []).length > 0;
-  const skills = mode === "judge" && ctx.entry.kind === "capstone" ? weakCandidates(deps.db, ctx.entry.subject ?? "") : [];
+  const skills = mode === "judge" ? weakCandidates(deps.db, ctx.entry.subject ?? "", ctx.entry, deps.notes) : [];
   // A final answer the judge decides may be made sure by running code; the tool is offered from the study record, and Docker is made ready only at a first run.
-  const code = check.final === "decide" ? await openCodeTool({ db: deps.db, ...(deps.clock === undefined ? {} : { clock: deps.clock }), ...(deps.call?.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, ctx.entry.subject ?? "", "practice_judge", undefined, true) : null;
+  const code = check.final === "decide" ? await openCodeTool(callDeps(deps), { courses: checkingHolders(deps.db, ctx.entry) }, "practice_judge", { language: c.code?.language ?? null, later: true }) : null;
   const result = await runModelCall(callDeps(deps), {
     job: "practice_judge",
     system: withCodeRules(JUDGE_BRIEF, code),
@@ -382,12 +383,7 @@ export async function runJudge(deps: DoingDeps, itemId: number, mode: JudgeMode,
   return { ok: true, score, record: { points, reasons, yours: speed ? out.yours : null, slower: speed && out.slower, weak, ...(pages && out.read.trim() !== "" ? { read: undoubleTex(out.read.trim()) } : {}), ...(decided === null ? {} : { final: decided }), ...(decided?.verdict === "wrong" && wentWrong !== "" ? { wentWrong } : {}), author: result.author, callId: result.callId } };
 }
 
-/** The subject's skills a capstone's judge may name weak (PD-39): its Practice entries of kind skill, each with its ladder's rung kinds. */
-export function weakCandidates(db: StudyDb, subject: string): WeakCandidate[] {
-  return entriesOf(db, subject)
-    .filter((e) => e.kind === "skill")
-    .map((e) => ({ key: e.key, title: e.title, rungs: rungsOf(db, e.sameAs ?? e.id).map((r) => r.kind) }));
-}
+export { weakCandidates };
 
 /** Whether judged work passes: 80% of the key points or more, and not a slower approach than the reference's (PD-5, M29.3). `slower` is false when the item has no costs (`speedCounts`). */
 export const judgedPass = (score: number, slower: boolean): boolean => passesByKeyPoints(score) && !slower;

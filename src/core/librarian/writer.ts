@@ -324,13 +324,17 @@ export interface WrittenResult {
 // ---- The request ---------------------------------------------------------------------
 
 /** Only the requirements of a course cross into another course's writing request. */
-export type CourseRequirement = Pick<Lens, "subjectName" | "depth" | "whyHere" | "needs">;
+export type CourseRequirement = Pick<Lens, "subjectName" | "depth" | "whyHere" | "needs"> & {
+  /** The idea as that course's plan states it, when its plan has the concept. */
+  idea?: string | undefined;
+};
 
 export function requirementLines(courses: readonly CourseRequirement[]): string[] {
   return courses.map((c) => {
     const why = c.whyHere === null ? "" : ` Why here: ${c.whyHere}`;
     const needs = c.needs === null ? "" : ` Needs: ${c.needs}`;
-    return `- ${c.subjectName} (depth ${c.depth}).${why}${needs}`;
+    const idea = c.idea === undefined ? "" : ` Its plan states the idea as: ${c.idea}`;
+    return `- ${c.subjectName} (depth ${c.depth}).${idea}${why}${needs}`;
   });
 }
 
@@ -356,6 +360,8 @@ export interface WriterInput {
   passages: { source: string; short: string; about: string; text: string }[];
   /** What this note must deliberately set up for a later concept (M28.3). */
   setsUp: { laterTitle: string; detail: string }[];
+  /** Concepts of the courses holding this note that build on it (it is their prerequisite or the idea they are a kind of). */
+  builtOn?: { title: string; course: string }[];
   /** What this note builds on from an earlier note, with that note's text (M28.3). */
   buildsOn: { earlierId: string; earlierTitle: string; detail: string; text: string }[];
   /** The ids and titles of every note that exists now, which the text may link to. */
@@ -424,7 +430,10 @@ function judgesFiles(input: WriterInput): boolean {
 }
 
 function entryLines(input: WriterInput): string[] {
-  const lines: string[] = [`Write the note ${input.noteId}, "${input.title}", in the ${input.subjectName} course.`, "", "Write it as a general note: another course may hold it too, so do not frame it for this course's aim.", ""];
+  // A note other courses already hold is no one course's: naming one course here pulls the note towards its language and examples.
+  const holders = [input.subjectName, ...(input.otherCourses ?? []).map((c) => c.subjectName)];
+  const opening = holders.length > 1 ? `Write the note ${input.noteId}, "${input.title}", which the courses ${holders.join(" and ")} hold.` : `Write the note ${input.noteId}, "${input.title}", in the ${input.subjectName} course.`;
+  const lines: string[] = [opening, "", "Write it as a general note: another course may hold it too, so do not frame it for this course's aim.", ""];
   if (judgesFiles(input)) lines.push(...learnerLines(input), "");
   lines.push(`The idea it holds: ${input.idea}`, `Terms: ${input.terms.join(", ")}`, `Depth: ${input.depth}. ${input.depthReason}`);
   if (input.kind === "pattern") lines.push(`This is a pattern. Its key insight, as planned: ${input.keyInsight ?? "(not given)"}`);
@@ -433,7 +442,8 @@ function entryLines(input: WriterInput): string[] {
     lines.push(
       "Other courses holding this note and what they need from it (requirements only, never sources):",
       ...requirementLines(input.otherCourses),
-      "Write what the courses share. Check that the note teaches that idea fully enough to meet every course's requirements at its depth. Work or details only one course needs belong in that course's own concept. Write from this plan's passages and permitted sources. Never cite a course's requirements or use them as evidence.",
+      "Write what the courses share. Check that the note teaches that idea fully enough to meet every course's requirements at its depth. Work or details only one course needs belong in that course's own concept. Write from the passages below (a passage another course planned names that course) and permitted sources. Never cite a course's requirements or use them as evidence.",
+      "When the courses work in different languages or notations (a programming language, pseudocode, indexing from 0 or from 1), write the shared idea in plain words, formulas or pseudocode that belong to none of them, and say where a convention changes a detail. Code in one course's language may follow as a short example of the general form. Leave a language's own library calls, workarounds and tricks to that course's own concepts.",
       "",
     );
   }
@@ -448,6 +458,11 @@ function entryLines(input: WriterInput): string[] {
   if (input.passages.length > 0) {
     lines.push("Passages the plan says to write from (read them; they are saved text you may quote):");
     for (const p of input.passages) lines.push(`--- ${p.source} "${p.short}", for: ${p.about}`, p.text);
+    lines.push("");
+  }
+  if (input.builtOn?.length) {
+    lines.push("Concepts that build on this note, each in a note of its own (teach their material there, not here; you may name them):");
+    for (const b of input.builtOn) lines.push(`- ${b.title} (${b.course})`);
     lines.push("");
   }
   if (input.setsUp.length > 0) {
@@ -476,7 +491,9 @@ function entryLines(input: WriterInput): string[] {
   lines.push(...passageLines(input.leftOut, input.chosen));
   if (input.origin === "pages") {
     lines.push(
-      "This concept comes from the user's own pages: the course is made from them. Write the note from the passages above and the rest of those pages: keep their terms, their order of explaining and their examples, and quote them for the main facts.",
+      input.otherCourses?.length
+        ? "This concept comes from the user's own pages in the courses that hold it. Write the note from the passages above and the rest of those pages, and quote them for the main facts. Keep the terms and examples the courses' pages share; where their languages or notations differ, follow the rule for shared notes above."
+        : "This concept comes from the user's own pages: the course is made from them. Write the note from the passages above and the rest of those pages: keep their terms, their order of explaining and their examples, and quote them for the main facts.",
       "Where the pages use a term or a detail without ever explaining it (a small gap), look it up on the web (WebSearch, then save_page), explain it in a sentence or two, and quote the saved web page for that part. Do not let a web page retell the whole idea in place of the pages, and do not add a side topic.",
       "",
     );

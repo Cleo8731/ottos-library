@@ -14,6 +14,7 @@ import { takeBackup } from "../src/core/backup/take.ts";
 import { DB_FILE_NAME, openStudyDb } from "../src/core/db.ts";
 import { logEvent } from "../src/core/events.ts";
 import { STUDY_DIR_ENV } from "../src/core/study-folder.ts";
+import { fillSharedRecord, sharedRecord } from "./helpers/shared-record.ts";
 
 /** A study folder and an empty backups folder, both in the temp folder. */
 function setup() {
@@ -273,6 +274,33 @@ test("a restore puts a backup back and moves the current data aside, deleting no
     assert.equal(countEvents(join(aside, DB_FILE_NAME), "after-backup"), 1);
     assert.ok(existsSync(join(aside, "notes", "c.md")));
   } finally {
+    s.remove();
+  }
+});
+
+test("backup and restore preserve both courses' requirements, sources, known depths, waiting work and shared Practice", async () => {
+  const s = setup();
+  const env = { [STUDY_DIR_ENV]: s.studyDir };
+  const db = openStudyDb(env);
+  try {
+    await fillSharedRecord(db, s.studyDir);
+    const before = await sharedRecord(db, s.studyDir);
+    assert.deepEqual(before.lenses.map((l) => l.needs), ["Draw the switch.", "Use it on a map."]);
+    assert.equal(before.skills[0]?.courses.length, 2);
+    assert.equal(before.known.get("lib-01")?.depth, "Apply");
+    const record = await takeBackup({ studyDir: s.studyDir, backupDir: s.backupDir, reason: "test" });
+    assert.ok(record.ok, record.error ?? "");
+    db.exec("DELETE FROM materials");
+    db.close();
+    await restoreBackup({ studyDir: s.studyDir, backupDir: s.backupDir, query: record.name });
+    const restored = openStudyDb(env);
+    try {
+      assert.deepEqual(await sharedRecord(restored, s.studyDir), before);
+    } finally {
+      restored.close();
+    }
+  } finally {
+    if (db.isOpen) db.close();
     s.remove();
   }
 });

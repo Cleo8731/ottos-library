@@ -12,7 +12,7 @@ import { DockerCli, ENGINE_WAKE_POLL_MS, ENGINE_WAKE_TIMEOUT_MS, lookAtImage } f
 import { recordContainer } from "../src/core/containers/store.ts";
 import { PYTHON } from "../src/core/containers/languages.ts";
 import { RUN_OUTPUT_LIMIT_BYTES, type SealedRunResult } from "../src/core/containers/sealed-run.ts";
-import { checkReteach, reteachSchema, reteachSchemaWithCode, reteachShape, type ReteachContext } from "../src/core/review/reteach.ts";
+import { checkReteach, reteachSchema, reteachSchemaWithCode, reteachShape, writeReteach, type ReteachContext } from "../src/core/review/reteach.ts";
 import { checkReviewQuestion, reviewQuestionSchema, reviewQuestionSchemaWithCode, reviewQuestionShape, writeReviewQuestion, type WrittenQuestion } from "../src/core/review/questions.ts";
 import { REVIEW_WRITER_BRIEF } from "../src/core/review/writer-brief.ts";
 import { buildLesson, checkLesson, lessonSchema, lessonSchemaWithCode, lessonShape, type LessonContext, type TeacherLesson } from "../src/core/teach/lesson-shape.ts";
@@ -27,6 +27,9 @@ import { FakeRunner, type Reply } from "./helpers/fake-docker.ts";
 import { assistantText, fakeQuery, resultOk, type FakeQuery, type ScriptContext } from "./helpers/fake-query.ts";
 import { SOURCE_TEXT, goodLesson, noteContext, writeFixtureNotes } from "./helpers/lesson-fixtures.ts";
 import { tempStudy } from "./helpers/temp.ts";
+import { addSubject } from "./helpers/review-fixture.ts";
+import type { StudyDb } from "../src/core/db.ts";
+import { model, picture, rig } from "./helpers/figures-rig.ts";
 
 const NOW = new Date("2026-11-30T20:15:00Z");
 
@@ -467,7 +470,7 @@ async function serviceWith(query: FakeQuery, codeChecking?: CodeChecking) {
   const store = await NoteStore.open(study.dir, study.db, () => NOW);
   await writeFixtureNotes(study.dir, store);
   const service = new LessonService({ db: study.db, studyDir: study.dir, notes: store, clock: () => NOW, tempRoot: study.dir, query, ...(codeChecking === undefined ? {} : { codeChecking }) });
-  return { study, service };
+  return { study, service, store };
 }
 
 const revealSource = (lesson: Lesson): unknown => {
@@ -582,6 +585,126 @@ function question(source: unknown): WrittenQuestion {
     },
   } as WrittenQuestion;
 }
+
+const sharedLenses: NonNullable<ReviewWriterInput["lenses"]> = [
+  { subject: "py", course: "Counting", depth: "Apply", depthReason: "Write Python loops.", whyHere: null },
+  { subject: "cp", course: "Ranges", depth: "Understand", depthReason: "Read a C++ loop.", whyHere: null },
+];
+
+function sharedChecking() {
+  const python = fakeDocker();
+  const cpp = fakeDocker();
+  const asked: string[] = [];
+  const checking: CodeChecking = {
+    async offerFor(subject) {
+      asked.push(subject);
+      if (subject === "py") return python.offer;
+      if (subject === "cp") return { docker: cpp.offer.docker, languages: [{ language: "cpp", image: "otto-check/cpp:one", base: "gcc:15", libraries: [] }] };
+      return null;
+    },
+  };
+  return { checking, asked, python: python.runner, cpp: cpp.runner };
+}
+
+const cppCheck = { language: "cpp", code: "int main() { return (1 << 10) != 1024; }" };
+
+/** Both courses hold the note: py places it first. */
+function holdBoth(db: StudyDb, noteId: string, order: readonly string[] = ["py", "cp"]): void {
+  for (const [i, subject] of order.entries()) {
+    addSubject(db, subject);
+    db.prepare("INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES (?, 'search', ?, ?, 'Search', 'Understand', 'r', '{}', 'existing', 'x')").run(subject, noteId, i + 1);
+  }
+}
+
+test("a shared Review question may check its work in any holder's box, each language with the course that offered it, and its figure gets the general instructions", async () => {
+  const study = tempStudy();
+  try {
+    const { checking, asked, python, cpp } = sharedChecking();
+    holdBoth(study.db, "cd-05");
+    const notes = await NoteStore.open(study.dir, study.db);
+    const m = model((id) => picture(id));
+    const { figures } = rig(study, notes, m);
+    figures.setCourseWords("py", "Use square boxes.");
+    figures.setCourseWords("cp", "Use round boxes.");
+    const q = {
+      ...question(computed("2**10 = 1024", true)),
+      stem: "![A range of items](figure:f1)\n\nHow many halvings does a C++ loop need for 1024 items?",
+      figures: [{ id: "f1", notice: "The range before the loop.", hidden: "The number of steps.", details: "1024 items." }],
+    };
+    const query = teacherWhoRuns([q], async (ctx) => {
+      const reply = await ctx.callAppTool("run_code", cppCheck);
+      assert.equal(reply.isError, false, reply.text);
+    });
+    const done = await writeReviewQuestion({ db: study.db, query, tempRoot: study.dir, codeChecking: checking }, { ...reviewInput(), lenses: sharedLenses }, undefined, figures);
+    assert.ok(done.ok, JSON.stringify(done));
+    assert.deepEqual(asked, ["py", "cp"]);
+    assert.deepEqual(python.verbs(), []);
+    assert.deepEqual(cpp.verbs(), ["run"]);
+    assert.equal(study.db.prepare("SELECT json_extract(data, '$.subject') AS course FROM events WHERE kind = 'code_run'").get()?.course, "cp");
+    assert.equal(done.figures?.text.subject, "");
+    const prompt = m.query.seen.at(-1)?.prompt ?? "";
+    assert.ok(!prompt.includes("Use square boxes.") && !prompt.includes("Use round boxes."), "a shared note's figure has no one course's instructions");
+  } finally {
+    study.dispose();
+  }
+});
+
+test("a shared lesson and a re-teach can check C++ work even when Python has the deepest lens and the first cause", async () => {
+  const { checking, asked, cpp } = sharedChecking();
+  const run = async (ctx: ScriptContext) => {
+    const reply = await ctx.callAppTool("run_code", cppCheck);
+    assert.equal(reply.isError, false, reply.text);
+  };
+  const lesson = lessonWithComputed(true);
+  const { study, service, store } = await serviceWith(teacherWhoRuns([lesson], run), checking);
+  try {
+    const { db } = study;
+    for (const l of sharedLenses) {
+      addSubject(db, l.subject);
+      db.prepare("INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES (?, 'search', 'cd-05', 2, 'Search', ?, ?, '{}', 'existing', 'x')").run(l.subject, l.depth, l.depthReason);
+    }
+    db.exec("INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES ('py', 'list', 'cd-01', 1, 'List', 'Understand', 'r', '{}', 'existing', 'x')");
+    const written = await service.write("cd-05");
+    assert.ok(written.ok, JSON.stringify(written));
+    assert.equal(db.prepare("SELECT course FROM lessons").get()?.course, "py");
+    const rows = ["cd-01", "cd-05"].map((noteId) => ({ noteId, title: noteId, note: "", answerIds: [] }));
+    db.prepare("INSERT INTO review_sessions (id, study_day, began_at, step, queue, ticked_rows) VALUES (1, '2026-12-02', 'x', 'conversation', '[]', ?)").run(JSON.stringify(rows));
+    for (const [i, row] of rows.entries()) {
+      db.prepare("INSERT INTO probe_assessments (session_id, study_day, written_at, author, cause, note_id, title, knows, breaks, misconceptions, build_from, covers) VALUES (1, '2026-12-02', 'x', '{}', ?, ?, ?, 'Lists', 'Halving', '[]', 'Counting', ?)").run(i + 1, row.noteId, row.title, JSON.stringify([row.noteId]));
+    }
+    const query = fakeQuery(async (ctx) => {
+      await run(ctx);
+      await ctx.callTool({ units: [{ cause: 1, ...lesson }, { cause: 2, ...lesson }] });
+      return [resultOk()];
+    });
+    const taught = await writeReteach({ db, notes: store, studyDir: study.dir, call: { query, tempRoot: study.dir, codeChecking: checking } }, 1);
+    assert.ok(taught.ok, JSON.stringify(taught));
+    assert.deepEqual(asked, ["py", "cp", "py", "cp"]);
+    assert.deepEqual(cpp.verbs(), ["run", "run"]);
+  } finally {
+    study.dispose();
+  }
+});
+
+test("Practice stays with its entry's course and a named language, and a shared note's library request goes to the course that offered the language", async () => {
+  const study = tempStudy();
+  try {
+    const { checking, asked } = sharedChecking();
+    const deps = { db: study.db, codeChecking: checking };
+    assert.equal(await openCodeTool(deps, "py", "practice_writer", { language: "cpp", tests: true }), null);
+    assert.deepEqual((await openCodeTool(deps, "cp", "practice_writer", { language: "cpp", tests: true }))?.languages, ["cpp"]);
+    assert.equal(await openCodeTool(deps, "py", "practice_judge", { language: "cpp", later: true }), null);
+    assert.deepEqual(asked, ["py", "cp", "py"]);
+    holdBoth(study.db, "lib-01", ["cp", "py"]);
+    const open = await openCodeTool(deps, ["lib-01"], "teacher");
+    assert.deepEqual(open?.languages.sort(), ["cpp", "python"]);
+    const ask = open?.tools.find((t) => t.name === "ask_for_library")!;
+    await ask.run({ language: "python", name: "scipy", why: "Check the curve." });
+    assert.equal(study.db.prepare("SELECT subject_code FROM library_requests").get()?.subject_code, "py");
+  } finally {
+    study.dispose();
+  }
+});
 
 test("the question writer is offered the tool for its concept's subject, and a clean run lets its key say checked", async () => {
   const study = tempStudy();

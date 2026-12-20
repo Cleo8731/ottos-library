@@ -100,9 +100,11 @@ test("the same file twice is one source, and so is the same text from another fi
     const again = await takeFile(store, "cd", "hash_maps.html", enc(HTML));
     assert.equal(again.duplicate, true);
     assert.equal(again.record.id, first.record.id);
-    const renamed = await takeFile(store, "sd", "copy of hash maps.html", enc(HTML));
+    const renamed = await takeFile(store, "sd", "copy of hash maps.html", enc(HTML.replace("a key", "a   key")));
     assert.equal(renamed.duplicate, true);
     assert.equal(renamed.record.id, "yours-01");
+    assert.equal(renamed.record.fileName, "hash_maps.html");
+    assert.deepEqual(store.original(renamed.record.id), enc(HTML));
     assert.deepEqual(store.record("yours-01")?.subjects, ["cd", "sd"], "the other subject is added to the one source");
     assert.deepEqual(store.list().map((r) => r.id), ["yours-01"]);
   } finally {

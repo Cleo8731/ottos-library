@@ -211,6 +211,7 @@ export type RefineStatus = "queued" | "running" | "done" | "failed" | "dismissed
 /** One refine: what the user gave, and how the work on it stands (see the course_refines table). */
 export interface RefineRow {
   id: number;
+  confirmOnSuccess: boolean;
   subject: string;
   target: RefineTarget;
   moreId: number | null;
@@ -224,6 +225,7 @@ export interface RefineRow {
 
 interface RawRefine {
   id: number;
+  confirm_on_success: number;
   subject_code: string;
   target: RefineTarget;
   more_id: number | null;
@@ -237,6 +239,7 @@ interface RawRefine {
 
 const refineFromRaw = (r: RawRefine): RefineRow => ({
   id: r.id,
+  confirmOnSuccess: r.confirm_on_success === 1,
   subject: r.subject_code,
   target: r.target,
   moreId: r.more_id,
@@ -266,10 +269,10 @@ export function openRefine(db: StudyDb, subject: string, part: "course" | "more"
   return raw === undefined ? null : refineFromRaw(raw);
 }
 
-export function insertRefine(db: StudyDb, row: { subject: string; target: RefineTarget; moreId: number | null; text: string; sources: string[]; status: RefineStatus }, now: Date): number {
+export function insertRefine(db: StudyDb, row: { subject: string; target: RefineTarget; moreId: number | null; text: string; sources: string[]; status: RefineStatus; confirmOnSuccess?: boolean }, now: Date): number {
   const r = db
-    .prepare("INSERT INTO course_refines (subject_code, target, more_id, text, sources, status, requested_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .run(row.subject, row.target, row.moreId, row.text, JSON.stringify(row.sources), row.status, timestamp(now));
+    .prepare("INSERT INTO course_refines (subject_code, target, more_id, text, sources, status, requested_at, confirm_on_success) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(row.subject, row.target, row.moreId, row.text, JSON.stringify(row.sources), row.status, timestamp(now), row.confirmOnSuccess ? 1 : 0);
   return Number(r.lastInsertRowid);
 }
 

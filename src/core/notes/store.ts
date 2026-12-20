@@ -5,10 +5,9 @@
 // The file format is described at the top of format.ts. Only this store writes note
 // files; the keyword search index is updated from here.
 //
-// A note's file records the name its course had when the note was written, and renaming a
-// course leaves the file as it is: the file's fingerprint is what keeps the note's lessons and
-// Review questions, and a changed file would have each of them written again. So a note read
-// from here names its course as the course is called now (`nameNow`).
+// A note's file records the name its course had when the note was written. Renaming a
+// course leaves that file and its fingerprint alone. A note read from here names its
+// course as the course is called now (`nameNow`).
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
@@ -22,7 +21,8 @@ import {
   type NoteGraph,
   type NoteRevision,
 } from "../../shared/notes.ts";
-import { readClaims } from "../teach/claims-io.ts";
+import { claimHashes, claimsIn, readClaims } from "../teach/claims-io.ts";
+import { indexWaiting, noteEdited } from "../teach/waiting-work.ts";
 import { parseNote, serializeNote } from "./format.ts";
 import type { ClaimsFile } from "../../shared/claims.ts";
 import { FIGURE_ID, type FigureDrawing, type FiguresFile } from "../../shared/figures.ts";
@@ -88,6 +88,8 @@ export class NoteStore {
   private readonly studyDir: string;
   private readonly db: StudyDb | undefined;
   private readonly clock: Clock;
+  /** The Practice queue writes replacements in the background after a correction. */
+  onPracticeWithdrawn?: (entryIds: readonly number[]) => void;
   /** Writes run one after another: two git commits at once would fight over the index. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -106,7 +108,10 @@ export class NoteStore {
     const store = new NoteStore(studyDir, db, clock);
     await ensureRepo(store.dir);
     mkdirSync(sourcesDirPath(studyDir), { recursive: true });
-    if (db !== undefined) rebuildIndex(db, store.list());
+    if (db !== undefined) {
+      rebuildIndex(db, store.list());
+      indexWaiting(db, studyDir);
+    }
     return store;
   }
 
@@ -292,11 +297,20 @@ export class NoteStore {
     if (before === null) {
       note = { ...draft, author: signature, revised: [] };
     } else {
-      // A change that leaves the note exactly as it is writes nothing.
+      // A retry may change only a claim's evidence or status. Give that change a revision too.
       const unchanged: Note = { ...draft, author: before.author, revised: before.revised };
-      if (serializeNote(unchanged) === serializeNote(before)) return { note: before, created: false, commit: null };
-      const revision: NoteRevision = { ...signature, meaningChanged: request.meaningChanged ?? true };
+      const previous = this.claimsOf(draft.id);
+      const next = request.claims === undefined ? previous : claimsIn(request.claims);
+      if (serializeNote(unchanged) === serializeNote(before) && JSON.stringify(previous) === JSON.stringify(next)) return { note: before, created: false, commit: null };
+      const old = claimHashes(before.body, previous);
+      const fresh = claimHashes(draft.body, next);
+      const changed = Object.keys({ ...old.claims, ...fresh.claims }).some((id) => old.claims[id] !== fresh.claims[id]);
+      // The formula pass and split trim know the nature of their edit. For a writer retry
+      // compare the claims themselves. A note with none relies on its own words.
+      const meaningChanged = request.meaningChanged ?? (changed || ((by.by === "user" || !previous?.claims.length) && old.prose !== fresh.prose));
+      const revision: NoteRevision = { ...signature, meaningChanged };
       note = { ...unchanged, revised: [...before.revised, revision] };
+      if (this.db !== undefined) indexWaiting(this.db, this.studyDir);
     }
     const text = serializeNote(note);
     parseNote(text); // the file must read back as a valid note, or nothing is written
@@ -336,7 +350,13 @@ export class NoteStore {
       throw e;
     }
     const commit = (await git(this.dir, ["rev-parse", "--short", "HEAD"])).trim();
-    if (this.db !== undefined) indexNote(this.db, note);
+    if (this.db !== undefined) {
+      indexNote(this.db, note);
+      if (before !== null) {
+        const withdrawn = noteEdited(this.db, this.studyDir, note);
+        if (withdrawn.length > 0) this.onPracticeWithdrawn?.(withdrawn);
+      }
+    }
     return { note, created: before === null, commit };
   }
 }
@@ -351,6 +371,6 @@ function commitMessage(request: WriteRequest, note: Note, isChange: boolean): st
   const one = (text: string): string => text.replace(/\s+/g, " ").trim();
   const who = request.by.by === "user" ? "the user" : `${request.by.model}, ${request.by.effort} effort`;
   const lines = [one(request.what), "", `Note: ${note.id} ${one(note.title)}`, `Why: ${one(request.why)}`, `By: ${who}`];
-  if (isChange) lines.push(`Meaning changed: ${(request.meaningChanged ?? true) ? "yes" : "no"}`);
+  if (isChange) lines.push(`Meaning changed: ${note.revised.at(-1)?.meaningChanged ? "yes" : "no"}`);
   return lines.join("\n");
 }

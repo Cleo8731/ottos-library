@@ -18,8 +18,8 @@ import {
   type Workspace,
 } from "../../shared/practice.ts";
 import { studiedStartRung } from "./start.ts";
-import { compatibleLanguage, type SkillEvidence } from "./overlap.ts";
-import { hostOf, normalizeUrl } from "./store.ts";
+import type { SkillOption, SkillEvidence } from "./overlap.ts";
+import { hostOf, normalizeUrl, taskName } from "./store.ts";
 
 const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -112,12 +112,9 @@ export const step1Schema = z.object({
     .array(z.object({
       concept: z.string().describe("The key of an Apply concept."),
       recipe: recipeSchema,
-      performance: z.string().trim().min(3).optional().describe("A short action naming the work, including its method, correctness requirement and language or proof where relevant."),
-      match: z.object({
-        kind: z.enum(["same", "related", "different"]),
-        entry: z.number().int().positive().nullable().describe("The other skill's entry id for same or related. Null for different."),
-        weak: z.array(z.number().int().positive()).optional().describe("Only for related work, the ids of findings that also bear directly on this performance."),
-      }).optional().describe("Required if the concept has skills in other courses. Compare the performances, including the top demand."),
+      task: z.string().trim().min(3).describe("The task in a short action phrase, including language or proof where relevant."),
+      reuse: z.number().int().positive().nullable().optional().describe("The existing skill id for this task on this note. Null for a new task."),
+      target: z.number().int().positive().nullable().optional().describe("Last rung this course needs passed on a reused skill, including any new rungs above the top."),
     }))
     .describe("One recipe for every Apply concept, in teaching order: exactly one for each, none for any other concept."),
   capstones: z
@@ -136,7 +133,7 @@ export const step1Schema = z.object({
 
 /** What the step 1 checks need to know about the subject. */
 export interface Step1Context {
-  others?: ReadonlyMap<string, readonly SkillEvidence[]>;
+  others?: ReadonlyMap<string, readonly SkillOption[]>;
   /** The keys of the subject's Apply concepts, in teaching order. */
   applyKeys: readonly string[];
   /** The keys of every concept of the course (a bank problem may use one that is not Apply). */
@@ -237,17 +234,23 @@ export function step1Problems(answer: PracticePlanAnswer, ctx: Step1Context): st
     if (!wanted.has(r.concept)) problems.push(`recipes: "${r.concept}" is not an Apply concept of this course; give recipes only for the Apply concepts.`);
     else if (seen.has(r.concept)) problems.push(`recipes: "${r.concept}" has two recipes.`);
     seen.add(r.concept);
-    problems.push(...recipeProblems(r.recipe, `recipes.${r.concept}`, recipeCtx));
-    const others = ctx.others?.get(r.concept) ?? [];
-    if (others.length > 0 && (!r.performance?.trim() || r.match === undefined)) problems.push(`${r.concept}: give its performance and compare it with the other course's work in match.`);
-    if (r.match === undefined) return;
-    const { kind, entry } = r.match;
-    const other = others.find((o) => o.entry === entry);
-    if (kind === "different") {
-      if (entry !== null) problems.push(`${r.concept}: for a different skill, leave match.entry null.`);
-    } else if (!other) problems.push(`${r.concept}: match.entry must name an entry listed for this concept in another course.`);
-    else if (kind === "same" && !compatibleLanguage(r.recipe, other.recipe)) problems.push(`${r.concept}: these code requirements differ. Use related or different.`);
-    if (r.match.weak?.some((id) => kind !== "related" || !other?.weak.some((w) => w.id === id))) problems.push(`${r.concept}: match.weak may name only findings of the related entry.`);
+    if (!r.task?.trim()) problems.push(`${r.concept}: name the task in a few words.`);
+    const options = ctx.others?.get(r.concept) ?? [];
+    const same = options.find((o) => taskName(o.task).toLowerCase() === taskName(r.task ?? "").toLowerCase());
+    if (r.reuse != null) {
+      const skill = options.find((o) => o.entry === r.reuse);
+      if (!skill) problems.push(`${r.concept}: reuse must name a skill listed for this concept's note.`);
+      else {
+        if (skill !== same) problems.push(`${r.concept}: keep the existing skill's task.`);
+        if (skill.recipe && skill.recipe.codeLanguage !== r.recipe.codeLanguage) problems.push(`${r.concept}: these code requirements differ.`);
+        if (skill.current && skill.holders.length === 1) problems.push(...recipeProblems(r.recipe, `recipes.${r.concept}`, recipeCtx));
+        if (skill.ladder.length && r.target == null) problems.push(`${r.concept}: give this course's target rung.`);
+      }
+    } else {
+      if (same) problems.push(`${r.concept}: this task already exists on the note. Reuse skill ${same.entry}.`);
+      if (r.target != null) problems.push(`${r.concept}: a new task has no target until its ladder is planned.`);
+      problems.push(...recipeProblems(r.recipe, `recipes.${r.concept}`, recipeCtx));
+    }
   });
   for (const k of ctx.applyKeys) if (!seen.has(k)) problems.push(`recipes: the Apply concept "${k}" has no recipe.`);
 
@@ -305,11 +308,13 @@ export const step2Schema = z.object({
   entries: z
     .array(
       z.object({
+        task: z.string().trim().min(3).nullable().optional().describe("For a concept without a task, name the task in a short action phrase."),
+        reuse: z.number().int().positive().nullable().optional().describe("Only for a concept without a task. The skill id on this note to use."),
+        target: z.number().int().positive().nullable().optional().describe("The last rung the course needs on the reused ladder."),
         entry: z.string().describe("The key of one of the section's entries."),
         recipe: recipeSchema.nullable().describe("For an entry whose recipe is marked 'not set yet': the recipe you propose for it. For every other entry: null."),
         rungs: z
           .array(z.object({ kind: z.enum(RUNG_KINDS).describe("plain: the skill shown plainly; varied: a new setting or new numbers; harder: more steps, an edge case, a tighter limit; disguised: the skill is not named; mixed: the skill together with earlier skills, unnamed."), items: z.array(itemSchema).min(1) }))
-          .min(1)
           .describe("The ladder, in order from the plainest rung to the hardest. You decide how many rungs, of which kinds, and how many items a rung holds."),
         start: z
           .object({
@@ -325,7 +330,7 @@ export const step2Schema = z.object({
 
 export interface Step2Context {
   /** The section's entries and each one's recipe (null when the call must propose it); `studied` when its concept counts as studied before. */
-  entries: readonly { key: string; recipe: Recipe | null; studied?: boolean; related?: SkillEvidence | undefined }[];
+  entries: readonly { key: string; recipe: Recipe | null; studied?: boolean; related?: SkillEvidence[] | undefined; add?: number; startOnly?: number; options?: SkillOption[] }[];
   /** The bank's problems by key: whether each is broken, and whether it needs a figure the app could not keep (it then cannot be served as itself). */
   bank: ReadonlyMap<string, { broken: boolean; figureMissing?: boolean }>;
   /** The broken problems' and links' addresses, as normalized addresses. */
@@ -337,7 +342,10 @@ export interface Step2Context {
   conceptKeys?: ReadonlySet<string>;
 }
 
-interface AnswerEntry {
+export interface AnswerEntry {
+  task?: string | null;
+  reuse?: number | null;
+  target?: number | null;
   entry: string;
   recipe: Recipe | null;
   rungs: { kind: RungSpec["kind"]; items: RungSpec["items"] }[];
@@ -358,7 +366,16 @@ export function step2Problems(answer: { entries: readonly AnswerEntry[] }, ctx: 
     if (seen.has(e.entry)) problems.push(`entries: "${e.entry}" has two ladders.`);
     seen.add(e.entry);
     let recipe = known.recipe;
-    if (known.recipe === null) {
+    const reuse = known.options?.find((o) => o.entry === e.reuse);
+    if (e.reuse != null && !reuse) problems.push(`${e.entry}: reuse must name a listed skill on this note.`);
+    if (known.options && !reuse) {
+      if (!e.task) problems.push(`${e.entry}: name the new task.`);
+      else if (known.options.some((o) => taskName(o.task).toLowerCase() === taskName(e.task!).toLowerCase())) problems.push(`${e.entry}: this task already exists. Reuse its skill.`);
+    }
+    if (reuse) {
+      recipe = reuse.recipe;
+      if (!e.target || e.rungs.length !== Math.max(0, e.target - reuse.ladder.length)) problems.push(`${e.entry}: give a target and just the rungs needed above the existing top.`);
+    } else if (known.recipe === null) {
       if (e.recipe === null) {
         problems.push(`${e.entry}: its recipe is not set yet, so propose one.`);
         continue;
@@ -368,16 +385,20 @@ export function step2Problems(answer: { entries: readonly AnswerEntry[] }, ctx: 
     } else if (e.recipe !== null) {
       problems.push(`${e.entry}: it already has a recipe; leave "recipe" null.`);
     }
-    // Where the learner starts: a rung of this ladder, with a reason above rung 1, and at least the middle rung for a concept studied before.
-    if (e.start.rung > e.rungs.length) problems.push(`${e.entry}: start rung ${e.start.rung} is not on its ladder of ${e.rungs.length} ${e.rungs.length === 1 ? "rung" : "rungs"}.`);
-    else if ((e.start.rung > 1 || known.related) && (e.start.reason.trim().length < 10 || /[\r\n]/.test(e.start.reason))) problems.push(`${e.entry}: this start needs its reason, one sentence to the learner.`);
-    const clean = new Set(known.related?.results.filter((a) => a.result === "pass").map((a) => a.attempt));
-    const passes = e.start.passes ?? [];
-    if (passes.some((id) => !clean.has(id))) problems.push(`${e.entry}: cite only clean pass attempt ids from this skill's related work.`);
-    if (known.related && e.start.rung > (known.studied ? studiedStartRung(e.rungs.length) : 1) && passes.length === 0)
-      problems.push(`${e.entry}: give the clean pass attempt ids that show the lower demands or start at the first unproven demand.`);
-    if (known.studied === true && e.start.rung < studiedStartRung(e.rungs.length))
-      problems.push(`${e.entry}: its concept is marked studied before, so it starts at least on its middle rung, rung ${studiedStartRung(e.rungs.length)}.`);
+    if (known.add && e.rungs.length !== known.add) problems.push(`${e.entry}: add exactly ${known.add} rungs above the current top.`);
+    const count = known.startOnly ?? e.rungs.length;
+    if (known.startOnly && e.rungs.length) problems.push(`${e.entry}: only suggest a start. Return an empty rungs list.`);
+    if (!reuse && !known.add) {
+      if (e.start.rung > count) problems.push(`${e.entry}: start rung ${e.start.rung} is not on its ladder of ${count} ${count === 1 ? "rung" : "rungs"}.`);
+      else if ((e.start.rung > 1 || known.related) && (e.start.reason.trim().length < 10 || /[\r\n]/.test(e.start.reason))) problems.push(`${e.entry}: this start needs its reason, one sentence to the learner.`);
+      const clean = new Set(known.related?.flatMap((p) => p.results).filter((a) => a.result === "pass").map((a) => a.attempt));
+      const passes = e.start.passes ?? [];
+      if (passes.some((id) => !clean.has(id))) problems.push(`${e.entry}: cite only clean pass attempt ids from this skill's related work.`);
+      if (known.related && e.start.rung > (known.studied ? studiedStartRung(count) : 1) && passes.length === 0)
+        problems.push(`${e.entry}: give the clean pass attempt ids that show the lower demands or start at the first unproven demand.`);
+      if (known.studied === true && e.start.rung < studiedStartRung(count))
+        problems.push(`${e.entry}: its concept is marked studied before, so it starts at least on its middle rung, rung ${studiedStartRung(count)}.`);
+    }
     if (recipe === null) continue;
     const usedBank = new Set<string>();
     e.rungs.forEach((rung, ri) => {

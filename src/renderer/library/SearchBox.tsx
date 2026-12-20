@@ -198,7 +198,7 @@ export function SearchBox({ onShow, onOpenNote, onOpenWindow, placeOf }: Props) 
                     {hit.title}
                     {hit.notWritten === true && <span className="tag">Not written yet</span>}
                   </span>
-                  <span className="hit-meta">{place === "" ? hit.subject : place}</span>
+                  <span className="hit-meta">{hit.matchedName !== undefined && `${hit.matchedName} · `}{place === "" ? hit.subject : place}</span>
                   {hit.snippet !== "" && (
                     <span className="hit-snippet">
                       <Snippet text={hit.snippet} />

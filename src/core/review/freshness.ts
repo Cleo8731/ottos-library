@@ -5,7 +5,7 @@
 // course that asks more or less of it, or a lesson that goes deeper (`reviewDepthOf`). A change to About me or a
 // goal does not count (the next question written uses the new text).
 import type { StudyDb } from "../db.ts";
-import { noteHash } from "../teach/claims-io.ts";
+import { currentWork } from "../teach/waiting-work.ts";
 import { lastAnswerId } from "./history.ts";
 import { latestAssessment } from "./probe.ts";
 import { currentReviewQuestion } from "./question-store.ts";
@@ -30,7 +30,7 @@ export function outOfDateQuestions(db: StudyDb, studyDir: string, noteIds: reado
   for (const noteId of noteIds) {
     const q = currentReviewQuestion(db, noteId);
     if (q === undefined || q.state !== "ready") continue;
-    if (q.noteHash !== noteHash(studyDir, noteId)) found.push({ noteId, questionId: q.id, reason: "note_changed" });
+    if (!currentWork(db, studyDir, "review_questions", q.id)) found.push({ noteId, questionId: q.id, reason: "note_changed" });
     else if (q.lastAnswerId !== lastAnswerId(db, noteId)) found.push({ noteId, questionId: q.id, reason: "newer_answer" });
     else if (JSON.stringify(q.input.assessment ?? null) !== JSON.stringify(latestAssessment(db, noteId) ?? null)) found.push({ noteId, questionId: q.id, reason: "new_assessment" });
     // The same kinds of question serve both depths of a pair (an Apply concept is asked at Understand), so a move inside one needs none.

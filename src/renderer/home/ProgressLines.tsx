@@ -6,6 +6,7 @@
 import { useEffect, useId, useState, type ReactElement } from "react";
 import { percentOf } from "../../shared/review.ts";
 import type { GoalProgress } from "../../shared/review-session.ts";
+import { GoalReadiness, useGoalProgress } from "../goals/GoalReadiness.tsx";
 import { useShowTargets } from "../retention-targets.ts";
 import "./home.css";
 
@@ -50,7 +51,7 @@ function ProgressLine({ line, today, showTargets, onOpenGoals }: { line: GoalPro
         onClick={onOpenGoals}
       >
         <span className="progress-goal">{line.name}</span>
-        <span className="progress-figure">Ready today: {percentOf(line.readyToday)}</span>
+        <GoalReadiness line={line} />
         <span className="progress-bar" aria-hidden="true">
           <span style={{ width: percentOf(line.readyToday) }} />
         </span>
@@ -87,16 +88,15 @@ export function ProgressLinesView({ lines, today, showTargets, onOpenGoals }: { 
 
 /** Home's progress lines, one for each goal, in the goals list's order; nothing when there are no goals. */
 export function ProgressLines({ onOpenGoals }: { onOpenGoals: () => void }): ReactElement | null {
-  const [lines, setLines] = useState<GoalProgress[] | null>(null);
+  const lines = useGoalProgress();
   const [today, setToday] = useState("");
   const showTargets = useShowTargets();
   useEffect(() => {
     const load = (): void => {
-      void window.otto.getGoalProgress().then(setLines);
       void window.otto.getAppInfo().then((i) => setToday(i.studyDay));
     };
     load();
     return window.otto.onReviewChanged(load);
   }, []);
-  return lines === null ? null : <ProgressLinesView lines={lines} today={today} showTargets={showTargets} onOpenGoals={onOpenGoals} />;
+  return <ProgressLinesView lines={lines} today={today} showTargets={showTargets} onOpenGoals={onOpenGoals} />;
 }

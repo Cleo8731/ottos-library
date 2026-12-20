@@ -117,6 +117,7 @@ export function registerPracticeBridge(
   const writer = new PracticeWriter({ db, studyDir, notes, ...(usage === undefined ? {} : { usage }), ...call, ...(figures === undefined ? {} : { figures }), onChange: practiceChanged });
   // Doing an item: the user's work, the live hint and judge calls (past the usage stop, because the user pressed them), and the result.
   const doing = new PracticeDoing({
+    notes,
     db,
     studyDir,
     writer,
@@ -154,6 +155,7 @@ export function registerPracticeBridge(
     },
   });
   const planner = new PracticePlanner({
+    notes,
     db,
     ...(usage === undefined ? {} : { usage }),
     ...call,
@@ -207,9 +209,6 @@ export function registerPracticeBridge(
   ipcMain.handle(CH.askForCapstones, (_e, subject: unknown): PracticeResult => (isText(subject, 4) ? planner.askForCapstones(subject) : no("That course could not be read.")));
   ipcMain.handle(CH.setPracticeRecipe, (_e, subject: unknown, concept: unknown, preset: unknown) => {
     if (isText(subject, 4) && isText(concept, 60) && isText(preset, 40)) planner.setRecipe(subject, concept, preset);
-  });
-  ipcMain.handle(CH.setPracticeShared, (_e, subject: unknown, concept: unknown, share: unknown) => {
-    if (isText(subject, 4) && (concept === null || isText(concept, 60)) && typeof share === "boolean") planner.setShared(subject, concept, share);
   });
   ipcMain.handle(CH.setPracticeSourceTicked, (_e, subject: unknown, url: unknown, ticked: unknown) => {
     if (isText(subject, 4) && isText(url, 2000) && typeof ticked === "boolean") planner.setSourceTicked(subject, url, ticked);

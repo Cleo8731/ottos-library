@@ -81,11 +81,14 @@ export function movePracticeFiles(db: StudyDb, studyDir: string, clock: Clock = 
   const courseFileOf = new Map(merges.map((m) => [m.into.id, new Set(m.into.subjects)]));
 
   // The study record follows in one step: each practice file's row names its new id, and each file gets its uses for its course.
-  const rows = db.prepare("SELECT id, subject_code, file_id, offers, ticked FROM practice_sources WHERE kind = 'file' ORDER BY id").all() as unknown as FileRow[];
+  const rows = db.prepare("SELECT s.id, f.subject_code, s.file_id, s.offers, f.ticked FROM practice_sources s JOIN practice_files f ON f.source_id = s.id ORDER BY s.id").all() as unknown as FileRow[];
   const gaveSolutions = db.prepare("SELECT 1 FROM practice_bank WHERE source_id = ? AND solution_by = 'source' LIMIT 1");
   const rename = db.prepare("UPDATE practice_sources SET file_id = ? WHERE id = ?");
   db.exec("BEGIN");
   try {
+    // The old and new stores number files independently. Free all the ids
+    // being moved before assigning any of them in the shared store.
+    for (const row of rows) if (newIdOf.has(row.file_id)) rename.run("moving-" + row.id, row.id);
     for (const row of rows) {
       const id = newIdOf.get(row.file_id);
       // A row whose file is gone from the folder keeps its old id: its bank problems still stand, and only its text cannot be shown.

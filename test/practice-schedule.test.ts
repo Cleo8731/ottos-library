@@ -49,7 +49,7 @@ test("today's bar counts minutes: a topic done whole, a skill partway through to
     topic({ entryId: 3, minutes: 10, done: true }),
   ];
   const byId = new Map([
-    [1, fitEntry({ entryId: 1, lesson: { noteId: "x-01", minutes: 15 } })],
+    [1, fitEntry({ entryId: 1, lesson: { noteId: "x-01", subject: "fn", depth: "Apply", minutes: 15 } })],
     [2, fitEntry({ entryId: 2, at: 3 })],
     [3, fitEntry({ entryId: 3, at: 2 })],
   ]);
@@ -59,7 +59,7 @@ test("today's bar counts minutes: a topic done whole, a skill partway through to
 });
 
 test("units are the lesson and the rungs still to pass, up to the target", () => {
-  const units = unitsOf([fitEntry({ at: 2, target: 3, lesson: { noteId: "x-01", minutes: 15 } }), fitEntry({ entryId: 2, at: 5, target: 4 }), fitEntry({ entryId: 3, target: 0 })]);
+  const units = unitsOf([fitEntry({ at: 2, target: 3, lesson: { noteId: "x-01", subject: "fn", depth: "Apply", minutes: 15 } }), fitEntry({ entryId: 2, at: 5, target: 4 }), fitEntry({ entryId: 3, target: 0 })]);
   assert.deepEqual(
     units.map((u) => [u.entry.entryId, u.rung, u.minutes]),
     [
@@ -80,17 +80,44 @@ test("units go onto the days in order; one longer than a day does not fit, nor d
     "the eve holds 25 minutes, one rung",
   );
   assert.deepEqual(left.map((u) => u.rung), [6]);
-  const long = place(unitsOf([fitEntry({ rungCount: 2, target: 2, lesson: { noteId: "x", minutes: 45 } }), fitEntry({ entryId: 2, title: "Bonds", rungCount: 1, target: 1 })]), 2, 30);
+  const long = place(unitsOf([fitEntry({ rungCount: 2, target: 2, lesson: { noteId: "x", subject: "fn", depth: "Apply", minutes: 45 } }), fitEntry({ entryId: 2, title: "Bonds", rungCount: 1, target: 1 })]), 2, 30);
   assert.deepEqual(long.left.map((u) => [u.entry.entryId, u.rung]), [[1, 0], [1, 1], [1, 2]], "a 45-minute lesson on a 30-minute day is left, and so are the rungs after it");
   assert.deepEqual(long.days[0]?.map((u) => [u.entry.entryId, u.rung]), [[2, 1]], "the next entry still goes on the first day");
   const over = place(unitsOf([fitEntry({ rungMinutes: 30 })]), 2, 30);
   assert.deepEqual(over.left.map((u) => u.rung), [2, 3, 4], "the eve holds 15 minutes, less than a rung");
   assert.deepEqual(wontFitLines(over.left), ["Discounting: rungs 2 to 4, about 90 minutes"]);
-  assert.deepEqual(wontFitLines(unitsOf([fitEntry({ rungCount: 1, target: 1, lesson: { noteId: "x", minutes: 15 } })])), ["Discounting: the lesson and rung 1, about 25 minutes"]);
+  assert.deepEqual(wontFitLines(unitsOf([fitEntry({ rungCount: 1, target: 1, lesson: { noteId: "x", subject: "fn", depth: "Apply", minutes: 15 } })])), ["Discounting: the lesson and rung 1, about 25 minutes"]);
+});
+
+test("only the deepest needed estimate counts, even when the lesson and its skills fall on different days", () => {
+  const entries = [
+    fitEntry({ target: 1, lesson: { noteId: "fn-01", subject: "fn", depth: "Understand", minutes: 15 } }),
+    fitEntry({ entryId: 2, target: 1, lesson: { noteId: "fn-01", subject: "mt", depth: "Apply", minutes: 25 } }),
+  ];
+  const units = unitsOf(entries);
+  assert.deepEqual(units.map((u) => [u.entry.entryId, u.rung, u.minutes]), [[2, 0, 25], [1, 1, 10], [2, 1, 10]]);
+  assert.equal(fewestMinutes(units, 1), 45);
+  const days = studyDaysBefore("2026-12-06", "2026-12-09");
+  const first = fitDays(entries, days, 25, null);
+  assert.deepEqual(first.days.map((d) => d.minutes), [25, 20, 0]);
+  const kept = first.days[0]!.topics;
+  assert.deepEqual(fitDays(entries, days, 25, kept), first);
+  const after = fitDays(entries.map((e) => ({ ...e, lesson: null })), days, 25, kept);
+  assert.equal(after.days[0]?.topics[0]?.done, true);
+  assert.deepEqual(after.days[1]?.topics.map((x) => x.entryId), [1, 2]);
+});
+
+test("two skills in one course share the longer lesson estimate at equal depths", () => {
+  const shared = { noteId: "fn-01", subject: "fn", depth: "Apply" as const };
+  const units = unitsOf([
+    fitEntry({ entryId: 1, target: 1, lesson: { ...shared, minutes: 10 } }),
+    fitEntry({ entryId: 2, target: 1, lesson: { ...shared, minutes: 20 } }),
+  ]);
+  assert.deepEqual(units.map((u) => [u.entry.entryId, u.rung, u.minutes]), [[1, 0, 20], [1, 1, 10], [2, 1, 10]]);
 });
 
 test("a day's topics join the rungs of one entry, and the fewest minutes fit everything", () => {
-  const units = unitsOf([fitEntry({ lesson: { noteId: "x-01", minutes: 15 } }), fitEntry({ entryId: 2, title: "Bonds", rungCount: 2, target: 2 })]);
+  const units = unitsOf([fitEntry({ lesson: { noteId: "x-01", subject: "fn", depth: "Apply", minutes: 15 } }), fitEntry({ entryId: 2, title: "Bonds", rungCount: 2, target: 2 })]);
   const topics = topicsOf(units);
   assert.deepEqual(
     topics.map((t) => [t.kind, t.entryId, t.fromRung, t.toRung, t.minutes]),
@@ -132,7 +159,7 @@ const schedulerEntry = (over: Partial<SchedulerEntry> = {}): SchedulerEntry => (
   idea: "",
   needs: [],
   studiedBefore: false,
-  lessonNeeded: false,
+  lesson: null,
   phase: "new",
   rung: 1,
   rungs: [1, 2, 3].map((number) => ({ number, kind: "plain", items: 1, where: "in the app", first: "" })),
@@ -144,7 +171,7 @@ const schedulerEntry = (over: Partial<SchedulerEntry> = {}): SchedulerEntry => (
 const topic = (entry: number, good: number, strong: number, amazing: number, lessonMinutes: number | null = null): ScheduleAnswer["topics"][number] => ({ entry, lessonMinutes, rungMinutes: 10, good, strong, amazing, why: "It matters." });
 
 test("the scheduler's answer must list each entry once, within its ladder, never going down, with a lesson's minutes", () => {
-  const entries = [schedulerEntry(), schedulerEntry({ entryId: 2, title: "APV", lessonNeeded: true })];
+  const entries = [schedulerEntry(), schedulerEntry({ entryId: 2, title: "APV", lesson: { noteId: "fn-02", depth: "Apply", deeper: false } })];
   assert.deepEqual(scheduleProblems({ summary: "A plan.", topics: [topic(1, 1, 2, 3), topic(2, 1, 2, 3, 15)] }, entries), []);
   const problems = scheduleProblems({ summary: "A plan.", topics: [topic(1, 2, 1, 4), topic(1, 1, 1, 1), topic(9, 1, 1, 1)] }, entries).join("\n");
   assert.match(problems, /E1 amazing: rung 4 is above/);
@@ -153,6 +180,7 @@ test("the scheduler's answer must list each entry once, within its ladder, never
   assert.match(problems, /E9 is not one of the entries/);
   assert.match(problems, /E2 \(APV\) is missing/);
   assert.match(scheduleProblems({ summary: "A plan.", topics: [topic(1, 1, 2, 3), topic(2, 1, 2, 3)] }, entries).join("\n"), /E2 is marked "lesson first"/);
+  assert.match(scheduleProblems({ summary: "A plan.", topics: [topic(1, 0, 2, 3)] }, [schedulerEntry({ classDay: "2027-01-10" })]).join("\n"), /a rung at every level/);
 });
 
 test("a capstone comes after the skills it needs, and only at a level that masters them", () => {

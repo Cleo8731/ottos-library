@@ -23,7 +23,6 @@ import { buildLesson, checkLesson, lessonBlockSchema, lessonBlockSchemaWithCode,
 import { openCodeTool, withCodeRules, type CodeRuns } from "../containers/code-tool.ts";
 import { noteSection } from "../teach/prompt.ts";
 import { SKILL_HARD_RULES, SKILL_LAYOUT, SKILL_QUESTIONS } from "../teach/skill.ts";
-import { lensesOf } from "../librarian/lenses.ts";
 import { closeRows, openDifficulties } from "./difficulties.ts";
 import { lessonContextFor } from "./note-context.ts";
 import {
@@ -287,9 +286,9 @@ export async function writeReteach(deps: ProbeDeps, sessionId: number, onText?: 
   const ctx = loadConversation(deps, sessionId, causes.map((c) => c.noteId));
   if (ctx === null || causes.length === 0) return { ok: false, message: "The conversation could not be found.", outcome: "error" };
   const reteachCtx: ReteachContext = { ...ctx, causes };
-  // Whether this call gets the code tool is looked at once, before it starts (RD-60). Causes may lie in more than one subject; the first cause's subject decides.
-  const firstCause = causes[0]?.noteId ?? "";
-  const code = await openCodeTool({ db, clock, ...(deps.call?.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, lensesOf(db, firstCause)[0]?.subject ?? firstCause.slice(0, firstCause.indexOf("-")), "reteach");
+  // Whether this call gets the code tool is looked at once, before it starts (RD-60): a Practice item's own course, or every course
+  // that holds one of the causes' notes.
+  const code = await openCodeTool({ ...deps.call, db, clock }, ctx.practice?.subject ?? causes.map((c) => c.noteId), "reteach");
   const result = await runModelCall(
     { ...deps.call, db, clock },
     {

@@ -4,6 +4,8 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
 import { DockerCli } from "../src/core/containers/docker.ts";
+import { buildCheckingContainer } from "../src/core/containers/downloads.ts";
+import { dockerCodeChecking } from "../src/core/containers/code-tool.ts";
 import { containerList, containersOnlyForSubject, removeListed, removeSubjectContainers } from "../src/core/containers/list.ts";
 import { getFind, saveFind, type FinderPick } from "../src/core/containers/finder-state.ts";
 import { forgetContainer, getContainer, listContainers, recordContainer } from "../src/core/containers/store.ts";
@@ -258,6 +260,37 @@ test("removing what only one subject uses leaves the others' containers and ends
     assert.deepEqual(getContainer(study.db, BASE)?.subjects, ["LC"], "the shared base no longer lists Calculus");
     assert.deepEqual(getFind(study.db, "CD")?.references, {});
     assert.deepEqual(getFind(study.db, "LC")?.references, { python: "otto-check/lc:one" });
+  } finally {
+    study.dispose();
+  }
+});
+
+test("a matching box with a course name is shared only after the second yes and stays until the last course releases it", async () => {
+  const study = tempStudy();
+  try {
+    const { db } = study;
+    const reference = "otto-check/aa:old";
+    const recipe = { language: "python" as const, base: BASE, libraries: [SYMPY] };
+    const fake = fakeDocker({ [reference]: 10 });
+    addSubject(db, "aa", "Patterns", 1);
+    addSubject(db, "bb", "Forms", 2);
+    recordContainer(db, { reference, kind: "checking", recipe, sizeBytes: 10 }, "aa");
+    saveFind(db, "aa", { status: "ready", pick: pick(true), references: { python: reference } });
+    saveFind(db, "bb", { status: "picked", pick: pick(true) });
+    const checking = dockerCodeChecking(db, fake.runner);
+    assert.equal(await checking.laterOfferFor!("bb"), null);
+    const built = await buildCheckingContainer(fake.docker, db, { subject: "bb", ...recipe });
+    assert.ok(built.ok && built.alreadyThere && built.reference === reference);
+    assert.ok(!fake.runner.verbs().includes("build"));
+    saveFind(db, "bb", { status: "ready", references: { python: built.reference } });
+    assert.deepEqual(getContainer(db, reference)?.subjects, ["aa", "bb"]);
+    assert.deepEqual((await removeSubjectContainers(fake.docker, db, "aa")).removed, []);
+    assert.equal(await checking.laterOfferFor!("aa"), null);
+    assert.deepEqual(getFind(db, "aa")?.references, {});
+    assert.equal((await checking.laterOfferFor!("bb"))?.languages[0]?.image, reference);
+    assert.deepEqual((await containerList(db, fake.docker, "running")).rows[0]?.courses, ["Forms"]);
+    assert.deepEqual((await removeSubjectContainers(fake.docker, db, "bb")).removed, [reference]);
+    assert.deepEqual(fake.images, {});
   } finally {
     study.dispose();
   }

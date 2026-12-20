@@ -118,6 +118,19 @@
   display: none;
 }
 
+.goal-readiness {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  margin-bottom: var(--s3);
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+}
+
+.goal-readiness > span {
+  white-space: nowrap;
+}
+
 .goal-item.is-dragging,
 .subject-row.is-dragging {
   opacity: 0.45;

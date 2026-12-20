@@ -6,10 +6,12 @@ import { MIGRATIONS } from "../src/core/migrations.ts";
 import { addSubject } from "../src/core/learner.ts";
 import { libraryChange } from "../src/core/librarian/compare.ts";
 import { libraryIndex } from "../src/core/librarian/library-index.ts";
+import { Librarian } from "../src/core/librarian/librarian.ts";
 import { planProblems, proposalProblems } from "../src/core/librarian/plan.ts";
-import { conceptRows, insertMore, openMore, planRow, startedNoteIds, updateMore, updatePlan } from "../src/core/librarian/state.ts";
+import { conceptRows, insertMore, moreRows, openMore, planRow, refineFiles, refineRows, startedNoteIds, updateMore, updatePlan } from "../src/core/librarian/state.ts";
 import { studiedConceptKeys } from "../src/core/librarian/studied.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
+import { takeFile } from "../src/core/sources/files.ts";
 import type { CoursePlan, PlanConcept } from "../src/shared/courses.ts";
 import { firstRun, fixture, planFor, type Fixture } from "./helpers/librarian-fixture.ts";
 import { addSubject as insertSubject, startConcept } from "./helpers/review-fixture.ts";
@@ -41,7 +43,9 @@ test("both planners can run together and an unrelated new course leaves confirma
       entered[subject === "cd" ? 0 : 1]!.open();
       return release.wait;
     },
-    plan: (subject) => subject === "cd" ? plan(idea("wind", "Air currents")) : plan(idea("sun", "Solar heat")),
+    plan: (subject) => subject === "cd"
+      ? plan(idea("stable", "Stable sort", { terms: ["Stability", "Sorting"] }))
+      : plan(idea("heap", "Heapsort", { terms: ["Heap sort", "Sorting"] })),
   }, options);
   try {
     firstRun(f);
@@ -51,17 +55,17 @@ test("both planners can run together and an unrelated new course leaves confirma
     release.open();
     await f.librarian.idle();
     f.librarian.approve("cd");
-    assert.deepEqual(view(f).libraryChange, { courses: ["Coding"], matches: [] });
     f.librarian.approve("sd");
     await f.librarian.idle();
     assert.deepEqual(conceptRows(f.study.db).map((c) => c.noteId), ["cd-01", "sd-01"]);
+    assert.deepEqual(refineRows(f.study.db), []);
   } finally {
     release.open();
     f.dispose();
   }
 });
 
-test("a yes while the second call is in flight holds the matching plan, then comparing carries edits by key into a reuse-only course", async () => {
+test("a yes starts the comparison, keeps edits after a failure and confirms a successful retry without a second yes", async () => {
   const entered = gate();
   const release = gate();
   const ready = gate();
@@ -75,7 +79,7 @@ test("a yes while the second call is in flight holds the matching plan, then com
       entered.open();
       await release.wait;
     },
-    plan: (s) => s === "cd" ? plan(idea("merge", "Merge sort"), idea("tree", "Trees", { terms: ["Tree", "Heaps"] })) : proposed,
+    plan: (s) => s === "cd" ? plan(idea("merge", "Merge sort"), idea("tree", "Trees", { terms: ["Heaps", "Tree"] })) : proposed,
     refine: (_s, _n, prompt) => {
       instruction = prompt;
       if (fail) return "error";
@@ -93,38 +97,173 @@ test("a yes while the second call is in flight holds the matching plan, then com
     f.librarian.approve("cd");
     release.open();
     await f.librarian.idle();
-    assert.deepEqual(view(f).libraryChange?.matches.map((m) => [m.concept, m.note, m.course]), [["Mergesort", "Merge sort", "Coding"], ["Heap", "Trees", "Coding"]]);
     f.librarian.setDepth("sd", "fast", "Apply");
     f.librarian.setDropped("sd", "extra", true);
     f.librarian.setStudiedTicked("sd", "Basics", true);
     f.librarian.setConceptStudiedTicked("sd", "first", false);
     const before = planRow(f.study.db, "sd");
-    assert.throws(() => f.librarian.approve("sd"), /compare again.*Mergesort.*Merge sort.*Coding.*Heap.*Trees/);
-    assert.deepEqual(planRow(f.study.db, "sd"), before);
-    assert.deepEqual(f.librarian.comparePlan("sd", "course"), { ok: true });
+    f.librarian.approve("sd");
+    assert.equal(view(f).refine.stage, "confirming");
+    assert.throws(() => f.librarian.approve("sd"), /being confirmed/);
     await f.librarian.idle();
-    assert.equal(view(f).refine.stage, "failed");
+    assert.equal(view(f).stage, "ready");
+    assert.equal(view(f).refine.stage, "confirmation_failed");
+    assert.match(view(f).refine.note ?? "", /something odd/);
     assert.deepEqual(planRow(f.study.db, "sd"), before);
+    assert.deepEqual(conceptRows(f.study.db, "sd"), []);
     fail = false;
-    f.librarian.retryRefine("sd", "course");
+    f.librarian.approve("sd");
     await f.librarian.idle();
     assert.match(instruction, /Reuse the note, specialise it, or split it.*different idea.*same name/);
     assert.match(instruction, /Mergesort.*cd-01.*Merge sort.*Coding/);
-    const after = view(f);
-    assert.equal(after.libraryChange, null);
-    assert.deepEqual(planRow(f.study.db, "sd")?.libraryIds, ["cd-01", "cd-02"]);
-    assert.deepEqual(after.sections[0]?.concepts.map((c) => [c.key, c.kept, c.depth, c.studied]), [
-      ["fast", true, "Apply", true], ["first", true, "Understand", false], ["extra", false, "Understand", true],
-    ]);
-    assert.deepEqual(after.counts, { concepts: 2, newNotes: 0, lessons: 1, deeper: 0 });
-    assert.deepEqual(after.atYes, { total: 0, studied: 0 });
-    f.librarian.approve("sd");
-    await f.librarian.idle();
+    assert.match(instruction, /Heap.*cd-02.*Trees.*Coding/);
+    const after = planRow(f.study.db, "sd")!;
+    assert.equal(after.status, "approved");
+    assert.deepEqual(after.libraryIds, ["cd-01", "cd-02"]);
+    assert.deepEqual(after.edits.dropped, ["extra"]);
+    assert.deepEqual(conceptRows(f.study.db, "sd").map((r) => [r.key, r.depth]), [["fast", "Apply"], ["first", "Understand"]]);
     assert.deepEqual(conceptRows(f.study.db, "sd").map((r) => [r.noteId, r.status]), [["cd-01", "existing"], ["cd-02", "existing"]]);
     assert.deepEqual([...studiedConceptKeys(f.study.db, "sd")], ["fast"]);
     assert.equal(startedNoteIds(f.study.db).size, 0, "a tick on an unwritten reuse waits for its writer");
   } finally {
     release.open();
+    f.dispose();
+  }
+});
+
+const compared = (...concepts: PlanConcept[]) => ({
+  summary: "A course on garden paths.", sections: plan(...concepts).sections, forwardLinks: [], putBack: [], newReferences: [], whatChanged: "Updated the plan.",
+});
+
+test("confirmation keeps addition and passage ticks and leaves files picked for a manual refine alone", async () => {
+  const light = idea("light", "Sunlight", { passages: [{ source: "yours-01", startsWith: "Sunlight reaches", about: "Light and shade." }] });
+  const imported = {
+    summary: "Your pages cover light in gardens.", sections: plan(light).sections, forwardLinks: [], padding: [],
+    additions: [{ ...idea("shade", "Shade"), reason: "You need this to choose a site." }],
+    unsure: [{ key: "story", source: "yours-01", startsWith: "In one garden", summary: "An example of shade.", reason: "This may help you.", concept: "light" }],
+  };
+  const f = await fixture({
+    plan: () => plan(idea("sun", "Sunlight")),
+    imported: () => imported,
+    refine: () => ({ ...imported, ...compared(reuse("light", "Sunlight", "cd-01")), unsure: [] }),
+  }, options);
+  try {
+    await takeFile(f.sources, "sd", "light.md", Buffer.from("# Light\n\nSunlight reaches the path in the morning. In one garden a tree casts a shadow over the path."));
+    firstRun(f, { cd: "taught", sd: "course" });
+    f.librarian.start();
+    await f.librarian.idle();
+    f.librarian.approve("cd");
+    await f.librarian.idle();
+    f.librarian.setAdded("sd", "shade", true);
+    f.librarian.setUnsureTicked("sd", "story", true);
+    const { record } = await takeFile(f.sources, "sd", "soil.md", Buffer.from("# Soils\n\nThe texture of the soil affects how quickly water drains through it."));
+    f.librarian.pickForRefine("sd", [record.id]);
+    f.librarian.approve("sd");
+    await f.librarian.idle();
+    const after = planRow(f.study.db, "sd")!;
+    assert.equal(after.status, "approved");
+    assert.deepEqual(after.edits.added, ["shade"]);
+    assert.deepEqual(after.edits.taught, ["story"]);
+    assert.deepEqual(conceptRows(f.study.db, "sd").map((r) => [r.key, r.noteId]), [["light", "cd-01"], ["shade", "sd-01"]]);
+    assert.deepEqual(refineFiles(f.study.db, "sd"), [record.id]);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a comparison that leaves nothing to add keeps the edited plan ready and gives the reason", async () => {
+  const dropped = idea("wall", "Stone walls");
+  const f = await fixture({
+    plan: (s) => s === "cd" ? plan(idea("sun", "Sunlight")) : plan(idea("light", "Sunlight"), dropped),
+    refine: () => compared(dropped),
+  }, options);
+  try {
+    firstRun(f);
+    f.librarian.start();
+    await f.librarian.idle();
+    f.librarian.approve("cd");
+    f.librarian.setDropped("sd", "wall", true);
+    f.librarian.approve("sd");
+    await f.librarian.idle();
+    const after = view(f);
+    assert.equal(after.stage, "ready");
+    assert.equal(after.refine.stage, "confirmation_failed");
+    assert.equal(after.refine.note, "There are no concepts to add.");
+    assert.deepEqual(after.sections[0]?.concepts.map((c) => [c.key, c.dropped]), [["wall", true]]);
+    assert.equal(after.refined, null);
+    assert.deepEqual(conceptRows(f.study.db, "sd"), []);
+    f.librarian.setDropped("sd", "wall", false);
+    f.librarian.approve("sd");
+    await f.librarian.idle();
+    assert.equal(planRow(f.study.db, "sd")?.status, "approved");
+    assert.equal(view(f).refine.stage, "idle");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("another matching note arriving during confirmation leaves the plan ready without a second comparison", async () => {
+  const rain = idea("rain", "Rain");
+  const mist = idea("mist", "Mist");
+  const f = await fixture({
+    plan: (s) => s === "cd" ? plan(rain) : s === "sk" ? plan(mist) : plan(rain, mist),
+    refine: () => {
+      f.librarian.approve("sk");
+      return compared(reuse("rain", "Rain", "cd-01"), mist);
+    },
+  }, options);
+  try {
+    firstRun(f, { cd: "taught", sd: "taught", sk: "taught" });
+    f.librarian.start();
+    await f.librarian.idle();
+    f.librarian.approve("cd");
+    f.librarian.approve("sd");
+    await f.librarian.idle();
+    assert.equal(view(f).stage, "ready");
+    assert.match(view(f).refine.note ?? "", /Library changed again/);
+    assert.deepEqual(planRow(f.study.db, "sd")?.libraryIds, ["cd-01"]);
+    assert.deepEqual(conceptRows(f.study.db, "sd"), []);
+    assert.deepEqual(f.calls.filter((c) => c.startsWith("refine:")), ["refine:sd"]);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a comparison a yes started that was running when the app closed is not started again by itself: the plan waits for the yes", async () => {
+  const f = await fixture({
+    plan: () => plan(idea("rain", "Rain")),
+    refine: () => compared(reuse("rain", "Rain", "cd-01")),
+  }, options);
+  const db = f.study.db;
+  const restarted = new Librarian({ ...options, db, notes: f.notes, sources: f.sources, call: { query: f.model, tempRoot: f.study.dir }, clock: () => f.now.value });
+  try {
+    firstRun(f);
+    f.librarian.start();
+    await f.librarian.idle();
+    f.librarian.approve("cd");
+    await f.librarian.idle();
+    f.librarian.approve("sd");
+    f.librarian.stop();
+    await f.librarian.idle();
+    const pending = refineRows(db, "sd")[0]!;
+    assert.equal(pending.status, "queued");
+    assert.equal(pending.confirmOnSuccess, true);
+    db.prepare("UPDATE course_refines SET status = 'running' WHERE id = ?").run(pending.id);
+    const refinesBefore = f.calls.filter((c) => c.startsWith("refine:")).length;
+    restarted.start();
+    await restarted.idle();
+    assert.equal(planRow(db, "sd")?.status, "ready");
+    assert.equal(f.calls.filter((c) => c.startsWith("refine:")).length, refinesBefore, "no comparison started by itself");
+    const stopped = refineRows(db, "sd")[0]!;
+    assert.equal(stopped.status, "failed");
+    assert.match(stopped.note ?? "", /Please confirm the plan again/);
+    restarted.approve("sd");
+    await restarted.idle();
+    assert.equal(planRow(db, "sd")?.status, "approved");
+    assert.deepEqual(conceptRows(db, "sd").map((r) => r.noteId), ["cd-01"]);
+    assert.deepEqual(refineRows(db, "sd").map((r) => r.status), ["dismissed", "done"]);
+  } finally {
+    restarted.stop();
     f.dispose();
   }
 });
@@ -156,25 +295,53 @@ test("the planner checks two keys for one note, reuse alongside a split, matchin
   }
 });
 
-test("unknown snapshots compare every term on both sides, including the general note in a split", () => {
+test("unknown snapshots compare only titles and main terms, including the general note in a split", () => {
   const db = openDbFile(":memory:", MIGRATIONS.filter((m) => m.version < 60));
   try {
     insertSubject(db, "sd");
     db.prepare("INSERT INTO course_plans (subject_code, status) VALUES ('sd', 'ready')").run();
+    db.prepare("INSERT INTO course_refines (subject_code, target, text, sources, status, requested_at) VALUES ('sd', 'plan', '', '[]', 'queued', 'x')").run();
     const id = insertMore(db, "sd", []);
     migrate(db, MIGRATIONS);
+    assert.equal(refineRows(db, "sd")[0]?.confirmOnSuccess, false, "a comparison without a yes cannot approve a course");
     assert.equal(planRow(db, "sd")?.libraryIds, null);
     assert.equal(openMore(db, "sd")?.libraryIds, null);
     updateMore(db, id, { libraryIds: ["cd-01"] });
     assert.deepEqual(openMore(db, "sd")?.libraryIds, ["cd-01"]);
-    const matches = libraryChange(db, [{ id: "cd-01", title: "Crystals", terms: ["system", "Star shapes"] }], null, [
-      reuse("known", "Crystals", "cd-01"),
-      idea("new", "Symmetry", { terms: ["Symmetry", "STAR-shape!"] }),
-      idea("general", "Crystal", { splitFrom: "cd-02" }),
+    const matches = libraryChange(db, [{ id: "cd-01", title: "Stable sort", terms: ["Stability", "Sorting"] }], null, [
+      reuse("known", "Stable sort", "cd-01"),
+      idea("heap", "Heapsort", { terms: ["Heap sort", "Sorting"] }),
+      idea("later", "Sorting"),
+      idea("secondary", "Other", { terms: ["Other", "Stability"] }),
+      idea("main", "Merge order", { terms: ["Stability"] }),
+      idea("general", "Stable sorts", { splitFrom: "cd-02" }),
     ]);
-    assert.deepEqual(matches?.matches.map((m) => m.key), ["new", "general"]);
+    assert.deepEqual(matches.map((m) => m.key), ["main", "general"]);
   } finally {
     db.close();
+  }
+});
+
+test("a saved plan shows only repairs, even when its saved report includes name comparisons", async () => {
+  const f = await fixture({}, options);
+  try {
+    firstRun(f, { sd: "taught" });
+    const warnings = [
+      '"Rain" shares a name with "Rain" (cd-01) in your Library. It remains a new concept.',
+      '"Rain" (rain) and "Rainfall" (rainfall) have a matching title or main term. If they are different ideas, give each a distinct title and main term.',
+    ];
+    updatePlan(f.study.db, "sd", {
+      status: "ready", plan: plan(idea("rain", "Rain"), idea("rainfall", "Rainfall")),
+      repairs: { problems: warnings, fixed: ["rain", "rainfall"] },
+    });
+    assert.equal(view(f).repairs, null);
+    assert.equal(view(f).sections[0]?.concepts.some((c) => c.fixed), false);
+    const repair = '"Rain" listed itself under Study first. The app removed the link.';
+    updatePlan(f.study.db, "sd", { repairs: { problems: [repair, ...warnings], fixed: ["rain"] } });
+    assert.deepEqual(view(f).repairs, [repair]);
+    assert.equal(view(f).sections[0]?.concepts[0]?.fixed, true);
+  } finally {
+    f.dispose();
   }
 });
 
@@ -188,11 +355,10 @@ test("Plan again takes a fresh index and a failed transaction leaves the whole p
     await f.librarian.idle();
     f.librarian.approve("cd");
     await f.librarian.idle();
-    assert.equal(view(f).libraryChange?.matches.length, 1);
+    assert.deepEqual(planRow(f.study.db, "sd")?.libraryIds, []);
     f.librarian.planAgain("sd");
     await f.librarian.idle();
     assert.deepEqual(planRow(f.study.db, "sd")?.libraryIds, ["cd-01"]);
-    assert.equal(view(f).libraryChange, null);
     f.librarian.setDepth("sd", "fog", "Apply");
     f.librarian.setStudiedTicked("sd", "Basics", true);
     const db = f.study.db;
@@ -226,22 +392,15 @@ test("the yes checks only the effective plan and refuses an invalid proposal wit
     const split = idea("general", "General maps", { splitFrom: "cd-01" });
     const addition = { ...idea("add", "Hash-map"), reason: "A missing prerequisite." };
     updatePlan(db, "sd", { plan: { ...plan(shared, other, split), additions: [addition] } });
-    f.librarian.setSplit("sd", "general", false);
-    assert.equal(view(f).libraryChange?.matches.length, 0);
     const before = planRow(db, "sd");
     assert.throws(() => f.librarian.approve("sd"), /Maps.*Lookup/);
     assert.deepEqual(planRow(db, "sd"), before);
     assert.deepEqual(conceptRows(db, "sd"), []);
     f.librarian.setDropped("sd", "again", true);
-    f.librarian.setSplit("sd", "general", true);
     assert.throws(() => f.librarian.approve("sd"), /Maps.*General maps/);
-    // Unticked, the split reuses the older note, which "Maps" already reuses.
-    f.librarian.setSplit("sd", "general", false);
-    assert.throws(() => f.librarian.approve("sd"), /Maps.*General maps.*same note/);
     f.librarian.setDropped("sd", "general", true);
     f.librarian.setAdded("sd", "add", true);
-    assert.deepEqual(view(f).libraryChange?.matches.map((m) => m.key), ["add"]);
-    assert.throws(() => f.librarian.approve("sd"), /Hash-map.*Hash map/);
+    assert.equal(view(f).counts?.newNotes, 1);
     f.librarian.setAdded("sd", "add", false);
     assert.deepEqual(view(f).counts, { concepts: 1, newNotes: 0, lessons: 1, deeper: 0 });
     f.librarian.approve("sd");
@@ -253,7 +412,7 @@ test("the yes checks only the effective plan and refuses an invalid proposal wit
 });
 
 test("a later reuse-only plan compares again after another approval and applies only its own study choices", async () => {
-  const later = { summary: "More ideas for the same chapter.", sections: [{ title: "Basics", concepts: [idea("cloud", "Storm clouds")] }] };
+  const later = { summary: "More ideas for the same chapter.", sections: [{ title: "Basics", concepts: [idea("cloud", "Storm clouds"), idea("frost", "Frost")] }] };
   const f = await fixture({
     plan: (s) => s === "cd" ? plan(idea("water", "Water"), idea("rain", "Rain")) : plan(idea("skies", "Storm cloud"), idea("ice", "Ice")),
     more: () => later,
@@ -277,20 +436,16 @@ test("a later reuse-only plan compares again after another approval and applies 
     f.librarian.setStudiedTicked("cd", "Basics", false, "more");
     f.librarian.approve("sd");
     await f.librarian.idle();
-    assert.equal(view(f, "cd").more?.libraryChange?.matches[0]?.note, "Storm cloud");
-    assert.throws(() => f.librarian.approve("cd", "more"), /Storm clouds.*Storm cloud/);
-    assert.deepEqual(f.librarian.comparePlan("cd", "more"), { ok: true });
-    await f.librarian.idle();
-    assert.deepEqual(openMore(db, "cd")?.libraryIds, ["cd-01", "cd-02", "sd-01", "sd-02"]);
     f.librarian.setConceptStudiedTicked("cd", "frost", true, "more");
     const more = view(f, "cd").more!;
     assert.deepEqual(more.sections[0]?.concepts.map((c) => c.studied), [false, true]);
-    assert.deepEqual(more.counts, { concepts: 2, newNotes: 0, lessons: 1, deeper: 0 });
-    assert.deepEqual(more.atYes, { total: 0, studied: 0 });
     f.calls.length = 0;
     f.librarian.approve("cd", "more");
+    assert.equal(view(f, "cd").more?.refine.stage, "confirming");
     await f.librarian.idle();
-    assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.calls, ["refine:cd"]);
+    assert.equal(openMore(db, "cd"), null);
+    assert.deepEqual(moreRows(db, "cd")[0]?.libraryIds, ["cd-01", "cd-02", "sd-01", "sd-02"]);
     assert.deepEqual([...studiedConceptKeys(db, "cd")], ["water", "frost"]);
     assert.deepEqual([...startedNoteIds(db)].sort(), ["cd-01", "sd-02"]);
   } finally {

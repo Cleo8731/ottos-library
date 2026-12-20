@@ -103,8 +103,8 @@ export class Materials {
 
   /** The course's own file by its id, or null when it is not one. */
   private file(subject: string, sourceId: string): SourceRecord | null {
-    const record = this.o.sources.record(sourceId);
-    return record !== null && record.kind === "yours" && record.subjects.includes(subject) ? record : null;
+    const record = this.o.sources.record(sourceId, subject);
+    return record?.kind === "yours" ? record : null;
   }
 
   /** True until the course's first plan has read its files: the planner then sorts them in its own call. */

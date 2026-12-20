@@ -132,21 +132,16 @@ test("the yes page is tabs over one box: every skill with its menu by section, t
   }
 });
 
-test("the Skills table gives each proposed match and all matches a choice of progress", async () => {
+test("the Skills table offers recipe changes without a progress choice", async () => {
   const rig = await practiceRig();
   try {
     rig.planner.setUp("cd");
     await rig.planner.idle();
     const practice = view(rig);
-    const [a, b] = practice.yes!.skills;
-    a!.same = { course: "Trail maps", share: true, blocked: false };
-    b!.same = { course: "Trail maps", share: false, blocked: false };
     const page = r.html(createElement(PracticeCard, { practice }));
-    assert.match(page, />Same as in Trail maps</);
-    assert.match(page, /Use the same progress as in Trail maps for Binary search" checked/);
-    assert.match(page, /Use the same progress for all matching skills" aria-checked="mixed"/);
+    assert.doesNotMatch(page, /Shared progress|Same as in|Separate progress/);
     assert.match(page, /How Two pointers is practised/);
-    assert.doesNotMatch(page, /How Binary search is practised/);
+    assert.match(page, /How Binary search is practised/);
   } finally {
     rig.dispose();
   }

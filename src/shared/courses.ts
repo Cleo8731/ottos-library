@@ -184,8 +184,6 @@ export interface PlanEdits {
   added: string[];
   /** The keys of the unsure passages the user ticked; the others are left out. */
   taught: string[];
-  /** The keys of the split concepts (`splitFrom`) the user unticked: the split is not made, and the old note is used as it is. Absent when none. */
-  unsplit?: string[] | undefined;
   /** The user's "Studied before" ticks on the yes page, by section title, where they chose; the planner's own marks stand for the rest. */
   studied?: Record<string, boolean> | undefined;
   /** The user's ticks on single concepts, by key. A concept with none follows its section. Ticking a section clears those of its concepts. */
@@ -237,8 +235,6 @@ export interface ConceptView {
   depth: Depth;
   depthReason: string;
   dropped: boolean;
-  /** Present in the effective proposal after drops and split choices. */
-  kept: boolean;
   /** Whether the concept is ticked "Studied before": the user's tick on it, else its section's. */
   studied: boolean;
   /** The note the Library already has for it, or null. */
@@ -254,8 +250,6 @@ export interface ConceptView {
   fromPages: string[];
   /** Why the idea matters in this course (the course's lens); null for a plan made before lenses. */
   whyHere: string | null;
-  /** For a concept split out of an older note: that note's id and whether the user's tick box for the split is ticked; null otherwise. */
-  split: { from: string; ticked: boolean } | null;
   /** What the latest refine did to it: "new" or "changed"; null when it left it alone. */
   mark: ConceptMark | null;
   /** True when the app repaired this concept after the planner's answer failed its checks. */
@@ -283,19 +277,6 @@ export interface AdditionView {
   mark: ConceptMark | null;
   /** True when the app repaired this addition after the planner's answer failed its checks. */
   fixed: boolean;
-}
-
-/** A split on the yes page (SN-8): a general note the app will write from an older note, with one tick box, ticked to start. */
-export interface SplitView {
-  /** The key of the general concept in the plan: what the tick box is sent with. */
-  key: string;
-  /** The general concept's title. */
-  title: string;
-  /** The older note's id and title, and every course still holding it. */
-  fromId: string;
-  fromTitle: string;
-  fromCourses: string[];
-  ticked: boolean;
 }
 
 /** An unsure passage on the yes page: unticked until the user ticks it. */
@@ -372,6 +353,26 @@ export interface QueueItemView {
   urgent: boolean;
 }
 
+/** The state of the note itself. A reuse without an outstanding writer has its text already. */
+export function writingStatus(item: QueueItemView): QueueStatus {
+  return item.status === "existing" ? item.sharedStatus ?? "done" : item.status;
+}
+
+/** Count a course's notes in four separate groups. Only notes the writer has started are being written. */
+export function writingCounts(course: Pick<SubjectCourse, "queue">) {
+  const counts = { total: 0, written: 0, writing: 0, notWritten: 0, failed: 0 };
+  for (const item of course.queue) {
+    const status = writingStatus(item);
+    if (status === "dropped") continue;
+    counts.total++;
+    if (status === "done") counts.written++;
+    else if (status === "writing") counts.writing++;
+    else if (status === "failed") counts.failed++;
+    else counts.notWritten++;
+  }
+  return counts;
+}
+
 /** Where the plan for pages added later stands. "nothing": the pages bring no new concept, which Home says in one line. */
 export type MoreStage = "queued" | "planning" | "ready" | "failed" | "nothing";
 
@@ -396,9 +397,9 @@ export interface RefineFile {
 }
 
 export interface RefineView {
-  /** "refining" while the planner works on a refine (the plan shown is still the old one); "failed" when it did not work out. */
-  stage: "idle" | "refining" | "failed";
-  /** Plain words: why a refine failed, or (while "refining") that it waits for the user's Claude usage to come down. */
+  /** The plan stays editable while a refine or a confirmation runs. A failure belongs to the action that started it. */
+  stage: "idle" | "refining" | "failed" | "confirming" | "confirmation_failed";
+  /** Why the action failed or what is holding it up. */
   note: string | null;
   /** Why a refine cannot be started now, in plain words; null when it can. */
   blocked: string | null;
@@ -441,11 +442,6 @@ export interface PlanCounts {
   deeper: number;
 }
 
-export interface LibraryChange {
-  courses: string[];
-  matches: { key: string; concept: string; id: string; note: string; course: string }[];
-}
-
 export interface PlanPartView {
   /** The plan's summary line. */
   summary: string | null;
@@ -456,8 +452,6 @@ export interface PlanPartView {
   additions: AdditionView[];
   /** The passages of the user's files the planner is unsure about ("Not sure: teach these?"); empty when none. */
   unsure: UnsureView[];
-  /** The notes the plan would split in two (a general note and a trimmed older one); empty when none. */
-  splits: SplitView[];
   /** What the latest refine did (its one line, and the concepts it dropped); null when the plan was not refined. */
   refined: { summary: string; dropped: string[] } | null;
   /** What the app repaired in the planner's answer, as plain sentences; null when the answer passed as it was. */
@@ -465,7 +459,6 @@ export interface PlanPartView {
   /** What the yes sets writing at once; null when no plan waits for its yes. */
   atYes: AtYesView | null;
   counts: PlanCounts | null;
-  libraryChange: LibraryChange | null;
   refine: RefineView;
 }
 

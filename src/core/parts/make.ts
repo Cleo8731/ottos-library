@@ -24,6 +24,7 @@ import { FIGURE_COLOURS, FIGURE_DRAWING_PACKAGES, FIGURE_MATHS_PACKAGES, FIGURE_
 import { GROWN_UNITS_PER_POINT } from "../../shared/ink.ts";
 import { partSetProblems, type PartDef, type PartPoint, type PartSet } from "../../shared/part-sets.ts";
 import { partsSheet } from "./sheet.ts";
+import type { NewPartSet, PartSetRequest } from "./store.ts";
 
 /** The job whose model, effort and time limit the parts maker uses: its own, "Parts for drawings" in Settings. */
 export const PARTS_JOB = "parts_maker";
@@ -73,10 +74,9 @@ What the app gives you (do not load or define these again)
 - The colour ink is black; use it, black or white only.
 
 What you return
-- name: the set's name, the kind of drawing in a few words starting with a capital ("Circuit symbols", "Chess board and pieces").
 - loading, and parts in the order a learner would look for them, the most used first.
 - No \documentclass, \input or \include, and no reading or writing of files.
-- If the kind of drawing has no standard symbols a set could hold (a free sketch, a graph of a function), give no parts and say so in problem.`;
+- If the kind of drawing has no standard symbols a set could hold (a free sketch), give no parts and say so in problem. A plot can have axes and point markers, never the curve the learner has to find.`;
 
 const POINT_NAME = /^[^\s"][^"\n]{0,23}$/;
 
@@ -97,7 +97,6 @@ const partSchema = z.object({
 });
 
 const setSchema = z.object({
-  name: z.string().min(1).max(60).describe("The set's name: the kind of drawing in a few words, starting with a capital."),
   loading: z.array(z.string()).describe("The \\usepackage, \\usetikzlibrary or \\usepgfplotslibrary lines the set needs beyond what the app gives; usually empty."),
   parts: z.array(partSchema).describe("The parts, the most used first."),
   problem: z.string().optional().describe("Only when the kind of drawing has no standard symbols a set could hold: why. Otherwise leave this out."),
@@ -165,7 +164,7 @@ function partTextProblems(loading: readonly string[], part: MadePart): string[] 
 }
 
 export type MakeResult =
-  | { ok: true; set: Omit<PartSet, "id">; source: PartSource; author: AuthorTag; /** True when the look call changed the first set. */ mended: boolean }
+  | { ok: true; set: NewPartSet; source: PartSource; author: AuthorTag; /** True when the look call changed the first set. */ mended: boolean }
   /**
    * Why there is no set. "unavailable": the drawing tools could not run. "outage": the provider is out of reach or over its limit.
    * "passing": a failure that may pass (a dropped connection). "failed": the maker could not make it; `text` says why.
@@ -253,13 +252,14 @@ const SHEET_WORDS = "The picture attached is a sheet of its parts, each at its s
  * Makes a set of parts for a kind of drawing: the make call, then the look call. A set that passed its checks is kept even when the look
  * call fails. `mustHold` names parts a problem's writer said it needs, which the set is to hold among the rest.
  */
-export async function makePartSet(deps: MakeDeps, kind: string, mustHold: readonly string[] = []): Promise<MakeResult> {
+export async function makePartSet(deps: MakeDeps, request: PartSetRequest, mustHold: readonly string[] = []): Promise<MakeResult> {
+  const { name, kind } = request;
   const builder = partBuilder(deps.compiler);
   /** The set as the pad keeps it, or what is wrong with it. */
-  const built = async (made: Omit<MadeSet, "problem">): Promise<{ set: Omit<PartSet, "id"> } | { problems: string[] }> => {
+  const built = async (made: Omit<MadeSet, "problem">): Promise<{ set: NewPartSet } | { problems: string[] }> => {
     const result = await builder.build(made.loading, made.parts);
     if ("problems" in result) return result;
-    const set = { name: made.name.trim(), parts: result.parts };
+    const set = { name: name.trim(), kind: kind.trim(), parts: result.parts };
     const problems = partSetProblems({ id: "set", ...set });
     return problems.length > 0 ? { problems } : { set };
   };
@@ -270,7 +270,7 @@ export async function makePartSet(deps: MakeDeps, kind: string, mustHold: readon
   };
 
   const asked = mustHold.length === 0 ? "" : `\n\nAmong the rest, the set must hold these parts, which a problem needs: ${mustHold.map((n) => `"${n}"`).join(", ")}.`;
-  const prompt = `The kind of drawing: ${kind.trim()}${asked}\n\nMake the set of parts for it.`;
+  const prompt = `The kind of drawing: ${kind.trim()}\nThe set's name: ${name.trim()}${asked}\n\nMake the set of parts for this kind of drawing.`;
   const made = await runModelCall(deps.call, {
     job: PARTS_JOB,
     system: PARTS_SYSTEM,
@@ -290,7 +290,7 @@ export async function makePartSet(deps: MakeDeps, kind: string, mustHold: readon
   const looked = await runModelCall(deps.call, {
     job: PARTS_JOB,
     system: PARTS_SYSTEM,
-    prompt: `You made this set of parts earlier. ${SHEET_WORDS}\n\n${prompt}\n\nYour set:\n${JSON.stringify({ name: made.value.name, loading: made.value.loading, parts: made.value.parts })}\n\nLook at each part as the learner will see it. Check that it looks as the field's printed diagrams draw it and can be told apart from the others; that nothing is cut off at its frame; that each red dot sits exactly where a line should join, at the end of a lead; that each blue dot is at the centre of its place, under the right name; and that the set holds what an ordinary drawing of this kind needs. If the set is right, keep it. Otherwise give the corrected set, whole.`,
+    prompt: `You made this set of parts earlier. ${SHEET_WORDS}\n\n${prompt}\n\nYour set:\n${JSON.stringify({ name, loading: made.value.loading, parts: made.value.parts })}\n\nLook at each part as the learner will see it. Check that it looks as the field's printed diagrams draw it and can be told apart from the others; that nothing is cut off at its frame; that each red dot sits exactly where a line should join, at the end of a lead; that each blue dot is at the centre of its place, under the right name; and that the set holds what an ordinary drawing of this kind needs. If the set is right, keep it. Otherwise give the corrected set, whole.`,
     shape: defineShape({
       name: "give_verdict",
       description: "Say whether the set is right, and give the corrected set when it is not.",
@@ -353,7 +353,7 @@ function partAsMade(part: PartDef, tikz: string | undefined): Record<string, unk
  * are; the maker gives only the new parts, drawn as the set's own, and the order of the whole set. Null source: a set kept before sources
  * were, whose parts the maker sees only on the sheet.
  */
-export async function growPartSet(deps: MakeDeps, set: PartSet, source: PartSource | null, wanted: readonly string[]): Promise<GrowResult> {
+export async function growPartSet(deps: MakeDeps, set: PartSet & PartSetRequest, source: PartSource | null, wanted: readonly string[]): Promise<GrowResult> {
   const builder = partBuilder(deps.compiler);
   const ids = new Set(set.parts.map((p) => p.id));
   const names = new Set(set.parts.map((p) => p.name.trim().toLowerCase()));
@@ -390,7 +390,7 @@ export async function growPartSet(deps: MakeDeps, set: PartSet, source: PartSour
   const asked = wanted.map((n) => `"${n}"`).join(", ");
   const kept = JSON.stringify(set.parts.map((p) => partAsMade(p, source?.tikz[p.id])));
   const loadingLine = source === null ? "Its loading lines were not kept: give any your new parts need." : `Its loading lines: ${source.loading.length === 0 ? "none" : JSON.stringify(source.loading)}.`;
-  const prompt = `The kind of drawing: ${set.name}\n\nThe app keeps this set of parts for it, and every problem of the kind draws with it. ${SHEET_WORDS}\n${loadingLine}\nIts parts, in their order${set.parts.some((p) => source?.tikz[p.id] === undefined) ? " (a part given with no tikz was kept without it: see it on the sheet)" : ""}:\n${kept}\n\nA problem needs parts the set lacks: ${asked}.\n\nAdd them. Draw each new part as the set's own are drawn: at the size the set's parts of that kind have (a new piece as large as the pieces there), with the same lines and style, the same way of naming points and places, and with the same package where the set draws with one. With them, add the other parts of their family that the set lacks (asked for a white queen, add the black queen too, and any other chess piece the set lacks): the learner then chooses among the field's parts, and the new parts never point to one answer. Leave out a part asked for that the set already holds under another name, and say so in reason.\nThe parts already in the set stay exactly as they are: never change, rename or take away one, and give a new part an id and a name the set does not use.\nThen give order: every part's id once, the set's and the new ones, in the order a learner looks for them, the most used first, related parts together (a new piece among the pieces, a new note value beside the other notes). You may move the set's own parts too.`;
+  const prompt = `The kind of drawing: ${set.kind}\nThe set's name: ${set.name}\n\nThe app keeps this set of parts for it, and every problem of the kind draws with it. ${SHEET_WORDS}\n${loadingLine}\nIts parts, in their order${set.parts.some((p) => source?.tikz[p.id] === undefined) ? " (a part given with no tikz was kept without it: see it on the sheet)" : ""}:\n${kept}\n\nA problem needs parts the set lacks: ${asked}.\n\nAdd them. Draw each new part as the set's own are drawn: at the size the set's parts of that kind have (a new piece as large as the pieces there), with the same lines and style, the same way of naming points and places, and with the same package where the set draws with one. With them, add the other parts of their family that the set lacks (asked for a white queen, add the black queen too, and any other chess piece the set lacks): the learner then chooses among the field's parts, and the new parts never point to one answer. Leave out a part asked for that the set already holds under another name, and say so in reason.\nThe parts already in the set stay exactly as they are: never change, rename or take away one, and give a new part an id and a name the set does not use.\nThen give order: every part's id once, the set's and the new ones, in the order a learner looks for them, the most used first, related parts together (a new piece among the pieces, a new note value beside the other notes). You may move the set's own parts too.`;
   const sheetBefore = await partsSheet(set);
   const grown = await runModelCall(deps.call, {
     job: PARTS_JOB,

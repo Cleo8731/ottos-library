@@ -436,9 +436,6 @@ export function carriedEdits(edits: PlanEdits, plan: CoursePlan, putBack: readon
   const all = new Set(entries(plan).map((c) => c.key));
   const additions = new Set((plan.additions ?? []).map((a) => a.key));
   const unsure = new Set((plan.unsure ?? []).map((u) => u.key));
-  // A split the user unticked stays unticked while its concept is still a split of the plan.
-  const splits = new Set(conceptsOf(plan).filter((c) => (c.splitFrom ?? null) !== null).map((c) => c.key));
-  const unsplit = (edits.unsplit ?? []).filter((k) => splits.has(k));
   // A "Studied before" tick the user set stays while the refined plan still has a section of that title.
   const titles = new Set(plan.sections.map((s) => s.title));
   const studied = Object.fromEntries(Object.entries(edits.studied ?? {}).filter(([title]) => titles.has(title)));
@@ -458,7 +455,6 @@ export function carriedEdits(edits: PlanEdits, plan: CoursePlan, putBack: readon
     dropped: edits.dropped.filter((k) => concepts.has(k) && !putBack.includes(k)),
     added: edits.added.filter((k) => additions.has(k)),
     taught: edits.taught.filter((k) => unsure.has(k)),
-    ...(unsplit.length === 0 ? {} : { unsplit }),
     ...(Object.keys(studied).length === 0 ? {} : { studied }),
     ...(Object.keys(studiedConcepts).length === 0 ? {} : { studiedConcepts }),
   };

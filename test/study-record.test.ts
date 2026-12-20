@@ -22,6 +22,7 @@ import { EXPORT_MANIFEST, newestKnownSchema, type ExportManifest } from "../src/
 import { StudyRecordTransfer, suggestedExportName, type TransferDeps } from "../src/core/study-record/transfer.ts";
 import { windowsTarPath } from "../src/core/study-record/zip.ts";
 import { isResetConfirmation } from "../src/shared/study-record.ts";
+import { fillSharedRecord, sharedRecord } from "./helpers/shared-record.ts";
 
 const TAR = windowsTarPath();
 const skip = existsSync(TAR) ? false : "needs Windows' tar.exe";
@@ -195,6 +196,32 @@ test("export then import brings the whole record back: database, notes with thei
     } catch {
       /* already closed */
     }
+    a.remove();
+  }
+});
+
+test("moving a shared study record keeps the courses' decisions, the pending lesson and one ladder with its history", { skip }, async () => {
+  const a = area();
+  const from = openStudyDb({ [STUDY_DIR_ENV]: a.a });
+  const target = { [STUDY_DIR_ENV]: a.b };
+  const old = openStudyDb(target);
+  try {
+    await fillSharedRecord(from, a.a);
+    const before = await sharedRecord(from, a.a);
+    const zip = join(a.zips, "shared.zip");
+    assert.equal((await transferFor(a, a.a, { save: zip }).transfer.exportRecord()).state, "done");
+    const { transfer } = transferFor(a, a.b, { open: zip, stop: () => old.close() });
+    assert.equal((await transfer.chooseImport()).state, "ready");
+    assert.equal((await transfer.replace()).state, "restarting");
+    const imported = openStudyDb(target);
+    try {
+      assert.deepEqual(await sharedRecord(imported, a.b), before);
+    } finally {
+      imported.close();
+    }
+  } finally {
+    from.close();
+    if (old.isOpen) old.close();
     a.remove();
   }
 });

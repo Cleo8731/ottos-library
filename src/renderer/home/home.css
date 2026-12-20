@@ -398,7 +398,12 @@
   font-weight: 600;
 }
 
-.progress-figure {
+.progress-line .goal-remaining {
+  grid-column: 1 / -1;
+}
+
+.progress-line .goal-remaining,
+.progress-line .progress-figure {
   color: var(--ink-2);
   font-size: var(--fs-1);
   white-space: nowrap;

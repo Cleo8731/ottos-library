@@ -314,12 +314,12 @@ export function saveSource(db: StudyDb, subject: string, source: PlanSource, tic
   const existing = sourcesOf(db, subject).find((s) => normalizeUrl(s.url) === wanted);
   const checks = source.checksAnswers ? 1 : 0;
   if (existing !== undefined) {
-    db.prepare("UPDATE practice_sources SET title = ?, offers = ?, checks_answers = ?, account = ?, can_read = ?, ticked = ? WHERE id = ?").run(source.title, source.offers, checks, source.account, source.canRead, ticked ? 1 : 0, existing.id);
+    db.prepare("UPDATE practice_sources SET site = ?, title = ?, offers = ?, checks_answers = ?, account = ?, can_read = ?, ticked = ? WHERE id = ?").run(wanted, source.title, source.offers, checks, source.account, source.canRead, ticked ? 1 : 0, existing.id);
     return existing.id;
   }
   const r = db
-    .prepare("INSERT INTO practice_sources (subject_code, origin, kind, url, title, offers, checks_answers, account, can_read, ticked, added_at) VALUES (?, 'found', 'link', ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(subject, source.url.trim(), source.title, source.offers, checks, source.account, source.canRead, ticked ? 1 : 0, timestamp(clock()));
+    .prepare("INSERT INTO practice_sources (subject_code, origin, kind, site, url, title, offers, checks_answers, account, can_read, ticked, added_at) VALUES (?, 'found', 'link', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(subject, wanted, source.url.trim(), source.title, source.offers, checks, source.account, source.canRead, ticked ? 1 : 0, timestamp(clock()));
   return Number(r.lastInsertRowid);
 }
 
@@ -386,37 +386,82 @@ const bankFromRaw = (r: RawBank): BankRow => ({
   brokenReason: r.broken_reason,
 });
 
+// Model calls use a short Library-wide key. The problem's skills and other
+// prerequisites are independent of each course's concept keys.
 export function bankOf(db: StudyDb, subject: string): BankRow[] {
-  return (db.prepare("SELECT * FROM practice_bank WHERE subject_code = ? ORDER BY id").all(subject) as unknown as RawBank[]).map(bankFromRaw);
+  const rows = db.prepare(`SELECT b.*, (
+      SELECT json_group_array(DISTINCT c.key) FROM practice_problem_notes n
+      JOIN plan_concepts c ON c.note_id = n.note_id AND c.status <> 'dropped'
+      WHERE n.problem_id = b.id AND c.subject_code = ?) AS skills
+    FROM practice_bank b WHERE b.subject_code = ? OR b.id IN (
+      SELECT p.problem_id FROM practice_problem_sources p JOIN practice_sources s ON s.id = p.source_id
+        LEFT JOIN practice_files f ON f.source_id = s.id WHERE COALESCE(f.subject_code, s.subject_code) = ?
+      UNION SELECT problem_id FROM practice_available_problems WHERE subject_code = ?
+      UNION SELECT p.problem_id FROM practice_problem_skills p JOIN practice_holds h ON h.entry_id = p.entry_id WHERE h.subject_code = ?
+    ) ORDER BY b.id`).all(subject, subject, subject, subject, subject);
+  return (rows as unknown as RawBank[]).map(bankFromRaw);
 }
 
-/** Writes a problem the planner found into the bank, by its key; a problem already there keeps its text, solution and any broken mark. */
-export function saveBankProblem(db: StudyDb, subject: string, p: PlanBankProblem, sourceId: number | null, clock: Clock = systemClock): void {
-  db.prepare(
-    `INSERT INTO practice_bank (subject_code, key, origin, source_id, title, url, summary, skills, difficulty, needs_figure, added_at)
-     VALUES (?, ?, 'plan', ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (subject_code, key) DO UPDATE SET source_id = excluded.source_id, title = excluded.title, url = excluded.url, summary = excluded.summary,
-       skills = excluded.skills, difficulty = excluded.difficulty, needs_figure = excluded.needs_figure`,
-  ).run(subject, p.key, sourceId, p.title, p.url, p.summary, JSON.stringify(p.skills), p.difficulty, p.needsFigure ? 1 : 0, timestamp(clock()));
-}
-
-/** The bank row for an outside problem a ladder names, made when it is not there yet; returns its key. The key comes from the address. */
-export function saveLadderProblem(db: StudyDb, subject: string, name: string, url: string, clock: Clock = systemClock): string {
-  const wanted = normalizeUrl(url) ?? url;
-  const known = bankOf(db, subject).find((b) => b.url !== null && (normalizeUrl(b.url) ?? b.url) === wanted);
-  if (known !== undefined) return known.key;
-  const key = `outside-${bankOf(db, subject).length + 1}-${[...wanted].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36)}`;
-  db.prepare("INSERT INTO practice_bank (subject_code, key, origin, title, url, added_at) VALUES (?, ?, 'ladder', ?, ?, ?)").run(subject, key, name, url, timestamp(clock()));
+export function freeProblemKey(db: StudyDb, wanted: string): string {
+  const used = db.prepare("SELECT 1 FROM practice_bank WHERE key = ?");
+  let key = wanted;
+  for (let n = 2; used.get(key); n++) key = wanted + "-" + n;
   return key;
 }
 
-/** The bank row of the problem an item is: the bank problem its spec names, else the outside problem with the same address; null when it has none. */
+export function linkProblem(db: StudyDb, id: number, subject: string, keys: readonly string[], sourceId: number | null): void {
+  if (sourceId !== null) db.prepare("INSERT OR IGNORE INTO practice_problem_sources VALUES (?, ?)").run(id, sourceId);
+  for (const key of keys) {
+    db.prepare("INSERT OR IGNORE INTO practice_problem_notes SELECT ?, note_id FROM plan_concepts WHERE subject_code = ? AND key = ?").run(id, subject, key);
+    db.prepare("INSERT OR IGNORE INTO practice_problem_skills SELECT ?, entry_id FROM practice_holds WHERE subject_code = ? AND key = ?").run(id, subject, key);
+  }
+}
+
+/** Files may be read before approval, when the course has notes but no skills. */
+export function linkFileSkills(db: StudyDb, subject: string): void {
+  db.prepare(`INSERT OR IGNORE INTO practice_problem_skills
+    SELECT b.id, h.entry_id FROM practice_files f JOIN practice_bank b ON b.source_id = f.source_id
+    JOIN practice_problem_notes n ON n.problem_id = b.id JOIN practice_entries e ON e.note_id = n.note_id
+    JOIN practice_holds h ON h.entry_id = e.id AND h.subject_code = f.subject_code WHERE f.subject_code = ?`).run(subject);
+}
+
+export function saveBankProblem(db: StudyDb, subject: string, p: PlanBankProblem, sourceId: number | null, clock: Clock = systemClock): number {
+  const address = normalizeUrl(p.url) ?? p.url;
+  const existing = db.prepare("SELECT id FROM practice_bank WHERE address = ?").get(address);
+  const id = existing ? Number(existing.id) : Number(db.prepare(
+    `INSERT INTO practice_bank (subject_code, key, origin, source_id, title, url, address, summary, difficulty, needs_figure, added_at)
+     VALUES (?, ?, 'plan', ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(subject, freeProblemKey(db, p.key), sourceId, p.title, p.url, address, p.summary, p.difficulty, p.needsFigure ? 1 : 0, timestamp(clock())).lastInsertRowid);
+  linkProblem(db, id, subject, p.skills, sourceId);
+  return id;
+}
+
+export function saveLadderProblem(db: StudyDb, subject: string, name: string, url: string, clock: Clock = systemClock): string {
+  const address = normalizeUrl(url) ?? url;
+  const known = db.prepare("SELECT key FROM practice_bank WHERE address = ?").get(address);
+  const key = known ? String(known.key) : freeProblemKey(db, "outside-" + (Number(db.prepare("SELECT MAX(id) AS id FROM practice_bank").get()?.id) + 1));
+  if (!known) db.prepare("INSERT INTO practice_bank (subject_code, key, origin, title, url, address, added_at) VALUES (?, ?, 'ladder', ?, ?, ?, ?)").run(subject, key, name, url, address, timestamp(clock()));
+  const source = sourcesOf(db, subject).find((s) => s.ticked && hostOf(s.url) === hostOf(url));
+  if (source) db.prepare("INSERT OR IGNORE INTO practice_problem_sources SELECT id, ? FROM practice_bank WHERE key = ?").run(source.id, key);
+  return key;
+}
+
+export function problemId(db: StudyDb, spec: { bank: string | null; url: string | null }): number | null {
+  const row = spec.bank ? db.prepare("SELECT id FROM practice_bank WHERE key = ?").get(spec.bank)
+    : spec.url ? db.prepare("SELECT id FROM practice_bank WHERE address = ?").get(normalizeUrl(spec.url) ?? spec.url) : null;
+  return row ? Number(row.id) : null;
+}
+
+/** A tick in any active course holding the skill makes the source available. */
+export function problemAllowed(db: StudyDb, entry: EntryRow, id: number): boolean {
+  return !!db.prepare(`SELECT 1 FROM practice_available_problems WHERE problem_id = ? AND subject_code IN
+      (SELECT subject_code FROM practice_placements WHERE entry_id = ? AND active
+       UNION SELECT subject_code FROM practice_entries WHERE id = ?)`).get(id, entry.id, entry.id);
+}
+
 export function bankRowOf(db: StudyDb, subject: string, spec: { bank: string | null; url: string | null }, itemUrl: string | null): BankRow | null {
-  const bank = bankOf(db, subject);
-  if (spec.bank !== null) return bank.find((b) => b.key === spec.bank) ?? null;
-  const address = itemUrl ?? spec.url;
-  const wanted = address === null ? null : (normalizeUrl(address) ?? address);
-  return wanted === null ? null : (bank.find((b) => b.url !== null && (normalizeUrl(b.url) ?? b.url) === wanted) ?? null);
+  const id = problemId(db, { bank: spec.bank, url: itemUrl ?? spec.url });
+  return id === null ? null : bankOf(db, subject).find((b) => b.id === id) ?? null;
 }
 
 /** Keeps a statement the user pasted on the bank problem, so the same problem is never asked for twice (P-15). */
@@ -458,10 +503,10 @@ export interface TwoPass {
 
 export interface EntryRow {
   id: number;
-  /** Only the course's placement and key belong to a follower. All work belongs to the entry it follows. */
-  sameAs: number | null;
-  relatedTo: number | null;
-  performance: string | null;
+  task: string | null;
+  target: number | null;
+  active: boolean;
+  climbAfter: number;
   ladderRevision: number;
   createdAt: string;
   kind: "skill" | "capstone" | "rehearsal";
@@ -496,9 +541,10 @@ export interface EntryRow {
 
 interface RawEntry {
   id: number;
-  same_as: number | null;
-  related_to: number | null;
-  performance: string | null;
+  task: string | null;
+  target: number | null;
+  active: number;
+  climb_after: number;
   ladder_revision: number;
   created_at: string;
   kind: EntryRow["kind"];
@@ -527,9 +573,10 @@ interface RawEntry {
 
 const entryFromRaw = (r: RawEntry): EntryRow => ({
   id: r.id,
-  sameAs: r.same_as,
-  relatedTo: r.related_to,
-  performance: r.performance,
+  task: r.task,
+  target: r.target,
+  active: r.active === 1,
+  climbAfter: r.climb_after,
   ladderRevision: r.ladder_revision,
   createdAt: r.created_at,
   kind: r.kind,
@@ -556,27 +603,50 @@ const entryFromRaw = (r: RawEntry): EntryRow => ({
   startChosen: r.start_chosen ?? null,
 });
 
-/** A subject's own keys and placements, including those whose progress belongs to another entry. */
+// A course reads its placement. By id, prefer the earliest active holder for
+// course context. The skill survives even when its last hold goes.
+function readEntries(db: StudyDb, filter: string, ...values: (string | number)[]): EntryRow[] {
+  const rows = db.prepare(`SELECT e.*, h.subject_code AS course, h.key AS concept, h.section AS chapter,
+    h.position AS placement, h.target, CASE WHEN e.kind = 'skill' THEN COALESCE(h.active, 0)
+    ELSE NOT EXISTS (SELECT 1 FROM practice_inactive WHERE subject_code = e.subject_code) END AS enabled
+    FROM practice_entries e LEFT JOIN practice_placements h ON h.entry_id = e.id
+    WHERE ${filter} ORDER BY enabled DESC, h.held, e.id`).all(...values);
+  return rows.map((r) => entryFromRaw({ ...r, active: r.enabled, ...(r.concept == null ? {} : {
+    subject_code: r.course, key: r.concept, concept_key: r.concept, section: r.chapter, position: r.placement,
+  }) } as unknown as RawEntry));
+}
+
 export function entriesOf(db: StudyDb, subject: string): EntryRow[] {
-  return (db.prepare("SELECT * FROM practice_entries WHERE subject_code = ? ORDER BY position, id").all(subject) as unknown as RawEntry[]).map(entryFromRaw);
+  return readEntries(db, "COALESCE(h.subject_code, e.subject_code) = ?", subject).sort((a, b) => a.position - b.position || a.id - b.id);
 }
 
 export function entryById(db: StudyDb, id: number): EntryRow | null {
-  const r = db.prepare("SELECT * FROM practice_entries WHERE id = ?").get(id) as RawEntry | undefined;
-  return r === undefined ? null : entryFromRaw(r);
+  return readEntries(db, "e.id = ?", id)[0] ?? null;
 }
 
-/** One ladder, with every course's key and placement. The entry that keeps the work comes first. */
 export interface PracticeWork extends EntryRow {
   courses: EntryRow[];
 }
 
-export function allEntries(db: StudyDb): PracticeWork[] {
-  const rows = (db.prepare("SELECT * FROM practice_entries WHERE kind <> 'rehearsal' ORDER BY subject_code, position, id").all() as unknown as RawEntry[]).map(entryFromRaw);
+export function allEntries(db: StudyDb, includeInactive = false): PracticeWork[] {
   const work = new Map<number, PracticeWork>();
-  for (const e of rows) if (e.sameAs === null) work.set(e.id, { ...e, courses: [e] });
-  for (const e of rows) if (e.sameAs !== null) work.get(e.sameAs)?.courses.push(e);
-  return [...work.values()];
+  for (const e of readEntries(db, "e.kind <> 'rehearsal'")) {
+    if (!includeInactive && !e.active) continue;
+    const skill = work.get(e.id);
+    if (skill) skill.courses.push(e);
+    else work.set(e.id, { ...e, courses: e.subject === null ? [] : [e] });
+  }
+  return [...work.values()].sort((a, b) => (a.subject ?? "").localeCompare(b.subject ?? "") || a.position - b.position || a.id - b.id);
+}
+
+export function reached(entry: EntryRow): boolean {
+  return entry.target === null ? entry.phase === "mastered"
+    : entry.rung > entry.target || entry.phase === "mastered" && entry.rung === entry.target;
+}
+
+export function checkingHolders(db: StudyDb, entry: EntryRow): string[] {
+  if (entry.kind !== "skill") return entry.subject ? [entry.subject] : [];
+  return db.prepare("SELECT subject_code FROM practice_holds WHERE entry_id = ? ORDER BY rowid").all(entry.id).map((r) => String(r.subject_code));
 }
 
 export function courseNames(entry: PracticeWork, names: ReadonlyMap<string, string>): string {
@@ -586,7 +656,7 @@ export function courseNames(entry: PracticeWork, names: ReadonlyMap<string, stri
 /** Resolve a capstone's course-local needs even when another course's key names the work. */
 export function workByKey(entries: readonly PracticeWork[]): (subject: string | null, key: string) => PracticeWork | undefined {
   const byKey = new Map<string, PracticeWork>();
-  for (const e of entries) for (const c of e.courses) byKey.set(`${c.subject}\u0000${c.key}`, e);
+  for (const e of entries) for (const c of e.courses) byKey.set(`${c.subject}\u0000${c.key}`, { ...c, courses: e.courses });
   return (subject, key) => byKey.get(`${subject}\u0000${key}`);
 }
 
@@ -618,15 +688,8 @@ export function patchEntry(db: StudyDb, id: number, patch: EntryPatch): void {
   db.prepare(`UPDATE practice_entries SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
 }
 
-export function localEntry(db: StudyDb, subject: string, key: string): EntryRow | null {
-  const r = db.prepare("SELECT * FROM practice_entries WHERE subject_code = ? AND key = ?").get(subject, key) as RawEntry | undefined;
-  return r === undefined ? null : entryFromRaw(r);
-}
-
-/** The entry to read or work on for a course's key. Joins always point directly to the entry with the work. */
 export function entryByKey(db: StudyDb, subject: string, key: string): EntryRow | null {
-  const local = localEntry(db, subject, key);
-  return local?.sameAs == null ? local : entryById(db, local.sameAs);
+  return readEntries(db, "COALESCE(h.subject_code, e.subject_code) = ? AND COALESCE(h.key, e.key) = ?", subject, key)[0] ?? null;
 }
 
 export interface NewEntry {
@@ -641,19 +704,29 @@ export interface NewEntry {
   recipe: Recipe | null;
   recipeNotice?: boolean;
   needs?: string[];
-  sameAs?: number | null;
-  relatedTo?: number | null;
-  performance?: string | null;
+  task?: string;
+}
+
+export const taskName = (name: string): string => name.trim().replace(/\s+/gu, " ");
+
+export function holdSkill(db: StudyDb, id: number, e: Pick<NewEntry, "subject" | "key" | "section" | "position">, target: number | null): void {
+  db.prepare(`INSERT INTO practice_holds (subject_code, key, entry_id, section, position, target) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(subject_code, key) DO UPDATE SET entry_id = excluded.entry_id, section = excluded.section,
+    position = excluded.position, target = excluded.target`).run(e.subject, e.key, id, e.section, e.position, target);
 }
 
 export function insertEntry(db: StudyDb, e: NewEntry, clock: Clock = systemClock): number {
-  const r = db
-    .prepare(
-      `INSERT INTO practice_entries (kind, subject_code, section, key, concept_key, note_id, title, position, recipe, recipe_notice, needs, created_at, same_as, related_to, performance)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(e.kind, e.subject, e.section, e.key, e.conceptKey, e.noteId, e.title, e.position, e.recipe === null ? null : JSON.stringify(e.recipe), e.recipeNotice === true ? 1 : 0, JSON.stringify(e.needs ?? []), timestamp(clock()), e.sameAs ?? null, e.relatedTo ?? null, e.performance ?? null);
-  return Number(r.lastInsertRowid);
+  const skill = e.kind === "skill";
+  // A concept added by a refine waits for the section planner to name its task.
+  const task = skill && !(e.recipeNotice && !e.recipe) ? taskName(e.task ?? e.title) : null;
+  const existing = task ? db.prepare("SELECT id FROM practice_entries WHERE note_id = ? AND task = ? COLLATE NOCASE").get(e.noteId, task) : null;
+  const id = existing ? Number(existing.id) : Number(db.prepare(
+    `INSERT INTO practice_entries (kind, subject_code, section, key, note_id, title, position, recipe, recipe_notice, needs, created_at, task)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(e.kind, skill ? null : e.subject, skill ? null : e.section, e.key, e.noteId, e.title, skill ? 0 : e.position,
+    e.recipe === null ? null : JSON.stringify(e.recipe), e.recipeNotice ? 1 : 0, JSON.stringify(e.needs ?? []), timestamp(clock()), task).lastInsertRowid);
+  if (skill) holdSkill(db, id, e, existing ? fullLadder(db, id).length || null : null);
+  return id;
 }
 
 export function setEntryRecipe(db: StudyDb, entryId: number, recipe: Recipe, notice: boolean): void {
@@ -675,6 +748,13 @@ export interface RungRow {
 }
 
 export function rungsOf(db: StudyDb, entryId: number): RungRow[] {
+  const demand = db.prepare("SELECT top, active FROM practice_tops WHERE entry_id = ?").get(entryId);
+  if (demand?.active === 0) return [];
+  return fullLadder(db, entryId).slice(0, demand?.top == null ? undefined : Number(demand.top));
+}
+
+/** Retain higher rungs for a course that resumes and for planning a further extension. */
+export function fullLadder(db: StudyDb, entryId: number): RungRow[] {
   const rows = db.prepare("SELECT * FROM practice_rungs WHERE entry_id = ? ORDER BY number").all(entryId) as { entry_id: number; number: number; kind: RungSpec["kind"]; items: string; call_id: number | null }[];
   return rows.map((r) => ({ entryId: r.entry_id, number: r.number, kind: r.kind, items: JSON.parse(r.items) as RungSpec["items"], callId: r.call_id }));
 }
@@ -683,9 +763,25 @@ export function rungsOf(db: StudyDb, entryId: number): RungRow[] {
 export function replaceRungs(db: StudyDb, entryId: number, rungs: readonly RungSpec[], callId: number | null, clock: Clock = systemClock): void {
   db.prepare("UPDATE practice_entries SET ladder_revision = ladder_revision + 1 WHERE id = ?").run(entryId);
   db.prepare("DELETE FROM practice_rungs WHERE entry_id = ?").run(entryId);
+  db.prepare(`UPDATE practice_holds SET target = ? WHERE entry_id = ?
+    AND (target IS NULL OR (SELECT COUNT(*) FROM practice_holds WHERE entry_id = ?) = 1)`).run(rungs.length || null, entryId, entryId);
+  appendRungs(db, entryId, rungs, callId, clock);
+}
+
+export function appendRungs(db: StudyDb, entryId: number, rungs: readonly RungSpec[], callId: number | null, clock: Clock): void {
   const insert = db.prepare("INSERT INTO practice_rungs (entry_id, number, kind, items, call_id, planned_at) VALUES (?, ?, ?, ?, ?, ?)");
   const now = timestamp(clock());
-  for (const r of rungs) insert.run(entryId, r.number, r.kind, JSON.stringify(r.items), callId, now);
+  const entry = entryById(db, entryId);
+  for (const r of rungs) {
+    insert.run(entryId, r.number, r.kind, JSON.stringify(r.items), callId, now);
+    for (const spec of r.items) {
+      const id = problemId(db, spec);
+      if (id !== null && entry?.kind === "skill") {
+        db.prepare("INSERT OR IGNORE INTO practice_problem_skills VALUES (?, ?)").run(id, entryId);
+        if (entry.noteId) db.prepare("INSERT OR IGNORE INTO practice_problem_notes VALUES (?, ?)").run(id, entry.noteId);
+      }
+    }
+  }
 }
 
 export function deleteRungs(db: StudyDb, entryId: number): void {
@@ -777,12 +873,6 @@ export function applyConcepts(db: StudyDb, subject: string): CourseConcept[] {
 /** The ids of the notes the user has started. */
 export function startedNotes(db: StudyDb): Set<string> {
   return new Set((db.prepare("SELECT note_id FROM concept_starts").all() as { note_id: string }[]).map((r) => r.note_id));
-}
-
-/** A course can hold a note without requiring Practice on it. */
-export function sharedNotes(db: StudyDb): Set<string> {
-  const notes = db.prepare("SELECT note_id FROM plan_concepts WHERE status <> 'dropped' GROUP BY note_id HAVING COUNT(DISTINCT subject_code) > 1").all();
-  return new Set(notes.map((r) => String(r.note_id)));
 }
 
 /**

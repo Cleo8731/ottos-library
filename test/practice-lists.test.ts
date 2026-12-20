@@ -360,7 +360,7 @@ test("the filter takes a section on its own, beside whole courses, and each cour
     const db = rig.f.study.db;
     add(rig, { key: "a", title: "Basics skill", subject: "cd", phase: "climbing", rung: 1, position: 1, attempts: [{ daysAgo: 3, counted: "pass" }] });
     const trees = add(rig, { key: "b", title: "Trees skill", subject: "cd", phase: "climbing", rung: 1, position: 2, attempts: [{ daysAgo: 3, counted: "pass" }] });
-    db.prepare("UPDATE practice_entries SET section = 'Trees' WHERE id = ?").run(trees);
+    db.prepare("UPDATE practice_holds SET section = 'Trees' WHERE entry_id = ?").run(trees);
     add(rig, { key: "ph", title: "Physics skill", subject: "ph", phase: "climbing", rung: 1, position: 1, attempts: [{ daysAgo: 3, counted: "pass" }] });
     // The rows of both tiers: the entries under a dated goal, then the rest.
     const shown = (subjects: string[] | null, sections: string[] | null) => {

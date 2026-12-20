@@ -8,12 +8,13 @@ import { PracticeConversations } from "../src/core/practice/conversation.ts";
 import { conversationBySession, openConversation } from "../src/core/practice/conversation-records.ts";
 import { PracticeDoing } from "../src/core/practice/doing.ts";
 import { resultView } from "../src/core/practice/item-screen.ts";
-import { attemptsOf, itemsOfEntry, waitingItem, wordsOf } from "../src/core/practice/items.ts";
+import { attemptsOf, itemsOfEntry, movingResults, waitingItem, wordsOf } from "../src/core/practice/items.ts";
 import { homePractice, practicePage } from "../src/core/practice/lists.ts";
 import { replayEntry } from "../src/core/practice/replay.ts";
 import { recordResult, tooEasy } from "../src/core/practice/rules.ts";
 import { entryByKey } from "../src/core/practice/store.ts";
-import { dayNumber } from "../src/core/review/days.ts";
+import { currentPracticeFit } from "../src/core/practice/theta.ts";
+import { addDays, dayNumber } from "../src/core/review/days.ts";
 import { afterRating } from "../src/core/review/memory.ts";
 import { assessmentOf, latestAssessment, PRACTICE_PROBE_BRIEF, PROBE_BRIEF, checkCauses, type ConversationContext } from "../src/core/review/probe.ts";
 import { PRACTICE_RETEACH_BRIEF, RETEACH_BRIEF, reteachOf } from "../src/core/review/reteach.ts";
@@ -531,6 +532,9 @@ test("working an entry out from its attempts gives the state it already has, and
     const lapsed = entry(r, "two-pointers");
     assert.equal(lapsed.memory?.relearn, true);
     assert.deepEqual(replayEntry(db(r), id)!.memory, lapsed.memory, "an upkeep miss is worked out the same way");
+    const tomorrow = addDays(studyDayOf(r.f.now.value), 1);
+    const fit = currentPracticeFit(db(r), tomorrow);
+    assert.equal(movingResults(db(r)).find((m) => m.id === attemptId)?.rating, "again");
     await leave(m, "two-pointers");
 
     // The contest wins: the miss becomes a pass, so the state is worked out again with a Good review that day.
@@ -541,6 +545,9 @@ test("working an entry out from its attempts gives the state it already has, and
     assert.deepEqual(regraded.memory, afterRating(memoryBefore, dayNumber(studyDayOf(r.f.now.value)), "good"));
     assert.equal(regraded.memory?.relearn, false);
     assert.equal(regraded.phase, "mastered");
+    assert.equal(movingResults(db(r)).find((m) => m.id === attemptId)?.rating, "good");
+    assert.notDeepEqual(currentPracticeFit(db(r), tomorrow), fit);
+    assert.equal(db(r).prepare("SELECT rating FROM practice_attempts WHERE id = ?").get(attemptId)?.rating, "again");
     await r.writer.idle();
   } finally {
     await r.writer.idle();

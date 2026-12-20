@@ -3,7 +3,7 @@
 //
 // A lesson is a row in `lessons`. It is written once and kept as shown. A lesson the user
 // has opened and not finished reopens where they left it, with no rewrite (M22.6), unless
-// its note has changed since: then a fresh lesson is written. A note is taught once, at the
+// a claim it used has changed since: then a fresh lesson is written. A note is taught once, at the
 // depth the course that asks the most of it needs. A course that asks more than the
 // learner already knows gets a lesson that goes deeper.
 import type { Clock } from "../clock.ts";
@@ -24,7 +24,9 @@ import { allAnswered, mergeAnswer, questionsOf, type Answers, type Lesson } from
 import type { Note } from "../../shared/notes.ts";
 import type { LadderOfferPlace } from "../../shared/practice.ts";
 import { aheadPicks, inCourse, isEligibleNew, nextAfterFinish, nextOfEachCourse } from "../../shared/learn-next.ts";
-import { noteHash, readClaims, readSourceText } from "./claims-io.ts";
+import { readClaims, readSourceText } from "./claims-io.ts";
+import { citedUses, noteVersions, refreshUses } from "./claim-uses.ts";
+import { currentWork } from "./waiting-work.ts";
 import { deepestTaught, type Taught } from "./taught.ts";
 import { sourceFactsFor } from "./source-facts.ts";
 import { openCodeTool, withCodeRules, type CodeChecking } from "../containers/code-tool.ts";
@@ -79,7 +81,6 @@ export interface LessonServiceDeps {
 interface LessonRow {
   id: number;
   note_id: string;
-  note_hash: string;
   lesson: string;
   state: "written" | "finished" | "replaced";
   opened_at: string | null;
@@ -93,7 +94,7 @@ interface LessonRow {
   deeper_from: string | null;
 }
 
-const ROW_FIELDS = "id, note_id, note_hash, lesson, state, opened_at, answers, author, written_at, course, depth, opened_from, deeper_from";
+const ROW_FIELDS = "id, note_id, lesson, state, opened_at, answers, author, written_at, course, depth, opened_from, deeper_from";
 
 type Written = { ok: true; lessonId: number } | { ok: false; message: string };
 
@@ -468,19 +469,18 @@ export class LessonService {
   }
 
   /**
-   * The note's kept lesson that is still good: written and not finished, from the note as it is now. One written from an older
-   * note is marked replaced, and so is one nobody has answered in that was written for a lower depth than the note now needs (a
+   * The note's kept lesson that is still good: written and not finished, with its cited claims still current. A lesson using a
+   * changed claim is replaced, and so is one nobody has answered in that was written for a lower depth than the note now needs (a
    * course planned since asks more of it), so the lesson written in its place serves every course.
    */
   private currentRow(noteId: string, earlier?: Depth): LessonRow | undefined {
     const rows = this.deps.db.prepare(`SELECT ${ROW_FIELDS} FROM lessons WHERE note_id = ? AND state = 'written' ORDER BY id DESC`).all(noteId) as unknown as LessonRow[];
-    const hash = noteHash(this.deps.studyDir, noteId);
     const needed = rows.length === 0 ? undefined : deepestLens(lensesOf(this.deps.db, noteId))?.depth;
     const tooShallow = (row: LessonRow): boolean => row.answers === "{}" && row.depth !== null && needed !== undefined && isDeeper(needed, row.depth);
     let good: LessonRow | undefined;
     for (const row of rows) {
       const changedStart = row.answers === "{}" && row.deeper_from !== (earlier ?? null);
-      if (good === undefined && row.note_hash === hash && !tooShallow(row) && !changedStart) good = row;
+      if (good === undefined && !tooShallow(row) && !changedStart && currentWork(this.deps.db, this.deps.studyDir, "lessons", row.id)) good = row;
       else this.deps.db.prepare("UPDATE lessons SET state = 'replaced' WHERE id = ?").run(row.id);
     }
     return good;
@@ -581,16 +581,15 @@ export class LessonService {
     emit({ kind: "stage", noteId, stage: "reading" });
     const read = this.contextFor(noteId);
     if (read === null) return fail("The note could not be read, or it has no claims file yet.");
+    const versions = noteVersions(studyDir, read.notes.keys());
     // Which figures the lesson may use is looked at once, before the call: a new one only while one can be drawn.
     const figures = this.deps.figures;
     const ctx: LessonContext = figures === undefined ? read : { ...read, figures: { canDraw: await figures.ready(), offers: figures.offers([...read.notes.keys()]) } };
-    // The fingerprint is taken before the call: a note that changes while the lesson is written marks it stale.
-    const hash = noteHash(studyDir, noteId);
     const learner = (this.deps.learner ?? ((): LessonLearner => lessonLearner(db)))();
 
     emit({ kind: "stage", noteId, stage: "writing" });
-    // Whether this call gets the code tool is looked at once, before it starts (RD-60).
-    const code = await openCodeTool({ db, clock: this.clock, ...(this.deps.codeChecking === undefined ? {} : { codeChecking: this.deps.codeChecking }) }, ctx.lens?.subject ?? noteId.slice(0, noteId.indexOf("-")), "teacher");
+    // The deepest lens sets the depth. A shared lesson may also check an example for another holder.
+    const code = await openCodeTool({ db, clock: this.clock, ...(this.deps.codeChecking === undefined ? {} : { codeChecking: this.deps.codeChecking }) }, [noteId], "teacher");
     const result = await runModelCall(
       {
         db,
@@ -625,16 +624,19 @@ export class LessonService {
 
     db.prepare("DELETE FROM lesson_declines WHERE note_id = ?").run(noteId);
     const lesson = buildLesson(result.value, ctx);
+    const uses = citedUses(versions, noteId, lesson);
+    if (!refreshUses(studyDir, uses)) return this.writeLesson(noteId);
     const at = this.clock();
     const saved = db
-      .prepare("INSERT INTO lessons (note_id, note_hash, written_at, study_day, call_id, author, lesson, state, course, depth, deeper_from) VALUES (?, ?, ?, ?, ?, ?, ?, 'written', ?, ?, ?)")
-      .run(noteId, hash, timestamp(at), studyDayOf(at), result.callId, JSON.stringify(result.author), JSON.stringify(lesson), ctx.lens?.subject ?? null, ctx.lens?.depth ?? null, ctx.earlier?.depth ?? null);
+      .prepare("INSERT INTO lessons (note_id, note_hash, note_uses, written_at, study_day, call_id, author, lesson, state, course, depth, deeper_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'written', ?, ?, ?)")
+      .run(noteId, uses[noteId]!.hash, JSON.stringify(uses), timestamp(at), studyDayOf(at), result.callId, JSON.stringify(result.author), JSON.stringify(lesson), ctx.lens?.subject ?? null, ctx.lens?.depth ?? null, ctx.earlier?.depth ?? null);
     const lessonId = Number(saved.lastInsertRowid);
     logEvent(db, "lesson_written", { lessonId, noteId, callId: result.callId }, this.clock);
     if (figures !== undefined) {
       // The lesson is kept; its figures are drawn afterwards, and the page shows each as it is drawn.
       const asked = figures.resolve(result.value.figures ?? [], marksIn(lessonFigurePlaces(result.value.blocks).parts));
-      figures.keep(lessonFigures(lessonId), { subject: ctx.lens?.subject ?? noteId.slice(0, noteId.indexOf("-")), title: lesson.conceptTitle, about: LESSON_FIGURE_ABOUT, text: lessonFigureText(lesson) }, asked);
+      const subject = ctx.lens?.subject ?? (noteId.startsWith("lib-") ? "" : noteId.slice(0, noteId.indexOf("-")));
+      figures.keep(lessonFigures(lessonId), { subject, title: lesson.conceptTitle, about: LESSON_FIGURE_ABOUT, text: lessonFigureText(lesson) }, asked);
     }
     return { ok: true, lessonId };
   }

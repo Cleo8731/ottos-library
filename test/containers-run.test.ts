@@ -209,10 +209,10 @@ test("a failed or stalled download says why, and records nothing", async () => {
 test("a checking container's name and Dockerfile follow its recipe, whatever the order the libraries come in", () => {
   const recipe = { language: "python" as const, base: "python:3.13-slim", libraries: [{ name: "numpy", version: "2.5.5" }, { name: "sympy", version: "1.14" }] };
   const reversed = { ...recipe, libraries: [...recipe.libraries].reverse() };
-  assert.equal(checkingReference("cd", recipe), checkingReference("cd", reversed));
-  assert.match(checkingReference("cd", recipe), /^otto-check\/cd:[0-9a-f]{12}$/);
-  assert.notEqual(checkingReference("cd", recipe), checkingReference("cd", { ...recipe, libraries: [{ name: "numpy", version: "2.5.4" }] }));
-  assert.notEqual(checkingReference("cd", recipe), checkingReference("ma", recipe));
+  assert.equal(checkingReference(recipe), checkingReference(reversed));
+  assert.match(checkingReference(recipe), /^otto-check\/python:[0-9a-f]{12}$/);
+  assert.notEqual(checkingReference(recipe), checkingReference({ ...recipe, base: "python:3.12-slim" }));
+  assert.notEqual(checkingReference(recipe), checkingReference({ ...recipe, libraries: [{ name: "numpy", version: "2.5.4" }] }));
   assert.equal(
     checkingDockerfile(recipe),
     'FROM python:3.13-slim\nLABEL otto-check="1"\nRUN pip install --no-cache-dir --disable-pip-version-check --root-user-action=ignore --only-binary=:all: numpy==2.5.5 sympy==1.14\n',
@@ -229,14 +229,14 @@ test("a checking container is built from a Dockerfile on standard input, with no
         c.options.onLine?.("#5 pip install", "stderr");
         return { exitCode: 0 };
       }
-      return present(built ? ["python:3.13-slim", checkingReference("cd", recipe)] : ["python:3.13-slim"], 400_000_000)(c);
+      return present(built ? ["python:3.13-slim", checkingReference(recipe)] : ["python:3.13-slim"], 400_000_000)(c);
     });
     const recipe = { language: "python" as const, base: "python:3.13-slim", libraries: [{ name: "numpy", version: "2.5.5" }] };
     const lines: string[] = [];
     const result = await buildCheckingContainer(docker(runner), study.db, { subject: "cd", ...recipe }, (p) => lines.push(p.line));
-    assert.deepEqual(result, { ok: true, reference: checkingReference("cd", recipe), sizeBytes: 400_000_000, alreadyThere: false });
+    assert.deepEqual(result, { ok: true, reference: checkingReference(recipe), sizeBytes: 400_000_000, alreadyThere: false });
     const build = runner.calls.find((c) => c.args[0] === "build");
-    assert.deepEqual(build?.args, ["build", "--pull=false", "--progress=plain", "--tag", checkingReference("cd", recipe), "-"], "the last argument, a dash, means: no folder, the Dockerfile is on standard input");
+    assert.deepEqual(build?.args, ["build", "--pull=false", "--progress=plain", "--tag", checkingReference(recipe), "-"], "the last argument, a dash, means: no folder, the Dockerfile is on standard input");
     assert.equal(build?.options.input, checkingDockerfile(recipe));
     assert.deepEqual(lines, ["#5 pip install"]);
     const [record] = listContainers(study.db);
@@ -245,6 +245,28 @@ test("a checking container is built from a Dockerfile on standard input, with no
     const again = await buildCheckingContainer(docker(runner), study.db, { subject: "cd", ...recipe });
     assert.equal(again.ok && again.alreadyThere, true);
     assert.equal(runner.calls.filter((c) => c.args[0] === "build").length, 1);
+  } finally {
+    study.dispose();
+  }
+});
+
+test("two courses agreeing to the same recipe share one build, and pinning another release makes a second box", async () => {
+  const study = tempStudy();
+  try {
+    const base = "python:3.13-slim";
+    const images = [base];
+    const runner = new FakeRunner((c) => {
+      if (c.args[0] === "build") images.push(c.args[c.args.indexOf("--tag") + 1]!);
+      return present(images)(c);
+    });
+    const build = (subject: string, version: string) => buildCheckingContainer(docker(runner), study.db, { subject, language: "python", base, libraries: [{ name: "numpy", version }] });
+    const [one, two] = await Promise.all([build("cd", "2.5.4"), build("ma", "2.5.4")]);
+    assert.ok(one.ok && two.ok && one.reference === two.reference);
+    assert.deepEqual(getContainer(study.db, one.reference)?.subjects, ["cd", "ma"]);
+    const changed = await build("ma", "2.5.5");
+    assert.ok(changed.ok && changed.reference !== one.reference);
+    assert.deepEqual(getContainer(study.db, changed.reference)?.subjects, ["ma"]);
+    assert.equal(runner.verbs().filter((v) => v === "build").length, 2);
   } finally {
     study.dispose();
   }

@@ -20,8 +20,10 @@ import {
   type ScheduleColor,
   type ScheduleDay,
   type ScheduleTopic,
+  type ScheduleWait,
 } from "../../shared/practice-schedule.ts";
 import { GOAL_LEVELS, GOAL_LEVEL_INFO, type GoalLevel } from "../../shared/review.ts";
+import { classWaitText, StartTopic } from "./ClassWait.tsx";
 import "./schedule.css";
 
 /** True when this window's preload has the schedules (a window opened before this build does not). */
@@ -91,7 +93,7 @@ interface PageProps {
   onPractise: (entryId: number) => void;
   /** Why an entry cannot be started now; null when it can. */
   blocked: (entryId: number) => string | null;
-  onLesson: (noteId: string, title: string) => void;
+  onLesson: (noteId: string, title: string, courseCode?: string) => void;
 }
 
 /** Every schedule (one open at a time, picked by its goal), then the form for a new one. */
@@ -149,12 +151,13 @@ export function SchedulesPage({ view, openOn, startMaking, onPractise, blocked, 
 }
 
 /** One schedule: its goal, where it stands, the level and minutes, what does not fit, and its days. */
-function ScheduleCard({ schedule: s, today, onPractise, blocked, onLesson }: { schedule: PracticeScheduleView; today: string; onPractise: (entryId: number) => void; blocked: (entryId: number) => string | null; onLesson: (noteId: string, title: string) => void }) {
+function ScheduleCard({ schedule: s, today, onPractise, blocked, onLesson }: { schedule: PracticeScheduleView; today: string; onPractise: (entryId: number) => void; blocked: (entryId: number) => string | null; onLesson: (noteId: string, title: string, courseCode?: string) => void }) {
   const again = useWork(`schedule-again/${s.goalId}`);
   const show = useWork(`schedule-show/${s.goalId}`);
   const [removing, setRemoving] = useState(false);
   const busy = s.state === "ladders" || s.state === "planning";
   const daysLeft = s.days.length;
+  const unreachable = s.unreachable.includes(s.level);
   return (
     <article className="schedule-card" data-sched={s.color} aria-label={`The schedule for ${s.goalName}`}>
       <header className="schedule-card-head">
@@ -206,20 +209,20 @@ function ScheduleCard({ schedule: s, today, onPractise, blocked, onLesson }: { s
         <>
           {s.summary !== "" && <p className="schedule-summary">{s.summary}</p>}
           <LevelChoice schedule={s} recommended={s.recommended} />
-          <MinutesChoice schedule={s} recommended={s.recommended[s.level]} />
+          {(!unreachable || s.recommended[s.level] > 0) && <MinutesChoice schedule={s} recommended={s.recommended[s.level]} />}
           {s.wontFit.length > 0 && (
             <div className="schedule-wont-fit">
               <p>
                 <b>
-                  At {minutesText(s.minutesPerDay ?? 0)} a day, this does not fit before {dayName(s.dueDate)}:
+                  {s.minutesPerDay ? `At ${minutesText(s.minutesPerDay)} a day, this does not fit before ${dayName(s.dueDate)}` : `Work that does not fit before ${dayName(s.dueDate)}`}
                 </b>
               </p>
               <ul>
-                {s.wontFit.map((line) => (
-                  <li key={line}>{line}</li>
+                {s.wontFit.map((line, i) => (
+                  <li key={i}>{line}</li>
                 ))}
               </ul>
-              <p className="muted">At {minutesText(s.recommended[s.level])} a day it all fits.</p>
+              {!unreachable && s.recommended[s.level] > (s.minutesPerDay ?? 0) && <p className="muted">At {minutesText(s.recommended[s.level])} a day it all fits.</p>}
             </div>
           )}
           {s.leftOut.length > 0 && (
@@ -298,7 +301,7 @@ function LevelChoice({ schedule: s, recommended }: { schedule: PracticeScheduleV
             />
             <span>
               <b>{GOAL_LEVEL_INFO[l].label}</b>
-              <span className="schedule-level-minutes">about {minutesText(recommended[l])} a day</span>
+              <span className="schedule-level-minutes">{s.unreachable.includes(l) ? `Does not fit before ${dayName(s.dueDate)}` : `about ${minutesText(recommended[l])} a day`}</span>
               <span className="muted">{LEVEL_MEANING[l]}</span>
             </span>
           </label>
@@ -344,10 +347,10 @@ function MinutesChoice({ schedule: s, recommended }: { schedule: PracticeSchedul
       <span>minutes</span>
       {s.minutesChanged ? (
         <button type="button" className="quiet small" onClick={() => void window.otto.setScheduleMinutes(s.goalId, null).then((r) => setProblem(r.ok ? null : r.reason))}>
-          Back to the {minutesText(recommended)} recommended
+          Back to {minutesText(recommended)} a day
         </button>
       ) : (
-        <span className="muted">recommended for {GOAL_LEVEL_INFO[s.level].label}</span>
+        <span className="muted">{s.unreachable.includes(s.level) ? "for the work available before the date" : `recommended for ${GOAL_LEVEL_INFO[s.level].label}`}</span>
       )}
       {problem !== null && <WorkError>{problem}</WorkError>}
     </div>
@@ -355,19 +358,42 @@ function MinutesChoice({ schedule: s, recommended }: { schedule: PracticeSchedul
 }
 
 /** Today and each day after it to the day before the goal, with the topics of each. Today's next step can be started from here. */
-function DayList({ schedule: s, today, onPractise, blocked, onLesson }: { schedule: PracticeScheduleView; today: string; onPractise: (entryId: number) => void; blocked: (entryId: number) => string | null; onLesson: (noteId: string, title: string) => void }) {
+function DayList({ schedule: s, today, onPractise, blocked, onLesson }: { schedule: PracticeScheduleView; today: string; onPractise: (entryId: number) => void; blocked: (entryId: number) => string | null; onLesson: (noteId: string, title: string, courseCode?: string) => void }) {
   const tomorrow = s.days[1]?.day;
   const last = s.days.length - 1;
   // The next step is marked once, on the first topic that is it: a skill climbed over several days shows on each of them.
   const isNext = (t: ScheduleTopic): boolean => s.next !== null && s.next.entryId === t.entryId && (s.next.kind === "lesson") === (t.kind === "lesson") && !t.done;
   const dayOfNext = s.days.findIndex((d) => d.topics.some(isNext));
   const marked: [number, number] | null = dayOfNext < 0 ? null : [dayOfNext, (s.days[dayOfNext] as ScheduleDay).topics.findIndex(isNext)];
+  // Name the class once, beside the first rungs of the skill. A skill with no day
+  // before the goal still needs its date and Start button beside the shortfall.
+  const unplaced = new Map(s.waitingForClass.map((w) => [w.entryId, w]));
+  const waits = new Map<ScheduleTopic, ScheduleWait["topic"]>();
+  for (const day of s.days) for (const t of day.topics) {
+    const wait = unplaced.get(t.entryId);
+    if (t.kind !== "skill" || !wait) continue;
+    waits.set(t, wait.topic);
+    unplaced.delete(t.entryId);
+  }
   return (
     <section className="schedule-days" aria-label="Day by day">
+      {unplaced.size > 0 && (
+        <ul className="schedule-topics" aria-label="Waiting to join New">
+          {[...unplaced.values()].map(({ entryId, title, topic }) => (
+            <li key={entryId} className="schedule-topic">
+              <span className="schedule-topic-text">
+                <span className="schedule-topic-name">{title}</span>
+                <span className="schedule-topic-meta">{classWaitText(topic)}</span>
+              </span>
+              <StartTopic subject={topic.subject} topicId={topic.id} />
+            </li>
+          ))}
+        </ul>
+      )}
       <h4 className="schedule-days-title">Day by day</h4>
       <ol className="schedule-day-list">
         {s.days.map((d, i) => (
-          <DayRow key={d.day} day={d} label={dayLabel(d.day, today, tomorrow)} eve={i === last && last > 0} nextTopic={marked !== null && marked[0] === i ? marked[1] : null} onPractise={onPractise} blocked={blocked} onLesson={onLesson} />
+          <DayRow key={d.day} day={d} waits={waits} label={dayLabel(d.day, today, tomorrow)} eve={i === last && last > 0} nextTopic={marked !== null && marked[0] === i ? marked[1] : null} onPractise={onPractise} blocked={blocked} onLesson={onLesson} />
         ))}
       </ol>
     </section>
@@ -376,6 +402,7 @@ function DayList({ schedule: s, today, onPractise, blocked, onLesson }: { schedu
 
 function DayRow({
   day,
+  waits,
   label,
   eve,
   nextTopic,
@@ -384,12 +411,13 @@ function DayRow({
   onLesson,
 }: {
   day: ScheduleDay;
+  waits: ReadonlyMap<ScheduleTopic, ScheduleWait["topic"]>;
   label: string;
   eve: boolean;
   nextTopic: number | null;
   onPractise: (entryId: number) => void;
   blocked: (entryId: number) => string | null;
-  onLesson: (noteId: string, title: string) => void;
+  onLesson: (noteId: string, title: string, courseCode?: string) => void;
 }) {
   return (
     <li className="schedule-day" data-today={label === "Today"}>
@@ -402,6 +430,7 @@ function DayRow({
         <ul className="schedule-topics">
           {day.topics.map((t, i) => {
             const next = i === nextTopic;
+            const wait = waits.get(t);
             return (
               <li key={`${t.kind}-${t.entryId}-${i}`} className="schedule-topic" data-done={t.done} data-next={next}>
                 <span className="schedule-topic-mark" aria-hidden="true">
@@ -413,12 +442,14 @@ function DayRow({
                     {t.kind === "capstone" && <span className="chip">capstone</span>}
                   </span>
                   <span className="schedule-topic-meta">
-                    {t.kind === "lesson" ? "Learn" : rungsText(t)} · ~{minutesText(t.minutes)} · {t.why}
+                    {t.kind === "lesson" ? t.lessonDepth ?? "Learn" : rungsText(t)} · ~{minutesText(t.minutes)} · {t.why}
                   </span>
+                  {wait && <span className="schedule-topic-meta">{classWaitText(wait)}</span>}
                 </span>
+                {wait && <StartTopic subject={wait.subject} topicId={wait.id} />}
                 {next &&
                   (t.kind === "lesson" && t.noteId !== null ? (
-                    <button type="button" className="primary schedule-go" onClick={() => onLesson(t.noteId as string, t.title)}>
+                    <button type="button" className="primary schedule-go" onClick={() => onLesson(t.noteId as string, t.title, t.lessonSubject)}>
                       Take the lesson
                     </button>
                   ) : (

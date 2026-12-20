@@ -2,16 +2,21 @@
 // practice scheduler (a model call) decides the order of the goal's skills and capstones and the rung each should reach at each of the
 // goal's three levels; the app's own code fits that into the days left at the user's minutes a day, and fits it again each study day
 // from what the user did. Nothing here touches the disk or a model.
+import type { Depth } from "./courses.ts";
+import type { PracticeWaitingRow } from "./practice-lists.ts";
 import type { GoalLevel } from "./review.ts";
 
 /** One topic of a day: a lesson that starts a concept, or a skill or capstone climbed from one rung to another. */
 export interface ScheduleTopic {
-  /** "lesson": Learn's lesson for a concept not started yet, which a skill needs before it can be practised. */
+  /** "lesson": Learn's first or Deeper lesson for a note. */
   kind: "lesson" | "skill" | "capstone";
   /** The Practice entry: the skill a lesson opens, or the entry climbed. */
   entryId: number;
   /** For a lesson: the note it teaches. Null for a practice topic. */
   noteId: string | null;
+  /** For a lesson, the deepest requirement it meets and the course to follow in Learn. */
+  lessonDepth?: Depth;
+  lessonSubject?: string;
   title: string;
   subjectName: string;
   section: string;
@@ -33,6 +38,13 @@ export interface ScheduleDay {
   /** The minutes the day's topics add up to. */
   minutes: number;
   topics: ScheduleTopic[];
+}
+
+/** A skill waiting for its course's topic, including one the class will reach too late for the goal. */
+export interface ScheduleWait {
+  entryId: number;
+  title: string;
+  topic: NonNullable<PracticeWaitingRow["topic"]>;
 }
 
 /** What the shown schedule recommends next. */
@@ -69,8 +81,11 @@ export interface PracticeScheduleView {
   replanning: boolean;
   /** How well prepared the user wants to be: the goal's own level. */
   level: GoalLevel;
-  /** The fewest minutes a day, in steps of 5, that fit everything each level asks for before the date; null until the plan exists. */
+  /** The fewest minutes a day, in steps of 5, for the work available before the date. Null until the plan exists. */
   recommended: Record<GoalLevel, number> | null;
+  /** Levels where more minutes alone cannot fit the whole plan before the goal. */
+  unreachable: GoalLevel[];
+  waitingForClass: ScheduleWait[];
   /** The minutes a day the days are fitted to: the recommendation for the level, or the user's own number. */
   minutesPerDay: number | null;
   /** True when the user set the minutes themself. */

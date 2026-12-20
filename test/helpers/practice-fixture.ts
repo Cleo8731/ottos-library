@@ -33,7 +33,7 @@ export const recipe = (over: Answer = {}): Answer => ({
 
 /** What a good step 1 answer is for the test course: binary search and two pointers are its Apply concepts. */
 export function goodStep1(over: Answer = {}): Answer {
-  return {
+  const plan = {
     paragraph: "You practise binary search on LeetCode and two pointers by typing your answers in the app.",
     sources: [
       { url: LEETCODE, title: "LeetCode", origin: "found", offers: "A large set of coding problems with its own judge.", checksAnswers: true, account: "sign_in", canRead: "no" },
@@ -48,6 +48,7 @@ export function goodStep1(over: Answer = {}): Answer {
     noCapstones: "Binary search and two pointers are small tools; they do not combine into a whole piece of work.",
     ...over,
   };
+  return { ...plan, recipes: plan.recipes.map((r) => ({ task: r.concept === "binary-search" ? "Binary search" : "Two pointers", ...r })) };
 }
 
 /** The sources of the test course when the user gave the docs list as a link of their own. */
@@ -359,6 +360,7 @@ export async function practiceRig(behaviour: Behaviour = {}, options: { usage?: 
   });
   const files = new PracticeFiles({ db: f.study.db, studyDir: f.study.dir, clock: () => f.now.value, call: { query: model, tempRoot: f.study.dir }, onChange: () => void (changes.count += 1) });
   planner = new PracticePlanner({
+    notes: f.notes,
     db: f.study.db,
     clock: () => f.now.value,
     call: { query: model, tempRoot: f.study.dir },

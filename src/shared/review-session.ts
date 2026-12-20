@@ -164,6 +164,10 @@ export interface GoalProgress {
   name: string;
   /** The average of today's recall over the goal's concepts, 0 to 1 (a concept not started counts 0). */
   readyToday: number;
+  /** Distinct notes still to learn at the depths this goal asks, including Deeper lessons. */
+  lessonsToTake: number;
+  /** Distinct skills still below this goal's Practice targets. */
+  practiceToReach: number;
   /** Hover or click: the counts for a dated goal. */
   dated: { date: string; level: GoalLevel; target: number; ready: number; needReviews: number; notStarted: number } | null;
   /** Hover or click, for an undated goal. */

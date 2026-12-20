@@ -8,7 +8,8 @@ import type { Clock } from "../clock.ts";
 import { systemClock } from "../clock.ts";
 import { logEvent } from "../events.ts";
 import { sourceFactsFor } from "../teach/source-facts.ts";
-import { noteHash, readSourceText } from "../teach/claims-io.ts";
+import { readSourceText } from "../teach/claims-io.ts";
+import { citedUses, noteVersions, refreshUses } from "../teach/claim-uses.ts";
 import { writeReviewQuestion, type SourceAccess } from "./questions.ts";
 import { saveReviewQuestion } from "./question-store.ts";
 import { gatherWriterInput, type WriterInputDeps, type WriterInputExtras } from "./writer-input.ts";
@@ -38,15 +39,17 @@ export async function writeAndKeepQuestion(
   const clock = deps.clock ?? systemClock;
   const input = gatherWriterInput(deps, noteId, extras);
   if (input === null) return { ok: false, message: "The note could not be read, or it has no claims file yet." };
-  const hash = noteHash(deps.studyDir, noteId);
+  const versions = noteVersions(deps.studyDir, [noteId, ...input.prerequisites.map((n) => n.id), ...input.linkedFull.map((n) => n.id)]);
   const result = await writeReviewQuestion({ ...deps.call, db: deps.db, clock }, input, sourceAccessFor(deps.studyDir, input), deps.figures);
   if (!result.ok) {
     logEvent(deps.db, "review_question_failed", { noteId, outcome: result.outcome, message: result.message }, clock);
     return { ok: false, message: result.message, outcome: result.outcome, ...(result.outage === undefined ? {} : { outage: result.outage }) };
   }
+  const uses = citedUses(versions, noteId, result.written);
+  if (!refreshUses(deps.studyDir, uses)) return writeAndKeepQuestion(deps, noteId, extras);
   const questionId = saveReviewQuestion(
     deps.db,
-    { noteId, noteHash: hash, lastAnswerId: extras.lastAnswerId ?? null, callId: result.callId, author: result.author, input, written: result.written },
+    { noteId, noteHash: uses[noteId]!.hash, uses, lastAnswerId: extras.lastAnswerId ?? null, callId: result.callId, author: result.author, input, written: result.written },
     clock,
   );
   if (result.figures !== undefined) deps.figures?.keep(questionFigures(questionId), result.figures.text, result.figures.figures);

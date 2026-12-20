@@ -15,7 +15,7 @@ import { PageMessage } from "../PageMessage.tsx";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { HelpTip } from "../HelpTip.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
-import { formatDay } from "../goals/format-day.ts";
+import { classWaitText, StartTopic } from "./ClassWait.tsx";
 import { filterState, hasNoLadder, heldLine, notOpenReason, rowOpens, tickFilter, type GoalGroup, type PracticeFilter, type PracticeList, type PracticePageView, type PracticeRow, type RowState } from "../../shared/practice-lists.ts";
 import type { ItemScreen, ResultView } from "../../shared/practice-item.ts";
 import type { PracticeConversationView } from "../../shared/practice-conversation.ts";
@@ -74,7 +74,7 @@ interface Props {
   /** What Home's Practice card opened: an entry to open at once, or the conversation that waits. */
   open?: { entryId?: number; conversation?: boolean } | undefined;
   /** Opens Learn on a lesson: a schedule's next step may be a lesson. */
-  onStartLesson?: ((noteId: string, title: string) => void) | undefined;
+  onStartLesson?: ((noteId: string, title: string, courseCode?: string) => void) | undefined;
 }
 
 /** The shown schedule's next skill: lifted to the top of its list, with the rungs up to `targetRung` pulsing. */
@@ -386,7 +386,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
     talkTag: view?.saved?.step === "reteach" ? "Re-teach waiting" : "Conversation waiting",
   };
   const nextUp: NextUp | null = shown?.next?.kind === "practice" ? { entryId: shown.next.entryId, targetRung: shown.next.targetRung } : null;
-  const lesson = (noteId: string, title: string): void => onStartLesson?.(noteId, title);
+  const lesson = (noteId: string, title: string, courseCode?: string): void => onStartLesson?.(noteId, title, courseCode);
   // Why a schedule's Start is off for an entry: its problem is being written, or the usage stop holds it.
   const blocked = (entryId: number): string | null => {
     const state = states.current.get(entryId);
@@ -814,11 +814,13 @@ function Row({ row, actions, aim }: { row: PracticeRow; actions: RowActions; /**
       </span>
     </span>
   );
+  const shownRungs = row.target != null && row.target < row.rungCount ? row.target : row.rungCount;
   const meta = (
     <span className="practice-row-meta">
       <span className="practice-row-subject">{row.subjectName}</span>
       <span className="practice-row-gauge">
-        {row.rungCount > 0 && !mastered && <Ladder rung={row.rung} of={row.rungCount} mastered={false} aim={aim} />}
+        {/* The ladder the shown courses need: a skill another course needs higher has rungs above, which this view leaves out. */}
+        {row.rungCount > 0 && !mastered && <Ladder rung={Math.min(row.rung, shownRungs)} of={shownRungs} mastered={false} aim={aim === undefined ? undefined : Math.min(aim, shownRungs)} />}
         {/* The time's place is kept when there is none, so the bars of a column end at one line. */}
         <span className="practice-row-time">{row.minutes === null ? "" : `~${row.minutes} min`}</span>
       </span>
@@ -927,7 +929,7 @@ function MasteredList({ view, actions }: { view: PracticePageView; actions: RowA
                       )}
                     </span>
                     <span className="practice-row-meta">
-                      {r.subjectName} · {r.dueOn === null ? "no upkeep is scheduled" : r.dueOn <= view.today ? "due now" : `next upkeep ${shortDay(r.dueOn)}`}
+                      {r.subjectName} · {r.inProgressFor !== undefined ? `in progress for ${r.inProgressFor}` : r.dueOn === null ? "no upkeep is scheduled" : r.dueOn <= view.today ? "due now" : `next upkeep ${shortDay(r.dueOn)}`}
                     </span>
                   </span>
                   {rowOpens(r.state) && <ChevronRight {...ICON} size={16} className="practice-row-chevron" />}
@@ -944,19 +946,6 @@ function MasteredList({ view, actions }: { view: PracticePageView; actions: RowA
 }
 
 // ---- Waiting to join New --------------------------------------------------------------------------------------------
-
-/** Starts a timetable topic's notes now, before the class has covered it: every skill of the topic then joins New. */
-function StartTopic({ subject, topicId }: { subject: string; topicId: number }) {
-  const start = useWork(`timetable-start/${subject}/${topicId}`);
-  return (
-    <>
-      <WorkButton className="quiet small" working={start.working} workingLabel="Starting…" tick={false} onClick={() => void start.run(() => window.otto.startTimetableTopic(subject, topicId))}>
-        Start the topic now
-      </WorkButton>
-      {start.error !== null && <WorkError>{start.error}</WorkError>}
-    </>
-  );
-}
 
 /** How many entries of the Practice plans wait to join New, on the subjects shown. */
 function waitingCount(view: PracticePageView): number {
@@ -1009,7 +998,7 @@ function WaitingList({ view, onLesson }: { view: PracticePageView; onLesson: (no
                             : r.waitsFor === "note"
                               ? "Joins New once its note is written"
                               : r.waitsFor === "class" && r.topic !== null
-                                ? `Joins New on ${formatDay(r.topic.day)}, once your class has covered “${r.topic.title}”`
+                                ? classWaitText(r.topic)
                                 : r.needs.length === 0
                                 ? "Joins New once its skills are mastered"
                                 : `Joins New once these are mastered: ${r.needs.join(", ")}`}

@@ -3,7 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { completeFirstRun } from "../src/core/learner.ts";
-import { updatePlan } from "../src/core/librarian/state.ts";
+import { addRefineFiles, updatePlan } from "../src/core/librarian/state.ts";
+import { materialRow, setMaterial } from "../src/core/materials/uses.ts";
+import { SourceReferences } from "../src/core/sources/reference.ts";
+import { sourceCourse } from "../src/renderer/evidence/source-facts.ts";
 import { takeFile } from "../src/core/sources/files.ts";
 import { Inbox } from "../src/core/sources/inbox.ts";
 import { removalProblem, removeOwnSource } from "../src/core/sources/remove.ts";
@@ -97,6 +100,50 @@ test("a file given to two subjects stays for the one that keeps it", async () =>
     assert.deepEqual(store.record("yours-01")?.subjects, ["cd"]);
     assert.equal(savedPagesOf(store, "sd").length, 0);
     assert.equal(savedPagesOf(store, "cd").length, 1);
+  } finally {
+    study.dispose();
+  }
+});
+
+test("a shared file opens in the followed course with its first name, folder and date", async () => {
+  const study = tempStudy();
+  try {
+    savedSubjects(study.db);
+    const first = "2026-01-01T12:00:00.000Z";
+    const second = "2026-01-08T12:00:00.000Z";
+    let now = first;
+    const store = new SourceStore(study.dir, () => new Date(now));
+    const path = "Design/Week 1/cache.md";
+    const { record } = await takeFile(store, "sd", "cache.md", enc(CACHING), {}, path);
+    const id = record.id;
+    assert.equal(store.record(id, "cd"), null);
+    now = second;
+    const other = await takeFile(store, "cd", "storage.md", enc(CACHING), {}, "Systems/Notes/storage.md");
+    assert.deepEqual(other.record, { ...record, subjects: ["cd", "sd"] });
+    assert.deepEqual(store.record(id, "cd"), other.record);
+    assert.deepEqual(store.record(id, "sd"), other.record);
+    assert.deepEqual(savedPagesOf(store, "cd"), savedPagesOf(store, "sd"));
+    const refs = new SourceReferences(study.dir);
+    const facts = (await refs.facts(id))!;
+    assert.deepEqual([facts.file, facts.takenAt], [path, first]);
+    assert.equal(sourceCourse(facts.courses, "sd-01", "cd"), "cd");
+    assert.equal(sourceCourse(facts.courses, "cd-01", "sd"), "sd");
+    assert.equal(sourceCourse(facts.courses, "sd-01", "pl"), "sd");
+    assert.equal(sourceCourse(["cd"], "lib-01", "pl"), "cd");
+    assert.equal(sourceCourse([], "sd-01", "cd"), null);
+    setMaterial(study.db, "sd", id, { uses: [], sortedBy: "user" });
+    setMaterial(study.db, "cd", id, { uses: ["teach"], sortedBy: "user" });
+    updatePlan(study.db, "cd", { status: "approved", pages: [id] });
+    assert.deepEqual(removeOwnSource(study.db, store, "sd", id), { ok: true });
+    assert.equal(materialRow(study.db, "sd", id), null);
+    assert.deepEqual(materialRow(study.db, "cd", id)?.uses, ["teach"]);
+    assert.equal(store.record(id, "sd"), null);
+    assert.equal(store.forSubject("cd")[0]?.path, path);
+    assert.deepEqual((await refs.facts(id))?.courses, ["cd"]);
+    addRefineFiles(study.db, "cd", [id]);
+    assert.equal(removeOwnSource(study.db, store, "cd", id).ok, false);
+    assert.equal(store.text(id), CACHING);
+    assert.deepEqual(store.original(id), enc(CACHING));
   } finally {
     study.dispose();
   }

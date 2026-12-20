@@ -7,7 +7,7 @@
 // and no taller than 24rem or half the visible page, whichever is less. Past that its body scrolls in a lane of its own, opened on
 // the quoted words. Placing it, keeping it, and closing it on Escape, a press outside or a scroll of the page are here; when it
 // opens is the mark's (Cites.tsx).
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import { Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { plainClaimSentence } from "../../shared/claim-sentence.ts";
 import type { Citation } from "../../shared/lesson.ts";
@@ -19,7 +19,7 @@ import type { Cite, CitePart, NumberedSource, SourceLink } from "../learn/citati
 import { EvidenceMarkdown } from "./EvidenceMarkdown.tsx";
 import { mergePassages, passageViews, withEllipses, type Passage } from "./passage.ts";
 import { referenceParts } from "./reference.ts";
-import { useQuoteSection, useSourceFacts } from "./source-facts.ts";
+import { ReadingCourse, sourceCourse, useQuoteSection, useSourceFacts } from "./source-facts.ts";
 import "./evidence.css";
 
 // ---- Where a name leads ---------------------------------------------------------------------------------------------------------
@@ -37,11 +37,12 @@ function openMaterials(code: string, sourceId: string): void {
 }
 
 /**
- * A source's name as a link: a web page opens in the user's browser, a saved file opens its row in Materials (in the note's own
+ * A source's name as a link: a web page opens in the user's browser, a saved file opens its row in Materials (in the reader's
  * course when that course holds it), and a note opens in the Library. Plain words when it leads nowhere.
  */
 export function SourceName({ link, children }: { link: SourceLink; children: ReactNode }): ReactElement {
   const web = link.kind === "source" && link.url?.startsWith("https://") === true;
+  const followed = useContext(ReadingCourse);
   const facts = useSourceFacts(link.kind === "source" && !web ? link.sourceId : null);
   if (link.kind === "note") {
     return (
@@ -58,10 +59,8 @@ export function SourceName({ link, children }: { link: SourceLink; children: Rea
       </a>
     );
   }
-  const courses = facts?.courses ?? [];
-  const own = link.noteId.slice(0, link.noteId.indexOf("-"));
-  const code = courses.includes(own) ? own : courses[0];
-  if (code === undefined) return <>{children}</>;
+  const code = sourceCourse(facts?.courses ?? [], link.noteId, followed);
+  if (code === null) return <>{children}</>;
   return (
     <button type="button" className="link-button" onClick={() => openMaterials(code, link.sourceId)}>
       {children}

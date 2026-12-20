@@ -36,7 +36,7 @@ function twoCourses(db: StudyDb, cdStatus = "done"): void {
 const startOf = (db: StudyDb, noteId: string): string | null => (db.prepare("SELECT how FROM concept_starts WHERE note_id = ?").get(noteId) as { how: string } | undefined)?.how ?? null;
 
 function skill(db: StudyDb, subject: string, key: string): number {
-  const id = insertEntry(db, { subject, key, title: "Arrange", kind: "skill", section: "Basics", noteId: "cd-01", conceptKey: key, position: 1, recipe: null }, at);
+  const id = insertEntry(db, { subject, key, task: subject === "cd" ? "Trace the ordering" : "Write the comparison", title: "Arrange", kind: "skill", section: "Basics", noteId: "cd-01", conceptKey: key, position: 1, recipe: null }, at);
   replaceRungs(db, id, [1, 2, 3, 4, 5].map((number) => ({ number, kind: "plain", items: [] })), null, at);
   placeEntry(db, id);
   return id;

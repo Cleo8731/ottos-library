@@ -252,8 +252,8 @@ export function resultView(db: StudyDb, attemptId: number): ResultView | null {
   const needsChoice = attempt.countedAs === "assisted" && attempt.phase === "climbing" && attempt.choice === null && entry.phase === "climbing" && entry.rung === attempt.rung;
   const rungAfter = regrade?.rungAfter ?? attempt.rungAfter ?? attempt.rung;
   const phaseAfter = regrade?.phaseAfter ?? attempt.phaseAfter;
-  // A "not yet" the judge or the answer key gave can be contested; the user's own report (looked at the solution, not solved), Give up and a result that counts nothing cannot.
-  const canContest = !gaveUp && attempt.countedAs === "miss" && reported !== "after_solution" && reported !== "not_solved" && (judge !== null || keyMatched === false);
+  // A test can be faulty too. The learner's own report and Give up still stand.
+  const canContest = !gaveUp && attempt.countedAs === "miss" && reported !== "after_solution" && reported !== "not_solved" && (judge !== null || keyMatched === false || tests?.allPassed === false);
   const referenceState: ReferenceState = c.reference !== null ? "have" : c.statement !== null ? "can_write" : "needs_statement";
   const costs = c.costs !== null || judge?.yours != null ? { reference: c.costs, yours: judge?.yours ?? null, slower: judge?.slower === true } : null;
   const handed = handedIn(db, item.id, attempt.work);

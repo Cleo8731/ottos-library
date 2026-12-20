@@ -204,7 +204,7 @@ function messyPlan(): CoursePlan {
   );
 }
 
-test("structural repairs keep the planner's work and report a matching name without deciding what it means", () => {
+test("structural repairs keep the planner's work without reporting a matching Library name", () => {
   const { ctx, dispose } = messyContext();
   try {
     const plan = messyPlan();
@@ -228,7 +228,7 @@ test("structural repairs keep the planner's work and report a matching name with
     assert.match(lines, /"Lonely idea" named no passage of your pages\. The app moved it to the recommended additions/);
     assert.match(lines, /"Hot key" was marked as a pattern but has no key insight/);
     assert.match(lines, /The Study first links formed a loop \(Loop one -> Loop two -> Loop one\)/);
-    assert.match(lines, /"Hashing" shares a name with "Hashing" \(sd-90\)/);
+    assert.doesNotMatch(lines, /shares a name/);
     assert.match(lines, /forward link from "TTL" to "Cache" does not go from an earlier concept to a later one/);
     assert.match(lines, /forward link from "Cache" to "missing" names a concept that is not in the plan/);
     assert.match(lines, /"Not sure: teach these\?" passage .* named "gone-concept", which is not a concept of this plan/);
@@ -246,7 +246,7 @@ test("structural repairs keep the planner's work and report a matching name with
     assert.deepEqual(fixed.plan.forwardLinks.map((f) => [f.earlier, f.later]), [["cache", "ttl"]]);
     assert.deepEqual(fixed.plan.unsure, []);
     assert.equal(conceptsOf(fixed.plan).length, 7, "one concept moved to the additions; the others are all kept");
-    assert.deepEqual([...fixed.repairs.fixed].sort(), ["cache-2", "hashing", "hot-key", "lonely", "ttl", "b-loop"].sort());
+    assert.deepEqual([...fixed.repairs.fixed].sort(), ["cache-2", "hot-key", "lonely", "ttl", "b-loop"].sort());
   } finally {
     dispose();
   }
@@ -459,7 +459,7 @@ test("a plan for pages added later that the checks refuse twice is repaired and 
   }
 });
 
-test("a refused refine keeps both keys when names match and reports the comparison alongside structural repairs", async () => {
+test("a refused refine keeps both keys and the earlier title warning without reporting a matching pair", async () => {
   const refined = (): Json => {
     const answer = structuredClone(planFor()) as unknown as Json & { sections: { concepts: Json[] }[] };
     delete answer["references"];
@@ -482,6 +482,8 @@ test("a refused refine keeps both keys when names match and reports the comparis
     assert.equal(view.stage, "ready");
     assert.deepEqual(view.sections.flatMap((s) => s.concepts.map((c) => c.key)), ["hash-map", "binary-search", "hash-table", "two-pointers"]);
     assert.match(view.repairs?.join("\n") ?? "", /"hash MAP" has the title of an earlier concept/);
+    assert.doesNotMatch(view.repairs?.join("\n") ?? "", /matching title or main term/);
+    assert.equal(view.sections[0]?.concepts[0]?.fixed, false);
     assert.throws(() => f.librarian.approve("cd"), /Hash map.*hash MAP/);
     f.librarian.setDropped("cd", "hash-table", true);
     f.librarian.approve("cd");

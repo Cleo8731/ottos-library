@@ -65,9 +65,10 @@ const defaultSchedule: NonNullable<WriterQueueOptions["schedule"]> = (run, ms) =
  * problem does not wait for a skill the user has not started (partners.ts; `rescan` looks again when a concept is started).
  */
 function needsItem(db: StudyDb, e: EntryRow): boolean {
-  if (e.kind === "rehearsal" || !isListed(e)) return false;
+  if (!e.active || e.kind === "rehearsal" || !isListed(e)) return false;
   if (rungsOf(db, e.id).length === 0 || waitingItem(db, e.id) !== null || openConversationOfEntry(db, e.id) !== null) return false;
-  return waitsForSkill(db, e, nextPlanOf(db, e)) === null;
+  const plan = nextPlanOf(db, e);
+  return plan !== null && waitsForSkill(db, e, plan) === null;
 }
 
 export class PracticeWriter {
@@ -89,6 +90,7 @@ export class PracticeWriter {
     this.o = options;
     this.clock = options.clock ?? systemClock;
     this.concurrency = options.concurrency ?? QUEUE_CONCURRENCY;
+    options.notes.onPracticeWithdrawn = (ids) => this.enqueue(ids);
   }
 
   // ---- Triggers ---------------------------------------------------------------------------------------
@@ -142,6 +144,7 @@ export class PracticeWriter {
 
   stop(): void {
     this.stopped = true;
+    delete this.o.notes.onPracticeWithdrawn;
     this.wake?.cancel();
     this.wake = null;
   }
@@ -183,7 +186,7 @@ export class PracticeWriter {
   async openItem(entryId: number): Promise<{ ok: true; item: ItemRow } | { ok: false; message: string }> {
     const { db } = this.o;
     const entry = entryById(db, entryId);
-    if (entry === null || !isListed(entry)) return { ok: false, message: "That entry is not on the lists." };
+    if (entry === null || !entry.active || !isListed(entry)) return { ok: false, message: "That entry is not on the lists." };
     if (rungsOf(db, entryId).length === 0) return { ok: false, message: "Its ladder is not planned yet. Press Plan it now." };
     let item = waitingItem(db, entryId);
     if (item && waitingDuplicate(db, entry, item)) {
@@ -325,7 +328,7 @@ export class PracticeWriter {
     const { db } = this.o;
     for (let tries = 1; ; tries++) {
       const entry = entryById(db, entryId);
-      if (entry === null || entry.sameAs !== null) return { entryId, ok: false, message: "That entry is not there any more.", outage: false };
+      if (entry === null || !entry.active) return { entryId, ok: false, message: "That entry is not there any more.", outage: false };
       // An item written meanwhile (by a press, or by an earlier try) is the entry's next item already.
       const waiting = waitingItem(db, entryId);
       if (waiting !== null) return { entryId, ok: true, itemId: waiting.id };

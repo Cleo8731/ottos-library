@@ -4,6 +4,7 @@
 import { GripVertical, Plus, X } from "lucide-react";
 import { useState } from "react";
 import { PRIORITIES, priorityLabel, type Priority } from "../../shared/review.ts";
+import type { GoalProgress } from "../../shared/review-session.ts";
 import { ALL_OF_IT, type SubjectScope } from "../../shared/goal-scope.ts";
 import { GOAL_TICK_ABOUT, KIND_PRESETS, type GoalChange, type GoalFields, type GoalKind, type GoalView, type GoalsPage, type NewGoalInput, type PastGoalView, type SubjectView } from "../../shared/goals.ts";
 import { HelpTip } from "../HelpTip.tsx";
@@ -14,6 +15,7 @@ import { useReorder, type Reorder } from "../settings/reorder.ts";
 import { formatDay } from "./format-day.ts";
 import { GoalDating } from "./GoalDating.tsx";
 import { GoalKindPicker } from "./GoalKind.tsx";
+import { GoalReadiness } from "./GoalReadiness.tsx";
 import { GoalScope, type DescribeScope } from "./GoalScope.tsx";
 import { GoalTitle } from "./GoalTitle.tsx";
 import "./goals.css";
@@ -34,14 +36,15 @@ export interface GoalsActions {
 
 interface Props {
   page: GoalsPage;
+  progress?: readonly GoalProgress[];
   showTargets: boolean;
   actions: GoalsActions;
 }
 
-export function GoalsView({ page, showTargets, actions }: Props) {
+export function GoalsView({ page, progress = [], showTargets, actions }: Props) {
   return (
     <>
-      <GoalsSection page={page} showTargets={showTargets} actions={actions} />
+      <GoalsSection page={page} progress={progress} showTargets={showTargets} actions={actions} />
       <SubjectsSection page={page} showTargets={showTargets} actions={actions} />
     </>
   );
@@ -60,7 +63,7 @@ const NEW_GOAL = "goal-new";
 const NO_SUBJECTS: string[] = [];
 const NO_SCOPES: Record<string, SubjectScope> = {};
 
-function GoalsSection({ page, showTargets, actions }: Props) {
+function GoalsSection({ page, progress, showTargets, actions }: Props) {
   // A goal being added is the user's until it is added or cancelled: the app keeps the open form and what is in it (lasting.ts).
   const [adding, setAdding] = useLasting(`${NEW_GOAL}/open`, false);
   // Added or cancelled: the form closes and nothing of it is kept.
@@ -80,7 +83,7 @@ function GoalsSection({ page, showTargets, actions }: Props) {
       {page.goals.length > 0 && (
         <ol className="goal-items tray">
           {page.goals.map((g) => (
-            <GoalRow key={g.id} goal={g} page={page} showTargets={showTargets} actions={actions} reorder={order} />
+            <GoalRow key={g.id} goal={g} line={progress?.find((l) => l.goalId === g.id)} page={page} showTargets={showTargets} actions={actions} reorder={order} />
           ))}
         </ol>
       )}
@@ -153,7 +156,7 @@ function goalMeta(goal: GoalView): string {
 }
 
 /** One goal: a section that opens and closes, its name the title. The body holds the description and the goal's settings. */
-function GoalRow({ goal, page, showTargets, actions, reorder }: { goal: GoalView; page: GoalsPage; showTargets: boolean; actions: GoalsActions; reorder: Reorder<number> }) {
+function GoalRow({ goal, line, page, showTargets, actions, reorder }: { goal: GoalView; line: GoalProgress | undefined; page: GoalsPage; showTargets: boolean; actions: GoalsActions; reorder: Reorder<number> }) {
   const foldId = `goal/${goal.id}`;
   const { open, press, ref } = useGroupedFold<HTMLLIElement>(foldId, GOALS_GROUP);
   const [description, setDescription] = useState(goal.description);
@@ -183,6 +186,7 @@ function GoalRow({ goal, page, showTargets, actions, reorder }: { goal: GoalView
       </div>
       {/* Kept on the page while closed, so a description being typed or a Describe it in hand is not lost. */}
       <div id={bodyId} className="goal-body" hidden={!open}>
+        {line && <div className="goal-readiness"><GoalReadiness line={line} /></div>}
         <label className="visually-hidden" htmlFor={`${idBase}-description`}>
           What the goal is for, or what it covers
         </label>

@@ -15,6 +15,7 @@ import { patchItemContent } from "./items.ts";
 import { patchWork } from "./work.ts";
 
 export interface DoingDeps {
+  notes?: import("../notes/store.ts").NoteStore;
   db: StudyDb;
   studyDir: string;
   clock?: Clock;

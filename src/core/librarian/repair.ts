@@ -1,5 +1,5 @@
 // After the planner's rewrite, mend structural problems and show the changes on Repairs. A similar name alone
-// cannot establish reuse or a prerequisite. Keep those matches for the learner to compare (the user, 2026-12-19).
+// cannot establish reuse or a prerequisite.
 import type { CallResult } from "../calls/call.ts";
 import type { CoursePlan, PlanAddition, PlanConcept, PlanPassage, PlanRepairs, PlanSection } from "../../shared/courses.ts";
 import { NOTE_ID_PATTERN } from "../../shared/notes.ts";

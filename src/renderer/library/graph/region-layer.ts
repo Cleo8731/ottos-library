@@ -3,7 +3,7 @@
 // region is (regions.ts), what colour it is (region-colors.ts), how its colour is made (region-shading.ts) and how names
 // give way to titles (label-fade.ts). It keeps where each name was drawn, so a click on a name can zoom to its region.
 import { colorRegions, type RegionColor } from "./region-colors.ts";
-import { shadeRegions, type ShadeImage } from "./region-shading.ts";
+import { shadeRegions, type RegionShading, type ShadeImage } from "./region-shading.ts";
 import type { DisplaySettings } from "./graph-settings.ts";
 import { labelOf } from "./graph-text.ts";
 import { nameAlphas, typicalSpacing } from "./label-fade.ts";
@@ -52,7 +52,8 @@ const touches = (a: Box, b: Box): boolean => a.minX < b.maxX && a.maxX > b.minX 
 
 export class RegionLayer {
   private model: RegionModel | null = null;
-  /** Each region's own notes, which its shading and its name follow (regions.ts, coreMembers). */
+  private readonly shading: RegionShading;
+  /** The notes each name follows, also used for seamed shading. */
   private core: { sections: Map<string, string[]>; courses: Map<string, string[]> } = { sections: new Map(), courses: new Map() };
   private colors: { courses: Map<string, RegionColor>; sections: Map<string, RegionColor> } = { courses: new Map(), sections: new Map() };
   private display: DisplaySettings | null = null;
@@ -67,6 +68,10 @@ export class RegionLayer {
   private boxes: NameBox[] = [];
   /** Every name drawn in the last frame, however faint, so the notes' titles can keep clear of them. */
   private drawn: Box[] = [];
+
+  constructor(shading: RegionShading = "seamed") {
+    this.shading = shading;
+  }
 
   /** Gives the layer its regions, the theme's palette of region colours and the colour of the page under the graph. */
   setRegions(model: RegionModel | null, palette: readonly string[], page?: string): void {
@@ -96,6 +101,20 @@ export class RegionLayer {
     return this.model !== null && this.model.sections.length > 0;
   }
 
+  /** The picture at these dot positions. A shared note contributes to each of its sections in a blend. */
+  shade(places: ReadonlyMap<string, Place>): ShadeImage | null {
+    if (this.model === null) return null;
+    const regions = this.model.sections.map((section) => {
+      const members = this.shading === "blended" ? section.members : this.core.sections.get(section.key) ?? section.members;
+      const points = members.flatMap((id) => {
+        const at = places.get(id);
+        return at === undefined ? [] : [{ x: at.x ?? 0, y: at.y ?? 0 }];
+      });
+      return { points, color: this.colors.sections.get(section.key)?.fill ?? "#888888" };
+    });
+    return shadeRegions(regions, { mode: this.shading, reach: this.linkDistance * REACH_PER_LINK, blur: this.linkDistance * BLUR_PER_LINK, maxSide: SHADE_PICTURE_SIDE });
+  }
+
   /**
    * The shading, in graph units: call with the camera's transform already set. `version` changes whenever a dot moves; `zoom`
    * is the camera's, so the shading can ease back as titles come in (a close-up needs the colour less, and the text more).
@@ -107,16 +126,7 @@ export class RegionLayer {
     if (this.stale || this.builtVersion !== version) {
       this.builtVersion = version;
       this.stale = false;
-      this.picture = shadeRegions(
-        model.sections.map((section) => ({
-          points: (this.core.sections.get(section.key) ?? section.members).flatMap((id) => {
-            const at = places.get(id);
-            return at === undefined ? [] : [{ x: at.x ?? 0, y: at.y ?? 0 }];
-          }),
-          color: this.colors.sections.get(section.key)?.fill ?? "#888888",
-        })),
-        { reach: this.linkDistance * REACH_PER_LINK, blur: this.linkDistance * BLUR_PER_LINK, maxSide: SHADE_PICTURE_SIDE },
-      );
+      this.picture = this.shade(places);
       if (this.picture !== null) {
         const canvas = this.pictureCanvas ?? document.createElement("canvas");
         this.pictureCanvas = canvas;

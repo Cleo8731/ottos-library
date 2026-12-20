@@ -11,7 +11,7 @@ import { PYTHON } from "../src/core/containers/languages.ts";
 import { checkItemOutput, itemOutputSchema, type ItemCheckContext, type ItemOutput } from "../src/core/practice/item-writer.ts";
 import { itemsOfEntry, waitingItem, writeFailures } from "../src/core/practice/items.ts";
 import { PageReads, recipeProblems, step2Problems } from "../src/core/practice/shapes.ts";
-import { entryByKey } from "../src/core/practice/store.ts";
+import { holdSkill, entryByKey } from "../src/core/practice/store.ts";
 import type { Allowed, Recipe } from "../src/shared/practice.ts";
 import { FakeRunner } from "./helpers/fake-docker.ts";
 import { goodItem, writtenRig, type Answer, type PracticeRig } from "./helpers/practice-fixture.ts";
@@ -141,6 +141,29 @@ function asCode(r: PracticeRig): number {
 }
 
 const codeAnswer = (over: Answer = {}): Answer => goodItem({ statement: "Write add(a, b) in Python. It returns the sum of the two numbers a and b.", basis: "tests_passed", costs: { time: "O(1)", space: "O(1)" }, code: PARTS, ...over });
+
+test("a shared skill runs tests in the first holder offering the language", async () => {
+  const first = fakeBox(() => everyTest());
+  const later = fakeBox(() => everyTest());
+  const checking: CodeChecking = {
+    offerFor: async (subject, job) => subject === "cd" ? null : (subject === "tr" ? first : later).checking.offerFor(subject, job),
+  };
+  const r = await writtenRig({
+    itemTools: async (call, prompt) => {
+      if (prompt.includes("Two pointers")) await call("run_tests", { language: "python", solution: SOLUTION, testProgram: TEST_PROGRAM, dataFiles: PARTS.dataFiles });
+    },
+    item: (title) => title === "Two pointers" ? codeAnswer() : goodItem(),
+  }, { codeChecking: checking });
+  try {
+    const id = asCode(r);
+    for (const subject of ["tr", "mp"]) holdSkill(db(r), id, { subject, key: "pair", section: "Pairs", position: 1 }, 2);
+    const opened = await r.writer.openItem(id);
+    assert.ok(opened.ok, opened.ok ? "" : opened.message);
+    assert.deepEqual([first.runs.length, later.runs.length], [1, 0]);
+  } finally {
+    r.dispose();
+  }
+});
 
 test("the writer runs its reference through its own test program, and the item is kept with the parts, its basis and the run behind it", async () => {
   const box = fakeBox(() => everyTest());

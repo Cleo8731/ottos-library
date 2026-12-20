@@ -965,7 +965,7 @@ const checkedUnit = (): Record<string, unknown> =>
   });
 const SYSTEM_TAIL = `\n\nGive your answer by calling the write_reteach tool, once. Do not answer in plain text. ${declineRule(DECLINE_TOOL)}`;
 
-test("the re-teach gets run_code when the first cause's subject has a container, and a clean run lets its worked-out line say checked", async () => {
+test("a re-teach for one course gets run_code once and a clean run lets its worked-out line say checked", async () => {
   const runner = new FakeRunner((c) => (c.args[0] === "run" ? { stdout: "1024\n", exitCode: 0 } : undefined));
   const asked: string[] = [];
   const codeChecking: CodeChecking = {
@@ -986,7 +986,7 @@ test("the re-teach gets run_code when the first cause's subject has a container,
     const r = reteachViewOf(w.sessions.view());
     assert.equal(r.state, "reading");
     if (r.state !== "reading") return;
-    assert.deepEqual(asked, ["cd"], "asked once, for the first cause's subject");
+    assert.deepEqual(asked, ["cd"]);
     assert.deepEqual(seenReteach[0]?.tools, ["mcp__ottos__run_code", "mcp__ottos__ask_for_library", "mcp__ottos__decline"]);
     assert.ok(seenReteach[0]?.system.startsWith(RETEACH_SYSTEM), "the usual instructions come first, unchanged");
     assert.match(seenReteach[0]?.system ?? "", /run_code/);
@@ -994,6 +994,28 @@ test("the re-teach gets run_code when the first cause's subject has a container,
     const text = r.units[0]?.lesson.blocks.find((b) => b.kind === "text");
     assert.deepEqual(text?.kind === "text" ? text.source : null, { type: "computed", how: "2**10 = 1024", checked: true });
     assert.equal(runner.verbs()[0], "run");
+  } finally {
+    await finish(w);
+  }
+});
+
+test("a re-teach on a note two courses hold asks each of them for checking tools", async () => {
+  const asked: string[] = [];
+  const w = await setup(
+    { probe: () => assessmentTurn([cause({ covers: ["cd-05"] })]), reteach: () => reteachOut() },
+    ["cd-05"],
+    { offerFor: async (subject) => (asked.push(subject), null) },
+  );
+  try {
+    const { db } = w.study;
+    addSubject(db, "cp");
+    for (const [i, subject] of ["cd", "cp"].entries()) {
+      db.prepare("INSERT OR IGNORE INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES (?, 'search', 'cd-05', ?, 'Search', 'Understand', 'r', '{}', 'existing', 'x')").run(subject, i + 1);
+    }
+    await toConversation(w, ["cd-05"]);
+    await w.sessions.idle();
+    assert.equal(reteachViewOf(w.sessions.view()).state, "reading");
+    assert.deepEqual(asked, ["cd", "cp"]);
   } finally {
     await finish(w);
   }

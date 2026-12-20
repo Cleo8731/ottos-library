@@ -25,7 +25,7 @@ import { itemScreen, offersTicks, resultView } from "./item-screen.ts";
 import { attemptById, itemById, patchItemContent, referenceByline } from "./items.ts";
 import { judgedPass, runJudge } from "./judge.ts";
 import { backToRung, chooseAfterHints, PracticeRefused, recordResult, setItemAside, type ResultEffect } from "./rules.ts";
-import { bankRowOf, entryById, markSourceBroken, setBankStatement } from "./store.ts";
+import { checkingHolders, bankRowOf, entryById, markSourceBroken, setBankStatement } from "./store.ts";
 import { answerPictureOf, hasShownWork, imageViews, isPicture, pagesOf, patchWork, photosOf, workOf, type ImageRef, type WorkRow } from "./work.ts";
 import type { PracticeWriter } from "./writer-queue.ts";
 
@@ -272,7 +272,7 @@ export class PracticeDoing {
     const ctx = this.open(itemId);
     const language = ctx?.item.content.code?.language;
     if (ctx === null || language === undefined) return { ready: false, reason: "no_container", text: gone };
-    return codeBoxStatus(this.codeDeps(), ctx.entry.subject ?? "", language);
+    return codeBoxStatus(this.codeDeps(), checkingHolders(this.o.db, ctx.entry), language);
   }
 
   /**
@@ -286,7 +286,7 @@ export class PracticeDoing {
     if (!hasTests(c) || c.code === null) return failed("This item has no tests to run.");
     const code = ctx.work?.code ?? "";
     if (code.trim() === "") return failed("Write your code first.");
-    const out = await runItemTests(this.codeDeps(), ctx.entry.subject ?? "", c.code, code, "examples");
+    const out = await runItemTests(this.codeDeps(), checkingHolders(this.o.db, ctx.entry), c.code, code, "examples");
     if (out.kind === "unavailable") return { ok: false, reason: out.status.text, box: out.status };
     if (out.kind === "failed") return failed(out.reason);
     return { ok: true, run: testsView(out.record) };
@@ -507,7 +507,7 @@ export class PracticeDoing {
    */
   private async settleCode(itemId: number, ctx: ItemContext, w: WorkRow): Promise<ReportResult> {
     const c = ctx.item.content;
-    const out = await runItemTests(this.codeDeps(), ctx.entry.subject ?? "", c.code as NonNullable<typeof c.code>, w.code, "all");
+    const out = await runItemTests(this.codeDeps(), checkingHolders(this.o.db, ctx.entry), c.code as NonNullable<typeof c.code>, w.code, "all");
     if (out.kind === "unavailable") return { ...failed(out.status.text), saved: false };
     if (out.kind === "failed") return { ...failed(out.reason), saved: false };
     const record = out.record;

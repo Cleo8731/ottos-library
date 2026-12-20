@@ -9,9 +9,18 @@ import type { PartSource } from "./make.ts";
 /** A set's name as it is looked up: lowercase, with single spaces, so "Circuit  Symbols" finds "circuit symbols". */
 export const nameKey = (name: string): string => name.trim().toLowerCase().replace(/\s+/g, " ");
 
+/** A set's name alone need not say what the learner is drawing. */
+export interface PartSetRequest {
+  name: string;
+  kind: string;
+}
+
+export type NewPartSet = PartSetRequest & { parts: PartDef[] };
+
 interface Row {
   id: string;
   name: string;
+  kind: string;
   parts: string;
 }
 
@@ -36,20 +45,33 @@ function setOf(r: Row | undefined): PartSet | null {
 
 /** The kept set with this id, or null. */
 export function keptPartSet(db: StudyDb, id: string): PartSet | null {
-  return setOf(db.prepare("SELECT id, name, parts FROM part_sets WHERE id = ?").get(id) as Row | undefined);
+  return setOf(db.prepare("SELECT id, name, kind, parts FROM part_sets WHERE id = ?").get(id) as Row | undefined);
 }
 
-/** The kept set for this kind of drawing, by its name in any case and spacing, or null. */
-export function partSetNamed(db: StudyDb, name: string): PartSet | null {
-  return setOf(db.prepare("SELECT id, name, parts FROM part_sets WHERE name_key = ?").get(nameKey(name)) as Row | undefined);
+/** Use the plain name until another kind has it. Resolve the same request to the same qualified name
+ * whether the writer saw the original name ("Graph") or the one in the list ("Graph (plot)"). */
+function findSet(db: StudyDb, request: PartSetRequest): { name: string; row: Row | undefined } {
+  const kind = nameKey(request.kind);
+  const read = db.prepare("SELECT id, name, kind, parts FROM part_sets WHERE name_key = ?");
+  let name = request.name.trim();
+  for (let n = 1; ; n++) {
+    const row = read.get(nameKey(name)) as Row | undefined;
+    if (row === undefined || nameKey(row.kind) === kind) return { name, row };
+    name = `${request.name.trim()} (${kind})${n === 1 ? "" : ` ${n}`}`;
+  }
+}
+
+/** A problem can reuse or grow only the set matching both its name and its drawing kind. */
+export function partSetNamed(db: StudyDb, request: PartSetRequest): PartSet | null {
+  return setOf(findSet(db, request).row);
 }
 
 /** The kept sets, oldest first, each with its parts' names in order: what a problem's writer may reuse, and what each set lacks. */
-export function partSetList(db: StudyDb): { name: string; parts: string[] }[] {
-  const rows = db.prepare("SELECT id, name, parts FROM part_sets ORDER BY made_at, id").all() as unknown as Row[];
+export function partSetList(db: StudyDb): (PartSetRequest & { parts: string[] })[] {
+  const rows = db.prepare("SELECT id, name, kind, parts FROM part_sets ORDER BY made_at, id").all() as unknown as Row[];
   return rows.flatMap((r) => {
     const set = setOf(r);
-    return set === null ? [] : [{ name: set.name, parts: set.parts.map((p) => p.name) }];
+    return set === null ? [] : [{ name: set.name, kind: r.kind, parts: set.parts.map((p) => p.name) }];
   });
 }
 
@@ -91,24 +113,26 @@ export function keepGrowth(db: StudyDb, id: string, added: readonly PartDef[], o
 }
 
 /**
- * Keeps a set under its name and gives it an id made from the name ("circuit-symbols"), and returns it as kept. A set of the same name
- * already kept is returned instead, unchanged: one kind of drawing has one set, so every problem that uses it draws the same parts.
+ * Give the set an id made from its name. Check the kind again here because another problem may
+ * have finished making a set of the same name while the maker was drawing this one.
  */
-export function keepPartSet(db: StudyDb, set: Omit<PartSet, "id">, made: { by: string; effort: string } | null, clock: Clock = systemClock, source: PartSource | null = null): PartSet {
-  const had = partSetNamed(db, set.name);
+export function keepPartSet(db: StudyDb, set: NewPartSet, made: { by: string; effort: string } | null, clock: Clock = systemClock, source: PartSource | null = null): PartSet {
+  const { name, row } = findSet(db, set);
+  const had = setOf(row);
   if (had !== null) return had;
-  const base = nameKey(set.name).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "parts";
+  const base = nameKey(name).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "parts";
   let id = base;
   for (let n = 2; db.prepare("SELECT 1 FROM part_sets WHERE id = ?").get(id) !== undefined; n++) id = `${base}-${n}`;
-  db.prepare("INSERT INTO part_sets (id, name, name_key, parts, made_by, made_effort, made_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+  db.prepare("INSERT INTO part_sets (id, name, name_key, kind, parts, made_by, made_effort, made_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
     id,
-    set.name.trim(),
-    nameKey(set.name),
+    name,
+    nameKey(name),
+    nameKey(set.kind),
     JSON.stringify(set.parts),
     made?.by ?? null,
     made?.effort ?? null,
     timestamp(clock()),
     source === null ? null : JSON.stringify(source),
   );
-  return { id, name: set.name.trim(), parts: set.parts };
+  return { id, name, parts: set.parts };
 }

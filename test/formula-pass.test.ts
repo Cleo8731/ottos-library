@@ -7,6 +7,12 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { PlanUsage } from "../src/core/calls/plan-usage.ts";
 import { FormulaPass, showsPlainMaths } from "../src/core/librarian/formula-pass.ts";
 import { NoteStore, modelWriter } from "../src/core/notes/store.ts";
+import { noteHash } from "../src/core/teach/claims-io.ts";
+import { LessonService } from "../src/core/teach/lessons.ts";
+import { currentReviewQuestion } from "../src/core/review/question-store.ts";
+import { QuestionQueue } from "../src/core/review/queue.ts";
+import { scriptedTeacher, simpleLesson } from "./helpers/lesson-fixtures.ts";
+import { addQuestion } from "./helpers/review-fixture.ts";
 import type { NoteDraft } from "../src/shared/notes.ts";
 import { fakeQuery, resultOk, type ScriptContext } from "./helpers/fake-query.ts";
 import { tempStudy, type TempStudy } from "./helpers/temp.ts";
@@ -33,7 +39,10 @@ const draft = (id: string): NoteDraft => ({ id, title: `Note ${id}`, subject: "F
 async function study(): Promise<{ s: TempStudy; notes: NoteStore }> {
   const s = tempStudy();
   const notes = await NoteStore.open(s.dir, s.db);
-  for (const id of Object.keys(BODIES)) await notes.write({ draft: draft(id), by: modelWriter({ model: "test", effort: "none" }), what: `Add ${id}`, why: "A test note." });
+  for (const id of Object.keys(BODIES)) await notes.write({
+    draft: draft(id), by: modelWriter({ model: "test", effort: "none" }), what: `Add ${id}`, why: "A test note.",
+    claims: { claims: [{ id: "c1", basis: { kind: "computed", detail: "By substitution." }, status: "cited" }] },
+  });
   return { s, notes };
 }
 
@@ -98,6 +107,42 @@ test("the pass takes a backup, rewrites only the maths, saves each note as one c
     // Closed after the run, and a later run of the app offers nothing: every note is finished.
     assert.equal(pass.dismiss().phase, "none");
     assert.equal(new FormulaPass({ db: s.db, notes, backup: async () => ({ ok: true, error: null }) }).view().phase, "none");
+  } finally {
+    s.dispose();
+  }
+});
+
+test("a formula pass updates fingerprints on an unfinished lesson and a waiting question without another writing", async () => {
+  const { s, notes } = await study();
+  try {
+    const id = "fi-01";
+    const query = scriptedTeacher([simpleLesson(id)]);
+    const deps = { db: s.db, studyDir: s.dir, notes };
+    const lessons = new LessonService({ ...deps, query, tempRoot: s.dir });
+    const first = await lessons.open(id);
+    assert.ok(first.ok);
+    lessons.saveAnswers(first.view.lessonId, { q1: { kind: "idk" } });
+    const before = noteHash(s.dir, id);
+    // A question written before claim fingerprints were kept.
+    const question = addQuestion(s.db, id, { hash: before });
+    const row = () => s.db.prepare("SELECT note_hash, note_uses, answers FROM lessons WHERE id = ?").get(first.view.lessonId)!;
+    const saved = row();
+    const pass = new FormulaPass({ db: s.db, notes, call: { query: model((key) => REWRITES[key]!).query, tempRoot: s.dir }, backup: async () => ({ ok: true, error: null }) });
+    pass.start();
+    await pass.idle();
+    const after = noteHash(s.dir, id);
+    assert.notEqual(before, after);
+    assert.notEqual(row().note_uses, saved.note_uses);
+    assert.equal(row().note_hash, after);
+    assert.equal(row().answers, saved.answers);
+    assert.notEqual(saved.answers, "{}");
+    assert.equal(currentReviewQuestion(s.db, id)?.noteHash, after);
+    const next = await lessons.open(id);
+    assert.equal(next.ok && next.view.lessonId, first.view.lessonId);
+    const queue = new QuestionQueue({ ...deps, call: { query, tempRoot: s.dir } });
+    assert.deepEqual(await queue.prepareForOpening([id]), { outOfDate: [], outcomes: [] });
+    assert.equal(currentReviewQuestion(s.db, id)?.id, question);
+    assert.equal(query.seen.length, 1);
   } finally {
     s.dispose();
   }

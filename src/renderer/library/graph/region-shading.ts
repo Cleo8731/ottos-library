@@ -1,15 +1,16 @@
 // The soft colour behind each region of the graph (M36.2), as a small picture of the whole graph's area: one pixel
 // is a square of graph units (a "cell"), and the canvas stretches the picture over the graph with smoothing.
 //
-// The idea is an earlier study app's (`components/graph-canvas.ts`, "splat" regions): paint a disc at every note,
-// blur, and draw the result faintly under the dots. Changed:
-//  - Each region is blurred on its own and the regions are mixed afterwards. That app painted every cluster into one
-//    picture, so two neighbouring clusters blurred into one patch of mixed colour. Here each pixel takes the colour of
-//    the region that is strongest there, and where two regions are about equally strong, a thin lighter seam is left,
-//    so neighbours stay two shapes.
-//  - A pixel's strength is how much of it the regions cover together, so a note in two regions does not make a patch
-//    darker than the rest.
+// Paint a disc at each note and blur each region on its own (an earlier study app's "splat" regions), so two
+// neighbouring regions stay two clouds rather than one patch. Two ways to mix them:
+//  - Seamed: each pixel takes the colour of the strongest region, and a thin lighter seam is left where two are about
+//    equally strong. Its strength is how much the regions cover together.
+//  - Blended: colours mix in proportion to how strongly each region covers the pixel, with no winner and no seam, and
+//    the strength is the strongest single cloud's, so an overlap is never darker than one region (the user, 2026-12-20,
+//    to be tried in a test copy before it ships).
 // This file draws nothing itself: it returns pixels, so a test (or the canvas) can use them.
+
+export type RegionShading = "seamed" | "blended";
 
 export interface ShadedRegion {
   /** Where the region's notes are, in graph units. */
@@ -19,6 +20,8 @@ export interface ShadedRegion {
 }
 
 export interface ShadeOptions {
+  /** How neighbouring colours meet. Defaults to seamed shading. */
+  mode?: RegionShading;
   /** How far round a note its region reaches before blurring, in graph units. */
   reach: number;
   /** How far the edge is softened, in graph units. */
@@ -102,10 +105,12 @@ export function shadeRegions(regions: readonly ShadedRegion[], options: ShadeOpt
   const blurPixels = Math.max(1, Math.round(options.blur / cell / 1.7));
   const reachPixels = Math.max(1, options.reach / cell);
 
-  // What each pixel has seen: the colour of its strongest region, how strong that is and the next strongest, and how much is covered.
+  // Both looks need the strongest density. Only a seam needs the runner-up and the combined coverage.
   const first = new Float32Array(width * height);
-  const second = new Float32Array(width * height);
-  const uncovered = new Float32Array(width * height).fill(1);
+  const seams = options.mode === "blended" ? null : {
+    second: new Float32Array(width * height),
+    uncovered: new Float32Array(width * height).fill(1),
+  };
   const red = new Float32Array(width * height);
   const green = new Float32Array(width * height);
   const blue = new Float32Array(width * height);
@@ -123,11 +128,12 @@ export function shadeRegions(regions: readonly ShadedRegion[], options: ShadeOpt
       x1 = Math.max(x1, (p.x - minX) / cell);
       y1 = Math.max(y1, (p.y - minY) / cell);
     }
-    const margin = Math.ceil(reachPixels + blurPixels * 3 + 1);
-    const left = Math.max(0, Math.floor(x0) - margin);
-    const top = Math.max(0, Math.floor(y0) - margin);
-    const w = Math.min(width, Math.ceil(x1) + margin + 1) - left;
-    const h = Math.min(height, Math.ceil(y1) + margin + 1) - top;
+    // Each blur round spreads a disc by at most one radius. Only pixel centres inside that reach need a grid cell.
+    const margin = reachPixels + blurPixels * 3;
+    const left = Math.max(0, Math.ceil(x0 - margin));
+    const top = Math.max(0, Math.ceil(y0 - margin));
+    const w = Math.min(width, Math.floor(x1 + margin) + 1) - left;
+    const h = Math.min(height, Math.floor(y1 + margin) + 1) - top;
     const grid = new Float32Array(w * h);
     const scratch = new Float32Array(w * h);
     for (const p of region.points) {
@@ -149,19 +155,17 @@ export function shadeRegions(regions: readonly ShadedRegion[], options: ShadeOpt
         const d = grid[y * w + x] as number;
         if (d < 0.01) continue;
         const at = (y + top) * width + (x + left);
-        // Strengthening the strongest region's say keeps a seam where two meet and a pure colour inside each.
-        const share = d * d * d;
+        const share = seams === null ? d : d * d * d;
         red[at] = (red[at] as number) + share * r;
         green[at] = (green[at] as number) + share * g;
         blue[at] = (blue[at] as number) + share * b;
         weight[at] = (weight[at] as number) + share;
-        uncovered[at] = (uncovered[at] as number) * (1 - Math.min(d, 1));
-        if (d > (first[at] as number)) {
-          second[at] = first[at] as number;
-          first[at] = d;
-        } else if (d > (second[at] as number)) {
-          second[at] = d;
+        const strongest = first[at] as number;
+        if (seams !== null) {
+          seams.uncovered[at] = (seams.uncovered[at] as number) * (1 - Math.min(d, 1));
+          seams.second[at] = Math.max(seams.second[at] as number, Math.min(strongest, d));
         }
+        first[at] = Math.max(strongest, d);
       }
     }
   }
@@ -171,8 +175,8 @@ export function shadeRegions(regions: readonly ShadedRegion[], options: ShadeOpt
     const w = weight[i] as number;
     if (w <= 0) continue;
     const strongest = first[i] as number;
-    const seam = 1 - SEAM_DEPTH * smooth(0.55, 0.95, (second[i] as number) / strongest);
-    const cover = 1 - (uncovered[i] as number);
+    const seam = seams === null ? 1 : 1 - SEAM_DEPTH * smooth(0.55, 0.95, (seams.second[i] as number) / strongest);
+    const cover = seams === null ? strongest : 1 - (seams.uncovered[i] as number);
     pixels[i * 4] = (red[i] as number) / w;
     pixels[i * 4 + 1] = (green[i] as number) / w;
     pixels[i * 4 + 2] = (blue[i] as number) / w;

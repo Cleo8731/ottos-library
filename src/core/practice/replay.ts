@@ -10,11 +10,11 @@ import type { StudyDb } from "../db.ts";
 import { dayNumber } from "../review/days.ts";
 import { afterRating, startMemory, type ConceptMemory, type Rating } from "../review/memory.ts";
 import { conversationsOfEntry } from "./conversation-records.ts";
-import { attemptsOf, wordsOf, type AttemptRow, type CountedAs, type WordRow } from "./items.ts";
+import { attemptsOf, wordsOf, type AttemptRow, type CountedAs, type UpkeepMove, type WordRow } from "./items.ts";
 import { topRung } from "./ladder.ts";
 import { twoPassAfterMiss } from "./rules.ts";
 import { effectiveStart, isStudied } from "./start.ts";
-import { entryById, rungsOf, type EntryRow, type TwoPass } from "./store.ts";
+import { entryById, fullLadder, patchEntry, rungsOf, type EntryRow, type TwoPass } from "./store.ts";
 import { memoryFromClimb } from "./upkeep.ts";
 
 /** The parts of an entry that its attempts and the user's words decide. */
@@ -57,10 +57,11 @@ function startState(db: StudyDb, entry: EntryRow, top: number, attempts: readonl
 }
 
 /** The state of an entry after its record, worked out from the start. `top` is the ladder's top rung. */
-export function replayEntry(db: StudyDb, entryId: number): Replayed | null {
+export function replayEntry(db: StudyDb, entryId: number, moves?: Map<number, UpkeepMove>): Replayed | null {
   const entry = entryById(db, entryId);
   if (entry === null) return null;
   const currentTop = topRung(rungsOf(db, entryId));
+  const fullTop = topRung(fullLadder(db, entryId));
   const attempts = attemptsOf(db, entryId);
   const missedRungOf = new Map(attempts.map((a) => [a.id, a.rung]));
   const events: Event[] = [
@@ -104,9 +105,21 @@ export function replayEntry(db: StudyDb, entryId: number): Replayed | null {
     advance(day);
   };
 
+  // A course can stop asking for the upper rungs and resume later. Preserve
+  // passes above the active top while replaying upkeep on a shorter ladder.
+  const resize = (nextTop: number, day: string, extension: boolean): void => {
+    if (nextTop > 0 && nextTop < top && nextTop < fullTop && s.phase === "climbing" && s.rung > nextTop) {
+      master(s.rung - 1, day);
+    }
+    if (extension && s.phase === "mastered" && nextTop > top && s.rung < nextTop) {
+      s = { ...s, phase: "climbing", rung: s.rung + 1 };
+      clean.length = 0;
+    }
+    top = nextTop;
+    if (top > 0 && s.rung > top && fullTop <= top) s.rung = top;
+  };
   for (const e of events) {
-    top = height(e) ?? top;
-    if (top > 0 && s.rung > top) s.rung = top;
+    if (e.kind !== "step") resize(height(e) ?? top, e.kind === "attempt" ? e.attempt.studyDay : e.word.studyDay, true);
     if (e.kind === "attempt") {
       const a = e.attempt;
       const counted = a.countedAs;
@@ -114,7 +127,10 @@ export function replayEntry(db: StudyDb, entryId: number): Replayed | null {
         // Upkeep: only the first counting result of a study day moves the FSRS state (M26.1).
         const rating = RATING[counted] ?? null;
         const memory = s.memory ?? startMemory(dayNumber(s.masteredDay ?? a.studyDay));
-        if (rating !== null && dayNumber(a.studyDay) > memory.moved) s = { ...s, memory: afterRating(memory, dayNumber(a.studyDay), rating) };
+        if (rating !== null && dayNumber(a.studyDay) > memory.moved) {
+          moves?.set(a.id, { before: memory, rating });
+          s = { ...s, memory: afterRating(memory, dayNumber(a.studyDay), rating) };
+        }
       } else {
         if (s.phase === "new" && (counted === "pass" || counted === "assisted" || counted === "miss")) s = { ...s, phase: "climbing" };
         if (counted === "miss") s = { ...s, twoPass: twoPassAfterMiss(s, s.rung) };
@@ -139,6 +155,23 @@ export function replayEntry(db: StudyDb, entryId: number): Replayed | null {
       s = { ...s, phase: "climbing", rung: to, twoPass: twoPassAfterMiss({ twoPass: s.twoPass, rung: to }, Math.max(e.missedRung, s.twoPass?.upTo ?? 0)) };
     }
   }
-  if (currentTop > 0 && s.rung > currentTop) s.rung = currentTop;
+  if (events.length && currentTop) resize(currentTop, entry.masteredDay ?? attempts.at(-1)?.studyDay ?? entry.joinedNewDay!, entry.climbAfter !== 0);
   return { ...s, after };
+}
+
+/** Store the corrected ladder and the upkeep observations the personal fit actually uses.
+ * Losing the day's first result can let the next one count. Only later mornings need a new fit. */
+export function applyReplay(db: StudyDb, entryId: number): Replayed["after"] {
+  const moves = new Map<number, UpkeepMove>();
+  const replayed = replayEntry(db, entryId, moves);
+  if (!replayed) return new Map();
+  const { after, ...state } = replayed;
+  patchEntry(db, entryId, state);
+  db.prepare(`UPDATE practice_attempts SET replayed_move = '{}' WHERE entry_id = ?
+    AND (moved_fsrs = 1 OR replayed_move IS NOT NULL)`).run(entryId);
+  const save = db.prepare("UPDATE practice_attempts SET replayed_move = ? WHERE id = ?");
+  for (const [id, move] of moves) save.run(JSON.stringify(move), id);
+  db.prepare(`DELETE FROM practice_theta WHERE study_day > (
+    SELECT MIN(study_day) FROM practice_attempts WHERE entry_id = ? AND replayed_move IS NOT NULL)`).run(entryId);
+  return after;
 }

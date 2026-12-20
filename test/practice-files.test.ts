@@ -392,6 +392,48 @@ test("a file the course already has is not read twice", async () => {
   }
 });
 
+test("one saved file is read once and its problem and figure serve both courses under their own keys", async () => {
+  const question = "Question 1. Use Figure 1 below to count the comparisons for node 7.";
+  const bytes = await pdfOf([[question, "Figure 1 is drawn under this question."]]);
+  const r = await practiceRig({
+    file: (_name, _n, prompt) => {
+      const skills = prompt.includes("subject code tr") ? ["trail-search"] : ["binary-search"];
+      return goodExam({ problems: [problem({ statement: question, solution: null, skills, needsFigure: true, figurePage: 1 })] });
+    },
+  });
+  try {
+    db(r).exec(`
+      INSERT INTO subjects(code, name, mode, position, created_at) VALUES ('tr', 'Trails', 'taught', 2, '2026-01-01');
+      INSERT INTO course_plans(subject_code, status, edits) VALUES ('tr', 'approved', '{}');
+      INSERT INTO plan_concepts(subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at)
+        SELECT 'tr', 'trail-search', note_id, position, title, depth, depth_reason, json_set(entry, '$.key', 'trail-search'), 'existing', updated_at
+        FROM plan_concepts WHERE subject_code = 'cd' AND key = 'binary-search';
+    `);
+    const [id] = await giveFiles(r, "cd", [{ name: "Search.pdf", read: async () => bytes }]);
+    await giveFiles(r, "tr", [{ name: "Routes.pdf", read: async () => bytes }]);
+    await r.files.whenIdle();
+    const first = fileSourcesOf(db(r), "cd")[0]!;
+    const second = fileSourcesOf(db(r), "tr")[0]!;
+    assert.deepEqual(r.calls, ["file:Search.pdf"]);
+    assert.equal(first.id, second.id);
+    assert.deepEqual([first.status, second.status, second.fileId, second.fileName], ["read", "read", id, "Search.pdf"]);
+    const a = bankOfFile(db(r), "cd", first.id)[0]!;
+    const b = bankOfFile(db(r), "tr", second.id)[0]!;
+    assert.equal(a.id, b.id);
+    assert.equal(a.figureFile, b.figureFile);
+    assert.deepEqual([a.skills, b.skills], [["binary-search"], ["trail-search"]]);
+    assert.deepEqual([a.statement, b.statement], [question, question]);
+    assert.deepEqual([a.fileRef?.page, b.fileRef?.page], [1, 1]);
+    assert.ok(a.figureFile && b.figureFile);
+    setMaterial(db(r), "cd", id!, { uses: [], sortedBy: "user" });
+    r.files.syncCourse("cd");
+    assert.equal(usableBank(db(r), "cd").length, 0);
+    assert.deepEqual(usableBank(db(r), "tr"), [b]);
+  } finally {
+    r.dispose();
+  }
+});
+
 test("step 1 is given the bank's short index and never a problem's words; a file still being read holds the plan back", async () => {
   const r = await practiceRig({ file: () => goodExam() });
   try {

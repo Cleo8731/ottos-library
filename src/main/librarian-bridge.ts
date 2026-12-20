@@ -179,9 +179,6 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
   ipcMain.handle(CH.setAdditionTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setAdded(subject, key, ticked, partOf(part)));
   });
-  ipcMain.handle(CH.setSplit, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
-    if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setSplit(subject, key, ticked, partOf(part)));
-  });
   ipcMain.handle(CH.setUnsureTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setUnsureTicked(subject, key, ticked, partOf(part)));
   });
@@ -218,14 +215,6 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
       return { ok: true };
     } catch (e) {
       coursesChanged();
-      return { ok: false, reason: e instanceof Error ? e.message : String(e) };
-    }
-  });
-  ipcMain.handle(CH.comparePlan, (_e, subject: unknown, part: unknown): RefinePlanResult => {
-    if (!isText(subject, 4)) return { ok: false, reason: "The course could not be found." };
-    try {
-      return librarian.comparePlan(subject, partOf(part));
-    } catch (e) {
       return { ok: false, reason: e instanceof Error ? e.message : String(e) };
     }
   });

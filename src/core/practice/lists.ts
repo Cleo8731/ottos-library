@@ -21,7 +21,7 @@ import { EFFECTIVE_COUNTED_AS } from "./regrades.ts";
 import { openConversationOfEntry } from "./conversation-records.ts";
 import { savedConversation } from "./conversation.ts";
 import { isListed, syncNew } from "./rules.ts";
-import { allEntries, courseNames, entriesOf, entryById, hostOf, sectionRun, sectionRuns, sourcesOf, workByKey, type EntryRow, type RungRow, type SectionRun } from "./store.ts";
+import { allEntries, courseNames, entriesOf, entryById, reached, hostOf, sectionRun, sectionRuns, sourcesOf, workByKey, type EntryRow, type RungRow, type SectionRun } from "./store.ts";
 import { entryTarget, loadTargetContext } from "./targets.ts";
 import { currentPracticeFit } from "./theta.ts";
 import { nextUpkeepDay, recallOnDay } from "./upkeep.ts";
@@ -140,14 +140,19 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
   const clock = deps.clock ?? systemClock;
   const today = studyDayOf(clock());
   syncNew({ db, clock });
-  const entries = allEntries(db).filter((e) => isListed(e) && e.courses.some((c) => shown(c.subject, c.section)));
+  const entries = allEntries(db).flatMap((e) => {
+    const visible = e.courses.filter((c) => shown(c.subject, c.section));
+    // The shown course that needs the skill highest; a course with no target needs the whole ladder.
+    const course = visible.sort((a, b) => (b.target ?? Infinity) - (a.target ?? Infinity) || 0)[0];
+    return course && isListed(e) ? [{ ...course, courses: e.courses, visible }] : [];
+  });
   if (entries.length === 0) return { today, items: [] };
 
   const targets = loadTargetContext(db, today, entries);
   const theta = currentPracticeFit(db, today, clock).theta;
   const names = new Map((learnerContext(db)?.subjects ?? []).map((s) => [s.code, s.name]));
   const rungsBy = new Map<number, RungRow[]>();
-  for (const r of db.prepare("SELECT entry_id, number, kind, items, call_id FROM practice_rungs ORDER BY entry_id, number").all() as { entry_id: number; number: number; kind: RungRow["kind"]; items: string; call_id: number | null }[]) {
+  for (const r of db.prepare("SELECT entry_id, number, kind, items, call_id FROM practice_rungs LEFT JOIN practice_tops USING(entry_id) WHERE number <= COALESCE(top, number) ORDER BY entry_id, number").all() as { entry_id: number; number: number; kind: RungRow["kind"]; items: string; call_id: number | null }[]) {
     const list = rungsBy.get(r.entry_id) ?? [];
     list.push({ entryId: r.entry_id, number: r.number, kind: r.kind, items: JSON.parse(r.items) as RungRow["items"], callId: r.call_id });
     rungsBy.set(r.entry_id, list);
@@ -197,7 +202,7 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
     }
     let state: RowState = "ready";
     let note: string | null = null;
-    if (rungs.length === 0) {
+    if (rungs.length === 0 || entry.phase === "climbing" && entry.rung > rungs.length) {
       const run = entry.section === null ? null : sectionRun(db, subject, entry.section);
       state = run?.status === "planning" ? "ladder_planning" : run !== null && sectionHeld(run, now) ? "ladder_paused" : "no_ladder";
       note = run === null || run.status === "planned" ? null : run.note;
@@ -238,23 +243,28 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
     const goalFactor = goal === null ? 0 : clamp01(1 - (dayNumber(goal.dueDate as string) - dayNumber(today)) / GOAL_FADE_DAYS);
     const score = BEST_WEIGHTS.goal * goalFactor + BEST_WEIGHTS.trouble * (trouble / TROUBLE_WINDOW) + BEST_WEIGHTS.time * timeFactor;
 
+    // A skill that climbs on for a course the filter leaves out, past the rung every shown course needs, is mastered for the shown
+    // courses: it stands in All mastered skills, with the courses it is still in progress for (the user, 2026-12-20).
+    const doneHere = entry.phase === "climbing" && reached(entry);
     const row: PracticeRow = {
       entryId: entry.id,
       subject,
-      subjectName: courseNames(entry, names),
+      subjectName: courseNames({ ...entry, courses: entry.visible }, names),
       section: entry.section ?? "",
       key: entry.key,
       title: entry.title,
       kind: entry.kind === "capstone" ? "capstone" : "skill",
-      phase: entry.phase,
-      rung: entry.rung,
+      phase: doneHere ? "mastered" : entry.phase,
+      rung: Math.min(entry.rung, topRung(rungs) || entry.rung),
       rungCount: topRung(rungs),
+      target: entry.target,
       where: workspace === null ? null : whereText(workspace, url, siteName(subject)),
       minutes: waiting?.content.minutes ?? null,
       state,
       note,
       dueOn,
       lastDay,
+      ...(doneHere ? { inProgressFor: courseNames({ ...entry, courses: entry.courses.filter((c) => !reached(c)) }, names) } : {}),
       ...(waiting?.content.source == null ? {} : { from: sourceLine(waiting.content.source) }),
     };
     items.push({
@@ -309,7 +319,7 @@ export function practicePage(deps: ListsDeps, options: PracticePageOptions): Pra
   const compare = comparator(options.sort);
   const due = items.filter((p) => p.entry.phase === "mastered" && p.row.dueOn !== null && p.row.dueOn <= today);
   const mastered = items
-    .filter((p) => p.entry.phase === "mastered")
+    .filter((p) => p.row.phase === "mastered")
     .map((p) => p.row)
     .sort((a, b) => (a.dueOn ?? "9999-12-31").localeCompare(b.dueOn ?? "9999-12-31") || a.title.localeCompare(b.title));
   const withEntries = new Set(allEntries(db).flatMap((e) => e.courses.map((c) => c.subject)));
@@ -318,7 +328,7 @@ export function practicePage(deps: ListsDeps, options: PracticePageOptions): Pra
     sort: options.sort,
     filter: options.subjects,
     subjects: (learnerContext(db)?.subjects ?? []).map((s) => ({ code: s.code, name: s.name, hasPractice: withEntries.has(s.code), sections: filterSections(db, s.code) })),
-    inProgress: tiers(items.filter((p) => p.entry.phase === "climbing"), compare),
+    inProgress: tiers(items.filter((p) => p.row.phase === "climbing"), compare),
     due: tiers(due, compare),
     fresh: tiers(items.filter((p) => p.entry.phase === "new"), byNew),
     mastered,
@@ -343,16 +353,17 @@ function waitingSections(db: StudyDb, shown: Shown, today: string): PracticeWait
   const out: PracticeWaitingSection[] = [];
   for (const e of all) {
     if (isListed(e) || e.kind === "rehearsal" || e.subject === null || !e.courses.some((c) => shown(c.subject, c.section))) continue;
-    const subject = e.subject;
-    const section = e.section ?? "";
-    const subjectName = courseNames(e, names);
+    const visible = e.courses.filter((c) => shown(c.subject, c.section));
+    const subject = visible[0]?.subject ?? e.subject;
+    const section = visible[0]?.section ?? "";
+    const subjectName = courseNames({ ...e, courses: visible }, names);
     let group = out.find((g) => g.subject === subject && g.section === section && g.subjectName === subjectName);
     if (group === undefined) out.push((group = { subject, subjectName, section, rows: [] }));
     const needs =
       e.kind === "capstone"
         ? e.needs.flatMap((k) => {
             const need = byKey(subject, k);
-            return need === undefined || need.phase === "mastered" ? [] : [need.title];
+            return need === undefined || reached(need) ? [] : [need.title];
           })
         : [];
     // A written note of a course learned in class waits only for its class; the row then names the topic, which can be started now.
@@ -367,9 +378,8 @@ function waitingSections(db: StudyDb, shown: Shown, today: string): PracticeWait
 /** A mastered entry's next upkeep day now, or null when it has none (its subject is Off, or it is not mastered). */
 export function nextUpkeepOf(deps: Pick<ListsDeps, "db" | "clock">, entryId: number): string | null {
   const clock = deps.clock ?? systemClock;
-  const local = entryById(deps.db, entryId);
-  const entry = local?.sameAs == null ? local : entryById(deps.db, local.sameAs);
-  if (entry === null || entry.memory === null) return null;
+  const entry = entryById(deps.db, entryId);
+  if (entry === null || !entry.active || entry.phase !== "mastered" || entry.memory === null) return null;
   const today = studyDayOf(clock());
   const target = entryTarget(loadTargetContext(deps.db, today), entry);
   if (target === null) return null;

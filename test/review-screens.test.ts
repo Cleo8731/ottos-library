@@ -422,15 +422,18 @@ test("each course's next lesson is on Home, with Start, and Continue for one beg
   assert.match(empty, /No lesson is waiting yet\./);
 });
 
-const dated: GoalProgress = { goalId: 1, name: "Interviews", readyToday: 0.24, dated: { date: "2027-01-14", level: "strong", target: 0.9, ready: 18, needReviews: 42, notStarted: 142 }, undated: null };
-const undated: GoalProgress = { goalId: 2, name: "Understand databases", readyToday: 0.5, dated: null, undated: { started: 62, notStarted: 140 } };
+const dated: GoalProgress = { goalId: 1, name: "Interviews", readyToday: 0.24, lessonsToTake: 6, practiceToReach: 4, dated: { date: "2027-01-14", level: "strong", target: 0.9, ready: 18, needReviews: 42, notStarted: 142 }, undated: null };
+const undated: GoalProgress = { goalId: 2, name: "Understand databases", readyToday: 0.5, lessonsToTake: 0, practiceToReach: 0, dated: null, undated: { started: 62, notStarted: 140 } };
 
-test("the progress line is one short line for each goal under the heading Your goals, and nothing when there are no goals", () => {
+test("each goal shows recall on Home and only the work still outstanding, and nothing when there are no goals", () => {
   const html = r.html(createElement(ProgressLinesView, { lines: [dated, undated], today: "2026-12-15", showTargets: false, onOpenGoals: none }));
   assert.match(html, /Interviews/);
   assert.match(html, /Ready today: 24%/);
+  assert.match(html, /Lessons to take \(6\)/);
+  assert.match(html, /Practice to reach \(4\)/);
   assert.match(html, /Understand databases/);
   assert.match(html, /Ready today: 50%/);
+  assert.doesNotMatch(html.split("Understand databases")[1]!, /Lessons to take|Practice to reach/);
   assert.doesNotMatch(html, /overdue|on track/i);
   assert.match(html, /<h2 id="home-goals-title" class="home-goals-title">Your goals<\/h2>/);
   assert.doesNotMatch(html, />Why</, "no Why (the user, 2026-12-04)");

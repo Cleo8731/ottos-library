@@ -1,10 +1,9 @@
 // What a course needs from the user. Home's course banners, the banners of the course's own page in the Library and
 // the mark on its line in the Library's list all read the same list of needs, so they never disagree, and each need
 // names the page that answers it.
-import type { SubjectCourse } from "../../shared/courses.ts";
+import { writingCounts, type SubjectCourse } from "../../shared/courses.ts";
 import { sizeText, type SubjectToolsView } from "../../shared/finder.ts";
 import type { SubjectPracticeView } from "../../shared/practice.ts";
-import { writingCounts } from "./Progress.tsx";
 
 /** The stages in which a course has had its yes and shows its writing progress. */
 export const WRITING_STAGES: ReadonlySet<SubjectCourse["stage"]> = new Set(["writing", "ahead", "done"]);

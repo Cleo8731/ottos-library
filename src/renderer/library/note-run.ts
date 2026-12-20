@@ -2,7 +2,7 @@
 // chapters, written or not, the same order as the Library's list of the course. A note page links to the notes before and after it
 // in that order, says where it stands in its section, and holds the course's "Studied before" tick for its concept. A note several
 // courses hold follows one of them, picked by where the user came from (pickCourse).
-import type { QueueStatus, SubjectCourse } from "../../shared/courses.ts";
+import { writingStatus, type SubjectCourse } from "../../shared/courses.ts";
 
 /** One note of a course's order. */
 export interface RunNote {
@@ -41,8 +41,6 @@ export interface RunPlace {
   ofSection: number;
 }
 
-const NOT_WRITTEN: readonly QueueStatus[] = ["shell", "queued", "writing", "failed"];
-
 /** What the Library knows of its notes, which a course's own rows may not: each note's title, and which notes have no text yet. */
 export interface LibraryNotes {
   titles: ReadonlyMap<string, string>;
@@ -61,7 +59,7 @@ export function courseOrder(course: SubjectCourse, library: LibraryNotes | null 
       const item = byKey.get(concept.key);
       if (item === undefined || item.status === "dropped") return [];
       const title = library?.titles.get(item.noteId);
-      const written = title === undefined ? !NOT_WRITTEN.includes(item.status) : !(library?.unwritten.has(item.noteId) ?? false);
+      const written = title === undefined ? writingStatus(item) === "done" : !(library?.unwritten.has(item.noteId) ?? false);
       return [{ id: item.noteId, key: concept.key, title: title ?? item.title, section: section.title, written, studied: concept.studied }];
     }),
   );

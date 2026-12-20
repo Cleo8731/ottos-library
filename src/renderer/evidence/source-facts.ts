@@ -1,9 +1,17 @@
 // What a citation shows of its saved source (SourceFacts, shared/learn.ts): its reference (who, when, where) and where it opens; and
-// the section each quote stands in. They are asked of the main process once per source, or per quote, and kept while the window is
-// open: a saved source never changes while a page is read. A mark asks for its source's facts when it is drawn, so they are there
+// the section each quote stands in. The text stays the same, but a file can join another course while the window is open.
+// A mark asks for its source's facts when it is drawn, so they are there
 // when its panel opens; until an answer comes the panel shows the source's title alone.
-import { useEffect, useSyncExternalStore } from "react";
+import { createContext, useEffect, useSyncExternalStore } from "react";
 import type { SourceFacts } from "../../shared/learn.ts";
+import { pickCourse } from "../library/note-run.ts";
+
+/** A note or lesson can be read in a different course from the one that wrote it. */
+export const ReadingCourse = createContext<string | undefined>(undefined);
+
+export function sourceCourse(courses: readonly string[], noteId: string, followed?: string): string | null {
+  return pickCourse(courses, followed, noteId.split("-")[0]);
+}
 
 const known = new Map<string, SourceFacts | null>();
 const asked = new Set<string>();
@@ -11,6 +19,8 @@ const sections = new Map<string, string[] | null>();
 const sectionsAsked = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
+let materialsVersion = 0;
+let watching = false;
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
@@ -22,11 +32,22 @@ function changed(): void {
   for (const listener of listeners) listener();
 }
 
-/** Asks the main process for a source's facts, once while the window is open. */
+/** Share each request until a change to Materials can change the place a link opens. */
 export function askSourceFacts(sourceId: string): void {
+  if (!watching) {
+    watching = true;
+    window.otto.onMaterialsChanged(() => {
+      materialsVersion++;
+      known.clear();
+      asked.clear();
+      changed();
+    });
+  }
   if (asked.has(sourceId)) return;
   asked.add(sourceId);
+  const at = materialsVersion;
   void window.otto.getSourceFacts([sourceId]).then((facts) => {
+    if (at !== materialsVersion) return;
     known.set(sourceId, facts[sourceId] ?? null);
     changed();
   });
@@ -60,8 +81,9 @@ export function useSourceFacts(sourceId: string | null): SourceFacts | null | un
     () => version,
     () => 0,
   );
+  const at = materialsVersion;
   useEffect(() => {
     if (sourceId !== null) askSourceFacts(sourceId);
-  }, [sourceId]);
+  }, [sourceId, at]);
   return sourceId === null ? null : known.get(sourceId);
 }

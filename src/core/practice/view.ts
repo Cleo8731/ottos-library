@@ -23,7 +23,6 @@ import {
 import { bankOfFile, fileSourcesOf, unfinishedFiles, whereInFile } from "./files-store.ts";
 import { presetOf, presetRecipes, PLANNED } from "./presets.ts";
 import { recipeFor, tickedUrls } from "./planner.ts";
-import { proposedMatch } from "./overlap.ts";
 import { effectiveStart, isStudied, suggestedStart, untouched } from "./start.ts";
 import { recipeShort, recipeText } from "./step2.ts";
 import { suggestStatus } from "./suggest.ts";
@@ -74,16 +73,13 @@ function yesView(db: StudyDb, subject: string, plan: PracticePlanRow): PracticeY
   for (const c of concepts.values()) {
     const recipe = recipeFor(answer, plan.edits, c.key);
     if (recipe === null) continue;
-    const match = proposedMatch(db, subject, c, answer, plan.edits);
-    const used = match?.share && !match.reverse ? match.other.recipe ?? recipe : recipe;
-    const edited = !match?.share && plan.edits.recipes[c.key] !== undefined;
+    const edited = plan.edits.recipes[c.key] !== undefined;
     // The planner's own recipe, as it would be used now: without the sites the user unticked.
     const own = recipeFor(answer, { ...plan.edits, recipes: {} }, c.key) ?? recipe;
-    const performance = answer.recipes.find((p) => p.concept === c.key)?.performance;
+    const task = answer.recipes.find((p) => p.concept === c.key)?.task;
     skills.push({
-      key: c.key, title: performance && performance !== c.title ? `${c.title} · ${performance}` : c.title, section: c.section,
-      recipe: used, recipeText: recipeText(used), planned: recipeShort(match?.share ? used : own), presetId: edited ? presetOf(recipe, presets) : PLANNED, edited,
-      ...(match === null ? {} : { same: { course: match.course, share: match.share, blocked: match.blocked } }),
+      key: c.key, title: task && task !== c.title ? `${c.title} · ${task}` : c.title, section: c.section,
+      recipe, recipeText: recipeText(recipe), planned: recipeShort(own), presetId: edited ? presetOf(recipe, presets) : PLANNED, edited,
     });
   }
   const sources: SourceView[] = answer.sources.map((s) => ({ ...s, ticked: ticked.has(normalizeUrl(s.url) ?? s.url) }));
@@ -96,7 +92,7 @@ function yesView(db: StudyDb, subject: string, plan: PracticePlanRow): PracticeY
     why: c.why,
     dropped: plan.edits.capstonesDropped.includes(c.key),
   }));
-  const needsTools = [...skills.filter((s) => !s.same?.share).map((s) => s.recipe), ...answer.capstones.map((c) => c.recipe)].some((r) => r.workspaces.includes("code_box") && r.codeLanguage !== null && !ready.includes(r.codeLanguage));
+  const needsTools = [...skills.map((s) => s.recipe), ...answer.capstones.map((c) => c.recipe)].some((r) => r.workspaces.includes("code_box") && r.codeLanguage !== null && !ready.includes(r.codeLanguage));
   return {
     paragraph: answer.paragraph,
     sources,
@@ -126,12 +122,13 @@ function laddersView(db: StudyDb, subject: string): SectionLaddersView[] {
   const bank = new Map(bankOf(db, subject).map((b) => [b.key, b]));
   const bySection = new Map<string, { position: number; entries: EntryLadderView[]; lacking: number }>();
   for (const e of entriesOf(db, subject)) {
-    if (e.kind === "rehearsal" || e.sameAs !== null) continue;
+    if (e.kind === "rehearsal") continue;
     const rungs = rungsOf(db, e.id);
     const section = e.section ?? "";
     const group = bySection.get(section) ?? { position: e.position, entries: [], lacking: 0 };
     group.entries.push({
       key: e.key,
+      target: e.target,
       title: e.title,
       kind: e.kind,
       recipeText: e.recipe === null ? "Its way of practising is not set yet." : recipeText(e.recipe),
@@ -140,7 +137,7 @@ function laddersView(db: StudyDb, subject: string): SectionLaddersView[] {
       rungs: rungs.length === 0 ? null : rungs.map((r) => ({ number: r.number, kind: r.kind, items: r.items.map((i) => itemText(i, bank)) })),
       start: startView(db, e, rungs.length),
     });
-    if (rungs.length === 0) group.lacking += 1;
+    if (rungs.length < (e.target ?? 1)) group.lacking += 1;
     bySection.set(section, group);
   }
   return [...bySection.entries()]

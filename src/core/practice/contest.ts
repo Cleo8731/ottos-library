@@ -1,4 +1,4 @@
-// Contests (PD-28): on a "not yet" the judge or the answer key gave, the user may argue with the verdict. One live call reads their argument and
+// Contests (PD-28): on a "not yet" from the judge, a test or the answer key, the user may argue with the verdict. One live call reads their argument and
 // the item and either keeps the verdict, with its reason, or changes it. A changed verdict is recorded beside the original as a regrade (the
 // attempt is never edited, regrades.ts), and the entry's rung, and for a mastered entry its FSRS state, are worked out again from its attempts
 // with the regrade in (replay.ts), as Review's corrected answers are (RD-36). A variant written for a miss that became a pass is withdrawn if it was
@@ -15,14 +15,15 @@ import { answersWithCode } from "../../shared/practice-lists.ts";
 import type { ContestResult } from "../../shared/practice-conversation.ts";
 import { callDeps, type DoingDeps } from "./hints.ts";
 import { asksFinalAnswer } from "./answer-key.ts";
+import { isTestsRecord, testsText } from "./code-item.ts";
 import { asTyped, figureAttachments, pictureNoun, problemText, typedWhere, workAttachments } from "./item-context.ts";
 import { resultView } from "./item-screen.ts";
 import { attemptById, itemById, withdrawWaiting } from "./items.ts";
 import { FINAL_ANSWER_RULES, SPEED_NOT_PART, judgedPass, kindLines } from "./judge.ts";
 import { insertRegrade, setRegradeAfter, type RegradeRow } from "./regrades.ts";
-import { replayEntry } from "./replay.ts";
+import { applyReplay } from "./replay.ts";
 import { atomically, countOf, syncNew } from "./rules.ts";
-import { entryById, markSourceBroken, patchEntry } from "./store.ts";
+import { entryById, markSourceBroken } from "./store.ts";
 import { workOf } from "./work.ts";
 import type { PracticeWriter } from "./writer-queue.ts";
 
@@ -40,7 +41,7 @@ export const contestSchema = z.object({
     .string()
     .nullable()
     .optional()
-    .describe("Only when the learner's argument shows that the problem itself is faulty (its statement can be read two ways or leaves out a fact the answer needs, or its answer key is wrong): what is wrong, in one or two plain sentences. Otherwise null."),
+    .describe("Only when the learner's argument shows that the problem itself is faulty (its statement can be read two ways or leaves out a fact the answer needs, or its test or answer key is wrong): what is wrong, in one or two plain sentences. Otherwise null."),
 });
 
 export type ContestOutput = z.infer<typeof contestSchema>;
@@ -50,6 +51,7 @@ export interface ContestCheckContext {
   points: number;
   /** The result was a miss because the final answer was counted wrong: a change needs the answer found right, whatever the points (fair judging). */
   final?: boolean;
+  failedTest?: boolean;
   /** Speed is part of the item's skill (its reference has costs); when it is not, "slower" is ignored. */
   speed: boolean;
 }
@@ -64,6 +66,8 @@ export function checkContest(out: ContestOutput, ctx: ContestCheckContext): stri
     return [];
   }
   const problems: string[] = [];
+  if (ctx.failedTest && !out.faultyProblem?.trim()) problems.push("faultyProblem: only a fault in the problem or its tests can overturn a failed test. Identify it, or keep the verdict.");
+  if (ctx.failedTest && ctx.speed && out.slower) problems.push("decision: a slower approach does not pass. Keep the verdict.");
   if (ctx.final === true && out.passes !== true) problems.push("passes: the learner's final answer was counted wrong. To change the verdict it must be right (passes true), by the rules for deciding a final answer; otherwise keep it.");
   if (ctx.points > 0) {
     const seen = new Set(out.verdicts.map((v) => v.point));
@@ -107,6 +111,7 @@ export function contestPrompt(input: {
   answerKey: { key: readonly string[]; matched: boolean | null; given?: string; judged?: { verdict: "right" | "wrong"; why: string; readAs?: string }; kind?: readonly string[] } | null;
   /** What the judge first wrote out from the learner's handwritten pages, and where it said the work went wrong. */
   firstReading?: { read?: string; wentWrong?: string };
+  failedTests?: string;
   /** The result was a miss because the final answer was counted wrong, so the contest says whether it is right. */
   final?: boolean;
   /** Whether the work beside a final answer is marked by its key points; false when it is only read. */
@@ -116,6 +121,8 @@ export function contestPrompt(input: {
 }): string {
   const parts: string[] = [`The learner worked on a problem for the skill "${input.title}" in ${input.subjectName}. ${input.where}`, "", "THE PROBLEM", input.problem, ""];
   if (input.reference !== null) parts.push("THE REFERENCE SOLUTION", input.reference, "");
+  if (input.failedTests) parts.push("THE TESTS AND THEIR RESULTS", input.failedTests,
+    "Only change the verdict if a test or the problem itself is faulty and the submitted code is right for the intended problem, including its required costs. Identify the fault in faultyProblem. Never reveal hidden inputs, expected values or test code in your reply.", "");
   if (input.keyPoints.length > 0) parts.push(input.final === true && input.marked === false ? "THE KEY POINTS (for reference only: the work is not marked)" : "THE KEY POINTS (numbered)", ...input.keyPoints.map((p, i) => `${i + 1}. ${p}`), "");
   parts.push(input.costs ?? SPEED_NOT_PART, "");
   parts.push("WHAT THE LEARNER HANDED IN", input.work.code.trim() === "" ? "(no text or code)" : asTyped(input.work.code));
@@ -136,7 +143,8 @@ export function contestPrompt(input: {
     input.earlier.forEach((e, i) => parts.push(`${i + 1}. The learner argued: ${e.argument}\n   Your answer (${e.outcome === "kept" ? "the verdict stood" : "the verdict was changed"}): ${e.reason}`));
   }
   parts.push("", "THE LEARNER'S ARGUMENT NOW", input.argument.trim(), "");
-  parts.push(
+  if (input.failedTests) parts.push("Say in passes whether the submitted code is right. Leave verdicts empty.");
+  else parts.push(
     input.final === true
       ? `The final answer was counted wrong, so the verdict changes only if it is right: say in passes whether it is, by the rules for deciding a final answer.${input.marked === false ? " The work is not marked: it is evidence only." : input.verdict.points.length > 0 && input.keyPoints.length > 0 ? " The work is marked too: to change the verdict, also tick every key point again." : ""}`
       : input.keyPoints.length === 0
@@ -167,7 +175,7 @@ export async function contestVerdict(deps: ContestDeps, attemptId: number, argum
   const item = attempt === null ? null : itemById(db, attempt.itemId);
   const entry = item === null ? null : entryById(db, item.entryId);
   if (view === null || attempt === null || item === null || entry === null) return { ok: false, reason: "That result is not there any more." };
-  if (!view.canContest) return { ok: false, reason: attempt.gaveUp ? "You gave up on this one, so there is no verdict to contest." : "This result has no verdict to contest. Only a \"not yet\" from the judge or the answer key can be." };
+  if (!view.canContest) return { ok: false, reason: attempt.gaveUp ? "You gave up on this one, so there is no verdict to contest." : "This result has no verdict to contest." };
   if (argument.trim() === "") return { ok: false, reason: "Say why the verdict is wrong first." };
 
   const c = item.content;
@@ -183,6 +191,14 @@ export async function contestVerdict(deps: ContestDeps, attemptId: number, argum
   const first = attempt.judge as JudgeRecord | null;
   const judged = work.finalBy === "judge" ? first?.final : undefined;
   const saved = workOf(db, item.id);
+  const tests = isTestsRecord(attempt.tests) && !attempt.tests.allPassed ? attempt.tests : null;
+  const failedTest = tests !== null;
+  const where = c.workspace === "outside_site" ? `It was done on an outside site, which checks the ${answersWithCode(c) ? "code" : "answer"} itself.`
+    : c.workspace === "paper" ? "It was done on paper, with photos or files."
+    : c.workspace !== "code_box" ? `It was done ${typedWhere(saved)}.`
+    : failedTest ? "The submitted code failed a test."
+    : view.tests !== null ? "It was done in the app's code box, and every test passed in a sealed box: only the approach was judged."
+    : "It was done in the app's code box; the code was read, not run.";
   const attachments = [...(await figureAttachments(db, deps.studyDir, item)), ...(await workAttachments(deps.studyDir, saved, pictureNoun(c.workspace)))];
   const result = await runModelCall(callDeps(deps), {
     job: "practice_judge",
@@ -191,7 +207,8 @@ export async function contestVerdict(deps: ContestDeps, attemptId: number, argum
       title: entry.title,
       subjectName: (db.prepare("SELECT name FROM subjects WHERE code = ?").get(entry.subject ?? "") as { name: string } | undefined)?.name ?? entry.subject ?? "",
       problem: problemText(item),
-      where: c.workspace === "outside_site" ? `It was done on an outside site, which checks the ${answersWithCode(c) ? "code" : "answer"} itself.` : c.workspace === "paper" ? "It was done on paper, with photos or files." : c.workspace === "code_box" ? (view.tests !== null ? "It was done in the app's code box, and every test passed in a sealed box: only the approach was judged." : "It was done in the app's code box; the code was read, not run.") : `It was done ${typedWhere(saved)}.`,
+      where,
+      ...(failedTest ? { failedTests: [c.code?.testProgram, JSON.stringify(c.code?.dataFiles), testsText(tests)].join("\n") } : {}),
       reference: c.reference,
       keyPoints: c.keyPoints,
       costs: c.costs === null ? null : `The reference's cost: time ${c.costs.time}, space ${c.costs.space}.`,
@@ -204,7 +221,7 @@ export async function contestVerdict(deps: ContestDeps, attemptId: number, argum
       earlier: attempt.regrades,
       argument,
     }),
-    shape: defineShape({ name: "give_contest_answer", description: "Give your answer to the contest. Call it once.", schema: contestSchema, extraChecks: (v) => checkContest(v, { points: markedPoints, speed, final }) }),
+    shape: defineShape({ name: "give_contest_answer", description: "Give your answer to the contest. Call it once.", schema: contestSchema, extraChecks: (v) => checkContest(v, { points: markedPoints, speed, final, failedTest }) }),
     ...(attachments.length === 0 ? {} : { attachments }),
   });
   if (!result.ok) return { ok: false, reason: result.reason };
@@ -247,14 +264,9 @@ export async function contestVerdict(deps: ContestDeps, attemptId: number, argum
       },
       clock,
     );
-    const replayed = replayEntry(db, entry.id);
-    if (replayed !== null) {
-      const { after, ...state } = replayed;
-      patchEntry(db, entry.id, state);
-      const here = after.get(attemptId);
-      if (here !== undefined) setRegradeAfter(db, regradeId, here.rung, here.phase);
-    }
-    // The item written for the old result (a variant for a miss that became a pass) is withdrawn if it was not started (PD-28).
+    const here = applyReplay(db, entry.id).get(attemptId);
+    if (here !== undefined) setRegradeAfter(db, regradeId, here.rung, here.phase);
+    // An unstarted variant may be for the wrong result or rung (PD-28).
     withdrawWaiting(db, entry.id, "a contest changed the result", false);
   });
   syncNew({ db, clock });

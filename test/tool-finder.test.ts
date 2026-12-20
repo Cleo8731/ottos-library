@@ -367,7 +367,7 @@ test("the user's yes builds the checking container from the ticked libraries onl
     await r.finder.idle();
     const row = getFind(r.f.study.db, "cd");
     assert.equal(row?.status, "ready");
-    assert.ok(row?.references.python?.startsWith("otto-check/cd:"));
+    assert.ok(row?.references.python?.startsWith("otto-check/python:"));
     const container = getContainer(r.f.study.db, row?.references.python ?? "");
     assert.deepEqual(container?.recipe, { language: "python", base: DEFAULT_BASE, libraries: [{ name: "sympy", version: "1.14.0" }] });
     assert.equal(container?.language, "python");
@@ -499,7 +499,7 @@ test("Find tools again replaces the card with a new pick; the built container st
     await r.finder.download("cd");
     await r.finder.idle();
     const first = getFind(r.f.study.db, "cd")?.references.python ?? "";
-    assert.ok(first.startsWith("otto-check/cd:"));
+    assert.ok(first.startsWith("otto-check/python:"));
 
     assert.equal(r.finder.find("cd"), true);
     assert.equal(subjectTools(r.f.study.db, r.finder, "cd").stage, "finding");

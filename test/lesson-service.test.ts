@@ -395,7 +395,7 @@ test("opening a lesson to look, and leaving without answering, does not hold bac
   }
 });
 
-test("a lesson written from a note that has changed since is replaced by a fresh one", async () => {
+test("a lesson is replaced only when a claim it used changes", async () => {
   const fake = scriptedTeacher([goodLesson(), goodLesson({ win: "You will be able to find a value fast." })]);
   const s = await setup(fake);
   try {
@@ -405,8 +405,10 @@ test("a lesson written from a note that has changed since is replaced by a fresh
     const claims = CLAIMS["cd-05"] as ClaimsFile;
     writeFileSync(claimsPath(s.study.dir, "cd-05"), JSON.stringify(claims), "utf8");
     assert.equal(s.service.list().entries.find((e) => e.id === "cd-05")?.status, "written");
-    // A claim changes (the Librarian rewrote the note): the lesson is written fresh.
+    // The disputed claim was never used. Clearing it leaves the same lesson in place.
     writeFileSync(claimsPath(s.study.dir, "cd-05"), JSON.stringify({ ...claims, claims: claims.claims.map((c) => (c.id === "c3" ? { ...c, status: "cited" } : c)) }), "utf8");
+    assert.equal(s.service.list().entries.find((e) => e.id === "cd-05")?.status, "written");
+    writeFileSync(claimsPath(s.study.dir, "cd-05"), JSON.stringify({ claims: claims.claims.map((c) => c.id === "c5" ? { ...c, basis: { kind: "computed", detail: "log2(1024) = 10 exactly" } } : c) }), "utf8");
     assert.equal(s.service.list().entries.find((e) => e.id === "cd-05")?.status, "none");
     const second = await s.service.open("cd-05");
     assert.ok(second.ok);

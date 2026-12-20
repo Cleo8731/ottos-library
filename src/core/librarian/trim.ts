@@ -1,8 +1,11 @@
 // Move C, the second call (SN-8): after the general note is written, the older note it was split from is trimmed
 // to what the general note does not say, and gains the general note as a prerequisite. It is one more call of the
-// note writer's job (the same model and settings), and its answer has the note writer's shape, so the same code
-// checks hold: every claim's source was saved, every anchor has a claim, the planned prerequisites (the general
-// note among them) are in the note, and the front matter reads back. Git keeps the old text, so the trim can be undone.
+// note writer's job (the same model and settings), and its note has the note writer's shape, so the same code checks
+// hold: every claim's source was saved, every anchor has a claim, the planned prerequisites (the general note among
+// them) are in the note, and the front matter reads back. Git keeps the old text, so the trim can be undone. Beside the
+// note, the trim says where each Practice skill on the older note goes (the user, 2026-12-20): to the general note, staying
+// on the trimmed note, or joined to the same skill already on the general note.
+import * as z from "zod/v4";
 import { runModelCall, type CallResult } from "../calls/call.ts";
 import { defineShape } from "../calls/output-shape.ts";
 import { sourceTools } from "../sources/tools.ts";
@@ -11,8 +14,9 @@ import type { PageDeps } from "../sources/page.ts";
 import type { CallDeps } from "../calls/call.ts";
 import type { ClaimsFile } from "../../shared/claims.ts";
 import type { Note } from "../../shared/notes.ts";
+import type { SplitSkills } from "../practice/split.ts";
 import { withoutAnchors } from "./library-index.ts";
-import { requirementLines, writtenNoteSchema, writerProblems, type CourseRequirement, type WriterCheckContext, type WrittenNote } from "./writer.ts";
+import { requirementLines, writtenNoteSchema, writerProblems, type CourseRequirement, type WriterCheckContext } from "./writer.ts";
 
 export interface TrimInput {
   /** The older note, as it is now, and its claims file. */
@@ -22,6 +26,29 @@ export interface TrimInput {
   general: Note;
   /** Every course still holding the older note. */
   courses: readonly CourseRequirement[];
+  skills: SplitSkills;
+}
+
+const skillId = z.number().int().positive();
+const trimmedNoteSchema = writtenNoteSchema.extend({
+  skills: z.array(z.discriminatedUnion("action", [
+    z.strictObject({ id: skillId, action: z.enum(["move", "stay"]) }),
+    z.strictObject({ id: skillId, action: z.literal("join"), generalId: skillId }),
+  ])).optional().describe("One decision per older skill id. Only join takes a generalId, the matching skill on the general note."),
+});
+type TrimmedNote = z.infer<typeof trimmedNoteSchema>;
+
+function skillProblems(input: SplitSkills, decisions: TrimmedNote["skills"]): string[] {
+  const missing = new Set(input.older.map((s) => s.id));
+  const problems: string[] = [];
+  for (const d of decisions ?? []) {
+    if (!missing.delete(d.id)) problems.push(`Skill ${d.id} is repeated or is not on the older note.`);
+    if (d.action === "join" && !input.general.some((s) => s.id === d.generalId)) {
+      problems.push(`Skill ${d.id} can only join a skill on the general note. Skill ${d.generalId} is not there.`);
+    }
+  }
+  for (const id of missing) problems.push(`Give a decision for skill ${id} on the older note.`);
+  return problems;
 }
 
 const SYSTEM = `You are the note writer of a personal study app. A note in the learner's Library was written for one course and mixes the general idea with that course's own specifics. The app has just written a general note on the idea. Your job is to trim the older note: it keeps only what the general note does not say, so that the two notes read as one idea in two parts, with no overlap.
@@ -47,6 +74,22 @@ function claimLines(claims: ClaimsFile | null): string[] {
   });
 }
 
+/** The skills the trim places, and how to place them; nothing when the older note has no Practice skill. */
+function skillLines(skills: SplitSkills): string[] {
+  if (skills.older.length === 0) return [];
+  return [
+    "Practice skills on the older note (id, task and courses):",
+    ...skills.older.map((s) => `- ${s.id}: ${s.task ?? "(task not planned yet)"} — ${s.courses.join(", ") || "no courses"}`),
+    "Practice skills on the general note (id and task):",
+    ...(skills.general.length === 0 ? ["- none"] : skills.general.map((s) => `- ${s.id}: ${s.task ?? "(task not planned yet)"}`)),
+    "",
+    "In skills, give each older skill's id exactly once.",
+    'Choose action "move" if its task is about what the general note teaches, or "stay" if it needs details the trimmed note keeps, such as a language or a method specific to a course. Choose "stay" for a task not planned yet.',
+    'For a move that matches the same work on the general note, choose "join" instead and give its generalId. Different wording can mean the same work. Different tasks on the same idea are separate skills.',
+    "",
+  ];
+}
+
 export function trimPrompt(input: TrimInput): string {
   const { older, general } = input;
   const lines = [
@@ -67,6 +110,7 @@ export function trimPrompt(input: TrimInput): string {
     "The claims its anchors rest on:",
     ...claimLines(input.olderClaims),
     "",
+    ...skillLines(input.skills),
     `Give the trimmed note by calling the output tool. Its prerequisites must include ${general.id}.`,
   ];
   return lines.join("\n");
@@ -89,19 +133,19 @@ export interface TrimDeps {
   page?: PageDeps;
 }
 
-/** Runs the trim. A result is a trimmed note that passed every code check of the note writer. */
-export async function runTrim(deps: TrimDeps, input: TrimInput, ctx: WriterCheckContext): Promise<CallResult<WrittenNote>> {
+/** Check the note and the skill decisions together so the writer can correct both in the same call. */
+export async function runTrim(deps: TrimDeps, input: TrimInput, ctx: WriterCheckContext): Promise<CallResult<TrimmedNote>> {
   const result = await runModelCall(deps.call, {
     job: "note_writer",
     system: SYSTEM,
     prompt: trimPrompt(input),
     shape: defineShape({
       name: "give_trimmed_note",
-      description: "Give the trimmed note: its terms, links, Markdown text with claim anchors, and the claims table.",
-      schema: writtenNoteSchema,
-      extraChecks: (out) => writerProblems(out, ctx),
+      description: "Give the trimmed note, its claims and the placement of its Practice skills.",
+      schema: trimmedNoteSchema,
+      extraChecks: (out) => [...writerProblems(out, ctx), ...skillProblems(input.skills, out.skills)],
     }),
     tools: sourceTools({ store: deps.sources, subject: ctx.subjectCode ?? ctx.noteId.slice(0, ctx.noteId.indexOf("-")), db: deps.call.db, reader: "writer", ...(deps.page === undefined ? {} : { page: deps.page }) }),
   });
-  return result as CallResult<WrittenNote>;
+  return result as CallResult<TrimmedNote>;
 }

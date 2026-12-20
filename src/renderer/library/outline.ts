@@ -1,7 +1,7 @@
 // The Library's outline (the courses' side of the split page): each course's sections in the plan's order, each with the chapter
 // it belongs to, and each section's notes with how each stands. It is plain data made from what the window already loads (the
 // courses and the graph), so the tree, the search results and the graph read one grouping, and a test can check it.
-import { chapterRuns, type CoursesView, type QueueItemView } from "../../shared/courses.ts";
+import { chapterRuns, writingStatus, type CoursesView, type QueueItemView } from "../../shared/courses.ts";
 import type { LibraryGraph, RecallState } from "../../shared/notes.ts";
 import { OTHER_NOTES } from "./graph/regions.ts";
 
@@ -63,19 +63,17 @@ function written(recall: RecallState | undefined): NoteState {
 }
 
 function stateOf(item: QueueItemView, recall: RecallState | undefined): NoteState {
-  if (item.status === "failed") return "failed";
-  if (item.status === "writing") return "writing";
-  if (item.status === "queued") return "waiting";
-  if (item.status === "shell") return "unwritten";
+  const status = writingStatus(item);
+  if (status === "failed") return "failed";
+  if (status === "writing") return "writing";
+  if (status === "queued") return "waiting";
+  if (status === "shell") return "unwritten";
   return written(recall);
 }
 
 /** The outline of every course, in the courses' own order. A dropped concept is left out, as the course leaves it out. */
 export function buildOutline(courses: CoursesView, library: LibraryGraph): Outline {
   const held = new Set<string>();
-  // A course that reuses a note another course writes holds it as "existing"; until that course has written it, the note stands as
-  // the writing course's row does (not written yet, waiting, being written or failed), not as written.
-  const writers = new Map(courses.subjects.flatMap((c) => c.queue.filter((q) => q.status === "shell" || q.status === "queued" || q.status === "writing" || q.status === "failed").map((q) => [q.noteId, q] as const)));
   const built = courses.subjects.map((course): OutlineCourse => {
     const byKey = new Map(course.queue.map((q) => [q.key, q]));
     const sections = course.studiedSections.map((section): OutlineSection => {
@@ -83,8 +81,7 @@ export function buildOutline(courses: CoursesView, library: LibraryGraph): Outli
         const item = byKey.get(key);
         if (item === undefined || item.status === "dropped") return [];
         held.add(item.noteId);
-        const writer = item.status === "existing" ? writers.get(item.noteId) : undefined;
-        return [{ id: item.noteId, title: item.title, state: stateOf(writer ?? item, library.recall[item.noteId]) }];
+        return [{ id: item.noteId, title: item.title, state: stateOf(item, library.recall[item.noteId]) }];
       });
       // The graph names a section's region by the section the plan gives its notes (and "Other notes" for a note the plan's
       // sections do not list), so the key is read from a note's own placement.
@@ -99,17 +96,6 @@ export function buildOutline(courses: CoursesView, library: LibraryGraph): Outli
     .map((n): OutlineNote => ({ id: n.id, title: n.title, state: n.shell === true ? "unwritten" : written(library.recall[n.id]) }))
     .sort((a, b) => a.title.localeCompare(b.title));
   return { courses: built, loose };
-}
-
-/**
- * How the notes of a course stand, counted from its sections: the ones that have their text (the number in brackets after the
- * course's name, so the sections' numbers add up to it), the ones that could not be written, and the ones not written yet.
- */
-export function noteCounts(sections: readonly OutlineSection[]): { written: number; failed: number; notYet: number } {
-  const notes = sections.flatMap((s) => s.notes);
-  const written = notes.filter((n) => !isUnwritten(n.state)).length;
-  const failed = notes.filter((n) => n.state === "failed").length;
-  return { written, failed, notYet: notes.length - written - failed };
 }
 
 /** Where a note sits in the outline: its course and its section. A note several courses hold has one place in each. */

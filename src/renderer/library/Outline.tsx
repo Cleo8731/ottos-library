@@ -7,7 +7,7 @@
 // which course is shown).
 import { ArrowRight, ChevronRight, Ellipsis, LoaderCircle, Plus, SquareArrowOutUpRight, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { chapterRuns, type ChapterRun, type CoursesView, type LibrarianPause, type SubjectCourse } from "../../shared/courses.ts";
+import { chapterRuns, writingCounts, writingStatus, type ChapterRun, type CoursesView, type LibrarianPause, type SubjectCourse } from "../../shared/courses.ts";
 import type { SubjectToolsView, ToolsView } from "../../shared/finder.ts";
 import type { PracticeView, SubjectPracticeView } from "../../shared/practice.ts";
 import { courseNeeds, failedNotes, waiting, WRITING_STAGES, type CoursePageKind, type Need } from "../courses/course-needs.ts";
@@ -20,7 +20,7 @@ import { TreeOpener } from "../Tree.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { REGION_COLOUR_COUNT } from "./graph/colors.ts";
 import type { Chosen, LeftAt } from "./library-state.ts";
-import { isUnwritten, noteCounts, rowId, STATE_WORDS, type Outline as OutlineData, type OutlineNote, type OutlineSection } from "./outline.ts";
+import { isUnwritten, rowId, STATE_WORDS, type Outline as OutlineData, type OutlineNote, type OutlineSection } from "./outline.ts";
 import "../goals/goals.css";
 
 /** What the courses' side can ask the page for. */
@@ -138,7 +138,8 @@ interface ListProps extends Pick<OutlineActions, "onAt" | "onAdd"> {
  * nothing runs. A note being written turns it even in a pause, since a note the user asked for may pass the usage stop.
  */
 function writingNow(course: SubjectCourse, courses: CoursesView): boolean {
-  if (course.queue.some((item) => item.status === "writing")) return true;
+  if (course.queue.some((item) => writingStatus(item) === "writing")) return true;
+  // A shared writer uses only one slot, however many courses show it.
   const writing = courses.subjects.reduce((n, c) => n + c.queue.filter((item) => item.status === "writing").length, 0);
   return courses.pause === null && writing < courses.atOnce && course.queue.some((item) => item.status === "queued" && item.waitingFor.length === 0);
 }
@@ -177,7 +178,7 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
         {courses.subjects.length === 0 && <p className="lib-none">Add a course to start: the app plans it, and its notes appear here and in the graph.</p>}
         <ul className="lib-list">
           {courses.subjects.map((course) => {
-            const count = WRITING_STAGES.has(course.stage) ? noteCounts(outline.courses.find((c) => c.code === course.code)?.sections ?? []).written : null;
+            const count = WRITING_STAGES.has(course.stage) ? writingCounts(course).written : null;
             const waits = waiting(
               course,
               tools?.subjects.find((t) => t.subject === course.code) ?? null,
@@ -237,7 +238,7 @@ interface CourseProps extends OutlineActions {
  */
 function CourseSide({ course, sections, tools, practice, pause, writing, chosen, dotOf, ...actions }: CourseProps) {
   const confirmed = WRITING_STAGES.has(course.stage);
-  const counts = noteCounts(sections);
+  const counts = writingCounts(course);
   const failed = failedNotes(course);
   const needs = courseNeeds(course, tools, practice);
   const paused = pause !== null;
@@ -249,7 +250,8 @@ function CourseSide({ course, sections, tools, practice, pause, writing, chosen,
   if (more?.stage === "queued") working.push({ text: more.note ?? "New concepts for this course are waiting to be planned.", turns: false });
   if (more?.stage === "planning") working.push({ text: "The app is planning new concepts for this course.", turns: !paused });
   // The count after the name is of the notes written, so the rest are said here; the mark turns while the app writes them.
-  if (counts.notYet > 0) working.push({ text: `${counts.notYet} ${counts.notYet === 1 ? "note" : "notes"} not written yet`, turns: writing });
+  if (counts.writing > 0) working.push({ text: `Being written (${counts.writing})`, turns: true });
+  if (counts.notWritten > 0) working.push({ text: `Not written yet (${counts.notWritten})`, turns: writing && counts.writing === 0 });
   const banner = (need: Need): React.ReactNode => (
     <Banner key={`${need.page}/${need.text}`} text={need.text} why={need.why} kind={need.kind} button="Open" onOpen={() => actions.onPage(course.code, need.page)} />
   );

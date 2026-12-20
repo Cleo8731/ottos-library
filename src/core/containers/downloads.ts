@@ -4,9 +4,9 @@
 import type { StudyDb } from "../db.ts";
 import { systemClock, type Clock } from "../clock.ts";
 import { lookAtImage, type DockerCli, type EngineWait } from "./docker.ts";
-import { isLibraryName, languageById, type Language, type LanguageId } from "./languages.ts";
-import { containerSlug, isImageReference, isVersion, parseHubImage, shortHash } from "./names.ts";
-import { forgetContainer, getContainer, recordContainer, type CheckingRecipe, type PinnedLibrary } from "./store.ts";
+import { isLibraryName, languageById, normalizeLibraryName, requireLanguage, type Language, type LanguageId } from "./languages.ts";
+import { isImageReference, isVersion, parseHubImage, shortHash } from "./names.ts";
+import { forgetContainer, getContainer, listContainers, recordContainer, type CheckingRecipe, type PinnedLibrary } from "./store.ts";
 
 /**
  * How long a download or a build may print nothing before it is stopped. A guard against a hung
@@ -102,11 +102,16 @@ export function checkingDockerfile(recipe: CheckingRecipe): string {
   return [`FROM ${recipe.base}`, 'LABEL otto-check="1"', ...install, ...prepare, ""].join("\n");
 }
 
-/** The name a recipe's container gets in Docker's store: `otto-check/<subject>:<short hash of the recipe>`. */
-export function checkingReference(subject: string, recipe: CheckingRecipe): string {
-  // Python's name does not mention its language, so a container built before languages existed keeps its name.
-  const canonical = JSON.stringify({ ...(recipe.language === "python" ? {} : { language: recipe.language }), base: recipe.base, libraries: [...recipe.libraries].sort((a, b) => a.name.localeCompare(b.name)).map((l) => [l.name.toLowerCase(), l.version]) });
-  return `otto-check/${containerSlug(subject)}:${shortHash(canonical)}`;
+/** Compare the whole recipe, including the language (C and C++ can use the same base) and each release. */
+function recipeKey(recipe: CheckingRecipe): string {
+  const language = requireLanguage(recipe.language);
+  const libraries = recipe.libraries.map((l) => [normalizeLibraryName(language, l.name), l.version]).sort();
+  return JSON.stringify({ language: recipe.language, base: recipe.base, libraries });
+}
+
+/** The course's permission lives in container_subjects. The Docker name belongs to the recipe alone. */
+export function checkingReference(recipe: CheckingRecipe): string {
+  return `otto-check/${recipe.language}:${shortHash(recipeKey(recipe))}`;
 }
 
 /** Why a recipe cannot be built, or null when every part of it is a name the app accepts. */
@@ -145,11 +150,29 @@ export async function buildCheckingContainer(docker: DockerCli, db: StudyDb, req
   const recipe: CheckingRecipe = { language: request.language, base: base?.reference ?? request.base, libraries: request.libraries.map((l) => ({ ...l })) };
   const problem = recipeProblem(recipe);
   if (problem !== null) return { ok: false, reason: problem, stalled: false };
-  const reference = checkingReference(request.subject, recipe);
-  const built = await localImageSize(docker, reference);
-  if (built.present) {
-    recordContainer(db, { reference, kind: "checking", recipe, sizeBytes: built.sizeBytes }, request.subject, clock);
-    return { ok: true, reference, sizeBytes: built.sizeBytes, alreadyThere: true };
+  // Two courses can be downloading at once. Share the build, but record each yes separately.
+  const key = recipeKey(recipe);
+  const pending = builds.get(db) ?? new Map<string, Promise<DownloadResult>>();
+  builds.set(db, pending);
+  const earlier = pending.get(key);
+  const build = earlier ?? findOrBuild(docker, db, recipe, onProgress).finally(() => pending.delete(key));
+  pending.set(key, build);
+  const result = await build;
+  if (!result.ok) return result;
+  recordContainer(db, { reference: result.reference, kind: "checking", recipe, sizeBytes: result.sizeBytes }, request.subject, clock);
+  return earlier === undefined ? result : { ...result, alreadyThere: true };
+}
+
+const builds = new WeakMap<StudyDb, Map<string, Promise<DownloadResult>>>();
+
+async function findOrBuild(docker: DockerCli, db: StudyDb, recipe: CheckingRecipe, onProgress?: (p: Progress) => void): Promise<DownloadResult> {
+  // A working image may still have a course's name. Reuse it in place, so the courses using it keep their references.
+  const key = recipeKey(recipe);
+  const reference = checkingReference(recipe);
+  const matches = listContainers(db).filter((c) => c.kind === "checking" && c.recipe !== null && recipeKey(c.recipe) === key);
+  for (const name of new Set([...matches.map((c) => c.reference), reference])) {
+    const built = await localImageSize(docker, name);
+    if (built.present) return { ok: true, reference: name, sizeBytes: built.sizeBytes, alreadyThere: true };
   }
   if (!(await localImageSize(docker, recipe.base)).present) return { ok: false, reason: `The base image ${recipe.base} is not downloaded yet.`, stalled: false };
   const result = await docker.run(["build", "--pull=false", "--progress=plain", "--tag", reference, "-"], {
@@ -161,7 +184,6 @@ export async function buildCheckingContainer(docker: DockerCli, db: StudyDb, req
   if (result.timedOut) return { ok: false, reason: "The build stopped moving, so the app stopped it.", stalled: true };
   if (result.exitCode !== 0) return { ok: false, reason: lastLine(result.stderr) || "Docker could not build the checking container.", stalled: false };
   const after = await localImageSize(docker, reference);
-  recordContainer(db, { reference, kind: "checking", recipe, sizeBytes: after.sizeBytes }, request.subject, clock);
   return { ok: true, reference, sizeBytes: after.sizeBytes, alreadyThere: false };
 }
 

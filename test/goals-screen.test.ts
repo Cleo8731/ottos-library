@@ -4,6 +4,8 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
 import { addGoal, finishGoal, goalsPage, setSubjectPriority } from "../src/core/review/goals.ts";
+import { goalProgress } from "../src/core/review/progress.ts";
+import { insertEntry } from "../src/core/practice/store.ts";
 import type { AfterDateGoal } from "../src/shared/goals.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 import { addGoal as fixtureGoal, addSubject as fixtureSubject } from "./helpers/review-fixture.ts";
@@ -46,7 +48,7 @@ function page(setup: (db: Parameters<typeof goalsPage>[0]) => void = () => undef
     fixtureGoal(s.db, { text: "Get ready for interviews", dueDate: "2027-01-14", level: "strong", putFirst: true, subjects: ["cd", "sd"] });
     fixtureGoal(s.db, { text: "Understand how databases work", dueDate: null, subjects: ["sd"] });
     setup(s.db);
-    return r.html(createElement(GoalsView, { page: goalsPage(s.db, TODAY), showTargets: false, actions, ...props }));
+    return r.html(createElement(GoalsView, { page: goalsPage(s.db, TODAY), progress: goalProgress(s.db, TODAY), showTargets: false, actions, ...props }));
   } finally {
     s.dispose();
   }
@@ -64,6 +66,19 @@ test("the Goals page shows Your goals, then Subjects, with the goals in their or
   assert.equal((items[0]?.match(/type="checkbox" id="goal-\d+-(cd|sd)" checked=""/g) ?? []).length, 2);
   assert.equal((items[1]?.match(/type="checkbox" id="goal-\d+-(cd|sd)" checked=""/g) ?? []).length, 1);
   assert.match(html, /Add a goal/);
+});
+
+test("the open goal shows recall with its outstanding lesson and skill, even before a ladder is planned", () => {
+  const html = page((db) => {
+    db.exec(`INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at)
+      VALUES ('cd', 'tiles', 'cd-01', 1, 'Tiles', 'Apply', '', '{}', 'done', '2026-12-14')`);
+    insertEntry(db, { kind: "skill", subject: "cd", key: "tiles", noteId: "cd-01", conceptKey: "tiles", section: "Patterns", title: "Lay tiles", recipe: null, position: 1 });
+  });
+  const [first, second] = html.split('class="goal-body"').slice(1);
+  assert.match(first!, /Ready today: 0%/);
+  assert.match(first!, /Lessons to take \(1\)/);
+  assert.match(first!, /Practice to reach \(1\)/);
+  assert.doesNotMatch(second!, /Ready today|Lessons to take|Practice to reach/);
 });
 
 test("'Has a date' opens the date, the level with the design's words and 'Put it first each day'; an undated goal shows none of them and has a Done button", () => {

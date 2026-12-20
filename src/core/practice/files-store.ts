@@ -4,7 +4,7 @@
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import type { FileReadStatus, FileRef } from "../../shared/practice.ts";
-import { bankOf, type BankRow } from "./store.ts";
+import { bankOf, problemAllowed, type EntryRow, freeProblemKey, linkProblem, linkFileSkills, type BankRow } from "./store.ts";
 
 export interface FileSourceRow {
   /** The id of its row in `practice_sources`. */
@@ -59,33 +59,33 @@ const fileFromRaw = (r: RawFile): FileSourceRow => ({
   addedAt: r.added_at,
 });
 
-/** A subject's practice files, in the order they were given. */
+const files = `SELECT s.*, f.subject_code, f.ticked FROM practice_files f JOIN practice_sources s ON s.id = f.source_id`;
+
 export function fileSourcesOf(db: StudyDb, subject: string): FileSourceRow[] {
-  return (db.prepare("SELECT * FROM practice_sources WHERE subject_code = ? AND kind = 'file' ORDER BY id").all(subject) as unknown as RawFile[]).map(fileFromRaw);
+  return (db.prepare(files + " WHERE f.subject_code = ? ORDER BY s.id").all(subject) as unknown as RawFile[]).map(fileFromRaw);
 }
 
 export function fileSourceById(db: StudyDb, subject: string, id: number): FileSourceRow | null {
-  const r = db.prepare("SELECT * FROM practice_sources WHERE id = ? AND subject_code = ? AND kind = 'file'").get(id, subject) as RawFile | undefined;
-  return r === undefined ? null : fileFromRaw(r);
+  return fileSourcesOf(db, subject).find((f) => f.id === id) ?? null;
 }
 
-/** The row of a saved source for a subject, or null when the subject does not have the file yet. */
 export function fileSourceByFileId(db: StudyDb, subject: string, fileId: string): FileSourceRow | null {
-  const r = db.prepare("SELECT * FROM practice_sources WHERE subject_code = ? AND kind = 'file' AND file_id = ?").get(subject, fileId) as RawFile | undefined;
-  return r === undefined ? null : fileFromRaw(r);
+  return fileSourcesOf(db, subject).find((f) => f.fileId === fileId) ?? null;
 }
 
-/** Every file still waiting or being read, in the order they were given (the app's start reads them as stopped). */
 export function unfinishedFiles(db: StudyDb): FileSourceRow[] {
-  return (db.prepare("SELECT * FROM practice_sources WHERE kind = 'file' AND read_status IN ('waiting', 'reading') ORDER BY id").all() as unknown as RawFile[]).map(fileFromRaw);
+  return (db.prepare(files + " WHERE s.read_status IN ('waiting', 'reading') ORDER BY s.id").all() as unknown as RawFile[]).map(fileFromRaw);
 }
 
-/** Adds a file the user gave: ticked, and waiting to be read. */
+/** The read belongs to the saved source. Only the tick belongs to the course. */
 export function insertFileSource(db: StudyDb, subject: string, file: { fileId: string; fileName: string; title: string }, clock: Clock = systemClock): number {
-  const r = db
-    .prepare("INSERT INTO practice_sources (subject_code, origin, kind, file_id, file_name, title, ticked, read_status, added_at) VALUES (?, 'user', 'file', ?, ?, ?, 1, 'waiting', ?)")
-    .run(subject, file.fileId, file.fileName, file.title, timestamp(clock()));
-  return Number(r.lastInsertRowid);
+  const saved = db.prepare("SELECT id FROM practice_sources WHERE kind = 'file' AND file_id = ?").get(file.fileId);
+  const id = saved ? Number(saved.id) : Number(db.prepare(
+    "INSERT INTO practice_sources (subject_code, origin, kind, file_id, file_name, title, ticked, read_status, added_at) VALUES (?, 'user', 'file', ?, ?, ?, 1, 'waiting', ?)",
+  ).run(subject, file.fileId, file.fileName, file.title, timestamp(clock())).lastInsertRowid);
+  db.prepare("INSERT OR IGNORE INTO practice_files VALUES (?, ?, 1)").run(subject, id);
+  if (saved) linkFileSkills(db, subject);
+  return id;
 }
 
 export interface FileStatusPatch {
@@ -111,7 +111,7 @@ export function setReadParts(db: StudyDb, id: number, parts: number): void {
 
 /** The tick on the yes page. */
 export function setFileTicked(db: StudyDb, subject: string, id: number, ticked: boolean): boolean {
-  const r = db.prepare("UPDATE practice_sources SET ticked = ? WHERE id = ? AND subject_code = ? AND kind = 'file' AND ticked <> ?").run(ticked ? 1 : 0, id, subject, ticked ? 1 : 0);
+  const r = db.prepare("UPDATE practice_files SET ticked = ? WHERE source_id = ? AND subject_code = ? AND ticked <> ?").run(ticked ? 1 : 0, id, subject, ticked ? 1 : 0);
   return Number(r.changes) > 0;
 }
 
@@ -120,13 +120,17 @@ export function bankOfFile(db: StudyDb, subject: string, sourceId: number): Bank
   return bankOf(db, subject).filter((b) => b.origin === "file" && b.sourceId === sourceId);
 }
 
-/**
- * The bank as the planners may use it: every row except the problems of a file the user has unticked on the yes page. A problem already
- * on a ladder stays there; this only decides what a new ladder may pick.
- */
-export function usableBank(db: StudyDb, subject: string): BankRow[] {
-  const off = new Set(fileSourcesOf(db, subject).filter((f) => !f.ticked).map((f) => f.id));
-  return bankOf(db, subject).filter((b) => b.sourceId === null || !off.has(b.sourceId));
+/** The file index uses the course's ticks. A section can also use a source
+ * another holder of one of its skills offers. Check again at service time. */
+export function usableBank(db: StudyDb, subject: string, entries: readonly EntryRow[] = []): BankRow[] {
+  const local = new Set(db.prepare("SELECT problem_id FROM practice_available_problems WHERE subject_code = ?").all(subject).map((r) => Number(r.problem_id)));
+  return bankOf(db, subject).filter((b) => local.has(b.id) || entries.some((e) => problemAllowed(db, e, b.id)));
+}
+
+/** The file credit stays with the problem whichever course supplies the tick. */
+export function problemFile(db: StudyDb, id: number | null): FileSourceRow | null {
+  const row = db.prepare(files + " WHERE s.id = ? ORDER BY f.ticked DESC LIMIT 1").get(id) as RawFile | undefined;
+  return row ? fileFromRaw(row) : null;
 }
 
 /** What one reading call found for one problem, as code kept it. */
@@ -142,33 +146,27 @@ export interface FileProblem {
   ref: FileRef;
 }
 
-/** A key nobody in the subject's bank has, made from the one the reading call suggested. */
-function freeKey(taken: ReadonlySet<string>, wanted: string): string {
-  if (!taken.has(wanted)) return wanted;
-  for (let n = 2; ; n++) if (!taken.has(`${wanted}-${n}`)) return `${wanted}-${n}`;
-}
-
-/** Writes a file's problems into the bank, word for word, each with where it came from. Returns the rows, in the file's order. */
+/** An exact statement in the same saved file identifies one Library problem. */
 export function saveFileProblems(db: StudyDb, subject: string, source: FileSourceRow, problems: readonly FileProblem[], clock: Clock = systemClock): BankRow[] {
-  const taken = new Set(bankOf(db, subject).map((b) => b.key));
+  const ids = new Set<number>();
   const insert = db.prepare(
-    `INSERT INTO practice_bank (subject_code, key, origin, source_id, title, summary, statement, solution, solution_by, skills, difficulty, needs_figure, file_ref, added_at)
-     VALUES (?, ?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO practice_bank (subject_code, key, origin, source_id, title, summary, statement, solution, solution_by, difficulty, needs_figure, file_ref, added_at)
+     VALUES (?, ?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  const now = timestamp(clock());
-  const keys: string[] = [];
   for (const p of problems) {
-    const key = freeKey(taken, p.key);
-    taken.add(key);
-    keys.push(key);
-    insert.run(subject, key, source.id, p.title, p.summary, p.statement, p.solution, p.solution === null ? null : "source", JSON.stringify(p.skills), p.difficulty, p.needsFigure ? 1 : 0, JSON.stringify(p.ref), now);
+    const known = db.prepare("SELECT id FROM practice_bank WHERE origin = 'file' AND source_id = ? AND statement = ?").get(source.id, p.statement);
+    const id = known ? Number(known.id) : Number(insert.run(subject, freeProblemKey(db, p.key), source.id, p.title, p.summary, p.statement,
+      p.solution, p.solution === null ? null : "source", p.difficulty, p.needsFigure ? 1 : 0, JSON.stringify(p.ref), timestamp(clock())).lastInsertRowid);
+    ids.add(id);
+    linkProblem(db, id, subject, p.skills, source.id);
   }
-  return bankOf(db, subject).filter((b) => keys.includes(b.key));
+  for (const f of db.prepare("SELECT subject_code FROM practice_files WHERE source_id = ?").all(source.id)) linkFileSkills(db, String(f.subject_code));
+  return bankOf(db, subject).filter((b) => ids.has(b.id));
 }
 
 /** Gives a bank problem the source's own solution, when it had none (a file of solutions read after its problems). Returns false when the problem had one already. */
 export function attachSolution(db: StudyDb, subject: string, key: string, solution: string): boolean {
-  const r = db.prepare("UPDATE practice_bank SET solution = ?, solution_by = 'source' WHERE subject_code = ? AND key = ? AND solution IS NULL").run(solution, subject, key);
+  const r = db.prepare("UPDATE practice_bank SET solution = ?, solution_by = 'source' WHERE key = ? AND solution IS NULL").run(solution, key);
   return Number(r.changes) > 0;
 }
 

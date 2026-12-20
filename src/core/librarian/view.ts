@@ -3,11 +3,11 @@
 import type { StudyDb } from "../db.ts";
 import type { NoteStore } from "../notes/store.ts";
 import type { SourceStore } from "../sources/store.ts";
+import { writingStatus } from "../../shared/courses.ts";
 import type {
   AdditionView,
   ConceptMark,
   ConceptView,
-  CoursePlan,
   CoursesView,
   CourseStage,
   GoalDate,
@@ -19,7 +19,6 @@ import type {
   QueueItemView,
   RefineFile,
   RefineView,
-  SplitView,
   StudiedSectionView,
   SubjectCourse,
   UnsureView,
@@ -35,10 +34,8 @@ import { readGoals, type GoalSetting } from "../review/inputs.ts";
 import { timetableNeeds } from "../timetable/view.ts";
 import { ownPageIds } from "../sources/own-pages.ts";
 import { countProposal, proposal } from "./at-yes.ts";
-import { libraryChange } from "./compare.ts";
-import { libraryIndex } from "./library-index.ts";
-import { conceptsOf, withDepthChoice, type LibraryIndexEntry } from "./plan.ts";
-import { aheadCount, dependenciesOf, NOTES_AHEAD, pendingNotes, waitingFor } from "./ahead.ts";
+import { conceptsOf, withDepthChoice } from "./plan.ts";
+import { dependenciesOf, NOTES_AHEAD, pendingNotes, waitingFor } from "./ahead.ts";
 import { notesAtOnce } from "./at-once.ts";
 import { courseSections } from "./sections.ts";
 import { studiedConceptKeys } from "./studied.ts";
@@ -67,96 +64,65 @@ function pageNames(concept: PlanConcept, sources: SourceStore | undefined): stri
   return [...new Set(names)];
 }
 
-interface SplitSource {
-  title: string;
-  courses: string[];
-}
-
-/** A split changes every course still holding the older note. Show the writing course's title even when a reuse has another name. */
-function splitSources(db: StudyDb, plan: CoursePlan): Map<string, SplitSource> {
-  const found = new Map<string, SplitSource>();
-  const wanted = new Set(conceptsOf(plan).flatMap((c) => c.splitFrom ?? []));
-  if (wanted.size === 0) return found;
-  const holders = db.prepare(
-    `SELECT pc.title, pc.status, s.name FROM plan_concepts pc JOIN subjects s ON s.code = pc.subject_code
-     WHERE pc.note_id = ? AND pc.status <> 'dropped' ORDER BY s.position`,
-  );
-  for (const id of wanted) {
-    const rows = holders.all(id) as { title: string; status: string; name: string }[];
-    const owner = rows.find((r) => r.status === "done") ?? rows[0];
-    if (owner !== undefined) found.set(id, { title: owner.title, courses: rows.map((r) => r.name) });
-  }
-  return found;
-}
-
-/** Both kinds of plan show the proposal the yes will apply, including choices about additions and splits. */
+/** Both kinds of plan show the proposal the yes will apply. */
 function planPartView(
   db: StudyDb,
   row: PlanRow | MoreRow,
   part: PlanPart,
   sources: SourceStore | undefined,
-  getIndex: () => LibraryIndexEntry[],
+  unwritten: (id: string) => boolean,
   inClass: boolean,
 ): Omit<PlanPartView, "summary" | "references" | "refine"> {
   const { plan, edits, marks, repairs, subject } = row;
   if (row.status !== "ready" || plan === null) {
-    return { sections: [], additions: [], unsure: [], splits: [], refined: null, repairs: null, atYes: null, counts: null, libraryChange: null };
+    return { sections: [], additions: [], unsure: [], refined: null, repairs: null, atYes: null, counts: null };
   }
   const effective = proposal(db, subject, plan, edits, part);
   const { counts, atYes, deeper } = countProposal(db, subject, plan, part, inClass, effective);
-  const kept = new Map(effective.kept.map((c) => [c.key, c]));
-  const index = getIndex();
-  const unwritten = new Set(index.filter((n) => n.written === false).map((n) => n.id));
   const course = new Map(effective.before.map((r) => [r.key, r.title]));
-  const older = splitSources(db, plan);
   const markOf = (key: string): ConceptMark | null => (marks === null ? null : marks.added.includes(key) ? "new" : marks.changed.includes(key) ? "changed" : null);
   const all = conceptsOf(plan);
   const additions = plan.additions ?? [];
   // A prerequisite is a concept of this plan, or (for pages added later) one the course already has.
   const titles = new Map([...course, ...[...all, ...additions].map((c): [string, string] => [c.key, c.title])]);
   const dropped = new Set(edits.dropped);
-  const fixed = new Set(repairs?.fixed ?? []);
-  const unsplit = new Set(edits.unsplit ?? []);
-  const splitOf = (c: PlanConcept): ConceptView["split"] => ((c.splitFrom ?? null) === null ? null : { from: c.splitFrom as string, ticked: !unsplit.has(c.key) });
+  // Saved plans keep their repair lines as text. Leave out name comparisons without rewriting the saved plan.
+  const problems = (repairs?.problems ?? []).filter((line) =>
+    !line.endsWith(" in your Library. It remains a new concept.") &&
+    !line.endsWith(" have a matching title or main term. If they are different ideas, give each a distinct title and main term."),
+  );
+  const fixed = new Set(problems.length > 0 ? repairs?.fixed : []);
   const withEditsOf = <C extends PlanConcept>(c: C): C => withDepthChoice(c, edits);
   return {
     atYes,
     counts,
-    libraryChange: libraryChange(db, index, row.libraryIds, effective.kept),
     sections: plan.sections.map((s) => {
-      const ticks = s.concepts.filter((c) => kept.has(c.key)).map((c) => effective.ticks.get(c.key));
+      const ticks = s.concepts.filter((c) => !dropped.has(c.key)).map((c) => effective.ticks.get(c.key));
       return {
-      title: s.title,
-      chapter: s.chapter ?? null,
-      studied: ticks.length > 0 && ticks.every((t) => t),
-      studiedSome: ticks.some((t) => t) && !ticks.every((t) => t),
-      // The row shows what the yes keeps (an unticked split becomes a reuse of the older note), with the plan's own split and links.
-      concepts: s.concepts.map((planned): ConceptView => {
-        const c = kept.get(planned.key) ?? withEditsOf(planned);
-        const named = (o: PlanConcept): boolean => o.prerequisites.includes(c.key) || (c.existingNote !== null && planned.splitFrom === c.existingNote && o.prerequisites.includes(c.existingNote));
-        return {
-        key: c.key,
-        title: c.title,
-        idea: c.idea,
-        kind: c.kind,
-        keyInsight: c.keyInsight ?? null,
-        depth: c.depth,
-        depthReason: c.depthReason,
-        dropped: dropped.has(c.key),
-        kept: kept.has(c.key),
-        studied: effective.ticks.get(c.key) ?? false,
-        existingNote: c.existingNote,
-        unwritten: c.existingNote !== null && unwritten.has(c.existingNote),
-        deeper: deeper.has(c.key),
-        prerequisites: planned.prerequisites.map((p) => titles.get(p) ?? p),
-        neededBy: effective.kept.filter((o) => o !== c && named(o)).map((o) => o.title),
-        fromPages: pageNames(c, sources),
-        whyHere: c.whyHere ?? null,
-        split: splitOf(planned),
-        mark: markOf(c.key),
-        fixed: fixed.has(c.key),
-        };
-      }),
+        title: s.title,
+        chapter: s.chapter ?? null,
+        studied: ticks.length > 0 && ticks.every((t) => t),
+        studiedSome: ticks.some((t) => t) && !ticks.every((t) => t),
+        concepts: s.concepts.map(withEditsOf).map((c): ConceptView => ({
+          key: c.key,
+          title: c.title,
+          idea: c.idea,
+          kind: c.kind,
+          keyInsight: c.keyInsight ?? null,
+          depth: c.depth,
+          depthReason: c.depthReason,
+          dropped: dropped.has(c.key),
+          studied: effective.ticks.get(c.key) ?? false,
+          existingNote: c.existingNote,
+          unwritten: c.existingNote !== null && unwritten(c.existingNote),
+          deeper: deeper.has(c.key),
+          prerequisites: c.prerequisites.map((p) => titles.get(p) ?? p),
+          neededBy: effective.kept.filter((o) => o.prerequisites.includes(c.key)).map((o) => o.title),
+          fromPages: pageNames(c, sources),
+          whyHere: c.whyHere ?? null,
+          mark: markOf(c.key),
+          fixed: fixed.has(c.key),
+        })),
       };
     }),
     additions: additions.map(withEditsOf).map((a): AdditionView => ({
@@ -174,13 +140,8 @@ function planPartView(
       mark: markOf(a.key),
       fixed: fixed.has(a.key),
     })),
-    splits: all.flatMap((c): SplitView[] => {
-      const split = splitOf(c);
-      const from = split === null ? undefined : older.get(split.from);
-      return split === null || dropped.has(c.key) ? [] : [{ key: c.key, title: c.title, fromId: split.from, fromTitle: from?.title ?? split.from, fromCourses: from?.courses ?? [], ticked: split.ticked }];
-    }),
     refined: marks === null ? null : { summary: marks.summary, dropped: marks.dropped },
-    repairs: repairs === null || repairs.problems.length === 0 ? null : repairs.problems,
+    repairs: problems.length > 0 ? problems : null,
     unsure: (plan.unsure ?? []).map(
       (u): UnsureView => ({
         key: u.key,
@@ -224,8 +185,8 @@ function studiedSectionsView(db: StudyDb, subject: string): StudiedSectionView[]
   });
 }
 
-function moreView(db: StudyDb, more: MoreRow, sources: SourceStore | undefined, index: () => LibraryIndexEntry[], inClass: boolean): MoreCourse {
-  const part = planPartView(db, more, "more", sources, index, inClass);
+function moreView(db: StudyDb, more: MoreRow, sources: SourceStore | undefined, unwritten: (id: string) => boolean, inClass: boolean): MoreCourse {
+  const part = planPartView(db, more, "more", sources, unwritten, inClass);
   return {
     stage: more.status as MoreStage,
     note: more.status === "queued" && more.note === null ? plannerWaitNote(db) : more.note,
@@ -260,7 +221,7 @@ export function refineBlocked(db: StudyDb, subject: string, part: PlanPart): str
     if (more.status === "ready") return "Your new concepts are waiting to be confirmed. Refine them there, or confirm them first.";
   }
   const open = openRefine(db, subject, part);
-  if (open !== null && open.status !== "failed") return "The app is already refining this plan.";
+  if (open !== null && open.status !== "failed") return open.confirmOnSuccess ? "The plan is being confirmed." : "The app is already refining this plan.";
   return null;
 }
 
@@ -277,13 +238,15 @@ function refineView(db: StudyDb, sources: SourceStore | undefined, subject: stri
       : ownPageIds(sources, subject, readableBy(db, subject, "planner"))
           .filter((id) => picked.has(id) || !read.has(id))
           .flatMap((id) => {
-            const record = sources.record(id);
+            const record = sources.record(id, subject);
             if (record === null) return [];
             const uses = usesInForce(rows.get(id) ?? null);
             return [{ id, name: record.fileName ?? record.title, path: record.path ?? null, kind: rows.get(id)?.kind ?? "", forGaps: uses.includes("gaps") && !uses.includes("teach"), picked: picked.has(id) }];
           });
   return {
-    stage: open === null ? "idle" : open.status === "failed" ? "failed" : "refining",
+    stage: open === null ? "idle"
+      : open.confirmOnSuccess ? (open.status === "failed" ? "confirmation_failed" : "confirming")
+      : open.status === "failed" ? "failed" : "refining",
     note: open?.status === "failed" ? open.note : open?.status === "queued" ? plannerWaitNote(db) : null,
     blocked: refineBlocked(db, subject, part),
     files,
@@ -310,14 +273,14 @@ function queueView(rows: readonly ConceptRow[], forward: readonly { earlier: str
 }
 
 /**
- * "done" means every concept is written (or dropped, or already in the Library). While a note is being written,
+ * "done" means every kept note has its text, whoever writes it. While a note is being written,
  * waiting its turn or failed the course is "writing"; when only shells are left it is "ahead": the app is not
  * writing, and writes the rest as the user comes close to them.
  */
 function stageOf(plan: PlanRow, queue: readonly QueueItemView[]): CourseStage {
   if (plan.status === "approved") {
-    const statuses = queue.map((r) => r.sharedStatus ?? r.status);
-    if (statuses.every((s) => s === "done" || s === "dropped" || s === "existing")) return "done";
+    const statuses = queue.map(writingStatus);
+    if (statuses.every((s) => s === "done" || s === "dropped")) return "done";
     return statuses.some((s) => s === "queued" || s === "writing" || s === "failed") ? "writing" : "ahead";
   }
   return plan.status === "queued" ? "queued" : plan.status;
@@ -338,12 +301,14 @@ export function coursesView(db: StudyDb, sources?: SourceStore, notes?: NoteStor
   const pending = pendingNotes(all);
   const writers = new Map(all.filter((r) => r.status !== "existing" && r.status !== "dropped").map((r) => [r.noteId, r]));
   const sharedFailures = new Set(all.filter((r) => r.status === "existing" && writers.get(r.noteId)?.status === "failed").map((r) => r.noteId));
-  // Read the files only while a plan needs comparison, once for all waiting plans. Without a store the saved
-  // concepts supply the titles and terms (for callers that only have the database).
-  let current: LibraryIndexEntry[] | undefined;
-  const index = (): LibraryIndexEntry[] => current ??= notes === undefined
-    ? all.filter((r) => r.status !== "dropped" && r.status !== "existing").map((r) => ({ id: r.noteId, title: r.title, terms: r.entry.terms, written: r.status === "done" }))
-    : libraryIndex(db, notes);
+  // A general note can be on disk while its writer still has to trim the older note.
+  let written: Set<string> | undefined;
+  const unwritten = (id: string): boolean => {
+    if (!pending.has(id)) return false;
+    if (notes === undefined) return true;
+    written ??= notes.ids();
+    return !written.has(id);
+  };
   const started = startedNoteIds(db);
   const today = studyDayOf(new Date());
   const goals = readGoals(db);
@@ -351,8 +316,9 @@ export function coursesView(db: StudyDb, sources?: SourceStore, notes?: NoteStor
     const rows = all.filter((r) => r.subject === plan.subject);
     const forward = courseForwardLinks(db, plan.subject, plan.plan);
     const inClass = info.get(plan.subject)?.in_class === 1;
-    const part = planPartView(db, plan, "course", sources, index, inClass);
+    const part = planPartView(db, plan, "course", sources, unwritten, inClass);
     const queue = plan.status === "approved" ? queueView(rows, forward, pending, writers, sharedFailures) : [];
+    const unstarted = queue.filter((r) => !started.has(r.noteId)).map(writingStatus);
     const more = openMore(db, plan.subject);
     return {
       code: plan.subject,
@@ -366,13 +332,13 @@ export function coursesView(db: StudyDb, sources?: SourceStore, notes?: NoteStor
       references: plan.plan?.references ?? [],
       ...part,
       queue,
-      ahead: plan.status === "approved" ? aheadCount(rows, started) : 0,
-      writtenUnstarted: queue.filter((r) => (r.status === "done" || (r.status === "existing" && !r.sharedStatus)) && !started.has(r.noteId)).length,
+      ahead: unstarted.filter((s) => s === "done" || s === "writing" || s === "queued").length,
+      writtenUnstarted: unstarted.filter((s) => s === "done").length,
       studiedSections: plan.status === "approved" ? studiedSectionsView(db, plan.subject) : [],
       keepAhead: inClass ? null : NOTES_AHEAD,
       goalDate: inClass ? null : nearestGoalDate(goals, plan.subject, today),
       refine: refineView(db, sources, plan.subject, "course"),
-      more: more === null ? null : moreView(db, more, sources, index, inClass),
+      more: more === null ? null : moreView(db, more, sources, unwritten, inClass),
       materials: sources === undefined ? NO_MATERIAL_NEEDS : materialNeeds(db, sources, plan.subject, sorting),
       timetable: timetableNeeds(db, plan.subject, today),
     };

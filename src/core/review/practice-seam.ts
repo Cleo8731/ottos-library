@@ -46,6 +46,8 @@ export interface LadderRules {
 
 /** What a Practice conversation is about instead of ticked review rows. */
 export interface PracticeFacts {
+  /** Only the course of this item can supply its re-teach's checking tools. */
+  subject: string;
   /** The concepts the item concerns (the skill's, or the skills a capstone needs that have notes): they stand where ticked rows stand. */
   concepts: readonly { noteId: string; title: string }[];
   /** What the Teacher is told about the item, laid out in sections: the item, the work, the judge's verdict, the entry's place on its ladder. */

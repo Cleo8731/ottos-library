@@ -140,7 +140,8 @@ export class SourceStore {
     return this.list().filter((r) => r.subjects.includes(subject));
   }
 
-  record(id: string): SourceRecord | null {
+  /** When a course is specified, return the source only if that course holds it. */
+  record(id: string, subject?: string): SourceRecord | null {
     let path: string;
     try {
       path = join(this.folderOf(id), RECORD_FILE);
@@ -149,7 +150,8 @@ export class SourceStore {
     }
     if (!existsSync(path)) return null;
     try {
-      return JSON.parse(readFileSync(path, "utf8")) as SourceRecord;
+      const record = JSON.parse(readFileSync(path, "utf8")) as SourceRecord;
+      return subject === undefined || record.subjects.includes(subject) ? record : null;
     } catch {
       return null;
     }

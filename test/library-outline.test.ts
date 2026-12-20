@@ -2,10 +2,10 @@
 // stands, the place of a note for a search result or a press in the graph; and the page's layout as it is kept on this computer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { CoursesView, QueueItemView, QueueStatus, StudiedSectionView, SubjectCourse } from "../src/shared/courses.ts";
+import { writingCounts, type CoursesView, type QueueItemView, type QueueStatus, type StudiedSectionView, type SubjectCourse } from "../src/shared/courses.ts";
 import type { LibraryGraph, NotePlacement, RecallState } from "../src/shared/notes.ts";
 import { DEFAULT_LAYOUT, LEFT_MIN, sanitizeLayout } from "../src/renderer/library/layout-store.ts";
-import { buildOutline, chapterFoldOf, isUnwritten, noteCounts, placeOf, placesOf, rowId, STATE_WORDS } from "../src/renderer/library/outline.ts";
+import { buildOutline, chapterFoldOf, isUnwritten, placeOf, placesOf, rowId, STATE_WORDS } from "../src/renderer/library/outline.ts";
 
 const item = (key: string, noteId: string, status: QueueStatus): QueueItemView => ({ key, noteId, title: `Note ${key}`, status, problem: null, waitingFor: [], after: [], asked: false, urgent: false });
 const section = (title: string, keys: string[], chapter: string | null = null): StudiedSectionView => ({ title, chapter, concepts: keys.length, keys, studied: false, some: false, items: keys.map((key) => ({ key, title: `Note ${key}`, idea: "", depth: "Understand" as const, studied: false })) });
@@ -55,9 +55,11 @@ test("the outline lists each course's sections in the plan's order, each note in
   assert.deepEqual(cd!.sections.map((s) => `${s.written} of ${s.notes.length}`), ["3 of 3", "0 of 3", "0 of 1"]);
   // A course's count is of the notes that have their text, so its sections' counts add up to it; the rest are not written yet
   // or could not be written.
-  assert.deepEqual(noteCounts(cd!.sections), { written: 3, failed: 1, notYet: 3 });
-  assert.deepEqual(noteCounts(sd!.sections), { written: 2, failed: 0, notYet: 0 });
-  assert.deepEqual(noteCounts(ml!.sections), { written: 0, failed: 0, notYet: 0 });
+  assert.deepEqual(courses.subjects.map(writingCounts), [
+    { total: 7, written: 3, writing: 1, failed: 1, notWritten: 2 },
+    { total: 2, written: 2, writing: 0, failed: 0, notWritten: 0 },
+    { total: 0, written: 0, writing: 0, failed: 0, notWritten: 0 },
+  ]);
   assert.equal(cd!.sections[0]!.notes[0]!.title, "Note a");
   // A section's key is its area's in the graph: the plan's own title, and "Other notes" for notes the plan's sections do not list.
   assert.deepEqual(cd!.sections.map((s) => s.region), ["cd/Arrays", "cd/Graphs", "cd/Other notes"]);
@@ -71,11 +73,16 @@ test("a note a course reuses from another stands as the writing course's row unt
   // sd reuses cd-06, which cd has not written yet, and cd-04, which cd is writing.
   const reusing: CoursesView = {
     ...courses,
-    subjects: [courses.subjects[0]!, course("sd", 1, [section("Caching", ["x", "y", "z"])], [item("x", "sd-01", "done"), item("y", "cd-06", "existing"), item("z", "cd-04", "existing")])],
+    subjects: [courses.subjects[0]!, course("sd", 1, [section("Caching", ["x", "y", "z"])], [
+      item("x", "sd-01", "done"),
+      { ...item("y", "cd-06", "existing"), sharedStatus: "shell" },
+      { ...item("z", "cd-04", "existing"), sharedStatus: "writing" },
+    ])],
   };
   const sd = buildOutline(reusing, library).courses[1]!;
   assert.deepEqual(sd.sections[0]!.notes.map((n) => `${n.id}:${n.state}`), ["sd-01:never", "cd-06:unwritten", "cd-04:writing"]);
-  assert.deepEqual(noteCounts(sd.sections), { written: 1, failed: 0, notYet: 2 });
+  assert.equal(sd.sections[0]?.written, 1);
+  assert.deepEqual(writingCounts(reusing.subjects[1]!), { total: 3, written: 1, writing: 1, failed: 0, notWritten: 1 });
 });
 
 test("a section carries its chapter, and a note's chapter is the one to show when the note is chosen", () => {

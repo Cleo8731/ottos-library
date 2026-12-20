@@ -56,6 +56,7 @@ export function migrate(db: StudyDb, migrations: readonly Migration[], clock: Cl
     db.exec("BEGIN");
     try {
       db.exec(m.sql);
+      m.convert?.(db);
       record.run(m.version, m.name, timestamp(clock()));
       db.exec("COMMIT");
     } catch (e) {

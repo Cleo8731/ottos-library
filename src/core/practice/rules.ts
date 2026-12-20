@@ -23,11 +23,11 @@ import { dayNumber } from "../review/days.ts";
 import { afterRating, recallOn, startMemory, type ConceptMemory, type Rating } from "../review/memory.ts";
 import type { WeakNaming } from "../../shared/practice-item.ts";
 import { attemptById, attemptsOf, insertAttempt, insertWord, itemById, markWordUndone, setAttemptAfter, setAttemptChoice, setAttemptWeak, setItemSpare, setItemState, unstart, waitingItem, withdrawWaiting, wordById, type CountedAs } from "./items.ts";
-import { allEntries, entryByKey, entryById, patchEntry, rungsOf, skillOpening, workByKey, type EntryRow, type TwoPass } from "./store.ts";
+import { allEntries, entryById, patchEntry, reached, rungsOf, skillOpening, workByKey, type EntryRow, type TwoPass } from "./store.ts";
 import { currentPracticeFit } from "./theta.ts";
 import { memoryFromClimb } from "./upkeep.ts";
 import { topRung } from "./ladder.ts";
-import { insertWeak, settleAllWeak, settleWeak, unsettleKnowThis, weakById, type NamedWeak } from "./weak.ts";
+import { insertWeak, namedSkill, settleAllWeak, settleWeak, unsettleKnowThis, weakById, type NamedWeak } from "./weak.ts";
 
 /**
  * Work judged by key points passes at 80% of its points or more (the user, 2026-12-01). Work checked by an
@@ -63,17 +63,43 @@ export function atomically<T>(db: StudyDb, change: () => T): T {
   }
 }
 
+/** Reconcile active targets before choosing work. Keep the highest passed
+ * rung when a course rests, and keep FSRS while climbing an extension.
+ * Started problems finish under the rules they opened with. */
+export function syncTargets(deps: RulesDeps): void {
+  const { db } = deps;
+  const changes = db.prepare(`SELECT e.id, h.top FROM practice_entries e JOIN practice_tops h ON h.entry_id = e.id
+    WHERE (e.phase = 'mastered' AND e.rung < h.top) OR (e.phase = 'climbing' AND e.rung > h.top)
+      OR EXISTS (SELECT 1 FROM practice_items i WHERE i.entry_id = e.id AND i.spare = 0
+        AND i.state IN ('written', 'served') AND (i.rung > h.top OR (e.phase = 'mastered' AND i.rung <> h.top)))`).all();
+  for (const row of changes) {
+    const entry = entryById(db, Number(row.id))!;
+    const top = Number(row.top);
+    if (waitingItem(db, entry.id)?.state === "started") continue;
+    withdrawWaiting(db, entry.id, "the active target changed", false);
+    if (entry.phase === "mastered" && entry.rung < top) {
+      db.prepare(`UPDATE practice_entries SET phase = 'climbing', rung = rung + 1,
+        climb_after = (SELECT COALESCE(MAX(id), -1) FROM practice_attempts WHERE entry_id = ?) WHERE id = ?`).run(entry.id, entry.id);
+    } else if (entry.phase === "climbing" && entry.rung > top) {
+      const day = studyDayOf((deps.clock ?? systemClock)());
+      const memory = memoryFromClimb(cleanDays(db, entry), day, entry.memory);
+      patchEntry(db, entry.id, { phase: "mastered", rung: entry.rung - 1, memory, masteredDay: day });
+    }
+  }
+}
+
 // ---- Joining the New list (PD-8, PD-9) ------------------------------------------------------------------
 
 /**
  * Entries join New: a skill once it opens (its concept is started and was taught at Apply, `skillOpening`), on the day it opened, a
- * capstone once every skill it needs is mastered. An entry that has joined stays: a capstone stays open when one of its skills is later
+ * capstone once every skill it needs has passed this course's target. An entry that has joined stays: a capstone stays open when one of its skills is later
  * sent back down (PD-9). Returns the entries that joined now, so the item writer can write their first items.
  */
 export function syncNew(deps: RulesDeps): number[] {
   const { db } = deps;
   const clock = deps.clock ?? systemClock;
   const today = studyDayOf(clock());
+  syncTargets(deps);
   const entries = allEntries(db);
   const waiting = entries.filter((e) => e.phase === "new" && e.joinedNewDay === null);
   if (waiting.length === 0) return [];
@@ -97,7 +123,10 @@ export function syncNew(deps: RulesDeps): number[] {
         const available = opened > created ? opened : created;
         if (day === null || available < day) day = available;
       }
-    } else if (e.needs.length > 0 && e.needs.every((k) => byKey(e.subject, k)?.phase === "mastered")) day = today;
+    } else if (e.needs.length > 0 && e.needs.every((k) => {
+      const skill = byKey(e.subject, k);
+      return skill && reached(skill);
+    })) day = today;
     if (day === null) continue;
     patchEntry(db, e.id, { joinedNewDay: day });
     joined.push(e.id);
@@ -106,7 +135,7 @@ export function syncNew(deps: RulesDeps): number[] {
 }
 
 /** True when the entry is on one of the three lists: it has joined New, or it has been tried. */
-export const isListed = (e: Pick<EntryRow, "phase" | "joinedNewDay" | "sameAs">): boolean => e.sameAs === null && (e.phase !== "new" || e.joinedNewDay !== null);
+export const isListed = (e: Pick<EntryRow, "phase" | "joinedNewDay">): boolean => (e.phase !== "new" || e.joinedNewDay !== null);
 
 // ---- A result ---------------------------------------------------------------------------------------------
 
@@ -183,6 +212,7 @@ function advance(deps: RulesDeps, entry: EntryRow, day: string): boolean {
   // The rungs that needed two clean passes are behind the entry once it is past the last of them.
   const done = entry.twoPass !== null && entry.rung + 1 > entry.twoPass.upTo;
   patchEntry(db, entry.id, { rung: entry.rung + 1, phase: "climbing", ...(done ? { twoPass: null } : {}) });
+  syncNew(deps);
   return false;
 }
 
@@ -203,13 +233,17 @@ function passRung(deps: RulesDeps, entry: EntryRow, day: string): boolean {
   return advance(deps, entry, day);
 }
 
+function cleanDays(db: StudyDb, entry: EntryRow): string[] {
+  return attemptsOf(db, entry.id)
+    .filter((a) => a.id > entry.climbAfter && a.phase === "climbing" && a.countedAs === "pass" && (entry.backAt === null || a.finishedAt > entry.backAt))
+    .map((a) => a.studyDay);
+}
+
 /** Makes an entry mastered on `day`, with its FSRS state built from its climb (PD-21). Its capstones may now open, which `syncNew` finds. */
 function master(deps: RulesDeps, entry: EntryRow, rung: number, day: string): void {
   const { db } = deps;
   // An entry sent back down the ladder goes on from the FSRS state it kept, with only the new climb's passes added.
-  const clean = attemptsOf(db, entry.id)
-    .filter((a) => a.phase === "climbing" && a.countedAs === "pass" && (entry.backAt === null || a.finishedAt > entry.backAt))
-    .map((a) => a.studyDay);
+  const clean = cleanDays(db, entry);
   patchEntry(db, entry.id, { phase: "mastered", rung, memory: memoryFromClimb(clean, day, entry.memory), masteredDay: day, twoPass: null });
   syncNew(deps);
 }
@@ -320,7 +354,7 @@ function nameWeak(deps: RulesDeps, subject: string, attemptId: number, naming: r
   const named: NamedWeak[] = Array.isArray(before) ? [...(before as NamedWeak[])] : [];
   const rewrite: number[] = [];
   for (const w of naming) {
-    const skill = entryByKey(db, subject, w.key);
+    const skill = namedSkill(db, subject, w.key);
     if (skill === null || skill.kind !== "skill" || named.some((n) => n.key === w.key || n.entryId === skill.id)) continue;
     const rung = Math.min(Math.max(1, Math.round(w.rung)), Math.max(1, topRung(rungsOf(db, skill.id))));
     const listed = isListed(skill);

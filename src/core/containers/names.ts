@@ -78,12 +78,6 @@ export function isVersion(text: string): boolean {
   return VERSION.test(text);
 }
 
-/** A subject's code as a Docker repository name part. Subject codes are two to four lowercase letters, so this rarely changes anything. */
-export function containerSlug(subject: string): string {
-  const slug = subject.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  return slug === "" ? "subject" : slug;
-}
-
 /** A short, stable hash of any text: the first 12 hex digits of its SHA-256. */
 export function shortHash(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 12);

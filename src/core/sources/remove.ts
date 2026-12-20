@@ -17,7 +17,7 @@
 // problems stays, because the problems in the bank say where in it they are.
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
-import { clearRefineFiles, conceptRows, planRow, refineFiles, unmarkGapFile } from "../librarian/state.ts";
+import { clearRefineFiles, conceptRows, filesRead, planRow, refineFiles, unmarkGapFile } from "../librarian/state.ts";
 import { materialRow } from "../materials/uses.ts";
 import { fileSourceByFileId } from "../practice/files-store.ts";
 import type { RemoveSourceResult } from "../../shared/inbox.ts";
@@ -28,9 +28,11 @@ export function removalProblem(db: StudyDb, store: SourceStore, subject: string,
   const record = store.record(sourceId);
   if (record === null || record.kind !== "yours" || !record.subjects.includes(subject)) return "That file is not one of this course's files any more.";
   if (fileSourceByFileId(db, subject, sourceId) !== null) return "Practice has read this file for problems, so it stays. To stop using it, mark it as not used.";
-  if (record.unread === true || refineFiles(db, subject).includes(sourceId)) return null;
+  if (record.unread === true) return null;
   const row = materialRow(db, subject, sourceId);
-  if (row !== null && row.sortedBy === null && row.uses.length === 0) return null;
+  // Waiting for a refine or a sorting does not cancel a previous plan's use of the file.
+  const waiting = refineFiles(db, subject).includes(sourceId) || (row !== null && row.sortedBy === null && row.uses.length === 0);
+  if (waiting && !filesRead(db, subject).has(sourceId)) return null;
   const status = planRow(db, subject)?.status;
   if (status === "planning" || status === "ready" || status === "approved" || conceptRows(db, subject).length > 0) {
     return "The app has already used this file to plan the course, and notes may cite it, so it stays. To stop using it, mark it as not used.";

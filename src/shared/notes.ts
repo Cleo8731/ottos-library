@@ -186,6 +186,8 @@ export interface SearchHit {
   id: string;
   title: string;
   subject: string;
+  /** The other title or term that matched when the note's title alone did not. */
+  matchedName?: string;
   /** A piece of the matching text; matched words sit between SNIPPET_OPEN and SNIPPET_CLOSE. */
   snippet: string;
   /** True for a shell: a concept of an approved plan whose note is not written yet. */
@@ -238,6 +240,8 @@ export interface LibraryGraph {
    * no course holds, such as a general note, has no entry.
    */
   placements: Record<string, NotePlacement[]>;
+  /** Whether the graph blends regions over shared notes, chosen at startup. */
+  blendedRegions?: boolean;
   /** Note files that could not be read, so the screen can say so rather than hide them. */
   unreadable: string[];
 }

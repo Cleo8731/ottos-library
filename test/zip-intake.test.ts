@@ -322,6 +322,12 @@ test("the same file given again inside a zip tells its source where it sits; a s
     // A path already there is kept.
     await takeFile(store, "cd", "one.md", new TextEncoder().encode(TEXT("one")), {}, "Other/one.md");
     assert.equal(store.record(first.record.id)?.path, "Course/Part 1/one.md");
+
+    const loose = await takeFile(store, "cd", "two.md", new TextEncoder().encode(TEXT("two")));
+    const bundled = await takeFile(store, "bi", "copy.md", new TextEncoder().encode(TEXT("two")), {}, "Plants/copy.md");
+    assert.equal(bundled.record.id, loose.record.id);
+    assert.equal(bundled.record.fileName, "two.md");
+    assert.equal(store.record(loose.record.id, "cd")?.path, "Plants/copy.md");
   } finally {
     study.dispose();
   }

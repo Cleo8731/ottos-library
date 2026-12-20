@@ -33,6 +33,7 @@ import { endSummary } from "./home.ts";
 import { markKeyWrong } from "./key-wrong.ts";
 import { dayPlanFor, questionFailures, remainingOf } from "./plan.ts";
 import { missingQuestions, outOfDateQuestions } from "./freshness.ts";
+import { currentWork } from "../teach/waiting-work.ts";
 import { currentReviewQuestion, reviewQuestionRow, setReviewQuestionState } from "./question-store.ts";
 import { ConversationRunner } from "./conversation.ts";
 import { saveReply, teachMeNow as endConversationNow, tickedRowsOf, turnsOf, turnView } from "./probe.ts";
@@ -307,6 +308,12 @@ export class ReviewSessions {
       const waitingFor = this.prep?.outstanding.has(noteId) === true;
       const stored = currentReviewQuestion(db, noteId);
       if (stored !== undefined && !waitingFor) {
+        // A later question may have lost a claim while the learner was answering the first.
+        if (stored.state === "ready" && !currentWork(db, this.o.studyDir, "review_questions", stored.id)) {
+          this.prepare([noteId]);
+          waiting = true;
+          continue;
+        }
         const info = loadConceptInfos(db, noteId).get(noteId);
         const target = info === undefined ? null : reviewTarget(targetInputs(db, day), info);
         const factors = factorsOf(stored.written.question, target?.course.code ?? info?.subject ?? noteId.replace(/-\d+$/, ""), info?.depth ?? "Understand");

@@ -4,12 +4,14 @@
 import { useShowTargets } from "../retention-targets.ts";
 import "../settings/settings.css";
 import { GoalsView } from "./GoalsView.tsx";
+import { useGoalProgress } from "./GoalReadiness.tsx";
 import { useGoalsPage } from "./use-goals-page.ts";
 import { PageTitle } from "../ModeMark.tsx";
 import { KeptScroll } from "../KeptScroll.tsx";
 
 export function GoalsScreen() {
   const { page, problem, saved, actions } = useGoalsPage();
+  const progress = useGoalProgress(page?.goals);
   const showTargets = useShowTargets();
   if (page === null) return null;
   return (
@@ -22,7 +24,7 @@ export function GoalsScreen() {
             {problem !== null ? <p className="settings-problem">{problem}</p> : saved ? <p>Saved.</p> : null}
           </div>
         </header>
-        <GoalsView page={page} showTargets={showTargets} actions={actions} />
+        <GoalsView page={page} progress={progress} showTargets={showTargets} actions={actions} />
       </KeptScroll>
     </main>
   );

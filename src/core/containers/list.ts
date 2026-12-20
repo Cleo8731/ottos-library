@@ -173,14 +173,10 @@ export async function removeSubjectContainers(docker: DockerCli, db: StudyDb, su
     if (result.ok) done.removed.push(c.reference);
     else done.failed.push({ reference: c.reference, reason: result.reason });
   }
-  const find = getFind(db, subject);
-  // The subject's own row no longer points at a container that is gone.
-  if (find !== null) {
-    const kept = Object.fromEntries(Object.entries(find.references).filter(([, reference]) => listContainers(db).some((c) => c.reference === reference)));
-    if (Object.keys(kept).length !== Object.keys(find.references).length) saveFind(db, subject, { references: kept });
+  // removeListed resets a course when its image goes. End its use of shared images too, without resetting the other courses.
+  if (done.failed.length === 0) {
+    for (const reference of Object.values(getFind(db, subject)?.references ?? {})) resetSubject(db, subject, { reference, imageGone: false });
+    releaseSubject(db, subject);
   }
-  const failedRefs = new Set(done.failed.map((f) => f.reference));
-  // The subject's share in what other subjects still use ends, but a container that failed to go keeps its record.
-  if (failedRefs.size === 0) releaseSubject(db, subject);
   return done;
 }

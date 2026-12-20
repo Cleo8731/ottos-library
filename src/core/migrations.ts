@@ -1,3 +1,6 @@
+import type { DatabaseSync } from "node:sqlite";
+import { migratePractice } from "./practice/migrate.ts";
+
 // The database's numbered migrations. Each one runs once, in order, and is never edited
 // after it ships: a change to the schema is a new migration with the next number.
 // Later builds append their own tables here.
@@ -5,6 +8,8 @@ export interface Migration {
   version: number;
   name: string;
   sql: string;
+  /** Data conversions that need the app's own normalisation, inside the same transaction. */
+  convert?: (db: DatabaseSync) => void;
 }
 
 export const MIGRATIONS: readonly Migration[] = [
@@ -1854,5 +1859,151 @@ export const MIGRATIONS: readonly Migration[] = [
       WHERE lens.note_id = writer.note_id AND lens.subject_code = older.subject_code
         AND lens.subject_code <> writer.subject_code AND lens.status = 'existing' AND lens.section IS NULL;
     `,
+  },
+  {
+    version: 64,
+    name: "Confirm a plan after checking it against new Library notes",
+    sql: `
+      -- A comparison started by the learner's yes confirms the plan when it passes the yes's checks.
+      -- A comparison asked for without a yes never confirms a plan by itself.
+      ALTER TABLE course_refines ADD COLUMN confirm_on_success INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 65,
+    name: "Course names for notes in Library search",
+    sql: `
+      -- A note can gain or lose a course without a change to its file. Keep every holder's
+      -- names on the note's one search row, so a query can also match words in the note itself.
+      CREATE VIEW note_course_names AS
+        SELECT note_id, group_concat(title, char(10)) AS titles,
+               group_concat((SELECT group_concat(value, char(10)) FROM json_each(entry, '$.terms')), char(10)) AS terms
+        FROM plan_concepts WHERE status <> 'dropped' GROUP BY note_id;
+
+      CREATE VIRTUAL TABLE note_search_next USING fts5(
+        id UNINDEXED, subject UNINDEXED, title, terms, body, course_titles, course_terms,
+        tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3'
+      );
+      INSERT INTO note_search_next
+        SELECT n.id, n.subject, n.title, n.terms, n.body, c.titles, c.terms
+        FROM note_search n LEFT JOIN note_course_names c ON c.note_id = n.id;
+      DROP TABLE note_search;
+      ALTER TABLE note_search_next RENAME TO note_search;
+
+      CREATE TRIGGER note_names_added AFTER INSERT ON plan_concepts BEGIN
+        UPDATE note_search SET (course_titles, course_terms) =
+          (SELECT titles, terms FROM note_course_names WHERE note_id = NEW.note_id) WHERE id = NEW.note_id;
+      END;
+      CREATE TRIGGER note_names_changed AFTER UPDATE OF title, entry, status, note_id ON plan_concepts
+      WHEN OLD.title <> NEW.title OR OLD.entry <> NEW.entry OR OLD.note_id <> NEW.note_id
+        OR (OLD.status = 'dropped') <> (NEW.status = 'dropped') BEGIN
+        UPDATE note_search SET (course_titles, course_terms) =
+          (SELECT titles, terms FROM note_course_names WHERE note_id = note_search.id) WHERE id IN (OLD.note_id, NEW.note_id);
+      END;
+      CREATE TRIGGER note_names_removed AFTER DELETE ON plan_concepts BEGIN
+        UPDATE note_search SET (course_titles, course_terms) =
+          (SELECT titles, terms FROM note_course_names WHERE note_id = OLD.note_id) WHERE id = OLD.note_id;
+      END;
+    `,
+  },
+  {
+    version: 66,
+    name: "The kind of drawing a set of parts serves",
+    sql: `
+      -- A name such as Graph can cover quite different drawings, so a set is found by its name and the kind of
+      -- drawing it serves. An existing set's kind is its name (the user, 2026-12-20): no guessing from its parts.
+      ALTER TABLE part_sets ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+      UPDATE part_sets SET kind = name_key;
+    `,
+  },
+  {
+    version: 67,
+    name: "Claims behind lessons and Review questions, and Practice upkeep after a contest",
+    sql: `
+      -- Record each note's revision and the fingerprints of the claims used (JSON)
+      -- so a correction replaces only waiting work that depends on it.
+      -- The notes store can fill these for existing waiting work once it has the note files.
+      ALTER TABLE lessons ADD COLUMN note_uses TEXT;
+      ALTER TABLE review_questions ADD COLUMN note_uses TEXT;
+
+      -- A contest can change the rating or which result counts for upkeep that day.
+      -- Keep its rating and prior memory beside the original for the personal fit.
+      -- NULL uses the original and {} means no move.
+      ALTER TABLE practice_attempts ADD COLUMN replayed_move TEXT;
+    `,
+  },
+  {
+    version: 68,
+    name: "Library skills, course targets and Library problems",
+    sql: `
+      -- A skill owns the work. Each course supplies its own placement and the last
+      -- rung it needs passed. A null target waits for the first ladder.
+      CREATE TABLE practice_holds (
+        subject_code TEXT NOT NULL,
+        key TEXT NOT NULL,
+        entry_id INTEGER NOT NULL REFERENCES practice_entries(id),
+        section TEXT,
+        position REAL NOT NULL,
+        target INTEGER CHECK (target > 0),
+        PRIMARY KEY (subject_code, key)
+      );
+      CREATE INDEX practice_holds_by_skill ON practice_holds(entry_id);
+      ALTER TABLE practice_entries RENAME COLUMN performance TO task;
+      ALTER TABLE practice_entries ADD COLUMN climb_after INTEGER NOT NULL DEFAULT 0;
+      INSERT INTO practice_holds
+        SELECT subject_code, key, COALESCE(same_as, id), section, position,
+          (SELECT MAX(number) FROM practice_rungs WHERE entry_id = COALESCE(e.same_as, e.id))
+        FROM practice_entries e WHERE kind = 'skill' ORDER BY same_as IS NOT NULL, id;
+
+      CREATE VIEW practice_inactive AS
+        SELECT code AS subject_code FROM subjects WHERE priority = 'off'
+        UNION SELECT subject_code FROM course_plans WHERE status IN ('paused','dropped')
+        UNION SELECT subject_code FROM practice_offers_dismissed;
+      CREATE VIEW practice_placements AS
+        SELECT h.*, h.rowid AS held,
+          (h.subject_code NOT IN (SELECT subject_code FROM practice_inactive)
+          AND NOT EXISTS (SELECT 1 FROM plan_concepts c WHERE c.subject_code = h.subject_code AND c.key = h.key AND c.status = 'dropped')) AS active
+        FROM practice_holds h;
+      CREATE VIEW practice_tops AS
+        SELECT entry_id, MAX(active) AS active, MAX(CASE WHEN active THEN target END) AS top FROM practice_placements GROUP BY entry_id;
+
+      -- One read per saved file, with a separate tick in each course. Problems
+      -- keep their source permissions and the skills and other notes they need.
+      CREATE TABLE practice_files (
+        subject_code TEXT NOT NULL,
+        source_id INTEGER NOT NULL REFERENCES practice_sources(id) ON DELETE CASCADE,
+        ticked INTEGER NOT NULL,
+        PRIMARY KEY(subject_code, source_id)
+      );
+      CREATE TABLE practice_problem_sources (
+        problem_id INTEGER NOT NULL REFERENCES practice_bank(id),
+        source_id INTEGER NOT NULL REFERENCES practice_sources(id) ON DELETE CASCADE,
+        PRIMARY KEY(problem_id, source_id)
+      );
+      CREATE TABLE practice_problem_skills (
+        problem_id INTEGER NOT NULL REFERENCES practice_bank(id),
+        entry_id INTEGER NOT NULL REFERENCES practice_entries(id),
+        PRIMARY KEY(problem_id, entry_id)
+      );
+      CREATE TABLE practice_problem_notes (
+        problem_id INTEGER NOT NULL REFERENCES practice_bank(id),
+        note_id TEXT NOT NULL,
+        PRIMARY KEY(problem_id, note_id)
+      );
+      ALTER TABLE practice_sources ADD COLUMN site TEXT;
+      CREATE INDEX practice_sources_by_site ON practice_sources(site);
+      CREATE VIEW practice_available_problems AS
+        SELECT p.problem_id, f.subject_code FROM practice_problem_sources p
+          JOIN practice_files f ON f.source_id = p.source_id WHERE f.ticked
+        UNION ALL
+        SELECT p.problem_id, offered.subject_code FROM practice_problem_sources p
+          JOIN practice_sources s ON s.id = p.source_id
+          JOIN practice_sources offered ON offered.site = s.site
+          WHERE offered.ticked AND offered.broken_reason IS NULL;
+      ALTER TABLE practice_bank ADD COLUMN address TEXT;
+      ALTER TABLE practice_items ADD COLUMN problem_id INTEGER REFERENCES practice_bank(id);
+      CREATE INDEX practice_items_by_problem ON practice_items(problem_id);
+    `,
+    convert: migratePractice,
   },
 ];

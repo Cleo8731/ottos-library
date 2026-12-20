@@ -2,6 +2,7 @@
 // Library, the graph and search, built from the plan's saved rows (plan_concepts and course_plans);
 // no file is written for a shell, so a note file exists only once the note is written.
 import type { StudyDb } from "../db.ts";
+import { matchedName, queryWords as wordsOf } from "../notes/search.ts";
 import { SNIPPET_CLOSE, SNIPPET_OPEN, isNoteId, type SearchHit, type ShellNote } from "../../shared/notes.ts";
 import type { ShellView } from "../../shared/courses.ts";
 import { notesNeeded, pendingNotes, waitingFor } from "./ahead.ts";
@@ -107,9 +108,6 @@ export function shellView(db: StudyDb, id: string, written: ReadonlySet<string>)
 
 // ---- Search -------------------------------------------------------------------------------
 
-/** The words of a text: letters and digits only, as the notes' own search reads them. */
-const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-
 /** How much each field counts: a match in the title beats one in the terms, which beats the idea (as for written notes). */
 const WEIGHTS = { title: 10, terms: 6, idea: 1 } as const;
 
@@ -122,20 +120,25 @@ const WEIGHTS = { title: 10, terms: 6, idea: 1 } as const;
 export function searchShells(db: StudyDb, query: string, written: ReadonlySet<string>, limit: number | null = null): SearchHit[] {
   const typed = wordsOf(query);
   if (typed.length === 0) return [];
+  const names = new Map((db.prepare("SELECT * FROM note_course_names").all() as { note_id: string; titles: string; terms: string | null }[]).map((r) => [r.note_id, r]));
   const found = shellRows(db, written).map((s) => {
-    const fields = { title: wordsOf(s.row.title), terms: wordsOf([...s.row.entry.terms, s.row.noteId].join(" ")), idea: wordsOf(s.row.entry.idea) };
+    const course = names.get(s.row.noteId);
+    const titles = course?.titles ?? s.row.title;
+    const terms = course?.terms ?? "";
+    const fields = { title: wordsOf(titles), terms: wordsOf(`${terms} ${s.row.noteId}`), idea: wordsOf(s.row.entry.idea) };
     const hit = (word: string): number => (Object.keys(WEIGHTS) as (keyof typeof WEIGHTS)[]).reduce((sum, f) => sum + (fields[f].some((w) => w.startsWith(word)) ? WEIGHTS[f] : 0), 0);
     const scores = typed.map(hit);
-    return { s, scores, all: scores.every((n) => n > 0), any: scores.some((n) => n > 0), total: scores.reduce((a, b) => a + b, 0) };
+    return { s, titles, terms, all: scores.every((n) => n > 0), any: scores.some((n) => n > 0), total: scores.reduce((a, b) => a + b, 0) };
   });
   const everyWord = found.filter((f) => f.all);
   const chosen = everyWord.length > 0 || typed.length === 1 ? everyWord : found.filter((f) => f.any);
   return chosen
     .sort((a, b) => b.total - a.total || a.s.row.noteId.localeCompare(b.s.row.noteId))
     .slice(0, limit ?? undefined)
-    .map(({ s }) => ({
+    .map(({ s, titles, terms }) => ({
       id: s.row.noteId,
       title: s.row.title,
+      ...matchedName(typed, s.row.title, [titles, terms].join("\n").split("\n")),
       subject: s.subjectName,
       snippet: markedSnippet(s.row.entry.idea, typed),
       notWritten: true,
@@ -143,16 +146,16 @@ export function searchShells(db: StudyDb, query: string, written: ReadonlySet<st
 }
 
 /**
- * The results of the notes' search and of the shells' search as one list: a result whose title holds every typed
+ * The results of the notes' search and of the shells' search as one list: a result whose name holds every typed
  * word comes first, then the rest, each part in the order its own search ranked it (written notes before shells).
  * The two searches rank by different scores, so this keeps a shell from being buried under written notes that
  * only mention the words in their text.
  */
 export function mergedHits(query: string, written: readonly SearchHit[], shells: readonly SearchHit[]): SearchHit[] {
   const typed = wordsOf(query);
-  const inTitle = (hit: SearchHit): boolean => typed.length > 0 && typed.every((t) => wordsOf(hit.title).some((w) => w.startsWith(t)));
+  const inName = (hit: SearchHit): boolean => typed.length > 0 && typed.every((t) => wordsOf(hit.matchedName ?? hit.title).some((w) => w.startsWith(t)));
   const all = [...written, ...shells];
-  return [...all.filter(inTitle), ...all.filter((h) => !inTitle(h))];
+  return [...all.filter(inName), ...all.filter((h) => !inName(h))];
 }
 
 /** The idea with each word that starts with a typed word marked; the whole sentence, since an idea is one sentence. */

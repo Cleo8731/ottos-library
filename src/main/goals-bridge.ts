@@ -108,9 +108,9 @@ export function registerGoalsBridge(db: StudyDb, usage?: PlanUsage, sources?: So
     // The topic sheet is one of the course's own files (its Materials): the text the app saved from it is read, not the file again.
     let file: DescribeSheet | null = null;
     if (typeof r.sourceId === "string" && r.sourceId !== "") {
-      const record = sources?.record(r.sourceId) ?? null;
+      const record = sources?.record(r.sourceId, r.subject) ?? null;
       const text = record === null ? null : (sources?.text(record.id) ?? null);
-      if (record === null || record.kind !== "yours" || !record.subjects.includes(r.subject) || text === null) return { ok: false, reason: "That file is not one of this course's files any more." };
+      if (record === null || record.kind !== "yours" || text === null) return { ok: false, reason: "That file is not one of this course's files any more." };
       file = { name: record.fileName ?? record.title, text };
     }
     return describeScope(

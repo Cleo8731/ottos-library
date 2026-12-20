@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { DockerCli } from "../src/core/containers/docker.ts";
 import { buildCheckingContainer, checkingDockerfile, checkingReference, recipeProblem } from "../src/core/containers/downloads.ts";
 import { DEFAULT_LANGUAGE, LANGUAGES, LANGUAGE_IDS, PYTHON, SCRATCH_DIR, indexName, languageById, libraryKey, runCommand, usesScratch, type Language } from "../src/core/containers/languages.ts";
-import { parseHubImage, shortHash } from "../src/core/containers/names.ts";
+import { parseHubImage } from "../src/core/containers/names.ts";
 import { checkNpmLibrary } from "../src/core/containers/registry.ts";
 import { RUN_SCRATCH_SIZE, runSealed, sealedRunArgs } from "../src/core/containers/sealed-run.ts";
 import { getFind } from "../src/core/containers/finder-state.ts";
@@ -177,12 +177,9 @@ test("a JavaScript container installs its pinned libraries with npm and no insta
   assert.equal(languageById("go")?.env.GOCACHE, "/opt/otto/go-cache");
 });
 
-test("a container's name follows its language, but Python's name is the one it had before languages existed", () => {
-  const python = { language: "python" as const, base: "python:3.13-slim", libraries: [{ name: "numpy", version: "2.5.5" }] };
-  const before = shortHash(JSON.stringify({ base: python.base, libraries: [["numpy", "2.5.5"]] }));
-  assert.equal(checkingReference("cd", python), `otto-check/cd:${before}`);
+test("a container's name distinguishes languages that share the same base", () => {
   const c = { language: "c" as const, base: "gcc:15", libraries: [] };
-  assert.notEqual(checkingReference("cd", c), checkingReference("cd", { ...c, language: "cpp" }), "C and C++ share an image but are two containers");
+  assert.notEqual(checkingReference(c), checkingReference({ ...c, language: "cpp" }), "C and C++ share an image but are two containers");
 });
 
 test("a recipe is refused for a language the app does not run, an image that is not the language's, libraries where there is no index, and a name that is not one", () => {
@@ -199,7 +196,7 @@ test("a Go container is built from its base and its compiled standard library, r
   const study = tempStudy();
   try {
     let built = false;
-    const reference = (): string => checkingReference("cd", { language: "go", base: "golang:1.26", libraries: [] });
+    const reference = (): string => checkingReference({ language: "go", base: "golang:1.26", libraries: [] });
     const runner = new FakeRunner((c) => {
       if (c.args[0] === "build") {
         built = true;

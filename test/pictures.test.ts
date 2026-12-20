@@ -150,6 +150,10 @@ test("a Markdown file is saved with its pictures, and its saved text is searched
     assert.match(store.text("yours-01") ?? "", /\[Picture 1\. Words in it: Load balancer\]\n\n\[Picture 2\]/);
     // The file as it was given is kept unchanged.
     assert.deepEqual(store.original("yours-01"), enc(text));
+    assert.equal(store.sameBytes(enc(text))?.id, added.record.id);
+    const copy = await takeFile(store, "sd", "notes.md", enc(text), { beside: besideOf({}) });
+    assert.equal(copy.record.id, added.record.id);
+    assert.deepEqual(copy.record.pictures, added.record.pictures);
     assert.equal(searchSources(store, "cd", "load balancer")[0]?.source, "yours-01");
 
     // The planners and writers are told how many pictures a file shows, and what a mark is.

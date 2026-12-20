@@ -14,6 +14,7 @@ import type { PracticeView } from "../../shared/practice.ts";
 import { AddCourse } from "../courses/AddCourse.tsx";
 import type { CoursePageKind } from "../courses/course-needs.ts";
 import { CoursePage } from "../courses/CoursePage.tsx";
+import { ReadingCourse, sourceCourse } from "../evidence/source-facts.ts";
 import { setFolds } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { PageTitle } from "../ModeMark.tsx";
@@ -228,11 +229,11 @@ export function LibraryScreen({ onCourseSettings }: Props) {
     setPage({ kind: "course", code, what });
   };
   const backToSplit = (): void => setPage({ kind: "split" });
-  // A note's source line opens the source's row in the Materials of a course that has it: the note's own course when it is one of them.
+  // Open the file in the course the reader follows whenever that course holds it.
   const openSource = (noteId: string, sourceId: string, courseCodes: readonly string[]): void => {
-    const own = noteId.slice(0, noteId.indexOf("-"));
-    const code = courseCodes.includes(own) ? own : courseCodes.find((c) => courses?.subjects.some((s) => s.code === c));
-    if (code === undefined) return;
+    const available = courseCodes.filter((c) => courses?.subjects.some((s) => s.code === c));
+    const code = sourceCourse(available, noteId, followed?.code);
+    if (code === null) return;
     setAt({ kind: "course", code });
     setPage({ kind: "course", code, what: "materials", mark: sourceId });
   };
@@ -347,15 +348,17 @@ export function LibraryScreen({ onCourseSettings }: Props) {
           </div>
         ) : page.kind === "note" ? (
           <div className="library-body reading" key={page.id} data-design-rules>
-            <NoteReader
-              id={page.id}
-              graph={library.graph}
-              run={run}
-              onOpenNote={(id) => setPage(notePage(id, courseFor(id)))}
-              onOpenSource={openSource}
-              onCourse={(code) => stepTo({ id: page.id }, code)}
-              onOpenWindow={() => openWindow(page.id)}
-            />
+            <ReadingCourse value={followed?.code}>
+              <NoteReader
+                id={page.id}
+                graph={library.graph}
+                run={run}
+                onOpenNote={(id) => setPage(notePage(id, courseFor(id)))}
+                onOpenSource={openSource}
+                onCourse={(code) => stepTo({ id: page.id }, code)}
+                onOpenWindow={() => openWindow(page.id)}
+              />
+            </ReadingCourse>
           </div>
         ) : page.kind === "add" ? (
           <KeptScroll place="library/add" className="library-body lib-page">

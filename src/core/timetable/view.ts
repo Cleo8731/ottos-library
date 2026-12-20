@@ -102,7 +102,7 @@ export function timetableView(deps: ViewDeps, subject: string, today: string): T
   const linked = new Set(entries.flatMap((e) => (goalOf(e, goals) === null ? [] : [e.goalId as number])));
   const linkable: LinkableGoal[] = allGoals.filter((g) => !g.done && g.subjects.includes(subject) && !linked.has(g.id)).map((g) => ({ id: g.id, name: g.name, dueDate: g.dueDate }));
   const fileName = (id: string | null): string | null => {
-    const r = id === null ? null : sources.record(id);
+    const r = id === null ? null : sources.record(id, subject);
     return r === null ? null : (r.fileName ?? r.title);
   };
   const row = (e: Entry): TimetableRow => {

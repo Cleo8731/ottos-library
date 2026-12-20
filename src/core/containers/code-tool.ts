@@ -13,6 +13,7 @@ import * as z from "zod/v4";
 import type { StudyDb } from "../db.ts";
 import { systemClock, type Clock } from "../clock.ts";
 import { logEvent } from "../events.ts";
+import { lensesOf } from "../librarian/lenses.ts";
 import { defineAppTool, type AppTool, type AppToolReply } from "../calls/app-tools.ts";
 import type { JobName } from "../calls/jobs.ts";
 import { spawnRunner, type CommandRunner } from "./command-runner.ts";
@@ -539,26 +540,74 @@ export function withCodeRules(system: string, code: OpenedCodeTool | null): stri
 }
 
 /**
- * Looks, once before a call starts, whether the call gets the code tool for this subject. Null means no tool, no
- * rule text and no "checked" field: the call goes exactly as it does without the code tool.
+ * The courses whose checking tools a task may use: Practice's own course, or every course that holds the task's notes, the course that
+ * places a note first ahead (the user, 2026-12-19: what is known belongs to the note, and a course only says what it asks). A `lib-` note
+ * held by no course has none.
  */
+function checkingCourses(db: StudyDb, task: string | readonly string[] | { courses: readonly string[] }): string[] {
+  if (typeof task === "string") return task === "" ? [] : [task];
+  if ("courses" in task) return [...new Set(task.courses)];
+  const courses = new Set<string>();
+  for (const noteId of task) {
+    const lenses = lensesOf(db, noteId).map((l) => l.subject);
+    const prefix = noteId.slice(0, noteId.indexOf("-"));
+    for (const subject of lenses.length > 0 || prefix === "lib" ? lenses : [prefix]) courses.add(subject);
+  }
+  return [...courses];
+}
+
+/** One tool over several courses' boxes: each language goes to the course that offered it, which runs it with its own libraries and log. */
+function byLanguage(tools: ReadonlyMap<LanguageId, AppTool>, languages: OfferedLanguage[]): AppTool {
+  const first = tools.values().next().value!;
+  return {
+    ...first,
+    fields: { ...first.fields, language: languageChoice({ languages }, "The language of the code.") },
+    async run(input) {
+      const tool = tools.get(input["language"] as LanguageId);
+      return tool === undefined ? { isError: true, text: "No box is ready for that language. Go on without this tool." } : tool.run(input);
+    },
+  };
+}
+
 export async function openCodeTool(
   deps: { db: StudyDb; clock?: Clock; codeChecking?: CodeChecking },
-  subject: string,
+  /** Practice's course, or the notes a lesson, question or re-teach is about. */
+  task: string | readonly string[] | { courses: readonly string[] },
   job: JobName,
-  /** For the item writer of a code box item: also gives the tool that runs the item's tests; the language names the contract the writer is told. */
-  codeBoxLanguage?: string,
-  /** Offer the tool from the study record alone and make Docker ready only at the first run (`LaterOffer`); never with a code box language. */
-  later = false,
+  /** `language` limits the box to the item's code language; `tests` also gives the item writer the tool that runs its tests; `later`
+   * offers the tool from the study record alone and makes Docker ready only at the first run (`LaterOffer`). */
+  options: { language?: string | null; tests?: boolean; later?: boolean } = {},
 ): Promise<OpenedCodeTool | null> {
-  const offer = (later && codeBoxLanguage === undefined && deps.codeChecking?.laterOfferFor !== undefined ? await deps.codeChecking.laterOfferFor(subject, job) : await deps.codeChecking?.offerFor(subject, job)) ?? null;
-  if (offer === null) return null;
+  const checking = deps.codeChecking;
+  if (checking === undefined) return null;
+  const offers: { subject: string; offer: CodeOffer | LaterOffer }[] = [];
+  for (const subject of checkingCourses(deps.db, task)) {
+    const offer = options.later && checking.laterOfferFor !== undefined ? await checking.laterOfferFor(subject, job) : await checking.offerFor(subject, job);
+    if (offer !== null) offers.push({ subject, offer });
+  }
+  // Each language once, from the first course that offers it.
+  const owner = new Map<LanguageId, { subject: string; offer: CodeOffer | LaterOffer; language: OfferedLanguage }>();
+  for (const o of offers) for (const l of o.offer.languages) if (!owner.has(l.language) && (options.language == null || l.language === options.language)) owner.set(l.language, { ...o, language: l });
+  if (owner.size === 0) return null;
   const runs = new CodeRuns();
-  const ctx: CodeToolContext = { db: deps.db, ...(deps.clock === undefined ? {} : { clock: deps.clock }), job, subject };
-  const tool = makeRunCodeTool(offer, ctx, runs);
-  const onAsked = deps.codeChecking?.libraryAsked?.bind(deps.codeChecking);
-  const tests = codeBoxLanguage === undefined ? undefined : new TestRuns();
-  const testsTool = tests === undefined || "connect" in offer ? [] : [makeRunTestsTool(offer, ctx, tests)];
-  const rules = codeToolRules(offer, job) + (codeBoxLanguage === undefined ? "" : `\n${testToolRules(offer, languageById(codeBoxLanguage))}`);
-  return { tool, tools: [tool, makeAskForLibraryTool(offer, ctx, onAsked), ...testsTool], runs, tests, languages: offer.languages.map((o) => o.language), rules };
+  const context = (subject: string): CodeToolContext => ({ db: deps.db, ...(deps.clock === undefined ? {} : { clock: deps.clock }), job, subject });
+  const languages = [...owner.values()].map((o) => o.language);
+  const make = (build: (offer: CodeOffer | LaterOffer, ctx: CodeToolContext) => AppTool): AppTool => {
+    const bySubject = new Map(offers.flatMap((o) => {
+      const own = o.offer.languages.filter((l) => owner.get(l.language)?.subject === o.subject);
+      return own.length === 0 ? [] : [[o.subject, build({ ...o.offer, languages: own }, context(o.subject))] as const];
+    }));
+    return bySubject.size === 1 ? bySubject.values().next().value! : byLanguage(new Map([...owner].map(([id, o]) => [id, bySubject.get(o.subject)!])), languages);
+  };
+  const tool = make((offer, ctx) => makeRunCodeTool(offer, ctx, runs));
+  const tools = [tool, make((offer, ctx) => makeAskForLibraryTool(offer, ctx, checking.libraryAsked?.bind(checking)))];
+  let rules = codeToolRules({ languages }, job);
+  let tests: TestRuns | undefined;
+  const first = [...owner.values()][0]!;
+  if (options.tests && options.language != null && "docker" in first.offer) {
+    tests = new TestRuns();
+    tools.push(makeRunTestsTool(first.offer, context(first.subject), tests));
+    rules += `\n${testToolRules(first.offer, languageById(options.language))}`;
+  }
+  return { tool, tools, runs, tests, languages: languages.map((o) => o.language), rules };
 }

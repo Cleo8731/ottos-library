@@ -27,12 +27,13 @@ import type { DockerCli } from "../containers/docker.ts";
 import type { Progress } from "../containers/downloads.ts";
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
+import { lensesOf } from "../librarian/lenses.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { figureMarks, type FigureAsk, type FigureDrawing, type FigureView, type FiguresNeed, type FiguresView, type NoteFigure, type NoteFigureOffer, type ToolsProgress } from "../../shared/figures.ts";
 import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
 import type { PartSet } from "../../shared/part-sets.ts";
 import { growPartSet, makePartSet, type GrowResult, type MakeResult } from "../parts/make.ts";
-import { keepGrowth, keepPartSet, keptPartSet, nameKey, partSetNamed, partSetSource } from "../parts/store.ts";
+import { keepGrowth, keepPartSet, keptPartSet, nameKey, partSetNamed, partSetSource, type PartSetRequest } from "../parts/store.ts";
 import type { FigureCompiler } from "./compile.ts";
 import { FIGURE_JOB, drawFigure, type DrawResult, type EarlierFigure, type FigureContext } from "./draw.ts";
 import { keepText, keptFigures, keptOwnersToDraw, keptSvg, keptText, saveKeptDrawing, type KeptText, type NewKeptFigure } from "./kept.ts";
@@ -101,8 +102,14 @@ interface Waiting {
   redo: string | null;
 }
 
-/** The course a note is of, by the code its id starts with ("ab" of "ab-07"). */
-const subjectOf = (noteId: string): string => noteId.slice(0, noteId.indexOf("-"));
+/** A note's id keeps its first course's prefix even after another course adopts it. Only a sole holder
+ * directs a note's figures. General Library notes stay general even when only one plan holds them. */
+function noteCourse(db: StudyDb, noteId: string): string {
+  if (noteId.startsWith("lib-")) return "";
+  const lenses = lensesOf(db, noteId);
+  if (lenses.length > 1) return "";
+  return lenses[0]?.subject ?? noteId.slice(0, noteId.indexOf("-"));
+}
 
 /** How the log names the text a figure is of: a note by its id, as before; any other text by its key. */
 const named = (owner: string): { note: string } | { of: string } => (NOTE_ID_PATTERN.test(owner) ? { note: owner } : { of: owner });
@@ -126,10 +133,10 @@ export interface TextFigures {
   /** Keeps a text's figures under its key; those without a drawing are drawn in the background. */
   keep(owner: string, text: KeptText, figures: readonly NewKeptFigure[]): void;
   /**
-   * The set of parts for a kind of drawing (core/parts): the kept set of that name, else one made now. `wanted` names parts a problem
+   * The set of parts for a kind of drawing (core/parts): the kept set of that name and kind, else one made now. `wanted` names parts a problem
    * needs: a kept set that lacks some grows by them first. Null when there is no set and none can be made now.
    */
-  partSet?(kind: string, wanted?: readonly string[]): Promise<PartSet | null>;
+  partSet?(request: PartSetRequest, wanted?: readonly string[]): Promise<PartSet | null>;
   /** A drawing typed in a notation, drawn in the drawing tools (core/notations/draw.ts). */
   drawNotation?(kind: NotationName, text: string): Promise<NotationPicture>;
 }
@@ -216,6 +223,7 @@ export class Figures implements TextFigures {
 
   /** The learner's words for every figure of a course; "" when there are none. */
   courseWords(subject: string): string {
+    if (subject === "" || subject === "lib") return "";
     return (this.deps.db.prepare("SELECT words FROM figure_words WHERE subject = ?").get(subject) as { words: string } | undefined)?.words ?? "";
   }
 
@@ -315,7 +323,7 @@ export class Figures implements TextFigures {
   private textOf(owner: string): { ctx: FigureContext; subject: string } | null {
     if (isNote(owner)) {
       const note = this.deps.notes.read(owner);
-      return note === null ? null : { ctx: { title: note.title, text: note.body, claims: this.deps.notes.claimsOf(owner)?.claims ?? [] }, subject: subjectOf(owner) };
+      return note === null ? null : { ctx: { title: note.title, text: note.body, claims: this.deps.notes.claimsOf(owner)?.claims ?? [] }, subject: noteCourse(this.deps.db, owner) };
     }
     const kept = keptText(this.deps.db, owner);
     return kept === null ? null : { ctx: { title: kept.title, text: kept.text, claims: [], about: kept.about }, subject: kept.subject };
@@ -397,22 +405,22 @@ export class Figures implements TextFigures {
     return this.deps.notations?.draw(kind, text) ?? Promise.resolve({ ok: false, problems: ["This copy of the app does not draw typed notations."], unavailable: true });
   }
 
-  partSet(kind: string, wanted: readonly string[] = []): Promise<PartSet | null> {
-    const kept = partSetNamed(this.deps.db, kind);
+  partSet(request: PartSetRequest, wanted: readonly string[] = []): Promise<PartSet | null> {
+    const kept = partSetNamed(this.deps.db, request);
     if (kept !== null) {
       const growing = this.growingParts.get(kept.id);
       // A set growing now is waited for, and what this problem lacks is asked of the set as it is after.
-      if (growing !== undefined) return growing.then(() => this.partSet(kind, wanted));
+      if (growing !== undefined) return growing.then(() => this.partSet(request, wanted));
       const lacking = this.lacking(kept, wanted);
       if (lacking.length === 0) return Promise.resolve(kept);
-      const growth = this.growParts(kept, lacking).finally(() => this.growingParts.delete(kept.id));
+      const growth = this.growParts(kept, request.kind, lacking).finally(() => this.growingParts.delete(kept.id));
       this.growingParts.set(kept.id, growth);
       return growth;
     }
-    const key = nameKey(kind);
+    const key = JSON.stringify([nameKey(request.name), nameKey(request.kind)]);
     const going = this.makingParts.get(key);
-    if (going !== undefined) return going.then((made) => (made === null ? null : this.partSet(kind, wanted)));
-    const making = this.makeParts(kind, key, wanted).finally(() => this.makingParts.delete(key));
+    if (going !== undefined) return going.then((made) => (made === null ? null : this.partSet(request, wanted)));
+    const making = this.makeParts(request, key, wanted).finally(() => this.makingParts.delete(key));
     this.makingParts.set(key, making);
     return making;
   }
@@ -439,14 +447,14 @@ export class Figures implements TextFigures {
    * kept with it, and the learner draws what is missing with the pad's own tools. As with making, an addition that failed is not tried
    * again by itself, and tools not ready or a provider out of reach leave the parts to a later problem.
    */
-  private async growParts(set: PartSet, lacking: readonly string[]): Promise<PartSet> {
+  private async growParts(set: PartSet, kind: string, lacking: readonly string[]): Promise<PartSet> {
     const { db, usage } = this.deps;
     if (!(await this.ready())) return set;
     const call = { ...this.deps.call, db, clock: this.clock, ...(usage === undefined ? {} : { usage }) };
     const asked = lacking.map(nameKey);
     let result: GrowResult | undefined;
     for (let starts = 1; starts <= AUTOMATIC_STARTS; starts++) {
-      result = await growPartSet({ call, compiler: this.deps.compiler }, set, partSetSource(db, set.id), lacking);
+      result = await growPartSet({ call, compiler: this.deps.compiler }, { ...set, kind }, partSetSource(db, set.id), lacking);
       if (result.ok || result.kind !== "passing") break;
     }
     if (result === undefined || !result.ok) {
@@ -468,15 +476,16 @@ export class Figures implements TextFigures {
    * that name it are kept without parts. Drawing tools that are not ready, or a provider out of reach, are no failure of the kind, so a
    * later problem tries again.
    */
-  private async makeParts(kind: string, key: string, wanted: readonly string[]): Promise<PartSet | null> {
+  private async makeParts(request: PartSetRequest, key: string, wanted: readonly string[]): Promise<PartSet | null> {
     const { db, usage } = this.deps;
+    const { kind } = request;
     const failedBefore = db.prepare("SELECT 1 FROM events WHERE kind = 'parts_failed' AND json_extract(data, '$.key') = ? LIMIT 1").get(key) !== undefined;
     if (failedBefore || !(await this.ready())) return null;
     const call = { ...this.deps.call, db, clock: this.clock, ...(usage === undefined ? {} : { usage }) };
     let result: MakeResult | undefined;
     // The same count of starts as a figure: once more after a failure that may pass.
     for (let starts = 1; starts <= AUTOMATIC_STARTS; starts++) {
-      result = await makePartSet({ call, compiler: this.deps.compiler }, kind, wanted);
+      result = await makePartSet({ call, compiler: this.deps.compiler }, request, wanted);
       if (result.ok || result.kind !== "passing") break;
     }
     if (result === undefined || !result.ok) {

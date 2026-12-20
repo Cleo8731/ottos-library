@@ -6,31 +6,9 @@
 // The card says what the user can act on. The app's own order of work (which notes wait their turn, and
 // for what) is not said here (the user, 2026-12-13).
 import { useState } from "react";
-import { writingMinutes, type LibrarianPause, type QueueItemView, type SubjectCourse } from "../../shared/courses.ts";
+import { writingCounts, writingMinutes, writingStatus, type LibrarianPause, type QueueItemView, type SubjectCourse } from "../../shared/courses.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
-
-/**
- * The notes of this course, including those another course writes: how many
- * are written, how many are not written yet (not released for writing, waiting their turn or being written),
- * how many are being written or waiting their turn, and how many could not be written.
- */
-export function writingCounts(course: SubjectCourse): { written: number; total: number; failed: number; notWritten: number; onTheWay: number } {
-  const items = courseNotes(course);
-  const written = items.filter((q) => q.status === "done").length;
-  const failed = items.filter((q) => q.status === "failed").length;
-  return {
-    written,
-    total: items.length,
-    failed,
-    notWritten: items.length - written - failed,
-    onTheWay: items.filter((q) => q.status === "queued" || q.status === "writing").length,
-  };
-}
-
-function courseNotes(course: SubjectCourse): QueueItemView[] {
-  return course.queue.filter((q) => q.status !== "dropped").map((q) => q.status === "existing" ? { ...q, status: q.sharedStatus ?? "done" } : q);
-}
 
 /**
  * "Write more now" shows while the course has notes not written yet. `pause`: why the
@@ -38,28 +16,28 @@ function courseNotes(course: SubjectCourse): QueueItemView[] {
  * `atOnce`: how many notes are written at the same time now.
  */
 export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pause: LibrarianPause | null; atOnce: number }) {
-  const items = courseNotes(course);
-  const { written, notWritten } = writingCounts(course);
-  const now = items.filter((q) => q.status === "writing");
-  const failed = items.filter((q) => q.status === "failed");
+  const { total, written, writing, notWritten } = writingCounts(course);
+  const now = course.queue.filter((q) => writingStatus(q) === "writing");
+  const failed = course.queue.filter((q) => writingStatus(q) === "failed");
   const waiting = course.queue.filter((q) => q.status === "queued");
   // Notes "Write more now" can still ask for: shells, and notes the app queued by itself.
   const askable = course.queue.filter((q) => q.status === "shell" || (q.status === "queued" && !q.asked));
   // Notes Write more now asked for that have not started: what "Put them back" returns.
   const askedWaiting = waiting.filter((q) => q.asked && !q.urgent);
-  const share = (n: number): number => (items.length === 0 ? 0 : (n / items.length) * 100);
-  const percent = items.length === 0 ? 100 : Math.round(share(written));
+  const share = (n: number): number => (total === 0 ? 0 : (n / total) * 100);
+  const percent = total === 0 ? 100 : Math.floor(share(written));
 
   return (
     <div className="progress">
       <p className="progress-count">
-        <b>{course.stage === "done" ? `All ${items.length} notes written` : `${written} ${written === 1 ? "note" : "notes"} written`}</b>
-        {notWritten > 0 && `, ${notWritten} not written yet`}
-        {failed.length > 0 && `, ${failed.length} not ready`}
+        <b>Notes written ({written} of {total})</b>
+        {writing > 0 && ` · Being written (${writing})`}
+        {notWritten > 0 && ` · Not written yet (${notWritten})`}
+        {failed.length > 0 && ` · Failed (${failed.length})`}
       </p>
       {/* The written notes fill the bar from the left; the notes being written now follow them in amber, the colour of the dots of "Being written now". */}
       <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={`${percent}% written${now.length > 0 ? `, ${now.length} being written now` : ""}`}>
-        <div className="bar-fill" style={{ width: `${items.length === 0 ? 100 : share(written)}%` }} />
+        <div className="bar-fill" style={{ width: `${total === 0 ? 100 : share(written)}%` }} />
         {now.length > 0 && <div className="bar-writing" style={{ width: `${share(now.length)}%` }} />}
       </div>
       {notWritten > 0 && course.keepAhead !== null && (

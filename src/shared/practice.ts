@@ -115,9 +115,10 @@ export interface PracticePlanAnswer {
   recipes: {
     concept: string;
     recipe: Recipe;
-    /** What the learner must do. Older plans have only the concept's own title and recipe. */
-    performance?: string;
-    match?: { kind: "same" | "related" | "different"; entry: number | null; weak?: number[] };
+    task?: string;
+    /** Existing skill on this note and the last rung this course needs, or a new task. */
+    reuse?: number | null;
+    target?: number | null;
   }[];
   capstones: PlanCapstone[];
   /** Why the subject has no capstones; null when it has some. */
@@ -126,8 +127,6 @@ export interface PracticePlanAnswer {
 
 /** The user's changes on the yes page; kept through "Plan practice again" where they still apply (PD-15). */
 export interface PracticeEdits {
-  /** A declined match is specific to the proposed entry, including when a plan is refined. */
-  separate?: Record<string, number>;
   /** A recipe the user picked for a concept, by concept key. */
   recipes: Record<string, Recipe>;
   /** The addresses of the sources the user unticked. */
@@ -273,7 +272,6 @@ export interface SourceView {
 }
 
 export interface SkillYesView {
-  same?: { course: string; share: boolean; blocked: boolean };
   key: string;
   title: string;
   section: string;
@@ -332,6 +330,7 @@ export interface EntryStartView {
 }
 
 export interface EntryLadderView {
+  target: number | null;
   key: string;
   title: string;
   kind: "skill" | "capstone";
@@ -417,7 +416,6 @@ export interface PracticeApi {
   /** Asks for capstones when the plan has none. */
   askForCapstones(subject: string): Promise<PracticeResult>;
   setPracticeRecipe(subject: string, concept: string, preset: string): Promise<void>;
-  setPracticeShared(subject: string, concept: string | null, share: boolean): Promise<void>;
   setPracticeSourceTicked(subject: string, url: string, ticked: boolean): Promise<void>;
   /** Reads a file again after its read did not work out. */
   readPracticeFileAgain(subject: string, id: number): Promise<PracticeResult>;
@@ -455,7 +453,6 @@ export const PRACTICE_CHANNELS = {
   refinePractice: "otto:refine-practice",
   askForCapstones: "otto:ask-for-capstones",
   setPracticeRecipe: "otto:set-practice-recipe",
-  setPracticeShared: "otto:set-practice-shared",
   setPracticeSourceTicked: "otto:set-practice-source-ticked",
   readPracticeFileAgain: "otto:read-practice-file-again",
   setPracticeFileTicked: "otto:set-practice-file-ticked",

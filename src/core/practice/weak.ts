@@ -3,13 +3,40 @@
 // mastered skill makes it due for upkeep on the next study day, with "Back to rung N" the user's choice (PD-21). It never moves the
 // skill's rung or its FSRS state. Nothing here calls a model.
 import { systemClock, timestamp, type Clock } from "../clock.ts";
+import type { NoteStore } from "../notes/store.ts";
+import { linkedNotes } from "./overlap.ts";
+import { allEntries, entriesOf, rungsOf, type EntryRow, entryById, entryByKey } from "./store.ts";
 import type { StudyDb } from "../db.ts";
 import { addDays } from "../review/days.ts";
 import { studyDayOf } from "../study-day.ts";
 
 export type SettledHow = "back_to_rung" | "know_this";
 
-/** A skill the judge named on a capstone attempt, as the attempt keeps it for the result screen (`practice_attempts.weak`). */
+/** A capstone can expose any course skill. For other courses follow the
+ * prerequisite notes of the problem, including those of a capstone's skills. */
+export function weakCandidates(db: StudyDb, subject: string, problem?: EntryRow, notes?: NoteStore, earlier = false) {
+  const local = entriesOf(db, subject).filter((e) => e.kind === "skill" && e.active);
+  const candidates = new Map<number, EntryRow>();
+  for (const skill of local) {
+    if (problem?.kind !== "skill" || (earlier && skill.position < problem.position)) candidates.set(skill.id, skill);
+  }
+  if (problem) {
+    const notesUsed = problem.noteId ? [problem.noteId] : local.flatMap((e) => problem.needs.includes(e.key) && e.noteId ? [e.noteId] : []);
+    const linked = new Set(notesUsed.flatMap((id) => [...linkedNotes(db, id, notes)]));
+    for (const skill of allEntries(db)) {
+      if (skill.id === problem.id || !skill.noteId || !linked.has(skill.noteId) || candidates.has(skill.id)) continue;
+      candidates.set(skill.id, local.find((e) => e.id === skill.id) ?? { ...skill, key: "@" + skill.id });
+    }
+  }
+  return [...candidates.values()].map((e) => ({ key: e.key, title: e.title, rungs: rungsOf(db, e.id).map((r) => r.kind) }));
+}
+
+/** A course key names a local skill. A linked skill uses its Library id to
+ * avoid collisions between keys in different courses. */
+export function namedSkill(db: StudyDb, subject: string, key: string) {
+  return /^@\d+$/.test(key) ? entryById(db, Number(key.slice(1))) : entryByKey(db, subject, key);
+}
+
 export interface NamedWeak {
   key: string;
   title: string;

@@ -14,10 +14,10 @@ import { RECIPE_BLOCKS } from "./recipe-blocks.ts";
 import { PageReads, step1Shape } from "./shapes.ts";
 import type { IndexRow } from "./files-store.ts";
 import type { CourseConcept, PracticeSettings } from "./store.ts";
-import { otherSkills, type SkillEvidence } from "./overlap.ts";
+import { otherSkills, type SkillOption } from "./overlap.ts";
 
 export interface Step1Input {
-  others?: ReadonlyMap<string, readonly SkillEvidence[]>;
+  others?: ReadonlyMap<string, readonly SkillOption[]>;
   learner: LearnerContext;
   subject: LearnerSubject;
   /** The course's concepts that are still part of it, in teaching order (every depth). */
@@ -45,10 +45,9 @@ ${RECIPE_BLOCKS}
 
 A subject never uses one mode for all its items. Pick, for every Apply concept, the recipe that fits that skill: the workspaces and checks its items use, with a one-line reason. The learner may change any recipe afterwards.
 
-Name the performance of every skill in a short action phrase, for example "Prove termination with an invariant" or "Implement a bounded search in C++". When another course has Practice on that note, compare every candidate and give one match:
-- same: the same givens, product, required method, correctness bar, level of proof and language where language matters. Each ladder's top demand must satisfy the other course. Notation and examples may differ. Propose that entry's id to share progress. Still give a complete recipe in case the learner chooses separate practice.
-- related: another performance has some demands in common but this course asks for new work. Give the most relevant entry's id so real passes can inform a starting suggestion on a separate ladder. In match.weak name only findings about demands this skill also tests. Leave out language or proof issues unique to that other skill.
-- different: the work is independent. Leave entry null. Writing a C++ implementation and proving an algorithm correct are different. Never equate skills from a shared title, note or rung number.
+For each Apply concept name its task in a few plain words, including a required language, method or proof.
+If a listed skill on this note asks for that work, reuse its entry id and exact task and recipe. Set target to the last rung this course needs passed. A harder version of the same task extends the ladder: set target above the existing top and the section call will add those rungs. If the ladder is empty you may leave target null. Differences in notation, examples or difficulty alone do not create a task.
+For a new task set reuse and target to null. Writing code in Python, proving correctness and tracing by hand are different tasks. Do not mention reuse or other courses in the learner's text.
 
 How you work:
 1. Read the course's concepts in the request. Plan a recipe for every Apply concept, and only for those.
@@ -56,7 +55,7 @@ How you work:
 3. Use WebSearch to find practice sites and problem collections that fit the course: sites that check answers themselves, lists of problems, past-exam collections, open problem sets. Read what you will use with read_page.
 4. Record, for every source, what it offers, whether it checks answers itself, whether it needs a sign-in or a paid plan, and whether the app can read its pages. Some sites refuse to be read by a program: some answer a plain request with status 403 and a bot check. You never try to get around such a check, and you never claim a site can be read unless read_page read one of its pages in this call. A site the app cannot read can still be a source: the learner pastes the statement of a problem when they work on it.
 5. Add to the problem bank the problems you saw on sites and lists that suit the course: their name, their own address, a one-line summary, the concepts they use, your guess at their difficulty and whether they need a figure. A problem's concepts include every concept of the course needed to find its answer, even when the problem does not name the method. Name only problems you saw. The learner's own practice files were read in calls of their own before you: their problems are in the bank already, and the request gives you a short index of them (each one's key, its place, a one-line summary and its skills). Do not list them again. Use the index to choose recipes: a skill whose problems in the learner's files are calculations suits an answer key and the judge, and one whose problems are essays suits the judge. A later step picks which of those problems each ladder serves.
-6. Propose capstones only where the subject's ideas combine into a larger piece of work (any large piece of work that fits the subject: an essay, a proof, a program, a design, a translation). A capstone needs several skills from any sections; it opens only when the learner has mastered all of them. A capstone's items are whole problems written by the app, so its recipe uses text_box or paper, never an outside site. For a large piece of work such as a design, a proof or a translation, a good recipe is text_box and paper with the checks judge and ticks: the learner types their answer or photographs their work for a verdict, or works on paper and ticks the reference's key points themselves (ticks needs paper). A subject of vocabulary or a set of commands has none: then say why in noCapstones.
+6. Propose capstones only where the subject's ideas combine into a larger piece of work (any large piece of work that fits the subject: an essay, a proof, a program, a design, a translation). A capstone needs several skills from any sections; it opens once the learner passes this course's target on every one. A capstone's items are whole problems written by the app, so its recipe uses text_box or paper, never an outside site. For a large piece of work such as a design, a proof or a translation, a good recipe is text_box and paper with the checks judge and ticks: the learner types their answer or photographs their work for a verdict, or works on paper and ticks the reference's key points themselves (ticks needs paper). A subject of vocabulary or a set of commands has none: then say why in noCapstones.
 7. Give the finished plan by calling the output tool.
 
 Rules:
@@ -98,7 +97,7 @@ export function step1Prompt(input: Step1Input): string {
     const prereq = c.entry.prerequisites.length === 0 ? "" : ` Builds on: ${c.entry.prerequisites.join(", ")}.`;
     const insight = c.entry.keyInsight === undefined || c.entry.keyInsight.trim() === "" ? "" : ` Key insight: ${c.entry.keyInsight.trim()}`;
     lines.push(`- ${c.key}: ${c.title} [${c.depth === "Apply" ? "APPLY" : c.depth}] ${c.entry.idea}${insight}${prereq}`);
-    for (const other of input.others?.get(c.key) ?? []) lines.push(`  Practice in another course for ${c.key}: ${JSON.stringify(other)}`);
+    for (const { holders: _, ...other } of input.others?.get(c.key) ?? []) lines.push(`  Library skill for ${c.key}: ${JSON.stringify(other)}`);
   }
   lines.push("");
   if (input.fileIndex.length === 0) {
@@ -128,7 +127,8 @@ export function step1Prompt(input: Step1Input): string {
 export async function runStep1(deps: Step1Deps, input: Step1Input): Promise<CallResult<PracticePlanAnswer>> {
   const reads = new PageReads();
   const others = input.others ?? otherSkills(deps.call.db, input.subject.code, input.concepts);
-  const code = await openCodeTool({ db: deps.call.db, ...(deps.call.clock === undefined ? {} : { clock: deps.call.clock }), ...(deps.call.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, input.subject.code, "practice_planner");
+  const courses = [input.subject.code, ...[...others.values()].flatMap((options) => options.flatMap((o) => o.holders))];
+  const code = await openCodeTool({ db: deps.call.db, ...(deps.call.clock === undefined ? {} : { clock: deps.call.clock }), ...(deps.call.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, { courses }, "practice_planner");
   const result = await runModelCall(deps.call, {
     job: "practice_planner",
     system: withCodeRules(PRACTICE_SYSTEM, code),
@@ -145,5 +145,11 @@ export async function runStep1(deps: Step1Deps, input: Step1Input): Promise<Call
     webSearch: true,
     tools: [readPageTool(reads, deps.page), ...(code?.tools ?? [])],
   });
+  if (result.ok) {
+    for (const proposal of result.value.recipes) {
+      const used = others.get(proposal.concept)?.find((s) => s.entry === proposal.reuse);
+      if (used?.recipe && (!used.current || used.holders.length > 1)) proposal.recipe = used.recipe;
+    }
+  }
   return result as CallResult<PracticePlanAnswer>;
 }

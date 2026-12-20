@@ -4,12 +4,13 @@
 // is drawn, so a new study day is fitted again from what the user did.
 //
 // The work is cut into units: a lesson (a skill whose concept is not started needs its lesson before it can be practised) and each rung
-// still to pass. Units go onto the days in order, each on the first day it fits in; a unit is never split across days. The day before the
+// still to pass. Units go onto the days in order among the work available that day. A unit is never split across days. The day before the
 // goal gets half the minutes when it is not the only day left, so the eve stays light. What fits on no day is said plainly.
+import { isDeeper } from "../librarian/lenses.ts";
 import { addDays, dayNumber } from "../review/days.ts";
+import type { Depth } from "../../shared/courses.ts";
 import type { ScheduleDay, ScheduleTopic } from "../../shared/practice-schedule.ts";
 import { SCHEDULE_MINUTES_MAX } from "../../shared/practice-schedule.ts";
-
 /** One entry of the plan, with where the user stands on it now. */
 export interface FitEntry {
   entryId: number;
@@ -25,8 +26,12 @@ export interface FitEntry {
   target: number;
   /** About how many minutes one rung takes, a retry now and then included. */
   rungMinutes: number;
-  /** The lesson still to take before the skill can be practised; null when its concept is started (or it is a capstone). */
-  lesson: { noteId: string; minutes: number } | null;
+  /** A first or Deeper lesson this skill still needs. Several skills can need the same note. */
+  lesson: { noteId: string; depth: Depth; subject: string; minutes: number } | null;
+  /** First day the class allows, counting today as 0. A capstone waits for the latest of its skills. */
+  availableFrom?: number;
+  /** The ladders a capstone needs mastered, by the id that holds the work. */
+  needs?: number[];
 }
 
 /** One piece of work: an entry's lesson (rung 0), or one of its rungs. */
@@ -36,13 +41,29 @@ export interface Unit {
   minutes: number;
 }
 
-/** The units still to do at an entry's target, in the scheduler's order: its lesson first when it needs one, then each rung left. */
+/** Take one lesson at the deepest depth still needed, before the first ladder that needs it.
+ * At equal depths keep the first course and allow the longer of the estimates. */
 export function unitsOf(entries: readonly FitEntry[]): Unit[] {
   const units: Unit[] = [];
+  const lessons = new Map<string, Unit>();
   for (const e of entries) {
     const last = Math.min(e.target, e.rungCount);
     if (last < Math.max(e.at, 1)) continue;
-    if (e.lesson !== null) units.push({ entry: e, rung: 0, minutes: e.lesson.minutes });
+    if (e.lesson !== null) {
+      const { noteId, depth, minutes } = e.lesson;
+      const unit = lessons.get(noteId);
+      if (unit === undefined) {
+        const first = { entry: e, rung: 0, minutes };
+        lessons.set(noteId, first);
+        units.push(first);
+      } else {
+        const previous = unit.entry.lesson!;
+        if (isDeeper(depth, previous.depth)) {
+          unit.entry = e;
+          unit.minutes = minutes;
+        } else if (depth === previous.depth) unit.minutes = Math.max(unit.minutes, minutes);
+      }
+    }
     for (let r = Math.max(e.at, 1); r <= last; r++) units.push({ entry: e, rung: r, minutes: e.rungMinutes });
   }
   return units;
@@ -61,35 +82,35 @@ export function capacityOf(index: number, dayCount: number, minutesPerDay: numbe
 }
 
 /**
- * Puts units onto `dayCount` days in order. `firstDay` skips days already filled (today's list, once it is kept). A unit longer than the
- * minutes a day is not split and does not fit; neither do the units of its entry after it, since a skill's rungs are climbed in order.
+ * Work awaiting a class keeps its place in the order once its day comes. A lesson longer than
+ * a whole day blocks every skill that needs it. A blocked skill also holds back its capstones.
  */
 export function place(units: readonly Unit[], dayCount: number, minutesPerDay: number, firstDay = 0): { days: Unit[][]; left: Unit[] } {
   const days: Unit[][] = Array.from({ length: dayCount }, () => []);
-  const left: Unit[] = [];
+  const pending = new Set(units);
+  const left = new Set<Unit>();
   const blocked = new Set<number>();
-  let d = firstDay;
-  let used = 0;
+  const missedLessons = new Set<string>();
   for (const u of units) {
-    let placed = false;
-    if (!blocked.has(u.entry.entryId) && u.minutes <= minutesPerDay) {
-      while (d < dayCount) {
-        if (used + u.minutes <= capacityOf(d, dayCount, minutesPerDay)) {
-          (days[d] as Unit[]).push(u);
-          used += u.minutes;
-          placed = true;
-          break;
-        }
-        d += 1;
-        used = 0;
-      }
-    }
-    if (!placed) {
-      left.push(u);
-      blocked.add(u.entry.entryId);
+    const e = u.entry;
+    if (u.minutes > minutesPerDay || blocked.has(e.entryId) || (e.lesson && missedLessons.has(e.lesson.noteId)) || e.needs?.some((id) => blocked.has(id))) {
+      if (u.rung === 0 && e.lesson) missedLessons.add(e.lesson.noteId);
+      blocked.add(e.entryId);
+      pending.delete(u);
+      left.add(u);
     }
   }
-  return { days, left };
+  for (let d = firstDay; d < dayCount && pending.size > 0; d++) {
+    let remaining = capacityOf(d, dayCount, minutesPerDay);
+    for (const u of pending) {
+      if ((u.entry.availableFrom ?? 0) > d) continue;
+      if (u.minutes > remaining) break;
+      days[d]!.push(u);
+      remaining -= u.minutes;
+      pending.delete(u);
+    }
+  }
+  return { days, left: units.filter((u) => left.has(u) || pending.has(u)) };
 }
 
 /** A day's units as topics: one per lesson, and one per run of rungs of the same entry. */
@@ -107,6 +128,7 @@ export function topicsOf(units: readonly Unit[]): ScheduleTopic[] {
       kind: u.rung === 0 ? "lesson" : e.kind,
       entryId: e.entryId,
       noteId: u.rung === 0 ? (e.lesson?.noteId ?? null) : null,
+      ...(u.rung === 0 && e.lesson ? { lessonDepth: e.lesson.depth, lessonSubject: e.lesson.subject } : {}),
       title: e.title,
       subjectName: e.subjectName,
       section: e.section,
@@ -127,6 +149,7 @@ export function topicsOf(units: readonly Unit[]): ScheduleTopic[] {
  */
 export function fewestMinutes(units: readonly Unit[], dayCount: number): number | null {
   if (units.length === 0 || dayCount === 0) return units.length === 0 ? 0 : null;
+  if (units.some((u) => (u.entry.availableFrom ?? 0) >= dayCount)) return null;
   const total = units.reduce((sum, u) => sum + u.minutes, 0);
   const longest = Math.max(...units.map((u) => u.minutes));
   const share = dayCount > 1 ? dayCount - 0.5 : 1;
@@ -140,7 +163,8 @@ export function fewestMinutes(units: readonly Unit[], dayCount: number): number 
 export function topicDone(topic: ScheduleTopic, byId: ReadonlyMap<number, FitEntry>): boolean {
   const e = byId.get(topic.entryId);
   if (e === undefined) return false;
-  return topic.kind === "lesson" ? e.lesson === null : e.at > topic.toRung;
+  if (topic.kind === "lesson") return ![...byId.values()].some((skill) => skill.lesson?.noteId === topic.noteId && skill.at <= skill.target);
+  return e.at > topic.toRung;
 }
 
 /**
@@ -164,8 +188,8 @@ export function minutesDone(topics: readonly ScheduleTopic[], byId: ReadonlyMap<
 
 /** The units a kept topic of today stands for, so they are not put on a later day as well. */
 function coveredBy(today: readonly ScheduleTopic[]): (u: Unit) => boolean {
-  return (u) =>
-    today.some((t) => t.entryId === u.entry.entryId && (t.kind === "lesson" ? u.rung === 0 : u.rung > 0 && u.rung <= t.toRung));
+  const lessons = new Set(today.filter((t) => t.kind === "lesson").map((t) => t.noteId));
+  return (u) => u.rung === 0 ? lessons.has(u.entry.lesson!.noteId) : today.some((t) => t.entryId === u.entry.entryId && u.rung <= t.toRung);
 }
 
 export interface Fitted {
@@ -183,7 +207,8 @@ export function fitDays(entries: readonly FitEntry[], days: readonly string[], m
   let units = unitsOf(entries);
   let firstDay = 0;
   if (keptToday !== null && days.length > 0) {
-    units = units.filter((u) => !coveredBy(keptToday)(u));
+    const covered = coveredBy(keptToday);
+    units = units.filter((u) => !covered(u));
     firstDay = 1;
   }
   const { days: placed, left } = place(units, days.length, minutesPerDay, firstDay);

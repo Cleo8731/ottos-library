@@ -136,6 +136,7 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, w
         },
       },
       remembered.get(viewKeyRef.current)?.camera ?? null,
+      library.blendedRegions ? "blended" : "seamed",
     );
     rendererRef.current = renderer;
     return () => {

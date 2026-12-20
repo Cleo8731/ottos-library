@@ -28,7 +28,6 @@ const concept = (key: string, extra: Partial<ConceptView> = {}): ConceptView => 
   depth: "Understand",
   depthReason: "A reason.",
   dropped: false,
-  kept: !extra.dropped,
   unwritten: false,
   studied: false,
   existingNote: null,
@@ -37,7 +36,6 @@ const concept = (key: string, extra: Partial<ConceptView> = {}): ConceptView => 
   neededBy: [],
   fromPages: [],
   whyHere: null,
-  split: null,
   mark: null,
   fixed: false,
   ...extra,
@@ -53,12 +51,10 @@ const plan = (extra: Partial<PlanPartView> = {}): PlanPartView => ({
   ],
   additions: [],
   unsure: [],
-  splits: [],
   refined: null,
   repairs: ["One repair."],
   atYes: null,
   counts: { concepts: 3, newNotes: 3, lessons: 2, deeper: 0 },
-  libraryChange: null,
   refine: { stage: "idle", note: null, blocked: null, files: [], addsOnly: false },
   ...extra,
 });
@@ -79,28 +75,31 @@ test("a refused confirmation restores the button and shows the reason on the exi
   assert.doesNotMatch(html("rain"), /Rain and Snow/);
 });
 
-test("a proposal made only of reuse can start, including an unwritten note, and only matching Library changes hold it", () => {
+test("a proposal made only of reuse can start, including an unwritten note, without Library controls", () => {
   const shared = plan({
     sections: [{ title: "Orbits", chapter: null, concepts: [concept("moon", { existingNote: "sk-01", unwritten: true })], studied: false, studiedSome: false }],
     counts: { concepts: 1, newNotes: 0, lessons: 1, deeper: 0 },
     atYes: { total: 1, studied: 0 },
-    libraryChange: { courses: ["Night sky"], matches: [] },
   });
   const page = html("reuse", shared);
   assert.match(page, /New notes \(0\) · Already in your Library \(1\)/);
   assert.match(page, /In your Library · Not written yet/);
-  assert.match(page, /New in your Library since this plan · Night sky/);
-  assert.match(page, /Compare again/);
+  assert.doesNotMatch(page, /New in your Library since this plan|Compare again|Splits|Split declined/);
   assert.match(page, /Yes, start this course \(1\)/);
   assert.doesNotMatch(page, /<button[^>]*disabled[^>]*>Yes, start/);
   const more = r.html(createElement(PlanYes, { subject: "reuse", part: "more", plan: shared }));
   assert.match(more, /Yes, add concepts \(1\)/);
   assert.doesNotMatch(more, /Nothing to add/);
-  const held = html("match", {
-    libraryChange: { courses: ["Night sky"], matches: [{ key: "moon", concept: "Moon", id: "sk-01", note: "Moons", course: "Night sky" }] },
-  });
-  assert.match(held, /Moon looks like Moons in Night sky/);
-  assert.match(held, /<button[^>]*disabled[^>]*>Yes, start/);
+});
+
+test("a pending yes shows its own progress and a failed one leaves the reason beside the enabled button", () => {
+  const during = html("match", { refine: { ...plan().refine, stage: "confirming", blocked: "The plan is being confirmed." } });
+  assert.match(during, /data-state="working" disabled="" aria-busy="true">.*Starting the course…/);
+  assert.doesNotMatch(during, /Refining…|Comparing|Compare again|Library changed/);
+  const after = html("match", { refine: { ...plan().refine, stage: "confirmation_failed", note: "The plan could not be confirmed." } });
+  assert.match(after, /class="work-error" role="alert"><span>The plan could not be confirmed\./);
+  assert.match(after, /aria-busy="false">Yes, start this course/);
+  assert.doesNotMatch(after, /plan-tab-failed|Try again/);
 });
 
 test("a plan starts on its Proposal tab with every section expanded; each column is named once, each row is one line, and a row's state is a tag after its name", () => {

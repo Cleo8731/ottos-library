@@ -44,7 +44,7 @@ export function PracticeLadders({ practice, inWindow = false }: { practice: Subj
 function SectionLadders({ practice, section }: { practice: SubjectPracticeView; section: SectionLaddersView }) {
   const { subject } = practice;
   const busy = section.status === "planning";
-  const missing = section.entries.some((e) => e.rungs === null);
+  const missing = section.entries.some((e) => e.rungs === null || e.rungs.length < (e.target ?? 1));
   const planMissing = useWork(`ladders-missing/${practice.subject}/${section.section}`);
   const planAll = useWork(`ladders-all/${practice.subject}/${section.section}`);
   const applyFirst = useApplyFirst();
@@ -90,8 +90,10 @@ function SectionLadders({ practice, section }: { practice: SubjectPracticeView; 
   );
 }
 
-function EntryLadder({ practice, entry }: { practice: SubjectPracticeView; entry: EntryLadderView }) {
+function EntryLadder({ practice, entry: full }: { practice: SubjectPracticeView; entry: EntryLadderView }) {
   const { subject } = practice;
+  // This course's ladder: a skill another course needs higher keeps its rungs above this course's target, which this page leaves out.
+  const entry = full.rungs !== null && full.target !== null && full.target < full.rungs.length ? { ...full, rungs: full.rungs.slice(0, full.target) } : full;
   return (
     <li className="ladder-entry">
       <p className="ladder-entry-name">

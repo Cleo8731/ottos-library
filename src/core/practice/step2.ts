@@ -14,11 +14,16 @@ import { readPageTool } from "./page-tool.ts";
 import { RECIPE_BLOCKS } from "./recipe-blocks.ts";
 import { PageReads, step2Shape } from "./shapes.ts";
 import { fromText, type FileSourceRow } from "./files-store.ts";
-import { relatedSkills, type SkillEvidence } from "./overlap.ts";
-import { hostOf, normalizeUrl, type BankRow, type CourseConcept, type EntryRow, type SourceRow } from "./store.ts";
+import { deepestTaught, type Taught } from "../teach/taught.ts";
+import { otherSkills, relatedSkills, type SkillEvidence, type SkillOption } from "./overlap.ts";
+import { checkingHolders, hostOf, normalizeUrl, type BankRow, type CourseConcept, type EntryRow, type SourceRow } from "./store.ts";
 
 export interface Step2Input {
-  related?: ReadonlyMap<string, SkillEvidence>;
+  related?: ReadonlyMap<string, SkillEvidence[]>;
+  options?: ReadonlyMap<string, SkillOption[]>;
+  starts?: ReadonlyMap<string, readonly RungSpec[]>;
+  known?: ReadonlyMap<string, Taught>;
+  extend?: ReadonlyMap<string, readonly RungSpec[]>;
   learner: LearnerContext;
   subject: LearnerSubject;
   section: string;
@@ -118,7 +123,7 @@ For an entry whose recipe is marked "not set yet" (a concept the course gained l
 ${RECIPE_BLOCKS}
 For every other entry, leave "recipe" null.
 
-For an entry with related work in another course, keep the full ladder. Compare each new demand with what the learner actually passed cleanly there. Match the required operation, novelty and checks. Consider dates, later misses and current weaknesses. A phase, mark, assisted attempt or reported familiarity is not a clean pass. Never copy a rung number or grant mastery. Start at the first unproven demand, respecting this course's own studied-before minimum. Cite the actual clean attempt ids in start.passes for every advance beyond that minimum. Even at rung 1 give a one-line reason naming what the learner has shown and what is new here, without ids or rung numbers.
+For an entry with related work, keep the full ladder. Compare each new demand with what the learner actually passed cleanly there. Match the required operation, novelty and checks. Consider dates, later misses and current weaknesses. A phase, mark, assisted attempt or reported familiarity is not a clean pass. Never copy a rung number or grant mastery. Start at the first unproven demand, respecting this course's own studied-before minimum. Cite the actual clean attempt ids in start.passes for every advance beyond that minimum. Even at rung 1 give a one-line reason naming what the learner has shown and what is new here, without ids or rung numbers.
 
 Never use a problem or a link that is marked broken. There is no limit on rungs or items. Write in plain words. Give the answer by calling the output tool.`;
 
@@ -137,9 +142,18 @@ export function step2Prompt(input: Step2Input): string {
   const byKey = new Map(input.allConcepts.map((c) => [c.key, c]));
   for (const e of entries) {
     lines.push(`- ${e.key}: ${e.title} (${e.kind === "capstone" ? "a capstone" : "a skill"})`);
-    if (e.performance) lines.push(`    required performance: ${e.performance}`);
+    if (e.kind === "skill" && !e.task) {
+      const options = input.options?.get(e.key) ?? [];
+      lines.push(`    Name this task in a few words. Skills on this note: ${JSON.stringify(options)}. Reuse an existing task by id and give its target. For reuse keep its recipe, supply only the extra rungs above its top (possibly none), and use start 1. For a new task propose a recipe and a full ladder.`);
+    }
+    const start = input.starts?.get(e.key);
+    if (start) lines.push(`    Suggest only a start on this existing ladder, returning an empty rungs list: ${JSON.stringify(start)}`);
+    if (e.task) lines.push(`    task: ${e.task}`);
+    const ladder = input.extend?.get(e.key);
+    if (ladder && e.target) lines.push(`    Existing ladder: ${JSON.stringify(ladder)}. Keep it. Return only ${e.target - ladder.length} additional rungs to reach target ${e.target}. Number varies within the additions. Give start rung 1 with an empty reason, since the start is kept.`);
+    if (e.noteId) lines.push(`    knowledge of the note: ${JSON.stringify(input.known?.get(e.noteId) ?? "no lesson or mark yet")}`);
     const related = input.related?.get(e.key);
-    if (related) lines.push(`    related work in another course: ${JSON.stringify(related)}`);
+    if (related) lines.push(`    related work: ${JSON.stringify(related)}`);
     lines.push(`    recipe: ${e.recipe === null ? "not set yet (propose one)" : `workspaces ${e.recipe.workspaces.join(", ")}; checks ${e.recipe.checks.join(", ")}${e.recipe.codeLanguage === null ? "" : `; code language ${e.recipe.codeLanguage}`}${e.recipe.sources.length === 0 ? "" : `; sources ${e.recipe.sources.join(", ")}`}. Reason: ${e.recipe.reason}`}`);
     if (e.kind === "skill") {
       const c = byKey.get(e.conceptKey ?? "");
@@ -198,20 +212,26 @@ function bankLine(b: BankRow, files: readonly FileSourceRow[]): string {
 }
 
 export interface Step2Answer {
-  entries: { entry: string; recipe: Recipe | null; rungs: { kind: RungSpec["kind"]; items: RungSpec["items"] }[]; start: { rung: number; reason: string; passes?: number[] } }[];
+  entries: import("./shapes.ts").AnswerEntry[];
 }
 
 /** Runs step 2 for one section. A failed call comes back as it is; only this section is lost. */
 export async function runStep2(deps: Step2Deps, input: Step2Input): Promise<CallResult<Step2Answer>> {
   const reads = new PageReads();
+  const options = otherSkills(deps.call.db, input.subject.code, input.concepts.filter((c) => input.entries.some((e) => c.key === e.key && !e.task)));
   const related = input.related ?? relatedSkills(deps.call.db, input.entries);
-  const code = await openCodeTool({ db: deps.call.db, ...(deps.call.clock === undefined ? {} : { clock: deps.call.clock }), ...(deps.call.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, input.subject.code, "practice_ladder_planner");
+  const courses = [...input.entries.flatMap((e) => checkingHolders(deps.call.db, e)), ...[...options.values()].flatMap((opts) => opts.flatMap((o) => o.holders))];
+  const code = await openCodeTool({ db: deps.call.db, ...(deps.call.clock === undefined ? {} : { clock: deps.call.clock }), ...(deps.call.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, { courses }, "practice_ladder_planner");
   const result = await runModelCall(deps.call, {
     job: "practice_ladder_planner",
     system: withCodeRules(SECTION_SYSTEM, code),
-    prompt: step2Prompt({ ...input, related }),
+    prompt: step2Prompt({ ...input, options, related, known: deepestTaught(deps.call.db) }),
     shape: step2Shape({
-      entries: input.entries.map((e) => ({ key: e.key, recipe: e.recipe, related: related.get(e.key), studied: e.kind === "skill" && e.conceptKey !== null && input.studied.has(e.conceptKey) })),
+      entries: input.entries.map((e) => ({ key: e.key, recipe: e.recipe,
+        ...(input.starts?.has(e.key) ? { startOnly: input.starts.get(e.key)!.length } : {}),
+        ...(e.kind === "skill" && !e.task ? { options: options.get(e.key) ?? [] } : {}),
+        add: input.extend?.has(e.key) ? e.target! - input.extend.get(e.key)!.length : 0,
+        related: input.extend?.has(e.key) ? undefined : related.get(e.key), studied: !input.extend?.has(e.key) && e.kind === "skill" && e.conceptKey !== null && input.studied.has(e.conceptKey) })),
       bank: new Map(input.bank.map((b) => [b.key, { broken: b.brokenReason !== null, figureMissing: b.origin === "file" && b.needsFigure && b.figureFile === null }])),
       brokenUrls: new Set([...input.broken.problems.flatMap((p) => (p.url === null ? [] : (normalizeUrl(p.url) ?? []))), ...input.broken.links.flatMap((l) => normalizeUrl(l.url) ?? [])]),
       allowed: input.allowed,

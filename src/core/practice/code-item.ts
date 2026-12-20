@@ -94,12 +94,20 @@ const ENGINE_TEXT = {
   docker_stopped: "Docker Desktop did not start, so code cannot be run. Open it from the Start menu. The app notices when it runs.",
 } as const;
 
+async function firstBox(deps: CodeRunDeps, courses: string | readonly string[], language: string) {
+  for (const subject of typeof courses === "string" ? [courses] : courses) {
+    const offer = await deps.codeChecking?.offerFor(subject);
+    const offered = offer?.languages.find((o) => o.language === language);
+    if (offer && offered) return { subject, offer, offered };
+  }
+  return null;
+}
+
 /** Whether the code box can run this subject's code in this language now, and if not why, in a plain sentence. */
-export async function codeBoxStatus(deps: CodeRunDeps, subject: string, languageId: string): Promise<CodeBoxStatus> {
+export async function codeBoxStatus(deps: CodeRunDeps, courses: string | readonly string[], languageId: string): Promise<CodeBoxStatus> {
   const language = languageById(languageId);
   const name = language?.name ?? languageId;
-  const offer = (await deps.codeChecking?.offerFor(subject)) ?? null;
-  if (offer !== null && offer.languages.some((o) => o.language === languageId)) return { ready: true };
+  if (await firstBox(deps, courses, languageId)) return { ready: true };
   const engine = (await deps.codeChecking?.engine?.()) ?? "running";
   if (engine !== "running") return { ready: false, reason: engine === "missing" ? "docker_missing" : "docker_stopped", text: ENGINE_TEXT[engine === "missing" ? "docker_missing" : "docker_stopped"] };
   return { ready: false, reason: "no_container", text: `This course has no ${name} checking container yet, so the code cannot be run. The app can look for the tools and download them once you confirm.` };
@@ -117,16 +125,16 @@ export type TestRunOutcome =
  * Runs the item's tests on the user's code, in the subject's checking container for the item's language (never anywhere else), in one
  * container start. `examples` runs only the example tests (Run); `all` runs every test (Submit).
  */
-export async function runItemTests(deps: CodeRunDeps, subject: string, parts: CodeParts, userCode: string, scope: TestScope): Promise<TestRunOutcome> {
+export async function runItemTests(deps: CodeRunDeps, courses: string | readonly string[], parts: CodeParts, userCode: string, scope: TestScope): Promise<TestRunOutcome> {
   const language = languageById(parts.language);
   if (language === null) return { kind: "failed", reason: `The app cannot run ${parts.language} code.` };
-  const offer = (await deps.codeChecking?.offerFor(subject)) ?? null;
-  const offered = offer?.languages.find((o) => o.language === language.id);
-  if (offer === null || offered === undefined) {
-    const status = await codeBoxStatus(deps, subject, language.id);
+  const box = await firstBox(deps, courses, language.id);
+  if (!box) {
+    const status = await codeBoxStatus(deps, courses, language.id);
     if (!status.ready) return { kind: "unavailable", status };
     return { kind: "failed", reason: "The checking container could not be found. Press Run again in a moment." };
   }
+  const { subject, offer, offered } = box;
   const run = await runProject(offer.docker, { image: offered.image, language, files: projectFiles(language, userCode, parts.testProgram, parts.dataFiles), scope });
   const record = readTestOutput(language, declaredTests(parts), scope, run);
   logEvent(

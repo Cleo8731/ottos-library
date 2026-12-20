@@ -34,15 +34,14 @@ import { NOTATION_NAMES } from "../../shared/notations.ts";
 import type { PartSet } from "../../shared/part-sets.ts";
 import { ANSWER_KINDS, type AnswerKindName, type Basis, type CodeParts, type ItemContent, type ItemSource } from "../../shared/practice-lists.ts";
 import { compareFinal, isNumericKey } from "./answer-key.ts";
-import { fileSourcesOf, fromText, whereInFile } from "./files-store.ts";
+import { problemFile, fromText, whereInFile } from "./files-store.ts";
 import { imageForModel, readImage } from "./images.ts";
 import { attemptsOf, insertItem, waitingItem, type AttemptRow, type ItemRow } from "./items.ts";
-import { releaseProblem, reserveProblem, stillReserved, type Reservation } from "./exposure.ts";
+import { releaseProblem, reserveProblem, type Reservation } from "./exposure.ts";
 import type { ItemPlan } from "./ladder.ts";
 import { readPageTool } from "./page-tool.ts";
 import { PageReads } from "./shapes.ts";
-import { bankOf, bankRowOf, brokenOf, courseConcepts, entryById, entryByKey, getPlan, hostOf, rungsOf, setBankStatement, sourcesOf, type BankRow, type EntryRow } from "./store.ts";
-import { EFFECTIVE_COUNTED_AS } from "./regrades.ts";
+import { bankOf, checkingHolders, brokenOf, courseConcepts, entryById, entryByKey, hostOf, rungsOf, sourcesOf, type BankRow, type EntryRow } from "./store.ts";
 import { nextPlanOf, partnerSkills, recordedNeeds } from "./partners.ts";
 import { markWeakAnswered, weakForWriter, type WeakForWriter } from "./weak.ts";
 import { WORKSPACE_LABEL } from "../../shared/practice.ts";
@@ -154,14 +153,22 @@ export const itemOutputSchema = z.object({
     .nullable()
     .default(null)
     .describe("When the item is done in the app (typed, or on paper): the groups of the app's Symbols picker the learner needs for this problem's working or answer, most needed first; they then come first in the picker, and every other group stays. Null when the usual order serves, and for every other item."),
+  // A listed name can include the drawing kind in brackets after the original name.
   parts: z
+    .string()
+    .trim()
+    .min(1)
+    .nullable()
+    .default(null)
+    .describe("Only with the drawing box for a field's standard symbols or pieces. Give a listed set's exact name when it fits, otherwise a short name starting with a capital (\"Circuit symbols\", \"Chess board and pieces\"). Null for a free drawing or a figure marked up, and for every other item."),
+  partsKind: z
     .string()
     .trim()
     .min(1)
     .max(60)
     .nullable()
     .default(null)
-    .describe("Only with the drawing box, when the drawing is built from a field's standard symbols or pieces (a circuit, a position on a chess board): the set of parts the learner draws with. One of the app's sets by its exact name when one fits; otherwise the kind of set in a few words (\"Circuit symbols\", \"Chess board and pieces\"), which the app then makes. Null for a free drawing (a sketch, a graph, a figure marked up), and for every other item."),
+    .describe("With parts, the specific kind of drawing this problem asks for. Use a listed kind exactly when it fits. For Graph distinguish network, plot and chart. Otherwise null."),
   partsNeeded: z
     .array(z.string().trim().min(1).max(60))
     .min(1)
@@ -475,6 +482,8 @@ function editorProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   const editor = out.answerEditor ?? null;
   if (out.parts != null && editor?.kind !== "drawing") return ["parts: a set of parts is only for the drawing box, so parts is null."];
   if (out.partsNeeded != null && out.parts == null) return ["partsNeeded: it names parts of the set in parts, so with no set it is null."];
+  if (out.parts != null && (out.partsKind == null || /^(graph|tree|diagram)s?$/i.test(out.partsKind))) return ["partsKind: give the specific kind of drawing the problem asks for, such as network, plot or chart."];
+  if (out.parts == null && out.partsKind != null) return ["partsKind: with no set of parts it is null."];
   if (out.answerKind?.kind === "drawing" && editor?.kind !== "drawing") return ["answerEditor: an answer of the kind drawing is handed in as a drawing, so answerEditor is the drawing box (kind drawing)."];
   if (editor === null || editor.kind === "text") return [];
   if (!asksFinal(ctx.spec)) return ["answerEditor: this item asks for no final answer, so answerEditor must be null."];
@@ -626,8 +635,6 @@ export interface PracticeWriterInput {
   needs: WriterNote[];
   prerequisites: WriterNote[];
   recent: RecentItem[];
-  otherCourses?: { course: string; skill: string; statement: string; result: string | null; demand: string }[];
-  relatedWeak?: WeakForWriter[];
   requiredSkills?: string[];
   assessment: PastAssessment | null;
   /** What a capstone's judge found weak in this skill and no item has answered yet (PD-39); empty for an item stored before slice 2. */
@@ -648,7 +655,7 @@ export interface PracticeWriterInput {
    * The sets of parts the app keeps for drawn answers (core/parts), each with its parts' names. Absent in an item stored before sets of
    * parts; names alone in one stored before the writer saw what each set holds.
    */
-  partSets?: (string | { name: string; parts: string[] })[];
+  partSets?: (string | { name: string; kind?: string; parts: string[] })[];
 }
 
 export const PRACTICE_WRITER_BRIEF = `You are the item writer in a personal study app. You write one practice item for one skill, from the notes you are given, and give it to the app by calling the write_practice_item tool once. A practice item is one problem the learner works on to learn to use an idea. The learner may spend half an hour on it, so they must be able to solve it from what they are given, and every answer you give must be right.
@@ -701,7 +708,7 @@ Do this as you write. The learner gets the finished problem and the worked refer
 - For an item that asks for a final answer, answerEditor is the box the learner gives it in. Choose the one that fits what the problem asks for:
   - text: the plain box of several lines, with symbols, formulas and tables. For a word, a name, a sentence, an answer of formulas and words together, or any answer the other boxes do not fit.
   - formula: the formula box, where one formula is built as it is drawn. For an answer that is one expression or one equation (answerKind expression). It opens empty.
-  - drawing: a drawing, on a page of the app's pad or as a photo of paper. For an answer that is a sketch, a graph, a diagram, or one of the problem's figures marked up (answerKind drawing). An answer that is itself something the field draws (a position, a circuit, a tune, a structure) is a drawing, never a description of it in words. on: when the problem asks the learner to draw on one of its figures (to mark, complete or label it), that figure's id from its mark in the statement (f1), and the page opens with the figure on it; otherwise null, a blank page. Draw such a figure as one of the problem's figures, without what the learner must add. When the answer is drawn on a ground the field always draws on (a staff for notes, a board for a position) and the drawing has no parts, give that ground as one of the problem's figures, empty, and open the page on it; with parts, the set holds the ground and the page starts with it, so give no figure of it and keep on null. parts: when the drawing is built from a field's standard symbols or pieces (a circuit diagram, a position on a chess board, notes on a staff), the set of parts the learner draws with, which the pad then offers, each with the points lines join to: one of the app's sets by its exact name when one fits, otherwise the kind of set in a few words, and the app makes it. Name the field's whole kind of drawing, never only what your answer uses: the learner chooses the parts. Null for a free drawing. partsNeeded: check a right answer's parts against the parts the set holds, as the prompt lists them, and name each one it lacks; the app adds them, and the pad offers them with the rest. A part the set holds under another name is not lacking. notation: when the field also writes such a drawing in a standard text notation that a learner of the subject may know (fen for a chess position, smiles for a molecule, abc for a tune in staff notation, dot for a graph of nodes and edges, netlist for a circuit), name it: the learner may then type the drawing instead of drawing it, and the app draws what they type. It is only a way in for a learner who knows the notation: never write the statement or the hand-in line so that the notation is needed or named, and keep answerKey in words. What is typed is the whole drawing, ground and all. Null when the field has no such notation, or when the learner marks up one of the problem's own figures (a ground, such as an empty staff, keeps its notation).
+  - drawing: a drawing, on a page of the app's pad or as a photo of paper. For an answer that is a sketch, a graph, a diagram, or one of the problem's figures marked up (answerKind drawing). An answer that is itself something the field draws (a position, a circuit, a tune, a structure) is a drawing, never a description of it in words. on: when the problem asks the learner to draw on one of its figures (to mark, complete or label it), that figure's id from its mark in the statement (f1), and the page opens with the figure on it; otherwise null, a blank page. Draw such a figure as one of the problem's figures, without what the learner must add. When the answer is drawn on a ground the field always draws on (a staff for notes, a board for a position) and the drawing has no parts, give that ground as one of the problem's figures, empty, and open the page on it; with parts, the set holds the ground and the page starts with it, so give no figure of it and keep on null. parts: when the drawing is built from a field's standard symbols or pieces (a circuit diagram, a position on a chess board, notes on a staff), the set of parts the learner draws with, which the pad then offers, each with the points lines join to: one of the app's sets by its exact name when one fits, otherwise the kind of set in a few words, and the app makes it. Name the field's whole kind of drawing, never only what your answer uses: the learner chooses the parts. Null for a free drawing. partsKind: give the specific kind of drawing the question asks for. Use a listed set's exact name and kind together only when its parts belong to that kind. The same name can mean different things: for Graph give network for vertices and edges, plot for a function on axes, or chart for data. When the kind differs, name the new kind and all the parts needed, even if the name matches. partsNeeded: check a right answer's parts against the parts the set holds, as the prompt lists them, and name each one it lacks; the app adds them, and the pad offers them with the rest. A part the set holds under another name is not lacking. notation: when the field also writes such a drawing in a standard text notation that a learner of the subject may know (fen for a chess position, smiles for a molecule, abc for a tune in staff notation, dot for a graph of nodes and edges, netlist for a circuit), name it: the learner may then type the drawing instead of drawing it, and the app draws what they type. It is only a way in for a learner who knows the notation: never write the statement or the hand-in line so that the notation is needed or named, and keep answerKey in words. What is typed is the whole drawing, ground and all. Null when the field has no such notation, or when the learner marks up one of the problem's own figures (a ground, such as an empty staff, keeps its notation).
   - number: one number. unit: none for a number with no unit; learner when the learner gives the unit, in a box of its own after the number; given when the statement states the unit the answer is in (givenUnit, written exactly as the statement writes it), which then stands after the box.
   - values: several values, one box each. order: in_order when each value has its place, any_order when the order does not matter. count: how many, only when the statement says. labels: the name of each place, only when the statement names them (x, y, z).
   - grid: a matrix or a table. rows and columns: only when the statement states the size or gives the cells to complete. divider: the column after which a matrix the statement gives has its dividing line. headings: a table's column headings, only when the statement gives them. given: the cells of a matrix or table the statement gives to complete, "" for each cell the learner fills.
@@ -792,7 +799,7 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
     const sets = input.partSets ?? [];
     if (sets.length === 0) parts.push("- The app has no sets of parts for drawings yet.");
     else if (sets.every((set) => typeof set === "string")) parts.push(`- The app's sets of parts for drawings: ${sets.map((n) => `"${n}"`).join(", ")}.`);
-    else parts.push("- The app's sets of parts for drawings, each with its parts:", ...sets.map((set) => (typeof set === "string" ? `  - "${set}"` : `  - "${set.name}": ${set.parts.join("; ")}`)));
+    else parts.push("- The app's sets of parts for drawings, each with its parts:", ...sets.map((set) => (typeof set === "string" ? `  - "${set}"` : `  - "${set.name}"${set.kind === undefined ? "" : ` (kind: ${set.kind})`}: ${set.parts.join("; ")}`)));
   }
   if (input.recipeReason !== null) parts.push(`- Why the skill is practised this way: ${input.recipeReason}`);
   if (input.variantOf !== null) {
@@ -862,14 +869,6 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
     });
   } else {
     parts.push("", "The learner has no earlier items on this entry.");
-  }
-  if (input.otherCourses?.length) {
-    parts.push("", "OTHER COURSES' WORK ON THE SAME NOTE (latest first). Give a new problem. Avoid repeating these settings or merely changing numbers. Their results belong to those skills alone.");
-    for (const p of input.otherCourses) parts.push(`- ${p.course} · ${p.skill} (${p.result ?? "no result"}). Demand: ${p.demand}\n  Problem: ${p.statement}`);
-  }
-  if (input.relatedWeak?.length) {
-    parts.push("", "Findings from related work in another course. Use only what this particular demand also tests.");
-    for (const w of input.relatedWeak) parts.push(`- In "${w.from}" (${w.day}): ${w.why}`);
   }
   if (input.assessment !== null) parts.push("", `What the last conversation on this skill found (${input.assessment.date}). Background, not a source of facts.`, input.assessment.text.trim());
   if (input.weak.length > 0) {
@@ -948,7 +947,7 @@ export type Readability =
   | { kind: "unreadable"; name: string; url: string };
 
 /** Whether an item's problem can be written by the app, from the spec and the sources the planner said it can read (PD-3, PD-17). */
-export function readabilityOf(db: StudyDb, entry: Pick<EntryRow, "subject">, plan: Pick<ItemPlan, "spec" | "kind">): Readability {
+export function readabilityOf(db: StudyDb, entry: Pick<EntryRow, "subject"> & Partial<Pick<EntryRow, "id">>, plan: Pick<ItemPlan, "spec" | "kind">): Readability {
   const subject = entry.subject ?? "";
   const bank = bankOf(db, subject);
   const spec = plan.spec;
@@ -959,7 +958,9 @@ export function readabilityOf(db: StudyDb, entry: Pick<EntryRow, "subject">, pla
   const name = spec.origin === "bank" ? (row?.title ?? spec.bank ?? "") : (spec.name ?? "");
   if (url === null) return { kind: "unreadable", name, url: "" };
   const host = hostOf(url);
-  const source = sourcesOf(db, subject).find((s) => s.ticked && hostOf(s.url) === host);
+  const courses = entry.id === undefined ? [] : db.prepare("SELECT subject_code FROM practice_placements WHERE entry_id = ? AND active").all(entry.id);
+  const source = (courses.length ? courses.flatMap((r) => sourcesOf(db, String(r.subject_code))) : sourcesOf(db, subject))
+    .find((s) => s.ticked && s.canRead === "yes" && hostOf(s.url) === host);
   return source?.canRead === "yes" ? { kind: "readable", url } : { kind: "unreadable", name, url };
 }
 
@@ -996,28 +997,6 @@ function replacedProblem(items: readonly ItemRow[], plan: ItemPlan): { statement
   if (last === undefined || last.state !== "set_aside" || last.content.statement === null) return null;
   if (last.kind !== "variant" && last.spec.origin !== "written") return null;
   return { statement: last.content.statement, reason: last.stateReason ?? "marked broken" };
-}
-
-/** Other courses supply examples to avoid. Their attempts never count towards this entry's progress. */
-function otherCourseItems(db: StudyDb, entry: EntryRow): NonNullable<PracticeWriterInput["otherCourses"]> {
-  if (entry.noteId === null) return [];
-  return db.prepare(`
-    SELECT COALESCE(s.name, e.subject_code) AS course, e.title AS skill, ${EFFECTIVE_COUNTED_AS} AS result,
-           json_extract(i.spec, '$.insight') AS demand,
-           COALESCE(json_extract(i.content, '$.statement'), json_extract(i.content, '$.name'), json_extract(i.content, '$.url'), '') AS statement
-    FROM practice_entries e JOIN practice_items i ON i.entry_id = e.id
-    LEFT JOIN subjects s ON s.code = e.subject_code LEFT JOIN practice_attempts a ON a.item_id = i.id
-    WHERE e.note_id = ? AND e.subject_code <> ? AND i.state = 'finished'
-    ORDER BY i.finished_at DESC, i.id DESC LIMIT 3`).all(entry.noteId, entry.subject) as NonNullable<PracticeWriterInput["otherCourses"]>;
-}
-
-/** Only findings the planner identified as relevant to both performances. They stay open on the skill that earned them. */
-function relatedFindings(db: StudyDb, entry: EntryRow): WeakForWriter[] {
-  if (entry.relatedTo === null || entry.subject === null) return [];
-  const match = getPlan(db, entry.subject)?.plan?.recipes.find((r) => r.concept === entry.key)?.match;
-  return match?.kind === "related" && match.entry === entry.relatedTo
-    ? weakForWriter(db, entry.relatedTo).filter((w) => match.weak?.includes(w.id))
-    : [];
 }
 
 /** The writer's input for one item, or the reason it cannot be gathered (a note that is not ready). */
@@ -1077,7 +1056,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
               summary: bankRow.summary,
               statement: bankRow.statement,
               solution: bankRow.solution,
-              from: fromText(fileSourcesOf(db, subject), bankRow),
+              from: fromText([problemFile(db, bankRow.sourceId)].filter((f) => f !== null), bankRow),
               figure: bankRow.figureFile !== null,
               asItself: servesAsItself(plan, bankRow),
             },
@@ -1090,8 +1069,6 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
       needs,
       prerequisites,
       recent: recentItems(items, attempts),
-      otherCourses: otherCourseItems(db, entry),
-      relatedWeak: relatedFindings(db, entry),
       requiredSkills,
       assessment: assessment ?? null,
       weak: weakForWriter(db, entry.id),
@@ -1122,8 +1099,8 @@ function servesAsItself(plan: ItemPlan, bankRow: BankRow | null): boolean {
 /** Where an item's problem came from, when it is or models a problem of the user's own files (PD-14); null for any other item. */
 function itemSourceOf(db: StudyDb, subject: string, plan: ItemPlan, bankRow: BankRow | null): ItemSource | null {
   if (bankRow === null || bankRow.origin !== "file") return null;
-  const file = fileSourcesOf(db, subject).find((f) => f.id === bankRow.sourceId);
-  return file === undefined ? null : { title: file.title, where: whereInFile(bankRow.fileRef), as: servesAsItself(plan, bankRow) ? "itself" : "model", plain: bankRow.fileRef?.page != null };
+  const file = problemFile(db, bankRow.sourceId);
+  return file === null ? null : { title: file.title, where: whereInFile(bankRow.fileRef), as: servesAsItself(plan, bankRow) ? "itself" : "model", plain: bankRow.fileRef?.page != null };
 }
 
 /** The picture of the page that shows a bank problem's figure, as the call reads it: for a problem served as itself, and for a model whose figure the writer must see. */
@@ -1139,9 +1116,11 @@ async function figureAttachments(studyDir: string, bankRow: BankRow | null): Pro
  * When none can be had the problem is kept without parts, and the learner draws with the pad's own tools: a missing tool never stops a
  * problem.
  */
-export async function partSetOf(out: Pick<ItemOutput, "answerEditor" | "parts"> & Partial<Pick<ItemOutput, "partsNeeded">>, spec: ItemSpec, figures: TextFigures | undefined): Promise<PartSet | null> {
-  const wanted = out.answerEditor?.kind === "drawing" && asksFinal(spec) && out.parts != null ? out.parts.trim() : "";
-  return wanted === "" ? null : ((await figures?.partSet?.(wanted, out.partsNeeded ?? [])) ?? null);
+export async function partSetOf(out: Pick<ItemOutput, "answerEditor" | "parts"> & Partial<Pick<ItemOutput, "partsKind" | "partsNeeded">>, spec: ItemSpec, figures: TextFigures | undefined): Promise<PartSet | null> {
+  if (out.answerEditor?.kind !== "drawing" || !asksFinal(spec)) return null;
+  const name = out.parts?.trim();
+  const kind = out.partsKind?.trim();
+  return !name || !kind ? null : ((await figures?.partSet?.({ name, kind }, out.partsNeeded ?? [])) ?? null);
 }
 
 /** The content of an item made from a writer's answer. */
@@ -1217,19 +1196,22 @@ async function writeReserved(deps: WriteItemDeps, entry: EntryRow, plan: ItemPla
 
   const gathered = gatherItemInput(deps, entry, plan, items, read);
   if (!gathered.ok) return { ok: false, message: gathered.message };
+  // A correction during the call has no waiting item to withdraw yet.
+  const skills = gathered.input.concept ? [gathered.input.concept] : gathered.input.needs;
+  const revisions = skills.map(({ id }) => ({ id, count: deps.notes.read(id)!.revised.length }));
   const bankRow = bankProblemOf(plan.spec, bankOf(db, entry.subject ?? ""));
   const attachments = await figureAttachments(deps.studyDir, bankRow);
   // The writer is told of a figure's picture only when the picture could be read and is attached.
   const input: PracticeWriterInput = gathered.input.bank?.figure === true && attachments.length === 0 ? { ...gathered.input, bank: { ...gathered.input.bank, figure: false } } : gathered.input;
   const reads = new PageReads();
   const wantsTests = plan.spec.workspace === "code_box" && plan.spec.checks.includes("tests");
-  const code = await openCodeTool({ db, clock, ...(deps.call?.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, entry.subject ?? "", "practice_writer", wantsTests ? (input.codeLanguage ?? undefined) : undefined);
+  const code = await openCodeTool({ ...deps.call, db, clock }, { courses: checkingHolders(db, entry) }, "practice_writer", { language: input.codeLanguage, tests: wantsTests });
   if (wantsTests) {
     // A code box item is kept only when its reference passed its own tests in a container, so without the container it cannot be written now.
     const wanted = input.codeLanguage;
     if (wanted === null) return { ok: false, message: "This item is done in the code box, but its recipe names no language for it." };
     if (code === null || code.tests === undefined || !code.languages.some((l) => l === wanted)) {
-      const status = await codeBoxStatus({ db, clock, ...(deps.call?.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, entry.subject ?? "", wanted);
+      const status = await codeBoxStatus({ db, clock, ...(deps.call?.codeChecking === undefined ? {} : { codeChecking: deps.call.codeChecking }) }, checkingHolders(db, entry), wanted);
       return { ok: false, message: `A code item cannot be written yet, because its tests must be run first. ${status.ready ? "The checking container could not be found." : status.text}` };
     }
   }
@@ -1243,7 +1225,7 @@ async function writeReserved(deps: WriteItemDeps, entry: EntryRow, plan: ItemPla
     tests: code?.tests,
     servesSaved: input.bank?.asItself === true,
     ...(input.availableSkills === undefined ? {} : { mixedOffers: input.availableSkills.map((s) => s.key) }),
-    earlier: [input.variantOf?.statement, input.varies?.statement, input.replaces?.statement, input.bank !== null && !input.bank.asItself ? input.bank.statement : null, ...(input.otherCourses ?? []).map((p) => p.statement)].filter((t): t is string => typeof t === "string"),
+    earlier: [input.variantOf?.statement, input.varies?.statement, input.replaces?.statement, input.bank !== null && !input.bank.asItself ? input.bank.statement : null].filter((t): t is string => typeof t === "string"),
     rungKind: input.entry.rungKind,
   };
   /** One writing of the item, with the figures it may use. Each writing is a call of its own, so the runs of an earlier one count for nothing. */
@@ -1293,20 +1275,14 @@ async function writeReserved(deps: WriteItemDeps, entry: EntryRow, plan: ItemPla
   // The reference is the source's own when the bank problem came with one (and the writer says so); every other reference is the app's (P-9).
   const referenceBy = out.basis === "source_solution" ? "source" : "app";
   const partSet = await partSetOf(out, plan.spec, deps.figures);
-  // The learner may have changed the start, joined this skill or replanned its ladder during the call.
+  // The learner may have changed the start or replanned its ladder during the call.
   // Check after the last await, in the same turn as the insert. An unreadable link above has no await.
   const current = entryById(db, entry.id);
-  const next = current && current.sameAs === null ? nextPlanOf(db, current, claim ?? undefined) : null;
+  const next = current?.active ? nextPlanOf(db, current, claim ?? undefined) : null;
   if (!current || !next || waitingItem(db, entry.id) || current.phase !== entry.phase || current.ladderRevision !== entry.ladderRevision || next.rung !== plan.rung || next.slot !== plan.slot ||
-      next.variantOf?.id !== plan.variantOf?.id || JSON.stringify(next.spec) !== JSON.stringify(plan.spec)) {
+      next.variantOf?.id !== plan.variantOf?.id || JSON.stringify(next.spec) !== JSON.stringify(plan.spec) ||
+      revisions.some(({ id, count }) => deps.notes.read(id)?.revised.slice(count).some((r) => r.meaningChanged))) {
     return { ok: false, changed: true, message: "The next problem has changed." };
-  }
-  if (claim && !stillReserved(db, claim, plan.spec, out.statement)) {
-    // A problem read from a new address may only now be recognisable by its words. Keep them so the next choice uses it as a model.
-    const row = bankRowOf(db, entry.subject ?? "", plan.spec, input.readFrom);
-    if (!row) return { ok: false, message: "The original problem is no longer in the bank." };
-    if (!row.statement) setBankStatement(db, row.id, out.statement);
-    return { ok: false, changed: true, message: "Another skill already has this problem." };
   }
   // With a set that holds the drawing's ground, the page starts with that board (groundedEditor).
   const editor = out.answerEditor == null || out.answerEditor.kind === "text" ? null : groundedEditor(out.answerEditor, out.statement, out.answerKind?.form ?? null, partSet);

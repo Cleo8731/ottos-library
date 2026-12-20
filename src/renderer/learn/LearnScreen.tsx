@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from "rea
 import { inCourse } from "../../shared/learn-next.ts";
 import type { HistoryEntry, KeptLessonView, LearnEvent, LearnList, LearnOutline, LearnStage, LessonView } from "../../shared/learn.ts";
 import type { LadderOfferPlace } from "../../shared/practice.ts";
+import { ReadingCourse } from "../evidence/source-facts.ts";
 import { ICON } from "../icons.tsx";
 import { useLasting, useUntilSeen } from "../lasting.ts";
 import { PageTitle } from "../ModeMark.tsx";
@@ -260,17 +261,19 @@ export function LearnScreen({ start }: LearnProps = {}) {
     const { view: lesson } = page;
     return (
       <main className="screen learn">
-        <LessonPage
-          key={lesson.lessonId}
-          lessonId={lesson.lessonId}
-          lesson={lesson.lesson}
-          byline={lesson.byline}
-          depth={lesson.depth}
-          initialAnswers={lesson.answers}
-          onFinish={() => void finish(page.noteId, lesson)}
-          finishing={finishing}
-          problem={problem}
-        />
+        <ReadingCourse value={page.courseCode}>
+          <LessonPage
+            key={lesson.lessonId}
+            lessonId={lesson.lessonId}
+            lesson={lesson.lesson}
+            byline={lesson.byline}
+            depth={lesson.depth}
+            initialAnswers={lesson.answers}
+            onFinish={() => void finish(page.noteId, lesson)}
+            finishing={finishing}
+            problem={problem}
+          />
+        </ReadingCourse>
       </main>
     );
   }

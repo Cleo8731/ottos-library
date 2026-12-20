@@ -71,7 +71,7 @@ export function isWritten(db: StudyDb, row: ConceptRow): boolean {
 /** Starts a concept with no lesson, and moves its untouched skills partway up their ladders (placeEntry); true when it was not started before. */
 function startStudied(db: StudyDb, subject: string, noteId: string, at: Date): boolean {
   const fresh = Number(db.prepare("INSERT OR IGNORE INTO concept_starts (note_id, started_at, study_day, how, lesson_id) VALUES (?, ?, ?, 'studied', NULL)").run(noteId, timestamp(at), studyDayOf(at)).changes) > 0;
-  for (const r of db.prepare("SELECT id FROM practice_entries WHERE subject_code = ? AND note_id = ?").all(subject, noteId) as { id: number }[]) placeEntry(db, r.id);
+  for (const r of db.prepare("SELECT e.id FROM practice_entries e JOIN practice_holds h ON h.entry_id = e.id WHERE h.subject_code = ? AND e.note_id = ?").all(subject, noteId) as { id: number }[]) placeEntry(db, r.id);
   return fresh;
 }
 

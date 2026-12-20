@@ -4,6 +4,7 @@
 // (RD-23, RD-27, RD-28) come with the plan, in a later build.
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
+import type { NoteUses } from "../teach/claim-uses.ts";
 import { studyDayOf } from "../study-day.ts";
 import type { AuthorTag } from "../calls/author.ts";
 import type { ReviewQuestionState, ReviewWriterInput, WrittenReviewQuestion } from "../../shared/review.ts";
@@ -52,6 +53,7 @@ const fromRow = (r: Row): StoredReviewQuestion => ({
 
 export interface NewReviewQuestion {
   noteId: string;
+  uses: NoteUses;
   /** The note's fingerprint, taken before the call (`noteHash` in src/core/teach/claims-io.ts). */
   noteHash: string;
   /** The concept's last answer when the question was written; null before its first answer. */
@@ -74,10 +76,10 @@ export function saveReviewQuestion(db: StudyDb, q: NewReviewQuestion, clock: Clo
     db.prepare("UPDATE review_questions SET state = 'replaced' WHERE note_id = ? AND state IN ('ready', 'served')").run(q.noteId);
     const saved = db
       .prepare(
-        `INSERT INTO review_questions (note_id, note_hash, last_answer_id, written_at, study_day, call_id, author, input, question, state)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready')`,
+        `INSERT INTO review_questions (note_id, note_hash, note_uses, last_answer_id, written_at, study_day, call_id, author, input, question, state)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready')`,
       )
-      .run(q.noteId, q.noteHash, q.lastAnswerId, timestamp(at), studyDayOf(at), q.callId, JSON.stringify(q.author), JSON.stringify(q.input), JSON.stringify(q.written));
+      .run(q.noteId, q.noteHash, JSON.stringify(q.uses), q.lastAnswerId, timestamp(at), studyDayOf(at), q.callId, JSON.stringify(q.author), JSON.stringify(q.input), JSON.stringify(q.written));
     db.exec("COMMIT");
     return Number(saved.lastInsertRowid);
   } catch (e) {

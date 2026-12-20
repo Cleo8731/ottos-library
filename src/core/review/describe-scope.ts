@@ -37,7 +37,7 @@ export interface DescribeDeps {
 export function filePathsOfConcepts(db: StudyDb, sources: SourceStore, subject: string): Map<string, string[]> {
   const paths = new Map<string, string[]>();
   for (const c of conceptRows(db, subject)) {
-    const own = [...new Set(c.entry.passages.flatMap((p) => sources.record(p.source)?.path ?? []))];
+    const own = [...new Set(c.entry.passages.flatMap((p) => sources.record(p.source, subject)?.path ?? []))];
     if (own.length > 0) paths.set(c.key, own);
   }
   return paths;

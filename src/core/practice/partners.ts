@@ -11,7 +11,7 @@ import type { ItemSpec } from "../../shared/practice.ts";
 import { attemptsOf, itemsOfEntry, type ItemRow } from "./items.ts";
 import { bankGivenElsewhere, type Reservation } from "./exposure.ts";
 import { missedItemAwaitingVariant, nextItemPlan, type ItemPlan } from "./ladder.ts";
-import { bankOf, courseConcepts, readyNotes, rungsOf, type CourseConcept, type EntryRow } from "./store.ts";
+import { problemId, problemAllowed, bankRowOf, courseConcepts, readyNotes, rungsOf, type CourseConcept, type EntryRow } from "./store.ts";
 
 export interface Skill {
   key: string;
@@ -43,7 +43,9 @@ export function partnerSkills(db: StudyDb, entry: EntryRow): Skill[] {
  * outside problem, without the entry's own.
  */
 function fixedProblemNeeds(db: StudyDb, entry: EntryRow, spec: ItemSpec): string[] {
-  const recorded = spec.origin === "bank" ? (bankOf(db, entry.subject ?? "").find((b) => b.key === spec.bank)?.skills ?? []) : spec.origin === "outside" ? (spec.alsoUses ?? []) : [];
+  if (spec.origin === "written") return [];
+  const keys = bankRowOf(db, entry.subject ?? "", spec, null)?.skills;
+  const recorded = keys?.length ? keys : spec.alsoUses ?? [];
   return [...new Set(recorded)].filter((k) => k !== entry.conceptKey);
 }
 
@@ -67,7 +69,14 @@ export function unlearnedNeeds(db: StudyDb, entry: EntryRow): (spec: ItemSpec) =
 export function nextPlanOf(db: StudyDb, entry: EntryRow, claim?: Reservation): ItemPlan | null {
   const items = itemsOfEntry(db, entry.id).filter((i) => i.ladderRevision === entry.ladderRevision);
   const rungs = rungsOf(db, entry.id);
-  return nextItemPlan(entry, rungs, items, missedItemAwaitingVariant(entry, rungs, items, attemptsOf(db, entry.id)), (spec) => bankGivenElsewhere(db, entry, spec, claim), unlearnedNeeds(db, entry));
+  if (entry.phase === "climbing" && entry.rung > rungs.length) return null;
+  const plan = nextItemPlan(entry, rungs, items, missedItemAwaitingVariant(entry, rungs, items, attemptsOf(db, entry.id)), (spec) => bankGivenElsewhere(db, entry, spec, claim), unlearnedNeeds(db, entry));
+  if (!plan) return null;
+  const id = problemId(db, { bank: plan.spec.bank ?? plan.spec.modelledOn, url: plan.spec.url });
+  if (id === null || problemAllowed(db, entry, id)) return plan;
+  const workspace = entry.recipe?.workspaces.find((w) => w !== "outside_site") ?? "text_box";
+  return { ...plan, spec: { ...plan.spec, origin: "written", bank: null, url: null, name: null, modelledOn: null,
+    like: plan.spec.like ?? plan.spec.insight, workspace, checks: workspace === plan.spec.workspace ? plan.spec.checks : ["judge"] } };
 }
 
 /** The other skills an item recorded that it needs: its writer's alsoUses, or a fixed problem's recorded concepts. */

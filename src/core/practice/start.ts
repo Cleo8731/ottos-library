@@ -31,10 +31,11 @@ export function effectiveStart(entry: StartFields, top: number, studied: boolean
   return entry.startChosen === null ? suggestedStart(entry, top, studied) : within(entry.startChosen, top);
 }
 
-/** A tick lifts only its own course's skill. A replay counts it only if it predates the first result. */
-export function isStudied(db: StudyDb, entry: Pick<EntryRow, "kind" | "noteId" | "subject">, by?: string): boolean {
+/** A tick counts for the skill held by its course. A replay counts it only if it predates the first result. */
+export function isStudied(db: StudyDb, entry: Pick<EntryRow, "id" | "kind" | "noteId" | "subject">, by?: string): boolean {
   if (entry.kind !== "skill" || entry.noteId === null || entry.subject === null) return false;
-  const at = studiedTimes(db, entry.subject, entry.noteId).get(entry.noteId);
+  const at = db.prepare("SELECT subject_code FROM practice_holds WHERE entry_id = ?").all(entry.id)
+    .flatMap((h) => studiedTimes(db, String(h.subject_code), entry.noteId!).get(entry.noteId!) ?? []).sort()[0];
   if (at === undefined || (by !== undefined && at > by)) return false;
   return db.prepare("SELECT 1 FROM concept_starts WHERE note_id = ?").get(entry.noteId) !== undefined;
 }
@@ -73,19 +74,22 @@ export function placeEntry(db: StudyDb, entryId: number): boolean {
 
 /** Recheck untouched skills after a mark or class changes. A shared note may still be
  * started, even though the record no longer covers Apply. Keep real work and choices. */
-export function checkSkillStarts(db: StudyDb, noteId?: string): void {
+export function checkSkillStarts(db: StudyDb, noteId?: string): EntryRow[] {
   const rows = db.prepare(
     `SELECT id FROM practice_entries WHERE kind = 'skill' AND phase <> 'mastered' AND
      ${noteId === undefined ? "note_id IN (SELECT note_id FROM plan_concepts WHERE status <> 'dropped' GROUP BY note_id HAVING COUNT(*) > 1)" : "note_id = ?"}`,
   ).all(...(noteId === undefined ? [] : [noteId])) as { id: number }[];
-  if (rows.length === 0) return;
+  const opened: EntryRow[] = [];
+  if (rows.length === 0) return opened;
   const opening = skillOpening(db, noteId);
   for (const { id } of rows) {
     const entry = entryById(db, id);
     if (entry === null || entry.noteId === null || entry.subject === null || !untouched(db, entry)) continue;
     placeEntry(db, id);
+    if (entry.active && entry.joinedNewDay === null && entry.startChosen === null && opening(entry.subject, entry.noteId) !== null && rungsOf(db, id).length > 1) opened.push(entry);
     if (entry.joinedNewDay !== null && opening(entry.subject, entry.noteId) === null) {
       db.prepare("UPDATE practice_entries SET joined_new_day = NULL WHERE id = ?").run(id);
     }
   }
+  return opened;
 }

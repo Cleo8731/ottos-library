@@ -18,6 +18,7 @@ import { labelOf, type Label } from "./graph-text.ts";
 import { nameAlphas } from "./label-fade.ts";
 import { REST_ALPHA, createSimulation, isJunction, type GraphDot, type LayoutSimulation } from "./layout.ts";
 import { RegionLayer, type Box } from "./region-layer.ts";
+import type { RegionShading } from "./region-shading.ts";
 import type { RegionModel } from "./regions.ts";
 
 export { labelOf, wrapLabel } from "./graph-text.ts";
@@ -241,7 +242,7 @@ export class GraphCanvasRenderer {
   private forces: ForceSettings = forcesOf(DEFAULT_SETTINGS);
   private display: DisplaySettings = DEFAULT_SETTINGS;
   /** The regions: their shading and names. */
-  private readonly regions = new RegionLayer();
+  private readonly regions: RegionLayer;
   /** The view gliding to a region or to the whole graph, until it arrives. */
   private glide: { fromCenter: Pt; fromK: number; to: Camera; toCenter: Pt; start: number } | null = null;
   private dragId: string | null = null;
@@ -284,8 +285,9 @@ export class GraphCanvasRenderer {
   /** The links of the note under the pointer, with the notes at their ends; drawn on top of the dimmed rest. */
   private highlight: { id: string; version: number; ids: Set<string>; paths: LinePaths } | null = null;
 
-  constructor(canvas: HTMLCanvasElement, callbacks: RendererCallbacks, initialCamera?: Camera | null) {
+  constructor(canvas: HTMLCanvasElement, callbacks: RendererCallbacks, initialCamera?: Camera | null, regionShading?: RegionShading) {
     this.canvas = canvas;
+    this.regions = new RegionLayer(regionShading);
     const ctx = canvas.getContext("2d");
     if (ctx === null) throw new Error("the 2d canvas is not available");
     this.ctx = ctx;

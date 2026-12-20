@@ -292,7 +292,7 @@ test("Plan practice again keeps the user's changes where they still apply, and a
               { url: LEETCODE, title: "LeetCode", origin: "found", offers: "Coding problems with its own judge.", checksAnswers: true, account: "sign_in", canRead: "no" },
               { url: "https://other.example/set", title: "Other set", origin: "found", offers: "More problems.", checksAnswers: false, account: "none", canRead: "unknown" },
             ],
-            recipes: [{ concept: "binary-search", recipe: recipe({ workspaces: ["paper"], checks: ["judge"] }) }, { concept: "two-pointers", recipe: recipe() }],
+            recipes: [{ concept: "binary-search", reuse: 1, recipe: recipe({ workspaces: ["paper"], checks: ["judge"] }) }, { concept: "two-pointers", reuse: 2, recipe: recipe() }],
           });
     },
   });
@@ -422,7 +422,7 @@ test("Practice is planned right after the tool finder ends, whatever the finder 
 // ---- The Practice settings -------------------------------------------------------------------------------------------------------
 
 test("the switches, the words and the links are kept; each change is logged and offers Plan practice again", async () => {
-  const r = await practiceRig({ step1: (n) => (n === 1 ? goodStep1() : goodStep1({ sources: [], recipes: [{ concept: "binary-search", recipe: recipe() }, { concept: "two-pointers", recipe: recipe() }], bank: [] })) });
+  const r = await practiceRig({ step1: (n) => (n === 1 ? goodStep1() : goodStep1({ sources: [], recipes: [{ concept: "binary-search", reuse: 1, recipe: recipe() }, { concept: "two-pointers", reuse: 2, recipe: recipe() }], bank: [] })) });
   try {
     await approved(r);
     assert.equal(subjectView(r).settings.changed, false);
@@ -825,7 +825,7 @@ test("concepts a refine adds get entries with no recipe, a proposed one from the
     {
       step2: (section, _n, prompt) => {
         const entries = [...prompt.matchAll(/^- ([a-z0-9-]+): .* \(a skill\)$/gm)].map((m) => m[1] as string);
-        return goodStep2(entries, Object.fromEntries(entries.filter((e) => e === "memoization").map((e) => [e, { recipe: recipe({ reason: "A typed answer fits a short idea like this." }) }])));
+        return goodStep2(entries, Object.fromEntries(entries.filter((e) => e === "memoization").map((e) => [e, { task: "Write the cache", recipe: recipe({ reason: "A typed answer fits a short idea like this." }) }])));
       },
     },
     { onConceptsAdded: true },

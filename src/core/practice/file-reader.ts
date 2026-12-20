@@ -147,9 +147,9 @@ export function fileReadShape(ctx: FileReadContext) {
   });
 }
 
-/** The file's pages, from its saved text; null when the file is not a PDF (its text has no page breaks). */
-export function pagesOfText(text: string): string[] | null {
-  if (!text.includes(PAGE_BREAK)) return null;
+/** A one-page PDF has no page break. Its original format still tells us there is a page to keep. */
+export function pagesOfText(text: string, pdf = false): string[] | null {
+  if (!pdf && !text.includes(PAGE_BREAK)) return null;
   return text.split(PAGE_BREAK).map((p) => p.trim());
 }
 
@@ -217,10 +217,10 @@ export interface ReadProblem extends FileProblem {
 }
 
 /** The answer's problems as the bank keeps them: the page of each is worked out here from where its words are in the whole file. */
-export function problemsOf(answer: FileReadAnswer, text: string): ReadProblem[] {
+export function problemsOf(answer: FileReadAnswer, text: string, pdf = false): ReadProblem[] {
   return answer.problems.map((p) => {
     const at = locateQuote(text, p.statement);
-    const page = at === null ? null : pageAt(text, at.start);
+    const page = at === null ? null : pageAt(text, at.start) ?? (pdf ? 1 : null);
     const ref: FileRef = { page, label: p.label?.trim() === "" ? null : (p.label?.trim() ?? null) };
     return {
       key: p.key,
@@ -258,7 +258,7 @@ export interface FileReadInput {
   subject: LearnerSubject;
   /** The course's concepts, every depth, in teaching order. */
   concepts: readonly CourseConcept[];
-  file: { name: string; title: string; text: string };
+  file: { name: string; title: string; text: string; pdf?: boolean };
   /** The bank problems that have no solution yet. */
   unsolved: readonly BankRow[];
   /** The solutions kept from earlier files, whose problems this file may hold. */
@@ -274,7 +274,7 @@ const KEPT_SHOWN = 400;
 export function fileReadPrompt(input: FileReadInput): string {
   const { subject, concepts, file, unsolved, part } = input;
   const kept = input.kept ?? [];
-  const pages = pagesOfText(file.text);
+  const pages = pagesOfText(file.text, file.pdf);
   const lines: string[] = [];
   lines.push(`Read the learner's file "${file.name}" (titled "${file.title}") for ${subject.name} (subject code ${subject.code}).`);
   lines.push(pages === null ? "It is not a PDF, so it has no pages: leave figurePage null." : `It is a PDF of ${pages.length} page${pages.length === 1 ? "" : "s"}.`);
@@ -300,7 +300,7 @@ export function fileReadPrompt(input: FileReadInput): string {
   if (part !== undefined && part.found.length > 0) lines.push("", "Problems of this file that earlier parts already gave (do not give them again):", ...part.found.map((t) => `- ${t}`));
   lines.push("", part === undefined ? "THE FILE'S TEXT" : `THE TEXT OF PART ${part.at}`);
   const text = part === undefined ? file.text : file.text.slice(part.part.from, part.part.to);
-  const shown = pagesOfText(text);
+  const shown = pagesOfText(text, file.pdf);
   if (shown === null) lines.push(text.trim());
   else shown.forEach((page, i) => lines.push(`=== Page ${(part?.part.pages?.from ?? 1) + i} ===`, page, ""));
   lines.push("", "Give the problems by calling the output tool.");
@@ -313,7 +313,7 @@ export interface FileReadDeps {
 
 /** Runs the call for one file, or for one part of a long file. A failed call comes back as it is; the caller shows it with a button that reads the file again, and never starts it again by itself. */
 export async function runFileRead(deps: FileReadDeps, input: FileReadInput): Promise<CallResult<FileReadAnswer>> {
-  const pages = pagesOfText(input.file.text);
+  const pages = pagesOfText(input.file.text, input.file.pdf);
   const result = await runModelCall(deps.call, {
     job: "problem_reader",
     system: FILE_SYSTEM,

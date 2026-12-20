@@ -22,6 +22,7 @@ import { FIGURE_LOOK_COLOURS, figureMarks, inLookColours, withoutFigures, type F
 import type { NoteDraft } from "../src/shared/notes.ts";
 import { FakeRunner } from "./helpers/fake-docker.ts";
 import { SVG, TIKZ, model, picture, rig } from "./helpers/figures-rig.ts";
+import { addSubject } from "./helpers/review-fixture.ts";
 import { PAGE_TEXT, goodNote } from "./helpers/librarian-fixture.ts";
 import { tempStudy, type TempStudy } from "./helpers/temp.ts";
 
@@ -695,6 +696,35 @@ test("a course's instructions for its figures reach the figure writer for that c
     r.figures.setCourseWords("cd", " ");
     assert.equal(r.figures.courseWords("cd"), "");
     assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM figure_words").get()?.["n"], 1);
+  } finally {
+    s.dispose();
+  }
+});
+
+test("a shared note and a Library note draw with general instructions, and a redraw follows the sole remaining holder", async () => {
+  const { s, notes } = await library();
+  try {
+    await notes.write({ draft: { ...draft("lib-01"), title: "Ranges", terms: ["ranges"] }, by: modelWriter({ model: "test", effort: "none" }), what: "Add lib-01", why: "A general note.", figures: FIGURES });
+    for (const code of ["cd", "zz"]) addSubject(s.db, code);
+    const place = s.db.prepare("INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES (?, ?, ?, 1, 'Ranges', 'Understand', 'r', '{}', 'existing', 'x')");
+    place.run("cd", "search", "cd-01");
+    place.run("zz", "search", "cd-01");
+    place.run("zz", "range", "lib-01");
+    const m = model((id) => picture(id));
+    const { figures } = rig(s, notes, m);
+    figures.setCourseWords("cd", "Use squares.");
+    figures.setCourseWords("zz", "Use triangles.");
+    figures.kick();
+    await figures.idle();
+    assert.deepEqual(m.looks.map((l) => l.figure).sort(), ["f1", "f1", "f2", "f2"]);
+    for (const q of m.query.seen) assert.doesNotMatch(q.prompt, /What the learner asks of every figure in this course/);
+
+    s.db.exec("UPDATE plan_concepts SET status = 'dropped' WHERE subject_code = 'cd'");
+    figures.redraw("cd-01", "f1", "");
+    await figures.idle();
+    const prompt = m.query.seen.at(-1)!.prompt;
+    assert.match(prompt, /Use triangles/);
+    assert.doesNotMatch(prompt, /Use squares/);
   } finally {
     s.dispose();
   }

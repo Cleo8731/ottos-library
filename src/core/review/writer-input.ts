@@ -13,13 +13,13 @@ import type { Note } from "../../shared/notes.ts";
 import { questionsOf, type Answers, type Lesson } from "../../shared/lesson.ts";
 import type { Depth } from "../../shared/courses.ts";
 import type { JustTaught, KeyMistake, LinkedShell, PastAssessment, PastQuestion, ReviewWriterInput, WriterNote } from "../../shared/review.ts";
-import { highestDepth, lensesOf, type Lens } from "../librarian/lenses.ts";
+import { lensesOf } from "../librarian/lenses.ts";
 import { shellView } from "../librarian/shells.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { summariesOfLinkedNotes } from "../options.ts";
 import { readClaims } from "../teach/claims-io.ts";
 import { lessonLearner, type LessonLearner } from "../teach/learner-context.ts";
-import { askedDepth, deepestTaught } from "../teach/taught.ts";
+import { reviewPlacement } from "./schedule.ts";
 import { describePastQuestion } from "./past.ts";
 import { noteSummary } from "./note-summary.ts";
 
@@ -41,8 +41,6 @@ export interface WriterInputExtras {
   keyMistake?: KeyMistake;
 }
 
-const DEPTH_WHEN_UNKNOWN: Depth = "Understand";
-
 /** A note read from the store as the writer gets it, or null when it has no claims file yet (it is not ready to study). */
 export function writerNote(deps: WriterInputDeps, note: Note): WriterNote | null {
   const claims = readClaims(deps.studyDir, note.id);
@@ -60,17 +58,12 @@ export function linkedIds(note: Note): string[] {
   return [...new Set(ids)].filter((id) => id !== note.id);
 }
 
-/** The concept's depth from the course plans: the highest any course that holds it gives it (SN-9); Understand for a note no plan holds. */
-function depthOf(lenses: readonly Lens[]): Depth {
-  return highestDepth(lenses.map((l) => l.depth)) ?? DEPTH_WHEN_UNKNOWN;
-}
-
 /**
  * The depth Review asks the concept at now: what its courses ask, never deeper than the learner knows (`askedDepth`). The question writer
  * is given it, and a waiting question written at another level is out of date (`freshness.ts`).
  */
-export function reviewDepthOf(db: StudyDb, noteId: string, lenses: readonly Lens[] = lensesOf(db, noteId)): Depth {
-  return askedDepth(depthOf(lenses), deepestTaught(db, noteId).get(noteId)?.depth ?? null);
+export function reviewDepthOf(db: StudyDb, noteId: string): Depth {
+  return reviewPlacement(db, noteId).depth;
 }
 
 /**
@@ -119,10 +112,11 @@ export function gatherWriterInput(deps: WriterInputDeps, noteId: string, extras:
   const history = extras.history ?? [];
   const lesson = finishedLesson(deps.db, noteId, history.length === 0);
   const learner = (deps.learner ?? ((): LessonLearner => lessonLearner(deps.db)))();
-  const lenses = lensesOf(deps.db, noteId);
+  const { depth, subjects } = reviewPlacement(deps.db, noteId);
+  const lenses = lensesOf(deps.db, noteId).filter((l) => subjects.includes(l.subject));
   return {
     concept,
-    depth: reviewDepthOf(deps.db, noteId, lenses),
+    depth,
     ...(lenses.length === 0 ? {} : { lenses: lenses.map((l) => ({ subject: l.subject, course: l.subjectName, depth: l.depth, depthReason: l.depthReason, whyHere: l.whyHere })) }),
     prerequisites,
     linkedFull,

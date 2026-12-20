@@ -327,12 +327,14 @@ export function lessonContextOf(input: ReviewWriterInput, sources: SourceAccess)
 export async function writeReviewQuestion(deps: CallDeps, input: ReviewWriterInput, sources: SourceAccess = { readSource: () => null }, figures?: TextFigures): Promise<WriteQuestionResult> {
   const ctx = lessonContextOf(input, sources);
   const refusals: string[][] = [];
-  const subject = input.lenses?.[0]?.subject ?? input.concept.id.slice(0, input.concept.id.indexOf("-"));
+  const noteId = input.concept.id;
+  // A figure is drawn with a course's instructions only for a note one course holds; a shared or general note gets the general ones.
+  const courses = (input.lenses ?? []).map((l) => l.subject);
+  const figureSubject = courses.length === 1 ? courses[0]! : courses.length === 0 && !noteId.startsWith("lib-") ? noteId.slice(0, noteId.indexOf("-")) : "";
   /** One writing of the question, with the figures it may use. */
   const write = async (choices: FigureChoices): Promise<WriteQuestionResult & { value?: WrittenQuestion }> => {
-    // Whether this call gets the code tool is looked at once, before it starts (RD-60).
-    // A general note (`lib-`) has no course in its id, so the course that places it first (or its id's prefix) decides.
-    const code = await openCodeTool(deps, subject, "review_writer");
+    // Whether this call gets the code tool is looked at once, before it starts (RD-60), from every course that holds the note.
+    const code = await openCodeTool(deps, [noteId], "review_writer");
     const result = await runModelCall(deps, {
       job: "review_writer",
       system: withCodeRules(REVIEW_WRITER_BRIEF, code),
@@ -356,7 +358,7 @@ export async function writeReviewQuestion(deps: CallDeps, input: ReviewWriterInp
     if (!done.ok || done.value === undefined) return done;
     const asked = figures.resolve(done.value.figures ?? [], marksIn([done.value.stem]));
     if (asked.length === 0) return done;
-    const text: KeptText = { subject, title: input.concept.title, about: QUESTION_FIGURE_ABOUT, text: questionFigureText(done.value) };
+    const text: KeptText = { subject: figureSubject, title: input.concept.title, about: QUESTION_FIGURE_ABOUT, text: questionFigureText(done.value) };
     const drawn = await figures.drawNow(text, asked);
     return drawn === null ? null : { ...done, figures: { text, figures: drawn } };
   };

@@ -8,7 +8,7 @@ import { fade, nameAlphas, typicalSpacing } from "../src/renderer/library/graph/
 import { createSimulation, layOut, seedPlaces, settle, type GraphDot } from "../src/renderer/library/graph/layout.ts";
 import { colorRegions, hexOfHsl, hslOf } from "../src/renderer/library/graph/region-colors.ts";
 import { RegionLayer } from "../src/renderer/library/graph/region-layer.ts";
-import { shadeRegions } from "../src/renderer/library/graph/region-shading.ts";
+import { shadeRegions, type ShadeImage } from "../src/renderer/library/graph/region-shading.ts";
 import { OTHER_NOTES, buildRegions, coreMembers, courseColourSlots, courseRegions, packCircles, regionSeeds, sectionAnchors, sharedNotes, type RegionModel } from "../src/renderer/library/graph/regions.ts";
 import { drawnGraphOf, graphOfNotes } from "../src/renderer/library/graph/derive.ts";
 import { readFileSync } from "node:fs";
@@ -266,6 +266,68 @@ test("the shading gives each region its own colour, leaves a seam where two meet
   assert.ok(right.b > 200 && right.r < 60 && right.a > 200, "the right region is blue and solid");
   assert.ok(gap.a < left.a * 0.6, "between them the shading thins out");
   assert.equal(image.pixels[3], 0, "the corner of the picture, far from any region, has no shading");
+});
+
+function pixelAt(image: ShadeImage, x: number, y: number) {
+  const column = Math.floor((x - image.minX) / image.cell);
+  const row = Math.floor((y - image.minY) / image.cell);
+  const i = (row * image.width + column) * 4;
+  return { red: image.pixels[i] as number, blue: image.pixels[i + 2] as number, alpha: image.pixels[i + 3] as number };
+}
+
+test("blended regions share colour in proportion to their clouds and leave no seam at equal strength", () => {
+  const red = { points: [{ x: 0, y: 0 }], color: "#ff0000" };
+  const blue = { points: [{ x: 36, y: 0 }], color: "#0000ff" };
+  const options = { mode: "blended", reach: 30, blur: 18, maxSide: 256 } as const;
+  const both = shadeRegions([red, blue], options)!;
+  const middle = pixelAt(both, 18, 0);
+  assert.ok(Math.abs(middle.red - 127.5) <= 1 && Math.abs(middle.blue - 127.5) <= 1);
+  const left = pixelAt(both, 6, 0);
+  const right = pixelAt(both, 30, 0);
+  assert.ok(left.red > left.blue && left.blue > 60, "even the weaker blue cloud contributes well inside the red");
+  assert.ok(right.blue > right.red && right.red > 60);
+  assert.deepEqual([left.alpha, middle.alpha, right.alpha], [255, 255, 255]);
+
+  // Across the soft edge even two faint clouds give exactly the opacity of the stronger one.
+  const redOnly = shadeRegions([red], options)!;
+  const blueOnly = shadeRegions([blue], options)!;
+  for (const x of [12, 18, 24]) {
+    const a = pixelAt(redOnly, x, 30).alpha;
+    const b = pixelAt(blueOnly, x, 30).alpha;
+    assert.ok(a > 0 && b > 0 && Math.max(a, b) < 255);
+    assert.equal(pixelAt(both, x, 30).alpha, Math.max(a, b));
+  }
+});
+
+test("a shared note colours both blended regions while section and course names stay over their own notes", () => {
+  const places = new Map([
+    ["a1", { x: 60, y: 60 }], ["a2", { x: 60, y: 78 }], ["a3", { x: 60, y: 240 }],
+    ["b1", { x: 540, y: 60 }], ["b2", { x: 540, y: 78 }], ["b3", { x: 540, y: 240 }],
+    ["both", { x: 300, y: 60 }],
+  ]);
+  const model = buildRegions([...places.keys()].map((id) => ({ id, subject: "x" })), {
+    a1: [place("a", "Alpha")], a2: [place("a", "Alpha")], a3: [place("a", "Beta")],
+    b1: [place("b", "Gamma")], b2: [place("b", "Gamma")], b3: [place("b", "Delta")],
+    both: [place("a", "Alpha"), place("b", "Gamma")],
+  });
+  const layer = new RegionLayer("blended");
+  const standard = new RegionLayer();
+  for (const view of [layer, standard]) {
+    view.setRegions(model, ["#ff0000", "#0000ff"]);
+    view.setDisplay(DEFAULT_SETTINGS, 40);
+  }
+  // The shared note is far enough from both groups that only its own discs can colour this pixel.
+  assert.equal(pixelAt(standard.shade(places)!, 300, 60).alpha, 0);
+  const blended = layer.shade(places)!;
+  const shared = pixelAt(blended, 300, 60);
+  assert.ok(shared.alpha > 0 && shared.red > 100 && shared.blue > 100);
+  assert.equal(shared.alpha, pixelAt(blended, 60, 240).alpha, "two sections give the shared note the same strength as one gives a lone note");
+
+  const ctx = { save() {}, restore() {}, measureText: (t: string) => ({ width: t.length * 7 }), strokeText() {}, fillText() {} } as unknown as CanvasRenderingContext2D;
+  layer.measure([...places.values()]);
+  layer.drawNames(ctx, { x: 0, y: 0, k: 1 }, { width: 600, height: 300 }, "sans-serif", "#ffffff", places);
+  const centres = new Map(layer.nameBoxes().map((box) => [box.key, (box.minX + box.maxX) / 2]));
+  assert.deepEqual([centres.get("a/Alpha"), centres.get("a"), centres.get("b/Gamma"), centres.get("b")], [60, 60, 540, 540]);
 });
 
 test("the names are found where they were drawn, a click on one gives its region's box, and they follow the settings", () => {

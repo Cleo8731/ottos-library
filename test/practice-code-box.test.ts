@@ -18,7 +18,7 @@ import { workOf } from "../src/core/practice/work.ts";
 import type { CodeParts } from "../src/shared/practice-lists.ts";
 import type { ResultView } from "../src/shared/practice-item.ts";
 import { FakeRunner, type Reply } from "./helpers/fake-docker.ts";
-import { assessmentTurn, goodItem, goodVerdict, writtenRig, type Answer, type PracticeRig } from "./helpers/practice-fixture.ts";
+import { assessmentTurn, goodItem, goodVerdict, writtenRig, type Answer, type Behaviour, type PracticeRig } from "./helpers/practice-fixture.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
 type Component<P> = (props: P) => import("react").ReactElement | null;
@@ -104,10 +104,11 @@ interface Made {
 }
 
 /** A course with Two pointers' waiting item made a code box item with the given checks, a doing object that has the fake box, and a fake judge. */
-async function made(checks: ("tests" | "judge")[] = ["tests"], judge: (n: number) => Answer | "limit" = () => goodVerdict({ yours: { time: "O(n)", space: "O(1)" } })): Promise<Made> {
+async function made(checks: ("tests" | "judge")[] = ["tests"], judge: (n: number) => Answer | "limit" = () => goodVerdict({ yours: { time: "O(n)", space: "O(1)" } }), contest?: Behaviour["contest"]): Promise<Made> {
   const judged = { prompts: [] as string[] };
   const probes: string[] = [];
   const r = await writtenRig({
+    ...(contest ? { contest } : {}),
     judge: (n, prompt) => {
       judged.prompts.push(prompt);
       return judge(n);
@@ -234,7 +235,7 @@ test("Submit with a failed test is not yet at once from the results, with no jud
     assert.deepEqual(kept.results.find((t) => t.id === "h1"), { id: "h1", name: "A sum read from data.csv.", hidden: true, reported: true, passed: false, expected: "30", got: "31" });
     // The result screen: the failed hidden test by its kind of case; no expected value and no result of a hidden test.
     const view = resultView(db(m.r), attempt.id)!;
-    assert.deepEqual([view.headline, view.countedAs, view.codeRead, view.canContest, view.conversation.label, view.conversation.first], ["Not yet", "miss", false, false, "Find what went wrong", true]);
+    assert.deepEqual([view.headline, view.countedAs, view.codeRead, view.canContest, view.conversation.label, view.conversation.first], ["Not yet", "miss", false, true, "Find what went wrong", true]);
     // The code handed in is shown as code in its language, beside the reference.
     assert.deepEqual([view.typed, view.words], [{ text: "WRONG", as: "code", language: "python" }, null]);
     assert.match(view.detail ?? "", /3 of 4 tests passed/);
@@ -244,6 +245,32 @@ test("Submit with a failed test is not yet at once from the results, with no jud
     assert.deepEqual(view.tests?.tests.filter((t) => !t.hidden).map((t) => [t.id, t.expected, t.got]), [["e1", "1", "1"], ["e2", "1", "1"]]);
     // It shows as a miss with two clean passes a rung owed, as every miss does (PD-11).
     assert.deepEqual(entry(m.r, "two-pointers").twoPass, { upTo: 1, passes: {} });
+  } finally {
+    m.r.dispose();
+  }
+});
+
+test("a failed test can be overturned only for a fault in the problem, with the original run kept", async () => {
+  const prompts: string[] = [];
+  const m = await made(["tests"], undefined, (n, prompt) => {
+    prompts.push(prompt);
+    return { decision: "change", reason: "The total includes the last row.", passes: true, slower: false, verdicts: [], faultyProblem: n === 1 ? null : "The test left out the last row." };
+  });
+  try {
+    m.d.saveWork(m.itemId, { code: "WRONG" });
+    assert.ok((await m.d.submit(m.itemId)).ok);
+    const dbHere = db(m.r);
+    const before = attemptsOf(dbHere, entry(m.r, "two-pointers").id)[0]!;
+    const result = await m.d.contest(before.id, "The last row also counts.");
+    assert.equal(result.ok && result.outcome, "changed");
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0]!, /FAILED.*30.*31/);
+    assert.ok(prompts[0]!.includes(CODE_PARTS.testProgram));
+    const after = attemptsOf(dbHere, before.entryId)[0]!;
+    assert.equal(after.countedAs, "pass");
+    assert.deepEqual(after.original, before.original);
+    assert.deepEqual(after.tests, before.tests);
+    await m.r.writer.idle();
   } finally {
     m.r.dispose();
   }
@@ -290,7 +317,7 @@ test("every test passing with a slower approach than the reference is not a pass
     const view = resultView(db(m.r), attempt.id)!;
     assert.deepEqual([view.hideReference, view.costs?.slower, view.costs?.reference?.time, view.costs?.yours?.time, view.tests?.allPassed], [true, true, "O(n)", "O(n^2)", true]);
     assert.match(view.detail ?? "", /Every test passed, but a faster approach exists/);
-    assert.equal(view.canContest, true, "the approach was a judge's reading, so it may be contested; a failed test may not");
+    assert.equal(view.canContest, true, "the approach was a judge's reading, so it may be contested");
   } finally {
     m.r.dispose();
   }
@@ -412,6 +439,7 @@ test("the test results show every example test with what was expected and what c
     const screen = rendering.html(createElement(ResultScreen as never, { result: view, onNext: () => undefined, onBack: () => undefined, onChange: () => undefined, onConversation: () => undefined }));
     assert.match(screen, /Try again/);
     assert.match(screen, /Find what went wrong/);
+    assert.match(screen, /Contest this verdict/);
     assert.doesNotMatch(screen, /read, not run/);
   } finally {
     m.r.dispose();

@@ -20,7 +20,6 @@ import { learnerContext } from "../learner.ts";
 import { planRow } from "../librarian/state.ts";
 import { materialRows, usesInForce } from "../materials/uses.ts";
 import { renderPages } from "../sources/render-pages.ts";
-import { normaliseSpace } from "../sources/quote.ts";
 import { SourceStore } from "../sources/store.ts";
 import { mayRead } from "../../shared/materials.ts";
 import type { PracticeResult } from "../../shared/practice.ts";
@@ -140,8 +139,8 @@ export class PracticeFiles {
         const id = insertFileSource(db, subject, { fileId: record.id, fileName: record.fileName ?? record.title, title: record.title }, this.clock);
         setFileTicked(db, subject, id, now.includes("problems"));
         logEvent(db, "practice_file_taken", { subject, source: record.id, file: record.fileName ?? record.title }, this.clock);
-      } else if (!serves && row.status === "waiting" && !this.queued.has(row.id)) {
-        db.prepare("DELETE FROM practice_sources WHERE id = ? AND kind = 'file'").run(row.id);
+      } else if (!serves && row.status === "waiting" && row.readParts === 0 && !this.queued.has(row.id)) {
+        db.prepare("DELETE FROM practice_files WHERE source_id = ? AND subject_code = ?").run(row.id, subject);
       } else {
         setFileTicked(db, subject, row.id, now.includes("problems"));
       }
@@ -173,17 +172,26 @@ export class PracticeFiles {
     const row = fileSourceById(db, subject, rowId);
     if (row === null) return;
     try {
+      if (!mayRead(usesInForce(materialRows(db, subject).get(row.fileId) ?? null), "problems")) {
+        const other = db.prepare("SELECT subject_code FROM practice_files WHERE source_id = ?").all(rowId)
+          .map((f) => String(f.subject_code)).find((code) => mayRead(usesInForce(materialRows(db, code).get(row.fileId) ?? null), "problems"));
+        if (other) return this.readFile(other, rowId);
+        if (row.readParts === 0) db.prepare("DELETE FROM practice_files WHERE source_id = ?").run(rowId);
+        else setFileStatus(db, rowId, { status: "failed", note: "Reading stopped when this file was marked as not used." }, this.clock);
+        return;
+      }
       setFileStatus(db, rowId, { status: "reading" }, this.clock);
       this.changed();
       const info = learnerContext(db)?.subjects.find((s) => s.code === subject);
       const text = this.store.text(row.fileId);
       if (info === undefined || text === null) throw new Error(info === undefined ? `no subject ${subject}` : `the saved file ${row.fileId} is gone`);
+      const pdf = this.store.record(row.fileId, subject)?.contentType === "application/pdf";
       const parts = partsOf(text);
       const long = parts.length > 1;
       let found = 0;
       let solutions = 0;
       let missing = 0;
-      for (let i = Math.min(row.readParts, parts.length - 1); i < parts.length; i++) {
+      for (let i = row.readParts; i < parts.length; i++) {
         if (long) {
           this.parts.set(rowId, { at: i + 1, of: parts.length });
           this.changed();
@@ -195,7 +203,7 @@ export class PracticeFiles {
           {
             subject: info,
             concepts: courseConcepts(db, subject),
-            file: { name: row.fileName, title: row.title, text },
+            file: { name: row.fileName, title: row.title, text, pdf },
             unsolved: unsolvedProblems(db, subject),
             kept,
             ...(long ? { part: { at: i + 1, of: parts.length, part: parts[i] as (typeof parts)[number], found: have.map((b) => b.title) } } : {}),
@@ -208,8 +216,8 @@ export class PracticeFiles {
           return;
         }
         // A part starts a little before the end of the part before it, so a problem may come twice: the second copy is left out.
-        const known = new Set(have.map((b) => normaliseSpace(b.statement ?? "")));
-        const fresh: ReadProblem[] = problemsOf(result.value, text).filter((p) => !known.has(normaliseSpace(p.statement)));
+        const known = new Set(have.map((b) => b.statement));
+        const fresh: ReadProblem[] = problemsOf(result.value, text, pdf).filter((p) => !known.has(p.statement));
         db.exec("BEGIN");
         let saved: BankRow[];
         try {

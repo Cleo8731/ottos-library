@@ -26,7 +26,7 @@ export interface ConceptInfo {
   title: string;
   /** The code of the course that stands for the note: the first that places it; while the note is scheduled, the one that sets its target. */
   subject: string;
-  /** The codes of every course that holds the note (rows not dropped), the earliest place first; the note's id prefix when no plan holds it. */
+  /** The courses asking for the note, earliest place first. Only notes without plan entries use the id prefix. */
   subjects: string[];
   /** The plan's key for the note in each course that holds it, by course code; a goal that covers only part of a course ticks concepts by this key (PD-41). */
   keys: Record<string, string>;
@@ -40,38 +40,46 @@ export interface ConceptInfo {
 }
 
 /**
- * The started concepts with their courses and depth. A note held by several courses has one record: every course that holds
- * it (rows not dropped; a note every course dropped keeps its dropped rows), and the highest depth among them (SN-9), kept to what the
- * learner knows. A concept with no plan entry takes its subject from its id's prefix and Understand as its depth.
+ * Review merges only courses that still ask for the note, up to the depth the learner knows (SN-9).
+ * Keep the prefix and Understand fallback for a note without any plan entry. Dropped and Off rows
+ * count as entries, so they cannot bring the note back through that fallback.
  */
 export function loadConceptInfos(db: StudyDb, only?: string): Map<string, ConceptInfo> {
-  const ranks = planRanks(db);
+  return conceptInfos(db, only, planRanks(db));
+}
+
+/** The writer and its freshness check need the same depth and courses without ranking the whole Library per question. */
+export function reviewPlacement(db: StudyDb, noteId: string): Pick<ConceptInfo, "depth" | "subjects"> {
+  return conceptInfos(db, noteId).get(noteId)!;
+}
+
+function conceptInfos(db: StudyDb, only: string | undefined, ranks?: Map<string, number>): Map<string, ConceptInfo> {
   const taught = deepestTaught(db, only);
   const rows = db
     .prepare(
-      `SELECT cs.note_id AS note_id, pc.subject_code AS subject, pc.key AS key, pc.depth AS depth, pc.title AS title, pc.status AS status
+      `SELECT cs.note_id, pc.subject_code AS subject, pc.key, pc.depth, pc.title, pc.status, s.priority
        FROM ${only === undefined ? "concept_starts" : "(SELECT ? AS note_id)"} cs LEFT JOIN plan_concepts pc ON pc.note_id = cs.note_id
        LEFT JOIN subjects s ON s.code = pc.subject_code
        ORDER BY cs.note_id, pc.position, s.position`,
     )
-    .all(...(only === undefined ? [] : [only])) as { note_id: string; subject: string | null; key: string | null; depth: Depth | null; title: string | null; status: string | null }[];
+    .all(...(only === undefined ? [] : [only])) as { note_id: string; subject: string | null; key: string | null; depth: Depth | null; title: string | null; status: string | null; priority: Priority | null }[];
   const byNote = new Map<string, typeof rows>();
   for (const r of rows) byNote.set(r.note_id, [...(byNote.get(r.note_id) ?? []), r]);
   return new Map(
     [...byNote].map(([noteId, all]) => {
-      const held = all.filter((r) => r.subject !== null);
-      const live = held.filter((r) => r.status !== "dropped");
-      const used = live.length > 0 ? live : held;
+      const unplanned = all[0]!.subject === null;
+      const used = all.filter((r) => r.subject !== null && r.status !== "dropped" && r.priority !== "off");
       const prefix = noteId.replace(/-\d+$/, "");
-      const subjects = [...new Set(used.map((r) => r.subject as string))];
+      const subjects = unplanned ? [prefix] : used.map((r) => r.subject as string);
+      const depth = highestDepth(used.map((r) => r.depth as Depth)) ?? (unplanned ? "Understand" : "Reference");
       const info: ConceptInfo = {
         noteId,
-        title: used[0]?.title ?? noteId,
+        title: used[0]?.title ?? all[0]?.title ?? noteId,
         subject: subjects[0] ?? prefix,
-        subjects: subjects.length > 0 ? subjects : [prefix],
-        keys: Object.fromEntries(used.flatMap((r) => (r.subject === null || r.key === null ? [] : [[r.subject, r.key] as const]))),
-        depth: askedDepth(highestDepth(used.flatMap((r) => (r.depth === null ? [] : [r.depth]))) ?? "Understand", taught.get(noteId)?.depth ?? null),
-        teachingRank: ranks.get(noteId) ?? Number.POSITIVE_INFINITY,
+        subjects,
+        keys: Object.fromEntries(used.map((r) => [r.subject, r.key])),
+        depth: askedDepth(depth, taught.get(noteId)?.depth ?? null),
+        teachingRank: ranks?.get(noteId) ?? Number.POSITIVE_INFINITY,
       };
       return [noteId, info];
     }),

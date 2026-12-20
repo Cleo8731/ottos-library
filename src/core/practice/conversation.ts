@@ -31,8 +31,8 @@ import { attemptById, itemById, withdrawWaiting, type AttemptRow } from "./items
 import { topRung } from "./ladder.ts";
 import { latestChange } from "./regrades.ts";
 import { applyLadderStep, backToRungAt, isListed, PracticeRefused } from "./rules.ts";
-import { entriesOf, entryById, entryByKey, rungsOf, type EntryRow } from "./store.ts";
-import { weakById, type NamedWeak } from "./weak.ts";
+import { entryById, entryByKey, rungsOf, type EntryRow } from "./store.ts";
+import { namedSkill, weakCandidates, weakById, type NamedWeak } from "./weak.ts";
 import { workOf } from "./work.ts";
 import type { PracticeWriter } from "./writer-queue.ts";
 
@@ -41,13 +41,6 @@ const LABEL: Record<ConversationRow["label"], ConversationLabel> = { find: "Find
 const RUNG_LINE: Record<string, string> = { plain: "plain", varied: "varied", harder: "harder", disguised: "disguised", mixed: "mixed" };
 
 // ---- What a conversation is about -------------------------------------------------------------------------------
-
-/** The skills of an entry's ladder rung kinds, as the assessment may name them weak: the skills before the entry (a capstone: every skill of its subject). */
-function earlierSkills(db: StudyDb, entry: EntryRow): { key: string; title: string; rungs: string[] }[] {
-  return entriesOf(db, entry.subject ?? "")
-    .filter((e) => e.kind === "skill" && e.id !== entry.id && (entry.kind === "capstone" || e.position < entry.position))
-    .map((e) => ({ key: e.key, title: e.title, rungs: rungsOf(db, e.sameAs ?? e.id).map((r) => r.kind) }));
-}
 
 /** The concepts an entry is about: a skill's own, or the skills a capstone needs (the ones with notes). */
 function conceptsOf(db: StudyDb, entry: EntryRow): { noteId: string; title: string }[] {
@@ -65,7 +58,7 @@ const percent = (score: number): string => `${Math.round(score * 100)}%`;
 const rungWords = (kinds: readonly string[]): string => kinds.map((k, i) => `${i + 1} ${RUNG_LINE[k] ?? k}`).join(", ");
 
 /** Everything the Teacher is told about the item, laid out in sections (PD-30). */
-export function itemSections(db: StudyDb, conv: ConversationRow, attempt: AttemptRow): string[] {
+export function itemSections(db: StudyDb, conv: ConversationRow, attempt: AttemptRow, notes?: NoteStore): string[] {
   const item = itemById(db, attempt.itemId);
   const itemEntry = item === null ? null : entryById(db, item.entryId);
   const entry = entryById(db, conv.entryId);
@@ -149,22 +142,23 @@ export function itemSections(db: StudyDb, conv: ConversationRow, attempt: Attemp
   } else {
     parts.push(`The learner is CLIMBING it and stands on rung ${entry.rung} of ${top}. Choose stay, step_down (to a rung from 1 to ${Math.max(1, entry.rung - 1)}${entry.rung <= 1 ? ", which does not exist: they are on the first rung, so step_down is not possible" : ""}) or earlier_skill.`);
   }
-  const skills = earlierSkills(db, entry);
+  const skills = weakCandidates(db, entry.subject ?? "", entry, notes, true);
   parts.push(skills.length === 0 ? "No earlier skill can be named: leave skills empty and do not choose earlier_skill." : "EARLIER SKILLS THE ASSESSMENT MAY NAME (key: name; its rungs)", ...skills.map((s) => `- ${s.key}: ${s.title}; ${s.rungs.length === 0 ? "rung 1 (its ladder is not planned yet)" : rungWords(s.rungs)}`));
   return parts;
 }
 
 /** The facts of a conversation (the PracticeSource the probe asks for); null when what it is about is gone. */
-function factsOf(db: StudyDb, studyDir: string, sessionId: number): PracticeFacts | null {
+function factsOf(db: StudyDb, studyDir: string, sessionId: number, notes: NoteStore): PracticeFacts | null {
   const conv = conversationBySession(db, sessionId);
   const attempt = conv === null ? null : attemptById(db, conv.attemptId);
   const entry = conv === null ? null : entryById(db, conv.entryId);
   if (conv === null || attempt === null || entry === null) return null;
   const top = topRung(rungsOf(db, entry.id));
   return {
+    subject: entry.subject ?? "",
     concepts: conceptsOf(db, entry),
-    sections: itemSections(db, conv, attempt),
-    ladder: { phase: entry.phase, rung: entry.phase === "mastered" ? top : entry.rung, rungKinds: rungsOf(db, entry.id).map((r) => r.kind), skills: earlierSkills(db, entry) },
+    sections: itemSections(db, conv, attempt, notes),
+    ladder: { phase: entry.phase, rung: entry.phase === "mastered" ? top : entry.rung, rungKinds: rungsOf(db, entry.id).map((r) => r.kind), skills: weakCandidates(db, entry.subject ?? "", entry, notes, true) },
     attachments: async () => {
       const item = itemById(db, attempt.itemId);
       return [...(item === null ? [] : await figureAttachments(db, studyDir, item)), ...(await workAttachments(studyDir, workOf(db, attempt.itemId), item === null ? "a screenshot" : pictureNoun(item.content.workspace)))];
@@ -201,7 +195,7 @@ export class PracticeConversations {
     this.o = options;
     this.clock = options.clock ?? systemClock;
     const source: PracticeSource = {
-      facts: (sessionId) => factsOf(options.db, options.studyDir, sessionId),
+      facts: (sessionId) => factsOf(options.db, options.studyDir, sessionId, options.notes),
       keepStep: (sessionId, step) => keepStepOf(options.db, sessionId, step),
       assessed: (sessionId) => this.applyStep(sessionId),
     };
@@ -283,7 +277,7 @@ export class PracticeConversations {
     if (run !== undefined) now = run.failure === null ? { state: "writing", text: run.text } : { state: "stopped", notice: `${run.failure} Your conversation is saved.` };
     else now = turns.at(-1)?.reply === null ? { state: "reply" } : { state: "paused" };
     const conversation: ConversationView = {
-      ticked: factsOf(db, this.o.studyDir, conv.sessionId)?.concepts.map((c) => ({ noteId: c.noteId, title: c.title, note: "" })) ?? [],
+      ticked: factsOf(db, this.o.studyDir, conv.sessionId, this.o.notes)?.concepts.map((c) => ({ noteId: c.noteId, title: c.title, note: "" })) ?? [],
       turns: turns.map(turnView),
       now,
       intro: conv.label === "teach" ? `You gave up on a problem about ${title}, so the Teacher starts from how you would go about it, and then teaches it.` : `You asked what went wrong on a problem about ${title}. The Teacher talks it through with you, finds the cause, and then teaches it.`,
@@ -383,7 +377,7 @@ export class PracticeConversations {
     const step = conv.step;
     const top = topRung(rungsOf(db, entry.id));
     const weak = (step?.skills ?? []).flatMap((s) => {
-      const skill = entryByKey(db, entry.subject ?? "", s.skill);
+      const skill = namedSkill(db, entry.subject ?? "", s.skill);
       return skill === null ? [] : [{ title: skill.title, why: s.why, listed: isListed(skill) }];
     });
     return {

@@ -220,9 +220,9 @@ function todayOf(s: PracticeScheduleView): Today {
   if (s.state === "failed" && !s.replanning && s.days.length === 0) return line("This schedule could not be planned. Open it to plan again.", { warn: true });
   const p = s.todayProgress;
   const topics = s.days[0]?.topics ?? [];
-  // Nothing next while some of it will not fit means the minutes a day are too few for what is left, not that the schedule is done.
-  if (s.next === null && s.wontFit.length > 0) return line(`What is left does not fit in ${s.minutesPerDay ?? 0} minutes a day. Open the schedule to give it more.`, { warn: true });
-  if (p === null || topics.length === 0) return line(s.next === null ? "Everything on this schedule is done." : "Nothing is planned for today.");
+  if (s.wontFit.length > 0 && s.unreachable.includes(s.level)) return line(`Some work cannot fit before ${dayName(s.dueDate)}.`, { warn: true });
+  if (s.next === null && s.wontFit.length > 0) return line(`What is left does not fit in ${s.minutesPerDay ?? 0} minutes a day.`, { warn: true });
+  if (p === null || topics.length === 0) return line(s.next === null && s.waitingForClass.length === 0 ? "Everything on this schedule is done." : "Nothing is planned for today.");
   const share = s.todayDone ? 1 : Math.min(p.minutesDone / p.minutes, 1);
   // 100% only once today's list is done: a rung's share of a skill's minutes is an estimate, and rounding up should not finish the day.
   const percent = s.todayDone ? 100 : Math.min(Math.round(share * 100), 99);

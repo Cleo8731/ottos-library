@@ -14,12 +14,14 @@ import { CHANNELS } from "../shared/api.ts";
 import { deriveGraph, isNoteId, type LibraryGraph, type Note, type SearchHit } from "../shared/notes.ts";
 
 export function registerNotesBridge(db: StudyDb, notes: NoteStore): void {
+  const blendedRegions = process.env["OTTO_BLENDED_REGIONS"] === "1";
   ipcMain.handle(CHANNELS.getLibraryGraph, (): LibraryGraph => {
     const { notes: found, unreadable } = notes.scan();
     return {
       graph: deriveGraph(found, shellNotes(db, new Set(found.map((n) => n.id)))),
       recall: recallStates(db, found.map((n) => n.id), new Date()),
       placements: notePlacements(db),
+      blendedRegions,
       unreadable: unreadable.map((u) => u.file),
     };
   });

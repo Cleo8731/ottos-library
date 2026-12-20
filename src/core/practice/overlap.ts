@@ -1,20 +1,19 @@
-// One course key per Apply concept, one history per confirmed performance (the user, 2026-12-19).
-// The planners compare demands. Only the user's yes can put two courses on the same ladder.
+// A task is chosen from the skills on this note. Work on linked notes is
+// evidence for a starting suggestion only.
 import type { StudyDb } from "../db.ts";
-import type { ItemSpec, PracticeEdits, PracticePlanAnswer, Recipe } from "../../shared/practice.ts";
-import { clearWriteFailure, withdrawUnstarted } from "./items.ts";
+import type { ItemSpec } from "../../shared/practice.ts";
+import type { NoteStore } from "../notes/store.ts";
 import { EFFECTIVE_COUNTED_AS } from "./regrades.ts";
-import { untouched } from "./start.ts";
-import { allEntries, courseNames, deleteRungs, entryById, localEntry, rungsOf, type CourseConcept, type EntryRow } from "./store.ts";
+import { allEntries, courseNames, fullLadder, type CourseConcept, type EntryRow } from "./store.ts";
 
 /** Use the problem as it was attempted. A later ladder may put a different demand at the same number. */
 function evidence(db: StudyDb, entry: EntryRow, course: string) {
-  const summary = db.prepare("SELECT summary FROM practice_bank WHERE subject_code = ? AND key = ?");
+  const summary = db.prepare("SELECT summary FROM practice_bank WHERE key = ?");
   const demand = (i: ItemSpec) => ({
-    task: i.like ?? i.name ?? (i.bank ? summary.get(entry.subject, i.bank)?.summary : null),
+    task: i.like ?? i.name ?? (i.bank ? summary.get(i.bank)?.summary : null),
     insight: i.insight, workspace: i.workspace, checks: i.checks,
   });
-  const ladder = rungsOf(db, entry.id).map((r) => ({
+  const ladder = fullLadder(db, entry.id).map((r) => ({
     rung: r.number,
     kind: r.kind,
     demands: r.items.map(demand),
@@ -30,80 +29,57 @@ function evidence(db: StudyDb, entry: EntryRow, course: string) {
     AND NOT EXISTS (SELECT 1 FROM practice_attempts a WHERE a.entry_id = w.entry_id AND a.finished_at > w.found_at AND a.counted_as <> 'nothing')
     ORDER BY id`).all(entry.id);
   const idea = db.prepare("SELECT json_extract(entry, '$.idea') AS idea FROM plan_concepts WHERE subject_code = ? AND key = ?").get(entry.subject, entry.key)?.idea;
-  return { entry: entry.id, course, skill: entry.title, idea, performance: entry.performance, recipe: entry.recipe, revision: entry.ladderRevision, ladder, phase: entry.phase, rung: entry.rung, results, weak };
+  return { entry: entry.id, course, skill: entry.title, idea, task: entry.task, recipe: entry.recipe, revision: entry.ladderRevision, ladder, phase: entry.phase, rung: entry.rung, results, weak };
 }
 
 export type SkillEvidence = ReturnType<typeof evidence>;
 
-/** The other performances on each of this course's Apply notes, once per history even if several courses already use it. */
-export function otherSkills(db: StudyDb, subject: string, concepts: readonly CourseConcept[]): Map<string, SkillEvidence[]> {
-  const keys = new Map(concepts.filter((c) => c.depth === "Apply").map((c) => [c.noteId, c.key]));
-  const names = new Map((db.prepare("SELECT code, name FROM subjects").all() as { code: string; name: string }[]).map((s) => [s.code, s.name]));
+/** Only candidates on this concept's own note, including on a replan. */
+export function otherSkills(db: StudyDb, subject: string, concepts: readonly CourseConcept[]) {
+  const skills = allEntries(db, true);
+  const out = new Map<string, SkillOption[]>();
+  for (const c of concepts) {
+    if (c.depth !== "Apply") continue;
+    const options = skills.filter((e) => e.noteId === c.noteId && e.kind === "skill" && e.task !== null).map((e) => ({
+      entry: e.id, task: e.task!, recipe: e.recipe, ladder: fullLadder(db, e.id), phase: e.phase, rung: e.rung,
+      current: e.courses.some((h) => h.subject === subject && h.key === c.key),
+      holders: e.courses.flatMap((h) => h.subject ?? []),
+    }));
+    if (options.length) out.set(c.key, options);
+  }
+  return out;
+}
+
+export interface SkillOption {
+  entry: number;
+  task: string;
+  recipe: EntryRow["recipe"];
+  ladder: ReturnType<typeof fullLadder>;
+  phase: EntryRow["phase"];
+  rung: number;
+  current: boolean;
+  holders: string[];
+}
+
+export function linkedNotes(db: StudyDb, noteId: string, notes?: NoteStore): Set<string> {
+  const note = notes?.read(noteId);
+  if (note) return new Set([...note.prerequisites, ...note.followsFrom.flatMap((f) => f.premises), ...(note.kindOf ? [note.kindOf] : [])]);
+  // A plan can have a section ladder before its note is written.
+  const rows = db.prepare(`SELECT p.note_id FROM plan_concepts c, json_each(c.entry, '$.prerequisites') k
+    JOIN plan_concepts p ON p.subject_code = c.subject_code AND p.key = k.value WHERE c.note_id = ?`).all(noteId);
+  return new Set(rows.map((r) => String(r.note_id)));
+}
+
+export function relatedSkills(db: StudyDb, entries: readonly EntryRow[], notes?: NoteStore): Map<string, SkillEvidence[]> {
   const out = new Map<string, SkillEvidence[]>();
-  for (const e of allEntries(db)) {
-    if (e.kind !== "skill" || e.subject === subject || e.noteId === null) continue;
-    const key = keys.get(e.noteId);
-    if (key === undefined) continue;
-    const peers = out.get(key) ?? [];
-    peers.push(evidence(db, e, courseNames(e, names)));
-    out.set(key, peers);
-  }
-  return out;
-}
-
-export function relatedSkills(db: StudyDb, entries: readonly EntryRow[]): Map<string, SkillEvidence> {
-  const out = new Map<string, SkillEvidence>();
+  const skills = allEntries(db, true);
+  const names = new Map(db.prepare("SELECT code, name FROM subjects").all().map((s) => [String(s.code), String(s.name)]));
   for (const e of entries) {
-    if (e.relatedTo === null) continue;
-    const other = entryById(db, e.relatedTo);
-    const work = other?.sameAs == null ? other : entryById(db, other.sameAs);
-    if (work === null || work.noteId !== e.noteId || work.id === e.id || work.subject === null) continue;
-    const course = db.prepare("SELECT name FROM subjects WHERE code = ?").get(work.subject);
-    out.set(e.key, evidence(db, work, String(course?.name ?? work.subject)));
+    if (e.noteId === null) continue;
+    const linked = linkedNotes(db, e.noteId, notes).add(e.noteId);
+    const work = skills.filter((p) => p.id !== e.id && p.noteId !== null && linked.has(p.noteId))
+      .map((p) => evidence(db, p, courseNames(p, names))).filter((p) => p.results.length);
+    if (work.length) out.set(e.key, work);
   }
   return out;
-}
-
-export function compatibleLanguage(a: Recipe, b: Recipe | null): boolean {
-  return b === null || a.codeLanguage === b.codeLanguage;
-}
-
-/** A learner's work, including an unfinished item or an outstanding finding, stays with its original id. */
-function canFollow(db: StudyDb, e: EntryRow): boolean {
-  return untouched(db, e)
-    && !db.prepare("SELECT 1 FROM practice_weak WHERE entry_id = ? LIMIT 1").get(e.id)
-    && !db.prepare("SELECT 1 FROM practice_entries WHERE same_as = ? LIMIT 1").get(e.id);
-}
-
-export interface Match {
-  other: EntryRow;
-  course: string;
-  blocked: boolean;
-  share: boolean;
-  /** A replan can find the only history in the course being planned. In that case keep it there. */
-  reverse: boolean;
-}
-
-/** Read again at approval. Attempts can have arrived while the plan was open, or the proposed entry could itself have joined. */
-export function proposedMatch(db: StudyDb, subject: string, concept: CourseConcept, plan: PracticePlanAnswer, edits: PracticeEdits): Match | null {
-  const proposal = plan.recipes.find((r) => r.concept === concept.key);
-  const match = proposal?.match;
-  if (proposal === undefined || match?.kind !== "same" || match.entry === null) return null;
-  const other = entryById(db, match.entry);
-  if (other === null || other.kind !== "skill" || other.subject === subject || other.noteId !== concept.noteId || other.subject === null || other.sameAs !== null) return null;
-  const local = localEntry(db, subject, concept.key);
-  const reverse = local !== null && local.sameAs === null && !canFollow(db, local);
-  const blocked = (reverse && (!canFollow(db, other) || !compatibleLanguage(proposal.recipe, local.recipe)))
-    || !compatibleLanguage(proposal.recipe, other.recipe);
-  const course = db.prepare("SELECT name FROM subjects WHERE code = ?").get(other.subject);
-  return { other, course: String(course?.name ?? other.subject), blocked, reverse, share: !blocked && edits.separate?.[concept.key] !== other.id };
-}
-
-/** A follower keeps its course's recipe in case the learner later chooses separate practice. It owns no work. */
-export function follow(db: StudyDb, id: number, owner: number | null): void {
-  withdrawUnstarted(db, id, "its course changed which progress it uses");
-  deleteRungs(db, id);
-  clearWriteFailure(db, id);
-  db.prepare(`UPDATE practice_entries SET same_as = ?, related_to = NULL, phase = 'new', rung = 1, joined_new_day = NULL,
-              start_planned = NULL, start_reason = NULL, start_chosen = NULL WHERE id = ?`).run(owner, id);
 }

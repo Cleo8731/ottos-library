@@ -10,6 +10,7 @@ import { modelByline, type Byline } from "../../shared/byline.ts";
 import type { ItemSpec } from "../../shared/practice.ts";
 import type { Basis, ItemContent } from "../../shared/practice-lists.ts";
 import { latestChange, regradesOf, regradesOfEntry, type RegradeRow } from "./regrades.ts";
+import { allEntries, problemId, workByKey } from "./store.ts";
 
 // ---- Items ------------------------------------------------------------------------------------------
 
@@ -125,9 +126,10 @@ export function insertItem(db: StudyDb, n: NewItem, clock: Clock = systemClock):
   const at = clock();
   const r = db
     .prepare(
-      `INSERT INTO practice_items (entry_id, rung, slot, kind, variant_of, layer, spec, content, basis, reference_by, author, call_id, input, spare, state, written_at, study_day, ladder_revision, ladder_top)
+      `INSERT INTO practice_items (entry_id, rung, slot, kind, variant_of, layer, spec, content, basis, reference_by, author, call_id, input, spare, state, written_at, study_day, ladder_revision, ladder_top, problem_id)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'written', ?, ?, ladder_revision,
-         (SELECT MAX(number) FROM practice_rungs WHERE entry_id = practice_entries.id) FROM practice_entries WHERE id = ?`,
+         COALESCE((SELECT top FROM practice_tops WHERE entry_id = practice_entries.id),
+           (SELECT MAX(number) FROM practice_rungs WHERE entry_id = practice_entries.id)), ? FROM practice_entries WHERE id = ?`,
     )
     .run(
       n.entryId,
@@ -145,6 +147,7 @@ export function insertItem(db: StudyDb, n: NewItem, clock: Clock = systemClock):
       n.input === undefined ? null : JSON.stringify(n.input),
       timestamp(at),
       studyDayOf(at),
+      problemId(db, n.spec),
       n.entryId,
     );
   return Number(r.lastInsertRowid);
@@ -186,6 +189,27 @@ export function setItemState(db: StudyDb, id: number, state: ItemState, reason: 
 export function withdrawUnstarted(db: StudyDb, entryId: number, reason: string): number {
   const r = db.prepare("UPDATE practice_items SET state = 'withdrawn', state_reason = ? WHERE entry_id = ? AND state IN ('written', 'served')").run(reason, entryId);
   return Number(r.changes);
+}
+
+/** A correction reaches the skill itself and each capstone that needs it, under any course's key.
+ * A spare can have unsent work after Too easy. Keep that work and give the replacement any open findings. */
+export function withdrawForNote(db: StudyDb, noteId: string): number[] {
+  const entries = allEntries(db, true);
+  const byKey = workByKey(entries);
+  const withdraw = db.prepare(`UPDATE practice_items SET state = 'withdrawn', state_reason = 'a note changed meaning'
+    WHERE entry_id = ? AND state IN ('written', 'served')
+      AND NOT EXISTS (SELECT 1 FROM practice_work WHERE item_id = practice_items.id AND
+        (code <> '' OR words <> '' OR final_answer <> '' OR final_record IS NOT NULL OR ink IS NOT NULL OR images <> '[]' OR reported_at IS NOT NULL))
+    RETURNING id`);
+  const release = db.prepare("UPDATE practice_weak SET answered_by = NULL WHERE answered_by = ? AND settled_at IS NULL");
+  const replace: number[] = [];
+  for (const entry of entries) {
+    if (entry.noteId !== noteId && !entry.needs.some((key) => byKey(entry.subject, key)?.noteId === noteId)) continue;
+    const items = withdraw.all(entry.id);
+    for (const item of items) release.run(Number(item.id));
+    if (items.length > 0) replace.push(entry.id);
+  }
+  return replace;
 }
 
 /**
@@ -314,6 +338,7 @@ export interface AttemptRow {
 }
 
 interface RawAttempt {
+  replayed_move: string | null;
   id: number;
   item_id: number;
   entry_id: number;
@@ -344,6 +369,7 @@ interface RawAttempt {
 
 const attemptFromRaw = (r: RawAttempt, regrades: readonly RegradeRow[] = []): AttemptRow => {
   const changed = latestChange(regrades);
+  const move = r.replayed_move === null ? null : JSON.parse(r.replayed_move) as Partial<UpkeepMove>;
   return {
   id: r.id,
   itemId: r.item_id,
@@ -360,9 +386,9 @@ const attemptFromRaw = (r: RawAttempt, regrades: readonly RegradeRow[] = []): At
   original: { countedAs: r.counted_as, score: r.score, verdict: r.verdict },
   regrades: [...regrades],
   choice: r.choice,
-  movedFsrs: r.moved_fsrs === 1,
-  rating: r.rating,
-  memoryBefore: r.memory_before === null ? null : (JSON.parse(r.memory_before) as ConceptMemory),
+  movedFsrs: move === null ? r.moved_fsrs === 1 : move.rating !== undefined,
+  rating: move === null ? r.rating : move.rating ?? null,
+  memoryBefore: move === null ? (r.memory_before === null ? null : JSON.parse(r.memory_before) as ConceptMemory) : move.before ?? null,
   rungAfter: r.rung_after,
   phaseAfter: r.phase_after,
   minutes: r.minutes,
@@ -474,15 +500,27 @@ export function setAttemptAfter(db: StudyDb, id: number, rungAfter: number, phas
   db.prepare("UPDATE practice_attempts SET rung_after = ?, phase_after = ? WHERE id = ?").run(rungAfter, phaseAfter, id);
 }
 
+export interface UpkeepMove {
+  before: ConceptMemory;
+  rating: Rating;
+}
+
 /** The upkeep results that moved an entry's FSRS state, oldest first, for the personal fit: each with the state it moved from. */
-export function movingResults(db: StudyDb): { id: number; studyDay: string; before: ConceptMemory; rating: Rating }[] {
-  const rows = db.prepare("SELECT id, study_day, memory_before, rating FROM practice_attempts WHERE moved_fsrs = 1 AND memory_before IS NOT NULL AND rating IS NOT NULL ORDER BY study_day, id").all() as {
+export function movingResults(db: StudyDb): (UpkeepMove & { id: number; studyDay: string })[] {
+  const rows = db.prepare(`SELECT id, study_day, memory_before, rating, replayed_move FROM practice_attempts
+    WHERE replayed_move <> '{}' OR
+      (replayed_move IS NULL AND moved_fsrs = 1 AND memory_before IS NOT NULL AND rating IS NOT NULL)
+    ORDER BY study_day, id`).all() as {
     id: number;
     study_day: string;
     memory_before: string;
     rating: Rating;
+    replayed_move: string | null;
   }[];
-  return rows.map((r) => ({ id: r.id, studyDay: r.study_day, before: JSON.parse(r.memory_before) as ConceptMemory, rating: r.rating }));
+  return rows.map((r) => {
+    const move = r.replayed_move === null ? { before: JSON.parse(r.memory_before) as ConceptMemory, rating: r.rating } : JSON.parse(r.replayed_move) as UpkeepMove;
+    return { id: r.id, studyDay: r.study_day, ...move };
+  });
 }
 
 // ---- The user's word ----------------------------------------------------------------------------------------
@@ -529,7 +567,7 @@ const wordFromRaw = (r: RawWord): WordRow => ({
 export function insertWord(db: StudyDb, w: { entryId: number; kind: WordKind; rung: number | null; itemId?: number | null; fsrsBefore?: ConceptMemory | null }, clock: Clock = systemClock): number {
   const at = clock();
   const r = db
-    .prepare("INSERT INTO practice_word (entry_id, kind, rung, item_id, fsrs_before, study_day, at, ladder_top) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT MAX(number) FROM practice_rungs WHERE entry_id = ?))")
+    .prepare("INSERT INTO practice_word (entry_id, kind, rung, item_id, fsrs_before, study_day, at, ladder_top) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT MAX(number) FROM practice_rungs r LEFT JOIN practice_tops t USING(entry_id) WHERE entry_id = ? AND r.number <= COALESCE(t.top, r.number)))")
     .run(w.entryId, w.kind, w.rung, w.itemId ?? null, w.fsrsBefore === undefined || w.fsrsBefore === null ? null : JSON.stringify(w.fsrsBefore), studyDayOf(at), timestamp(at), w.entryId);
   return Number(r.lastInsertRowid);
 }
