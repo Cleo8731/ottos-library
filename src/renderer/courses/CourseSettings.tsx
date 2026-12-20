@@ -69,7 +69,7 @@ export function CourseSettings({ course: picked, onPick }: Props) {
       <StudiedSections course={course} reload={reload} />
       <section className="settings-window-section" aria-labelledby="writing-title">
         <h3 id="writing-title">Writing notes</h3>
-        <Progress course={course} pause={loaded.courses.pause} atOnce={loaded.courses.atOnce} />
+        <Progress course={course} pause={loaded.courses.pause} atOnce={course.atOnce} />
       </section>
       <FigureWords course={course.code} courseName={course.name} />
       {tools !== null && (

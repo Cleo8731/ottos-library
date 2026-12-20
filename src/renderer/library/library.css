@@ -1881,7 +1881,7 @@ select.reader-course-choice {
   --lib-pad: calc(var(--page-pad-x) - var(--s3));
 }
 
-/* The side's head over the list of courses: its name and Add a course. */
+/* The side's head over the list of courses: its name and Create new course. */
 .lib-courses-head {
   display: flex;
   flex: none;
@@ -2226,7 +2226,7 @@ select.reader-course-choice {
   background: var(--hover);
 }
 
-/* ---- A page across the Library: a course's page, Add a course ---- */
+/* ---- A page across the Library: a course's page, Create new course ---- */
 
 .lib-page-column {
   width: min(100% - 2 * var(--s6), 860px);

@@ -978,7 +978,7 @@
 }
 
 .lesson-head {
-  padding-bottom: 20px;
+  padding-bottom: var(--s4);
   border-bottom: 1px solid var(--edge);
 }
 
@@ -996,7 +996,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  margin: 0 0 18px;
+  margin: 0 0 var(--s3);
   font-family: var(--sans);
   font-size: var(--fs-3);
   line-height: var(--lh-ui);
@@ -1010,20 +1010,31 @@
   white-space: pre;
 }
 
-.lesson-win {
-  margin: 0 0 8px;
-}
-
-/* The Teacher's words, like the win above it: reading text (design-rules.md, "Two voices"). */
+/* What the user will be able to do, and why it matters for their goal: the one place a lesson's words step back, so the user can pass
+   over them on the way into the lesson (the user, 2026-12-20). Interface Body in the secondary ink, the look of the depth beside the
+   course name above; "For your goal:" is set like the sentence it opens (DESIGN.md, the No Grey Content Rule). */
+.lesson-win,
 .lesson-goal {
   margin: 0;
+  font-family: var(--sans);
+  font-size: var(--fs-3);
+  font-weight: 400;
+  line-height: var(--lh-ui);
+  color: var(--ink-2);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+/* The gap sits on the goal line, so a lesson with none keeps no blank room. */
+.lesson-win + .lesson-goal {
+  margin-top: var(--s1);
 }
 
 .lesson-body {
   display: flex;
   flex-direction: column;
   gap: 28px;
-  margin-top: 28px;
+  margin-top: var(--s5);
 }
 
 

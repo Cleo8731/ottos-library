@@ -427,7 +427,7 @@ async function courseMenu(course, item) {
 
 /**
  * Shows the Library's two sides from wherever the app is: it closes an open settings window, opens the Library, and, when a page
- * fills it (a note, a course's page, Add a course), presses the Library's side bar entry again, which leads to the two sides.
+ * fills it (a note, a course's page, Create new course), presses the Library's side bar entry again, which leads to the two sides.
  */
 async function librarySides() {
   if (document.querySelector("dialog.settings-window[open]")) await closePageSettings();
@@ -435,7 +435,7 @@ async function librarySides() {
   if (document.querySelector(".library-body.lib-page, .library-body.reading")) await go("Library");
 }
 
-/** Goes back from what fills the Library (a note, a course's page, Add a course) to the two sides it was opened from. */
+/** Goes back from what fills the Library (a note, a course's page, Create new course) to the two sides it was opened from. */
 async function backToLibrary() {
   await historyBack();
 }

@@ -1,4 +1,4 @@
-/* A course's parts, in the Library: the pages that open across the Library (the plan's yes page, new concepts, Add a course)
+/* A course's parts, in the Library: the pages that open across the Library (the plan's yes page, new concepts, Create new course)
    and the parts of its settings (the writing progress, the sections studied before). Tokens come from styles.css. */
 
 /* A page of one course: the words of work in hand, and of a plan that stopped. */
@@ -35,7 +35,7 @@
   margin: 0;
 }
 
-/* ---- Add a course ---- */
+/* ---- Create new course ---- */
 
 .add-course .problem {
   margin: 12px 0 0;
@@ -471,6 +471,11 @@
   border: 1px solid var(--edge);
   border-radius: var(--r-bar);
   background: var(--pop);
+}
+
+/* The window ends on a whole row of the table: the room after the last card grows by the pixels that take (whole-rows.ts). */
+.settings-window-body:has(.studied-box) {
+  padding-bottom: calc(var(--s4) + var(--rows-end, 0px));
 }
 
 .studied-box tfoot tr:last-child > * {

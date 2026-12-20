@@ -66,7 +66,7 @@
  {
   "name": "firstrun-subject-taught-added",
   "about": "A taught subject added as well: its goal tick boxes, and the fold 'Add files of your own (optional)'",
-  "js": "scrollPage('end'); await press('Add a course', 500); fill('#subject-name','Biology'); await press('Add this course', 900); scrollPage('end')",
+  "js": "scrollPage('end'); await press('Create new course', 500); fill('#subject-name','Biology'); await press('Add this course', 900); scrollPage('end')",
   "wait": 1000,
   "scrollAll": true
  },
@@ -88,7 +88,7 @@
  {
   "name": "firstrun-after-yes-error",
   "about": "After the yes with model calls off, in the Library: each course's line in the list is washed red, since its planning stopped; the course's own page says so in a banner",
-  "js": "await press('Yes, plan my courses', 5000); await go('Library'); await waitForText('Add a course', 12000)",
+  "js": "await press('Yes, plan my courses', 5000); await go('Library'); await waitForText('Create new course', 12000)",
   "wait": 3000
  },
  {

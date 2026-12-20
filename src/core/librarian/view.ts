@@ -36,7 +36,7 @@ import { ownPageIds } from "../sources/own-pages.ts";
 import { countProposal, proposal } from "./at-yes.ts";
 import { conceptsOf, withDepthChoice } from "./plan.ts";
 import { dependenciesOf, NOTES_AHEAD, pendingNotes, waitingFor } from "./ahead.ts";
-import { notesAtOnce } from "./at-once.ts";
+import { courseNumbers, WRITE_CONCURRENCY } from "./at-once.ts";
 import { courseSections } from "./sections.ts";
 import { studiedConceptKeys } from "./studied.ts";
 import { conceptRows, courseForwardLinks, filesRead, getPause, getUsageStopped, openMore, openRefine, planRow, planRows, refineFiles, startedNoteIds, type ConceptRow, type MoreRow, type PlanRow } from "./state.ts";
@@ -312,6 +312,7 @@ export function coursesView(db: StudyDb, sources?: SourceStore, notes?: NoteStor
   const started = startedNoteIds(db);
   const today = studyDayOf(new Date());
   const goals = readGoals(db);
+  const atOnce = courseNumbers(db);
   const subjects: SubjectCourse[] = planRows(db).map((plan) => {
     const rows = all.filter((r) => r.subject === plan.subject);
     const forward = courseForwardLinks(db, plan.subject, plan.plan);
@@ -336,6 +337,8 @@ export function coursesView(db: StudyDb, sources?: SourceStore, notes?: NoteStor
       writtenUnstarted: unstarted.filter((s) => s === "done").length,
       studiedSections: plan.status === "approved" ? studiedSectionsView(db, plan.subject) : [],
       keepAhead: inClass ? null : NOTES_AHEAD,
+      atOnce: atOnce.get(plan.subject) ?? WRITE_CONCURRENCY,
+      atOnceOwn: atOnce.has(plan.subject),
       goalDate: inClass ? null : nearestGoalDate(goals, plan.subject, today),
       refine: refineView(db, sources, plan.subject, "course"),
       more: more === null ? null : moreView(db, more, sources, unwritten, inClass),
@@ -343,5 +346,5 @@ export function coursesView(db: StudyDb, sources?: SourceStore, notes?: NoteStor
       timetable: timetableNeeds(db, plan.subject, today),
     };
   });
-  return { subjects, pause: getPause(db), atOnce: notesAtOnce(db) };
+  return { subjects, pause: getPause(db) };
 }

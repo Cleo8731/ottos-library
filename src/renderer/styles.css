@@ -175,7 +175,7 @@
   /* ---- Colour: ink, lines and surfaces ---- */
   --ink: #15191e;
   --ink-soft: #3d4550; /* secondary text */
-  --ink-2: #565e69; /* captions, instructions and dates only: never a lesson or note sentence; 4.5 to 1 or better on the glass over its darkest colour patch, on a sunk fill, a tint and a pressed button */
+  --ink-2: #565e69; /* captions, instructions and dates only: never a lesson or note sentence but a lesson's win and goal lines; 4.5 to 1 or better on the glass over its darkest colour patch, on a sunk fill, a tint and a pressed button */
   /* Lines: one dark ink, thinned, so a line stands out by the same amount on the glass, on a box and on a tint. Three
      strengths by what the line is for, each with the least contrast against its surface that test/lines.test.ts holds it
      to (design rules, section 4): between like rows 1.3 to 1, the edge of a part or a box 1.6 to 1, the edge of a
@@ -482,7 +482,7 @@
 
   --ink: #211c17;
   --ink-soft: #211c17; /* only captions are lighter than the ink */
-  --ink-2: #5a5148; /* captions and small details only: never a lesson or note sentence */
+  --ink-2: #5a5148; /* captions and small details only: never a lesson or note sentence but a lesson's win and goal lines */
   /* Lines: a brown ink, thinned, in the three strengths of Glass Workbench (the same contrast on canvas, paper and raised paper). */
   --hair: rgb(70 52 24 / 0.16);
   --edge: rgb(70 52 24 / 0.27);

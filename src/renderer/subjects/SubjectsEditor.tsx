@@ -1,5 +1,5 @@
 // The courses the user adds (M27, M28): one component for the first run and for the Library's
-// "Add a course". The user types a name and picks how the course is made, then the course
+// "Create new course". The user types a name and picks how the course is made, then the course
 // is listed with a place to drop its own files. The course's code (its note ids' prefix) is
 // made from the name when it is added and never changes. The code calls a course a subject;
 // the user only ever reads "course".
@@ -87,7 +87,7 @@ export function SubjectsEditor({ subjects, onChange, saved, existing = [], goals
       ))}
       {adding ? (
         // Not a form of its own: on the first run this sits inside the first-run form, and forms do not nest.
-        <div className="subject-add" role="group" aria-label="Add a course">
+        <div className="subject-add" role="group" aria-label="Create new course">
           <label className="field-label" htmlFor="subject-name">
             Course name
           </label>
@@ -131,7 +131,7 @@ export function SubjectsEditor({ subjects, onChange, saved, existing = [], goals
       ) : (
         <button type="button" className="quiet add-button" onClick={() => setAdding(true)}>
           <Plus {...ICON} size={16} aria-hidden="true" />
-          Add a course
+          Create new course
         </button>
       )}
     </div>

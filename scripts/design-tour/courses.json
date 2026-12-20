@@ -22,7 +22,7 @@
   "js": "await backToLibrary(); await closeCourse('Coding'); await sleep(1500)",
   "wait": 3000,
   "expect": [
-   "Add a course",
+   "Create new course",
    "Courses"
   ]
  },
@@ -360,11 +360,11 @@
  },
  {
   "name": "courses-add-subject-open",
-  "about": "Add a course pressed at the top of the courses' side: the form on a page of its own, with the name box and the three kinds of course (Taught, Taught from your material, Learned in class)",
-  "js": "await closePageSettings(); await closeCourse('Chemistry'); await press('Add a course', 800)",
+  "about": "Create new course pressed at the top of the courses' side: the form on a page of its own, with the name box and the three kinds of course (Taught, Taught from your material, Learned in class)",
+  "js": "await closePageSettings(); await closeCourse('Chemistry'); await press('Create new course', 800)",
   "wait": 800,
   "expect": [
-   "Add a course"
+   "Create new course"
   ]
  },
  {

@@ -40,7 +40,7 @@ const course = (over: Partial<SubjectCourse>): SubjectCourse => ({ code: "sd", n
 const toolsOf = (subject: string, over: Partial<SubjectToolsView>): SubjectToolsView => ({ subject, stage: "idle", requests: [], containers: [], ...over }) as unknown as SubjectToolsView;
 const practiceOf = (subject: string, stage: SubjectPracticeView["stage"]): SubjectPracticeView => ({ subject, stage }) as unknown as SubjectPracticeView;
 const more = (stage: MoreCourse["stage"]): MoreCourse => ({ stage, sections: [], note: null }) as unknown as MoreCourse;
-const coursesOf = (...subjects: SubjectCourse[]): CoursesView => ({ subjects, pause: null, atOnce: 4 });
+const coursesOf = (...subjects: SubjectCourse[]): CoursesView => ({ subjects, pause: null });
 const toolsView = (...subjects: SubjectToolsView[]): ToolsView => ({ subjects, docker: null }) as unknown as ToolsView;
 const practiceView = (...subjects: SubjectPracticeView[]): PracticeView => ({ subjects }) as unknown as PracticeView;
 

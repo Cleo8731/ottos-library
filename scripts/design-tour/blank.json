@@ -7,7 +7,7 @@
  },
  {
   "name": "blank-library-empty",
-  "about": "The Library with no course and no notes: one sentence and Add a course on the courses' side, and the graph's own sentence on the other",
+  "about": "The Library with no course and no notes: one sentence and Create new course on the courses' side, and the graph's own sentence on the other",
   "js": "await go('Library')",
   "wait": 2500
  },

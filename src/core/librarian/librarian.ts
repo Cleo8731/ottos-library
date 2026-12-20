@@ -89,7 +89,7 @@ import {
 import { refineBlocked } from "./view.ts";
 import { runTrim, trimContext } from "./trim.ts";
 import { resultOf, runWriter, type WriterCheckContext, type WriterDeps, type WriterInput } from "./writer.ts";
-import { forgetAtOnceWhenDone, isAtOnce, notesAtOnce, setAskedAtOnce, WRITE_CONCURRENCY } from "./at-once.ts";
+import { courseNumbers, forgetAtOnceWhenDone, isAtOnce, setAskedAtOnce, WRITE_CONCURRENCY } from "./at-once.ts";
 import { GENERAL_NOTE_PREFIX } from "../../shared/subject-codes.ts";
 
 export { WRITE_CONCURRENCY } from "./at-once.ts";
@@ -751,8 +751,8 @@ export class Librarian {
    * past the usage stop, as everything the user presses does (the user, 2026-11-28). They keep teaching order
    * (no "Write now" number), so a note asked for with Write now still goes first. Each press adds the next
    * notes to those already asked for; the box on Home says how many are asked for and can put them back.
-   * `atOnce`: how many notes the user wants written at the same time. The latest press's number holds for every note
-   * asked for, and for the other notes the writer starts until those are written (at-once.ts).
+   * `atOnce`: how many of this course's notes the user wants written at the same time. The latest press's number holds for the
+   * course's notes until those it asked for are written, beside the notes of other courses (at-once.ts).
    */
   writeMore(subject: string, count: number, atOnce?: number): void {
     if (planRow(this.o.db, subject)?.status !== "approved" || count < 1) return;
@@ -761,7 +761,7 @@ export class Librarian {
     if (keys.length === 0) return;
     const now = this.clock();
     for (const key of keys) setConceptState(this.o.db, subject, key, { status: "queued", asked: true }, now);
-    if (atOnce !== undefined && isAtOnce(atOnce)) setAskedAtOnce(this.o.db, atOnce);
+    if (atOnce !== undefined && isAtOnce(atOnce)) setAskedAtOnce(this.o.db, subject, atOnce);
     logEvent(this.o.db, "notes_write_more", { subject, asked: count, released: keys.length, ...(atOnce === undefined ? {} : { atOnce }) }, this.clock);
     this.changed();
     this.kick();
@@ -1020,8 +1020,17 @@ export class Librarian {
         if (more.status === "queued" && !this.runningMore.has(more.id) && planRow(this.o.db, more.subject)?.status === "approved") yield { kind: "more", id: more.id, subject: more.subject };
       }
     }
-    // As many notes at once as the app writes by itself, or the user's own number while notes they asked for are left.
-    if (this.runningWrites.size >= notesAtOnce(this.o.db, this.concurrency)) return;
+    // A course with a number of the user's own (while notes it asked for are left) writes that many of its notes at once; the other
+    // courses share the app's own number. Each pool fills apart, so one course's notes never hold up another's (the user, 2026-12-20).
+    const own = courseNumbers(this.o.db);
+    const poolOf = (subject: string): string => (own.has(subject) ? subject : "");
+    const capOf = (pool: string): number => (pool === "" ? this.concurrency : (own.get(pool) as number));
+    const busy = new Map<string, number>();
+    for (const id of this.runningWrites) {
+      const pool = poolOf(id.slice(0, id.indexOf("/")));
+      busy.set(pool, (busy.get(pool) ?? 0) + 1);
+    }
+    const free = (subject: string): boolean => (busy.get(poolOf(subject)) ?? 0) < capOf(poolOf(subject));
     // Notes the user asked for ("Write now") go first, the latest ask first; the rest follow teaching order.
     const writes: ConceptRow[] = [];
     // A note another course holds and has not written yet is waited for, also by a course that only reuses it.
@@ -1032,7 +1041,7 @@ export class Librarian {
       const byKey = new Map(rows.map((r) => [r.key, r]));
       const forward = courseForwardLinks(this.o.db, plan.subject, plan.plan);
       for (const row of rows) {
-        if (row.status !== "queued" || this.runningWrites.has(`${row.subject}/${row.key}`)) continue;
+        if (row.status !== "queued" || this.runningWrites.has(`${row.subject}/${row.key}`) || !free(row.subject)) continue;
         // A key with no row is a note the Library already has, or a concept the user dropped.
         if (waitingFor(row, forward, byKey, pending).length === 0) writes.push(row);
       }

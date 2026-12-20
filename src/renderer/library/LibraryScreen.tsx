@@ -384,11 +384,11 @@ export function LibraryScreen({ onCourseSettings }: Props) {
         ) : nothing ? (
           <div className="library-body">
             <PageMessage title="Your library has no notes yet.">
-              <p>Add a course to start: the app plans it, and its notes appear here as a list and as a graph.</p>
+              <p>Create a course to start: the app plans it, and its notes appear here as a list and as a graph.</p>
               <p className="button-row">
                 <button type="button" className="primary" onClick={() => setPage({ kind: "add" })}>
                   <Plus {...ICON} size={16} />
-                  Add a course
+                  Create new course
                 </button>
               </p>
             </PageMessage>

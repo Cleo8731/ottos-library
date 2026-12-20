@@ -27,6 +27,7 @@ import { studiedTip } from "./studied-tip.tsx";
 import { DEPTH_TIP } from "./depth-tip.tsx";
 import { ICON } from "../icons.tsx";
 import { chapterRuns, type ChapterRun, type StudiedSectionView, type SubjectCourse } from "../../shared/courses.ts";
+import { useWholeRows } from "../whole-rows.ts";
 import "./plan-yes.css";
 
 /** The keys of the folds: a chapter's records that it is collapsed (chapters start open), a section's that it is open (sections start closed). */
@@ -64,6 +65,8 @@ export function StudiedSections({ course, reload }: { course: SubjectCourse; rel
   const subject = course.code;
   // The course as last read, for Apply, which may come after the tab has closed.
   const latest = useRef(course.studiedSections);
+  const box = useRef<HTMLDivElement>(null);
+  useWholeRows(box);
   latest.current = course.studiedSections;
   const [wanted, setWanted, problem] = useDraft<Wanted>(`course/${subject}/studied`, {}, {
     name: `Studied before (${course.name})`,
@@ -105,7 +108,7 @@ export function StudiedSections({ course, reload }: { course: SubjectCourse; rel
       <header className="settings-window-section-head">
         <h3 id="concepts-title">Concepts</h3>
       </header>
-      <div className="studied-box">
+      <div className="studied-box" ref={box}>
         <table className="plan-table grouped">
           <thead>
             <tr>

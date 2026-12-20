@@ -1,13 +1,14 @@
 // A row of tabs over one box that holds the chosen tab (docs/design-rules.md, section 0.3, "Tabs" and "Parts that stay in view").
 // The page it stands on does not scroll: the page's title, the row of tabs and the buttons under the box stay where they are, and
 // the chosen tab scrolls inside the box, which is as tall as its content up to the room the page leaves it (the user, 2026-12-14).
-// A table inside the box keeps its head at the box's top (plan-yes.css). Each tab keeps its place: every tab stays on the page
+// A table inside the box keeps its head at the box's top (plan-yes.css), and the box never rests on half a row (whole-rows.ts). Each tab keeps its place: every tab stays on the page
 // while another is shown, so what was typed in it is still there, and the box goes back to where that tab was scrolled to, also
 // after the user has left the page and come back (scroll-place.ts). A course plan's yes page, a Practice plan's, a course's
 // Materials and its Timetable are built from it.
 import { useId, useRef, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import "./courses/plan-yes.css";
 import { useScrollPlace } from "./scroll-place.ts";
+import { useWholeRows } from "./whole-rows.ts";
 
 export interface TabSpec<T extends string> {
   id: T;
@@ -43,6 +44,7 @@ export function TabsBox<T extends string>({ tabs, shown, onShow, label, place }:
   // Where the box was scrolled to in each tab, kept past the page, so a tab is as the user left it. A tab not seen yet starts at its top.
   const tabPlace = `tabs/${place}/${shown}`;
   useScrollPlace(box, tabPlace, { keep: `scroll/${tabPlace}` });
+  useWholeRows(box);
 
   function onKey(e: KeyboardEvent): void {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;

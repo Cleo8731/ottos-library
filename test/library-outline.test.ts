@@ -16,7 +16,6 @@ const note = (id: string, shell = false) => ({ id, title: `Title ${id}`, subject
 
 const courses: CoursesView = {
   pause: null,
-  atOnce: 4,
   subjects: [
     course(
       "cd",
@@ -88,7 +87,6 @@ test("a note a course reuses from another stands as the writing course's row unt
 test("a section carries its chapter, and a note's chapter is the one to show when the note is chosen", () => {
   const chaptered: CoursesView = {
     pause: null,
-    atOnce: 4,
     subjects: [
       course(
         "cd",

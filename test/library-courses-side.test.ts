@@ -31,7 +31,6 @@ const note = (id: string, shell = false) => ({ id, title: `Title ${id}`, subject
 
 const courses: CoursesView = {
   pause: null,
-  atOnce: 4,
   subjects: [
     course("cd", "Coding", 0, {
       studiedSections: [section("Arrays", ["a", "b"]), section("Graphs", ["c", "d", "e"])],

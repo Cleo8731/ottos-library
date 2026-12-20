@@ -133,15 +133,16 @@ interface ListProps extends Pick<OutlineActions, "onAt" | "onAdd"> {
 
 /**
  * Whether the app is writing one of the course's notes now, or starts one at once: a note free to start, while nothing is paused and
- * the writer has room for one more (CoursesView.atOnce). A failed note, a note that waits on one not written, and a note that waits for
+ * the writer has room for one more in the course's pool (its own, or the one the courses with no number of their own share). A failed note, a note that waits on one not written, and a note that waits for
  * another course's notes to finish turn nothing: the course's "writing" stage alone also covers those, and the mark would turn while
  * nothing runs. A note being written turns it even in a pause, since a note the user asked for may pass the usage stop.
  */
 function writingNow(course: SubjectCourse, courses: CoursesView): boolean {
   if (course.queue.some((item) => writingStatus(item) === "writing")) return true;
+  const pool = courses.subjects.filter((c) => (course.atOnceOwn ? c.code === course.code : !c.atOnceOwn));
   // A shared writer uses only one slot, however many courses show it.
-  const writing = courses.subjects.reduce((n, c) => n + c.queue.filter((item) => item.status === "writing").length, 0);
-  return courses.pause === null && writing < courses.atOnce && course.queue.some((item) => item.status === "queued" && item.waitingFor.length === 0);
+  const writing = pool.reduce((n, c) => n + c.queue.filter((item) => item.status === "writing").length, 0);
+  return courses.pause === null && writing < course.atOnce && course.queue.some((item) => item.status === "queued" && item.waitingFor.length === 0);
 }
 
 /** The turning mark beside work that runs, with its meaning in words for a screen reader (the icon itself is hidden from one). */
@@ -170,12 +171,12 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
         </h2>
         <button type="button" className="quiet small" onClick={onAdd}>
           <Plus {...ICON} size={15} />
-          Add a course
+          Create new course
         </button>
       </div>
       <TreeScroll place="library/courses">
         {courses.pause !== null && <PauseNotice pause={courses.pause} />}
-        {courses.subjects.length === 0 && <p className="lib-none">Add a course to start: the app plans it, and its notes appear here and in the graph.</p>}
+        {courses.subjects.length === 0 && <p className="lib-none">Create a course to start: the app plans it, and its notes appear here and in the graph.</p>}
         <ul className="lib-list">
           {courses.subjects.map((course) => {
             const count = WRITING_STAGES.has(course.stage) ? writingCounts(course).written : null;

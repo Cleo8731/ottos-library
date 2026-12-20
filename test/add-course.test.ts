@@ -1,4 +1,4 @@
-// The Library's "Add a course" page: its yes to plan stands only once a course is listed and no other course is being added,
+// The Library's "Create new course" page: its yes to plan stands only once a course is listed and no other course is being added,
 // and before that the add form has a Cancel of its own that closes the page. The first run's form keeps no Cancel while empty.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -23,7 +23,7 @@ after(async () => {
 const none = (): void => undefined;
 const buttons = (html: string): string[] => [...html.matchAll(/<button[^>]*>(?:<svg[\s\S]*?<\/svg>)?([^<]*)<\/button>/g)].map((m) => (m[1] ?? "").trim());
 
-test("with no course listed, Add a course shows only the add form, with Add this course and a Cancel, and no yes", () => {
+test("with no course listed, Create new course shows only the add form, with Add this course and a Cancel, and no yes", () => {
   lasting.forgetLastingUnder("add-course/");
   const html = r.html(createElement(AddCourse, { existing: [], onDone: none }));
   assert.deepEqual(buttons(html), ["Add this course", "Cancel"]);
@@ -36,7 +36,7 @@ test("with a course listed and its add form closed, the yes and the page's Cance
   try {
     const html = r.html(createElement(AddCourse, { existing: [], onDone: none }));
     assert.match(html, /<h3>Astronomy<\/h3>/);
-    assert.deepEqual(buttons(html).slice(-3), ["Add a course", "Yes, plan this course", "Cancel"]);
+    assert.deepEqual(buttons(html).slice(-3), ["Create new course", "Yes, plan this course", "Cancel"]);
   } finally {
     lasting.forgetLastingUnder("add-course/");
   }

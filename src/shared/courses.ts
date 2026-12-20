@@ -493,6 +493,11 @@ export interface SubjectCourse extends PlanPartView {
   writtenUnstarted: number;
   /** How many notes the app keeps written ahead of the user in this course (the Librarian's NOTES_AHEAD); null when every note is written at once (a course learned in class). */
   keepAhead: number | null;
+  /** How many of this course's notes are written at the same time now: the user's number while notes they asked for in this course are
+   * left, else the app's own (shared with the other courses that have no number). */
+  atOnce: number;
+  /** True while the course writes in a pool of its own, at the user's number; false while it shares the app's pool. */
+  atOnceOwn: boolean;
   /**
    * The nearest goal with a date ahead that is ticked for this course, with the days from today to the day before it, for the
    * pace line beside the yes button; null when there is none, or the course is learned in class and needs no lessons.
@@ -556,8 +561,6 @@ export interface LibrarianPause {
 export interface CoursesView {
   subjects: SubjectCourse[];
   pause: LibrarianPause | null;
-  /** How many notes are written at the same time now: the app's own number, or the user's while notes they asked for are left. */
-  atOnce: number;
 }
 
 /** Seconds one note takes to research and write (measured about 61 s, 2026-11-24). */

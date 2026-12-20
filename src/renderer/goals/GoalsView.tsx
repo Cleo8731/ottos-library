@@ -11,6 +11,8 @@ import { HelpTip } from "../HelpTip.tsx";
 import { Fold, FoldButton, openOnly, useGroupedFold } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { forgetLastingUnder, useLasting } from "../lasting.ts";
+import { showLibraryPage } from "../library/library-state.ts";
+import { openView } from "../nav.ts";
 import { useReorder, type Reorder } from "../settings/reorder.ts";
 import { formatDay } from "./format-day.ts";
 import { GoalDating } from "./GoalDating.tsx";
@@ -111,7 +113,7 @@ function GoalsSection({ page, progress, showTargets, actions }: Props) {
 
 /** The ticks for the subjects a goal serves. */
 function Serves({ idBase, subjects, ticked, onChange, dated }: { idBase: string; subjects: readonly SubjectView[]; ticked: readonly string[]; onChange: (codes: string[]) => void; dated: boolean }) {
-  if (subjects.length === 0) return <p className="muted goal-hint">Add a course first, in the Library, then tick it here.</p>;
+  if (subjects.length === 0) return <p className="muted goal-hint">Create a course first, then tick it here.</p>;
   return (
     <fieldset className="goal-serves">
       <legend>
@@ -333,7 +335,7 @@ function SubjectsSection({ page, showTargets, actions }: Props) {
         <HelpTip label="About: the order of your courses" tip="A course in a higher group is kept better, and on a day too full for every review it gets a bigger share of the minutes." />
       </h2>
       {page.subjects.length === 0 ? (
-        <p className="muted goals-none">No course yet. Add one in the Library.</p>
+        <p className="muted goals-none">No course yet.</p>
       ) : (
         // One tray for the ranked list: each priority group a title with its subjects under it as cards, as Practice's columns hold their groups.
         <div className="tray subject-tray">
@@ -343,8 +345,20 @@ function SubjectsSection({ page, showTargets, actions }: Props) {
           })}
         </div>
       )}
+      {/* As Add a goal stands under the goals, the button that makes a course stands under the courses (the user, 2026-12-20). It opens
+          the Library's page for a new course. */}
+      <button type="button" className="quiet add-goal-button" onClick={createCourse}>
+        <Plus {...ICON} size={16} aria-hidden="true" />
+        Create new course
+      </button>
     </section>
   );
+}
+
+/** Opens the Library on its page for a new course. */
+function createCourse(): void {
+  showLibraryPage({ kind: "add" });
+  openView("library", "target");
 }
 
 function SubjectGroup({ priority, subjects, showTargets, actions }: { priority: Priority; subjects: readonly SubjectView[]; showTargets: boolean; actions: GoalsActions }) {

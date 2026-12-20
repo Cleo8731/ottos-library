@@ -19,15 +19,15 @@ import { firstRun, fixture, planFor, type Fixture } from "./helpers/librarian-fi
 import { tempStudyDir } from "./helpers/temp.ts";
 
 /** A course of `n` concepts in chains of five: each concept needs the one before it, except every fifth, which starts a new chain. */
-function bigPlan(n: number): CoursePlan {
+function bigPlan(n: number, name = "Concept"): CoursePlan {
   const base = planFor();
   const template = (base.sections[0] as { concepts: PlanConcept[] }).concepts[0] as PlanConcept;
   const concepts: PlanConcept[] = Array.from({ length: n }, (_, i) => ({
     ...template,
     key: `c${i + 1}`,
-    title: `Concept ${i + 1}`,
-    idea: `Concept ${i + 1} is one idea about hashing and sorting.`,
-    terms: [`term ${i + 1}`],
+    title: `${name} ${i + 1}`,
+    idea: `${name} ${i + 1} is one idea about hashing and sorting.`,
+    terms: [`${name.toLowerCase()} term ${i + 1}`],
     prerequisites: i % 5 === 0 ? [] : [`c${i}`],
   }));
   return { summary: "A big test course of many small concepts.", references: base.references, sections: [{ title: "Everything", concepts }], forwardLinks: [] };
@@ -184,26 +184,28 @@ test("each Write more now press adds the next notes to those asked for, and Put 
   }
 });
 
-test("the number of notes at a time given with Write more now holds while notes asked for are left, and no longer", async () => {
+test("the number of notes at a time given with Write more now holds for its course while notes asked for are left, and no longer", async () => {
   const f = await fixture(big(25), options);
   try {
     await approved(f);
     assert.equal(WRITE_CONCURRENCY, 4);
-    assert.equal(coursesView(f.study.db).atOnce, 4, "with no number of the user's, the app's own");
+    assert.equal(subject(f, "cd").atOnce, 4, "with no number of the user's, the app's own");
+    assert.equal(subject(f, "cd").atOnceOwn, false);
     // A pause holds every note, so the asked notes stay waiting.
     setPause(f.study.db, { until: null, why: "unreachable", text: "Writing is paused." });
     f.librarian.writeMore("cd", 3, 9);
     await f.librarian.idle();
-    assert.equal(coursesView(f.study.db).atOnce, 9);
-    assert.equal(notesAtOnce(f.study.db, 2), 9, "the user's number, whatever the app's own is");
+    assert.equal(subject(f, "cd").atOnce, 9);
+    assert.equal(subject(f, "cd").atOnceOwn, true);
+    assert.equal(notesAtOnce(f.study.db, "cd", 2), 9, "the user's number, whatever the app's own is");
     f.librarian.writeMore("cd", 3, 2);
-    assert.equal(coursesView(f.study.db).atOnce, 2, "the latest press's number holds for every note asked for");
+    assert.equal(subject(f, "cd").atOnce, 2, "the latest press's number holds for the course's notes");
     assert.equal(f.librarian.putBackMore("cd"), 6);
-    assert.equal(coursesView(f.study.db).atOnce, 4, "no note asked for is left");
+    assert.equal(subject(f, "cd").atOnce, 4, "no note asked for is left");
     // The number is forgotten, so a note asked for in another way later does not bring it back.
     const key = conceptRows(f.study.db, "cd").find((r) => r.status === "shell")!.key;
     f.study.db.prepare("UPDATE plan_concepts SET status = 'queued', asked = 1 WHERE subject_code = 'cd' AND key = ?").run(key);
-    assert.equal(coursesView(f.study.db).atOnce, 4);
+    assert.equal(subject(f, "cd").atOnce, 4);
     assert.equal(isAtOnce(0) || isAtOnce(2.5) || isAtOnce("4") || isAtOnce(undefined), false);
     assert.ok(isAtOnce(1) && isAtOnce(500), "any whole number from 1 up: the box has no upper bound");
     await f.librarian.idle();
@@ -222,7 +224,36 @@ test("the writer starts as many notes at once as the user's number says, where t
     await f.librarian.idle();
     assert.equal(statuses(f).filter((s) => s !== "done").length, 0);
     assert.equal(f.peak(), 6, "six at once after the user asked for six, and never more");
-    assert.equal(coursesView(f.study.db).atOnce, 4, "the app's own number again once the notes are written");
+    assert.equal(subject(f, "cd").atOnce, 4, "the app's own number again once the notes are written");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("two courses given their own numbers with Write more now write side by side, each at its own number", async () => {
+  // Both courses have 50 concepts in chains of five; after the yes, eight chains are left in each, so more than six notes could start.
+  // Each course's concepts have names of their own, so the second yes finds nothing alike in the Library and confirms at once.
+  const f = await fixture({ plan: (code: string) => bigPlan(50, code === "cd" ? "Concept" : "Design idea"), hold: true }, options);
+  try {
+    firstRun(f, { cd: "taught", sd: "taught" });
+    f.librarian.start();
+    await f.librarian.idle();
+    f.librarian.approve("cd");
+    f.librarian.approve("sd");
+    await f.librarian.idle();
+    assert.ok(f.peak() <= 4, `by itself the app writes at most four at once over both courses: ${f.peak()}`);
+    f.calls.length = 0;
+    // The second course asks for fewer at a time than the first: its notes still start beside the first course's (the user, 2026-12-20).
+    f.librarian.writeMore("cd", 500, 6);
+    f.librarian.writeMore("sd", 500, 2);
+    assert.deepEqual([subject(f, "cd").atOnce, subject(f, "sd").atOnce], [6, 2]);
+    await f.librarian.idle();
+    assert.equal(conceptRows(f.study.db).filter((r) => r.status !== "done").length, 0);
+    assert.equal(f.peak(), 8, "six of the first course's notes and two of the second's at once, and never more");
+    const firstSd = f.calls.findIndex((c) => c.startsWith("write:sd-"));
+    const lastCd = f.calls.findLastIndex((c) => c.startsWith("write:cd-"));
+    assert.ok(firstSd >= 0 && firstSd < lastCd, "the second course's notes did not wait for the first course's to finish");
+    assert.deepEqual([subject(f, "cd").atOnce, subject(f, "sd").atOnce, subject(f, "cd").atOnceOwn], [4, 4, false]);
   } finally {
     f.dispose();
   }

@@ -1,4 +1,4 @@
-// "Add a course" (M28: a subject can be added "at the first run, or later"), a page across the Library with the same form as the
+// "Create new course" (M28: a subject can be added "at the first run, or later"), a page across the Library with the same form as the
 // first run's. A Taught subject is planned at once and its plan comes to its row in the Library for a yes; an imported course
 // needs one taken page first, as at the first run. What the user has filled in is theirs until it is sent or thrown away, so the
 // app keeps it (lasting.ts): leaving the page and coming back shows the form as it was.
@@ -74,7 +74,7 @@ export function AddCourse({ existing, onDone }: Props) {
 
   return (
     <section className="add-course lib-page-column" aria-labelledby="add-course-title">
-      <h1 id="add-course-title">Add a course</h1>
+      <h1 id="add-course-title">Create new course</h1>
       <SubjectsEditor
         subjects={drafts}
         onChange={setDrafts}
