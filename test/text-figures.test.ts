@@ -33,6 +33,16 @@ test("a writer's figure is a line of its own with one request, in a place where 
   assert.match(all([ask("f1")], [`See ${MARK1} here.`], [], CAN), /f1 is not on a line of its own/);
   assert.match(all([ask("f1")], ["Words only."], [{ where: "an option", text: MARK1 }], CAN), /A figure's line cannot stand in an option/);
   assert.match(all([ask("f1", { notice: "Look." })], [TEXT], [], CAN), /does not say what the learner should notice/);
+
+  // Brackets in pairs pass for every writer, as for the note writer; a lone bracket is refused once, saying why.
+  const array = "A step of the search.\n\n![The array [2, 3, 6] with its middle value marked](figure:f1)\n\nIt halves again.";
+  assert.deepEqual(askProblems([ask("f1")], [array], [], CAN), []);
+  const lone = askProblems([ask("f1")], [array.replace("[2, 3, 6]", "[2, 3, 6")], [], CAN);
+  assert.equal(lone.length, 1, lone.join(" | "));
+  assert.match(lone[0] as string, /would not be drawn: its words have a "\[" without its "\]"/);
+  // Elsewhere, a figure's syntax shown as code is a code example; a figure's line, or a slip at one, is refused.
+  assert.deepEqual(askProblems(undefined, ["Words only."], [{ where: "an option", text: "Write it as `![words](figure:f1)`." }], CAN), []);
+  assert.match(all(undefined, ["Words only."], [{ where: "an option", text: "![The array [2, 3](figure:f1)" }], CAN), /cannot stand in an option/);
 });
 
 test("with no drawing tools a writer may ask for no new figure, and may still show a note's drawn figure unchanged", () => {
@@ -213,6 +223,12 @@ test("a lesson's citation number stands after the last words, before the figures
   assert.deepEqual(slotIn(run([words("The middle item is compared first."), figure("f1")])), [0]);
   assert.deepEqual(slotIn(run([words("One."), words("Two."), figure("f1"), figure("f2")])), [1]);
   assert.deepEqual(slotIn(run([figure("f1"), words("The row is sorted.")])), [1], "a figure in the middle changes nothing");
+  // A text that ends in code, a table or a formula: the number goes on the words before it, past any figure there.
+  const code: Node = { type: "code", value: "x = 1" };
+  const past = run([words("The loop runs once."), figure("f1"), code]);
+  assert.deepEqual(slotIn(past), [0], "the figure stays a paragraph of its own, so it is still drawn");
+  assert.equal((past.children?.[1]?.children ?? []).length, 1);
+  assert.deepEqual(slotIn(run([figure("f1"), code])), [2], "with no words before, the number stands on its own");
   const only = run([figure("f1")]);
   assert.deepEqual([only.children?.length, slotIn(only)], [2, [1]], "a text that is one figure keeps the figure's line whole");
 });

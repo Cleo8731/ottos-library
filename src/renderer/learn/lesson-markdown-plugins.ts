@@ -81,8 +81,12 @@ export function citeSlot(): (tree: Root) => void {
     let end = tree.children.length;
     while (end > 0 && isFigureLine(tree.children[end - 1])) end--;
     const words: Parent = end === tree.children.length ? tree : { type: "root", children: tree.children.slice(0, end) };
-    // A text that ends in a table, a code block or a formula: the slot goes on the paragraph just before it.
-    const paragraph = lastParagraph(words) ?? (words.children.at(-2)?.type === "paragraph" ? (words.children.at(-2) as Paragraph) : null);
+    // A text that ends in a table, a code block or a formula: the slot goes on the paragraph of words just before it, past any figure
+    // there, which must stay a paragraph of its own to be drawn. With no such paragraph the slot stands on its own.
+    let before = words.children.length - 2;
+    while (before >= 0 && isFigureLine(words.children[before])) before--;
+    const prior = words.children[before];
+    const paragraph = lastParagraph(words) ?? (prior?.type === "paragraph" ? prior : null);
     if (paragraph === null) tree.children.push({ type: "paragraph", children: [{ ...SLOT } as unknown as PhrasingContent] });
     else keepWithLastWord(paragraph);
   };

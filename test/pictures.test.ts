@@ -68,6 +68,8 @@ test("a Markdown text's pictures are found, with the file each names", () => {
   );
   // Each place is the picture's whole line.
   assert.equal(text.slice(refs[0]!.at, refs[0]!.at + refs[0]!.length), "![](images/cache.svg)");
+  // Words with square brackets in pairs, as Markdown allows.
+  assert.deepEqual(pictureRefs("![The list [1, 2] after one step](images/step.png)").map((r) => [r.alt, r.file]), [["The list [1, 2] after one step", "images/step.png"]]);
   assert.equal(text.slice(refs[5]!.at, refs[5]!.at + refs[5]!.length), '<img src="images/tag.webp" alt="A tag">');
 });
 

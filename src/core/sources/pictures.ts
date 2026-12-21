@@ -56,8 +56,11 @@ export interface PictureRef {
   file: string | null;
 }
 
-/** "![alt](target)", where the target may hold one pair of brackets ("figure (1).png") and may be followed by a title. */
-const MARKDOWN_PICTURE = /!\[([^\]]*)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g;
+/**
+ * "![alt](target)", where the words may hold square brackets in pairs ("![The list [1, 2]](a.png)"), and the target may hold one
+ * pair of round brackets ("figure (1).png") and may be followed by a title.
+ */
+const MARKDOWN_PICTURE = /!\[((?:[^[\]\n]|\[[^[\]\n]*\])*)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g;
 const HTML_PICTURE = /<img\b[^>]*>/gi;
 
 /** The path of the file a picture's target names; null for a web address, embedded data or a path that starts at a drive or a root. */

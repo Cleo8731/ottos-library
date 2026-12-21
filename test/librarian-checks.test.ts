@@ -195,6 +195,63 @@ test("a computed claim must be arithmetic that code can check", () => {
   assert.match(checkWorking("foo(3) = 4") ?? "", /cannot evaluate/);
 });
 
+test("a computed claim's working is read as maths writes it, and every comparison in it is checked", () => {
+  // A note failed when both of its writer's tries were refused: the exact answers of the first, then the rounded ones of the rewrite.
+  for (const working of [
+    "1^3/3 - 0^3/3 = 1/3",
+    "0.5 / (1 * sqrt(1/3)) = sqrt(3)/2",
+    "acos(sqrt(3)/2) * 180 / pi = 30",
+    "atan(1) * 180 / pi = 45",
+    "1^3/3 - 0^3/3 = 0.3333",
+    "0.5 / (1 * sqrt(1/3)) = 0.8660",
+  ])
+    assert.equal(checkWorking(working), null, working);
+  // Other right workings in the forms writers use.
+  for (const working of [
+    "sqrt(12) = 2*sqrt(3)",
+    "acos(sqrt(3)/2) = 30°",
+    "2^-20 ≈ 9.54e-7",
+    "2^20 ≈ 1,000,000",
+    "-3^2 = -9",
+    "5 − 3 = 2",
+    "\\frac{1}{3} = 0.3333",
+    "0.75 * 100 = 75%",
+    "3/4 = 75%",
+    "12836 % 100 = 36",
+    "-1 % 26 = 25",
+    "floor(7 / 2) = 3; 7 // 2 = 3; ceil(7 / 2) = 4",
+    "min(4, 5) - max(1, 4) = 0",
+    "5!/(2!*3!) = 10; comb(5, 2) = 10; factorial(4) = 24",
+    "3 & 6 = 2; 3 | 6 = 7; ~5 = -6; 1 << 3 = 8; xor(3, 6) = 5",
+    "(1-0, 1-1, 0-1) = (1, 0, -1)",
+    "[97 % 2, 97 % 3] = [1, 1]",
+    "(1, 2) * (3, 4) = 11; 2 * (1, 2) = (2, 4); (1, 2) + (3, 4) = (4, 6)",
+    "|(3, 4)| = 5; ||(3, 4)|| = 5; norm((1, 2, 2)) = 3",
+    "|u| = sqrt(1^2 + 2^2) ≈ 2.236 units",
+    "dot product: 1*3 + 2*4 = 11",
+    "16/20 = 0.8, so 0.8 * 4 = 3.2 and 0.8 * 2 = 1.6",
+    "1^2 + 3^2 = (2^2 + 1^2) + ((-1)^2 + 2^2) = 10",
+    "2(3 + 1) = 8; 2pi ≈ 6.283",
+  ])
+    assert.equal(checkWorking(working), null, working);
+  // Wrong workings, each refused with what is wrong and how to write it.
+  assert.match(checkWorking("2/3 = 0.6666") ?? "", /0\.6667 to 4 decimal places/);
+  assert.match(checkWorking("2/2 = 1/7") ?? "", /wrong/);
+  assert.match(checkWorking("0.004 ≈ 0.012") ?? "", /wrong/);
+  assert.match(checkWorking("1000 * 1.05 ≈ 1060") ?? "", /comes to 1050/);
+  assert.match(checkWorking("2 + 2 = 4; 3 * 3 = 10") ?? "", /comes to 9, not 10/);
+  assert.match(checkWorking("2 + 2 = 4, so 4 * 3 = 13") ?? "", /comes to 12, not 13/);
+  assert.match(checkWorking("7/2 = 3") ?? "", /write ≈/);
+  assert.match(checkWorking("acos(0.5) = 60") ?? "", /write ° after it/);
+  assert.match(checkWorking("(1, 2) + (3, 4) = (4, 5)") ?? "", /entry 2/);
+  assert.match(checkWorking("x = 3") ?? "", /works nothing out/);
+  assert.match(checkWorking("log(8) = 3") ?? "", /ln, log2 or log10/);
+  assert.match(checkWorking("sorted([3, 1])[0] = 1") ?? "", /cannot evaluate/);
+  assert.match(checkWorking("C(5, 2) = 10") ?? "", /cannot evaluate .*comb/);
+  assert.equal(evaluate("-3^2"), -9);
+  assert.equal(evaluate("(1, 2)"), null);
+});
+
 test("a note may say more than its sources: sentences with no anchor need no claim", async () => {
   const w = await world();
   try {

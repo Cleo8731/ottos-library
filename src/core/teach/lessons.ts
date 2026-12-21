@@ -39,7 +39,7 @@ import { buildLesson, lessonShape, type EarlierLesson, type LessonContext, type 
 import { lessonPlans, planRanks, teachingOrder } from "./order.ts";
 import { lessonPrompt } from "./prompt.ts";
 import { TEACHER_SKILL } from "./skill.ts";
-import { lessonFigures } from "../../shared/figures.ts";
+import { lessonFigures, withoutFigures } from "../../shared/figures.ts";
 import { marksIn } from "../figures/asks.ts";
 import type { TextFigures } from "../figures/figures.ts";
 import { LESSON_FIGURE_ABOUT, lessonFigurePlaces, lessonFigureText } from "./lesson-figures.ts";
@@ -566,7 +566,7 @@ export class LessonService {
     if (taught.lessonId === null) return undefined;
     const row = this.row(taught.lessonId);
     if (row === undefined) return undefined;
-    return { how: "lesson", depth: taught.depth, course, text: lessonFigureText(JSON.parse(row.lesson) as Lesson) };
+    return { how: "lesson", depth: taught.depth, course, text: withoutFigures(lessonFigureText(JSON.parse(row.lesson) as Lesson)) };
   }
 
   private async writeLesson(noteId: string): Promise<Written> {

@@ -43,13 +43,13 @@ What becomes a formula:
 - Inside a formula, write a dollar sign as \$, a thousands comma as {,} and a percent sign as \%: $\$2{,}572.02$, $9.125\%$. Use − as -, × as \times, ÷ as \div, ≈ as \approx, ≤ as \le, ≥ as \ge.
 
 What stays exactly as it is:
-- Every word, number, citation anchor (⟦c1⟧ and the like), note link ([term](bf-07)), heading, bold label, list item and paragraph, in the same order. Do not reword, add, drop, fix or move anything outside the formulas, even a mistake you notice. A word that is plain language ("the risk-free rate", "times", "plus") stays a word in the sentence.
+- Every word, number, citation anchor (⟦c1⟧ and the like), note link ([term](bf-07)), figure's line (![what the figure shows](figure:f1), kept exactly, its words too), heading, bold label, list item and paragraph, in the same order. Do not reword, add, drop, fix or move anything outside the formulas, even a mistake you notice. A word that is plain language ("the risk-free rate", "times", "plus") stays a word in the sentence.
 - Every number keeps its digits: 9.125% becomes 9.125\%, never 9.13\%. A number on its own in a sentence (3 years, 8%) stays plain text unless it is part of a formula or a calculation.
 - Money in a sentence that is not part of a formula or a calculation stays plain text with its dollar sign: "A $1,000 bond costs $950."
 - An anchor stays right after its sentence's full stop, outside any formula. A full stop or comma that ends a sentence stays outside the formula, right after its closing dollar sign.
 - Code in a programming language (python, sql, excel and the like) stays exactly as it is.
 
-Code checks your answer: the same words, numbers, amounts of money, anchors, links, bold labels, headings, list items and code; every word that left a sentence must be inside a formula; and every formula must draw in KaTeX. Give back the whole note text, with the maths rewritten, by calling the output tool. If the note has no maths to rewrite, give it back unchanged.`;
+Code checks your answer: the same words, numbers, amounts of money, anchors, links, figures' lines, bold labels, headings, list items and code; every word that left a sentence must be inside a formula; and every formula must draw in KaTeX. Give back the whole note text, with the maths rewritten, by calling the output tool. If the note has no maths to rewrite, give it back unchanged.`;
 
 /** Whether a note shows maths as plain text and has no formula yet: the notes the pass is for. A note written with formulas never is. */
 export function showsPlainMaths(body: string): boolean {

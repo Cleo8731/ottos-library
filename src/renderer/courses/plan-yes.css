@@ -36,12 +36,14 @@
   min-height: 0;
 }
 
-/* The box under the tabs takes the height that is left, and its tab scrolls inside it. Its end is moved up by the pixels that let it
-   end on a whole row (--rows-end, whole-rows.ts). */
+/* The box under the tabs takes the height that is left, and its tab scrolls inside it. It comes to rest on whole rows of a table, by
+   snapping to the marks whole-rows.ts places in it, and its end is moved up by the pixels that let it end on a whole row (--rows-end). */
 .tabs-box > .plan-box {
+  position: relative;
   flex: 0 1 auto;
   min-height: 0;
   margin-bottom: var(--rows-end, 0px);
+  scroll-snap-type: y proximity;
 }
 
 .panel .lib-page-column.plan-page > h1 {

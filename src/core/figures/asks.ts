@@ -7,7 +7,7 @@
 // The writers are told in their own instructions when a figure fits; nothing here names a number of figures. Whether a new
 // figure can be drawn now, and which drawn figures the notes have, is said in each request (`figuresSection`).
 import * as z from "zod/v4";
-import { FIGURE_ID, figureMarks, type FigureAsk, type NoteFigureOffer } from "../../shared/figures.ts";
+import { FIGURE_ID, figureMarks, readFigures, type FigureAsk, type NoteFigureOffer } from "../../shared/figures.ts";
 
 /** What a writer's request says about figures: whether a new one can be drawn, and the notes' drawn figures. */
 export interface FigureChoices {
@@ -39,11 +39,6 @@ export const figureAsksSchema = z
 /** The least a figure's mark says of what the figure shows: a few words, so a screen reader has something to read. */
 const FIGURE_WORDS_MIN = 8;
 
-/** A text without its code blocks and inline code, with the same length (so places still line up). */
-function withoutCode(text: string): string {
-  return text.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`/g, (m) => " ".repeat(m.length));
-}
-
 /** The marks of some pieces of text, in the pieces' order. */
 export function marksIn(parts: readonly string[]): { id: string; shows: string }[] {
   return parts.flatMap((text) => figureMarks(text).map((m) => ({ id: m.id, shows: m.shows })));
@@ -51,32 +46,40 @@ export function marksIn(parts: readonly string[]): { id: string; shows: string }
 
 /**
  * What is wrong with the figures' marks in some pieces of text, held against the ids of the figures list: the marks and the
- * list must match one to one, and each mark is a paragraph of its own, outside code, with words that say what it shows.
+ * list must match one to one, and each mark is a paragraph of its own, outside code, with words that say what it shows. A line
+ * meant as a figure's line that the page would not draw is one problem that says why (`readFigures`), and its figure is not
+ * also said to be missing.
  */
 export function markProblems(parts: readonly string[], askedIds: readonly string[]): string[] {
   const problems: string[] = [];
-  const markIds = marksIn(parts).map((m) => m.id);
+  const read = parts.map((text) => ({ text, ...readFigures(text) }));
+  // A mark in code is no figure for the page: it is refused once, as code, and counts neither as a line nor as a missing one.
+  const markIds = read.flatMap((r) => r.marks.filter((m) => !m.inCode).map((m) => m.id));
+  const told = new Set([...read.flatMap((r) => r.slips.map((s) => s.id)), ...read.flatMap((r) => r.marks.filter((m) => m.inCode).map((m) => m.id))]);
   for (const id of new Set(markIds.filter((id, i) => markIds.indexOf(id) !== i))) problems.push(`The figure ${id} has two lines in the text; each figure has one.`);
   for (const id of new Set(askedIds.filter((id, i) => askedIds.indexOf(id) !== i))) problems.push(`The figure id ${id} is used twice in the figures list.`);
   for (const id of new Set(markIds)) if (!askedIds.includes(id)) problems.push(`The text has a line for the figure ${id} but the figures list has no ${id}.`);
-  for (const id of new Set(askedIds)) if (!markIds.includes(id)) problems.push(`The figures list has ${id} but the text has no line ![what the figure shows](figure:${id}).`);
-  let unread = false;
-  for (const text of parts) {
-    const marks = figureMarks(text);
-    const bare = withoutCode(text);
-    // A mark the pattern does not read (a wrong id, a line break in its words) would be shown as a broken picture.
-    if (text.split("](figure:").length - 1 > marks.length) unread = true;
-    const lines = text.split("\n");
+  for (const id of new Set(askedIds)) if (!markIds.includes(id) && !told.has(id)) problems.push(`The figures list has ${id} but the text has no line ![what the figure shows](figure:${id}).`);
+  for (const { text, marks, slips } of read) {
     for (const m of marks) {
-      // The lines around the mark: a figure is a paragraph of its own, so the page can draw it as a block.
+      // The lines round the mark: a figure is a paragraph of its own, so the page can draw it as a block.
+      const lineStart = text.lastIndexOf("\n", m.at - 1) + 1;
+      const lineEnd = text.indexOf("\n", m.end) === -1 ? text.length : text.indexOf("\n", m.end);
+      const before = text.slice(lineStart, m.at);
+      const lines = text.split("\n");
       const row = text.slice(0, m.at).split("\n").length - 1;
-      const alone = /^\s*!\[[^\]\n]*\]\(figure:f\d+\)\s*$/.test(m.line) && (lines[row - 1] ?? "").trim() === "" && (lines[row + 1] ?? "").trim() === "";
-      if (bare[m.at] === " ") problems.push(`The line of the figure ${m.id} is inside code; a figure's line stands between paragraphs of text.`);
-      else if (!alone) problems.push(`The figure ${m.id} is not on a line of its own; put ![...](figure:${m.id}) alone on its line, with a blank line before and after it.`);
+      const alone = before.trim() === "" && text.slice(m.end, lineEnd).trim() === "" && (lines[row - 1] ?? "").trim() === "" && (lines[row + 1] ?? "").trim() === "";
+      if (m.inCode) {
+        problems.push(`The line of the figure ${m.id} is inside code; a figure's line stands between paragraphs of text.`);
+        continue;
+      }
+      if (!alone) problems.push(`The figure ${m.id} is not on a line of its own; put ![...](figure:${m.id}) alone on its line, with a blank line before and after it.`);
+      // Four spaces or a tab before it make the line code, which the page shows as text.
+      else if (before.replace(/\t/g, "    ").length >= 4) problems.push(`The line of the figure ${m.id} is indented, which makes it code; start it at the beginning of its line.`);
       if (m.shows.length < FIGURE_WORDS_MIN) problems.push(`The line of the figure ${m.id} does not say what the figure shows; write it in a few words between the square brackets.`);
     }
+    for (const s of slips) problems.push(`The figure line "${s.line.trim()}" would not be drawn: ${s.why}.`);
   }
-  if (unread) problems.unshift("A figure's line is not written as ![what the figure shows](figure:f1), with an id such as f1 and its words on one line.");
   return problems;
 }
 
@@ -101,7 +104,11 @@ export interface NoFigureField {
 export function askProblems(asks: readonly FigureAsk[] | undefined, parts: readonly string[], elsewhere: readonly NoFigureField[], choices: FigureChoices): string[] {
   const asked = asks ?? [];
   const problems = markProblems(parts, asked.map((a) => a.id));
-  const stray = new Set(elsewhere.filter((f) => f.text.includes("](figure:")).map((f) => f.where));
+  // A figure's line, or a slip at one, outside code: a figure's syntax shown inside code is a code example, not a figure.
+  const stray = new Set(elsewhere.filter((f) => {
+    const { marks, slips } = readFigures(f.text);
+    return marks.some((m) => !m.inCode) || slips.length > 0;
+  }).map((f) => f.where));
   for (const where of stray) problems.push(`A figure's line cannot stand in ${where}. Move it to a place where a figure may stand, or take it out.`);
   for (const a of asked) {
     const from = a.sameAs ?? null;
@@ -127,4 +134,4 @@ export function figuresSection(choices: FigureChoices, text: string, heading = "
 }
 
 /** How every one of these writers writes a figure's line and its entry; the place a line may stand is said by each writer's own instructions. */
-export const FIGURE_HOW = `You do not draw a figure: a figure writer draws it afterwards, from your request and your text. Where a figure goes, write a line of its own, with a blank line before and after it: ![what the figure shows](figure:f1). The words between the square brackets say in a few words what the figure shows. Number the figures f1, f2 in order. For each figure's line, give one entry in figures: what the learner should notice in the figure (notice), your text's own names and values that it must use exactly (details), and what it must not show (hidden; empty when nothing is hidden). To show a drawn figure of a note unchanged, name it in sameAs and leave the other three empty. The request says whether a new figure can be drawn now and lists the notes' drawn figures.`;
+export const FIGURE_HOW = `You do not draw a figure: a figure writer draws it afterwards, from your request and your text. Where a figure goes, write a line of its own, with a blank line before and after it: ![what the figure shows](figure:f1). The words between the square brackets say in a few words what the figure shows, with the names, values and notation that help a reader see what it shows: square brackets in pairs may stand in them, as in ![The array [2, 3, 6] with its middle value marked](figure:f1); write a square bracket that has no partner as \\[ or \\]. Number the figures f1, f2 in order. For each figure's line, give one entry in figures: what the learner should notice in the figure (notice), your text's own names and values that it must use exactly (details), and what it must not show (hidden; empty when nothing is hidden), which the words of its line do not give away either. To show a drawn figure of a note unchanged, name it in sameAs and leave the other three empty. The request says whether a new figure can be drawn now and lists the notes' drawn figures.`;

@@ -4,6 +4,7 @@
 import { gradeResponse, type Question, type Response } from "../../shared/lesson.ts";
 import { givenInWords, keyInWords } from "../../shared/question-words.ts";
 import type { PastGrade, PastQuestion } from "../../shared/review.ts";
+import { withoutFigures } from "../../shared/figures.ts";
 
 /** A question with the user's response (when there is one) and the day, as the writer reads it. */
 export function describePastQuestion(question: Question, response: Response | undefined, day: string): PastQuestion {
@@ -18,7 +19,7 @@ export function describePastQuestion(question: Question, response: Response | un
     format: body.format,
     kind: question.kind ?? null,
     grade,
-    stem: question.stem,
+    stem: withoutFigures(question.stem),
     key: keyInWords(question),
     options:
       body.format === "pick"

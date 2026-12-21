@@ -15,6 +15,7 @@
 // 1.082, βⱼ is βj), so the two sides meet.
 import katex from "katex";
 import { CLAIM_ANCHOR } from "../../shared/claims.ts";
+import { figureMarks, withoutFigures } from "../../shared/figures.ts";
 import { mathParts, type CodeBlock, type Formula } from "../../shared/markdown-dollars.ts";
 
 /** Code blocks that hold plain text, so a formula pass may turn them into display maths. Any other info string names a language. */
@@ -100,6 +101,8 @@ export function formulaProblems(body: string): string[] {
 interface Reading {
   anchors: string[];
   links: string[];
+  /** Each figure's line, exactly as written, in order. */
+  figures: string[];
   /** Code in a programming language, which no pass may change. */
   code: CodeBlock[];
   /** The words outside formulas, in the prose and in plain code blocks. */
@@ -116,14 +119,17 @@ interface Reading {
 
 function read(body: string): Reading {
   const parts = mathParts(body);
+  // A figure's line is compared whole (figures, below), so its words are not among the note's words, numbers or links.
+  const proseText = withoutFigures(parts.prose);
   // Anchors and the ids of note links are not part of the words or numbers.
-  const prose = parts.prose.replace(CLAIM_ANCHOR, " ").replace(/\]\([^)\s]*\)/g, "] ");
+  const prose = proseText.replace(CLAIM_ANCHOR, " ").replace(/\]\([^)\s]*\)/g, "] ");
   const plain = parts.code.filter((c) => PLAIN_BLOCKS.has(c.info.toLowerCase())).map((c) => c.text);
   const textSide = flatText([prose, ...plain].join("\n"));
   const mathSide = parts.formulas.map((f) => flatFormula(f.tex));
   return {
     anchors: [...body.matchAll(CLAIM_ANCHOR)].map((m) => m[1] as string),
-    links: [...parts.prose.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)].map((m) => m[1] as string),
+    links: [...proseText.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)].map((m) => m[1] as string),
+    figures: figureMarks(body).filter((m) => !m.inCode).map((m) => body.slice(m.at, m.end)),
     code: parts.code.filter((c) => !PLAIN_BLOCKS.has(c.info.toLowerCase())),
     words: words(textSide),
     mathLetters: words(mathSide.join(" ")).join("").toLowerCase(),
@@ -144,6 +150,7 @@ export function keptProblems(before: string, after: string): string[] {
   const b = read(after);
   if (a.anchors.join(" ") !== b.anchors.join(" ")) problems.push(`The citation anchors changed: the note had ${list(a.anchors.map((id) => `⟦${id}⟧`)) || "none"}, in that order, and now has ${list(b.anchors.map((id) => `⟦${id}⟧`)) || "none"}. Keep every anchor where it was.`);
   if (a.links.join(" ") !== b.links.join(" ")) problems.push(`The note links changed: the note linked to ${list(a.links) || "nothing"}, in that order, and now links to ${list(b.links) || "nothing"}. Keep every link as it was.`);
+  if (a.figures.join("\n") !== b.figures.join("\n")) problems.push(`The figures' lines changed: the note had ${a.figures.length === 0 ? "none" : a.figures.join(" and ")}, in that order, and now has ${b.figures.length === 0 ? "none" : b.figures.join(" and ")}. Keep every figure's line exactly as it was.`);
   if (JSON.stringify(a.code) !== JSON.stringify(b.code)) problems.push("A code block in a programming language changed. Keep such code exactly as it was; only blocks of plain text that hold formulas may become display maths.");
   if (a.bold !== b.bold) problems.push(`The note had ${a.bold / 2} bold parts outside formulas and now has ${b.bold / 2}. Keep every bold label and bold term.`);
   if (a.headings !== b.headings) problems.push(`The note had ${a.headings} headings and now has ${b.headings}. Keep every heading.`);

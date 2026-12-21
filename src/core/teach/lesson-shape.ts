@@ -482,7 +482,9 @@ export function lessonShape(ctx: LessonContext, onProblems?: (problems: string[]
       // The whole answer goes in, so the runaway guards cover the win, the goal line and "taught" as well as the blocks.
       const problems = checkLesson(value, ctx, codeRuns === undefined ? {} : { codeRuns });
       const places = lessonFigurePlaces(value.blocks);
-      problems.push(...askProblems(value.figures, places.parts, places.elsewhere, ctx.figures ?? NO_FIGURES));
+      // The lines under the lesson's title and the record of what it taught are plain words, where no figure can be drawn.
+      const top = [{ where: "the win line", text: value.win }, { where: "the goal line", text: value.goalLine }, { where: "taught", text: value.taught }];
+      problems.push(...askProblems(value.figures, places.parts, [...top, ...places.elsewhere], ctx.figures ?? NO_FIGURES));
       if (problems.length > 0) onProblems?.(problems);
       return problems;
     },

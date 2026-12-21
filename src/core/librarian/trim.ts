@@ -13,6 +13,7 @@ import type { SourceStore } from "../sources/store.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { CallDeps } from "../calls/call.ts";
 import type { ClaimsFile } from "../../shared/claims.ts";
+import type { FiguresFile, NoteFigure } from "../../shared/figures.ts";
 import type { Note } from "../../shared/notes.ts";
 import type { SplitSkills } from "../practice/split.ts";
 import { withoutAnchors } from "./library-index.ts";
@@ -22,6 +23,8 @@ export interface TrimInput {
   /** The older note, as it is now, and its claims file. */
   older: Note;
   olderClaims: ClaimsFile | null;
+  /** The older note's figures file: each figure's request, and its drawing once drawn. */
+  olderFigures: FiguresFile | null;
   /** The general note the app has just written. */
   general: Note;
   /** Every course still holding the older note. */
@@ -61,7 +64,35 @@ What to keep and what to cut:
 
 Claims. Every anchored sentence of the older note rests on a claim, listed in the request. Keep a claim (with the same basis, copied exactly) for each anchored sentence you keep. Number the anchors c1, c2, c3 in order again, and give every anchor a claim and every claim an anchor. Do not invent a quote, and do not add a claim that rests on a source the older note did not cite, unless you read it with search_sources or read_source first. A sentence you write yourself has no anchor.
 
+Figures. The older note's figures are listed in the request. Keep a figure's line where the part it shows stays, with its entry in figures copied exactly (its notice and details as they are, its claims renumbered to the new anchors), so its drawing is kept. Take out a figure's line and its entry where the part it shows is cut. Ask for no new figure.
+
 Keep every prerequisite and link the older note has, and add the general note to prerequisites. Give the finished note by calling the output tool.`;
+
+/** The lines that show the trim the older note's figures, with what each entry holds; none when the note has no figure. */
+function figureLines(file: FiguresFile | null): string[] {
+  const figures = file?.figures ?? [];
+  if (figures.length === 0) return [];
+  return [
+    "The figures of the older note (their lines are in its text above):",
+    ...figures.map((f) => `- ${f.id}: notice: ${JSON.stringify(f.notice)}; details: ${JSON.stringify(f.details)}; claims: ${f.claims.length === 0 ? "none" : f.claims.join(", ")}`),
+    "",
+  ];
+}
+
+/**
+ * The trimmed note's figures file, from the figures its answer kept: a figure whose request is unchanged (the same words, notice
+ * and details) keeps its drawing and what the learner asked of it, with the claims the trim gave it; a changed or new one is a
+ * new request, which is drawn afresh. A figure the trim took out is gone from the file. Undefined when the note had no figure
+ * and has none, so the write leaves the figures as they are.
+ */
+export function trimmedFigures(before: FiguresFile | null, after: FiguresFile | null): FiguresFile | undefined {
+  const old = before?.figures ?? [];
+  const kept = (after?.figures ?? []).map((f): NoteFigure => {
+    const was = old.find((o) => o.id === f.id);
+    return was !== undefined && was.shows === f.shows && was.notice === f.notice && was.details === f.details ? { ...was, claims: f.claims } : f;
+  });
+  return old.length === 0 && kept.length === 0 ? undefined : { figures: kept };
+}
 
 /** The claim lines the trim is shown: each claim's id and what it rests on. */
 function claimLines(claims: ClaimsFile | null): string[] {
@@ -110,6 +141,7 @@ export function trimPrompt(input: TrimInput): string {
     "The claims its anchors rest on:",
     ...claimLines(input.olderClaims),
     "",
+    ...figureLines(input.olderFigures),
     ...skillLines(input.skills),
     `Give the trimmed note by calling the output tool. Its prerequisites must include ${general.id}.`,
   ];

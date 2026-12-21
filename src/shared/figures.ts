@@ -22,9 +22,6 @@
 // figures are kept there as well (core/figures/kept.ts), under the text's key: "lesson:12", "question:40", "item:7". A
 // note's key is its id. A question's or a problem's figure may have something to hide: what the learner is asked to find.
 
-/** A figure's mark in a note's text: `![what it shows](figure:f1)`. The first group is the words, the second the id. */
-export const FIGURE_MARK = /!\[([^\]\n]*)\]\(figure:(f\d+)\)/g;
-
 /** A figure's id inside its note: f1, f2, ... */
 export const FIGURE_ID = /^f\d+$/;
 /** The address of a figure's line, as Markdown reads it: `figure:f1`. */
@@ -93,24 +90,184 @@ export interface FiguresFile {
   figures: NoteFigure[];
 }
 
-/** The marks in a note's text, in its order. */
-export function figureMarks(body: string): { id: string; shows: string; at: number; line: string }[] {
-  const marks: { id: string; shows: string; at: number; line: string }[] = [];
-  for (const m of body.matchAll(FIGURE_MARK)) {
-    const start = body.lastIndexOf("\n", m.index - 1) + 1;
-    const end = body.indexOf("\n", m.index);
-    marks.push({ id: m[2] as string, shows: (m[1] as string).trim(), at: m.index, line: body.slice(start, end === -1 ? body.length : end) });
+// ---- Reading the marks ----
+//
+// The marks are read the way the pages' Markdown reader reads a picture, so that a line the check lets through is a line the page
+// draws, and one the page draws is never refused (the user, 2026-12-20, after every note-writer answer whose figure's words held
+// an array such as "[2, 3, 6]" was refused): the words may hold square brackets in pairs, nested too ("[[1, 2], [3, 4]]"), a
+// bracket escaped with a backslash ("\[0, 3)"), and code spans. A mark inside fenced or inline code is no mark for the page.
+//
+// A line that looks meant as a figure's line and that the page would not draw is a slip, with the reason in words, so the writer is
+// told what to mend.
+
+/** A figure's mark in a text. */
+export interface FigureMark {
+  id: string;
+  /** What the figure shows: the mark's words, as the page reads them (a backslash escape stands for its character). */
+  shows: string;
+  /** Where the mark starts (its "!") and ends (just after its ")"). */
+  at: number;
+  end: number;
+  /** The whole line the mark stands on. */
+  line: string;
+  /** True when the mark is inside code, where the page shows it as code and draws nothing. */
+  inCode: boolean;
+}
+
+/** A line meant as a figure's line that the page would not draw, and why, in words for the writer. */
+export interface FigureSlip {
+  /** The figure's id when the line names one ("f1"), or null. */
+  id: string | null;
+  at: number;
+  line: string;
+  why: string;
+}
+
+const PUNCTUATION = /[!-/:-@[-`{-~]/;
+
+/** The parts of a text in code, fenced or inline, as ranges [from, to): no mark or slip is read there. */
+function codeRanges(text: string): [number, number][] {
+  const ranges: [number, number][] = [];
+  let at = 0;
+  let fence: { char: string; size: number; from: number } | null = null;
+  for (const line of text.split("\n")) {
+    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence === null && opener !== null) fence = { char: (opener[1] as string)[0] as string, size: (opener[1] as string).length, from: at };
+    else if (fence !== null) {
+      const closer = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
+      if (closer !== null && (closer[1] as string)[0] === fence.char && (closer[1] as string).length >= fence.size) {
+        ranges.push([fence.from, at + line.length]);
+        fence = null;
+      }
+    }
+    at += line.length + 1;
   }
-  return marks;
+  // A fence never closed runs to the end of the text, as the page reads it.
+  if (fence !== null) ranges.push([fence.from, text.length]);
+  const inFence = (i: number): boolean => ranges.some(([a, b]) => i >= a && i < b);
+  for (const m of text.matchAll(/(`+)[^\n]*?(?<!`)\1(?!`)/g)) if (!inFence(m.index)) ranges.push([m.index, m.index + m[0].length]);
+  return ranges;
+}
+
+/** The line round a place in a text. */
+function lineAt(text: string, at: number): string {
+  const start = text.lastIndexOf("\n", at - 1) + 1;
+  const end = text.indexOf("\n", at);
+  return text.slice(start, end === -1 ? text.length : end).replace(/\r$/, "");
+}
+
+/** Every figure's mark and every slip in a text, in the text's order. */
+export function readFigures(text: string): { marks: FigureMark[]; slips: FigureSlip[] } {
+  const marks: FigureMark[] = [];
+  const slips: FigureSlip[] = [];
+  if (!text.includes("figure:")) return { marks, slips };
+  const code = codeRanges(text);
+  const inCode = (i: number): boolean => code.some(([a, b]) => i >= a && i < b);
+  const taken: [number, number][] = [];
+  const slip = (at: number, to: number, id: string | null, why: string): void => {
+    if (inCode(at)) return;
+    slips.push({ id, at, line: lineAt(text, at), why });
+    taken.push([at, to]);
+  };
+  for (let start = text.indexOf("!["); start !== -1; start = text.indexOf("![", start + 2)) {
+    let slashes = 0;
+    for (let k = start - 1; k >= 0 && text[k] === "\\"; k--) slashes++;
+    if (slashes % 2 === 1 || taken.some(([a, b]) => start >= a && start < b)) continue;
+    const lineEnd = text.indexOf("\n", start) === -1 ? text.length : text.indexOf("\n", start);
+    const rest = text.slice(start, lineEnd);
+    const named = /figure:(f\d+)/.exec(rest)?.[1] ?? null;
+    // The words: up to the "]" that closes the "[" of "![", past brackets in pairs, escapes and code spans.
+    let depth = 1;
+    let close = -1;
+    let open = -1;
+    for (let i = start + 2; i < lineEnd; i++) {
+      const c = text[i] as string;
+      if (c === "\\" && PUNCTUATION.test(text[i + 1] ?? "")) {
+        i++;
+        continue;
+      }
+      if (c === "`") {
+        const run = /^`+/.exec(text.slice(i))?.[0] ?? "`";
+        const after = text.indexOf(run, i + run.length);
+        if (after !== -1 && after < lineEnd) i = after + run.length - 1;
+        continue;
+      }
+      if (c === "[") {
+        depth++;
+        if (open === -1) open = i;
+      } else if (c === "]" && --depth === 0) {
+        close = i;
+        break;
+      }
+    }
+    if (!rest.includes("figure:")) continue;
+    if (close === -1) {
+      const why = /\\\]\(\s*<?\s*figure:/.test(rest)
+        ? `the backslash just before the "]" that ends its words hides that "]"; take the backslash out`
+        : `its words have a "[" without its "]"; keep the words and values, and give each "[" its "]", or write a lone one as \\[ (as in an interval such as \\[0, 3))`;
+      slip(start, lineEnd, named, why);
+      continue;
+    }
+    const after = text.slice(close + 1, lineEnd);
+    const exact = /^\(figure:(f\d+)\)/.exec(after);
+    if (exact !== null) {
+      const end = close + 1 + exact[0].length;
+      const shows = text.slice(start + 2, close).replace(/\\([!-/:-@[-`{-~])/g, "$1").trim();
+      if (!inCode(start)) taken.push([start, end]);
+      marks.push({ id: exact[1] as string, shows, at: start, end, line: lineAt(text, start), inCode: inCode(start) });
+      continue;
+    }
+    const address = /^\(\s*<?\s*figure:([^\s)>]*)[^)]*\)/.exec(after);
+    if (address !== null) {
+      const id = /^f\d+$/.test(address[1] as string) ? (address[1] as string) : null;
+      slip(start, close + 1 + address[0].length, id, id === null
+        ? `its address "figure:${address[1]}" has no id such as f1; write (figure:f1)`
+        : `it must end in exactly (figure:${id}), with no spaces, angle brackets or title inside the round brackets`);
+      continue;
+    }
+    // The words ended at a "]" before the address: a "]" with no "[" of its own.
+    if (/\]\(\s*<?\s*figure:/.test(after)) slip(start, lineEnd, named, `its words have a "]" without its "[" before it; keep the words and values, and give it its "[", or write a lone one as \\]`);
+  }
+  // An address with no words before it on its line: words broken over two lines, or a line with no "![".
+  for (const m of text.matchAll(/\(\s*<?\s*figure:/g)) {
+    if (inCode(m.index) || taken.some(([a, b]) => m.index >= a && m.index < b)) continue;
+    const id = /^\(\s*<?\s*figure:(f\d+)/.exec(text.slice(m.index))?.[1] ?? null;
+    slip(m.index, m.index + m[0].length, id, `it has no ![words] before its address on the same line; write the figure's line as ![what the figure shows](figure:${id ?? "f1"}), all on one line`);
+  }
+  marks.sort((a, b) => a.at - b.at);
+  slips.sort((a, b) => a.at - b.at);
+  return { marks, slips };
+}
+
+/** The marks in a note's text, in its order, those inside code too (the checks refuse those; no page draws them). */
+export function figureMarks(body: string): FigureMark[] {
+  return readFigures(body).marks;
 }
 
 /**
  * A note's text for a reader that cannot show a drawing (a lesson's writer, a question's writer, the search): each figure's
- * line is left out. Nothing is lost, because a note says in words everything its figure shows, and a writer that never sees
- * the mark cannot point a learner to a figure its own page does not have.
+ * line is left out, and a mark that shares a line with other words is taken out of it. Nothing is lost, because a note says in
+ * words everything its figure shows, and a writer that never sees the mark cannot point a learner to a figure its own page does
+ * not have. Code is left as it is.
  */
 export function withoutFigures(body: string): string {
-  return body.replace(/^[ \t]*!\[[^\]\n]*\]\(figure:f\d+\)[ \t]*\r?\n?/gm, "").replace(FIGURE_MARK, "");
+  const marks = figureMarks(body).filter((m) => !m.inCode);
+  let out = "";
+  let from = 0;
+  for (const m of marks) {
+    const lineStart = body.lastIndexOf("\n", m.at - 1) + 1;
+    const nl = body.indexOf("\n", m.end);
+    const lineEnd = nl === -1 ? body.length : nl;
+    const alone = body.slice(lineStart, m.at).trim() === "" && body.slice(m.end, lineEnd).trim() === "";
+    if (alone) {
+      out += body.slice(from, lineStart);
+      from = nl === -1 ? body.length : nl + 1;
+    } else {
+      out += body.slice(from, m.at);
+      from = m.end;
+    }
+  }
+  return out + body.slice(from);
 }
 
 /**

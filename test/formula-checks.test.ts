@@ -48,6 +48,14 @@ test("a rewrite that only writes the maths as formulas passes both checks", () =
   assert.deepEqual(keptProblems("Plain words only.⟦c1⟧", "Plain words only.⟦c1⟧"), []);
 });
 
+test("the formula pass keeps each figure's line exactly, its words too", () => {
+  const line = "![The sum 3 + 4 = 7 on a number line [0, 10]](figure:f1)";
+  const before = `The sum is 3 + 4 = 7.⟦c1⟧\n\n${line}\n\nThat is all.`;
+  assert.deepEqual(keptProblems(before, before.replace("3 + 4 = 7.", "$3 + 4 = 7$.")), [], "the figure's numbers and words are not the note's own");
+  assert.match(keptProblems(before, before.replace(line, "![The sum $3 + 4 = 7$ on a number line [0, 10]](figure:f1)")).join("\n"), /figures' lines changed/);
+  assert.match(keptProblems(before, before.replace(`${line}\n\n`, "")).join("\n"), /figures' lines changed.*now has none/);
+});
+
 test("a changed word, number, anchor, link, amount of money or line of code is caught", () => {
   const caught = (after: string, pattern: RegExp): void => {
     const problems = keptProblems(BEFORE, after);

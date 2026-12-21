@@ -151,6 +151,7 @@ test("a question's time is a base plus a time for each word, adjusted by format,
   assert.equal(plannedSeconds(DEFAULT_TIMING, { words: AVERAGE_WORDS, format: "pick", subject: "cd", level: "Recognize" }), 45);
   assert.equal(subjectAverageMinutes(DEFAULT_TIMING, "cd"), 0.75);
   assert.equal(wordsOf(pick(10)), 12, "the stem and the options are counted");
+  assert.equal(wordsOf({ ...pick(10), stem: `${pick(10).stem}\n\n![The array [2, 3, 6] with its middle value marked](figure:f1)` }), 12, "a figure's words are not read, so not counted");
   assert.equal(levelOf(pick(1, { kind: "say what it is" }), "Apply"), "Recognize");
   assert.equal(levelOf(pick(1, { kind: "explain why" }), "Recognize"), "Understand");
   assert.equal(levelOf({ ...pick(1), kind: undefined as never }, "Recognize"), "Recognize", "with no kind label the concept's depth decides");

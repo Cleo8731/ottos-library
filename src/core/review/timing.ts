@@ -8,6 +8,7 @@
 import type { StudyDb } from "../db.ts";
 import type { Depth } from "../../shared/courses.ts";
 import { QUESTION_KINDS_BY_DEPTH, type Question } from "../../shared/lesson.ts";
+import { withoutFigures } from "../../shared/figures.ts";
 
 export type QuestionFormat = Question["body"]["format"];
 export type QuestionLevel = "Recognize" | "Understand";
@@ -64,7 +65,8 @@ export function wordsOf(question: Question): number {
         : body.format === "order"
           ? body.pieces.map((p) => p.text)
           : [...body.left.map((l) => l.text), ...body.right.map((r) => r.text)];
-  return [question.stem, ...texts].reduce((n, t) => n + wordCount(t), 0);
+  // A figure's words are read only in the drawing's place, so they are not counted (the question writer's limit leaves them out too).
+  return [withoutFigures(question.stem), ...texts].reduce((n, t) => n + wordCount(t), 0);
 }
 
 export function factorsOf(question: Question, subject: string, depth: Depth): TimeFactors {

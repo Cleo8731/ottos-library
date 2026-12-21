@@ -25,10 +25,10 @@ import type { PageDeps } from "../sources/page.ts";
 import type { SourceRecord, SourceStore } from "../sources/store.ts";
 import type { LearnerContext } from "../learner.ts";
 import { CLAIM_ANCHOR, claimSpans, type Claim, type ClaimsFile } from "../../shared/claims.ts";
-import { figureMarks, type FiguresFile } from "../../shared/figures.ts";
+import { figureMarks, withoutFigures, type FiguresFile } from "../../shared/figures.ts";
 import { markProblems } from "../figures/asks.ts";
 import { NOTE_ID_PATTERN, noteIdsIn, type Note, type NoteDraft } from "../../shared/notes.ts";
-import { checkWorking } from "./arithmetic.ts";
+import { WORKING_FUNCTIONS, checkWorking } from "./arithmetic.ts";
 import { formulaProblems } from "./formula-checks.ts";
 import type { Lens } from "./lenses.ts";
 import { passageLines, type PassageNote, type PromptGoal } from "./sifting.ts";
@@ -43,7 +43,7 @@ const basisSchema = z.discriminatedUnion("kind", [
     quote: z.string().min(12).describe("A passage copied character for character from that source's saved text, so the reader can show it in its context. Long enough to carry the claim, at most a few sentences."),
     page: z.number().int().optional().describe("The page number, only for a source that has pages."),
   }),
-  z.object({ kind: z.literal("computed"), detail: z.string().min(3).describe('The working as arithmetic that code can check, for example "2^10 = 1024", "0.5 * 9.8 * 2^2 = 19.6" or "log2(1000000) ≈ 19.93".') }),
+  z.object({ kind: z.literal("computed"), detail: z.string().min(3).describe('The working as arithmetic that code can check, for example "2^10 = 1024", "1^3/3 - 0^3/3 = 1/3", "0.5 / sqrt(1/3) ≈ 0.8660", "acos(sqrt(3)/2) = 30°" or "(1, 2) * (3, 4) = 11; (2*1, 2*2) = (2, 4)".') }),
   z.object({ kind: z.literal("reasoned"), from: z.array(z.string()).min(1).describe("The ids of this note's other claims that this one follows from.") }),
 ]);
 
@@ -261,6 +261,8 @@ export function writerProblems(out: WrittenNote, ctx: WriterCheckContext): strin
   for (const id of new Set(claimIds)) if (!anchorIds.includes(id)) problems.push(`The claims list has ${id} but the text has no anchor ⟦${id}⟧ at the end of its sentence.`);
   const bare = withoutCode(body);
   for (const a of anchors) if (bare[a.at] === " " && body[a.at] === "⟦") problems.push(`The anchor ⟦${a.id}⟧ is inside code; anchors go at the end of sentences of text.`);
+  const marks = figureMarks(body);
+  for (const a of anchors) if (marks.some((m) => a.at > m.at && a.at < m.end)) problems.push(`The anchor ⟦${a.id}⟧ is in the line of a figure; a figure's line has no anchor, and its claims go in the figure's claims.`);
   // Every formula draws, and holds no anchor or link (formula-checks.ts).
   problems.push(...formulaProblems(body));
   problems.push(...figureProblems(out));
@@ -281,14 +283,16 @@ export function writerProblems(out: WrittenNote, ctx: WriterCheckContext): strin
   for (const a of out.followsFrom) for (const p of a.premises) if (!known.has(p)) problems.push(`The premise ${p} in followsFrom is not a note in the Library.`);
   const loop = prerequisiteLoop(ctx.noteId, out.prerequisites.filter((p) => p !== ctx.noteId), notes);
   if (loop !== null) problems.push(`The prerequisites form a loop: ${loop.join(" -> ")}.`);
-  for (const id of noteIdsIn(bare)) {
+  // A figure's words are not the note's text: they are read only in the drawing's place.
+  const prose = withoutFigures(body);
+  for (const id of noteIdsIn(withoutFigures(bare))) {
     const code = id.slice(0, id.indexOf("-"));
     if (ctx.subjectCodes.has(code) && NOTE_ID_PATTERN.test(id) && !known.has(id) && id !== ctx.noteId) problems.push(`The text mentions ${id}, which is not a note in the Library yet; link only to notes you were told exist.`);
   }
 
   // The note's shape (M30, M30.1).
-  if (!/\*\*\s*traps?\b/i.test(body) && !/^#{1,4}\s*traps?\b/im.test(body)) problems.push('The note has no traps line: add a "**Traps.**" part listing the common mistakes, each with its correction.');
-  if (!/\bexample\b/i.test(body)) problems.push('The note has no example: add an "**Example.**" part.');
+  if (!/\*\*\s*traps?\b/i.test(prose) && !/^#{1,4}\s*traps?\b/im.test(prose)) problems.push('The note has no traps line: add a "**Traps.**" part listing the common mistakes, each with its correction.');
+  if (!/\bexample\b/i.test(prose)) problems.push('The note has no example: add an "**Example.**" part.');
 
   // The front matter must read back as a valid note.
   if (problems.length === 0) {
@@ -399,14 +403,14 @@ The note's shape (every note reads the same way). Write plain, exact words for a
 - The note holds one idea, plus a code block or table if the idea needs one. If what you wrote covers more than that one idea, cut it down to the one idea the plan gave you, and leave out what a learner can do without. Small notes linked by prerequisites are better than one large note. Code goes in fenced blocks with the language named.
 - Maths is written in LaTeX between dollar signs, which the reader draws as formulas: $...$ inside a sentence, and $$...$$ on lines of their own for a formula shown by itself (several lines in one \\begin{aligned} block). This covers formulas, equations, symbols with subscripts and worked calculations, such as $E(R_j) = R_F + \\beta_j \\times [E(R_M) - R_F]$ or $3.5 + 1.25 \\times 4.5 = 9.125\\%$. Never put maths in a code block. Words inside a formula go in \\text{...}. Inside a formula, write a dollar sign as \\$, a thousands comma as {,} and a percent sign as \\%. Money in a sentence that is not part of a formula stays plain text with its dollar sign ($10,000). An anchor goes after the sentence's full stop, outside any formula.
 
-Figures. Figures are optional. Ask for a figure where it comes naturally in explaining the idea or its example, especially where someone learning the idea would expect to see one. Leave it out if it would only dress up the page. You do not draw a figure: a figure writer draws it afterwards, from your request and your note. Where a figure goes, write a line of its own, with a blank line before and after it: ![what the figure shows](figure:f1). The words between the square brackets say in a few words what the figure shows. Number the figures f1, f2 in order. For each figure's line, give one entry in figures: what the learner should notice in the figure (notice), which claims of the note it shows (claims) or which part of the example (say so in notice), and the note's own names and values that it must use exactly (details). The note must read whole without its figures: say in words everything the learner needs, and do not point to a figure in the sentences around it. A figure's line has no anchor.
+Figures. Figures are optional. Ask for a figure where it comes naturally in explaining the idea or its example, especially where someone learning the idea would expect to see one. Leave it out if it would only dress up the page. You do not draw a figure: a figure writer draws it afterwards, from your request and your note. Where a figure goes, write a line of its own, with a blank line before and after it: ![what the figure shows](figure:f1). The words between the square brackets say in a few words what the figure shows, with the names, values and notation that help a reader see what it shows: square brackets in pairs may stand in them, as in ![The array [2, 3, 6] with its middle value marked](figure:f1); write a square bracket that has no partner as \\[ or \\]. Number the figures f1, f2 in order. For each figure's line, give one entry in figures: what the learner should notice in the figure (notice), which claims of the note it shows (claims) or which part of the example (say so in notice), and the note's own names and values that it must use exactly (details). The note must read whole without its figures: say in words everything the learner needs, and do not point to a figure in the sentences around it. A figure's line has no anchor.
 
 Explaining beyond the sources. A good note teaches: it may explain, connect ideas and give examples that go beyond what the sources say, in your own words, as a good teacher does. Add only what helps the learner understand or use this one idea; leave out asides and side topics. It must not be misleading or wrong in a way that would hurt the learner's understanding. A sentence with no anchor is your own addition, and it needs no mark.
 
 Sources and anchors. A sentence that a saved source backs ends with an anchor such as ⟦c1⟧ right after its full stop, with no space before the anchor. The reader sees a mark in place of the anchor, and one click on it shows the quoted passage, so anchor a sentence only where the quote, the computation or the cited claims really back what the sentence says. Where a sentence goes past its quote, either leave the anchor off, or split it into an anchored sentence that says what the quote says and a sentence of your own. Number the anchors c1, c2, c3 in order and use each once. Put no anchor in a heading or a code block. Cite the sentences that state the note's main facts, definitions and rules rather than every sentence. In the claims list, say what each anchored claim rests on:
 - quote: a passage copied character for character from a saved source's text (only spaces and line breaks may differ). Take it from search_sources or read_source output, never from memory or from a web search snippet. One claim, one sentence, one quote.
-- computed: only arithmetic written as "expression = result", which code checks.
-- reasoned: a conclusion that follows from other claims of this note, listed by id.
+- computed: arithmetic written as "expression = result", which code checks. The working is the calculation that gives the sentence's number, never a simpler sum that happens to give the same number. Give an exact result as it is, fractions and roots included ("= 1/3", "= sqrt(3)/2"), and a rounded one with "≈" and the digits you round to ("≈ 0.8660"). Put several workings of one claim apart with ";". Code reads numbers, + - * / ^, // (whole division), % (remainder), ! (factorial), & | << >> ~ (bitwise), brackets, vectors such as (1, 2, 3) (two vectors multiplied give their dot product), |x|, pi, e, ° for degrees, and the functions ${WORKING_FUNCTIONS.join(", ")} (angles in radians). It cannot read code such as sorted(...) or a list's index: state such a result in a sentence of your own, with no anchor.
+- reasoned: a conclusion that follows from other claims of this note, listed by id. A number worked out by a calculation is computed, never reasoned.
 Never invent a quote. Where trustworthy sources truly disagree, state both versions in separate anchored claims, each with its own quote, say in the text that sources disagree, and set disputed to true on both claims.
 
 The user's own files. Some of the sources are files the user gave (their ids start with "yours-", and search_sources and read_source cover them like any saved page). They come first: where one covers the idea, write from it, quote it, and keep its terms, its order of explaining and its examples. Use the web only for what the files leave out. Never invent what a file says. Files that the request lists as gap files are the exception: they come first only for a note whose given passages are from them, and the request says how to use them otherwise.

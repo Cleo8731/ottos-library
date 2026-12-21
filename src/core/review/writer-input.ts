@@ -22,6 +22,7 @@ import { lessonLearner, type LessonLearner } from "../teach/learner-context.ts";
 import { reviewPlacement } from "./schedule.ts";
 import { describePastQuestion } from "./past.ts";
 import { noteSummary } from "./note-summary.ts";
+import { withoutFigures } from "../../shared/figures.ts";
 
 export interface WriterInputDeps {
   db: StudyDb;
@@ -54,7 +55,8 @@ export function writerNote(deps: WriterInputDeps, note: Note): WriterNote | null
  * idea, the notes it follows from, and any note its text links to. In order, each once, never itself.
  */
 export function linkedIds(note: Note): string[] {
-  const ids = [...note.prerequisites, ...(note.kindOf === null ? [] : [note.kindOf]), ...note.followsFrom.flatMap((f) => f.premises), ...noteIdsIn(note.body)];
+  // A figure's words are not part of the note's text, so an id that stands only in them links nothing.
+  const ids = [...note.prerequisites, ...(note.kindOf === null ? [] : [note.kindOf]), ...note.followsFrom.flatMap((f) => f.premises), ...noteIdsIn(withoutFigures(note.body))];
   return [...new Set(ids)].filter((id) => id !== note.id);
 }
 

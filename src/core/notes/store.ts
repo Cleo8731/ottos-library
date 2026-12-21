@@ -319,8 +319,18 @@ export class NoteStore {
     if (request.claims !== undefined) {
       writes.set(`${note.id}.claims.json`, `${JSON.stringify(request.claims, null, 2)}\n`);
     }
-    if (request.figures !== undefined && request.figures.figures.length > 0) {
+    // An empty list is written too: a trimmed note whose figures were all taken out has none left to draw or offer. A figure's
+    // drawing goes with its request: the drawing of a figure that is gone, or whose request is new and so not drawn, is removed,
+    // or the page would show it and the drawing service would take it as drawn.
+    const removes: string[] = [];
+    const hadFigures = this.figuresOf(note.id);
+    if (request.figures !== undefined && (request.figures.figures.length > 0 || hadFigures !== null)) {
       writes.set(`${note.id}.figures.json`, `${JSON.stringify(request.figures, null, 2)}\n`);
+      for (const old of hadFigures?.figures ?? []) {
+        const now = request.figures.figures.find((f) => f.id === old.id);
+        const svg = `${note.id}.${old.id}.svg`;
+        if (now?.drawn === undefined && existsSync(join(this.dir, svg))) removes.push(svg);
+      }
     }
     const counter = this.readCounter();
     const match = /^([a-z]+)-(\d+)$/.exec(note.id);
@@ -331,7 +341,7 @@ export class NoteStore {
 
     // Remember what was there, so a failed commit leaves the folder as it was.
     const previous = new Map<string, string | null>();
-    for (const name of writes.keys()) {
+    for (const name of [...writes.keys(), ...removes]) {
       const path = join(this.dir, name);
       previous.set(name, existsSync(path) ? readFileSync(path, "utf8") : null);
     }
@@ -339,6 +349,10 @@ export class NoteStore {
       for (const [name, content] of writes) writeFileSync(join(this.dir, name), content, "utf8");
       const names = [...writes.keys()];
       await git(this.dir, ["add", "--", ...names]);
+      if (removes.length > 0) {
+        await git(this.dir, ["rm", "--quiet", "--ignore-unmatch", "--", ...removes]);
+        for (const name of removes) rmSync(join(this.dir, name), { force: true });
+      }
       await git(this.dir, ["commit", "--quiet", `--author=${authorLine(by)}`, "-m", commitMessage(request, note, before !== null)]);
     } catch (e) {
       for (const [name, content] of previous) {
@@ -346,7 +360,7 @@ export class NoteStore {
         if (content === null) rmSync(path, { force: true });
         else writeFileSync(path, content, "utf8");
       }
-      await git(this.dir, ["reset", "--quiet", "--", ...writes.keys()]).catch(() => undefined);
+      await git(this.dir, ["reset", "--quiet", "--", ...writes.keys(), ...removes]).catch(() => undefined);
       throw e;
     }
     const commit = (await git(this.dir, ["rev-parse", "--short", "HEAD"])).trim();

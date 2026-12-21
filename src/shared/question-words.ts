@@ -1,6 +1,7 @@
 // A question's key and a user's response in plain words, for the question writer's history (RD-24) and the review
 // screen's folded rows. Nothing here touches the disk.
 import type { Question, Response } from "./lesson.ts";
+import { withoutFigures } from "./figures.ts";
 
 /** Items joined into one line: "A; B". A sentence's closing full stop is dropped, so the line never reads "A.; B". */
 function listed(texts: readonly string[]): string {
@@ -9,7 +10,7 @@ function listed(texts: readonly string[]): string {
 
 /** Whether a question's own wording already says that more than one item may be right, so the form does not say it again. */
 export function stemSaysChooseAll(stem: string): boolean {
-  return /all that apply/i.test(stem);
+  return /all that apply/i.test(withoutFigures(stem));
 }
 
 /** The key of a question, in words. */

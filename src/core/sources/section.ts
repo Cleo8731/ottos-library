@@ -7,7 +7,7 @@ import { locateQuoteOn } from "./quote.ts";
 /** A heading's words without what pages hang on them: a link mark (🔗, ¶, §, #) at either end, a link's address, bold or italics. */
 function headingWords(raw: string): string {
   return raw
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[((?:[^[\]]|\[[^[\]]*\])*)\]\([^)]*\)/g, "$1")
     .replace(/(\*\*|__)(.+?)\1/g, "$2")
     .replace(/^[\s🔗¶§#]+|[\s🔗¶§#]+$/gu, "")
     .trim();

@@ -14,11 +14,12 @@ import { MoreTools, addDebianPackage, debianPackageOf, debianPackagePresent, mis
 import { TEX_FAILED_LINE, figureDocument, figureParts, figureText, figureTextProblems, figureTop, texProblem } from "../src/core/figures/tex.ts";
 import { FIGURE_TOOLS, MORE_DEBIAN_PACKAGES, TOOLS_STARTING, figureToolsDockerfile, getFigureTools, toolsProgress } from "../src/core/figures/tools.ts";
 import { figureProblems, figuresOf, writerProblems, type WriterCheckContext, type WrittenNote } from "../src/core/librarian/writer.ts";
+import { trimmedFigures } from "../src/core/librarian/trim.ts";
 import { figuresPath, figureSvgPath } from "../src/core/notes/paths.ts";
 import { NoteStore, modelWriter } from "../src/core/notes/store.ts";
 import { SourceStore } from "../src/core/sources/store.ts";
 import { teacherText } from "../src/shared/claims.ts";
-import { FIGURE_LOOK_COLOURS, figureMarks, inLookColours, withoutFigures, type FiguresFile, type FiguresView } from "../src/shared/figures.ts";
+import { FIGURE_LOOK_COLOURS, figureMarks, inLookColours, withoutFigures, type FiguresFile, type FiguresView, type NoteFigure } from "../src/shared/figures.ts";
 import type { NoteDraft } from "../src/shared/notes.ts";
 import { FakeRunner } from "./helpers/fake-docker.ts";
 import { SVG, TIKZ, model, picture, rig } from "./helpers/figures-rig.ts";
@@ -53,9 +54,58 @@ test("a note's figure is a line of its own with one request; the checks name eac
   assert.match(all(noteWithFigure({ inBody: (b) => b.replace(`\n\n${MARK}\n\n`, `\n${MARK}\n\n`) })), /f1 is not on a line of its own/, "a blank line stands before it");
   assert.match(all(noteWithFigure({ line: "```\n" + MARK + "\n```" })), /inside code/);
   assert.match(all(noteWithFigure({ line: "![A list](figure:f1)" })), /does not say what the figure shows/);
-  assert.match(all(noteWithFigure({ line: "![The sorted list, halved](figure:one)", figures: undefined })), /not written as !\[what the figure shows\]\(figure:f1\)/);
+  assert.match(all(noteWithFigure({ line: "![The sorted list, halved](figure:one)", figures: undefined })), /address "figure:one" has no id such as f1/);
   assert.match(all(noteWithFigure({ inBody: (b) => `${b}\n\n${MARK}` })), /f1 has two lines/);
   assert.match(all(noteWithFigure({ figures: [{ id: "f1", notice: "The range that is kept is half.", claims: ["c9"], details: "" }] })), /names the claim c9, which is not a claim of this note/);
+});
+
+test("a figure's words may hold what the page draws: square brackets in pairs, nested or escaped, and code", () => {
+  const drawn: [string, string][] = [
+    ["![The array [2, 3, 6, 1, 5, 4] with the gap between 3 and 6 marked](figure:f1)", "The array [2, 3, 6, 1, 5, 4] with the gap between 3 and 6 marked"],
+    ["![Merging [1, 2, 3] and [2, 5, 6] into one sorted list](figure:f1)", "Merging [1, 2, 3] and [2, 5, 6] into one sorted list"],
+    ["![The range sum P[6] - P[2] on the prefix sums](figure:f1)", "The range sum P[6] - P[2] on the prefix sums"],
+    ["![The string t and its shifted copy t[1:] lined up](figure:f1)", "The string t and its shifted copy t[1:] lined up"],
+    ['![The strings "([])" and "([)]" with their pairs joined](figure:f1)', 'The strings "([])" and "([)]" with their pairs joined'],
+    ["![The matrix [[1, 2], [3, 4]] drawn as a grid](figure:f1)", "The matrix [[1, 2], [3, 4]] drawn as a grid"],
+    ["![The half-open interval \\[0, 3) on a number line](figure:f1)", "The half-open interval [0, 3) on a number line"],
+    ["![The call `a[i]` reading the third box of the array](figure:f1)", "The call `a[i]` reading the third box of the array"],
+  ];
+  for (const [line, shows] of drawn) {
+    assert.deepEqual(figureProblems(noteWithFigure({ line })), [], line);
+    assert.deepEqual(figureMarks(line).map((m) => m.shows), [shows], line);
+  }
+});
+
+test("a figure's line the page would not draw is refused once, saying why, and its figure is not also said to be missing", () => {
+  const refused: [string, RegExp][] = [
+    ["![The half-open interval [0, 3) on a number line](figure:f1)", /a "\[" without its "\]".*\\\[ \(as in an interval/],
+    ["![The half-open interval (0, 3] on a number line](figure:f1)", /a "\]" without its "\[" before it/],
+    ["![The array of eight sorted items\\](figure:f1)", /backslash just before the "\]"/],
+    ["![The sorted list with its middle item marked](<figure:f1>)", /end in exactly \(figure:f1\)/],
+    ["![The sorted list with its middle item marked]( figure:f1)", /end in exactly \(figure:f1\)/],
+    ["![The sorted list with its middle\nitem marked](figure:f1)", /no !\[words\] before its address on the same line/],
+  ];
+  for (const [line, why] of refused) {
+    const problems = figureProblems(noteWithFigure({ line }));
+    assert.equal(problems.length, 1, `${line}: ${problems.join(" | ")}`);
+    assert.match(problems[0] as string, why, line);
+    assert.match(problems[0] as string, /^The figure line ".*" would not be drawn: /, line);
+  }
+  // Code: indented four spaces, or in a fence that is never closed, the page shows the line as text.
+  assert.deepEqual(figureProblems(noteWithFigure({ line: `    ${MARK}` })), ["The line of the figure f1 is indented, which makes it code; start it at the beginning of its line."]);
+  assert.match(figureProblems(noteWithFigure({ inBody: (b) => b.replace(`\n\n${MARK}\n\n`, `\n\n\`\`\`text\n${MARK}\n\n`) })).join("\n"), /inside code/, "an unclosed fence runs to the end");
+  // A figure's syntax shown in code is code, not a figure, when the list asks for none.
+  assert.deepEqual(figureProblems(noteWithFigure({ line: "Write a figure as `![words](figure:f1)` in a note.", figures: [] })), ["The line of the figure f1 is inside code; a figure's line stands between paragraphs of text."]);
+});
+
+test("a text-only reader loses each figure's line whole, wherever it stands, and keeps the rest exactly", () => {
+  const a = "![The array [1, 2] in two boxes](figure:f1)";
+  const b = "![The tree with three levels](figure:f2)";
+  assert.equal(withoutFigures(`${a}\n\nFirst words.\n\n${b}\n\nLast words.\n\n${a}`), "\nFirst words.\n\n\nLast words.\n\n");
+  assert.equal(withoutFigures(`One.\r\n\r\n${a}\r\n\r\nTwo.`), "One.\r\n\r\n\r\nTwo.", "Windows line ends");
+  assert.equal(withoutFigures(`Words ${a} more words.`), "Words  more words.", "a mark that shares its line leaves the line's words");
+  assert.equal(withoutFigures("Code: `![x](figure:f1)` stays."), "Code: `![x](figure:f1)` stays.");
+  assert.equal(withoutFigures("No figure here, only [a link](cd-01)."), "No figure here, only [a link](cd-01).");
 });
 
 test("the writer's whole check takes a note with a figure, and the figures file is built from its marks", async () => {
@@ -66,6 +116,11 @@ test("the writer's whole check takes a note with a figure, and the figures file 
     sources.add({ text: PAGE_TEXT, original: new Uint8Array(), originalExtension: "html", url: "https://docs.example/search", title: "Search docs", short: "Search docs", subject: "cd", contentType: "text/html" });
     const ctx: WriterCheckContext = { noteId: "cd-03", notes, sources, plannedPrerequisites: [], subjectCodes: new Set(["cd"]), subjectName: "Coding", title: "Test note" };
     assert.deepEqual(writerProblems(noteWithFigure(), ctx), []);
+    assert.deepEqual(writerProblems(noteWithFigure({ line: "![The array [2, 3, 6] with its middle value marked](figure:f1)" }), ctx), [], "brackets in pairs pass the whole check");
+    assert.match(writerProblems(noteWithFigure({ line: "![The sorted list with its middle item ⟦c1⟧ marked](figure:f1)" }), ctx).join("\n"), /anchor ⟦c1⟧ is in the line of a figure/);
+    // The note's shape is read from its text, not from a figure's words.
+    const noExample = noteWithFigure({ line: "![An example of the halving on eight items](figure:f1)", inBody: (b) => b.replace(/\*\*Example\.\*\*[^\n]*\n/, "").replace(/\bexample\b/gi, "case") });
+    if (!/\bexample\b/i.test(withoutFigures(noExample.body))) assert.match(writerProblems(noExample, ctx).join("\n"), /has no example/);
     assert.match(writerProblems(noteWithFigure({ figures: undefined }), ctx).join("\n"), /figures list has no f1/);
 
     assert.deepEqual(figuresOf(noteWithFigure()), {
@@ -83,6 +138,21 @@ test("a reader that cannot show a drawing gets the note's text without the figur
   assert.ok(!plain.includes("figure:") && !plain.includes("middle item marked"));
   assert.ok(plain.includes("**Traps.**") && plain.includes("three halvings leave one item."), "the text around it stays");
   assert.ok(!teacherText(body, []).includes("figure:"), "the lesson's and the question's writers never see the mark");
+});
+
+test("a trimmed note keeps the drawing of each figure it keeps unchanged; a changed one is drawn again, and a cut one is gone", () => {
+  const drawn = { tikz: TIKZ, by: "claude-opus-5-5", effort: "high", at: "2026-12-20T10:00:00.000Z" };
+  const kept = { id: "f1", shows: "The sorted list with its middle item marked", notice: "Half is kept.", claims: ["c2"], details: "8 items.", drawn, asks: ["Make it larger"] };
+  const changed = { id: "f2", shows: "The tree after one split", notice: "Two leaves.", claims: [], details: "", drawn };
+  const cut = { id: "f3", shows: "The general idea's own picture", notice: "The idea.", claims: ["c5"], details: "", drawn };
+  const before: FiguresFile = { figures: [kept, changed, cut] };
+  // The trim's answer holds requests only, as the note writer gives them.
+  const request = ({ id, shows, notice, claims, details }: NoteFigure): NoteFigure => ({ id, shows, notice, claims, details });
+  const after: FiguresFile = { figures: [{ ...request(kept), claims: ["c1"] }, { ...request(changed), shows: "The tree after two splits" }] };
+  const out = trimmedFigures(before, JSON.parse(JSON.stringify(after)) as FiguresFile);
+  assert.deepEqual(out?.figures.map((f) => [f.id, f.claims, f.drawn !== undefined, f.asks ?? null]), [["f1", ["c1"], true, ["Make it larger"]], ["f2", [], false, null]]);
+  assert.deepEqual(trimmedFigures(before, null), { figures: [] }, "every figure cut: the file is emptied, so none is drawn or offered");
+  assert.equal(trimmedFigures(null, null), undefined, "a note that had no figure and has none leaves its files alone");
 });
 
 // ---- The figure's text and its drawing
@@ -437,6 +507,18 @@ test("a note's figure requests are saved with it, and a drawing is saved beside 
     // A note written with no figure gets no figures file.
     await notes.write({ draft: draft("cd-02", "Plain words only.⟦c1⟧"), by: modelWriter({ model: "test", effort: "none" }), what: "Add cd-02", why: "A test note." });
     assert.ok(!existsSync(figuresPath(s.dir, "cd-02")));
+
+    // A trim keeps f1 drawn and asks for f2 anew: f1's drawing stays, the old drawing of f2 goes, in the same commit.
+    await notes.saveFigure("cd-01", "f2", { tikz: TIKZ, by: "claude-fable-5-2", effort: "high", at: "2026-12-13T10:00:00.000Z" }, "<svg>old f2</svg>");
+    const drawnF1 = notes.figuresOf("cd-01")?.figures[0] as NoteFigure;
+    const trimmed: FiguresFile = { figures: [drawnF1, { ...(FIGURES.figures[1] as NoteFigure), shows: "The two halvings of four items" }] };
+    await notes.write({ draft: draft("cd-01", `${BODY}\n\nTrimmed.`), by: modelWriter({ model: "test", effort: "none" }), what: "Trim cd-01", why: "A test.", meaningChanged: true, figures: trimmed });
+    assert.equal(notes.figureSvg("cd-01", "f1"), "<svg/>");
+    assert.equal(notes.figureSvg("cd-01", "f2"), null, "a new request is not drawn, so no drawing stands for it");
+    // Every figure cut: the file is emptied and the drawings go.
+    await notes.write({ draft: draft("cd-01", `${BODY}\n\nTrimmed twice.`), by: modelWriter({ model: "test", effort: "none" }), what: "Trim cd-01 again", why: "A test.", meaningChanged: true, figures: { figures: [] } });
+    assert.deepEqual(notes.figuresOf("cd-01"), { figures: [] });
+    assert.equal(notes.figureSvg("cd-01", "f1"), null);
   } finally {
     s.dispose();
   }

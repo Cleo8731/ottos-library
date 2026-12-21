@@ -87,7 +87,7 @@ import {
   type UsageStopped,
 } from "./state.ts";
 import { refineBlocked } from "./view.ts";
-import { runTrim, trimContext } from "./trim.ts";
+import { runTrim, trimContext, trimmedFigures } from "./trim.ts";
 import { resultOf, runWriter, type WriterCheckContext, type WriterDeps, type WriterInput } from "./writer.ts";
 import { courseNumbers, forgetAtOnceWhenDone, isAtOnce, setAskedAtOnce, WRITE_CONCURRENCY } from "./at-once.ts";
 import { GENERAL_NOTE_PREFIX } from "../../shared/subject-codes.ts";
@@ -1446,7 +1446,8 @@ export class Librarian {
     const general = notes.read(row.noteId);
     if (older === null || general === null) return { kind: "failed", text: `The Library could not find note ${older === null ? olderId : row.noteId} for this split.` };
     if (older.prerequisites.includes(row.noteId)) return null;
-    const input = { older, olderClaims: notes.claimsOf(olderId), general, courses: lensesOf(db, olderId), skills: skillsForSplit(db, olderId, general.id) };
+    const olderFigures = notes.figuresOf(olderId);
+    const input = { older, olderClaims: notes.claimsOf(olderId), olderFigures, general, courses: lensesOf(db, olderId), skills: skillsForSplit(db, olderId, general.id) };
     const subjects = learnerContext(db)?.subjects ?? [];
     const learnerCodes = new Set<string>([...subjects.map((s) => s.code), ...notes.list().map((n) => n.id.slice(0, n.id.indexOf("-")))]);
     // The older note keeps the source choices of the course it came from, even if the split was proposed by another course.
@@ -1456,6 +1457,7 @@ export class Librarian {
     const trimmed = await runTrim(deps, input, ctx);
     if (!trimmed.ok) return this.failure(trimmed, starts);
     const made = resultOf(trimmed.value, ctx, trimmed.author, trimmed.callId);
+    const figures = trimmedFigures(olderFigures, made.figures);
     const result = await notes.write({
       draft: made.draft,
       by: modelWriter(made.author),
@@ -1463,6 +1465,7 @@ export class Librarian {
       why: `The general idea now has its own note, ${general.id} "${general.title}". This note builds on it and keeps the remaining material for every course that uses it.`,
       meaningChanged: true,
       claims: made.claims,
+      ...(figures === undefined ? {} : { figures }),
     });
     const skills = moveSplitSkills(db, general.id, trimmed.value.skills ?? []);
     logEvent(db, "note_split_trimmed", { older: olderId, general: general.id, commit: result.commit, ...skills }, this.clock);

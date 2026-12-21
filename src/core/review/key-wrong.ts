@@ -18,6 +18,7 @@ import { dropFitsAfter } from "./fit.ts";
 import { keyInWords } from "../../shared/question-words.ts";
 import { reviewQuestionRow, setReviewQuestionState } from "./question-store.ts";
 import { loadScheduleContext, schedulesOf } from "./schedule.ts";
+import { withoutFigures } from "../../shared/figures.ts";
 
 export interface KeyWrongResult {
   noteId: string;
@@ -67,5 +68,5 @@ export function pendingKeyMistake(db: StudyDb, noteId: string): KeyMistake | und
   if (written !== undefined) return undefined;
   const q = reviewQuestionRow(db, dropped.question_id);
   if (q === undefined) return undefined;
-  return { stem: q.written.question.stem, key: keyInWords(q.written.question), userLine: dropped.key_wrong_note ?? "" };
+  return { stem: withoutFigures(q.written.question.stem), key: keyInWords(q.written.question), userLine: dropped.key_wrong_note ?? "" };
 }

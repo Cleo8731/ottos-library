@@ -35,7 +35,7 @@ export function rebuildIndex(db: StudyDb, notes: readonly Note[]): void {
 function plainText(markdown: string): string {
   return withoutFigures(markdown)
     .replace(CLAIM_ANCHOR, "")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[((?:[^[\]]|\[[^[\]]*\])*)\]\([^)]*\)/g, "$1")
     .replace(/[*`$#>]/g, "")
     .replace(/\s+/g, " ")
     .trim();

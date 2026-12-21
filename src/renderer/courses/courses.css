@@ -473,9 +473,12 @@
   background: var(--pop);
 }
 
-/* The window ends on a whole row of the table: the room after the last card grows by the pixels that take (whole-rows.ts). */
+/* The window comes to rest on whole rows of the table, by snapping to the marks whole-rows.ts places in it, and it ends on a whole
+   row: the room after the last card grows by the pixels that take (--rows-end). */
 .settings-window-body:has(.studied-box) {
+  position: relative;
   padding-bottom: calc(var(--s4) + var(--rows-end, 0px));
+  scroll-snap-type: y proximity;
 }
 
 .studied-box tfoot tr:last-child > * {

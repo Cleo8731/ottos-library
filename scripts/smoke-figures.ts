@@ -41,7 +41,7 @@ import { QuestionQueue } from "../src/core/review/queue.ts";
 import { STUDY_DIR_ENV, studyDirPath } from "../src/core/study-folder.ts";
 import { LessonService } from "../src/core/teach/lessons.ts";
 import type { StudyDb } from "../src/core/db.ts";
-import { itemFigures, lessonFigures, questionFigures } from "../src/shared/figures.ts";
+import { figureMarks, itemFigures, lessonFigures, questionFigures, readFigures } from "../src/shared/figures.ts";
 
 const args = process.argv.slice(2);
 const flag = (name: string): string | undefined => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
@@ -208,7 +208,7 @@ async function texts(): Promise<number> {
   /** Prints one written text: its lines that hold a figure, then each of its figures. */
   const show = (owner: string, what: string, text: string): void => {
     console.log(`\n== ${what} (${owner})`);
-    const lines = text.split("\n").filter((l) => l.includes("](figure:"));
+    const lines = [...figureMarks(text).map((m) => m.line), ...readFigures(text).slips.map((s) => `${s.line}  (not drawn: ${s.why})`)];
     console.log(lines.length === 0 ? "   no figure asked for" : lines.map((l) => `   ${l.trim()}`).join("\n"));
     for (const f of figures.figuresOf(owner)) {
       asked += 1;
