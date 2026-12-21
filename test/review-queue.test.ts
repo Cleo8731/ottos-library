@@ -17,6 +17,7 @@ import { lastAnswerId } from "../src/core/review/history.ts";
 import { noteHash } from "../src/core/teach/claims-io.ts";
 import { assistantText, fakeQuery, resultError, resultOk, type FakeQuery } from "./helpers/fake-query.ts";
 import { writeFixtureNotes } from "./helpers/lesson-fixtures.ts";
+import { ReviewSessions } from "../src/core/review/session.ts";
 import { addQuestion, addSubject, ask, sameMinutes, setMinutes, startConcept } from "./helpers/review-fixture.ts";
 import { tempStudy, type TempStudy } from "./helpers/temp.ts";
 
@@ -319,6 +320,9 @@ test("writing ahead is held by the usage stop and goes on at the reset; a rewrit
     assert.equal(fake.seen.length, 0, "no call starts at 95% of the 5-hour window");
     const held = queue.status();
     assert.equal(held.waiting, 2);
+    assert.equal(queue.stateOf("cd-05"), "held");
+    assert.equal(queue.stateOf("cd-01"), null);
+    assert.match(queue.pauseNotice() ?? "", /Writing questions is paused until .*Your Claude usage has reached the stop you set\./);
     assert.match(held.held?.text ?? "", /Your Claude usage is at 95%/);
     assert.equal(later.length, 1);
     assert.ok(later[0]!.ms >= 1000 && later[0]!.ms <= 3_600_000, `it wakes at the reset: ${later[0]?.ms} ms`);
@@ -434,6 +438,43 @@ test("at Review's opening the out-of-date and the missing questions of today's p
     assert.deepEqual(again.outcomes.map((o) => o.ok), [false]);
     const next = await failing.prepareForOpening(["cd-09"]);
     assert.deepEqual(next.outcomes, [], "it failed today: opening does not try it again, Try again does");
+  } finally {
+    s.study.dispose();
+  }
+});
+
+test("a shared failure stays visible on Home and Review during one retry, including a refusal and a later success", async () => {
+  const s = await setup();
+  try {
+    const { db, dir } = s.study;
+    setMinutes(db, sameMinutes(30));
+    addSubject(db, "ef");
+    startConcept(db, "cd-05", addDays(TODAY, -80), { subject: "cd", position: 5 });
+    db.prepare(`INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at)
+      VALUES ('ef', 'pattern', 'cd-05', 1, 'Pattern', 'Understand', '', '{}', 'existing', 'x')`).run();
+    let behave: Behaviour = "refuse";
+    const fake = writer(() => behave);
+    const queue = queueOf(s, fake);
+    const sessions = new ReviewSessions({ db, studyDir: dir, queue, notes: s.store, clock: () => s.clock.value });
+    queue.rescan();
+    await queue.idle();
+    const first = sessions.overview();
+    assert.equal(first.mixed.failure?.ids.length, 1);
+    assert.equal(first.mixed.left.questions, 0);
+    const retry = sessions.retry("ef");
+    assert.deepEqual(sessions.overview().courses.map((c) => c.failure?.retrying), [true, true]);
+    await Promise.all([retry, sessions.retry(null)]);
+    assert.equal(fake.seen.length, 2);
+    assert.equal(sessions.overview().mixed.failure?.retrying, false);
+    behave = "ok";
+    await sessions.retry("cd");
+    assert.equal(fake.seen.length, 3);
+    const day = sessions.overview();
+    assert.equal(day.mixed.failure, null);
+    assert.equal(day.sharedQuestions, 1);
+    assert.equal(day.mixed.ready, 1);
+    assert.equal(day.active, null);
+    assert.equal(db.prepare("SELECT * FROM review_answers").get(), undefined);
   } finally {
     s.study.dispose();
   }

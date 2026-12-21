@@ -105,15 +105,15 @@ export function buildDayPlan(deps: PlanDeps, ctx: ScheduleContext, schedules: Re
   if (limit === null) return null;
 
   // An answer taken out by "The key is wrong" counts as never given, so its concept can be asked again today (RD-36).
-  // An answer taken out by "The key is wrong" counts as never given, so its concept can be asked again today (RD-36).
-  const rows = db.prepare("SELECT note_id, outcome FROM review_answers WHERE study_day = ? AND key_wrong = 0 ORDER BY id").all(day) as { note_id: string; outcome: string }[];
+  const rows = db.prepare("SELECT note_id, outcome, extra FROM review_answers WHERE study_day = ? AND key_wrong = 0 ORDER BY id").all(day) as { note_id: string; outcome: string; extra: number }[];
   const answered = new Set(rows.filter((r) => r.outcome === "pass" || r.outcome === "miss" || r.outcome === "idk").map((r) => r.note_id));
   const skipped = new Set(rows.filter((r) => r.outcome === "skipped").map((r) => r.note_id));
   // A question shown and not answered comes first, and holds its minutes already (RD-14).
-  const carried = [...new Set(rows.filter((r) => r.outcome === "shown").map((r) => r.note_id))].filter((n) => !answered.has(n) && !skipped.has(n));
+  const shown = new Map(rows.filter((r) => r.outcome === "shown").map((r) => [r.note_id, r.extra]));
   const taught = taughtToday(db, day);
   const failed = questionFailures(db, day);
 
+  const carried = [...shown.keys()].filter((id) => !shown.get(id) && schedules.has(id) && !answered.has(id) && !skipped.has(id) && !taught.has(id) && !failed.has(id));
   const held = heldMinutes(db, day);
   const room = Math.max(0, limit - held);
 
@@ -128,7 +128,7 @@ export function buildDayPlan(deps: PlanDeps, ctx: ScheduleContext, schedules: Re
   const cutAt = (noteId: string): CutReason | undefined =>
     answered.has(noteId) ? "answered_today" : skipped.has(noteId) ? "skipped_today" : taught.has(noteId) ? "taught_today" : failed.has(noteId) ? "no_question" : undefined;
 
-  const due = [...schedules.values()].filter((c) => c.dueDay <= day && !carried.includes(c.noteId));
+  const due = [...schedules.values()].filter((c) => c.dueDay <= day && !shown.has(c.noteId));
   due.sort((a, b) => a.teachingRank - b.teachingRank || (a.noteId < b.noteId ? -1 : 1));
   for (const c of due) {
     const { minutes, fromQuestion } = minutesFor(db, ctx, c);
@@ -140,7 +140,7 @@ export function buildDayPlan(deps: PlanDeps, ctx: ScheduleContext, schedules: Re
       dueDay: c.dueDay,
       recall: round3(c.recall),
       target: c.target,
-      minutes: round3(minutes),
+      minutes,
       minutesFromQuestion: fromQuestion,
       relearn: c.relearn,
       part: "rest",
@@ -236,15 +236,19 @@ export interface PlanRemaining {
 }
 
 export function remainingOf(db: StudyDb, plan: DayPlan): PlanRemaining {
-  const rows = db.prepare("SELECT note_id, outcome FROM review_answers WHERE study_day = ? AND key_wrong = 0").all(plan.studyDay) as { note_id: string; outcome: string }[];
+  const rows = db.prepare("SELECT note_id, outcome, extra FROM review_answers WHERE study_day = ? AND key_wrong = 0 ORDER BY id").all(plan.studyDay) as { note_id: string; outcome: string; extra: number }[];
   const touched = new Set(rows.map((r) => r.note_id));
-  const shownOnly = new Set(rows.filter((r) => r.outcome === "shown").map((r) => r.note_id));
+  const taught = taughtToday(db, plan.studyDay);
+  const shown = rows.filter((r) => r.outcome === "shown" && !taught.has(r.note_id));
   const failed = questionFailures(db, plan.studyDay);
   const usable = (id: string): boolean => !failed.has(id);
   return {
-    carried: [...shownOnly],
+    carried: [...new Set(shown.filter((r) => !r.extra && usable(r.note_id)).map((r) => r.note_id))],
     queue: plan.order.filter((id) => !touched.has(id) && usable(id)),
     unusable: [...failed].filter(([id]) => plan.order.includes(id)).map(([noteId, f]) => ({ noteId, message: f.message })),
-    leftOut: plan.leftOut.filter((id) => !touched.has(id) && usable(id)),
+    leftOut: [...new Set([
+      ...shown.filter((r) => r.extra && usable(r.note_id)).map((r) => r.note_id),
+      ...plan.leftOut.filter((id) => !touched.has(id) && usable(id)),
+    ])],
   };
 }

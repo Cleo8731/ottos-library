@@ -16,7 +16,8 @@ import type { PreTick, ReviewedAnswer, ReviewGrade, ReviewRow, ReviewScreen } fr
 import { closeRows, openDifficulties } from "./difficulties.ts";
 import { studyDayOf } from "../study-day.ts";
 import { reviewQuestionRow } from "./question-store.ts";
-import { loadConceptInfos, reviewTarget, targetInputs } from "./schedule.ts";
+import { sittingById } from "./sittings.ts";
+import { loadConceptInfos, reviewMembership, reviewTarget, targetInputs } from "./schedule.ts";
 
 interface Rec {
   id: number;
@@ -47,25 +48,39 @@ const toRec = (r: { id: number; note_id: string; outcome: string; study_day: str
   response: r.response,
 });
 
-/** The answers a screen for this sitting holds: its own, and the earlier ones still open or unseen. */
-function collect(db: StudyDb, sessionId: number): { own: Rec[]; earlier: Rec[] } {
-  const columns = "id, note_id, outcome, study_day, question_id, response";
-  const own = (db.prepare(`SELECT ${columns} FROM review_answers WHERE session_id = ? AND ${ANSWERED} ORDER BY id`).all(sessionId) as Parameters<typeof toRec>[0][]).map(toRec);
-  const ownIds = new Set(own.map((r) => r.id));
-  const unseen = (
-    db
-      .prepare(`SELECT ${columns} FROM review_answers a WHERE (a.session_id IS NULL OR a.session_id <> ?) AND ${ANSWERED} AND NOT EXISTS (SELECT 1 FROM review_rows r WHERE r.answer_id = a.id) ORDER BY id`)
-      .all(sessionId) as Parameters<typeof toRec>[0][]
-  ).map(toRec);
-  const openIds = new Set(openDifficulties(db).map((d) => d.answerId));
-  const earlier = new Map<number, Rec>();
-  for (const r of unseen) if (!ownIds.has(r.id)) earlier.set(r.id, r);
-  for (const id of openIds) {
-    if (ownIds.has(id) || earlier.has(id)) continue;
-    const r = db.prepare(`SELECT ${columns} FROM review_answers WHERE id = ?`).get(id) as Parameters<typeof toRec>[0] | undefined;
-    if (r !== undefined) earlier.set(id, toRec(r));
+const columns = "id, note_id, outcome, study_day, question_id, response";
+
+/** Read without marking any answer seen. A pass that nobody has read needs attention too. */
+export function earlierAnswers(db: StudyDb, sessionId: number, saved?: number[] | null): Rec[] {
+  const ids = new Set(saved ?? openDifficulties(db).map((d) => d.answerId));
+  if (saved == null) {
+    const unseen = db.prepare(`SELECT id FROM review_answers a WHERE ${ANSWERED}
+      AND NOT EXISTS (SELECT 1 FROM review_rows r WHERE r.answer_id = a.id)`).all() as { id: number }[];
+    for (const r of unseen) ids.add(r.id);
   }
-  return { own, earlier: [...earlier.values()].sort((a, b) => a.id - b.id) };
+  const read = db.prepare(`SELECT ${columns} FROM review_answers WHERE id = ? AND ${ANSWERED}
+    AND question_id IS NOT NULL AND (session_id IS NULL OR session_id <> ?)`);
+  const earlier: Rec[] = [];
+  for (const id of ids) {
+    const r = read.get(id, sessionId) as Parameters<typeof toRec>[0] | undefined;
+    if (r) earlier.push(toRec(r));
+  }
+  return earlier.sort((a, b) => a.id - b.id);
+}
+
+function collect(db: StudyDb, sessionId: number): { own: Rec[]; earlier: Rec[] } {
+  const sitting = sittingById(db, sessionId);
+  const own = (db.prepare(`SELECT ${columns} FROM review_answers WHERE session_id = ? AND ${ANSWERED} ORDER BY id`).all(sessionId) as Parameters<typeof toRec>[0][]).map(toRec);
+  const membership = reviewMembership(db);
+  const course = sitting?.courseCode;
+  const earlier = earlierAnswers(db, sessionId, sitting?.earlierAnswers).filter((r) =>
+    course == null ? membership.has(r.noteId) : membership.get(r.noteId)?.includes(course));
+  return { own, earlier };
+}
+
+export function screenHasAnswer(db: StudyDb, sessionId: number, answerId: number): boolean {
+  const { own, earlier } = collect(db, sessionId);
+  return [...own, ...earlier].some((a) => a.id === answerId);
 }
 
 /** True when a screen for the sitting would show something: its own answers, or earlier ones still open or unseen. */
@@ -122,12 +137,14 @@ const isMiss = (g: ReviewGrade): boolean => g !== "pass";
 /** The screen for a sitting: its rows, and the carried ones above. Showing it records what it shows as seen. */
 export function buildScreen(db: StudyDb, sessionId: number, clock: Clock = systemClock): ReviewScreen {
   const { own, earlier } = collect(db, sessionId);
+  db.prepare("UPDATE review_sessions SET earlier_answers = ? WHERE id = ? AND earlier_answers IS NULL").run(JSON.stringify(earlier.map((r) => r.id)), sessionId);
   recordSeen(db, sessionId, [...earlier, ...own], clock);
   // A concept shown on a screen today has had its help today, so its quiz question is cut today (RD-20).
   const day = studyDayOf(clock());
   for (const r of [...earlier, ...own]) db.prepare("UPDATE review_rows SET shown_day = ? WHERE answer_id = ? AND (shown_day IS NULL OR shown_day <> ?)").run(day, r.id, day);
   const infos = loadConceptInfos(db);
   const inputs = targetInputs(db, day);
+  const chosen = inputs.subjects.get(sittingById(db, sessionId)?.courseCode ?? "");
 
   const notes = new Set([...own, ...earlier].map((r) => r.noteId));
   const rowFor = (noteId: string): ReviewRow | null => {
@@ -150,7 +167,7 @@ export function buildScreen(db: StudyDb, sessionId: number, clock: Clock = syste
     return {
       noteId,
       title: info?.title ?? noteId,
-      subject: target?.course.name ?? inputs.subjects.get(info?.subject ?? noteId.replace(/-\d+$/, ""))?.name ?? "",
+      subject: chosen?.name ?? target?.course.name ?? inputs.subjects.get(info?.subject ?? noteId.replace(/-\d+$/, ""))?.name ?? "",
       current: currentAnswer,
       earlier: earlierAnswers,
       ticked,

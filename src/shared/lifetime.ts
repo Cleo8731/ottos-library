@@ -35,10 +35,10 @@ export interface JobTally {
 }
 
 /**
- * What the window counts time for: a lesson open, a Review quiz under way, a Practice problem open, a written note open (reading,
- * which counts as studying too: the user, 2026-12-16).
+ * What the window counts time for (the user, 2026-12-20), in the order shown in Stats: the four modes' own work first, as the calendar's
+ * mode views go, then the conversations and re-teaches that Review and Practice share (docs/reviews/review-page-consult/).
  */
-export const ACTIVITIES = ["lesson", "review", "practice", "reading"] as const;
+export const ACTIVITIES = ["lesson", "review", "practice", "reading", "conversation", "reteach"] as const;
 export type Activity = (typeof ACTIVITIES)[number];
 
 /** One study day of the calendars: the seconds spent on each activity and the things finished. Only days with something in them are listed. */
@@ -92,7 +92,7 @@ export interface LifetimeView {
     sinceStart: number;
     /** Days on which the app was open. */
     opened: number;
-    /** Days on which something was studied: days with time spent on a lesson, Review, Practice or reading a note. */
+    /** Days with time counted on any study activity. */
     studied: number;
     longestStreak: number;
     /** The run of study days that ends today, or yesterday when nothing is studied yet today. */

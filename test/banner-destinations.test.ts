@@ -64,7 +64,7 @@ test("the Review plan window puts the retry at one missing question or above sev
     return renderer.html(createElement(WhyPlan, { plan }));
   };
   assert.match(html(1), /<table>.*Question could not be written.*>Try again</);
-  assert.match(html(2), /2 questions could not be written.*>Try all again<.*<table>/);
+  assert.match(html(2), /Questions that couldn&#x27;t be written \(2\).*Try all again<.*<table>/);
 });
 
 test("the settings window lists each failure and puts a group retry first only for several", async () => {

@@ -2006,4 +2006,31 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     convert: migratePractice,
   },
+  {
+    version: 69,
+    name: "Separate time for re-teaches and conversations in Stats",
+    sql: `
+      -- SQLite needs a new table to extend the CHECK. Keep every day's totals under their recorded activities
+      -- (the user, 2026-12-20). There is no way to split a recorded total into the parts of a sitting.
+      CREATE TABLE activity_time_new (
+        study_day TEXT NOT NULL,
+        activity TEXT NOT NULL CHECK (activity IN ('lesson', 'review', 'reteach', 'conversation', 'practice', 'reading')),
+        seconds INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (study_day, activity)
+      );
+      INSERT INTO activity_time_new (study_day, activity, seconds) SELECT study_day, activity, seconds FROM activity_time;
+      DROP TABLE activity_time;
+      ALTER TABLE activity_time_new RENAME TO activity_time;
+    `,
+  },
+  {
+    version: 70,
+    name: "Review by course and extra questions",
+    sql: `
+      ALTER TABLE review_sessions ADD COLUMN course_code TEXT;
+      ALTER TABLE review_sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'planned' CHECK (kind IN ('planned', 'extra', 'earlier'));
+      ALTER TABLE review_sessions ADD COLUMN earlier_answers TEXT;
+      ALTER TABLE review_answers ADD COLUMN extra INTEGER NOT NULL DEFAULT 0 CHECK (extra IN (0, 1));
+    `,
+  },
 ];

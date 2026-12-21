@@ -9,6 +9,8 @@
 // The queue writes the soonest due first, so tomorrow's relearning questions come before ones due in weeks.
 // Writing ahead is held by the usage stop, like the app's other background writing. What the user presses
 // runs past it: the rewrite at Review's opening and Try again (`writeNow`).
+import { PROVIDER_LABEL } from "../../shared/settings.ts";
+import { whenText } from "../calls/usage-windows.ts";
 import type { PlanUsage, UsageStop } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
 import type { CallDeps } from "../calls/call.ts";
@@ -107,12 +109,14 @@ export class QuestionQueue {
   private readonly clock: Clock;
   private readonly concurrency: number;
   private readonly pending = new Set<string>();
+  /** During a usage check the background worker still owns this place in the queue. */
+  private checking: string | undefined;
   /** Questions being written now (by the queue or by a press), so a concept is never written twice at once. */
   private readonly inflight = new Map<string, Promise<WriteOutcome>>();
   /** Concepts handed to `writeNow` that have not started yet: the background pump leaves them alone, so one concept is not written twice. */
   private readonly claimed = new Set<string>();
   private pumping: Promise<void> | null = null;
-  private held: { until: string; text: string } | null = null;
+  private held: { until: string; text: string; notice: string } | null = null;
   private wake: { cancel(): void } | null = null;
   private stopped = false;
 
@@ -176,7 +180,17 @@ export class QuestionQueue {
 
   /** True while the concept's question is waiting to be written or being written (the quiz shows "Writing question…" for it). */
   isBusy(noteId: string): boolean {
-    return this.pending.has(noteId) || this.inflight.has(noteId) || this.claimed.has(noteId);
+    return this.stateOf(noteId) !== null;
+  }
+
+  stateOf(noteId: string): "writing" | "held" | null {
+    if (this.inflight.has(noteId) || this.claimed.has(noteId) || this.checking === noteId) return "writing";
+    if (!this.pending.has(noteId)) return null;
+    return this.held ? "held" : "writing";
+  }
+
+  pauseNotice(): string | null {
+    return this.held?.notice ?? null;
   }
 
   // ---- What the user presses --------------------------------------------------------------
@@ -194,10 +208,9 @@ export class QuestionQueue {
     return { outOfDate, outcomes: await this.writeNow(todo, onEach) };
   }
 
-  /** Try again (RD-28): clears these concepts' failures and writes them now, past the usage stop. */
+  /** A retry keeps the failure visible until the new question is ready. */
   async tryAgain(noteIds: readonly string[], onEach?: (outcome: WriteOutcome, done: number, total: number) => void): Promise<WriteOutcome[]> {
-    for (const id of noteIds) this.o.db.prepare("DELETE FROM review_question_failures WHERE note_id = ?").run(id);
-    return this.writeNow(noteIds, onEach);
+    return this.writeNow(noteIds.filter((id) => !this.claimed.has(id)), onEach);
   }
 
   /**
@@ -214,7 +227,12 @@ export class QuestionQueue {
     const todo = [...new Set(noteIds)];
     const outcomes: WriteOutcome[] = [];
     let next = 0;
-    for (const id of todo) this.claimed.add(id);
+    for (const id of todo) {
+      if (this.checking === id) this.checking = undefined;
+      this.pending.delete(id);
+      this.claimed.add(id);
+    }
+    if (this.pending.size === 0) this.held = null;
     const worker = async (): Promise<void> => {
       while (next < todo.length) {
         const noteId = todo[next++] as string;
@@ -252,7 +270,11 @@ export class QuestionQueue {
           await Promise.race(running);
           continue;
         }
+        this.checking = noteId;
         const stop = await this.usageStop();
+        // A press can take this question while the usage reading is in progress.
+        if (this.checking !== noteId) continue;
+        this.checking = undefined;
         if (stop !== null) {
           // Writing ahead waits for the window to reset; what is running finishes.
           this.pending.add(noteId);
@@ -260,11 +282,10 @@ export class QuestionQueue {
           break;
         }
         this.held = null;
-        // A press (Review's opening, Try again) may have taken this concept while the usage was read.
-        if (this.claimed.has(noteId)) continue;
         launch(noteId);
       }
     } finally {
+      this.checking = undefined;
       await Promise.all(running);
     }
   }
@@ -300,7 +321,13 @@ export class QuestionQueue {
   }
 
   private hold(stopped: { stop: UsageStop; text: string }): void {
-    this.held = { until: stopped.stop.until, text: stopped.text };
+    const { until, known, window } = stopped.stop;
+    const when = whenText(new Date(until), this.clock());
+    const pause = known ? `Writing questions is paused until ${when}.` : "Writing questions is paused.";
+    const why = `Your ${PROVIDER_LABEL[window.provider ?? "claude"]} usage has reached the stop you set.`;
+    const notice = `${pause} ${why}${known ? "" : ` The next check is at ${when}.`}`;
+    this.held = { until, text: stopped.text, notice };
+    this.o.onChange?.();
     this.wake?.cancel();
     const wait = Math.max(1000, Date.parse(stopped.stop.until) - this.clock().getTime());
     this.wake = (this.o.schedule ?? defaultSchedule)(() => {

@@ -1,17 +1,18 @@
 // Daily review time: the minutes a day the user can give Review's questions, one number for every day. It lives on the Review
 // page's settings window (opened from the three dots beside Review in the side bar), and in the middle of the Review page while
 // no minutes are set (Review cannot plan a day without them). In the window the number waits for Apply (applying.tsx), and Review
-// plans the day again the next time it opens; in the middle of the page a Start button saves it, so Review does not start on the
+// plans the day again the next time it opens; in the middle of the page a button saves it, so Review does not start on the
 // first digit typed. The welcome page asks for the same number with the same box (`MinutesInput`), as one of its optional parts.
 //
 // The study folder keeps a number for each weekday (the planner reads the day's own); the app now always sets all seven alike.
 import { useEffect, useState, type ReactNode } from "react";
+import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { useDraft } from "../applying.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { useDestination } from "../banner-target.ts";
 
 /** What the minutes count, behind the question mark beside the box's name, the same wherever the box is shown. */
-export const DAILY_REVIEW_ABOUT = "Review's questions only: lessons, the review screen and Explore are not counted. 0 means no Review.";
+export const DAILY_REVIEW_ABOUT = "Review's questions only: lessons, the review screen and Explore are not counted. With 0 minutes, no questions are planned.";
 
 /** The saved minutes and a way to save new ones, which resolves to why they were refused, or null. `minutes` is null until loaded, and stays null while none are set. */
 function useDailyMinutes(): { loaded: boolean; minutes: number | null; problem: string | null; save: (minutes: number) => Promise<string | null> } {
@@ -62,8 +63,12 @@ export function oneNumber(days: readonly number[] | null): number | null {
 const validMinutes = (t: string): boolean => /^\d{1,4}$/.test(t.trim());
 
 /** The number box with "min" after it. `onValid` is told each whole number typed, and null for anything else. The caller draws its label, for the given id. */
-export function MinutesInput({ id, saved, onValid, autoFocus = false, children }: { id: string; saved: number | null; onValid: (minutes: number | null) => void; autoFocus?: boolean; children?: ReactNode }) {
+export function MinutesInput({ id, saved, onValid, autoFocus = false, firstReview = false, children }: {
+  id: string; saved: number | null; onValid: (minutes: number | null) => void; autoFocus?: boolean; firstReview?: boolean; children?: ReactNode;
+}) {
   const [text, setText] = useState(saved === null ? "" : String(saved));
+  const valid = (value: string) => validMinutes(value) && (!firstReview || Number(value) <= 1440);
+  const bad = text !== "" && !valid(text);
   // A save that comes back while the box is not being typed in shows the saved number.
   useEffect(() => {
     if (document.activeElement?.id !== id) setText(saved === null ? "" : String(saved));
@@ -79,10 +84,10 @@ export function MinutesInput({ id, saved, onValid, autoFocus = false, children }
         value={text}
         placeholder="Minutes"
         autoFocus={autoFocus}
-        aria-invalid={text !== "" && !validMinutes(text)}
+        aria-invalid={bad}
         onChange={(e) => {
           setText(e.target.value);
-          onValid(validMinutes(e.target.value) ? Number(e.target.value) : null);
+          onValid(valid(e.target.value) ? Number(e.target.value) : null);
         }}
         onBlur={() => {
           // A number that is not whole goes back to what is saved.
@@ -94,28 +99,7 @@ export function MinutesInput({ id, saved, onValid, autoFocus = false, children }
       />
       <span className="muted">min</span>
       {children}
-    </div>
-  );
-}
-
-/** The box with its label over it, and what a save answered with under it. */
-function MinutesBox({ id, saved, onValid, problem, children }: { id: string; saved: number | null; onValid: (minutes: number | null) => void; problem: string | null; children?: ReactNode }) {
-  return (
-    <div className="daily-review-time" data-destination="minutes">
-      <span className="daily-review-time-name">
-        <label htmlFor={id} className="daily-review-time-label">
-          Daily review time
-        </label>
-        <HelpTip label="About: Daily review time" tip={DAILY_REVIEW_ABOUT} />
-      </span>
-      <MinutesInput id={id} saved={saved} onValid={onValid}>
-        {children}
-      </MinutesInput>
-      {problem !== null && (
-        <p className="problem" role="alert">
-          {problem}
-        </p>
-      )}
+      {firstReview && bad && <p className="problem" role="alert">Minutes are a whole number from 0 to 1,440.</p>}
     </div>
   );
 }
@@ -163,20 +147,29 @@ export function ReviewSettings() {
   );
 }
 
-/** The page's middle while no minutes are set: the question, the box and Start. The saved number lets Review start. */
-export function MinutesNeeded({ onSaved }: { onSaved: () => void }) {
+/** The page's middle while no minutes are set: the question, the box and Set my minutes. The saved number lets Review start. */
+export function MinutesNeeded() {
   const root = useDestination<HTMLElement>("review");
   const daily = useDailyMinutes();
   const [typed, setTyped] = useState<number | null>(null);
+  const work = useWork("review/first-minutes");
   if (!daily.loaded) return null;
   return (
-    <section ref={root} className="review-note label-block review-minutes-needed" aria-label="Minutes needed">
-      <h2 className="review-minutes-question">How many minutes a day can you give Review?</h2>
-      <MinutesBox id="review-minutes-first" saved={daily.minutes} problem={daily.problem} onValid={setTyped}>
-        <button type="button" className="primary" disabled={typed === null} onClick={() => typed !== null && void daily.save(typed).then((refused) => refused === null && onSaved())}>
-          Start Review
-        </button>
-      </MinutesBox>
+    <section ref={root} className="review-note review-minutes-needed" aria-label="Minutes needed">
+      <div className="daily-review-time" data-destination="minutes">
+        <label htmlFor="review-minutes-first" className="review-minutes-question">How many minutes a day can you give Review?</label>
+        <MinutesInput id="review-minutes-first" saved={daily.minutes} onValid={setTyped} firstReview>
+          <HelpTip label="About daily review time" tip={DAILY_REVIEW_ABOUT} />
+          <WorkButton className="primary" working={work.working} workingLabel="Saving…" tick={false}
+            disabled={typed === null} onClick={() => typed !== null && void work.run(async () => {
+              if (await daily.save(typed) === null) {
+                window.dispatchEvent(new Event(REVIEW_MINUTES_SAVED));
+              }
+            })}>Set my minutes</WorkButton>
+        </MinutesInput>
+        {daily.problem && <WorkError>{daily.problem}</WorkError>}
+        {work.error && <WorkError>{work.error}</WorkError>}
+      </div>
     </section>
   );
 }

@@ -182,7 +182,7 @@ function askToLeave(go: () => void): boolean {
 function showView(view: View, how: Opening): void {
   const now = here();
   const first = view === now.view;
-  const last = lastAt.get(view);
+  const last = view === "review" ? "" : lastAt.get(view);
   const place = { view, at: first ? "" : (last ?? "") };
   arrive(place, false);
   wanted = null;
@@ -193,6 +193,29 @@ function showView(view: View, how: Opening): void {
     returnedIn = gesture;
     ask(place);
   }
+  tell();
+}
+
+/** Review's side bar entry always leads to the day's choices. History can also name a saved sitting. */
+export function useReviewPlace(): string {
+  const read = () => here().view === "review" ? here().at : "";
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+export function showReview(sessionId?: number): void {
+  arrive({ view: "review", at: sessionId === undefined ? "" : String(sessionId) }, false);
+  wanted = null;
+  tell();
+}
+
+/** Retire earlier visits too, so Back cannot reopen a finished quiz. */
+export function finishReviewPlace(id: number): void {
+  const at = String(id);
+  const current = here();
+  entries = entries.filter((e) => e === current || e.view !== "review" || e.at !== at);
+  index = entries.findIndex((e) => e === current);
+  arrive({ view: "review", at: `end/${id}` }, true);
+  placeIsOver();
   tell();
 }
 
@@ -224,7 +247,10 @@ export function stepInPlace(): void {
 function move(by: -1 | 1): void {
   const to = entries[index + by];
   if (to === undefined) return;
-  index += by;
+  if (here().view === "review" && here().at.startsWith("end/")) {
+    entries.splice(index, 1);
+    index = entries.indexOf(to);
+  } else index += by;
   over = false;
   // What the page says while it finds its way to the place belongs to this move.
   reachedIn = gesture;

@@ -2,12 +2,10 @@
 // the numbers count from the record's first day. The record's log of events is never pruned, nor are its model calls, its answers
 // and its attempts, which is what makes that possible.
 //
-// The time spent doing something is the one thing the record did not keep. From version 0.26.0 the window counts it (the user,
-// 2026-12-15, in place of the time on each page counted from 0.21.0): every TIME_TICK_SECONDS, while a lesson is open, a Review
-// quiz is under way, a Practice problem is open or a written note is open (from 0.30.0; the user, 2026-12-16: reading counts as
-// studying), and the window it is in is in front, is not hidden and has had a key, a press, a scroll or a move of the pointer in
-// the last IDLE_AFTER_SECONDS, it adds the seconds since its last report to that activity. The main process takes at most twice
-// the tick from one report, a guard against a report that counts a gap twice.
+// The window counts time on lessons, Review questions, re-teaches, conversations, Practice problems and written notes
+// (the user, 2026-12-20). Every TIME_TICK_SECONDS it adds the seconds since its last report to the current activity if its
+// window is visible, in front and has had a key, a press, a scroll or a move of the pointer in the last IDLE_AFTER_SECONDS.
+// The main process takes at most twice the tick from one report, a guard against a report that counts a gap twice.
 import { modelName } from "../shared/byline.ts";
 import { DEPTHS, type Depth } from "../shared/courses.ts";
 import {

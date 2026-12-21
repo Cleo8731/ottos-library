@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
 import type { Answers, Lesson } from "../src/shared/lesson.ts";
 import type { ConversationView, ProbeTurnView, ReteachView } from "../src/shared/probe.ts";
-import type { EndSummary, HomeReview } from "../src/shared/review-session.ts";
+import { active, end, home } from "./helpers/review-page.ts";
 import { choiceReply, emptyDraft, pickOption, selectOther, typeOther } from "../src/renderer/review/answer-draft.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
@@ -342,31 +342,25 @@ test("with the practice question answered, a unit offers Previous and Next, and 
 
 // ---- The end card and Home -----------------------------------------------------------------------------
 
-const end = (over: Partial<EndSummary> = {}): EndSummary => ({ how: "finished", answered: 5, left: { questions: 0, minutes: 0 }, keepGoing: null, couldNotWrite: 0, held: null, reteach: null, ...over });
-const endHtml = (e: EndSummary): string => r.html(createElement(EndCard, { end: e, busy: false, onHome: none, onContinueQuiz: none, onKeepGoing: none, onTryAgain: none, onOpenGoals: none }));
-
-test("after a finished re-teach the end card says so, then what is left today", () => {
-  const html = endHtml(end({ reteach: { units: 2 }, left: { questions: 10, minutes: 4.2 } }));
-  assert.match(html, /You finished your re-teach \(2 short lessons\)\./);
-  assert.match(html, /10 questions left today, about 4 minutes\./);
+test("a finished re-teach leaves the result, remaining quiz and extras on the finish page", () => {
+  const html = r.html(createElement(EndCard, { end: end({ reteach: { units: 2 }, left: { questions: 10, minutes: 4.2 } }) }));
+  assert.doesNotMatch(html, /re-teach|short lessons/);
+  assert.match(html, /Questions left today.*About 4 minutes/);
   assert.match(html, />Continue quiz<\/button>/);
   assert.match(html, />Done<\/button>/);
-  assert.match(endHtml(end({ reteach: { units: 1 } })), /one short lesson/);
-  assert.doesNotMatch(endHtml(end()), /re-teach/, "no line when there was no re-teach");
-  const keep = endHtml(end({ reteach: { units: 1 }, keepGoing: { available: 24 } }));
-  assert.match(keep, /Keep going: 10 more<\/button>/);
+  const keep = r.html(createElement(EndCard, { end: end({ reteach: { units: 1 }, keepGoing: { available: 24 } }) }));
+  assert.doesNotMatch(keep, /re-teach/);
+  assert.match(keep, /Keep going \(10\)<\/button>/);
 });
 
-const home = (over: Partial<HomeReview> = {}): HomeReview => ({ minutesSet: true, state: "continue", left: { questions: 3, minutes: 2 }, keepGoing: null, saved: null, writing: 0, couldNotWrite: 0, held: null, ...over });
-const card = (h: HomeReview): string => r.html(createElement(ReviewCardView, { review: h, onOpenReview: none, onKeepGoing: none, onOpenGoals: none, onTryAgain: none, whyButton: null }));
-
-test("Home says a conversation or a re-teach is waiting, with Continue", () => {
-  assert.doesNotMatch(card(home()), /home-notice waiting/);
-  const talking = card(home({ saved: { step: "conversation", concepts: 2 } }));
-  assert.match(talking, /Your conversation about 2 concepts is saved\./);
-  assert.match(talking, /home-notice waiting/);
-  assert.match(talking, />Continue<\/button>/);
-  assert.match(card(home({ saved: { step: "conversation", concepts: 1 } })), /about one concept is saved/);
-  assert.match(card(home({ saved: { step: "write_reteach", concepts: 2 } })), /Your conversation is finished, and your re-teach is waiting to be written\./);
-  assert.match(card(home({ saved: { step: "reteach", concepts: 2 } })), /Your re-teach is written and waiting for you to read it\./);
+test("Home has a single action for the actual place in a conversation or a re-teach", () => {
+  const card = (over: Parameters<typeof active>[0]) => r.html(createElement(ReviewCardView, { review: home({ active: active(over) }), onOpenGoals: none }));
+  const talking = card({ step: "conversation", state: "stopped", problem: "The connection stopped." });
+  assert.match(talking, /Your conversation is saved\..*Resume conversation.*The connection stopped\./);
+  assert.doesNotMatch(talking, /home-notice waiting|>Continue</);
+  assert.match(card({ step: "conversation", state: "writing" }), /Writing a reply….*Open conversation/);
+  assert.match(card({ step: "reteach", state: "write" }), /Your conversation is finished\..*Write my re-teach/);
+  assert.match(card({ step: "reteach", state: "writing" }), /Writing your re-teach….*Open/);
+  assert.match(card({ step: "reteach", state: "reading" }), /Re-teach · Lesson 2 of 4.*Resume re-teach/);
+  assert.doesNotMatch(card({ step: "reteach", state: "reading", total: 1 }), /Lesson 2/);
 });

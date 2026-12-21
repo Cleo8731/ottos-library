@@ -8,6 +8,8 @@
   --st-all: var(--chart);
   --st-lesson: var(--chart);
   --st-review: var(--chart);
+  --st-reteach: var(--chart);
+  --st-conversation: var(--chart);
   --st-practice: var(--chart);
   --st-reading: var(--chart);
   --st-depth: var(--chart);
@@ -28,6 +30,12 @@
 /* A tray's width decides how its cards and charts are laid out, so the layout follows the page and not the window. */
 .lifetime-section > .tray {
   container: stats-tray / inline-size;
+}
+
+/* Give each fact in the Study activity tip its own line. */
+.lifetime-section > .tray-head .help-tip-text {
+  max-width: min(34em, 50vw);
+  white-space: pre-line;
 }
 
 /* A sub-heading with its "?" beside it. */
@@ -114,6 +122,12 @@
 .cal-head select {
   min-height: 32px;
   padding: 0 var(--s2);
+}
+
+@container stats-tray (width < 46rem) {
+  .cal-head .lib-sides button {
+    padding-inline: var(--s2);
+  }
 }
 
 .cal-room {

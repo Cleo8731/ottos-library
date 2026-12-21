@@ -21,6 +21,7 @@ import { FoldSummary } from "../Fold.tsx";
 import { LessonMarkdown } from "../learn/LessonMarkdown.tsx";
 import { useMicrophone } from "../dictation/useMicrophone.tsx";
 import { useLasting, useUntilSeen } from "../lasting.ts";
+import { stepActivity, useActivity } from "../lifetime/time-count.ts";
 import { WorkButton, WorkError } from "../WorkButton.tsx";
 import { Figure } from "./Figure.tsx";
 import { plainMarkdown } from "./plain-markdown.ts";
@@ -82,6 +83,12 @@ function useTimeSpent(itemId: number, start: number): { current: number } {
 }
 
 // ---- The screen ----------------------------------------------------------------------------------------------
+
+/** Each pane can be in its own window. Stats counts one activity per tick in the window in front. */
+function ProblemTime({ busy }: { busy: boolean }): null {
+  useActivity(stepActivity({ kind: "problem" }, busy));
+  return null;
+}
 
 interface Props {
   item: ItemScreen;
@@ -156,6 +163,7 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
   // result always belongs to the problem and the rung it was handed in on. Running a code box's example tests is not a submission.
   const [workBusy] = useLasting<unknown>(`practice-box/${item.itemId}/busy`, false);
   const checking = workBusy !== false && workBusy !== null && workBusy !== "run";
+  const problemTime = <ProblemTime busy={checking || window_ !== null} />;
   /** Done was pressed on a sketch kept on paper: the reference is shown and the key points are ticked (PD-27). */
   const [reveal, setReveal] = useState<Reveal | null>(item.reveal);
   /** The right end of the bar: the workspace's Submit or Finish (and a final answer box) are put into it by the boxes. */
@@ -310,6 +318,7 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
         )}
         <PopOutPane side="problem" className="item-side" place={`practice/item/${item.itemId}`} popOut={popOuts.problem} title={item.title === HIDDEN_SKILL_TITLE ? "The problem" : `${item.title}: the problem`} what="the problem" onPopOut={() => popOut("problem")} onBringBack={() => bringBack("problem")}>
           <>
+            {problemTime}
             <h2 className="item-title">{item.title}</h2>
 
             <section className="item-problem" aria-label="The problem">
@@ -428,6 +437,7 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
         </PopOutPane>
 
         <PopOutPane side="work" className="item-work" popOut={popOuts.work} title={item.title === HIDDEN_SKILL_TITLE ? "Your work" : `${item.title}: your work`} what="your work" withBar onPopOut={() => popOut("work")} onBringBack={() => bringBack("work")}>
+          {problemTime}
           {item.workspace === "code_box" && <CodeBox item={item} onFinished={onFinished} />}
           {/* The problem's drawn figures reach the work box too: a page of the pad can be drawn over each. */}
           {(item.workspace === "text_box" || item.workspace === "paper") && reveal === null && (

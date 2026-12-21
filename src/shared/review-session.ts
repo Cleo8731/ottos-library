@@ -2,7 +2,7 @@
 // Review card are given, and what the window may ask of the main process. The main process and the window both
 // import these, so a change shows as a type error on both sides. Nothing here touches the disk or a model.
 import type { ConceptSkip } from "./goals.ts";
-import type { GoalLevel } from "./review.ts";
+import type { GoalLevel, Priority } from "./review.ts";
 import type { DayPlan, WrittenReviewQuestion } from "./review.ts";
 import type { Answers, Response } from "./lesson.ts";
 import type { ConversationView, ProbeReply, ReteachView } from "./probe.ts";
@@ -88,28 +88,94 @@ export interface LeftToday {
   minutes: number;
 }
 
-/** How Review looks when no question is being asked: after a sitting, or when it opens with nothing to do. */
-export interface EndSummary {
-  how: "finished" | "nothing_asked" | "done_today" | "nothing_due";
-  /** The questions answered in the sitting that ended; 0 when Review opened with nothing to ask. */
-  answered: number;
+export type ReviewKind = "planned" | "extra" | "earlier";
+
+export interface ReviewCourse {
+  code: string;
+  name: string;
+  order: number;
+  priority: Priority;
+}
+
+export interface ReviewFailure {
+  ids: string[];
+  reason: string | null;
+  retrying: boolean;
+}
+
+export interface ReviewChoice {
   left: LeftToday;
-  /** Due reviews the day's limit left out, for "Keep going: 10 more | All N" (RD-21); null when there are none. */
-  keepGoing: { available: number } | null;
-  /** Due concepts whose question could not be written today (RD-28). */
-  couldNotWrite: number;
-  /** Why questions could not be written, when the app knows: the usage stop's sentence. */
+  ready: number;
+  writing: number;
+  held: number;
+  shown: number;
+  answeredToday: number;
+  skippedToday: number;
+  hadPlan: boolean;
+  earlier: number;
+  extras: number;
+  extrasHeld: number;
+  canKeepGoing: boolean;
+  failure: ReviewFailure | null;
+}
+
+export interface ActiveReview {
+  sessionId: number;
+  courseCode: string | null;
+  kind: ReviewKind;
+  studyDay: string;
+  answered: number;
+  skipped: number;
+  step: "quiz" | "review" | "conversation" | "reteach";
+  state: "writing" | "ready" | "reply" | "paused" | "stopped" | "write" | "reading";
+  number: number;
+  total: number;
+  problem: string | null;
+  concepts: number;
+}
+
+export interface HomeReview {
+  studyDay: string;
+  minutesSet: boolean;
+  limitMinutes: number | null;
+  planId: number | null;
+  mixed: ReviewChoice;
+  courses: (ReviewCourse & ReviewChoice)[];
+  sharedQuestions: number;
+  sharedExtras: number;
+  active: ActiveReview | null;
+  /** Home also reports a stop blocking writing for later days. */
   held: string | null;
-  /** When the sitting ended with a re-teach the user finished: how many units it had (RD-52); null otherwise. */
+}
+
+export interface EndSummary {
+  sessionId: number;
+  courseCode: string | null;
+  courseName: string | null;
+  studyDay: string;
+  kind: ReviewKind;
+  how: "finished" | "nothing_asked" | "conversation_skipped";
+  answered: number;
+  right: number;
+  skipped: number;
+  earlierReviewed: number;
   reteach: { units: number } | null;
+  /** The choices below the result follow the current day, including the outcome of a retry. */
+  today: string;
+  left: LeftToday;
+  other: LeftToday;
+  keepGoing: { available: number } | null;
+  failure: ReviewFailure | null;
+  held: string | null;
+  planDone: boolean;
 }
 
 export type ReviewView =
-  /** The user has not set their minutes yet, so Review has no plan (RD-13). */
+  | { kind: "overview" }
   | { kind: "minutes_needed" }
   /** "Writing question 1 of 5": nothing is ready yet (RD-27). */
-  | { kind: "writing"; done: number; total: number }
-  | { kind: "quiz"; sessionId: number; number: number; total: number; question: QuizQuestion; corner: ConceptSkip | null; canFinish: boolean }
+  | { kind: "writing"; sessionId: number; done: number; total: number }
+  | { kind: "quiz"; sessionId: number; number: number; total: number; question: QuizQuestion; corner: ConceptSkip | null }
   | { kind: "review"; sessionId: number; screen: ReviewScreen }
   /** The probing conversation (RD-37). */
   | { kind: "conversation"; sessionId: number; conversation: ConversationView }
@@ -117,9 +183,13 @@ export type ReviewView =
   | { kind: "reteach"; sessionId: number; reteach: ReteachView }
   | { kind: "end"; end: EndSummary };
 
-export interface OpenReviewOptions {
-  /** Home's or the end card's "Keep going": a sitting of this many of the due reviews the limit left out, or all of them (RD-21). */
+export interface StartReview {
+  studyDay: string;
+  courseCode: string | null;
+  kind: ReviewKind;
   keepGoing?: number | "all";
+  /** Continue only the unfinished part of this extra sitting. */
+  continueId?: number;
 }
 
 /** The notice after a Skip, with what Undo needs. */
@@ -134,28 +204,6 @@ export interface SkippedNotice {
 export interface SkipResult {
   view: ReviewView;
   skipped: SkippedNotice;
-}
-
-// ---- Home (RD-43 to RD-45) ------------------------------------------------------------
-
-export interface HomeReview {
-  /** False until the user sets their minutes (RD-13). */
-  minutesSet: boolean;
-  /**
-   * start: a sitting can begin; continue: a sitting is paused; done: today's plan has been asked; none: nothing is
-   * due today at all.
-   */
-  state: "start" | "continue" | "done" | "none";
-  left: LeftToday;
-  keepGoing: { available: number } | null;
-  /** A conversation or a re-teach that waits for the user, with Continue (RD-43); null when none does. */
-  saved: { step: "conversation" | "write_reteach" | "reteach"; concepts: number } | null;
-  /** Questions still being written (queued or running). */
-  writing: number;
-  /** Due concepts whose question could not be written today; "they wait for tomorrow", with Try again (RD-28). */
-  couldNotWrite: number;
-  /** The usage stop's sentence while writing ahead is held. */
-  held: string | null;
 }
 
 /** A goal's progress line (RD-45). */
@@ -189,10 +237,11 @@ export interface HomeLesson {
 // ---- The bridge --------------------------------------------------------------------------
 
 export interface ReviewApi {
-  /** Review was opened: finds what is due, closes an old unfinished quiz, writes what is missing, and starts or resumes the sitting. */
-  openReview(options?: OpenReviewOptions): Promise<ReviewView>;
-  /** The screen as it is now (it changes while questions are written). */
-  getReviewView(): Promise<ReviewView>;
+  getReviewOverview(): Promise<HomeReview>;
+  startReview(choice: StartReview): Promise<number | null>;
+  resumeReview(sessionId: number): Promise<ReviewView>;
+  getReviewView(sessionId: number): Promise<ReviewView>;
+  getReviewEnd(sessionId: number): Promise<EndSummary | null>;
   /** Submits the answer to the question shown; nothing about the grade is returned (RD-30). */
   submitReviewAnswer(answerId: number, response: Response): Promise<ReviewView>;
   skipReviewQuestion(answerId: number): Promise<SkipResult>;
@@ -202,7 +251,7 @@ export interface ReviewApi {
   cornerBackToNormal(noteId: string): Promise<void>;
   /** The corner notice's "See it more often again". */
   cornerSeeMoreOften(noteId: string): Promise<void>;
-  /** "Finish for now and see answers". */
+  /** Finish for now. An untouched quiz goes straight back to the day's choices. */
   finishQuizForNow(sessionId: number): Promise<ReviewView>;
   /** The row's Unclear tick and note, saved at once. */
   setReviewTick(sessionId: number, noteId: string, ticked: boolean, note: string): Promise<void>;
@@ -229,7 +278,7 @@ export interface ReviewApi {
   homeOpened(): Promise<void>;
   getHomeReview(): Promise<HomeReview>;
   /** "Try again" for questions that could not be written. Runs past the usage stop. */
-  tryWritingAgain(): Promise<void>;
+  tryWritingAgain(courseCode: string | null): Promise<void>;
   getGoalProgress(): Promise<GoalProgress[]>;
   /** "Why": today's plan with its trace; null when there is no plan. */
   getReviewWhy(): Promise<DayPlan | null>;
@@ -239,7 +288,10 @@ export interface ReviewApi {
 }
 
 export const REVIEW_CHANNELS = {
-  openReview: "otto:open-review",
+  getReviewOverview: "otto:get-review-overview",
+  startReview: "otto:start-review",
+  resumeReview: "otto:resume-review",
+  getReviewEnd: "otto:get-review-end",
   getReviewView: "otto:get-review-view",
   submitReviewAnswer: "otto:submit-review-answer",
   skipReviewQuestion: "otto:skip-review-question",

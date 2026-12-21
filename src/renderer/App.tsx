@@ -1,7 +1,6 @@
 import { MoreVertical } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import type { View } from "../shared/api.ts";
-import type { OpenReviewOptions } from "../shared/review-session.ts";
 import type { FirstRunState } from "../shared/first-run.ts";
 import { CourseFromSettings } from "./courses/course-links.ts";
 import type { CoursePageKind } from "./courses/course-needs.ts";
@@ -87,8 +86,6 @@ export function App() {
   // The page shown is the place the user is at in the list of places they have been (nav.ts).
   const { view } = useNav();
   const collapsed = useSidebarCollapsed();
-  // What opened Review (Home's Keep going), and a lesson Home's Start opens in Learn.
-  const [reviewIntent, setReviewIntent] = useState<OpenReviewOptions | undefined>(undefined);
   const [lessonStart, setLessonStart] = useState<{ noteId: string; title: string; courseCode?: string | undefined } | undefined>(undefined);
   // The Practice entry Home's card opened.
   const [practiceEntry, setPracticeEntry] = useState<{ entryId?: number; conversation?: boolean } | undefined>(undefined);
@@ -110,9 +107,8 @@ export function App() {
     void window.otto.viewOpened(view);
   }, [view]);
 
-  /** Any purpose an earlier way in carried (Keep going, a lesson) is forgotten. */
+  /** Any purpose an earlier way in carried (a lesson, a problem) is forgotten. */
   function forgetPurpose(): void {
-    setReviewIntent(undefined);
     setLessonStart(undefined);
     setPracticeEntry(undefined);
   }
@@ -129,10 +125,6 @@ export function App() {
     openView(next, "return");
   }
 
-  function openReview(intent?: OpenReviewOptions): void {
-    setReviewIntent(intent);
-    open("review");
-  }
 
   function openPractice(entryId?: number): void {
     setPracticeEntry(entryId === undefined ? undefined : { entryId });
@@ -199,7 +191,7 @@ export function App() {
       ) : view === "learn" ? (
         <LearnScreen start={lessonStart} />
       ) : view === "review" ? (
-        <ReviewScreen intent={reviewIntent} onHome={() => goTo("home")} />
+        <ReviewScreen onOpenGoals={openGoals} />
       ) : view === "practice" ? (
         <PracticeScreen open={practiceEntry} onStartLesson={startLesson} />
       ) : view === "goals" ? (
@@ -218,8 +210,6 @@ export function App() {
             {view === "home" && <HomeAttention onOpenCourse={openCourse} />}
             {view === "home" && (
               <HomeGrid
-                onOpenReview={() => openReview()}
-                onKeepGoing={(count) => openReview({ keepGoing: count })}
                 onOpenGoals={openGoals}
                 onOpenPractice={openPractice}
                 onOpenConversation={openPracticeConversation}

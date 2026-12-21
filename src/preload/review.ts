@@ -4,8 +4,11 @@ import { REVIEW_CHANNELS as CH, type ReviewApi } from "../shared/review-session.
 
 export function reviewApi(ipc: IpcRenderer): ReviewApi {
   return {
-    openReview: (options) => ipc.invoke(CH.openReview, options),
-    getReviewView: () => ipc.invoke(CH.getReviewView),
+    getReviewOverview: () => ipc.invoke(CH.getReviewOverview),
+    startReview: (choice) => ipc.invoke(CH.startReview, choice),
+    resumeReview: (id) => ipc.invoke(CH.resumeReview, id),
+    getReviewView: (id) => ipc.invoke(CH.getReviewView, id),
+    getReviewEnd: (id) => ipc.invoke(CH.getReviewEnd, id),
     submitReviewAnswer: (answerId, response) => ipc.invoke(CH.submitReviewAnswer, answerId, response),
     skipReviewQuestion: (answerId) => ipc.invoke(CH.skipReviewQuestion, answerId),
     undoReviewSkip: (answerId) => ipc.invoke(CH.undoReviewSkip, answerId),
@@ -25,7 +28,7 @@ export function reviewApi(ipc: IpcRenderer): ReviewApi {
     reviewScreenLeft: (sessionId) => ipc.invoke(CH.reviewScreenLeft, sessionId),
     homeOpened: () => ipc.invoke(CH.homeOpened),
     getHomeReview: () => ipc.invoke(CH.getHomeReview),
-    tryWritingAgain: () => ipc.invoke(CH.tryWritingAgain),
+    tryWritingAgain: (code) => ipc.invoke(CH.tryWritingAgain, code),
     getGoalProgress: () => ipc.invoke(CH.getGoalProgress),
     getReviewWhy: () => ipc.invoke(CH.getReviewWhy),
     getHomeLessons: () => ipc.invoke(CH.getHomeLessons),

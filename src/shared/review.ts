@@ -264,6 +264,8 @@ export interface DayPlan {
   /** The day's limit, the minutes already held by questions shown today, and the room the plan packed. */
   limitMinutes: number;
   heldMinutes: number;
+  /** Minutes spent outside the plan, as of the Why read. */
+  extraMinutes?: number;
   roomMinutes: number;
   /** The notes of questions shown and not answered, which come first at no extra charge (RD-14). */
   carried: string[];

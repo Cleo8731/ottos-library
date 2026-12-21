@@ -2,6 +2,7 @@
 // RD-40, RD-48, RD-52): turns saved as they happen and resumed after a restart, the assessment's checks, a re-teach that
 // closes the rows it covers, the stop and the resume after an outage, "Teach me now", the end card's cases, and the question
 // writer reading the kept assessments. The Teacher and the question writer are faked.
+import { enterReview } from "./helpers/review-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DECLINE_TOOL } from "../src/core/calls/call.ts";
@@ -216,7 +217,7 @@ const quizOf = (v: ReviewView): Extract<ReviewView, { kind: "quiz" }> => {
 
 /** Misses every question of the quiz, ticks the rows named (with a note on each) and presses Continue. Returns the sitting's id and the view after Continue. */
 async function toConversation(w: World, tick: readonly string[] = ["cd-05", "cd-09"]): Promise<{ sessionId: number; view: ReviewView }> {
-  let view = w.sessions.open();
+  let view = enterReview(w.sessions);
   for (;;) {
     // A question out of date is written again when Review opens, so the quiz may first say "Writing question".
     if (view.kind === "writing") {
@@ -291,7 +292,7 @@ test("Continue with rows ticked starts the conversation: each turn is saved as i
 
     // The app is started again: a new sessions object on the same database shows the saved turn, waiting for the user.
     const again = new ReviewSessions({ db: w.study.db, studyDir: w.study.dir, queue: w.queue, notes: w.store, call: { query: w.teacher.query, tempRoot: w.study.dir }, clock: () => w.clock.value });
-    const opened = conversationOf(again.open());
+    const opened = conversationOf(enterReview(again));
     assert.equal(opened.now.state, "reply");
     assert.equal(opened.turns.length, 2);
     // An answer that does not fit the question is refused; a good one is kept once.
@@ -576,7 +577,14 @@ test("a re-teach is written once at the end, one unit for each cause, in the les
     // The user reads the first unit, answers its practice question, and leaves; it opens where they stopped.
     const stopped = { 0: { q1: { kind: "pick", choice: "o1" } } } as const;
     w.sessions.saveReteachProgress(r.reteachId, 1, stopped as never);
-    const back = reteachViewOf(new ReviewSessions({ db: w.study.db, studyDir: w.study.dir, queue: w.queue, notes: w.store, clock: () => w.clock.value }).open());
+    const tomorrow = addDays(TODAY, 1);
+    const again = new ReviewSessions({ db: w.study.db, studyDir: w.study.dir, queue: w.queue, notes: w.store, clock: () => new Date(tomorrow + "T04:01:00") });
+    const day = again.overview();
+    assert.equal(day.studyDay, tomorrow);
+    assert.equal(day.active?.studyDay, TODAY);
+    assert.equal(day.active?.number, 2);
+    assert.equal(day.active?.total, 2);
+    const back = reteachViewOf(again.resume(sessionId));
     assert.ok(back.state === "reading" && back.unitAt === 1 && back.answers[0]?.["q1"]?.kind === "pick");
     w.sessions.saveReteachProgress(r.reteachId, 1, { 0: { q1: { kind: "pick", choice: "o9" } } } as never);
     assert.equal((reteachOf(w.study.db, sessionId)?.answers[0] as Record<string, { choice: string }>)["q1"]?.choice, "o1", "an answer given stays; one that does not fit its question is dropped");
@@ -635,12 +643,13 @@ test("a call that fails for a reason retrying will not fix stops the step with a
     assert.equal(w.teacher.probePrompts.length, 2, "a sign-in problem is not tried again by itself");
     // Home shows Continue, and says a conversation waits.
     const home = homeReview({ db: w.study.db, studyDir: w.study.dir, clock: () => w.clock.value, queue: w.queue });
-    assert.equal(home.state, "continue");
-    assert.deepEqual(home.saved, { step: "conversation", concepts: 2 });
+    assert.equal(home.active?.step, "conversation");
+    assert.equal(home.active?.concepts, 2);
+    assert.equal(w.sessions.overview().active?.state, "stopped");
 
     // After a restart (nothing in memory) it waits as paused; the user takes it up again once Claude is back.
     const again = new ReviewSessions({ db: w.study.db, studyDir: w.study.dir, queue: w.queue, notes: w.store, call: { query: w.teacher.query, tempRoot: w.study.dir }, clock: () => w.clock.value });
-    assert.equal(conversationOf(again.open()).now.state, "paused");
+    assert.equal(conversationOf(enterReview(again)).now.state, "paused");
     assert.equal(w.teacher.probePrompts.length, 2, "opening Review starts no call by itself");
     signedOut = false;
     again.probeContinue(sessionId);
@@ -662,18 +671,18 @@ test("a finished conversation is kept: when the re-teach cannot be written the n
     const stopped = reteachViewOf(w.sessions.view());
     assert.equal(stopped.state, "write");
     assert.match(stopped.state === "write" ? (stopped.notice ?? "") : "", /Claude is signed out\..*Your conversation is saved\./);
-    assert.deepEqual(homeReview({ db: w.study.db, studyDir: w.study.dir, clock: () => w.clock.value, queue: w.queue }).saved, { step: "write_reteach", concepts: 2 });
+    assert.equal(homeReview({ db: w.study.db, studyDir: w.study.dir, clock: () => w.clock.value, queue: w.queue }).active?.state, "write");
 
     // A restart, then Claude is back: Write my re-teach writes it, and the Teacher is not asked for the conversation again.
     const again = new ReviewSessions({ db: w.study.db, studyDir: w.study.dir, queue: w.queue, notes: w.store, call: { query: w.teacher.query, tempRoot: w.study.dir }, clock: () => w.clock.value });
-    assert.deepEqual(reteachViewOf(again.open()), { state: "write", notice: null });
+    assert.deepEqual(reteachViewOf(enterReview(again)), { state: "write", notice: null });
     signedOut = false;
     assert.equal(reteachViewOf(again.writeReteach(sessionId)).state, "writing");
     await again.idle();
     assert.equal(reteachViewOf(again.view()).state, "reading");
     assert.equal(w.teacher.probePrompts.length, 1, "the conversation was not redone");
     assert.equal(w.teacher.reteachPrompts.length, 2);
-    assert.deepEqual(homeReview({ db: w.study.db, studyDir: w.study.dir, clock: () => w.clock.value, queue: w.queue }).saved, { step: "reteach", concepts: 2 });
+    assert.equal(homeReview({ db: w.study.db, studyDir: w.study.dir, clock: () => w.clock.value, queue: w.queue }).active?.state, "reading");
     // Asking again once it is written writes nothing more.
     again.writeReteach(sessionId);
     await again.idle();
@@ -739,10 +748,10 @@ test("a stopped step can be left for now: the sitting ends, the ticked rows stay
     assert.equal(left.kind, "end");
     assert.equal(w.study.db.prepare("SELECT step, ended_how FROM review_sessions WHERE id = ?").get(sessionId)?.["ended_how"], "conversation_skipped");
     assert.deepEqual(openDifficulties(w.study.db).map((d) => d.noteId).sort(), ["cd-05", "cd-09"], "nothing was closed");
-    assert.equal(homeReview({ db: w.study.db, studyDir: w.study.dir, clock: () => w.clock.value, queue: w.queue }).saved, null);
+    assert.equal(homeReview({ db: w.study.db, studyDir: w.study.dir, clock: () => w.clock.value, queue: w.queue }).active, null);
     // Their rows come back ticked, with their notes, on the next review screen.
     w.clock.value = noon(addDays(TODAY, 1));
-    let view = w.sessions.open();
+    let view = enterReview(w.sessions);
     for (;;) {
       if (view.kind === "writing") {
         await w.sessions.idle();
@@ -828,7 +837,7 @@ test("a concept shown on a review screen today as a carried row has its quiz que
     // cd-01 was missed two days ago and never seen on a screen. Today its question is skipped, so the screen shows its carried row.
     ask(w.study.db, "cd-01", addDays(TODAY, -2), "miss");
     assert.deepEqual([...taughtToday(w.study.db, TODAY)], []);
-    let view = w.sessions.open();
+    let view = enterReview(w.sessions);
     for (;;) {
       if (view.kind === "writing") {
         await w.sessions.idle();
@@ -876,7 +885,7 @@ test("the end card after a finished re-teach says what is left: questions left t
     // Two concepts are asked; a third is due and waits in today's plan.
     startConcept(w.study.db, "cd-01", addDays(TODAY, -30), { subject: "cd", position: 3, title: "Array" });
     addQuestion(w.study.db, "cd-01", { hash: noteHash(w.study.dir, "cd-01") });
-    let view = w.sessions.open();
+    let view = enterReview(w.sessions);
     const asked = [quizOf(view).question.noteId];
     view = w.sessions.submit(quizOf(view).question.answerId, { kind: "pick", choice: "o2" });
     const sessionId = quizOf(view).sessionId;
@@ -896,7 +905,7 @@ test("the end card after a finished re-teach says what is left: questions left t
     assert.equal(end.end.how, "finished");
     assert.equal(end.end.answered, 2);
     assert.equal(end.end.reteach?.units, 1);
-    assert.equal(end.end.left.questions, 1, "one question is still left today: Continue quiz and Back to Home");
+    assert.equal(end.end.left.questions, 1, "one question is still left today: Continue quiz and Done");
     assert.equal(end.end.keepGoing, null);
   } finally {
     await finish(w);
@@ -907,7 +916,7 @@ test("the end card's other cases: the sitting ended at Continue with nothing tic
   const w = await setup({});
   try {
     // Nothing ticked: the sitting ends at Continue, with no re-teach line.
-    let view = w.sessions.open();
+    let view = enterReview(w.sessions);
     while (view.kind === "quiz") view = w.sessions.submit(quizOf(view).question.answerId, { kind: "pick", choice: "o1" });
     assert.equal(view.kind, "review");
     const ended = w.sessions.continueReview((view as Extract<ReviewView, { kind: "review" }>).sessionId);
@@ -922,11 +931,10 @@ test("the end card's other cases: the sitting ended at Continue with nothing tic
     w.study.db.prepare("UPDATE study_time SET minutes = 0").run();
     startConcept(w.study.db, "cd-01", addDays(TODAY, -30), { subject: "cd", position: 3, title: "Array" });
     addQuestion(w.study.db, "cd-01", { hash: noteHash(w.study.dir, "cd-01") });
-    const limited = endSummary({ db: w.study.db, studyDir: w.study.dir, clock: () => w.clock.value, queue: w.queue }, "finished", 2, 1);
-    assert.equal(limited.reteach?.units, 1);
+    const limited = endSummary({ db: w.study.db, studyDir: w.study.dir, clock: () => w.clock.value, queue: w.queue }, view.sessionId);
+    assert.equal(limited.reteach, null);
     assert.equal(limited.keepGoing?.available, 1);
     assert.equal(limited.left.questions, 0);
-    assert.equal(endSummary({ db: w.study.db, studyDir: w.study.dir, clock: () => w.clock.value, queue: w.queue }, "finished", 2).reteach, null);
   } finally {
     await finish(w);
   }

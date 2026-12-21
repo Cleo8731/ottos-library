@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { ConversationEnd, PracticeConversationView } from "../../shared/practice-conversation.ts";
 import { useActions } from "../lasting.ts";
+import { stepActivity, useActivity } from "../lifetime/time-count.ts";
 import { placeIsOver } from "../nav.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { ConversationScreen } from "../review/Conversation.tsx";
@@ -51,6 +52,7 @@ export function PracticeConversationScreen({ onNext, onDone, onChanged, initial 
   // One action at a time, with the buttons held meanwhile, also after the user has left this page and come back; a failure is told, never
   // hidden. One conversation is open at a time, so one name.
   const { busy, problem, run } = useActions("practice-conversation", () => void window.otto.getPracticeConversation().then((v) => v.kind !== "none" && setView(v)));
+  useActivity(stepActivity(view, busy));
 
   const take = (next: PracticeConversationView): void => {
     setView(next);

@@ -1,8 +1,9 @@
 // The Review sitting (RD-29 to RD-35, RD-31, RD-37 to RD-40): Review is one mode across all subjects, in fixed steps: the
 // quiz, the review screen, then, for ticked rows, the probing conversation and the re-teach, then the end.
 //
-//   open          Review was opened: finds what is due, closes an old unfinished quiz, writes what is out of date or
-//                 missing, and starts or resumes the sitting (RD-27, RD-31);
+//   overview      reads the day without serving a question or recording an answers screen
+//   start         saves the chosen part of the day's plan and begins preparation
+//   resume        opens the saved step by id
 //   the quiz      one question at a time; an answer is graded by code on submit and nothing is shown until the review
 //                 screen (RD-30); Skip is neither a pass nor a miss and lowers the concept's target (RD-9);
 //   the screen    one row for each concept answered, with the answers still open from earlier above (screen.ts);
@@ -25,13 +26,13 @@ import type { NoteStore } from "../notes/store.ts";
 import type { ConversationNow, ConversationView, ProbeReply, ReteachView } from "../../shared/probe.ts";
 import type { Answers } from "../../shared/lesson.ts";
 import { gradeResponse, isResponseFor, type Question, type Response } from "../../shared/lesson.ts";
-import type { OpenReviewOptions, QuizBody, QuizQuestion, ReviewView, SkipResult } from "../../shared/review-session.ts";
+import type { StartReview, HomeReview, EndSummary, QuizBody, QuizQuestion, ReviewView, SkipResult } from "../../shared/review-session.ts";
 import { answerQuestion, showQuestion, skipQuestion, unskipQuestion } from "./answers.ts";
-import { closeUntickedRows, buildScreen, hasScreenContent, setTick } from "./screen.ts";
+import { closeUntickedRows, buildScreen, hasScreenContent, screenHasAnswer, setTick } from "./screen.ts";
 import { skipOf } from "./goals.ts";
-import { endSummary } from "./home.ts";
+import { endSummary, extraRemainder, homeReview, todayState } from "./home.ts";
 import { markKeyWrong } from "./key-wrong.ts";
-import { dayPlanFor, questionFailures, remainingOf } from "./plan.ts";
+import { questionFailures } from "./plan.ts";
 import { missingQuestions, outOfDateQuestions } from "./freshness.ts";
 import { currentWork } from "../teach/waiting-work.ts";
 import { currentReviewQuestion, reviewQuestionRow, setReviewQuestionState } from "./question-store.ts";
@@ -40,7 +41,7 @@ import { saveReply, teachMeNow as endConversationNow, tickedRowsOf, turnsOf, tur
 import { finishReteach, reteachById, reteachOf, saveReteachProgress, unitViews } from "./reteach.ts";
 import type { QuestionQueue } from "./queue.ts";
 import { loadConceptInfos, reviewTarget, targetInputs } from "./schedule.ts";
-import { openSitting, sittingById, type SittingEnd, type SittingRow, type SittingStep } from "./sittings.ts";
+import { openSitting, resultOf, sittingById, waitingIn, type SittingEnd, type SittingRow, type SittingStep } from "./sittings.ts";
 import { backToNormal, effectiveTarget, seeMoreOften, skipConcept, undoSkip as undoTargetSkip } from "./targets.ts";
 import { factorsOf, loadTimingFit, plannedMinutes } from "./timing.ts";
 
@@ -76,7 +77,7 @@ export function quizBodyOf(question: Question): QuizBody {
   }
 }
 
-type Served = { kind: "question"; answerId: number; noteId: string; questionId: number | null } | { kind: "waiting" } | { kind: "none" };
+type Served = { kind: "question"; answerId: number; noteId: string; questionId: number | null; count: number } | { kind: "waiting" } | { kind: "none" };
 
 export class ReviewSessions {
   private readonly o: SessionDeps;
@@ -114,8 +115,8 @@ export class ReviewSessions {
     this.o.queue.enqueue(noteIds);
   }
 
-  private get home(): { db: StudyDb; studyDir: string; clock: Clock; queue: QuestionQueue } {
-    return { db: this.o.db, studyDir: this.o.studyDir, clock: this.clock, queue: this.o.queue };
+  private get home() {
+    return { db: this.o.db, studyDir: this.o.studyDir, clock: this.clock, queue: this.o.queue, runner: this.runner };
   }
 
   /** Resolves when the questions being written for an opening are done (tests wait on this). */
@@ -126,33 +127,74 @@ export class ReviewSessions {
 
   // ---- Opening ----------------------------------------------------------------------------
 
-  /**
-   * Review was opened (RD-27, RD-31): what is due is found, an old unfinished quiz is closed, and the sitting is
-   * resumed, or started when there is none. Questions out of date or missing are written in the background.
-   */
-  open(options: OpenReviewOptions = {}): ReviewView {
-    const { db } = this.o;
-    try {
-      this.o.queue.rescan();
-    } catch (e) {
-      // Writing ahead is background work: the opening still goes on, and writes what it needs.
-      logEvent(db, "review_queue_failed", { error: e instanceof Error ? e.message : String(e) }, this.clock);
-    }
+  overview(): HomeReview {
     this.closeStaleQuizzes();
-    // A screen time left running by a window that was closed is not counted: nobody knows when the reading stopped.
-    db.prepare("UPDATE review_sessions SET screen_opened_at = NULL WHERE screen_opened_at IS NOT NULL").run();
-    const sitting = openSitting(db);
-    if (sitting !== undefined) {
-      if (sitting.step === "quiz") this.prepare(sitting.queue);
-      return this.viewOf(sitting);
-    }
-    return this.startSitting(options);
+    return homeReview(this.home);
   }
 
-  /** The screen as it is now: the open sitting's step, or the end card when none is open. Never starts a sitting. */
-  view(): ReviewView {
+  /** Save the choice and prepare it even if the learner leaves before the window receives its id. */
+  start(choice: StartReview): number | null {
+    this.closeStaleQuizzes();
+    const { db } = this.o;
+    const { studyDay, courseCode, kind, keepGoing, continueId } = choice;
+    if (studyDay !== studyDayOf(this.clock()) || openSitting(db)) return null;
+    const day = todayState(this.home);
+    const { ids, more, figures } = day.choice(courseCode);
+    if (!day.overview.minutesSet) return null;
+    let queue: string[];
+    if (kind === "earlier") {
+      if (!figures.earlier || ids.length) return null;
+      queue = [];
+    } else if (kind === "extra") {
+      if (continueId !== undefined) {
+        const previous = sittingById(db, continueId);
+        if (!previous || previous.courseCode !== courseCode) return null;
+        queue = extraRemainder(previous, studyDay, more);
+      } else {
+        if (!figures.canKeepGoing || keepGoing === undefined) return null;
+        queue = keepGoing === "all" ? more : more.slice(0, keepGoing);
+      }
+    } else queue = ids;
+    if (kind !== "earlier" && !queue.length) return null;
+    const step = kind === "earlier" ? "review" : "quiz";
+    const saved = db.prepare("INSERT INTO review_sessions (study_day, began_at, step, queue, course_code, kind) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(studyDay, timestamp(this.clock()), step, JSON.stringify(queue), courseCode, kind);
+    const sessionId = Number(saved.lastInsertRowid);
+    logEvent(db, "review_sitting_started", { sessionId, questions: queue.length, kind, courseCode }, this.clock);
+    this.prep = null;
+    this.prepare(queue);
+    this.o.onChange?.();
+    return sessionId;
+  }
+
+  resume(sessionId: number): ReviewView {
+    this.closeStaleQuizzes();
     const sitting = openSitting(this.o.db);
-    return sitting === undefined ? { kind: "end", end: endSummary(this.home, "done_today", 0) } : this.viewOf(sitting);
+    if (sitting?.id !== sessionId) return { kind: "overview" };
+    if (sitting.step === "quiz") this.prepare(waitingIn(this.o.db, sitting).unshown);
+    if (sitting.step === "review") this.o.db.prepare("UPDATE review_sessions SET screen_opened_at = NULL WHERE id = ?").run(sessionId);
+    return this.view(sessionId);
+  }
+
+  /** Only a window displaying this sitting may ask for its next question. */
+  view(sessionId?: number): ReviewView {
+    const sitting = openSitting(this.o.db);
+    if (!sitting || (sessionId !== undefined && sitting.id !== sessionId)) return { kind: "overview" };
+    return this.viewOf(sitting);
+  }
+
+  summary(sessionId: number): EndSummary | null {
+    const sitting = sittingById(this.o.db, sessionId);
+    return sitting?.mode === "review" && sitting.step === "ended" ? endSummary(this.home, sessionId) : null;
+  }
+
+  async retry(courseCode: string | null): Promise<void> {
+    const { figures } = todayState(this.home).choice(courseCode);
+    if (!figures.failure) return;
+    const ids = figures.failure.ids.filter((id) => this.o.queue.stateOf(id) !== "writing");
+    const writing = this.o.queue.tryAgain(ids, () => this.o.onChange?.());
+    this.o.onChange?.();
+    await writing.finally(() => this.o.onChange?.());
   }
 
   /** A quiz left unfinished on an earlier study day is closed: its unanswered questions go back to scheduling and its misses are carried (RD-31). */
@@ -167,28 +209,6 @@ export class ReviewSessions {
       this.o.queue.enqueue(this.answeredNotes(id));
       logEvent(db, "review_quiz_closed", { sessionId: id }, this.clock);
     }
-  }
-
-  private startSitting(options: OpenReviewOptions): ReviewView {
-    const { db } = this.o;
-    const today = studyDayOf(this.clock());
-    const planned = dayPlanFor({ db, studyDir: this.o.studyDir, clock: this.clock }, today);
-    if (!planned.ready) return { kind: "minutes_needed" };
-    const remaining = remainingOf(db, planned.plan);
-    const ids =
-      options.keepGoing === undefined
-        ? [...new Set([...remaining.carried, ...remaining.queue])]
-        : remaining.leftOut.slice(0, options.keepGoing === "all" ? remaining.leftOut.length : Math.max(0, Math.floor(options.keepGoing)));
-    if (ids.length === 0) return { kind: "end", end: endSummary(this.home, remaining.leftOut.length > 0 || this.answeredToday(today) > 0 ? "done_today" : "nothing_due", 0) };
-    const saved = db.prepare("INSERT INTO review_sessions (study_day, began_at, step, queue) VALUES (?, ?, 'quiz', ?)").run(today, timestamp(this.clock()), JSON.stringify(ids));
-    const sessionId = Number(saved.lastInsertRowid);
-    logEvent(db, "review_sitting_started", { sessionId, questions: ids.length, keepGoing: options.keepGoing ?? null }, this.clock);
-    this.prepare(ids);
-    return this.viewOf(sittingById(db, sessionId) as SittingRow);
-  }
-
-  private answeredToday(day: string): number {
-    return (this.o.db.prepare("SELECT COUNT(*) AS n FROM review_answers WHERE study_day = ? AND key_wrong = 0 AND outcome <> 'shown'").get(day) as { n: number }).n;
   }
 
   /**
@@ -233,7 +253,7 @@ export class ReviewSessions {
   private quizView(sitting: SittingRow): ReviewView {
     const { db } = this.o;
     const served = this.serve(sitting);
-    if (served.kind === "waiting") return { kind: "writing", done: this.prep?.done ?? 0, total: Math.max(this.prep?.total ?? 0, 1) };
+    if (served.kind === "waiting") return { kind: "writing", sessionId: sitting.id, done: this.prep?.done ?? 0, total: Math.max(this.prep?.total ?? 0, 1) };
     if (served.kind === "none") return this.finishQuiz(sitting);
     const stored = served.questionId === null ? undefined : reviewQuestionRow(db, served.questionId);
     if (stored === undefined || served.questionId === null) {
@@ -249,42 +269,19 @@ export class ReviewSessions {
       questionId: served.questionId,
       noteId: served.noteId,
       title: info?.title ?? served.noteId,
-      subject: target?.course.name ?? inputs.subjects.get(info?.subject ?? "")?.name ?? "",
+      subject: inputs.subjects.get(sitting.courseCode ?? "")?.name ?? target?.course.name ?? inputs.subjects.get(info?.subject ?? "")?.name ?? "",
       stem: stored.written.question.stem,
       body: quizBodyOf(stored.written.question),
     };
-    const answered = this.answeredIn(sitting.id);
+    const { answered, skipped } = resultOf(db, sitting.id);
     return {
       kind: "quiz",
       sessionId: sitting.id,
-      number: answered + this.skippedIn(sitting.id) + 1,
-      total: answered + this.skippedIn(sitting.id) + 1 + this.othersWaiting(sitting, served.noteId),
+      number: answered + skipped + 1,
+      total: answered + skipped + served.count,
       question,
       corner: skipOf(target),
-      canFinish: answered > 0,
     };
-  }
-
-  private answeredIn(sessionId: number): number {
-    return (this.o.db.prepare("SELECT COUNT(*) AS n FROM review_answers WHERE session_id = ? AND outcome IN ('pass', 'miss', 'idk') AND key_wrong = 0").get(sessionId) as { n: number }).n;
-  }
-
-  private skippedIn(sessionId: number): number {
-    return (this.o.db.prepare("SELECT COUNT(*) AS n FROM review_answers WHERE session_id = ? AND outcome = 'skipped'").get(sessionId) as { n: number }).n;
-  }
-
-  /** How many other questions the sitting still holds: shown and not answered, and the queue's untouched ones that have or are getting a question. */
-  private othersWaiting(sitting: SittingRow, current: string): number {
-    const { db } = this.o;
-    const touched = this.touchedToday(sitting.studyDay);
-    const failed = new Set(questionFailures(db, sitting.studyDay).keys());
-    const shown = (db.prepare("SELECT DISTINCT note_id FROM review_answers WHERE study_day = ? AND outcome = 'shown' AND key_wrong = 0").all(sitting.studyDay) as { note_id: string }[]).map((r) => r.note_id);
-    const queued = sitting.queue.filter((id) => !touched.has(id) && !failed.has(id) && (currentReviewQuestion(db, id) !== undefined || this.o.queue.isBusy(id)));
-    return new Set([...shown, ...queued].filter((id) => id !== current)).size;
-  }
-
-  private touchedToday(day: string): Set<string> {
-    return new Set((this.o.db.prepare("SELECT DISTINCT note_id FROM review_answers WHERE study_day = ? AND key_wrong = 0").all(day) as { note_id: string }[]).map((r) => r.note_id));
   }
 
   /**
@@ -295,16 +292,11 @@ export class ReviewSessions {
   private serve(sitting: SittingRow): Served {
     const { db } = this.o;
     const day = sitting.studyDay;
-    const shown = db.prepare("SELECT id, note_id, question_id FROM review_answers WHERE study_day = ? AND outcome = 'shown' AND key_wrong = 0 ORDER BY id LIMIT 1").get(day) as
-      | { id: number; note_id: string; question_id: number | null }
-      | undefined;
-    if (shown !== undefined) return { kind: "question", answerId: shown.id, noteId: shown.note_id, questionId: shown.question_id };
+    const { shown: [shown], unshown, count } = waitingIn(db, sitting);
+    if (shown !== undefined) return { kind: "question", answerId: shown.id, noteId: shown.note_id, questionId: shown.question_id, count };
 
-    const touched = this.touchedToday(day);
-    const failed = questionFailures(db, day);
     let waiting = false;
-    for (const noteId of sitting.queue) {
-      if (touched.has(noteId) || failed.has(noteId)) continue;
+    for (const noteId of unshown) {
       const waitingFor = this.prep?.outstanding.has(noteId) === true;
       const stored = currentReviewQuestion(db, noteId);
       if (stored !== undefined && !waitingFor) {
@@ -317,10 +309,10 @@ export class ReviewSessions {
         const info = loadConceptInfos(db, noteId).get(noteId);
         const target = info === undefined ? null : reviewTarget(targetInputs(db, day), info);
         const factors = factorsOf(stored.written.question, target?.course.code ?? info?.subject ?? noteId.replace(/-\d+$/, ""), info?.depth ?? "Understand");
-        const minutes = plannedMinutes(loadTimingFit(db), factors);
-        const answerId = showQuestion(db, { noteId, questionId: stored.id, sessionId: sitting.id, studyDay: day, minutes, factors }, this.clock);
+        const minutes = plannedMinutes(loadTimingFit(db, day), factors);
+        const answerId = showQuestion(db, { noteId, questionId: stored.id, sessionId: sitting.id, studyDay: day, minutes, factors, extra: sitting.kind === "extra" }, this.clock);
         setReviewQuestionState(db, stored.id, "served");
-        return { kind: "question", answerId, noteId, questionId: stored.id };
+        return { kind: "question", answerId, noteId, questionId: stored.id, count };
       }
       if (waitingFor || this.o.queue.isBusy(noteId)) waiting = true;
     }
@@ -332,9 +324,9 @@ export class ReviewSessions {
   /** Submits the answer to the question shown (RD-30). Code grades it now; nothing about the grade goes back to the window. */
   submit(answerId: number, response: Response): ReviewView {
     const { db } = this.o;
-    const row = db.prepare("SELECT note_id, question_id, outcome FROM review_answers WHERE id = ?").get(answerId) as { note_id: string; question_id: number | null; outcome: string } | undefined;
     const sitting = openSitting(db);
-    if (row === undefined || row.outcome !== "shown" || sitting === undefined || sitting.step !== "quiz") return this.view();
+    const row = sitting?.step === "quiz" ? waitingIn(db, sitting).shown[0] : undefined;
+    if (!sitting || row?.id !== answerId) throw new Error("This question is not open.");
     const stored = row.question_id === null ? undefined : reviewQuestionRow(db, row.question_id);
     if (stored === undefined) throw new Error(`Question ${answerId} has no stored question.`);
     const question = stored.written.question;
@@ -351,11 +343,9 @@ export class ReviewSessions {
   /** Skip (RD-9, RD-30): neither a pass nor a miss. The concept's target is lowered, it is out for the rest of the day, and its question waits unseen. */
   skip(answerId: number): SkipResult {
     const { db } = this.o;
-    const row = db.prepare("SELECT note_id, question_id, study_day FROM review_answers WHERE id = ? AND outcome = 'shown'").get(answerId) as
-      | { note_id: string; question_id: number | null; study_day: string }
-      | undefined;
     const sitting = openSitting(db);
-    if (row === undefined || sitting === undefined) throw new Error(`Question ${answerId} is not waiting to be answered.`);
+    const row = sitting?.step === "quiz" ? waitingIn(db, sitting).shown[0] : undefined;
+    if (!sitting || row?.id !== answerId) throw new Error("This question is not open.");
     db.prepare("UPDATE review_answers SET session_id = ? WHERE id = ?").run(sitting.id, answerId);
     skipQuestion(db, answerId, this.clock);
     const info = loadConceptInfos(db, row.note_id).get(row.note_id);
@@ -370,15 +360,21 @@ export class ReviewSessions {
   /** Undo after a Skip: the target is as it was and the question is asked again. */
   undoSkip(answerId: number): ReviewView {
     const { db } = this.o;
-    const row = db.prepare("SELECT note_id, question_id FROM review_answers WHERE id = ? AND outcome = 'skipped'").get(answerId) as { note_id: string; question_id: number | null } | undefined;
-    if (row !== undefined && unskipQuestion(db, answerId)) {
+    const row = db.prepare("SELECT note_id, question_id, session_id FROM review_answers WHERE id = ? AND outcome = 'skipped'").get(answerId) as
+      { note_id: string; question_id: number | null; session_id: number } | undefined;
+    const sitting = row && sittingById(db, row.session_id);
+    const active = openSitting(db);
+    if (!row || !sitting || sitting.mode !== "review" || (active && active.id !== sitting.id) ||
+        (sitting.step !== "quiz" && sitting.step !== "review" && sitting.endedHow !== "nothing_asked") ||
+        sitting.studyDay !== studyDayOf(this.clock())) return { kind: "overview" };
+    if (unskipQuestion(db, answerId)) {
       undoTargetSkip(db, row.note_id, this.clock);
       if (row.question_id !== null) setReviewQuestionState(db, row.question_id, "served");
+      this.screenLeft(sitting.id);
+      db.prepare("UPDATE review_sessions SET step = 'quiz', quiz_ended_at = NULL, ended_at = NULL, ended_how = NULL WHERE id = ?").run(sitting.id);
       logEvent(db, "review_skip_undone", { answerId, noteId: row.note_id }, this.clock);
-      // Skipping the last question ended the sitting; the question that comes back starts a new one.
-      if (openSitting(db) === undefined) return this.open();
     }
-    return this.view();
+    return this.view(sitting.id);
   }
 
   /** The corner notice's "Back to normal": the concept's target is its subject's again, from the answer given right after (K-4). */
@@ -395,10 +391,17 @@ export class ReviewSessions {
 
   // ---- The ends of the quiz and the review screen ---------------------------------------------------
 
-  /** "Finish for now and see answers" (choice Q-2): the rest of the plan waits for the next Review that day. */
+  /** Leave an untouched quiz without showing earlier answers. Otherwise the rest of the plan waits while the learner reads. */
   finishForNow(sessionId: number): ReviewView {
-    const sitting = sittingById(this.o.db, sessionId);
-    return sitting === undefined || sitting.step !== "quiz" ? this.view() : this.finishQuiz(sitting);
+    const sitting = openSitting(this.o.db);
+    if (sitting?.id !== sessionId || sitting.step !== "quiz") return { kind: "overview" };
+    const { answered, skipped } = resultOf(this.o.db, sessionId);
+    if (!answered && !skipped) {
+      this.end(sessionId, "nothing_asked");
+      this.o.onChange?.();
+      return { kind: "overview" };
+    }
+    return this.finishQuiz(sitting);
   }
 
   /**
@@ -411,10 +414,10 @@ export class ReviewSessions {
     this.o.queue.enqueue(this.answeredNotes(sitting.id));
     if (!hasScreenContent(db, sitting.id)) {
       this.end(sitting.id, "nothing_asked");
-      return { kind: "end", end: endSummary(this.home, "nothing_asked", 0) };
+      return { kind: "end", end: endSummary(this.home, sitting.id) };
     }
     this.setStep(sitting.id, "review");
-    logEvent(db, "review_quiz_ended", { sessionId: sitting.id, answered: this.answeredIn(sitting.id) }, this.clock);
+    logEvent(db, "review_quiz_ended", { sessionId: sitting.id, answered: resultOf(db, sitting.id).answered }, this.clock);
     return this.viewOf(sittingById(db, sitting.id) as SittingRow);
   }
 
@@ -440,11 +443,15 @@ export class ReviewSessions {
 
   /** The row's Unclear tick and note. */
   setTick(sessionId: number, noteId: string, ticked: boolean, note: string): void {
+    const sitting = openSitting(this.o.db);
+    if (sitting?.step !== "review" || sitting.id !== sessionId) return;
     setTick(this.o.db, sessionId, noteId, ticked, note, this.clock);
   }
 
   /** "The key is wrong" (RD-36): the answer comes out of the record, and a fresh question is written in the background. */
   keyIsWrong(sessionId: number, answerId: number, line: string): ReviewView {
+    const active = openSitting(this.o.db);
+    if (active?.id !== sessionId || active.step !== "review" || !screenHasAnswer(this.o.db, sessionId, answerId)) return { kind: "overview" };
     const result = markKeyWrong(this.o.db, answerId, line, sessionId, this.clock);
     if (result !== null) {
       // The user pressed, so the rewrite runs past the usage stop; the window is not held up by the minute it takes.
@@ -457,7 +464,7 @@ export class ReviewSessions {
         });
       this.running.add(job);
     }
-    return this.view();
+    return this.view(sessionId);
   }
 
   /**
@@ -467,13 +474,13 @@ export class ReviewSessions {
   continueReview(sessionId: number): ReviewView {
     const { db } = this.o;
     const sitting = sittingById(db, sessionId);
-    if (sitting === undefined || sitting.mode !== "review" || sitting.step !== "review") return this.view();
+    if (sitting === undefined || sitting.mode !== "review" || sitting.step !== "review") return { kind: "overview" };
     this.screenLeft(sessionId);
     const ticked = closeUntickedRows(db, sessionId, this.clock);
     logEvent(db, "review_continued", { sessionId, ticked: ticked.length }, this.clock);
     if (ticked.length === 0) {
       this.end(sessionId, "continued");
-      return { kind: "end", end: endSummary(this.home, "finished", this.answeredIn(sessionId)) };
+      return { kind: "end", end: endSummary(this.home, sessionId) };
     }
     db.prepare("UPDATE review_sessions SET ticked_rows = ? WHERE id = ?").run(JSON.stringify(ticked), sessionId);
     this.setStep(sessionId, "conversation");
@@ -516,34 +523,34 @@ export class ReviewSessions {
   /** The user's answer to the conversation's last turn; the Teacher's next turn is written at once. */
   probeReply(sessionId: number, turnNumber: number, reply: ProbeReply, thinking: string): ReviewView {
     const sitting = this.talking(sessionId);
-    if (sitting === undefined) return this.view();
+    if (sitting === undefined) return { kind: "overview" };
     if (saveReply(this.o.db, sessionId, turnNumber, reply, thinking, this.clock)) {
       logEvent(this.o.db, "probe_replied", { sessionId, turnNumber, kind: reply.kind }, this.clock);
       this.runner.startTurn(sessionId);
     }
-    return this.view();
+    return this.view(sessionId);
   }
 
   /** A saved conversation taken up again (after a stop, or after the app was started again): the next turn is written (RD-48). */
   probeContinue(sessionId: number): ReviewView {
     const turns = turnsOf(this.o.db, sessionId);
     if (this.talking(sessionId) !== undefined && turns.at(-1)?.reply !== null) this.runner.startTurn(sessionId);
-    return this.view();
+    return this.view(sessionId);
   }
 
   /** "Teach me now" (M20.2): the conversation ends, and the re-teach is written from what was found so far. */
   teachMeNow(sessionId: number): ReviewView {
-    if (this.talking(sessionId) === undefined) return this.view();
+    if (this.talking(sessionId) === undefined) return { kind: "overview" };
     endConversationNow(this.o.db, sessionId, this.clock);
     this.runner.replaceWithReteach(sessionId);
-    return this.view();
+    return this.view(sessionId);
   }
 
   /** "Write my re-teach": a finished conversation whose re-teach is not written (RD-40). */
   writeReteach(sessionId: number): ReviewView {
     const sitting = sittingById(this.o.db, sessionId);
     if (sitting !== undefined && sitting.mode === "review" && sitting.step === "conversation" && sitting.conversationEndedAt !== null && reteachOf(this.o.db, sessionId) === undefined) this.runner.startReteach(sessionId);
-    return this.view();
+    return this.view(sessionId);
   }
 
   /**
@@ -553,12 +560,12 @@ export class ReviewSessions {
    */
   leaveConversation(sessionId: number): ReviewView {
     const sitting = sittingById(this.o.db, sessionId);
-    if (sitting === undefined || sitting.mode !== "review" || sitting.step !== "conversation" || this.runner.state(sessionId)?.failure == null) return this.view();
-    if (reteachOf(this.o.db, sessionId) !== undefined) return this.view();
+    if (sitting === undefined || sitting.mode !== "review" || sitting.step !== "conversation" || this.runner.state(sessionId)?.failure == null) return this.view(sessionId);
+    if (reteachOf(this.o.db, sessionId) !== undefined) return this.view(sessionId);
     this.runner.forget(sessionId);
     logEvent(this.o.db, "conversation_left", { sessionId }, this.clock);
     this.end(sessionId, "conversation_skipped");
-    return { kind: "end", end: endSummary(this.home, "finished", this.answeredIn(sessionId)) };
+    return { kind: "end", end: endSummary(this.home, sessionId) };
   }
 
   /** Where the user is in the re-teach, and what they answered in its practice questions. */
@@ -570,11 +577,12 @@ export class ReviewSessions {
   finishReteach(reteachId: number): ReviewView {
     const kept = reteachById(this.o.db, reteachId);
     const sitting = kept === undefined ? undefined : sittingById(this.o.db, kept.sessionId);
-    if (kept === undefined || sitting === undefined || sitting.mode !== "review" || sitting.step !== "conversation") return this.view();
+    if (sitting?.mode === "review" && sitting.step === "ended") return { kind: "end", end: endSummary(this.home, sitting.id) };
+    if (kept === undefined || sitting === undefined || sitting.mode !== "review" || sitting.step !== "conversation") return { kind: "overview" };
     const done = finishReteach(this.o.db, reteachId, this.clock);
-    if (done === null) return this.view();
+    if (done === null) return this.view(sitting.id);
     this.end(done.sessionId, "continued");
-    return { kind: "end", end: endSummary(this.home, "finished", this.answeredIn(done.sessionId), done.units) };
+    return { kind: "end", end: endSummary(this.home, done.sessionId) };
   }
 
   private setStep(sessionId: number, step: SittingStep): void {

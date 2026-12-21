@@ -2,7 +2,7 @@
 // until the review screen. Under each question one row of actions: Skip at the left, apart from Submit so a misclick is
 // harmless; "I don't know" (muted) and then Submit at the right. A question taller than the window keeps the row at the
 // bottom of the panel (the bottom bar). The keys 1 to 9, 0, S and Enter press them (M5), and the
-// next question takes the focus. "Finish for now and see answers" shows once a question of the sitting is answered. A
+// next question takes the focus. "Finish for now" lets the learner leave a quiz early. A
 // concept the user skipped before comes up with a small notice in the corner.
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { ConceptSkip } from "../../shared/goals.ts";
@@ -55,7 +55,6 @@ interface Props {
   question: QuizQuestion;
   number: number;
   total: number;
-  canFinish: boolean;
   corner: ConceptSkip | null;
   showTargets: boolean;
   busy: boolean;
@@ -66,7 +65,7 @@ interface Props {
   onCornerMore: () => void;
 }
 
-export function QuizView({ question, number, total, canFinish, corner, showTargets, busy, onSubmit, onSkip, onFinish, onCornerBack, onCornerMore }: Props): ReactElement {
+export function QuizView({ question, number, total, corner, showTargets, busy, onSubmit, onSkip, onFinish, onCornerBack, onCornerMore }: Props): ReactElement {
   // The corner notice goes away once one of its buttons is pressed; a new question brings its own.
   const [cornerClosed, setCornerClosed] = useState(false);
   // The answer being made is the user's until it is sent or skipped: the app keeps it, by the question (lasting.ts), so leaving Review
@@ -122,13 +121,11 @@ export function QuizView({ question, number, total, canFinish, corner, showTarge
           </div>
         </div>
       </section>
-      {canFinish && (
-        <p className="quiz-finish">
-          <button type="button" className="lesson-button" disabled={busy} onClick={onFinish}>
-            Finish for now and see answers
-          </button>
-        </p>
-      )}
+      <p className="quiz-finish">
+        <button type="button" className="lesson-button" disabled={busy} onClick={onFinish}>
+          Finish for now
+        </button>
+      </p>
       {corner !== null && !cornerClosed && (
         <CornerNotice
           skip={corner}

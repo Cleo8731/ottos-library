@@ -8,6 +8,7 @@ import { createElement, type ComponentType } from "react";
 import type { Question, Response } from "../src/shared/lesson.ts";
 import type { ConceptSkip } from "../src/shared/goals.ts";
 import type { EndSummary, GoalProgress, HomeReview, QuizQuestion, ReviewedAnswer, ReviewRow, ReviewScreen } from "../src/shared/review-session.ts";
+import { active, choice, course, end, home } from "./helpers/review-page.ts";
 import { pickQuestion } from "./helpers/review-fixture.ts";
 import { givenInWords, keyInWords, stemSaysChooseAll } from "../src/shared/question-words.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
@@ -20,6 +21,7 @@ let QuizForms: { canSubmit: (body: QuizQuestion["body"], draft: unknown) => bool
 let ReviewScreenView: Component;
 let continueWords: (ticked: number) => { count: string; button: string; working: string };
 let EndCard: Component;
+let ReviewOverview: Component;
 let ReviewCardView: Component;
 let WhyPlan: Component;
 let ProgressLinesView: Component;
@@ -37,6 +39,7 @@ before(async () => {
   const rows = await r.load<{ ReviewScreenView: Component; continueWords: typeof continueWords }>("src/renderer/review/ReviewRows.tsx");
   ReviewScreenView = rows.ReviewScreenView;
   continueWords = rows.continueWords;
+  ReviewOverview = (await r.load<{ ReviewOverview: Component }>("src/renderer/review/ReviewOverview.tsx")).ReviewOverview;
   EndCard = (await r.load<{ EndCard: Component }>("src/renderer/review/EndCard.tsx")).EndCard;
   const card = await r.load<{ ReviewCardView: Component; WhyPlan: Component }>("src/renderer/home/ReviewCard.tsx");
   ReviewCardView = card.ReviewCardView;
@@ -61,7 +64,6 @@ const quizProps = (over: Record<string, unknown> = {}): Record<string, unknown> 
   question: quizQuestion,
   number: 3,
   total: 12,
-  canFinish: false,
   corner: null,
   showTargets: false,
   busy: false,
@@ -79,11 +81,11 @@ test("the quiz shows the question, its options and the three buttons, and never 
   assert.match(html, /What must be true of the array\?/);
   assert.match(html, /The right one/);
   assert.match(html, /A wrong one/);
-  // Submit waits for a choice; "I don't know" and Skip are there; "Finish for now" waits for a first answer.
+  // Submit waits for a choice; "I don't know" and Skip are there.
   assert.match(html, /<button[^>]*disabled=""[^>]*>Submit(<kbd[^>]*>[^<]*<\/kbd>)?(<\/span>)?<\/button>/);
   assert.match(html, /I don&#x27;t know(<kbd[^>]*>[^<]*<\/kbd>)?(<\/span>)?<\/button>/);
   assert.match(html, />Skip(<kbd[^>]*>[^<]*<\/kbd>)?(<\/span>)?<\/button>/);
-  assert.doesNotMatch(html, /Finish for now/);
+  assert.match(html, /Finish for now/);
   for (const word of ["Right.", "Not quite", "The answer", "Answer from", "feedback"]) assert.ok(!html.includes(word), `nothing says ${word}`);
   // The concept's name is not given away above the question.
   assert.doesNotMatch(html, /Binary search/);
@@ -121,8 +123,8 @@ test("the quiz names its keys: a chip on each option and button, each key told t
   assert.match(html, /aria-keyshortcuts="Enter"[^>]*>Submit<kbd class="key-chip" aria-hidden="true">Enter<\/kbd>/);
 });
 
-test("Finish for now and see answers shows once something is answered", () => {
-  assert.match(r.html(createElement(QuizView, quizProps({ canFinish: true }))), /Finish for now and see answers/);
+test("Finish for now is offered before any answer", () => {
+  assert.match(r.html(createElement(QuizView, quizProps())), /Finish for now/);
 });
 
 test("a concept skipped before comes up with the corner notice and its two buttons; its words name no target unless targets are on", () => {
@@ -172,6 +174,17 @@ test("a match question in the quiz is two columns of items that can be pressed, 
   assert.match(html, /aria-label="How to join the pairs"/, "a small ? holds the two ways to join a pair");
   assert.match(html, /role="tooltip"[^>]*>Press an item and then its partner, or drag from one to the other\./);
   assert.doesNotMatch(r.html(createElement(QuizView, quizProps())), /role="tooltip"/, "a multiple-choice question has no ?");
+});
+
+test("a partially paired answer is still joined when its question is resumed", async () => {
+  const store = await r.load<{ setLasting: (key: string, next: unknown, initial: unknown) => void; forgetLasting: (key: string) => void }>("src/renderer/lasting.ts");
+  const body = { format: "match", left: [{ id: "l1", text: "Left" }, { id: "l2", text: "Other" }], right: [{ id: "r1", text: "One" }, { id: "r2", text: "Two" }] };
+  store.setLasting("quiz-draft/7", { kind: "match", pairs: { l1: "r2" } }, null);
+  const draw = () => r.html(createElement(QuizView, quizProps({ question: { ...quizQuestion, body } })));
+  assert.match(draw(), /joined to: Two/);
+  assert.match(draw(), /joined to: Left/);
+  store.forgetLasting("quiz-draft/7");
+  assert.doesNotMatch(draw(), /joined to:/);
 });
 
 test("joining two items of a match takes the place of the line either one had", async () => {
@@ -309,81 +322,106 @@ test("an answered match question draws its pairs and the right partner where the
 
 // ---- The end card --------------------------------------------------------------------------------
 
-const end = (over: Partial<EndSummary> = {}): EndSummary => ({ how: "finished", answered: 5, left: { questions: 0, minutes: 0 }, keepGoing: null, couldNotWrite: 0, held: null, reteach: null, ...over });
-const endHtml = (e: EndSummary): string => r.html(createElement(EndCard, { end: e, busy: false, onHome: none, onContinueQuiz: none, onKeepGoing: none, onTryAgain: none }));
+const endHtml = (e: EndSummary) => r.html(createElement(EndCard, { end: e, openFailure: none }));
+const cardHtml = (review: HomeReview) => r.html(createElement(ReviewCardView, { review, onOpenGoals: none, whyButton: null }));
+const page = (day: HomeReview) => r.html(createElement(ReviewOverview, { day, refresh: none, onFinish: none, openFailure: none }));
+const words = (html: string) => html.replace(/<[^>]*>/g, "").replaceAll("&#x27;", "'").replaceAll("\u00a0", " ");
+const failure = { ids: ["ab-01", "ab-02"], reason: null, retrying: false };
 
-test("the end card says what is left today, with Continue quiz and Done", () => {
+test("the finish page names the sitting, gives the result and keeps Done primary on an early finish", () => {
   const html = endHtml(end({ left: { questions: 10, minutes: 4.2 } }));
-  assert.match(html, /you answered 5 questions/);
-  assert.match(html, /10 questions left today, about 4 minutes\./);
-  assert.match(html, />Continue quiz<\/button>/);
-  assert.match(html, />Done<\/button>/);
-  assert.doesNotMatch(html, /Back to Home/);
+  assert.match(words(html), /Mixed review4 of 5 answers rightQuestions left today \(10\)About 4 minutes/);
+  assert.match(html, /quiet.*Continue quiz.*class="primary".*>Done</);
+  const other = { questions: 4, minutes: 2 };
+  const c = end({ courseName: "AB", courseCode: "ab", skipped: 1, other });
+  assert.match(words(endHtml(c)), /AB4 of 5 answers rightSkipped \(1\)Questions left in other courses \(4\)About 2 minutesDone/);
+  assert.match(words(endHtml({ ...c, left: other, kind: "extra" })), /Extra questions left in AB \(4\).*Continue quiz/);
+  assert.match(words(endHtml(end({ answered: 0, skipped: 2 }))), /No questions answered\.Skipped \(2\)/);
+  assert.match(words(endHtml(end({ answered: 0, earlierReviewed: 3 }))), /Earlier answers reviewed \(3\)/);
+  assert.match(words(endHtml(end({ how: "conversation_skipped" }))), /Your unclear answers are saved\./);
 });
 
-test("the end card offers Keep going: 10 more or All N when the limit left due reviews out, and nothing when it did not", () => {
-  const more = endHtml(end({ how: "done_today", answered: 0, keepGoing: { available: 24 } }));
-  assert.match(more, /Review done for today\./);
-  assert.match(more, /Keep going: 10 more<\/button>/);
-  assert.match(more, />All 24<\/button>/);
+test("Keep going offers the chosen course, with All only above ten", () => {
+  const more = endHtml(end({ courseName: "AB", courseCode: "ab", planDone: true, keepGoing: { available: 24 } }));
+  assert.match(words(more), /Today's plan is done\.DoneMore questions due in ABKeep going \(10\)All \(24\)/);
   assert.doesNotMatch(endHtml(end()), /Keep going/);
-  assert.doesNotMatch(endHtml(end({ keepGoing: { available: 7 } })), /10 more/, "fewer than 10 are left: only the whole of them is offered");
+  assert.doesNotMatch(endHtml(end({ keepGoing: { available: 7 } })), /All /);
 });
 
-test("the end card tells about questions that could not be written, with one retry for them all", () => {
-  const html = endHtml(end({ couldNotWrite: 2 }));
-  assert.match(html, /2 questions could not be written; they wait for tomorrow\./);
-  assert.match(html, />Try all again<\/button>/);
-  assert.match(endHtml(end({ couldNotWrite: 1 })), />Try again<\/button>/);
-  assert.match(endHtml(end({ how: "nothing_due", answered: 0 })), /Nothing is due for review today\./);
+test("a failed day and a failed sitting have one retry and Open, without a promise about tomorrow", () => {
+  for (const html of [endHtml(end({ failure, how: "nothing_asked", answered: 0 })), page(home({ mixed: choice({ failure }) })), cardHtml(home({ mixed: choice({ failure }) }))]) {
+    assert.match(words(html), /Questions that couldn't be written \(2\).*Try all againOpen/);
+    assert.doesNotMatch(html, /tomorrow|Nothing is due|done for today|answers right/);
+  }
+  assert.match(words(endHtml(end({ failure: { ...failure, ids: ["ab-01"] } }))), /Try againOpen/);
+  assert.match(words(page(home({ mixed: choice({ failure: { ...failure, retrying: true } }) }))), /Trying again…/);
 });
 
-test("with nothing due, the end card is one sentence: no second Review heading, no Goals link and no button", () => {
-  const html = endHtml(end({ how: "nothing_due", answered: 0 }));
-  assert.equal(html, '<section class="page-message review-end" aria-label="Review for today"><p class="page-message-title">Nothing is due for review today.</p></section>');
+test("empty states take the place of the course list", () => {
+  const mixed = choice();
+  assert.match(page(home({ mixed })), /Nothing is due for review today\./);
+  assert.match(page(home({ mixed, courses: [] })), /There are no courses to review yet\./);
+  assert.match(page(home({ mixed, courses: [{ ...course("ab", 0), priority: "off" }] })), /Review is off for every course\./);
+  const done = page(home({ mixed: choice({ answeredToday: 4, skippedToday: 2 }) }));
+  assert.match(words(done), /Review done for today\.Answered \(4\) Skipped \(2\)/);
+  assert.doesNotMatch(done, /<button|<ul/);
 });
 
-// ---- Home ---------------------------------------------------------------------------------------
+test("a single course appears once, and the mixed choice and tip appear only for overlapping counts in several courses", () => {
+  const one = page(home());
+  assert.match(words(one), /ABQuestions left \(23\)About 9 minutesStart review/);
+  assert.doesNotMatch(one, /mixed|<ul/);
+  const courses = [...home().courses, course("ef", 1)];
+  assert.match(page(home({ courses })), /Other courses/);
+  assert.doesNotMatch(page(home({ courses })), /Shared questions/);
+  courses.push(course("gh", 2, { left: { questions: 1, minutes: 0.4 }, ready: 1 }));
+  const html = page(home({ courses, sharedQuestions: 1 }));
+  assert.match(html, /Start mixed review/);
+  assert.match(html, /Start GH review, 1 question/);
+  assert.match(html, /Under 1 min/);
+  // FloatTip keeps the description at the heading and draws the tip against the window when it opens.
+  const heading = html.match(/<h2[^>]*>Questions by course.*?<\/h2>/)?.[0] ?? "";
+  assert.match(heading, /<button[^>]*aria-label="About shared questions"[^>]*aria-describedby="([^"]+)".*<span id="\1" hidden[^>]*>Shared questions count in each course\. You answer them once\./);
+  assert.equal((html.match(/Shared questions/g) ?? []).length, 1);
+});
 
-const homeReview = (over: Partial<HomeReview> = {}): HomeReview => ({ minutesSet: true, state: "start", left: { questions: 23, minutes: 9 }, keepGoing: null, saved: null, writing: 0, couldNotWrite: 0, held: null, ...over });
-const cardHtml = (h: HomeReview): string =>
-  r.html(createElement(ReviewCardView, { review: h, onOpenReview: none, onKeepGoing: none, onOpenGoals: none, onTryAgain: none, whyButton: null }));
+test("course groups, the paused quiz and the writing wait", () => {
+  const ready = { ready: 1, left: { questions: 1, minutes: 2 } };
+  const courses = [course("ab", 0), course("cd", 1, { extras: 12, canKeepGoing: true }), course("ef", 2, { ...ready, ready: 0, writing: 1 }), course("gh", 3, ready)];
+  const html = page(home({ courses, active: active({ courseCode: "gh" }) }));
+  assert.match(words(html), /In progress.*Question 2 of 4Finish for nowResume quiz.*Please finish this sitting/);
+  assert.match(html, /data-course="gh".*data-course="ef".*Writing questions….*data-course="cd".*data-course="ab"/);
+  assert.match(html, /aria-label="Start GH review, 1 question"[^>]*disabled/);
+  assert.match(words(html), /Outside today's planKeep going \(10\)All \(12\)/);
+  assert.match(words(page(home({ active: active({ state: "writing" }) }))), /Writing questions…Finish for nowOpen/);
+});
 
-test("Home's card says how many questions and minutes, with Start Review or Continue Review", () => {
-  const start = cardHtml(homeReview());
-  assert.match(start, /<strong>23 questions<\/strong>, about 9 minutes/);
-  assert.match(start, />Start Review<\/button>/);
+test("Home opens the day's choices, except for a named resume", () => {
+  const start = cardHtml(home());
+  assert.match(words(start), /Questions left \(23\)About 9 minutesOpen Review/);
   assert.match(start, />Goals<\/button>/);
-  const paused = cardHtml(homeReview({ state: "continue" }));
-  assert.match(paused, />Continue Review<\/button>/);
-  assert.match(cardHtml(homeReview({ left: { questions: 1, minutes: 0.3 } })), /<strong>1 question<\/strong>, about 1 minute/);
+  assert.match(words(cardHtml(home({ active: active() }))), /ABQuestion 2 of 4Resume quiz/);
+  assert.match(words(cardHtml(home({ mixed: choice({ left: { questions: 1, minutes: 0.3 } }) }))), /Questions left \(1\)About 1 minute/);
 });
 
-test("Home says Review is done for today, with Keep going when the limit left due reviews out", () => {
-  const done = cardHtml(homeReview({ state: "done", left: { questions: 0, minutes: 0 }, keepGoing: { available: 31 } }));
-  assert.match(done, /Review done for today/);
-  assert.match(done, /Keep going: 10 more<\/button>/);
-  assert.match(done, />All 31<\/button>/);
-  assert.doesNotMatch(cardHtml(homeReview({ state: "done", left: { questions: 0, minutes: 0 } })), /Keep going/);
-  assert.match(cardHtml(homeReview({ state: "none", left: { questions: 0, minutes: 0 } })), /Nothing is due for review today\./);
+test("Home counts extras and leaves the choice to Review", () => {
+  const mixed = choice({ hadPlan: true, extras: 31, canKeepGoing: true });
+  const done = cardHtml(home({ mixed }));
+  assert.match(words(done), /Today's plan is done\.More due \(31\)Open Review/);
+  assert.doesNotMatch(done, /Keep going/);
+  assert.match(cardHtml(home({ mixed: { ...mixed, hadPlan: false } })), /No questions are planned for today/);
+  assert.match(cardHtml(home({ mixed: choice() })), /Nothing is due for review today\./);
 });
 
-test("Home asks for the minutes first, and shows the notices only when they apply", () => {
-  const unset = cardHtml(homeReview({ minutesSet: false, state: "none" }));
-  assert.match(unset, /How many minutes a day can you give Review\?/);
-  assert.doesNotMatch(unset, /Start Review/);
-  const busy = cardHtml(homeReview({ writing: 3, couldNotWrite: 2 }));
-  // Questions being written ahead are the app's own work: the card has no line on them.
+test("Home asks for minutes and reports failed and paused writing", () => {
+  assert.match(cardHtml(home({ minutesSet: false })), /How many minutes a day can you give Review\?/);
+  const busy = cardHtml(home({ mixed: { ...home().mixed, writing: 3, failure } }));
   assert.doesNotMatch(busy, /written ahead|to go/);
-  assert.match(busy, /2 questions could not be written; they wait for tomorrow\./);
-  assert.match(busy, />Try all again<\/button>/);
-  assert.match(cardHtml(homeReview({ couldNotWrite: 1 })), />Try again<\/button>/);
-  // The usage stop holds the writing: its notice says so, with its way on.
-  const held = cardHtml(homeReview({ writing: 3, held: "Your Claude usage is at 95% of the 5-hour window." }));
-  assert.match(held, /Writing questions ahead is paused\. Your Claude usage is at 95% of the 5-hour window\./);
-  assert.doesNotMatch(held, /being written ahead/);
-  const calm = cardHtml(homeReview());
-  assert.doesNotMatch(calm, /being written|could not be written|Try again/);
+  assert.match(words(busy), /Open Review.*Try all again/);
+  const held = "Writing questions is paused.";
+  assert.match(cardHtml(home({ held })), /Writing questions is paused/);
+  assert.doesNotMatch(page(home({ held })), /Writing questions is paused/);
+  assert.match(page(home({ held, mixed: { ...home().mixed, held: 1 } })), /Starting this review will use some of your remaining allowance/);
 });
 
 test("Why shows the day's plan with its numbers", () => {
@@ -392,6 +430,7 @@ test("Why shows the day's plan with its numbers", () => {
     madeAt: "t",
     limitMinutes: 30,
     heldMinutes: 2,
+    extraMinutes: 3.2,
     roomMinutes: 28,
     carried: [],
     order: ["cd-05"],
@@ -407,6 +446,7 @@ test("Why shows the day's plan with its numbers", () => {
   };
   const html = r.html(createElement(WhyPlan, { plan }));
   assert.match(html, /The day&#x27;s limit is 30 minutes\. 2 are already held/);
+  assert.match(html, /Extra questions use about 3 minutes outside the plan/);
   assert.match(html, /Asked, number 1/);
   assert.match(html, /Left out by the limit/);
   assert.match(html, />71%</);

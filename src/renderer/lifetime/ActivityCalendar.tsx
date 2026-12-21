@@ -1,8 +1,7 @@
 // Stats' calendar of study time (the user, 2026-12-15; drawn with Astra, docs/reviews/stats-consult/): a square for each day, the
-// weeks as columns from Sunday to Saturday, shaded by the time spent that day. One calendar has five views, All activity, Learn,
-// Review, Practice and Library (reading notes), so a month can be read across them without the eye leaving it. The shade is time, not
-// a count, since a lesson, an answer and a problem are not the same size. It is measured against the user's own average day in the
-// view shown (shades.ts), and the key says each shade's minutes.
+// weeks as columns from Sunday to Saturday, shaded by the time spent that day. One calendar shows all activity or a single activity,
+// so a month can be read across them without the eye leaving it. Each shade measures time against the user's own average day
+// in the view shown (shades.ts), and the key says each shade's minutes.
 //
 // It shows the last 365 days, or a calendar year once the record spans more than one; this year's weeks end with today. It is one
 // strip of weeks while a square can stay LEAST_CELL pixels across in the room it has, and two strips otherwise. Every day of the period
@@ -15,21 +14,29 @@ import { ACTIVITIES, type Activity, type CalendarDay } from "../../shared/lifeti
 import { formatDays } from "../goals/format-day.ts";
 import { useLasting } from "../lasting.ts";
 import { shadeBounds, shadeOf, shadeWords } from "./shades.ts";
-import { dayIndex, dayOfIndex, duration, longDay, plural, shortMonth, weekdayOf } from "./words.ts";
+import { ACTIVITY_LABEL, dayIndex, dayOfIndex, duration, longDay, plural, shortMonth, weekdayOf } from "./words.ts";
 
 type View = "all" | Activity;
 
-const VIEWS: { id: View; label: string }[] = [
-  { id: "all", label: "All activity" },
-  { id: "lesson", label: "Learn" },
-  { id: "review", label: "Review" },
-  { id: "practice", label: "Practice" },
-  { id: "reading", label: "Library" },
-];
-
-const ACTIVITY_NAME: Record<Activity, string> = { lesson: "Learn", review: "Review", practice: "Practice", reading: "Library" };
-const TIME_IN: Record<Activity, string> = { lesson: "in lessons", review: "in Review", practice: "in Practice", reading: "reading notes" };
-const NOTHING: Record<View, string> = { all: "Nothing studied", lesson: "Nothing in Learn", review: "Nothing in Review", practice: "Nothing in Practice", reading: "No notes read" };
+const VIEWS: View[] = ["all", ...ACTIVITIES];
+const VIEW_NAME: Record<View, string> = {
+  all: "All activity",
+  lesson: "Learn",
+  review: "Review",
+  reteach: "Re-teaches",
+  conversation: "Conversations",
+  practice: "Practice",
+  reading: "Library",
+};
+const NOTHING: Record<View, string> = {
+  all: "Nothing studied",
+  lesson: "Nothing in Learn",
+  review: "No Review questions",
+  reteach: "No re-teaches",
+  conversation: "No conversations",
+  practice: "No Practice problems",
+  reading: "No notes read",
+};
 
 // Sizes in pixels.
 const LABEL_W = 34;
@@ -50,19 +57,14 @@ function finishedWords(d: CalendarDay, activity: Activity): string | null {
 }
 
 /** What a day held, a line each: its date, then its time and what was finished. */
-function dayLines(day: string, d: CalendarDay | undefined, view: View): string[] {
+export function dayLines(day: string, d: CalendarDay | undefined, view: View): string[] {
   const lines = [longDay(day)];
-  const seconds = secondsOf(d, view);
-  if (d !== undefined && view === "all") {
-    if (seconds > 0) lines.push(`${duration(seconds)} studying`);
-    for (const a of ACTIVITIES) {
+  if (d !== undefined) {
+    if (view === "all") lines.push(`${duration(secondsOf(d, view))} studying`);
+    for (const a of view === "all" ? ACTIVITIES : [view]) {
       const parts = [d.seconds[a] > 0 ? duration(d.seconds[a]) : null, finishedWords(d, a)].filter((p): p is string => p !== null);
-      if (parts.length > 0) lines.push(`${ACTIVITY_NAME[a]}: ${parts.join(", ")}`);
+      if (parts.length > 0) lines.push(`${ACTIVITY_LABEL[a]}: ${parts.join(", ")}`);
     }
-  } else if (d !== undefined && view !== "all") {
-    if (seconds > 0) lines.push(`${duration(seconds)} ${TIME_IN[view]}`);
-    const words = finishedWords(d, view);
-    if (words !== null) lines.push(words);
   }
   if (lines.length === 1) lines.push(NOTHING[view]);
   return lines;
@@ -235,8 +237,8 @@ export function ActivityCalendar({ days, today, since }: Props): ReactElement {
       <div className="cal-head">
         <div className="lib-sides" role="group" aria-label="What the calendar shows">
           {VIEWS.map((v) => (
-            <button key={v.id} type="button" aria-pressed={v.id === view} onClick={() => setView(v.id)}>
-              {v.label}
+            <button key={v} type="button" aria-pressed={v === view} onClick={() => setView(v)}>
+              {VIEW_NAME[v]}
             </button>
           ))}
         </div>

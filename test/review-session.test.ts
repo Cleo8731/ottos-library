@@ -27,7 +27,7 @@ import type { Question } from "../src/shared/lesson.ts";
 import type { ReviewView } from "../src/shared/review-session.ts";
 import { assistantText, fakeQuery, resultOk, type FakeQuery } from "./helpers/fake-query.ts";
 import { writeFixtureNotes } from "./helpers/lesson-fixtures.ts";
-import { addGoal, addQuestion, addSubject, pickQuestion, sameMinutes, setMinutes, startConcept } from "./helpers/review-fixture.ts";
+import { enterReview, addGoal, addQuestion, addSubject, pickQuestion, sameMinutes, setMinutes, startConcept } from "./helpers/review-fixture.ts";
 import { tempStudy, tempStudyDir, type TempStudy } from "./helpers/temp.ts";
 import { join } from "node:path";
 
@@ -128,13 +128,12 @@ function endSitting(db: StudyDb, id: number): void {
 const rowOf = (db: StudyDb, noteId: string): { outcome: string; session_id: number | null; study_day: string } =>
   db.prepare("SELECT outcome, session_id, study_day FROM review_answers WHERE note_id = ? ORDER BY id DESC LIMIT 1").get(noteId) as never;
 
-test("opening starts a sitting with the day's plan; the quiz serves one question at a time with no key or feedback, and answers are graded on submit", async () => {
+test("Start mixed review begins a sitting with the day's plan; the quiz serves one question at a time with no key or feedback, and answers are graded on submit", async () => {
   const s = await setup();
   try {
-    const first = quizOf(s.sessions.open());
+    const first = quizOf(enterReview(s.sessions));
     assert.equal(first.number, 1);
     assert.equal(first.total, 3);
-    assert.equal(first.canFinish, false, "Finish for now shows once something is answered");
     // Only what the user needs: no key, no feedback, no source, no lure.
     const shown = JSON.stringify(first.question);
     for (const secret of ["right", "feedback", "lure", "error", "explanation", "source"]) assert.ok(!shown.includes(`"${secret}"`), `the quiz never carries ${secret}`);
@@ -143,7 +142,6 @@ test("opening starts a sitting with the day's plan; the quiz serves one question
     let view = answer(s, first, "pass");
     const second = quizOf(view);
     assert.equal(second.number, 2);
-    assert.equal(second.canFinish, true);
     view = answer(s, view, "miss");
     view = answer(s, view, "idk");
     assert.equal(view.kind, "review", "after the last question the review screen opens");
@@ -177,17 +175,17 @@ test("quizBodyOf keeps only what the user needs for each format", () => {
 test("leaving pauses and opening again resumes at the question left, charging it once; a question left on screen comes first at the next visit", async () => {
   const s = await setup();
   try {
-    const first = quizOf(s.sessions.open());
+    const first = quizOf(enterReview(s.sessions));
     const held = s.study.db.prepare("SELECT COALESCE(SUM(planned_minutes), 0) AS m FROM review_answers").get() as { m: number };
     // Leaving the screen changes nothing; opening again shows the same question and holds nothing more.
-    const again = quizOf(s.sessions.open());
+    const again = quizOf(enterReview(s.sessions));
     assert.equal(again.question.answerId, first.question.answerId);
     assert.equal(again.sessionId, first.sessionId);
     assert.equal(s.study.db.prepare("SELECT COUNT(*) AS n FROM review_answers").get()?.["n"], 1);
     assert.equal((s.study.db.prepare("SELECT COALESCE(SUM(planned_minutes), 0) AS m FROM review_answers").get() as { m: number }).m, held.m);
 
     answer(s, again, "pass");
-    const resumed = quizOf(s.sessions.open());
+    const resumed = quizOf(enterReview(s.sessions));
     assert.equal(resumed.question.noteId === first.question.noteId, false);
     assert.equal(resumed.number, 2);
   } finally {
@@ -198,7 +196,7 @@ test("leaving pauses and opening again resumes at the question left, charging it
 test("a quiz left unfinished on an earlier study day is closed at the next opening: unanswered questions go back, misses are carried to the next review screen", async () => {
   const s = await setup();
   try {
-    let view = s.sessions.open();
+    let view = enterReview(s.sessions);
     const firstNote = quizOf(view).question.noteId;
     view = answer(s, view, "miss");
     await s.queue.idle();
@@ -209,7 +207,7 @@ test("a quiz left unfinished on an earlier study day is closed at the next openi
     // The next day the unanswered concept is not in the plan (it is taken out of the course), so nothing serves its question again.
     s.study.db.prepare("DELETE FROM concept_starts WHERE note_id = ?").run(secondQuestion.noteId);
     s.clock.value = noon(addDays(TODAY, 1));
-    const next = s.sessions.open();
+    const next = enterReview(s.sessions);
     const closed = s.study.db.prepare("SELECT step, ended_how FROM review_sessions ORDER BY id").all() as { step: string; ended_how: string | null }[];
     assert.deepEqual({ ...closed[0] }, { step: "ended", ended_how: "closed_unfinished" });
     assert.equal(reviewQuestionRow(s.study.db, shownQuestionId)?.state, "ready", "the unanswered question goes back to scheduling");
@@ -227,7 +225,7 @@ test("a quiz left unfinished on an earlier study day is closed at the next openi
 test("Skip lowers the concept's target and is neither a pass nor a miss; the concept is out for the day; Undo brings it back", async () => {
   const s = await setup();
   try {
-    const first = quizOf(s.sessions.open());
+    const first = quizOf(enterReview(s.sessions));
     const noteId = first.question.noteId;
     const { view, skipped } = s.sessions.skip(first.question.answerId);
     assert.equal(skipped.noteId, noteId);
@@ -269,7 +267,7 @@ test("Skip, the quiz, its timing and the review screen use the strictest course,
       const normal = id === "lib-01" ? 0.95 : 0.9;
       const scheduled = () => schedulesOf(loadScheduleContext(db, TODAY, () => s.clock.value)).get(id);
       assert.equal(scheduled()?.target, normal);
-      const first = quizOf(s.sessions.open());
+      const first = quizOf(enterReview(s.sessions));
       assert.equal(first.question.subject, "WE");
       assert.equal(db.prepare("SELECT json_extract(time_factors, '$.subject') AS code FROM review_answers").get()?.code, "we");
       const { skipped } = s.sessions.skip(first.question.answerId);
@@ -278,7 +276,7 @@ test("Skip, the quiz, its timing and the review screen use the strictest course,
       const line = conceptSkip(db, id, TODAY);
       assert.deepEqual(line, { subjectName: "WE", normalTarget: normal, target: skipped.target, liftedByGoal: id === "lib-01" });
       s.clock.value = noon(addDays(TODAY, 1));
-      const next = quizOf(s.sessions.open());
+      const next = quizOf(enterReview(s.sessions));
       assert.deepEqual(next.corner, line);
       s.sessions.cornerBackToNormal(id);
       assert.equal(conceptSkip(db, id, TODAY), null);
@@ -295,7 +293,7 @@ test("Skip, the quiz, its timing and the review screen use the strictest course,
 test("a skipped concept comes up with the corner notice, and its two buttons change the concept's target", async () => {
   const s = await setup({ started: ["cd-05"] });
   try {
-    const first = quizOf(s.sessions.open());
+    const first = quizOf(enterReview(s.sessions));
     assert.equal(first.corner, null, "a concept never skipped has no notice");
     // Skipping the only question ends the quiz; Undo still brings the question back.
     assert.equal(s.sessions.skip(first.question.answerId).view.kind, "end");
@@ -305,7 +303,7 @@ test("a skipped concept comes up with the corner notice, and its two buttons cha
     assert.ok(skipOffset(s.study.db, "cd-05") > 0);
     // The next day the concept is asked again, with the notice.
     s.clock.value = noon(addDays(TODAY, 1));
-    const next = quizOf(s.sessions.open());
+    const next = quizOf(enterReview(s.sessions));
     assert.equal(next.question.noteId, "cd-05");
     assert.ok(next.corner !== null);
     assert.equal(next.corner?.subjectName, "CD");
@@ -323,7 +321,7 @@ test("a skipped concept comes up with the corner notice, and its two buttons cha
 test("a finished sitting asks for a backup, as a finished lesson does; a sitting with nothing asked does not", async () => {
   const s = await setup();
   try {
-    let view = s.sessions.open();
+    let view = enterReview(s.sessions);
     const id = quizOf(view).sessionId;
     view = answer(s, view, "pass");
     s.sessions.finishForNow(id);
@@ -335,7 +333,7 @@ test("a finished sitting asks for a backup, as a finished lesson does; a sitting
   }
   const none = await setup({ started: [] });
   try {
-    none.sessions.open();
+    enterReview(none.sessions);
     assert.deepEqual(none.finished, []);
   } finally {
     await finish(none);
@@ -345,7 +343,7 @@ test("a finished sitting asks for a backup, as a finished lesson does; a sitting
 test("Finish for now ends the quiz at the review screen; the rest wait for the next Review that day, the unanswered question first", async () => {
   const s = await setup();
   try {
-    let view = s.sessions.open();
+    let view = enterReview(s.sessions);
     view = answer(s, view, "pass");
     const onScreen = quizOf(view).question; // shown, not answered
     const after = s.sessions.finishForNow(quizOf(view).sessionId);
@@ -361,7 +359,7 @@ test("Finish for now ends the quiz at the review screen; the rest wait for the n
     }
     // The next opening that day starts a new sitting; the question that was on screen comes first, at no extra charge.
     const heldBefore = (s.study.db.prepare("SELECT SUM(planned_minutes) AS m FROM review_answers").get() as { m: number }).m;
-    const resumed = quizOf(s.sessions.open());
+    const resumed = quizOf(enterReview(s.sessions));
     assert.equal(resumed.question.answerId, onScreen.answerId);
     assert.equal((s.study.db.prepare("SELECT SUM(planned_minutes) AS m FROM review_answers").get() as { m: number }).m, heldBefore);
     assert.notEqual(resumed.sessionId, quizOf(view).sessionId);
@@ -387,7 +385,7 @@ test("the review screen: misses first, passes after; a miss after a miss comes t
     // The concept's waiting question was written after that answer, so it is up to date.
     const earlierId = (s.study.db.prepare("SELECT MAX(id) AS id FROM review_answers").get() as { id: number }).id;
     s.study.db.prepare("UPDATE review_questions SET last_answer_id = ? WHERE note_id = 'cd-05' AND state = 'ready'").run(earlierId);
-    let view = s.sessions.open();
+    let view = enterReview(s.sessions);
     const order: string[] = [];
     while (view.kind === "quiz") {
       order.push(quizOf(view).question.noteId);
@@ -427,7 +425,7 @@ test("the review screen: misses first, passes after; a miss after a miss comes t
 test("ticked rows of a sitting that was ended without finishing come back on the next review screen with their tick and note; a later pass closes them", async () => {
   const s = await setup({ started: ["cd-05"] });
   try {
-    let view = s.sessions.open();
+    let view = enterReview(s.sessions);
     view = answer(s, view, "miss");
     assert.equal(view.kind, "review");
     const id = (view as Extract<ReviewView, { kind: "review" }>).sessionId;
@@ -439,7 +437,7 @@ test("ticked rows of a sitting that was ended without finishing come back on the
 
     // A miss is due the next day; on that day's review screen the carried row shows first, ticked, with its note.
     s.clock.value = noon(addDays(TODAY, 1));
-    let next = s.sessions.open();
+    let next = enterReview(s.sessions);
     // Answer the relearning question with a miss again: both sit in one row; the earlier one carries the user's tick and note.
     next = answer(s, next, "miss");
     assert.equal(next.kind, "review");
@@ -461,7 +459,7 @@ test("a carried row shows above the rest when its concept is not asked again; a 
   const s = await setup({ started: ["cd-05"] });
   try {
     // Day 1: cd-05 is missed, ticked and left for later.
-    let view = s.sessions.open();
+    let view = enterReview(s.sessions);
     view = answer(s, view, "miss");
     const id = (view as Extract<ReviewView, { kind: "review" }>).sessionId;
     s.sessions.setTick(id, "cd-05", true, "Why halving?");
@@ -473,7 +471,7 @@ test("a carried row shows above the rest when its concept is not asked again; a 
 
     // Day 2: the relearning question is skipped, so nothing is answered; the review screen still shows the carried row first.
     s.clock.value = noon(addDays(TODAY, 1));
-    const first = quizOf(s.sessions.open());
+    const first = quizOf(enterReview(s.sessions));
     s.sessions.skip(first.question.answerId);
     const screen = s.sessions.view();
     assert.equal(screen.kind, "review");
@@ -499,7 +497,7 @@ test("a carried row shows above the rest when its concept is not asked again; a 
 test("a later pass closes the earlier miss, so it is not carried again", async () => {
   const s = await setup({ started: ["cd-05"] });
   try {
-    let view = answer(s, s.sessions.open(), "miss");
+    let view = answer(s, enterReview(s.sessions), "miss");
     const id = (view as Extract<ReviewView, { kind: "review" }>).sessionId;
     s.sessions.setTick(id, "cd-05", true, "");
     s.sessions.continueReview(id);
@@ -508,7 +506,7 @@ test("a later pass closes the earlier miss, so it is not carried again", async (
     await s.queue.idle();
 
     s.clock.value = noon(addDays(TODAY, 1));
-    view = s.sessions.open();
+    view = enterReview(s.sessions);
     view = answer(s, view, "pass");
     assert.equal(view.kind, "review");
     assert.deepEqual(openDifficulties(s.study.db), [], "a later unaided pass closes the earlier miss");
@@ -525,7 +523,7 @@ test("a later pass closes the earlier miss, so it is not carried again", async (
 test("a pass ticked as unclear is an open difficulty too, and Continue with it unticked closes nothing for a pass", async () => {
   const s = await setup({ started: ["cd-01"] });
   try {
-    let view = s.sessions.open();
+    let view = enterReview(s.sessions);
     view = answer(s, view, "pass");
     const id = (view as Extract<ReviewView, { kind: "review" }>).sessionId;
     assert.deepEqual(openDifficulties(s.study.db), []);
@@ -541,7 +539,7 @@ test("a pass ticked as unclear is an open difficulty too, and Continue with it u
 test("the review screen's reading time is recorded when the screen is left", async () => {
   const s = await setup({ started: ["cd-01"] });
   try {
-    let view = s.sessions.open();
+    let view = enterReview(s.sessions);
     view = answer(s, view, "pass");
     assert.equal(view.kind, "review");
     s.clock.value = new Date(s.clock.value.getTime() + 95_000);
@@ -557,7 +555,7 @@ test("the review screen's reading time is recorded when the screen is left", asy
 test("The key is wrong: the answer is taken out, the concept's state is rebuilt without it, its question is dropped and a fresh one is written that is told about the mistake", async () => {
   const s = await setup({ started: ["cd-05"] });
   try {
-    const view = answer(s, s.sessions.open(), "miss");
+    const view = answer(s, enterReview(s.sessions), "miss");
     assert.equal(view.kind, "review");
     const id = (view as Extract<ReviewView, { kind: "review" }>).sessionId;
     const missId = (s.study.db.prepare("SELECT id, question_id FROM review_answers").get() as { id: number; question_id: number });
@@ -590,7 +588,7 @@ test("The key is wrong: the answer is taken out, the concept's state is rebuilt 
     // The concept can be asked again today, with the fresh question; the screen no longer shows the row.
     assert.equal(next.kind === "review" && next.screen.rows.length, 0);
     s.sessions.continueReview(id);
-    const again = quizOf(s.sessions.open());
+    const again = quizOf(enterReview(s.sessions));
     assert.equal(again.question.noteId, "cd-05");
     assert.ok(again.question.stem.startsWith("A fresh question"));
   } finally {
@@ -601,7 +599,7 @@ test("The key is wrong: the answer is taken out, the concept's state is rebuilt 
 test("opening with questions missing shows \"Writing question 1 of 5\" style progress and starts as soon as the first is ready", async () => {
   const s = await setup({ questions: false });
   try {
-    const view = s.sessions.open();
+    const view = enterReview(s.sessions);
     assert.equal(view.kind, "writing");
     assert.deepEqual(view.kind === "writing" && { done: view.done, total: view.total }, { done: 0, total: 3 });
     await s.sessions.idle();
@@ -615,12 +613,28 @@ test("opening with questions missing shows \"Writing question 1 of 5\" style pro
   }
 });
 
+test("Start keeps preparing after leaving, but a notification or a visit to the day does not serve the first question", async () => {
+  const s = await setup({ questions: false });
+  try {
+    const id = s.sessions.start({ studyDay: TODAY, courseCode: "cd", kind: "planned" });
+    assert.ok(id);
+    assert.equal(s.sessions.overview().active?.state, "writing");
+    await s.sessions.idle();
+    assert.equal(s.sessions.overview().active?.state, "ready");
+    assert.equal(s.sessions.overview().mixed.ready, 3);
+    assert.equal(s.study.db.prepare("SELECT * FROM review_answers").get(), undefined);
+    assert.equal(quizOf(s.sessions.resume(id)).number, 1);
+  } finally {
+    await finish(s);
+  }
+});
+
 test("an out-of-date question is rewritten at opening and not asked until it is ready; one that was already served is left as it is", async () => {
   const s = await setup({ questions: false, started: ["cd-01", "cd-05"] });
   try {
     addQuestion(s.study.db, "cd-01", { hash: noteHash(s.study.dir, "cd-01") });
     addQuestion(s.study.db, "cd-05", { hash: "an old fingerprint" });
-    const view = s.sessions.open();
+    const view = enterReview(s.sessions);
     // cd-01 is ready and shown at once while cd-05 is rewritten in the background.
     assert.equal(quizOf(view).question.noteId, "cd-01");
     assert.equal(quizOf(view).total, 2);
@@ -641,14 +655,14 @@ test("a concept whose question cannot be written is left out of the quiz and the
     const signedOut = fakeQuery(async () => [assistantText("Not logged in. Please run /login", "authentication_failed")]);
     const queue = new QuestionQueue({ db: s.study.db, studyDir: s.study.dir, notes: s.store, clock: () => s.clock.value, call: { query: signedOut, tempRoot: s.study.dir }, concurrency: 1 });
     const sessions = new ReviewSessions({ db: s.study.db, studyDir: s.study.dir, queue, notes: s.store, clock: () => s.clock.value });
-    let view = sessions.open();
+    let view = enterReview(sessions);
     await sessions.idle();
     view = sessions.view();
     assert.equal(quizOf(view).question.noteId, "cd-01");
     view = sessions.submit(quizOf(view).question.answerId, PASS);
     assert.equal(view.kind, "review", "cd-05 is not waited for");
     const home = homeReview({ db: s.study.db, studyDir: s.study.dir, clock: () => s.clock.value, queue });
-    assert.equal(home.couldNotWrite, 1);
+    assert.equal(home.mixed.failure?.ids.length, 1);
     await sessions.idle();
     await queue.idle();
   } finally {
@@ -659,7 +673,7 @@ test("a concept whose question cannot be written is left out of the quiz and the
 test("after the quiz, the concepts it asked get their next question written ahead", async () => {
   const s = await setup({ started: ["cd-01"] });
   try {
-    answer(s, s.sessions.open(), "pass");
+    answer(s, enterReview(s.sessions), "pass");
     await s.queue.idle();
     // The answered question is not waiting any more, so a new one was written (its history holds the answer).
     const fresh = currentReviewQuestion(s.study.db, "cd-01");
@@ -674,27 +688,27 @@ test("Review opens with no plan until the user has set their minutes", async () 
   const s = await setup();
   try {
     s.study.db.prepare("DELETE FROM study_time").run();
-    assert.deepEqual(s.sessions.open(), { kind: "minutes_needed" });
+    assert.equal(s.sessions.overview().minutesSet, false);
     assert.equal(homeReview({ db: s.study.db, studyDir: s.study.dir, clock: () => s.clock.value }).minutesSet, false);
   } finally {
     await finish(s);
   }
 });
 
-test("Home: the card counts the questions and minutes left, says Continue for a paused sitting, and offers Keep going once the plan is done", async () => {
+test("Home: the card counts the questions and minutes left, identifies a paused sitting and counts extras once the plan is done", async () => {
   const s = await setup();
   try {
     const deps = { db: s.study.db, studyDir: s.study.dir, clock: () => s.clock.value, queue: s.queue };
     const start = homeReview(deps);
-    assert.equal(start.state, "start");
-    assert.equal(start.left.questions, 3);
-    assert.ok(start.left.minutes > 0);
-    s.sessions.open();
-    assert.equal(homeReview(deps).state, "continue");
+    assert.equal(start.active, null);
+    assert.equal(start.mixed.left.questions, 3);
+    assert.ok(start.mixed.left.minutes > 0);
+    enterReview(s.sessions);
+    assert.equal(homeReview(deps).active?.step, "quiz");
 
     // The next day an unfinished quiz of yesterday is not "Continue Review": opening closes it and starts a new sitting.
     s.clock.value = noon(addDays(TODAY, 1));
-    assert.equal(homeReview(deps).state, "start");
+    assert.equal(homeReview(deps).active, null);
     s.clock.value = noon(TODAY);
 
     // A day with room for one question only: the rest is left out, and Keep going asks for them.
@@ -707,18 +721,18 @@ test("Home: the card counts the questions and minutes left, says Continue for a 
       .prepare("INSERT INTO review_answers (note_id, study_day, shown_at, planned_minutes, time_factors, outcome) VALUES ('zz-01', ?, 't', 0.5, ?, 'skipped')")
       .run(TODAY, JSON.stringify(factorsOf(pickQuestion("cd-05").question, "cd", "Understand")));
     s.study.db.prepare("UPDATE review_plans SET state = 'replaced'").run();
-    let view = s.sessions.open();
-    const planned = homeReview(deps).left.questions;
+    let view = enterReview(s.sessions);
+    const planned = homeReview(deps).mixed.left.questions;
     assert.ok(planned >= 1 && planned < 3, `the limit holds back some (planned ${planned})`);
     while (view.kind === "quiz") view = answer(s, view, "pass");
     const sitting = quizOfSession(s);
     s.sessions.continueReview(sitting);
     const done = homeReview(deps);
-    assert.equal(done.state, "done");
-    assert.ok(done.keepGoing !== null && done.keepGoing.available === 3 - planned);
+    assert.equal(done.mixed.left.questions, 0);
+    assert.ok(done.mixed.canKeepGoing && done.mixed.extras === 3 - planned);
 
     // Keep going: 10 more starts a sitting of what the limit left out.
-    const more = quizOf(s.sessions.open({ keepGoing: 10 }));
+    const more = quizOf(enterReview(s.sessions, null, 10));
     assert.equal(more.total, 3 - planned);
   } finally {
     await finish(s);
@@ -752,7 +766,7 @@ test("the progress line: the average recall of the goal's concepts, with a conce
     assert.deepEqual(lines[1]?.undated, { started: 2, notStarted: 1 });
 
     // Answering today makes a concept read 1 today.
-    answer(s, s.sessions.open(), "pass");
+    answer(s, enterReview(s.sessions), "pass");
     const after = goalProgress(s.study.db, TODAY, () => s.clock.value)[0] as { readyToday: number };
     assert.ok(after.readyToday > (lines[0] as { readyToday: number }).readyToday);
 
@@ -772,7 +786,7 @@ test("the Library graph's recall colours read the same model: never studied, due
     assert.deepEqual(states["cd-01"], { kind: "never" });
     const studied = states["cd-05"];
     assert.ok(studied?.kind === "studied" && studied.due === true && studied.recall > 0 && studied.recall < 0.85);
-    answer(s, s.sessions.open(), "pass");
+    answer(s, enterReview(s.sessions), "pass");
     const after = recallStates(s.study.db, ["cd-05"], s.clock.value)["cd-05"];
     assert.ok(after?.kind === "studied" && after.recall === 1 && after.due === false);
   } finally {
@@ -798,13 +812,33 @@ test("a database at version 16 gets the sittings table, keeps its answers and li
   }
 });
 
+test("migration 70 keeps a saved quiz and its reservation as ordinary mixed work", () => {
+  const { dir, remove } = tempStudyDir();
+  try {
+    const path = join(dir, "previous.db");
+    const old = openDbFile(path, MIGRATIONS.filter((m) => m.version < 70));
+    old.prepare("INSERT INTO review_sessions (study_day, began_at, step, queue) VALUES (?, 't', 'quiz', ?)").run(TODAY, JSON.stringify(["ab-01"]));
+    old.prepare("INSERT INTO review_answers (note_id, session_id, study_day, shown_at, planned_minutes, time_factors) VALUES ('ab-01', 1, ?, 't', 1.5, '{}')").run(TODAY);
+    old.close();
+    const db = openDbFile(path);
+    try {
+      const row = db.prepare("SELECT course_code, kind, queue, extra, planned_minutes FROM review_sessions s JOIN review_answers a ON a.session_id = s.id").get();
+      assert.deepEqual({ ...row }, { course_code: null, kind: "planned", queue: JSON.stringify(["ab-01"]), extra: 0, planned_minutes: 1.5 });
+    } finally {
+      db.close();
+    }
+  } finally {
+    remove();
+  }
+});
+
 test("an answer counts on the study day its sitting began, even when it is given after 4 a.m.", async () => {
   const s = await setup({ started: ["cd-05"] });
   try {
     // The sitting begins at 11 p.m. on the study day, and the answer comes at 5 a.m. the next calendar morning, past the 4 a.m. line.
     const [y, m, d] = TODAY.split("-").map(Number) as [number, number, number];
     s.clock.value = new Date(y, m - 1, d, 23, 0);
-    const view = s.sessions.open();
+    const view = enterReview(s.sessions);
     s.clock.value = new Date(y, m - 1, d + 1, 5, 0);
     answer(s, view, "pass");
     const row = s.study.db.prepare("SELECT study_day FROM review_answers").get() as { study_day: string };
@@ -817,12 +851,12 @@ test("an answer counts on the study day its sitting began, even when it is given
 test("leaving the review screen without Continue closes nothing: the sitting waits at the screen, even on a later day", async () => {
   const s = await setup({ started: ["cd-05"] });
   try {
-    const view = answer(s, s.sessions.open(), "miss");
+    const view = answer(s, enterReview(s.sessions), "miss");
     assert.equal(view.kind, "review");
     await s.queue.idle();
     // The user leaves (the window shows something else) and comes back the next day.
     s.clock.value = noon(addDays(TODAY, 1));
-    const back = s.sessions.open();
+    const back = enterReview(s.sessions);
     assert.equal(back.kind, "review", "a review screen is not closed at the next opening: it resumes");
     assert.equal(back.kind === "review" && back.screen.rows[0]?.current?.grade, "miss");
     assert.deepEqual(openDifficulties(s.study.db).map((d) => d.noteId), ["cd-05"], "the miss is still open");

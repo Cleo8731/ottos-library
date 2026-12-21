@@ -1,4 +1,14 @@
 // Stats' numbers in words, shared by the page, its calendar and its pies.
+import type { Activity } from "../../shared/lifetime.ts";
+
+export const ACTIVITY_LABEL: Record<Activity, string> = {
+  lesson: "In lessons",
+  review: "Answering Review questions",
+  practice: "Working on Practice problems",
+  reading: "Reading notes",
+  conversation: "In conversations",
+  reteach: "In re-teaches",
+};
 
 /** A count as it is read: "1,284", and "3.4 million" from a million on. */
 export function count(n: number): string {

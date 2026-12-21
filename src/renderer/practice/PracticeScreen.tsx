@@ -29,7 +29,6 @@ import { RetryBanner } from "../courses/RetryBanner.tsx";
 import { FailedSections, PLAN_IT_NOW_ABOUT } from "./PracticeLadders.tsx";
 import { ResultScreen } from "./ResultScreen.tsx";
 import { ResumeNowButton } from "../ResumeNow.tsx";
-import { useActivity } from "../lifetime/time-count.ts";
 import { KeptScroll } from "../KeptScroll.tsx";
 import "./practice-page.css";
 
@@ -123,8 +122,6 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
   latest.current = { filter };
   // The entry whose result screen is open: leaving the screen any other way (the sidebar) still asks for the entry's next item (PD-17).
   const resultEntry = useRef<number | null>(null);
-  // A problem, its result and the talk after it are time on Practice for Stats.
-  useActivity(opened !== null || result !== null || talking !== null ? "practice" : null);
   resultEntry.current = result === null ? null : result.entryId;
   useEffect(
     () => () => {

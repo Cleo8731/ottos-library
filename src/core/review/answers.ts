@@ -19,6 +19,7 @@ import { loadScheduleContext, schedulesOf } from "./schedule.ts";
 import type { TimeFactors } from "./timing.ts";
 
 export interface ShowQuestionArgs {
+  extra?: boolean;
   noteId: string;
   /** The `review_questions` row shown. */
   questionId: number;
@@ -34,8 +35,8 @@ export interface ShowQuestionArgs {
 /** Records that a question is shown, holding its minutes; returns the answer row's id. */
 export function showQuestion(db: StudyDb, args: ShowQuestionArgs, clock: Clock = systemClock): number {
   const saved = db
-    .prepare("INSERT INTO review_answers (note_id, question_id, session_id, study_day, shown_at, planned_minutes, time_factors) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .run(args.noteId, args.questionId, args.sessionId ?? null, args.studyDay, timestamp(clock()), args.minutes, JSON.stringify(args.factors));
+    .prepare("INSERT INTO review_answers (note_id, question_id, session_id, study_day, shown_at, planned_minutes, time_factors, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(args.noteId, args.questionId, args.sessionId ?? null, args.studyDay, timestamp(clock()), args.minutes, JSON.stringify(args.factors), args.extra ? 1 : 0);
   return Number(saved.lastInsertRowid);
 }
 
@@ -111,8 +112,8 @@ export function skipQuestion(db: StudyDb, answerId: number, clock: Clock = syste
 }
 
 /** The minutes the questions shown on a study day hold against its limit: every question shown, answered or not (RD-14). */
-export function heldMinutes(db: StudyDb, day: string): number {
-  return (db.prepare("SELECT COALESCE(SUM(planned_minutes), 0) AS minutes FROM review_answers WHERE study_day = ?").get(day) as { minutes: number }).minutes;
+export function heldMinutes(db: StudyDb, day: string, extra = false): number {
+  return (db.prepare("SELECT COALESCE(SUM(planned_minutes), 0) AS minutes FROM review_answers WHERE study_day = ? AND extra = ?").get(day, extra ? 1 : 0) as { minutes: number }).minutes;
 }
 
 /** Undo after a Skip (RD-30): the question is shown again and unanswered, holding the minutes it already held. False when it was not skipped. */

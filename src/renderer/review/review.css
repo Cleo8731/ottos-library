@@ -83,16 +83,6 @@
   margin: 0 0 8px;
 }
 
-/* The end of a sitting, or Review with nothing to ask, is the message every page shows when it has nothing to ask of the
-   user (PageMessage.tsx; .page-message in styles.css). A notice inside it keeps its words at the left, beside its button. */
-.review-end .review-notice {
-  text-align: left;
-}
-
-.review-end .review-notice p {
-  margin: 0;
-}
-
 .writing-line {
   font-size: var(--fs-4);
 }

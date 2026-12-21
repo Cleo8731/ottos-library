@@ -1,14 +1,36 @@
 // The window's count of time for Stats (core/lifetime.ts says what is counted). The app draws this, not a page, so the count goes
-// on from page to page: every TIME_TICK_SECONDS it adds the seconds since its last tick to the activity under way (a lesson open, a
-// Review quiz, a Practice problem, a note being read), while the window that activity is drawn in is in front, is not hidden, and has
-// had a key, a press, a scroll or a move of the pointer in the last IDLE_AFTER_SECONDS. A page says what is under way with useActivity
-// while it is shown; with nothing under way in the window in front, nothing is counted.
+// on from page to page. Every TIME_TICK_SECONDS it adds the seconds since its last tick to the activity under way if its window
+// is visible, in front and has had a key, a press, a scroll or a move of the pointer in the last IDLE_AFTER_SECONDS. A page says
+// what is under way with useActivity while it is shown. With nothing under way in the window in front, nothing is counted.
 //
-// A note can be read in a window of its own (practice/NoteWindow.tsx), which React draws into from the app's window. Its activity
-// belongs to that window: it counts while that window is in front, and the keys and moves made there keep the count going.
+// A note or a pane of a Practice problem can be in a window of its own. Its activity belongs to that window: it counts while
+// that window is in front, and the keys and moves made there keep the count going.
 import { useEffect } from "react";
 import { IDLE_AFTER_SECONDS, TIME_TICK_SECONDS, type Activity } from "../../shared/lifetime.ts";
+import type { PracticeConversationView } from "../../shared/practice-conversation.ts";
+import type { ReteachView } from "../../shared/probe.ts";
+import type { ReviewView } from "../../shared/review-session.ts";
 import { useHostWindow } from "../host-window.ts";
+
+/** Review and the talk after a Practice problem share the conversation and re-teach steps. */
+type Step =
+  | { kind: Exclude<ReviewView["kind"] | PracticeConversationView["kind"], "reteach"> | "problem" }
+  | { kind: "reteach"; reteach: Pick<ReteachView, "state"> };
+
+export function stepActivity(view: Step | null, busy: boolean): Activity | null {
+  switch (view?.kind) {
+    case "quiz":
+      return busy ? null : "review";
+    case "problem":
+      return busy ? null : "practice";
+    case "conversation":
+      return "conversation";
+    case "reteach":
+      return view.reteach.state === "reading" ? "reteach" : null;
+    default:
+      return null;
+  }
+}
 
 const INPUTS = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"] as const;
 

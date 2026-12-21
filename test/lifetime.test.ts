@@ -8,7 +8,8 @@ import { migrate } from "../src/core/db.ts";
 import { countActivity, lifetimeView, streaks } from "../src/core/lifetime.ts";
 import { MIGRATIONS } from "../src/core/migrations.ts";
 import { LEAST_AVERAGE_MINUTES, shadeBounds, shadeOf, shadeWords } from "../src/renderer/lifetime/shades.ts";
-import type { LifetimeView } from "../src/shared/lifetime.ts";
+import { stepActivity } from "../src/renderer/lifetime/time-count.ts";
+import { ACTIVITIES, type LifetimeView } from "../src/shared/lifetime.ts";
 import type { StudyDb } from "../src/core/db.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 import { tempStudy } from "./helpers/temp.ts";
@@ -56,6 +57,25 @@ test("a streak is a run of days that follow one another; the current one ends to
   assert.deepEqual(streaks([], "2026-12-09"), { longest: 0, current: 0 });
 });
 
+test("Review counts only an open question as Review time", () => {
+  assert.equal(stepActivity({ kind: "quiz" }, false), "review");
+  assert.equal(stepActivity({ kind: "quiz" }, true), null, "the answer is locked while it is submitted");
+  for (const kind of ["minutes_needed", "writing", "review", "end"] as const) assert.equal(stepActivity({ kind }, false), null, kind);
+});
+
+test("Practice counts work on the problem and stops while the answer is checked", () => {
+  assert.equal(stepActivity({ kind: "problem" }, false), "practice");
+  assert.equal(stepActivity({ kind: "problem" }, true), null);
+  assert.equal(stepActivity(null, false), null, "the lists and result have no open problem");
+});
+
+test("Review and Practice count the conversation and the open re-teach separately", () => {
+  assert.equal(stepActivity({ kind: "conversation" }, false), "conversation");
+  assert.equal(stepActivity({ kind: "reteach", reteach: { state: "reading" } }, false), "reteach");
+  for (const state of ["write", "writing"] as const) assert.equal(stepActivity({ kind: "reteach", reteach: { state } }, false), null, state);
+  for (const kind of ["none", "end"] as const) assert.equal(stepActivity({ kind }, false), null, kind);
+});
+
 test("the window's time is added by the day and the activity; a report adds at most 30 seconds, and an activity the app does not have adds nothing", () => {
   const study = tempStudy();
   try {
@@ -67,15 +87,47 @@ test("the window's time is added by the day and the activity; a report adds at m
     countActivity(db, "lesson", 14.6, clock);
     countActivity(db, "library", 15, clock);
     countActivity(db, "lesson", -5, clock);
+    countActivity(db, "reteach", 13, clock);
+    countActivity(db, "conversation", 11, clock);
+    countActivity(db, "practice", 9, clock);
     countActivity(db, "reading", 12, clock);
     const rows = db.prepare("SELECT activity, seconds FROM activity_time ORDER BY activity").all() as { activity: string; seconds: number }[];
-    assert.deepEqual(rows.map((x) => [x.activity, x.seconds]), [["lesson", 15], ["reading", 12], ["review", 60]]);
+    assert.deepEqual(rows.map((x) => [x.activity, x.seconds]), [["conversation", 11], ["lesson", 15], ["practice", 9], ["reading", 12], ["reteach", 13], ["review", 60]]);
     const view = lifetimeView(db, clock);
-    assert.deepEqual(view.time.seconds, { lesson: 15, review: 60, practice: 0, reading: 12 });
-    assert.equal(view.time.studying, 87, "reading a note counts as studying");
-    assert.deepEqual(view.calendar.map((d) => [d.day, d.seconds.lesson, d.seconds.review, d.seconds.reading]), [["2026-12-14", 15, 60, 12]]);
+    const seconds = { lesson: 15, review: 60, practice: 9, reading: 12, conversation: 11, reteach: 13 };
+    assert.deepEqual(ACTIVITIES, Object.keys(seconds));
+    assert.deepEqual(view.time.seconds, seconds);
+    assert.equal(view.time.studying, 120);
+    assert.deepEqual(view.time.bestDay, { day: "2026-12-14", seconds: 120 });
+    assert.deepEqual(view.calendar.map((d) => [d.day, d.seconds]), [["2026-12-14", seconds]]);
   } finally {
     study.dispose();
+  }
+});
+
+test("separating re-teaches and conversations keeps each recorded total and counts days with just the new activities", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    migrate(db, MIGRATIONS.filter((m) => m.version < 69));
+    db.exec(`
+      INSERT INTO activity_time (study_day, activity, seconds) VALUES
+        ('2026-12-12', 'lesson', 60), ('2026-12-12', 'review', 180),
+        ('2026-12-12', 'practice', 240), ('2026-12-12', 'reading', 60)
+    `);
+    migrate(db, MIGRATIONS);
+    db.exec(`
+      INSERT INTO activity_time (study_day, activity, seconds) VALUES
+        ('2026-12-13', 'reteach', 600), ('2026-12-14', 'conversation', 300)
+    `);
+    const view = lifetimeView(db, () => new Date(at("2026-12-14")));
+    assert.deepEqual(view.calendar[0]?.seconds, { lesson: 60, review: 180, reteach: 0, conversation: 0, practice: 240, reading: 60 });
+    assert.deepEqual(view.time.seconds, { lesson: 60, review: 180, reteach: 600, conversation: 300, practice: 240, reading: 60 });
+    assert.equal(view.time.studying, 1440);
+    assert.deepEqual(view.time.bestDay, { day: "2026-12-13", seconds: 600 });
+    assert.equal(view.days.studied, 3);
+    assert.equal(view.days.currentStreak, 3);
+  } finally {
+    db.close();
   }
 });
 
@@ -126,7 +178,7 @@ test("a calendar day holds its time and what was finished, and a day studied is 
     event(db, "lesson_finished", "2026-12-14");
     const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
     assert.equal(view.days.studied, 1, "a lesson finished with no time counted does not make a day studied");
-    assert.deepEqual(view.calendar, [{ day: "2026-12-14", seconds: { lesson: 0, review: 0, practice: 300, reading: 0 }, lessonsFinished: 2, answers: 0, problemsFinished: 0 }], "nor a day of the calendar");
+    assert.deepEqual(view.calendar, [{ day: "2026-12-14", seconds: { lesson: 0, review: 0, reteach: 0, conversation: 0, practice: 300, reading: 0 }, lessonsFinished: 2, answers: 0, problemsFinished: 0 }], "nor a day of the calendar");
     assert.deepEqual(view.time.bestDay, { day: "2026-12-14", seconds: 300 });
   } finally {
     study.dispose();
@@ -236,6 +288,52 @@ test("the numbers count from the record's first day: days studied, Review's answ
     assert.deepEqual(view.models.busiest, { day: "2026-12-11", count: 2 });
     assert.deepEqual(view.models.byModel.map((m) => [m.name, m.calls, m.seconds]), [["Opus 5.5", 2, 660], ["Sonnet 5.5", 1, 30]]);
     assert.deepEqual(view.models.byJob.map((j) => [j.label, j.calls, j.tokens]), [["Lesson writing", 2, 165], ["Course planning", 1, 1200]]);
+  } finally {
+    study.dispose();
+  }
+});
+
+test("Stats cards and calendar days show the six times in order and the calendar shades by their sum", async () => {
+  const study = tempStudy();
+  try {
+    const day = "2026-12-14";
+    event(study.db, "lesson_finished", day);
+    const add = study.db.prepare("INSERT INTO activity_time (study_day, activity, seconds) VALUES (?, ?, ?)");
+    ACTIVITIES.forEach((activity, i) => add.run(day, activity, (i + 1) * 60));
+    const view = lifetimeView(study.db, () => new Date(at(day)));
+    const { Stats } = await r.load<typeof import("../src/renderer/lifetime/LifetimeScreen.tsx")>("src/renderer/lifetime/LifetimeScreen.tsx");
+    const html = r.html(createElement(Stats, { view }));
+    const cards = [...html.matchAll(/<span class="stat-figure">([^<]*)<\/span><span class="stat-label">([^<]*)<\/span>/g)];
+    assert.deepEqual(cards.slice(4, 10).map((m) => [m[2], m[1]]), [
+      ["In lessons", "1 min"],
+      ["Answering Review questions", "2 min"],
+      ["Working on Practice problems", "3 min"],
+      ["Reading notes", "4 min"],
+      ["In conversations", "5 min"],
+      ["In re-teaches", "6 min"],
+    ]);
+    const filters = [...html.matchAll(/<button type="button" aria-pressed="(?:true|false)">([^<]*)<\/button>/g)];
+    assert.deepEqual(filters.map((m) => m[1]), ["All activity", "Learn", "Review", "Practice", "Library", "Conversations", "Re-teaches"]);
+    const key = [...html.matchAll(/<span class="cal-key-item"><i [^>]*><\/i>([^<]*)<\/span>/g)].map((m) => m[1]);
+    assert.deepEqual(key, shadeWords(shadeBounds([21 * 60])));
+
+    const { dayLines } = await r.load<typeof import("../src/renderer/lifetime/ActivityCalendar.tsx")>("src/renderer/lifetime/ActivityCalendar.tsx");
+    const record = view.calendar[0];
+    assert.deepEqual(dayLines(day, record, "all").slice(1), [
+      "21 min studying",
+      "In lessons: 1 min, 1 lesson finished",
+      "Answering Review questions: 2 min",
+      "Working on Practice problems: 3 min",
+      "Reading notes: 4 min",
+      "In conversations: 5 min",
+      "In re-teaches: 6 min",
+    ]);
+    assert.deepEqual(dayLines(day, record, "reteach").slice(1), ["In re-teaches: 6 min"]);
+    assert.deepEqual(dayLines(day, record, "conversation").slice(1), ["In conversations: 5 min"]);
+    assert.deepEqual(dayLines(day, undefined, "review").slice(1), ["No Review questions"]);
+    assert.deepEqual(dayLines(day, undefined, "reteach").slice(1), ["No re-teaches"]);
+    assert.deepEqual(dayLines(day, undefined, "conversation").slice(1), ["No conversations"]);
+    assert.deepEqual(dayLines(day, undefined, "practice").slice(1), ["No Practice problems"]);
   } finally {
     study.dispose();
   }

@@ -3,7 +3,7 @@
 // bar opens a page (openView) or a page says where it is (reportAt).
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { goBack, goForward, isReturn, keepScroll, navPlaces, navState, noteGesture, openView, placeIsOver, reportAt, resetNav, scrollOf, stepInPlace, wantedPlace } from "../src/renderer/nav.ts";
+import { finishReviewPlace, showReview, goBack, goForward, isReturn, keepScroll, navPlaces, navState, noteGesture, openView, placeIsOver, reportAt, resetNav, scrollOf, stepInPlace, wantedPlace } from "../src/renderer/nav.ts";
 import { loadSidebar, setSidebarCollapsed } from "../src/renderer/sidebar-store.ts";
 import type { View } from "../src/shared/api.ts";
 
@@ -291,4 +291,43 @@ test("a storage that refuses does not stop the collapse: it lasts for this windo
   assert.equal(root.dataset["sidebar"], "open");
   setSidebarCollapsed(true);
   assert.equal(root.dataset["sidebar"], "collapsed");
+});
+
+test("Review always opens on the day, Forward resumes by id and a finish retires every visit to that sitting", () => {
+  press("review");
+  noteGesture();
+  showReview(45);
+  noteGesture();
+  goBack();
+  assert.deepEqual(list(), ["home", "[review]", "review:45"]);
+  noteGesture();
+  goForward();
+  assert.equal(wantedPlace()?.at, "45");
+  press("home");
+  press("review");
+  assert.equal(list().at(-1), "[review]");
+  noteGesture();
+  showReview(45);
+  press("review");
+  assert.equal(list().at(-1), "[review]");
+  noteGesture();
+  showReview(45);
+  noteGesture();
+  finishReviewPlace(45);
+  assert.equal(list().at(-1), "[review:end/45]");
+  assert.ok(!list().includes("review:45"));
+  noteGesture();
+  showReview();
+  assert.equal(list().at(-1), "[review]");
+  assert.ok(!list().includes("review:end/45"));
+});
+
+test("Back leaves a result behind, even after a direct resume from Home", () => {
+  noteGesture();
+  showReview(15);
+  noteGesture();
+  finishReviewPlace(15);
+  noteGesture();
+  goBack();
+  assert.deepEqual(list(), ["[home]"]);
 });

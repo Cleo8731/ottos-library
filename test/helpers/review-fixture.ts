@@ -94,3 +94,11 @@ export function ask(db: StudyDb, noteId: string, day: string, outcome: GivenOutc
   }
   return id;
 }
+
+/** Take the leading choice explicitly in tests that exercise the steps inside a sitting. */
+export function enterReview(sessions: import("../../src/core/review/session.ts").ReviewSessions, courseCode: string | null = null, keepGoing?: number | "all"): import("../../src/shared/review-session.ts").ReviewView {
+  const { active, studyDay } = sessions.overview();
+  const id = active?.sessionId ?? sessions.start({ studyDay, courseCode, ...(keepGoing === undefined ? { kind: "planned" } : { kind: "extra", keepGoing }) });
+  if (id === null) return { kind: "overview" };
+  return sessions.resume(id);
+}

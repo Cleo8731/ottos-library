@@ -1,6 +1,6 @@
 // Stats (the user, 2026-12-14, as "Lifetime stats"; renamed and reworked 2026-12-15, drawn with Astra in
 // docs/reviews/stats-consult/): numbers about all the studying since the library began, for fun. The page is one column of sections,
-// each a heading over a tray. Study activity leads with the calendar of study time and the time on lessons, Review and Practice;
+// each a heading over a tray. Study activity leads with the calendar of study time and the time spent on each activity;
 // Review has its table of recall on later days beside its cards, and the Library its two pies of notes. Everywhere else a tray holds
 // cards: one number,
 // drawn large, with what it counts under it and, now and then, one quiet line that puts the number in context. The models' section
@@ -14,10 +14,10 @@ import { PageTitle } from "../ModeMark.tsx";
 import { PageMessage } from "../PageMessage.tsx";
 import { formatDay } from "../goals/format-day.ts";
 import { VIEW_INFO } from "../views.ts";
-import { IDLE_AFTER_SECONDS, MATURE_DAYS, type LifetimeView, type RetentionRow } from "../../shared/lifetime.ts";
+import { ACTIVITIES, IDLE_AFTER_SECONDS, MATURE_DAYS, type LifetimeView, type RetentionRow } from "../../shared/lifetime.ts";
 import { ActivityCalendar } from "./ActivityCalendar.tsx";
 import { NotesPie, type Slice } from "./NotesPie.tsx";
-import { count, duration, plural, share } from "./words.ts";
+import { ACTIVITY_LABEL, count, duration, plural, share } from "./words.ts";
 import { KeptScroll } from "../KeptScroll.tsx";
 import "../courses/plan-yes.css";
 import "./lifetime.css";
@@ -35,6 +35,18 @@ const WORDS_A_TOKEN = 0.75;
 const WEEKDAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
 
 const PERIOD_NAME: Record<RetentionRow["period"], string> = { today: "Today", week: "Last 7 days", month: "Last 30 days", all: "All time" };
+
+const STUDY_TIP = [
+  "Time counts only while the study window is in front.",
+  `It pauses after ${IDLE_AFTER_SECONDS / 60} minutes without using the app.`,
+  "Review counts only while a question is on screen.",
+  "Practice counts only while you work on a problem.",
+  "Conversations and re-teaches count on their own, in Review and in Practice.",
+  "Older Review and Practice time also holds their conversations, re-teaches and the screens after answering.",
+  "A day with any study time counts as studied.",
+  "Each study day begins at 4 a.m.",
+  "The calendar shades each day by how its time compares with your average in that view.",
+].join("\n");
 
 // ---- The parts ----
 
@@ -121,18 +133,16 @@ export function Stats({ view }: { view: LifetimeView }) {
 
       <Section
         title="Study activity"
-        tip={`Study time is the time with a lesson open, a Review quiz under way, a Practice problem open or a note open in the Library, while the app is in front. It pauses after ${IDLE_AFTER_SECONDS / 60} minutes without using the app. A day with any study time counts as studied. Each study day begins at 4 a.m. The calendar shades a day by its time against your average day in the view shown: under half of it, up to it, up to one and a half times it, or more.`}
+        tip={STUDY_TIP}
         lead={view.calendar.length === 0 ? <p className="lifetime-none">No study activity yet.</p> : <ActivityCalendar days={view.calendar} today={view.today} since={since} />}
       >
-        {/* A row each at four across: the time and the days, the time by activity, the streaks. Two across, each pair belongs together. */}
         <Stat figure={duration(time.studying)} label="Time studying" />
         <Stat figure={duration(days.studied === 0 ? 0 : time.studying / days.studied)} label="Average study day" />
         <Stat figure={duration(time.bestDay?.seconds ?? 0)} label="Most time in one day" detail={time.bestDay === null ? null : formatDay(time.bestDay.day)} />
         <Stat figure={count(days.studied)} label={days.studied === 1 ? "Day studied" : "Days studied"} detail={days.weekday === null ? null : `Most often on ${WEEKDAYS[days.weekday] ?? ""}`} />
-        <Stat figure={duration(time.seconds.lesson)} label="In lessons" />
-        <Stat figure={duration(time.seconds.review)} label="In Review" />
-        <Stat figure={duration(time.seconds.practice)} label="In Practice" />
-        <Stat figure={duration(time.seconds.reading)} label="Reading notes" />
+        {ACTIVITIES.map((activity) => (
+          <Stat key={activity} figure={duration(time.seconds[activity])} label={ACTIVITY_LABEL[activity]} />
+        ))}
         <Stat figure={plural(days.currentStreak, "day")} label="Current streak" />
         <Stat figure={plural(days.longestStreak, "day")} label="Longest streak" />
       </Section>

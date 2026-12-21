@@ -48,6 +48,17 @@ export function loadConceptInfos(db: StudyDb, only?: string): Map<string, Concep
   return conceptInfos(db, only, planRanks(db));
 }
 
+/** Courses where an idea can be chosen. Scheduling still uses the single target from reviewTarget. */
+export function reviewMembership(db: StudyDb): Map<string, string[]> {
+  const enabled = new Set(readSubjects(db).filter((s) => s.priority !== "off").map((s) => s.code));
+  const membership = new Map<string, string[]>();
+  for (const info of conceptInfos(db, undefined).values()) {
+    const codes = [...new Set(info.subjects.filter((code) => enabled.has(code)))];
+    if (info.depth !== "Reference" && codes.length) membership.set(info.noteId, codes);
+  }
+  return membership;
+}
+
 /** The writer and its freshness check need the same depth and courses without ranking the whole Library per question. */
 export function reviewPlacement(db: StudyDb, noteId: string): Pick<ConceptInfo, "depth" | "subjects"> {
   return conceptInfos(db, noteId).get(noteId)!;
@@ -120,7 +131,7 @@ export function loadScheduleContext(db: StudyDb, today: string, clock: Clock = s
     histories,
     skills: new Set((db.prepare("SELECT DISTINCT note_id FROM practice_entries WHERE kind = 'skill' AND note_id IS NOT NULL").all() as { note_id: string }[]).map((r) => r.note_id)),
     fit: currentFit(db, today, histories, clock),
-    timing: loadTimingFit(db),
+    timing: loadTimingFit(db, today),
   };
 }
 

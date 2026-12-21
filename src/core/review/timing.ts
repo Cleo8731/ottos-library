@@ -165,10 +165,10 @@ export function subjectAverageMinutes(fit: TimingFit, subject: string): number {
 }
 
 /** The user's answer times from the record: every answer given (a pass, a miss or "I don't know") that was not taken out, with the factors it was planned from. */
-export function loadTimeSamples(db: StudyDb): TimeSample[] {
+export function loadTimeSamples(db: StudyDb, planningDay?: string): TimeSample[] {
   const rows = db
-    .prepare("SELECT shown_at, submitted_at, time_factors FROM review_answers WHERE outcome IN ('pass', 'miss', 'idk') AND key_wrong = 0 AND submitted_at IS NOT NULL ORDER BY id")
-    .all() as { shown_at: string; submitted_at: string; time_factors: string }[];
+    .prepare("SELECT shown_at, submitted_at, time_factors FROM review_answers WHERE outcome IN ('pass', 'miss', 'idk') AND key_wrong = 0 AND submitted_at IS NOT NULL AND (extra = 0 OR study_day <> ?) ORDER BY id")
+    .all(planningDay ?? "") as { shown_at: string; submitted_at: string; time_factors: string }[];
   const samples: TimeSample[] = [];
   for (const r of rows) {
     const seconds = (Date.parse(r.submitted_at) - Date.parse(r.shown_at)) / 1000;
@@ -178,6 +178,7 @@ export function loadTimeSamples(db: StudyDb): TimeSample[] {
   return samples;
 }
 
-export function loadTimingFit(db: StudyDb): TimingFit {
-  return fitTiming(loadTimeSamples(db));
+export function loadTimingFit(db: StudyDb, planningDay?: string): TimingFit {
+  // Today's voluntary answers inform future days. Re-fitting the reserved questions from them could displace a planned course.
+  return fitTiming(loadTimeSamples(db, planningDay));
 }
