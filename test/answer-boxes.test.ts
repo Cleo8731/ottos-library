@@ -173,6 +173,9 @@ test("a box is given only what the statement gives, and its key fits it", () => 
   // A unit, a count and names come from the statement.
   const speed = (editor: unknown, answerKey = ["12.4"], kind = "number") => out({ statement: "A cart covers 62 m in 5 s at a steady pace. Find its speed in m/s.", answerKey, answerKind: { kind, several: false, form: null }, answerEditor: editor });
   assert.equal(problemsOf(speed(number("given", "m/s"))), "");
+  const saved = ctx({ savedStatement: "Give the cart’s speed in m\u200B/s." });
+  assert.equal(problemsOf(speed(number("given", "m/s")), saved), "");
+  assert.match(problemsOf(speed(number("given", "m/s")), ctx({ savedStatement: "Give the speed in knots." })), /is not in the statement/);
   assert.match(problemsOf(speed(number("given", "km/h"))), /answerEditor\.givenUnit: "km\/h" is not in the statement/);
   assert.match(problemsOf(speed(number("learner"))), /answerKind: a number box with unit learner holds a quantity/);
   assert.match(problemsOf(speed(number("learner"), ["12.4 m/s"], "quantity")), /^$/);

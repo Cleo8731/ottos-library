@@ -6,6 +6,7 @@
 //
 // A file's uses decide who reads it (materials/uses.ts): the tools find and read only the subject's own sources that this
 // reader may read, so a writer of notes never sees a file marked as solutions, as a marking guide or as not used.
+import { cleanText } from "../../shared/locate-quote.ts";
 import * as z from "zod/v4";
 import { defineAppTool, type AppTool } from "../calls/app-tools.ts";
 import { PageRefused, shortNameFor, takePage, type PageDeps } from "./page.ts";
@@ -124,8 +125,10 @@ function named(word: string, numbers: readonly number[]): string {
 /** Headings of a saved text with their places, so a model can find a part without reading it all. */
 export function headingOutline(text: string, max: number): string {
   const lines: string[] = [];
-  for (const m of text.matchAll(/^#{1,4} .+$/gm)) {
-    lines.push(`  ${m[0].slice(0, 90)} (at ${m.index})`);
+  for (const m of text.matchAll(/^.+$/gm)) {
+    const heading = cleanText(m[0]);
+    if (!/^#{1,4} .+/.test(heading)) continue;
+    lines.push(`  ${heading.slice(0, 90)} (at ${m.index})`);
     if (lines.length >= max) break;
   }
   return lines.join("\n");
@@ -163,7 +166,7 @@ export function sourceTools(deps: SourceToolsDeps): AppTool[] {
           contentType: page.contentType,
         });
         const head = `${duplicate ? "Already saved" : "Saved"} as ${record.id} ("${record.short}"): ${record.title}, ${record.textLength} characters.`;
-        const headings = headingOutline(page.text, 12);
+        const headings = headingOutline(duplicate ? store.text(record.id) ?? page.text : page.text, 12);
         return { text: `${head} Search it with search_sources or read it with read_source.${headings === "" ? "" : `\nHeadings:\n${headings}`}` };
       } catch (e) {
         if (e instanceof PageRefused) return { text: `Not saved: ${e.message}.`, isError: true };
@@ -211,7 +214,7 @@ export function sourceTools(deps: SourceToolsDeps): AppTool[] {
             ? ` After this text you are shown ${named("page", shown.numbers)} as printed${shown.numbers.length === 1 ? "" : ", in that order"}.`
             : ` After this text you are shown ${named("picture", shown.numbers)} of this source, in that order.`;
       return {
-        text: `[${source}, characters ${r.from} to ${shown.end} of ${r.total}.${pages}${more}${pictures}]\n${r.text.slice(0, shown.end - r.from)}`,
+        text: `[${source}, characters ${r.from} to ${shown.end} of ${r.total}.${pages}${more}${pictures}]\n${cleanText(r.text.slice(0, shown.end - r.from))}`,
         ...(shown.images.length === 0 ? {} : { images: shown.images }),
       };
     },

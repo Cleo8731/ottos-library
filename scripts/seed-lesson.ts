@@ -38,7 +38,7 @@ const note = (claim: string, noteId = "cd-05") => ({ type: "note" as const, refs
 const ownWords = { type: "note-text" as const, note: "cd-05" };
 // The lesson is laid out the way the Teacher's instructions ask, and shows every kind of block and every
 // mark the window draws: part headings and a sub-heading, every role (key idea, definition, tip, common
-// mistake, recap) with and without a title, a defined term (==term==), an example with titled steps, a
+// mistake, recap) with and without a title, a defined term (==term==), an example with titled steps, one with cases and one in free text, a
 // prediction, questions, a table, a source excerpt, and the citation marks [1], [2] (a saved source, a note
 // cited by its own words), [calc] (a computation) and [?] (the Teacher's own knowledge).
 const lesson = {
@@ -61,6 +61,35 @@ const lesson = {
         { title: "Repeat", text: "Repeat on the half that is left, until the item is found or nothing is left.", source: note("c3") },
       ],
     },
+    {
+      kind: "example",
+      title: "Three searches in the row 1, 3, 5, 7, 9",
+      cases: [
+        { name: "The value is in the middle", lines: [{ text: "Searching for 5: the middle item is 5, so one look finds it.", source: note("c1") }] },
+        {
+          name: "The value is to the left",
+          lines: [
+            { text: "Searching for 3.", source: note("c1") },
+            { title: "Look at the middle", text: "The middle item is 5, which is too large.", source: note("c2") },
+            { title: "Keep the left half", text: "The left half is 1, 3. Its middle item is 3, found on the second look.", source: note("c3") },
+          ],
+        },
+        {
+          name: "The value is missing",
+          lines: [
+            { text: "Searching for 4: the middle item 5 is too large, so the left half 1, 3 stays.", source: note("c2") },
+            { text: "3 is too small and nothing is left to its right, so 4 is not in the row.", source: note("c3") },
+          ],
+        },
+      ],
+    },
+    {
+      kind: "example",
+      title: "How many looks a row of 5 needs",
+      // Free text, with its formula on one line as writers often put it: the screens set it apart all the same.
+      text: "Each look halves what is left, so a row of 5 items needs at most three looks:\n$$\\lceil \\log_2 (5 + 1) \\rceil = 3$$\nSearching for 8 shows it: the looks land on 5, then 7, then 9, and then nothing is left.",
+      source: { type: "computed" as const, how: "log2 of 6 is about 2.58, which rounds up to 3." },
+    },
     { kind: "reveal", prompt: "Before reading on, guess: what goes wrong if the array is not sorted? Write it down, then press reveal.", answer: { text: "Binary search only works on sorted data.", source: note("c4") } },
     {
       kind: "question",
@@ -71,8 +100,8 @@ const lesson = {
         format: "pick",
         options: [
           { text: "It is sorted", right: true, feedback: "Right: the order is what lets you throw half away." },
-          { text: "It has no repeated items", right: false, feedback: "Repeats do not stop it; order does matter." },
-          { text: "It has an even length", right: false, feedback: "Length does not matter." },
+          { text: "It has no repeated items", right: false, feedback: "Repeats do not stop it; order does matter.", hint: "Picture a sorted row with a value twice: does the middle still say which half to keep?" },
+          { text: "It has an even length", right: false, feedback: "Length does not matter.", hint: "Try a row of 5 items: can you still find its middle?" },
         ],
       },
     },

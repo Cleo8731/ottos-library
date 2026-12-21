@@ -3,7 +3,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
-import { escapeMoneyDollars, holdsFormula, holdsTable, insideFormula, learnerPieces, tableBlocks, undoubleTex } from "../src/shared/markdown-dollars.ts";
+import { escapeMoneyDollars, holdsFormula, mathForScreens, holdsTable, insideFormula, learnerPieces, tableBlocks, undoubleTex } from "../src/shared/markdown-dollars.ts";
 import { findSymbols, SYMBOL_GROUPS, symbolText } from "../src/shared/symbols.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
@@ -41,6 +41,24 @@ test("display maths, code spans, fenced code and a $ already escaped are left as
   assert.equal(escapeMoneyDollars(fenced), "Pay \\$5.\n\n```sh\nexport A=$B and $C\n```\n\n- item\n\n    ~~~\n    $x and $y\n    ~~~\n\nThen \\$6.");
   assert.equal(escapeMoneyDollars("\\$5 and $6"), "\\$5 and \\$6");
   assert.equal(escapeMoneyDollars("No money here."), "No money here.");
+});
+
+test("a line that holds only $$…$$ is split onto three lines for the screens; any other $$ is left as it is", () => {
+  assert.equal(mathForScreens("Before.\n$$x = 1$$\nAfter, with $5."), "Before.\n$$\nx = 1\n$$\nAfter, with \\$5.");
+  assert.equal(mathForScreens("- Item\n\n  $$ y = 2 $$"), "- Item\n\n  $$\n  y = 2\n  $$");
+  assert.equal(mathForScreens("Inline $$x+y$$ here."), "Inline $$x+y$$ here.");
+  assert.equal(mathForScreens("$$\nx\n$$"), "$$\nx\n$$");
+  assert.equal(mathForScreens("```text\n$$x$$\n```"), "```text\n$$x$$\n```");
+  // An answer choice that is a formula stays beside its button; a phrase drawn in line with more lines than one is still split.
+  assert.equal(mathForScreens("$$x = 1$$", true), "$$x = 1$$");
+  assert.equal(mathForScreens("Then:\n$$x = 1$$", true), "Then:\n$$\nx = 1\n$$");
+});
+
+test("a one-line $$…$$ is drawn as a formula set apart in lessons and in notes", () => {
+  const display = /class="katex-display"/;
+  assert.match(r.html(createElement(LessonMarkdown, { text: "So:\n\n$$x = 1$$" })), display);
+  assert.doesNotMatch(r.html(createElement(LessonMarkdown, { text: "$$x = 1$$", inline: true })), display);
+  assert.match(r.html(createElement(NoteMarkdown, { body: "So:\n$$x = 1$$\nThen go on.", known: new Set<string>(), onOpenNote: () => undefined, marks: [], sourceNumbers: new Map() })), display);
 });
 
 // The two lines from the user's screenshot (2026-12-07): money inside a formula, written \$ as LaTeX has it.

@@ -45,7 +45,7 @@ test("a link that only marks its own place on the page (a chain, a pilcrow, a ha
   for (const gone of ["🔗", "¶", "link See"]) assert.ok(!text.includes(gone), `${gone} is dropped`);
 });
 
-test("a quote is located with whitespace normalised, and only then", () => {
+test("a quote can span lines and still distinguishes different words and capital letters", () => {
   const text = "Each step halves\nthe  range, so it is fast.\n\nThe next paragraph.";
   const found = locateQuote(text, "halves the range, so");
   assert.ok(found);
@@ -206,6 +206,37 @@ test("the three tools save a page, find passages with their place, and read on f
     assert.equal((await read!.run({ source: "web-99" })).isError, true);
   } finally {
     dir.dispose();
+  }
+});
+
+test("source tools look up plain spellings but read, resume and identify duplicates in saved coordinates", async () => {
+  const study = tempStudy();
+  try {
+    const store = new SourceStore(study.dir);
+    const prefix = "One\u200B page.\n\f\n";
+    const body = "## A\uE88E heading\n\u0088 Cafe\u0301’s oﬃce co\u00ADoperate.";
+    const text = prefix + body;
+    const source = { text, original: new TextEncoder().encode(text), originalExtension: "txt", url: "", title: "A\u200B title", short: "Guide", subject: "cd", contentType: "text/plain" };
+    const { record } = store.add(source);
+    assert.equal(store.text(record.id), text);
+    assert.equal(record.title, "A title");
+    assert.equal(store.add({ ...source, text: text.replace(" page", "   page") }).record.id, record.id);
+    const [, search, read] = sourceTools({ store, subject: "cd", db: study.db, reader: "writer" });
+    for (const query of ["cafe", "café", "office", "cooperate", "Cafe's office"]) {
+      const passage = searchSources(store, "cd", query)[0]!;
+      assert.equal(passage.page, 2);
+      assert.equal(passage.at, prefix.length);
+      assert.match(passage.text, /• Cafe\u0301’s oﬃce cooperate/);
+      assert.doesNotMatch((await search!.run({ query })).text, /[\p{Co}\p{Cf}\u0088]/u);
+    }
+    const first = await read!.run({ source: record.id, length: prefix.length });
+    assert.ok(first.text.includes("Continue with from=" + prefix.length));
+    assert.ok(first.text.endsWith("One page.\n\f\n"));
+    const last = await read!.run({ source: record.id, from: prefix.length });
+    assert.ok(last.text.endsWith("## A  heading\n• Cafe\u0301’s oﬃce cooperate."));
+    assert.equal(store.add({ ...source, text: text.replace("oﬃce", "office") }).duplicate, false, "source identity is stricter than a quotation");
+  } finally {
+    study.dispose();
   }
 });
 

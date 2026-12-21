@@ -21,6 +21,7 @@ import { planRow } from "../librarian/state.ts";
 import { materialRows, usesInForce } from "../materials/uses.ts";
 import { renderPages } from "../sources/render-pages.ts";
 import { SourceStore } from "../sources/store.ts";
+import { copyKey } from "../../shared/locate-quote.ts";
 import { mayRead } from "../../shared/materials.ts";
 import type { PracticeResult } from "../../shared/practice.ts";
 import { partsOf, problemsOf, runFileRead, type ReadProblem } from "./file-reader.ts";
@@ -223,8 +224,8 @@ export class PracticeFiles {
           return;
         }
         // A part starts a little before the end of the part before it, so a problem may come twice: the second copy is left out.
-        const known = new Set(have.map((b) => b.statement));
-        const fresh: ReadProblem[] = problemsOf(result.value, text, pdf).filter((p) => !known.has(p.statement));
+        const known = new Set(have.map((b) => copyKey(b.statement ?? "")));
+        const fresh: ReadProblem[] = problemsOf(result.value, text, pdf, parts[i]).filter((p) => !known.has(copyKey(p.statement)));
         db.exec("BEGIN");
         let saved: BankRow[];
         try {

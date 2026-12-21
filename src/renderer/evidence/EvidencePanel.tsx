@@ -11,7 +11,7 @@ import { Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useState
 import { createPortal } from "react-dom";
 import { plainClaimSentence } from "../../shared/claim-sentence.ts";
 import type { Citation } from "../../shared/lesson.ts";
-import { escapeMoneyDollars } from "../../shared/markdown-dollars.ts";
+import { mathForScreens } from "../../shared/markdown-dollars.ts";
 import { FoldSummary } from "../Fold.tsx";
 import { pointAt } from "../banner-target.ts";
 import { showLibraryPage } from "../library/library-state.ts";
@@ -117,7 +117,7 @@ export function SourcePassage({ passage, className = "passage" }: { passage: Pas
 }
 
 /** A note's sentence, drawn as a note's text is: maths between dollars, a $ that is money left as money. */
-const NoteText = ({ text }: { text: string }): ReactElement => <EvidenceMarkdown className="evidence-note-text" markdown={escapeMoneyDollars(plainClaimSentence(text))} />;
+const NoteText = ({ text }: { text: string }): ReactElement => <EvidenceMarkdown className="evidence-note-text" markdown={mathForScreens(plainClaimSentence(text))} />;
 
 /** Under a passage: the notes whose claims quote it, each name a link, each claim's sentence behind a fold. */
 function NoteSentences({ citations }: { citations: readonly Citation[] }): ReactElement {
@@ -176,14 +176,14 @@ function PartView({ part }: { part: Exclude<CitePart, { kind: "quote" }> }): Rea
     case "note-text":
       return (
         <section className="evidence-part">
-          {part.words !== null && <EvidenceMarkdown className="evidence-note-text" markdown={escapeMoneyDollars(part.words)} />}
+          {part.words !== null && <EvidenceMarkdown className="evidence-note-text" markdown={mathForScreens(part.words)} />}
           <p className="evidence-caption">The note's own words, with no source behind them.</p>
         </section>
       );
     case "calc":
       return (
         <section className="evidence-part">
-          <EvidenceMarkdown className="evidence-working" markdown={escapeMoneyDollars(part.how)} />
+          <EvidenceMarkdown className="evidence-working" markdown={mathForScreens(part.how)} />
           {part.checked && <p className="evidence-status">Checked by running code</p>}
           {part.note !== undefined && (
             <p className="evidence-from-note">

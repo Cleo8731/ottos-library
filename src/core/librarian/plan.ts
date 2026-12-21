@@ -2,10 +2,11 @@
 // the shape's extra check, so a plan that fails goes back to the planner inside the same
 // call, once (R23), before anything reads it.
 import * as z from "zod/v4";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import { plannedFilesField } from "../materials/sort.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { DEPTHS, type CoursePlan, type PlanAddition, type PlanConcept, type PlanEdits } from "../../shared/courses.ts";
+import { copyKey } from "../../shared/locate-quote.ts";
 import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
 import { dependenciesOf } from "./ahead.ts";
 
@@ -71,8 +72,8 @@ export function planRunawayProblems(value: unknown, path = ""): string[] {
 const passageSchema = (sourceHint: string) =>
   z.object({
     source: z.string().describe(sourceHint),
-    startsWith: z.string().min(8).describe("The passage's first 6 to 12 words, copied from the saved text (search_sources and read_source show it), so the writer can find the passage."),
-    about: z.string().min(3).describe("What this passage gives the note, in a few words."),
+    startsWith: prose.min(8).describe("The passage's first 6 to 12 words, copied from the saved text (search_sources and read_source show it), so the writer can find the passage."),
+    about: prose.min(3).describe("What this passage gives the note, in a few words."),
   });
 
 /**
@@ -80,23 +81,23 @@ const passageSchema = (sourceHint: string) =>
  * asks for it in the same words, so a backfilled line matches what a planner writes today.
  */
 export const WHY_HERE_DESCRIPTION = `One sentence, to the learner, on why this idea matters in this course, as "you" ("You need it to read effect sizes in the papers this course uses."). Write it for every concept, including one that reuses a note: the note itself is general, and this line is where the course's own reason lives.`;
-export const whyHereSchema = z.string().min(8).describe(WHY_HERE_DESCRIPTION);
+export const whyHereSchema = prose.min(8).describe(WHY_HERE_DESCRIPTION);
 
 /** A concept of a plan. `sourceHint` says which saved sources a passage may name. */
 const conceptSchemaFor = (sourceHint: string, passagesRule: string) =>
   z.object({
     key: z.string().regex(KEY, "a key is lowercase words joined by dashes, such as past-tense, cell-division or two-pointers").describe("The plan's own short name for the concept, such as past-tense, cell-division or two-pointers."),
-    title: z.string().min(2).describe("The note's title, as a learner would search for it."),
-    idea: z.string().min(10).describe("One sentence: the single idea the note holds. Notes are small, one idea each."),
-    terms: z.array(z.string().min(1)).min(1).describe("Key terms; the first is the main one, used everywhere."),
+    title: prose.min(2).describe("The note's title, as a learner would search for it."),
+    idea: prose.min(10).describe("One sentence: the single idea the note holds. Notes are small, one idea each."),
+    terms: z.array(prose.min(1)).min(1).describe("Key terms; the first is the main one, used everywhere."),
     kind: z.enum(["idea", "pattern"]).describe('"pattern" for a repeatable problem-solving or design pattern that has a key insight; "idea" for everything else.'),
-    keyInsight: z.string().optional().describe("For a pattern: the key insight, the one thing that makes the pattern work, in two sentences at most."),
+    keyInsight: prose.optional().describe("For a pattern: the key insight, the one thing that makes the pattern work, in two sentences at most."),
     depth: z.enum(DEPTHS).describe("The suggested depth: Recognize (say what it is and tell it from look-alikes), Understand (explain how and why), Apply (use it on unseen problems). Reference only for what is only looked up."),
-    depthReason: z.string().min(8).describe("Why this depth, in one sentence, from the goal and what the learner already knows."),
+    depthReason: prose.min(8).describe("Why this depth, in one sentence, from the goal and what the learner already knows."),
     prerequisites: z.array(z.string()).describe("Concepts to study before this one: plan keys, or ids of notes the Library already has. Only real dependencies."),
     kindOf: z.string().nullable().describe("The parent idea this is a kind of (a plan key or an existing note id), or null."),
     existingNote: z.string().nullable().describe("The id of a note the Library already has for this same concept (nothing will be written), or null. Name it for a reused note too: the note is then part of this course, with its own depth and reason."),
-    needs: z.string().nullable().default(null).describe("When existingNote is set, give one or two sentences on what this course needs the learner to know or do from that note. The note must cover all of it. Null otherwise."),
+    needs: prose.nullable().default(null).describe("When existingNote is set, give one or two sentences on what this course needs the learner to know or do from that note. The note must cover all of it. Null otherwise."),
     // No cap on a concept's passages (the user, 2026-11-27; the most in a real plan was 6).
     passages: z.array(passageSchema(sourceHint)).describe(passagesRule),
     whyHere: whyHereSchema,
@@ -120,8 +121,8 @@ const siftingSchemas = (pageHint: string) => ({
     .array(
       z.object({
         source: z.string().describe(pageHint),
-        startsWith: z.string().min(8).describe("The passage's first 6 to 12 words, copied from the file's text, so the writer can find it."),
-        about: z.string().min(3).describe("What kind of padding it is, in a few words (for example: course promotion, author bio, anecdote)."),
+        startsWith: prose.min(8).describe("The passage's first 6 to 12 words, copied from the file's text, so the writer can find it."),
+        about: prose.min(3).describe("What kind of padding it is, in a few words (for example: course promotion, author bio, anecdote)."),
       }),
     )
     .optional()
@@ -131,9 +132,9 @@ const siftingSchemas = (pageHint: string) => ({
       z.object({
         key: z.string().regex(KEY, "a key is lowercase words joined by dashes").describe("A short name for the passage, such as intro-story."),
         source: z.string().describe(pageHint),
-        startsWith: z.string().min(8).describe("The passage's first 6 to 12 words, copied from the file's text."),
-        summary: z.string().min(10).describe("A short quote or a summary of the passage, so the learner can see what it is."),
-        reason: z.string().min(10).describe('One sentence to the learner, in plain words, saying why you cannot tell if it is worth teaching them ("This story may be decoration, or it may show the idea at work.").'),
+        startsWith: prose.min(8).describe("The passage's first 6 to 12 words, copied from the file's text."),
+        summary: prose.min(10).describe("A short quote or a summary of the passage, so the learner can see what it is."),
+        reason: prose.min(10).describe('One sentence to the learner, in plain words, saying why you cannot tell if it is worth teaching them ("This story may be decoration, or it may show the idea at work.").'),
         concept: z.string().describe("The key of the concept in your plan whose note this passage would go into if the learner says yes. A passage that fits no concept of the plan is not worth asking about: leave it out."),
       }),
     )
@@ -147,8 +148,7 @@ const ownFileSifting = siftingSchemas("The id of one of the learner's own files,
  * The planner's "Studied before" mark on a section (M27): its reason to the user, or null. The yes page shows it as a tick the user can
  * change; a ticked section's concepts start as known when their notes are written (studied.ts).
  */
-export const studiedBeforeField = z
-  .string()
+export const studiedBeforeField = prose
   .min(10)
   .nullable()
   .optional()
@@ -161,8 +161,7 @@ export const studiedBeforeField = z
  * chapters and a section may stand outside one. No number or size is asked of the planner (the user, 2026-12-12). An empty answer
  * counts as none (`tidySections`).
  */
-export const chapterField = z
-  .string()
+export const chapterField = prose
   .nullable()
   .optional()
   .describe(
@@ -170,17 +169,17 @@ export const chapterField = z
   );
 
 /** One section of a planner's answer; `concept` is the kind of concept it holds. */
-const sectionSchema = <C extends z.ZodType>(concept: C) => z.object({ title: z.string().min(2), chapter: chapterField, concepts: z.array(concept).min(1), studiedBefore: studiedBeforeField });
+const sectionSchema = <C extends z.ZodType>(concept: C) => z.object({ title: prose.min(2), chapter: chapterField, concepts: z.array(concept).min(1), studiedBefore: studiedBeforeField });
 
 export const planSchema = z.object({
-  summary: z.string().min(20).describe("What the course covers and how many concepts it has, in plain words to the learner."),
-  references: z.array(z.object({ title: z.string().min(2), url: z.string().min(8) })).min(1).describe("The tables of contents and syllabi you used as references."),
+  summary: prose.min(20).describe("What the course covers and how many concepts it has, in plain words to the learner."),
+  references: z.array(z.object({ title: prose.min(2), url: z.string().min(8) })).min(1).describe("The tables of contents and syllabi you used as references."),
   sections: z
     .array(sectionSchema(conceptSchema))
     .min(1)
     .describe("The sections in teaching order, each with its concepts in teaching order."),
   forwardLinks: z
-    .array(z.object({ earlier: z.string(), later: z.string(), detail: z.string().min(8) }))
+    .array(z.object({ earlier: z.string(), later: z.string(), detail: prose.min(8) }))
     .describe('Each place where an earlier concept should deliberately set up a detail a later one needs: the earlier concept\'s key, the later concept\'s key, and the exact detail, example or notation. Empty if none.'),
   // Only when the learner gave this subject files of their own.
   padding: ownFileSifting.padding,
@@ -198,8 +197,7 @@ const pageConceptSchema = conceptSchemaFor(
 
 /** A concept the pages need but never teach (a recommended addition): written from the web if the user ticks it. */
 const additionSchema = conceptSchema.omit({ passages: true, existingNote: true, needs: true, splitFrom: true }).extend({
-  reason: z
-    .string()
+  reason: prose
     .min(10)
     .describe('One sentence to the user, in plain words, saying why their course needs it ("Your pages use the quadratic formula in every example but never explain it."). Address them as "you"; never write "the learner".'),
 });
@@ -220,7 +218,7 @@ const additionsField = z
 
 /** The plan of an imported course: the concepts the pages teach, the recommended additions, and any forward links. */
 export const importedPlanSchema = z.object({
-  summary: z.string().min(20).describe("What the user's pages teach and how many concepts that makes, in plain words to the user."),
+  summary: prose.min(20).describe("What the user's pages teach and how many concepts that makes, in plain words to the user."),
   sections: pageSections(1),
   forwardLinks: planSchema.shape.forwardLinks,
   additions: additionsField,
@@ -230,7 +228,7 @@ export const importedPlanSchema = z.object({
 
 /** The plan for the concepts that pages added later bring. It may be empty: the pages may bring nothing new. */
 export const moreConceptsSchema = z.object({
-  summary: z.string().min(10).describe("What the new pages bring that the course does not have yet, in plain words to the user; or that they bring nothing new."),
+  summary: prose.min(10).describe("What the new pages bring that the course does not have yet, in plain words to the user; or that they bring nothing new."),
   sections: pageSections(0),
   additions: additionsField,
   ...pageSifting,
@@ -238,7 +236,7 @@ export const moreConceptsSchema = z.object({
 
 /** The plan for the concepts a refine adds to a planned (Taught) course: written from saved pages, so a concept names saved sources. It may be empty. */
 export const taughtMoreSchema = z.object({
-  summary: z.string().min(10).describe("What the new concepts are and why the learner's input called for them, in plain words to the learner; or that the input brings nothing the course lacks."),
+  summary: prose.min(10).describe("What the new concepts are and why the learner's input called for them, in plain words to the learner; or that the input brings nothing the course lacks."),
   sections: z
     .array(sectionSchema(conceptSchema))
     .describe("The new concepts, in sections in teaching order. Empty when the input brings nothing new."),
@@ -343,12 +341,12 @@ export function prerequisiteLoop(concepts: readonly Pick<PlanConcept, "key" | "p
   return null;
 }
 
-const normName = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
+const normName = (s: string): string => copyKey(s).toLowerCase();
 
 /** Spelling variants suggest a comparison. They never establish that two concepts mean the same thing. */
 export function comparisonNames(c: Pick<PlanConcept, "title" | "terms">): Set<string> {
   const names = [c.title, ...c.terms.slice(0, 1)];
-  return new Set(names.map((s) => s.toLowerCase().replace(/[\p{P}\s]/gu, "").replace(/s$/, "")).filter(Boolean));
+  return new Set(names.map((s) => normName(s).replace(/[\p{P}\s]/gu, "").replace(/s$/, "")).filter(Boolean));
 }
 
 /** A note can be named by its id or by the key that reuses it. The writer waits on all three kinds of link. */
@@ -517,11 +515,11 @@ export function planProblems(plan: CoursePlan, ctx: PlanCheckContext, lenient = 
   const library = libraryNames(ctx);
   const reused = new Map(concepts.map((c) => [c.key, c.existingNote]));
   const noteOf = (ref: string): string => reused.get(ref) ?? ref;
-  const takenTitles = new Map([...(ctx.taken ?? [])].map(([key, title]) => [title.trim().toLowerCase(), title]));
+  const takenTitles = new Map([...(ctx.taken ?? [])].map(([key, title]) => [normName(title), title]));
   const known = (ref: string): boolean => keys.has(ref) || ctx.existing.has(ref) || ctx.taken?.has(ref) === true;
   everything.forEach((c) => {
     const here = `Concept "${c.key}"`;
-    const planned = takenTitles.get(c.title.trim().toLowerCase());
+    const planned = takenTitles.get(normName(c.title));
     if (planned !== undefined) {
       if (report) report(`"${c.title}" shares a title with a concept already in this course. Both are kept.`, c.key);
       else problems.push(`${here} has the title of "${planned}", which the course already has; plan only what is new.`);

@@ -13,21 +13,25 @@ import { claimSpans, usableClaimIds, type Claim, type ClaimsFile } from "../../s
 import {
   PASSAGE_CONTEXT,
   citationKey,
+  exampleLines,
   type Citation,
   type ClaimRef,
+  type ExampleBlock,
   TEXT_ROLES,
   type Lesson,
   type LessonBlock,
   type LessonSource,
+  type Line,
   type Question,
   type QuestionBody,
 } from "../../shared/lesson.ts";
 import type { NoteSource } from "../../shared/notes.ts";
 import type { Depth } from "../../shared/courses.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import { NO_FIGURES, askProblems, figureAsksSchema, type FigureChoices } from "../figures/asks.ts";
 import { lessonFigurePlaces } from "./lesson-figures.ts";
-import { locateQuoteOn } from "../sources/quote.ts";
+import { cleanText, copyKey, locateQuote } from "../../shared/locate-quote.ts";
+import { quotePassage } from "../sources/quote.ts";
 import { CHECKED_FIELD_HELP, checkedClaimProblem, type CodeRuns } from "../containers/code-tool.ts";
 import { claimMarks, type SourceName } from "../../shared/claim-marks.ts";
 
@@ -48,7 +52,7 @@ export const LESSON_BLOCKS_GUARD = 60;
  * Teacher meets one only when its answer is already broken. Each sits far above the largest real
  * case, from the six lessons in the study record on 2026-11-30.
  * - Any one piece of text: 6,000 characters (the longest, a text block, was 734).
- * - Steps in a worked example: 16 (the most was 6; the user, 2026-11-30).
+ * - Steps in a worked example or lines in one case: 16 (largest procedure, 6 steps, the user, 2026-11-30).
  * - Pieces in an order question: 12 (the most was 6, at the old cap of 6; the user, 2026-11-30).
  * - Claims one line cites: 20 (the most was 4, at the old cap of 4).
  * A choice question (pick, select all) has no cap on its options at all (the user, 2026-11-30).
@@ -58,7 +62,7 @@ export const EXAMPLE_STEPS_GUARD = 16;
 export const ORDER_PIECES_GUARD = 12;
 export const CITED_CLAIMS_GUARD = 20;
 
-const text = z.string().trim().min(1);
+const text = prose.trim().min(1);
 
 const claimRef = z.object({
   note: z.string().describe("The note's id, such as ab-05."),
@@ -72,7 +76,7 @@ const pickAnswer = z.object({
       z.object({
         text: text,
         right: z.boolean().describe("True for the one key, false for each wrong option."),
-        feedback: text.describe("Shown when the question is done. For the key, why it is right; for a wrong option, the wrong idea refuted and the right one named."),
+        feedback: text.describe("For the key: shown under the app's own \"Right.\" when the learner gets it right, so it starts with the fact or step that decides it, never with a verdict such as Right or Correct. For a wrong option: shown beside it once the question is done, if the learner chose it; the wrong idea refuted and the right one named."),
         hint: text
           .optional()
           .describe(
@@ -90,7 +94,7 @@ const selectAllAnswer = z.object({
       z.object({
         text: text,
         in: z.boolean().describe("True when the item belongs in the right answer."),
-        why: text.describe("Why the item is in or out, about this item alone: never name or point to another item. After a wrong try the learner sees it under each item they ticked that is out, while they try again."),
+        why: text.describe("Why the item is in or out, about this item alone: never name or point to another item. After a wrong try the learner sees it under each item they ticked that is out, while they try again; once the question is done it is shown beside its item, whatever the answer."),
       }),
     )
     .min(3),
@@ -100,7 +104,7 @@ const orderAnswer = z.object({
   format: z.literal("order"),
   steps: z.array(text).min(3).describe("The pieces in the RIGHT order. The app shuffles them for the user."),
   feedback: z.object({
-    right: text.describe("Shown when the order is right."),
+    right: text.describe("Shown under the app's own \"Right.\" when the order is right, so it starts with what decides the order, never with a verdict."),
     wrong: text.describe("Shown when the question is done and the order is still wrong: what the right order is and why."),
   }),
 });
@@ -126,8 +130,7 @@ function buildSchemas(withChecked: boolean) {
       z.object({
         type: z.literal("note-text"),
         note: z.string().describe("The id of the note whose own unmarked sentences (no anchor) this line rests on."),
-        words: z
-          .string()
+        words: prose
           .optional()
           .describe("The note's own sentence, or the few sentences, this line rests on, copied exactly from the note without the anchors. The user sees them beside the line."),
       }),
@@ -145,11 +148,30 @@ function buildSchemas(withChecked: boolean) {
       .describe('A few words of plain text, no Markdown, that name what this step does, such as "Solve it by hand". The window shows it as "Step 2: Solve it by hand". Use it instead of a bold lead-in.'),
   });
 
+  const exampleCase = z.object({
+    name: text.describe("A few words of plain text, no Markdown, naming this case."),
+    lines: z.array(exampleStep).min(1),
+  });
+  const exampleBlock = z
+    .object({
+      kind: z.literal("example"),
+      title: text,
+      steps: z.array(exampleStep).min(2).optional().describe("One piece of work done in order, each step with its own source. Give steps, cases or text, never two of them."),
+      cases: z.array(exampleCase).min(2).optional().describe("The same idea on separate inputs, side by side. Give steps, cases or text, never two of them."),
+      text: text.optional().describe("The whole example as Markdown with maths, in whatever form suits it: sentences, a list, a table, a formula, code. Give steps, cases or text, never two of them."),
+      source: source.optional().describe("With text only: the source of the whole example, as a text block has."),
+    })
+    .refine(
+      (b): b is ExampleBlock<z.infer<typeof exampleStep>, z.infer<typeof source>> =>
+        [b.steps, b.cases, b.text].filter((part) => part !== undefined).length === 1 && (b.text === undefined) === (b.source === undefined),
+      "Give exactly one of steps, cases or text, and a source with text only.",
+    );
+
   const questionBlock = z.object({
     kind: z.literal("question"),
     stem: text.describe("The question, one reading, Markdown with maths."),
     source: source.describe("Where the answer key comes from: claims of the notes, the notes' own unmarked sentences, or a computation, never beyond."),
-    explanation: text.describe('The answer and why, readable without the options. The app shows it after "I don\'t know".'),
+    explanation: text.describe('The answer and the short way to reach it from the givens, readable without the options. The app shows it after "I don\'t know", and after a last wrong pick. For a select_all, each item\'s why is already shown beside it, so give only what the items share.'),
     answer: z.discriminatedUnion("format", [pickAnswer, selectAllAnswer, orderAnswer]),
   });
 
@@ -179,11 +201,7 @@ function buildSchemas(withChecked: boolean) {
         .describe('A few words of plain text, no Markdown, shown after the role\'s label, such as "Sorting after searching" or "Confusing mass with weight" on a mistake. Only for a block with a role, and only when it tells the reader more than the label does.'),
       source,
     }),
-    z.object({
-      kind: z.literal("example"),
-      title: text,
-      steps: z.array(exampleStep).min(2).describe("The worked example, step by step; each step has its own source and may have a short title."),
-    }),
+    exampleBlock,
     z.object({
       kind: z.literal("reveal"),
       prompt: text.describe("Asks the user to predict, compare or write something before they see the answer."),
@@ -208,7 +226,7 @@ function buildSchemas(withChecked: boolean) {
     figures: figureAsksSchema,
   });
 
-  return { source, lessonBlockSchema, lessonSchema };
+  return { source, exampleStep, lessonBlockSchema, lessonSchema };
 }
 
 /** The lesson's format without the code tool, and with it. */
@@ -223,6 +241,7 @@ export const lessonSchemaWithCode = withCode.lessonSchema;
 
 export type TeacherLesson = z.infer<typeof lessonSchemaWithCode>;
 type TeacherBlock = TeacherLesson["blocks"][number];
+type TeacherLine = z.infer<typeof withCode.exampleStep>;
 type TeacherSource = TeacherBlock extends infer B ? (B extends { source: infer S } ? S : never) : never;
 type TeacherQuestion = Extract<TeacherBlock, { kind: "question" }>;
 
@@ -233,7 +252,7 @@ export const MIN_QUESTIONS = 2;
 export const MAX_QUESTIONS = 7;
 
 /**
- * Why a heading (or a box title or a step title; `what` names which) is not plain text, or
+ * Why a heading, title or case name (`what` names which) is not plain text, or
  * null when it is. It is a few words, so any mark that Markdown would turn into emphasis,
  * code, maths, a link or a list or quote is refused, and so is the new-term mark "==", which
  * belongs inside a sentence.
@@ -309,13 +328,12 @@ export type EarlierLesson = {
 // ---- The checks ---------------------------------------------------------------------
 
 /**
- * Words that look the same to the eye: two options equal after this are the same option. Only
- * case, spaces, code and maths marks (backticks, dollar signs), bold and a closing full stop or
- * the like are dropped. Brackets, colons, quotes and the rest stay, since in code they change the
+ * Compare the visible options, ignoring typography, case, spaces, code and maths delimiters,
+ * bold and final sentence punctuation. Keep brackets, colons and quotes, since in code they change the
  * meaning: `grid` and `grid[:]`, or `b` and `'b'`, are different options.
  */
 export function looksLike(s: string): string {
-  return s.toLowerCase().replace(/\*\*|[\s`$]/g, "").replace(/[.;!?]+$/, "");
+  return copyKey(s).toLowerCase().replace(/\*\*|[\s`$]/g, "").replace(/[.;!?]+$/, "");
 }
 
 /**
@@ -368,6 +386,14 @@ export function checkLesson(out: Pick<TeacherLesson, "blocks">, ctx: Pick<Lesson
   const checkSource = (s: TeacherSource, path: string, mayBeBeyond: boolean): void => {
     problems.push(...sourceProblems(s, path, mayBeBeyond));
   };
+  const checkSteps = (steps: TeacherLine[], path: string): void => {
+    if (steps.length > EXAMPLE_STEPS_GUARD) problems.push(`${path}: ${steps.length} steps is far more than any worked example needs (more than ${EXAMPLE_STEPS_GUARD}); the answer looks broken`);
+    steps.forEach((s, j) => {
+      checkSource(s.source, `${path}.${j}.source`, true);
+      const why = s.title === undefined ? null : headingMarkdownProblem(s.title, "title");
+      if (why !== null) problems.push(`${path}.${j}.title: ${why}`);
+    });
+  };
 
   // Headings may open the lesson; the first block after them must be text.
   const firstIndex = out.blocks.findIndex((b) => b.kind !== "heading");
@@ -394,11 +420,13 @@ export function checkLesson(out: Pick<TeacherLesson, "blocks">, ctx: Pick<Lesson
         }
         break;
       case "example":
-        if (b.steps.length > EXAMPLE_STEPS_GUARD) problems.push(`${path}.steps: ${b.steps.length} steps is far more than any worked example needs (more than ${EXAMPLE_STEPS_GUARD}); the answer looks broken`);
-        b.steps.forEach((s, j) => {
-          checkSource(s.source, `${path}.steps.${j}.source`, true);
-          const why = s.title === undefined ? null : headingMarkdownProblem(s.title, "title");
-          if (why !== null) problems.push(`${path}.steps.${j}.title: ${why}`);
+        if (b.text !== undefined) checkSource(b.source, `${path}.source`, true);
+        else if (b.steps !== undefined) checkSteps(b.steps, `${path}.steps`);
+        else b.cases.forEach((c, j) => {
+          const at = `${path}.cases.${j}`;
+          const why = headingMarkdownProblem(c.name, "case name");
+          if (why !== null) problems.push(`${at}.name: ${why}`);
+          checkSteps(c.lines, `${at}.lines`);
         });
         break;
       case "reveal":
@@ -521,6 +549,23 @@ export function shuffled<T>(items: readonly T[], random: () => number): T[] {
 
 export const SAME_ORDER = (a: readonly string[], b: readonly string[]): boolean => a.every((x, i) => x === b[i]);
 
+/**
+ * The value each choice stands for when every choice is a plain number ("0", "1,000", "$-2$", "1.5") or a step ("Step 3"), else
+ * null. Such choices are shown from the smallest up instead of shuffled, as test writers order numbers (M24.3): Review's questions always
+ * were, and lessons' too from 2026-12-21 (the user), after a shuffled choice "Step 3" stood second and took the answer key 2.
+ */
+export function naturalOrder(texts: readonly string[]): number[] | null {
+  const values = texts.map((t) => /^\s*(?:step\s+)?\$?\s*([-+]?\d[\d,]*(?:\.\d+)?)\s*\$?\s*$/i.exec(t)?.[1]?.replace(/,/g, ""));
+  return texts.length > 0 && values.every((v) => v !== undefined && Number.isFinite(Number(v))) ? values.map(Number) : null;
+}
+
+/** The choices from the smallest value up when they are all numbers or steps (naturalOrder), otherwise shuffled. */
+export function arranged<T extends { text: string }>(choices: readonly T[], random: () => number): T[] {
+  const values = naturalOrder(choices.map((c) => c.text));
+  if (values === null) return shuffled(choices, random);
+  return choices.map((c, i) => ({ c, v: values[i] as number })).sort((a, b) => a.v - b.v).map(({ c }) => c);
+}
+
 function buildQuestion(q: TeacherQuestion, id: string, seed: string): Question {
   const random = seededRandom(`${seed}:${id}`);
   const a = q.answer;
@@ -528,10 +573,10 @@ function buildQuestion(q: TeacherQuestion, id: string, seed: string): Question {
   if (a.format === "pick") {
     // A hint is kept only on a wrong option: on the key it would be shown nowhere.
     const options = a.options.map((o, i) => ({ id: `o${i + 1}`, text: o.text, right: o.right, feedback: o.feedback, ...(o.right || o.hint === undefined ? {} : { hint: o.hint }) }));
-    body = { format: "pick", options: shuffled(options, random) };
+    body = { format: "pick", options: arranged(options, random) };
   } else if (a.format === "select_all") {
     const items = a.items.map((it, i) => ({ id: `i${i + 1}`, text: it.text, in: it.in, why: it.why }));
-    body = { format: "select_all", items: shuffled(items, random) };
+    body = { format: "select_all", items: arranged(items, random) };
   } else {
     const key = a.steps.map((_, i) => `p${i + 1}`);
     const pieces = a.steps.map((t, i) => ({ id: key[i] as string, text: t }));
@@ -558,14 +603,14 @@ export function toSource(s: TeacherSource): LessonSource {
 }
 
 /**
- * The source with the note's own words kept only when the note holds them (compared as `looksLike` compares, with the anchors
- * taken out), so a line never shows words its note does not have.
+ * The note's words may omit Markdown emphasis, formula delimiters and anchors. Preserve word
+ * boundaries so that a different phrase cannot be attributed to the note.
  */
 export function keepNoteWords(s: LessonSource, notes: ReadonlyMap<string, NoteContext>): LessonSource {
   if (s.type !== "note-text" || s.words === undefined) return s;
   const body = notes.get(s.note)?.body;
-  const words = looksLike(s.words);
-  const holds = body !== undefined && words !== "" && looksLike(body.replace(/⟦c\d+⟧/g, "")).includes(words);
+  const plain = (text: string): string => text.replace(/⟦c\d+⟧|\*\*|[`$]/g, "");
+  const holds = body !== undefined && locateQuote(plain(body), plain(s.words), "words") !== null;
   return holds ? s : { type: "note-text", note: s.note };
 }
 
@@ -600,21 +645,18 @@ export function citationFor(ref: ClaimRef, ctx: LessonContext): Citation {
   const saved = ctx.readSource(basis.source);
   // The text around the quote, found by its words (on the claim's page of a PDF); when the saved text does not hold the quote, only
   // the quote as given is shown.
-  const found = saved === null ? null : locateQuoteOn(saved, basis.quote, basis.page);
+  const passage = saved === null ? null : quotePassage(saved, basis.quote, PASSAGE_CONTEXT, basis.page);
   const title = ctx.sourceTitles?.[basis.source]?.trim() ?? "";
   const url = ctx.sourceUrls?.[basis.source]?.trim() ?? "";
   const kind = ctx.sourceNames?.[basis.source]?.kind;
   const quote = {
     sourceId: basis.source,
     ...(title === "" ? {} : { sourceTitle: title }),
-    text: basis.quote,
-    before: saved !== null && found !== null ? saved.slice(Math.max(0, found.start - PASSAGE_CONTEXT), found.start) : "",
-    after: saved !== null && found !== null ? saved.slice(found.end, found.end + PASSAGE_CONTEXT) : "",
+    ...(passage ?? { text: cleanText(basis.quote), before: "", after: "" }),
     ...(basis.page === undefined ? {} : { page: basis.page }),
     ...(url === "" ? {} : { url }),
     ...(kind === undefined ? {} : { kind }),
-    ...(found === null ? {} : { at: found.start }),
-    found: found !== null,
+    found: passage !== null,
   };
   return { ...base, mark, basis: "quote", quote };
 }
@@ -623,6 +665,7 @@ export function citationFor(ref: ClaimRef, ctx: LessonContext): Citation {
 export function buildLesson(out: TeacherLesson, ctx: LessonContext): Lesson {
   let questionNumber = 0;
   const sourceOf = (s: TeacherSource): LessonSource => keepNoteWords(toSource(s), ctx.notes);
+  const lineOf = (s: TeacherLine): Line => ({ text: s.text, source: sourceOf(s.source), ...(s.title === undefined ? {} : { title: s.title.trim() }) });
   const blocks: LessonBlock[] = out.blocks.map((b: TeacherBlock): LessonBlock => {
     switch (b.kind) {
       case "text":
@@ -630,11 +673,10 @@ export function buildLesson(out: TeacherLesson, ctx: LessonContext): Lesson {
       case "heading":
         return { kind: "heading", text: b.text.trim(), ...(b.level === 2 ? { level: 2 as const } : {}) };
       case "example":
-        return {
-          kind: "example",
-          title: b.title,
-          steps: b.steps.map((s) => ({ text: s.text, source: sourceOf(s.source), ...(s.title === undefined ? {} : { title: s.title.trim() }) })),
-        };
+        if (b.text !== undefined) return { kind: "example", title: b.title, text: b.text, source: sourceOf(b.source) };
+        return b.steps !== undefined
+          ? { kind: "example", title: b.title, steps: b.steps.map(lineOf) }
+          : { kind: "example", title: b.title, cases: b.cases.map((c) => ({ name: c.name.trim(), lines: c.lines.map(lineOf) })) };
       case "reveal":
         return { kind: "reveal", prompt: b.prompt, answer: { text: b.answer.text, source: sourceOf(b.answer.source) } };
       case "excerpt":
@@ -654,7 +696,7 @@ export function buildLesson(out: TeacherLesson, ctx: LessonContext): Lesson {
   for (const b of blocks) {
     if (b.kind === "heading") continue;
     if (b.kind === "text") refsOf(b.source).forEach(cite);
-    else if (b.kind === "example") b.steps.forEach((s) => refsOf(s.source).forEach(cite));
+    else if (b.kind === "example") exampleLines(b).forEach((s) => refsOf(s.source).forEach(cite));
     else if (b.kind === "reveal") refsOf(b.answer.source).forEach(cite);
     else if (b.kind === "question") refsOf(b.question.source).forEach(cite);
     else cite(b.ref);
@@ -667,7 +709,7 @@ export function buildLesson(out: TeacherLesson, ctx: LessonContext): Lesson {
   };
   for (const b of blocks) {
     if (b.kind === "text") noteTextOf(b.source);
-    else if (b.kind === "example") b.steps.forEach((s) => noteTextOf(s.source));
+    else if (b.kind === "example") exampleLines(b).forEach((s) => noteTextOf(s.source));
     else if (b.kind === "reveal") noteTextOf(b.answer.source);
     else if (b.kind === "question") noteTextOf(b.question.source);
   }

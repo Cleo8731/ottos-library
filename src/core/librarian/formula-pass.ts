@@ -16,7 +16,7 @@
 // The notes finished (rewritten, or given back unchanged) are kept in the formula_pass table (migration 38), so a note is offered once.
 import * as z from "zod/v4";
 import { runModelCall, type CallDeps } from "../calls/call.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import { resolveSetting } from "../calls/settings.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import type { StudyDb } from "../db.ts";
@@ -96,7 +96,7 @@ export function formulaPrompt(note: Pick<Note, "id" | "title" | "subject" | "bod
 }
 
 const answerSchema = z.object({
-  body: z.string().min(1).describe("The whole note text, with its maths written as LaTeX formulas and everything else exactly as it was."),
+  body: prose.min(1).describe("The whole note text, with its maths written as LaTeX formulas and everything else exactly as it was."),
 });
 
 /** The output shape for one note: code checks that only the maths changed and that every formula draws. */

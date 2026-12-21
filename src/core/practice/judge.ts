@@ -14,7 +14,7 @@
 // The judge follows the user's press and runs past the usage stop (PD-33).
 import * as z from "zod/v4";
 import { runModelCall } from "../calls/call.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import type { StudyDb } from "../db.ts";
 import type { JudgeRecord, PointView, WeakNaming } from "../../shared/practice-item.ts";
 import { finalForModel, type AnswerRecord } from "../../shared/answer-record.ts";
@@ -32,12 +32,11 @@ import { checkingHolders } from "./store.ts";
 import { hasShownWork, pagesOf, photosOf, type ImageRef } from "./work.ts";
 import { undoubleTex } from "../../shared/markdown-dollars.ts";
 
-const text = z.string().trim().min(1);
+const text = prose.trim().min(1);
 const costs = z.object({ time: text.describe('A time cost such as "O(n log n)".'), space: text.describe('A space cost such as "O(1)".') });
 
 export const judgeSchema = z.object({
-  read: z
-    .string()
+  read: prose
     .default("")
     .describe("Only when the request says the learner wrote pages by hand: first write out here what you read from those pages, faithfully, as the learner wrote it, with any maths in LaTeX between $ signs. Otherwise an empty string."),
   finalAnswer: z
@@ -60,17 +59,16 @@ export const judgeSchema = z.object({
   verdicts: z
     .array(z.object({ point: z.number().int().min(1).describe("The key point's number in the list, from 1."), covered: z.boolean().describe("True when the learner's work covers this point."), why: text.describe("One short sentence of reason, to the learner.") }))
     .describe("When the request asks you to tick the key points: one entry for every key point, in order. Empty otherwise."),
-  reasons: z.string().describe("When the request asks you to tick the key points: your reasons overall, to the learner, in a few plain sentences: what the work did well and what it missed. Empty otherwise."),
+  reasons: prose.describe("When the request asks you to tick the key points: your reasons overall, to the learner, in a few plain sentences: what the work did well and what it missed. Empty otherwise."),
   yours: costs.nullable().describe("The time and space cost of the learner's approach as you read it from their code; null when you cannot tell or the problem has no costs."),
   slower: z.boolean().describe("True only when speed is part of this problem's skill (the reference has costs) and the learner's approach has a worse time or space cost than the reference's, in a way the problem's intended approach is meant to avoid. False otherwise, always false when the problem has no costs, and false when you cannot tell."),
-  wentWrong: z
-    .string()
+  wentWrong: prose
     .default("")
     .describe("Only when you decide the learner's final answer is wrong and work was shown beside it: one to three plain sentences, to the learner. Name the first step in their shown work where it went wrong and what was wrong there, when you see one. When you see none, say plainly what is wrong with the answer itself (it was copied wrongly from the work, its form is not the one asked for). Never invent a mistake. Otherwise an empty string."),
   weak: z
     .array(
       z.object({
-        skill: text.describe("The key of a skill from the list of the subject's skills the request gives."),
+        skill: z.string().trim().min(1).describe("The key of a skill from the list of the subject's skills the request gives."),
         rung: z.number().int().min(1).describe("The rung of that skill's ladder whose demand the work failed to meet, as the list numbers them. Use 1 when the plain idea itself was wrong."),
         why: text.describe("One short sentence to the learner: how the work used this skill badly."),
       }),

@@ -1292,7 +1292,14 @@
 
 /* ---- Blocks ---- */
 
-/* A worked example: a numbered list, or titled steps ("Step 2: Solve it by hand"). */
+/* A worked example: titled steps under step headings, or cases under their names. Inside a case the case's name is the only
+   heading; its lines sit as close as a numbered list's items, and a step's label runs into its line in bold (withRunInLabel). */
+.case-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+}
+
 .example-block ol {
   display: flex;
   flex-direction: column;
@@ -1307,12 +1314,12 @@
   gap: 0.2em;
 }
 
-.panel .lesson-column h3.step-title {
+.panel .lesson-column .step-title {
   margin: 0.9em 0 0.3em;
   font: 600 1em / 1.3 var(--read-font);
 }
 
-.example-step:first-child h3.step-title {
+.example-step:first-child > .step-title {
   margin-top: 0.2em;
 }
 
@@ -1504,27 +1511,6 @@
   padding: 10px 14px;
   border-radius: var(--r-control);
   background: var(--well);
-}
-
-.item-whys {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.item-whys li.off .item-mark {
-  color: var(--miss);
-}
-
-.item-whys li.ok .item-mark {
-  color: var(--right);
-}
-
-.item-mark {
-  font-weight: 600;
 }
 
 .order-list {

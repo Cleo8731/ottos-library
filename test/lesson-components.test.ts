@@ -187,34 +187,72 @@ test("a pick that was not checked yet is the app's to keep: the lesson opened ag
   store.forgetLasting("lesson/7/" + pickQ.id);
 });
 
-test("a right pick shows the option's feedback at once, with the answer's source one click away", () => {
+test("a right pick shows the key's feedback at once, without its own opening verdict, with the answer's source one click away", () => {
   const html = render(Question, { question: pickQ, response: { kind: "pick", choice: optionId(true) }, onAnswer: noop, index });
-  assert.match(html, /Right\./);
-  assert.match(html, /the order is what lets you throw half away/);
+  assert.match(html, /<p class="verdict" role="status">Right\.<\/p>/);
+  assert.match(html, /<p>The order is what lets you throw half away/);
+  assert.doesNotMatch(html, /Right: the order/);
   assert.match(html, /Answer from .*\[1\]/);
 });
 
-test("a wrong pick refutes the choice, names the answer, and marks both; the explanation waits for \"I don't know\"", () => {
-  const html = render(Question, { question: pickQ, response: { kind: "pick", choice: optionId(false) }, onAnswer: noop, index });
-  assert.match(html, /Not quite\./);
-  assert.match(html, /The answer: /);
-  assert.match(html, /Your choice/);
-  assert.match(html, /choice-flag">The answer</);
-  assert.doesNotMatch(html, /must be sorted, because the middle item/);
-  const idk = render(Question, { question: pickQ, response: { kind: "idk" }, onAnswer: noop, index });
-  assert.match(idk, /No problem\. Here is the answer\./);
-  assert.match(idk, /The array must be sorted, because the middle item/);
+test("the verdict is taken off a right answer's feedback only when a verdict word and punctuation open it", async () => {
+  const { withoutVerdict } = await r.load<{ withoutVerdict: (text: string) => string }>("src/renderer/learn/QuestionBlock.tsx");
+  assert.equal(withoutVerdict("Right. 4 equations give 4 rows."), "4 equations give 4 rows.");
+  assert.equal(withoutVerdict("Right: the order matters."), "The order matters.");
+  assert.equal(withoutVerdict("**Correct!** It halves."), "It halves.");
+  assert.equal(withoutVerdict("Yes — each look halves it."), "Each look halves it.");
+  assert.equal(withoutVerdict("Right angles have 90 degrees."), "Right angles have 90 degrees.");
+  assert.equal(withoutVerdict("Yes."), "Yes.", "a verdict with nothing after it stays");
 });
 
-test("choose all that apply shows each item's why, marking what was right, missed or wrong", () => {
+test("a last wrong pick shows its feedback beside it, the answer marked in place and the explanation below; \"I don't know\" is not drawn as a miss", () => {
+  const options = (pickQ.body as Extract<Question["body"], { format: "pick" }>).options;
+  const wrong = options.find((o) => o.id === optionId(false)) as (typeof options)[number];
+  const html = render(Question, { question: pickQ, response: { kind: "pick", choice: wrong.id }, onAnswer: noop, index });
+  assert.match(html, /role-question missed/);
+  assert.match(html, /Not quite\./);
+  assert.match(html, /Your choice/);
+  assert.match(html, /choice-flag">The answer</);
+  assert.ok(html.includes(`<span class="choice-hint"><div class="lesson-prose inline"><p>${wrong.feedback}`), "the chosen option's feedback sits beside it");
+  assert.match(html, /class="explanation"><div class="lesson-prose"><p>The array must be sorted, because the middle item/);
+  assert.doesNotMatch(html, /The answer: /, "the key is marked in place, not copied below");
+  const idk = render(Question, { question: pickQ, response: { kind: "idk" }, onAnswer: noop, index });
+  assert.match(idk, /role-question revealed/);
+  assert.match(idk, /No problem\. Here is the answer\./);
+  assert.match(idk, /The array must be sorted, because the middle item/);
+  assert.doesNotMatch(idk, /choice-hint/, "no option was chosen, so none shows its feedback");
+});
+
+test("after a wrong try and then a right one, the wrong option's hint gives way to its feedback", () => {
+  const body = pickQ.body as Extract<Question["body"], { format: "pick" }>;
+  const question: Question = { ...pickQ, body: { ...body, options: body.options.map((o) => (o.right ? o : { ...o, hint: `Look again at ${o.text}.` })) } };
+  const wrong = body.options.find((o) => o.id === optionId(false)) as (typeof body.options)[number];
+  const trying = render(Question, { question, response: { kind: "pick", choice: wrong.id, later: [] }, onAnswer: noop, index });
+  assert.ok(trying.includes(`Look again at ${wrong.text}.`), "while tries are left, the hint");
+  assert.ok(!trying.includes(wrong.feedback));
+  const done = render(Question, { question, response: { kind: "pick", choice: wrong.id, later: [{ kind: "pick", choice: optionId(true) }] }, onAnswer: noop, index });
+  assert.match(done, /Right, on your second try\./);
+  assert.ok(done.includes(wrong.feedback), "once done, the feedback");
+  assert.ok(!done.includes(`Look again at ${wrong.text}.`));
+  assert.match(done, /The order is what lets you throw half away/);
+  assert.doesNotMatch(done, /class="explanation"/);
+});
+
+test("choose all that apply shows each item's why beside the item once done, marking what was missed or wrong, and lists nothing twice", () => {
   const items = (selectQ.body as Extract<Question["body"], { format: "select_all" }>).items;
   const wrong = items.find((i) => !i.in) as (typeof items)[number];
   const html = render(Question, { question: selectQ, response: { kind: "select_all", chosen: [wrong.id] }, onAnswer: noop, index });
   assert.match(html, /Not quite\./);
-  assert.match(html, /Wrong: it does not belong/);
-  assert.match(html, /Missed: it belongs/);
-  assert.match(html, /No: half is thrown away without being visited/);
+  assert.match(html, /choice-flag">Does not belong</);
+  assert.equal((html.match(/choice-flag">Missed</g) ?? []).length, 2);
+  assert.equal((html.match(/class="choice-hint"/g) ?? []).length, 3, "every item's why, in place");
+  for (const item of items) assert.equal(html.split(item.text).length - 1, 1, `${item.text} is drawn once`);
+  assert.doesNotMatch(html, /class="explanation"/);
   assert.equal((html.match(/type="checkbox"/g) ?? []).length, 3);
+  const idk = render(Question, { question: selectQ, response: { kind: "idk" }, onAnswer: noop, index });
+  assert.match(idk, /role-question revealed/);
+  assert.equal((idk.match(/choice-flag">Belongs</g) ?? []).length, 2, "after \"I don't know\" nothing was missed");
+  assert.match(idk, /class="explanation"><div class="lesson-prose"><p>Each step looks at the middle/);
 });
 
 test("put in order shows the steps with arrows while waiting, and the right order after a miss", () => {
@@ -228,6 +266,10 @@ test("put in order shows the steps with arrows while waiting, and the right orde
   const right = render(Question, { question: orderQ, response: { kind: "order", order: body.key }, onAnswer: noop, index });
   assert.match(right, /Right\./);
   assert.doesNotMatch(right, /The right order:/);
+  const idk = render(Question, { question: orderQ, response: { kind: "idk" }, onAnswer: noop, index });
+  assert.match(idk, /The right order:/);
+  assert.match(idk, /Look at the middle, compare, throw half away/, "the explanation");
+  assert.doesNotMatch(idk, /Look first, compare, then throw away/, "not the feedback for a wrong order");
 });
 
 test("the page stops at the first unanswered question; the rest appears once it is answered", () => {
@@ -285,6 +327,67 @@ test("an untitled step before titled ones gets no number, so the titles count fr
   assert.match(html, /Step 2: Count it/);
   assert.doesNotMatch(html, /Step 3/);
   assert.equal((html.match(/class="step-title"/g) ?? []).length, 2, "the untitled step has no title line");
+});
+
+test("case names have no number, a single untitled line stands alone and several make a list with citations in reading order", () => {
+  const own = { type: "note-text" as const, note: "cd-05" };
+  const claim = { type: "note" as const, refs: [{ note: "cd-05", claim: "c1" }] };
+  const cases: LessonBlock = {
+    kind: "example",
+    title: "Looking for 5",
+    cases: [
+      { name: "Sorted row", lines: [{ text: "Start in the middle.", source: own }] },
+      { name: "Unsorted row", lines: [{ text: "Sort the row.", source: claim }, { text: "Search it.", source: own }] },
+    ],
+  };
+  const index = buildCiteIndex({ blocks: [cases], citations: lesson.citations, noteTitles: { "cd-05": "Binary search" } });
+  assert.deepEqual(index.sources.map((s) => s.title), ["Your note: Binary search", "web-01"]);
+  const html = render(Example, { block: cases, index });
+  assert.match(html, /<h3 class="step-title">Sorted row<\/h3><div class="lesson-prose"><p>Start in the/);
+  assert.match(html, /<h3 class="step-title">Unsorted row<\/h3><ol><li>/);
+  assert.equal((html.match(/<li>/g) ?? []).length, 2);
+  assert.deepEqual(html.match(/>\[\d+\]<\/button>/g), [">[1]</button>", ">[2]</button>", ">[1]</button>"]);
+  assert.doesNotMatch(html, /Step \d/);
+});
+
+test("a lesson and its finished page show both shapes, restarting step titles inside each case", async () => {
+  const { KeptLessonPage } = await r.load<{ KeptLessonPage: ComponentType<Record<string, unknown>> }>("src/renderer/learn/KeptLessonPage.tsx");
+  const source = { type: "beyond" as const };
+  const mixed: Lesson = {
+    ...lesson,
+    blocks: [
+      block("text"),
+      block("example"),
+      {
+        kind: "example",
+        title: "Two targets",
+        cases: [
+          { name: "Find 4", lines: [{ title: "Compare", text: "The middle is 4.", source }] },
+          { name: "Find 6", lines: [{ text: "The row is 2, 4, 6.", source }, { title: "Keep the right half", text: "Only 6 is left.", source }, { title: "Check", text: "It matches.", source }] },
+        ],
+      },
+    ],
+  };
+  const view = { lesson: mixed, answers: {}, lessonId: null, changes: [], noteChanged: false, finishedAt: "", byline: { by: "unknown", at: null }, depth: null };
+  for (const html of [render(LessonBody, { lesson: mixed, answers: {}, onAnswer: noop }), render(KeptLessonPage, { name: "kept", view })]) {
+    assert.equal((html.match(/class="role-name">Example</g) ?? []).length, 2);
+    assert.match(html, /Finding 7 in a sorted row<\/span><\/p><ol><li>/);
+    assert.match(html, /<h3 class="step-title">Find 4<\/h3>.*Step 1: Compare/);
+    assert.match(html, /<h3 class="step-title">Find 6<\/h3>.*The row is 2, 4,.*Step 1: Keep the right half.*Step 2: Check/);
+    assert.doesNotMatch(html, /Step 3/);
+    // Inside a case the case's name is the only heading: a step's label runs into its line in bold.
+    assert.match(html, /<p><strong>Step 1: Keep the right half\.<\/strong> Only 6 is /);
+    assert.doesNotMatch(html, /<h4/);
+  }
+});
+
+test("a step's label in a case runs into its line, except before a line that opens with a block", async () => {
+  const { withRunInLabel } = await r.load<{ withRunInLabel: (label: string, text: string) => string }>("src/renderer/learn/blocks.tsx");
+  assert.equal(withRunInLabel("Step 1: Compare", "The middle is 4."), "**Step 1: Compare.** The middle is 4.");
+  assert.equal(withRunInLabel("Step 2: Why?", "Because."), "**Step 2: Why?** Because.");
+  for (const text of ["$$\nx = 1\n$$", "```python\nx = 1\n```", "| a | b |\n| - | - |", "- one\n- two", "1. one", "![A row](figure:f1)"]) {
+    assert.equal(withRunInLabel("Step 1: Set up", text), `**Step 1: Set up**\n\n${text}`);
+  }
 });
 
 test("a source excerpt is the quoted words, in italic, with the source's number in its label", () => {

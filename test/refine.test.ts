@@ -569,3 +569,14 @@ test("clearing the waiting files empties the list", async () => {
     f.dispose();
   }
 });
+
+test("a retyped section title keeps the learner's choice under the refined spelling", () => {
+  const before = planFor();
+  before.sections[0]!.title = "The river’s ﬂow";
+  const after = structuredClone(before);
+  after.sections[0]!.title = "The river's flow";
+  const edits = { ...noEdits(), studied: { "The river’s ﬂow": false } };
+  const carried = carriedEdits(edits, after, [], before);
+  assert.deepEqual(carried.studied, { "The river's flow": false });
+  assert.equal(carried.studiedConcepts, undefined);
+});

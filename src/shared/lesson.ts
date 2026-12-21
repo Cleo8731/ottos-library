@@ -36,8 +36,7 @@ export type LessonSource =
   | { type: "beyond" };
 
 /**
- * Characters of the saved source a citation keeps on each side of its quote. A side as long as this was cut short; a shorter one
- * reaches the start or end of the source.
+ * Characters taken from the saved source on each side of the quote, counted before display cleanup.
  */
 export const PASSAGE_CONTEXT = 360;
 
@@ -55,6 +54,9 @@ export interface QuoteCitation {
   /** The saved text just before and after the quote; empty when the saved source could not be read at that place. */
   before: string;
   after: string;
+  /** Whether the original continues beyond the context. Older citations use the lengths of the two sides. */
+  cutStart?: boolean;
+  cutEnd?: boolean;
   page?: number;
   /** The source's web address, for a page from the web; absent for the user's own files and in older lessons. */
   url?: string;
@@ -95,6 +97,38 @@ export interface Line {
   source: LessonSource;
   /** A short plain-text title for a step of a worked example, shown as "Step 2: <title>". */
   title?: string;
+}
+
+/**
+ * A worked example: one procedure (steps), separate named cases, or free text in whatever form suits it, with one source, as a text
+ * block has (the user, 2026-12-21: the shapes are there to use, never to force). The Teacher's lines have their sources checked before
+ * storage.
+ */
+export type ExampleBlock<L = Line, S = LessonSource> = { kind: "example"; title: string } & (
+  | { steps: L[]; cases?: never; text?: never; source?: never }
+  | { cases: { name: string; lines: L[] }[]; steps?: never; text?: never; source?: never }
+  | { text: string; source: S; steps?: never; cases?: never }
+);
+
+/** Free text read as one untitled line of its example. */
+type FreeLine<S> = { text: string; source: S; title?: never };
+
+/** The groups of lines in reading order. A procedure has one group with no name; free text is one group of one untitled line. */
+export function exampleSections<L, S>(block: ExampleBlock<L, S>): { name?: string; lines: (L | FreeLine<S>)[] }[] {
+  if (block.cases !== undefined) return block.cases;
+  if (block.steps !== undefined) return [{ lines: block.steps }];
+  return [{ lines: [{ text: block.text, source: block.source }] }];
+}
+
+export function exampleLines(block: ExampleBlock): Line[] {
+  return exampleSections(block).flatMap((s) => s.lines);
+}
+
+/** Only titled lines count when there are titles. A single untitled line stands on its own. */
+export function stepNumbers(lines: readonly Line[]): (number | null)[] {
+  const list = lines.length > 1 && lines.every((line) => line.title === undefined);
+  let n = 0;
+  return lines.map((line) => (list || line.title !== undefined ? ++n : null));
 }
 
 /**
@@ -235,7 +269,7 @@ export type LessonBlock =
    * inside a part and is not a landmark. It carries no source.
    */
   | { kind: "heading"; text: string; level?: 1 | 2 }
-  | { kind: "example"; title: string; steps: Line[] }
+  | ExampleBlock
   /** Predict (or compare, or write), then reveal the answer; not graded. */
   | { kind: "reveal"; prompt: string; answer: Line }
   | { kind: "question"; question: Question }

@@ -19,6 +19,7 @@ import { sourcePath, sourcesDirPath } from "../notes/paths.ts";
 import type { SourceKind } from "../../shared/notes.ts";
 import type { ImageFile } from "../calls/call-types.ts";
 import type { SourcePicture } from "./pictures.ts";
+import { cleanText } from "../../shared/locate-quote.ts";
 import { normaliseSpace } from "./quote.ts";
 
 export interface SourceRecord {
@@ -160,7 +161,11 @@ export class SourceStore {
     try {
       const path = join(this.folderOf(id), RECORD_FILE);
       const record = this.records.get(path, () => JSON.parse(readFileSync(path, "utf8")) as SourceRecord);
-      return subject === undefined || record.subjects.includes(subject) ? structuredClone(record) : null;
+      if (subject !== undefined && !record.subjects.includes(subject)) return null;
+      const copy = structuredClone(record);
+      copy.title = cleanText(copy.title);
+      copy.short = cleanText(copy.short);
+      return copy;
     } catch {
       return null;
     }
@@ -230,12 +235,12 @@ export class SourceStore {
     const pictures = (source.pictures ?? []).map((p) => ({ number: p.number, file: `${p.number}.${p.image.mediaType === "image/png" ? "png" : "jpg"}`, width: p.width, height: p.height }));
     const record: SourceRecord = {
       id,
-      short: source.short,
+      short: cleanText(source.short),
       kind,
       url: source.url,
       ...(source.fileName === undefined ? {} : { fileName: source.fileName }),
       ...(source.path === undefined ? {} : { path: source.path }),
-      title: source.title,
+      title: cleanText(source.title),
       takenAt: timestamp(this.clock()),
       subjects: [source.subject],
       textHash,

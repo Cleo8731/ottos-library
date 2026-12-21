@@ -4,7 +4,7 @@
 // Any hint marks the attempt as assisted. Both follow the user's press and run past the usage stop (PD-33).
 import * as z from "zod/v4";
 import { runModelCall, type CallDeps } from "../calls/call.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
@@ -28,7 +28,7 @@ export interface DoingDeps {
 /** What a call needs of its deps. */
 export const callDeps = (deps: DoingDeps): CallDeps => ({ ...deps.call, db: deps.db, ...(deps.clock === undefined ? {} : { clock: deps.clock }), ...(deps.usage === undefined ? {} : { usage: deps.usage }) });
 
-const text = z.string().trim().min(1);
+const text = prose.trim().min(1);
 
 export const hintSchema = z.object({
   hint: text.describe("The hint, in plain words and Markdown. For a hint aimed at where the learner is stuck, it speaks to what they wrote. For a first nudge, it says what to notice. Never the method, the method's name, the code or the answer."),

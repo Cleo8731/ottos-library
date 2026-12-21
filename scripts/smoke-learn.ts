@@ -9,7 +9,7 @@ import { openStudyDb } from "../src/core/db.ts";
 import { NoteStore } from "../src/core/notes/store.ts";
 import { LessonService } from "../src/core/teach/lessons.ts";
 import { STUDY_DIR_ENV, studyDirPath } from "../src/core/study-folder.ts";
-import type { LessonSource } from "../src/shared/lesson.ts";
+import { exampleSections, stepNumbers, type LessonSource } from "../src/shared/lesson.ts";
 
 if ((process.env[STUDY_DIR_ENV] ?? "").trim() === "") {
   console.error(`Set ${STUDY_DIR_ENV} to a seeded study folder. This script never uses the default study folder.`);
@@ -39,8 +39,18 @@ if (!result.ok) {
     const head = `[${i}] ${b.kind.toUpperCase()}`;
     if (b.kind === "heading") console.log(`${head}: ${b.text}\n`);
     else if (b.kind === "text") console.log(`${head}${b.role === undefined ? "" : ` (${b.role})`}  <${source(b.source)}>\n${b.text}\n`);
-    else if (b.kind === "example") console.log(`${head}: ${b.title}\n${b.steps.map((s, n) => `  ${n + 1}. ${s.text}  <${source(s.source)}>`).join("\n")}\n`);
-    else if (b.kind === "reveal") console.log(`${head}\n  PROMPT: ${b.prompt}\n  ANSWER: ${b.answer.text}  <${source(b.answer.source)}>\n`);
+    else if (b.kind === "example") {
+      console.log(`${head}: ${b.title}`);
+      for (const { name, lines } of exampleSections(b)) {
+        if (name !== undefined) console.log(`  ${name}`);
+        const numbers = stepNumbers(lines);
+        lines.forEach((s, n) => {
+          const number = numbers[n] === null ? "" : `${numbers[n]}. `;
+          console.log(`  ${number}${s.title === undefined ? "" : `${s.title}: `}${s.text}  <${source(s.source)}>`);
+        });
+      }
+      console.log();
+    } else if (b.kind === "reveal") console.log(`${head}\n  PROMPT: ${b.prompt}\n  ANSWER: ${b.answer.text}  <${source(b.answer.source)}>\n`);
     else if (b.kind === "excerpt") console.log(`${head}  ${b.ref.note}#${b.ref.claim}\n`);
     else {
       const q = b.question;

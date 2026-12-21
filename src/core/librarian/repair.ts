@@ -2,6 +2,7 @@
 // cannot establish reuse or a prerequisite.
 import type { CallResult } from "../calls/call.ts";
 import type { CoursePlan, PlanAddition, PlanConcept, PlanPassage, PlanRepairs, PlanSection } from "../../shared/courses.ts";
+import { copyKey } from "../../shared/locate-quote.ts";
 import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
 import { conceptsOf, dependencyLoop, planProblems, type PlanCheckContext } from "./plan.ts";
 
@@ -23,7 +24,7 @@ export class RepairLog {
 }
 
 const everything = (plan: CoursePlan): PlanConcept[] => [...conceptsOf(plan), ...(plan.additions ?? [])];
-const norm = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
+const norm = (s: string): string => copyKey(s).toLowerCase();
 const quote = (s: string): string => `"${s}"`;
 const list = (items: readonly string[]): string => items.map(quote).join(", ");
 
@@ -136,8 +137,8 @@ function fixKeys(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): void 
       first.set(c.key, c);
     } else if (earlier !== undefined && norm(earlier.title) === norm(c.title) && norm(earlier.idea) === norm(c.idea) && earlier.existingNote === c.existingNote && earlier.splitFrom === c.splitFrom) {
       // The same concept twice: keep the first, with the second's passages and prerequisites too.
-      const seen = new Set(earlier.passages.map((p) => `${p.source}|${p.startsWith}`));
-      earlier.passages.push(...c.passages.filter((p: PlanPassage) => !seen.has(`${p.source}|${p.startsWith}`)));
+      const seen = new Set(earlier.passages.map((p) => `${p.source}|${copyKey(p.startsWith)}`));
+      earlier.passages.push(...c.passages.filter((p: PlanPassage) => !seen.has(`${p.source}|${copyKey(p.startsWith)}`)));
       earlier.prerequisites = [...new Set([...earlier.prerequisites, ...c.prerequisites.filter((p) => p !== earlier.key)])];
       gone.add(c);
       log.say(`The plan listed ${quote(c.title)} twice, under the same key. The app joined the two into one.`, earlier.key);

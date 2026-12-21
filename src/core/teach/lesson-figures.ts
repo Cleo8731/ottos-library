@@ -1,12 +1,12 @@
 // A lesson's figures (the user, 2026-12-13): where in a lesson a figure's line may stand, and the lesson as the figure writer
 // reads it. The Teacher asks for a figure as every writer does (figures/asks.ts); the lesson is kept first and its figures
 // are drawn afterwards, so a lesson can be read while a figure is missing.
-import type { Lesson } from "../../shared/lesson.ts";
+import { exampleSections, stepNumbers, type Lesson } from "../../shared/lesson.ts";
 import { textsIn, type NoFigureField } from "../figures/asks.ts";
 import type { TeacherLesson } from "./lesson-shape.ts";
 
 /**
- * The pieces of a lesson where a figure's line may stand (a text block's text, an example step's text, a reveal's prompt and
+ * The pieces of a lesson where a figure's line may stand (a text block's text, a step or case line's text, a reveal's prompt and
  * answer, a question's stem), in the lesson's order, and the pieces where it may not.
  */
 export function lessonFigurePlaces(blocks: TeacherLesson["blocks"]): { parts: string[]; elsewhere: NoFigureField[] } {
@@ -22,9 +22,12 @@ export function lessonFigurePlaces(blocks: TeacherLesson["blocks"]): { parts: st
       no("a title", b.title);
     } else if (b.kind === "example") {
       no("a title", b.title);
-      for (const s of b.steps) {
-        parts.push(s.text);
-        no("a title", s.title);
+      for (const { name, lines } of exampleSections(b)) {
+        no("a case name", name);
+        for (const s of lines) {
+          parts.push(s.text);
+          no("a title", s.title);
+        }
       }
     } else if (b.kind === "reveal") parts.push(b.prompt, b.answer.text);
     else if (b.kind === "question") {
@@ -45,8 +48,17 @@ export function lessonFigureText(lesson: Lesson): string {
   for (const b of lesson.blocks) {
     if (b.kind === "heading") out.push(`${b.level === 2 ? "###" : "##"} ${b.text}`);
     else if (b.kind === "text") out.push(b.text);
-    else if (b.kind === "example") out.push(`Worked example: ${b.title}`, ...b.steps.map((s, i) => `Step ${i + 1}${s.title === undefined ? "" : ` (${s.title})`}:\n\n${s.text}`));
-    else if (b.kind === "reveal") out.push(`Predict first:\n\n${b.prompt}`, `Shown after the learner answers:\n\n${b.answer.text}`);
+    else if (b.kind === "example") {
+      out.push(`Worked example: ${b.title}`);
+      for (const { name, lines } of exampleSections(b)) {
+        if (name !== undefined) out.push(`Case: ${name}`);
+        const numbers = stepNumbers(lines);
+        lines.forEach((s, i) => {
+          if (numbers[i] !== null) out.push(`Step ${numbers[i]}${s.title === undefined ? "" : ` (${s.title})`}:`);
+          out.push(s.text);
+        });
+      }
+    } else if (b.kind === "reveal") out.push(`Predict first:\n\n${b.prompt}`, `Shown after the learner answers:\n\n${b.answer.text}`);
     else if (b.kind === "question") out.push(`Practice question:\n\n${b.question.stem}`, `Shown after the learner answers:\n\n${b.question.explanation}`);
   }
   return out.join("\n\n");

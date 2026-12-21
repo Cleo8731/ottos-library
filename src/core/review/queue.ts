@@ -20,14 +20,14 @@ import { logEvent } from "../events.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { studyDayOf } from "../study-day.ts";
 import type { Response } from "../../shared/lesson.ts";
-import type { PastAssessment, PastQuestion, WrittenReviewQuestion } from "../../shared/review.ts";
+import type { PastAssessment, PastQuestion } from "../../shared/review.ts";
 import { lastAnswerId } from "./history.ts";
 import { pendingKeyMistake } from "./key-wrong.ts";
 import { missingQuestions, outOfDateQuestions, type OutOfDate } from "./freshness.ts";
 import { describePastQuestion } from "./past.ts";
 import { latestAssessment } from "./probe.ts";
 import { questionFailures } from "./plan.ts";
-import { currentReviewQuestion } from "./question-store.ts";
+import { currentReviewQuestion, readWrittenQuestion } from "./question-store.ts";
 import { writeAndKeepQuestion } from "./question-service.ts";
 import type { TextFigures } from "../figures/figures.ts";
 import { loadScheduleContext, schedulesOf } from "./schedule.ts";
@@ -61,7 +61,7 @@ export function recentQuestions(db: StudyDb, noteId: string, count = HISTORY_LEN
     )
     .all(noteId, count) as { study_day: string; outcome: string; response: string | null; question: string }[];
   return rows.map((r) => {
-    const written = JSON.parse(r.question) as WrittenReviewQuestion;
+    const written = readWrittenQuestion(r.question);
     const response = r.response === null ? (r.outcome === "idk" ? ({ kind: "idk" } as Response) : undefined) : (JSON.parse(r.response) as Response);
     return describePastQuestion(written.question, response, r.study_day);
   });

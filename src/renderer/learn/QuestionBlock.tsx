@@ -48,8 +48,15 @@ export function QuestionBlockView({ question, response, onAnswer, index, number,
   const seen = triedSoFar(question, tries);
   const form = { question, tries, seen, several: response?.later !== undefined, open, onTry, name };
   const body = question.body;
+  // Once the question is done, each piece the writer wrote has one place (the user, 2026-12-21): a wrong option the learner tried
+  // shows its feedback beside it, a choose-all item its why beside it; under the verdict comes the key's feedback after a right answer,
+  // the order question's own feedback after a wrong order, and the explanation (the answer and the short way to it) when the learner
+  // ended without the answer: after "I don't know", and after a last wrong pick. "I don't know" is not a miss, so the box takes a
+  // neutral look ("revealed"); it still counts as not right everywhere else.
+  const explained = graded !== undefined && (graded.idk || (body.format === "pick" && !graded.correct));
+  const look = graded === undefined ? "open" : graded.correct ? "right" : graded.idk ? "revealed" : "missed";
   return (
-    <section className={`lesson-block question-block role-block role-question ${graded === undefined ? "open" : graded.correct ? "right" : "missed"}`} data-question={question.id} aria-label="Question">
+    <section className={`lesson-block question-block role-block role-question ${look}`} data-question={question.id} aria-label="Question">
       <BoxLabel label={number === undefined || total === undefined ? "Question" : `Question ${number} of ${total}`} />
       <LessonMarkdown text={question.stem} />
       {body.format === "pick" && <PickForm {...form} body={body} />}
@@ -59,11 +66,10 @@ export function QuestionBlockView({ question, response, onAnswer, index, number,
       {graded !== undefined && last !== undefined && (
         <div className="question-after">
           <Verdict correct={graded.correct} idk={graded.idk} onTry={tries.length} />
-          {body.format === "pick" && <PickFeedback body={body} response={last} correct={graded.correct} />}
-          {body.format === "select_all" && <SelectFeedback body={body} response={last} tickedEarlier={seen.ruledOut} />}
-          {body.format === "order" && <OrderFeedback body={body} correct={graded.correct} />}
-          {body.format === "match" && <MatchFeedback body={body} correct={graded.correct} />}
-          {graded.idk && (
+          {body.format === "pick" && graded.correct && <PickFeedback body={body} />}
+          {body.format === "order" && <OrderFeedback body={body} correct={graded.correct} idk={graded.idk} />}
+          {body.format === "match" && !graded.idk && <LessonMarkdown text={graded.correct ? withoutVerdict(body.feedback.right) : body.feedback.wrong} />}
+          {explained && (
             <div className="explanation">
               <LessonMarkdown text={question.explanation} />
             </div>
@@ -73,6 +79,17 @@ export function QuestionBlockView({ question, response, onAnswer, index, number,
       )}
     </section>
   );
+}
+
+/**
+ * Feedback for a right answer with its own opening verdict taken off ("Right. 4 equations give 4 rows" is "4 equations give 4
+ * rows"), since the line above it already says "Right." (the user, 2026-12-21). Only a verdict word followed by punctuation or a
+ * dash is taken, so "Right angles …" stays; a small letter left at the start is made a capital.
+ */
+export function withoutVerdict(feedback: string): string {
+  const rest = feedback.replace(/^\s*(\*\*)?(right|correct|yes|exactly)(\*\*)?\s*([.!:,;]|\s[—–-])(\*\*)?\s*/i, "");
+  if (rest === feedback || rest === "") return feedback;
+  return rest[0]!.toUpperCase() + rest.slice(1);
 }
 
 const TRY_WORDS = ["first", "second", "third", "fourth", "fifth"];
@@ -167,15 +184,17 @@ function PickForm({ question, body, tries, seen, several, open, onTry, name }: F
         const out = seen.ruledOut.has(o.id);
         const state = open ? (out ? "wrong" : "") : o.right ? "key" : out || o.id === chosen ? "wrong" : "";
         const usable = open && !out;
-        // Once the question is done, the option of the last try has its feedback below, so its hint is not shown as well.
+        // While tries are left, a crossed-out option shows its hint; once the question is done, each wrong option the learner tried
+        // shows its feedback in the hint's place, and the options they never chose show nothing more.
+        const beside = open ? (out ? o.hint : undefined) : !o.right && (out || o.id === chosen) ? o.feedback : undefined;
         return (
           <label key={o.id} className={`choice ${state} ${o.id === chosen ? "chosen" : ""}`}>
             <input type="radio" name={`pick-${question.id}`} checked={o.id === chosen} disabled={!usable} aria-keyshortcuts={usable && i < MOST_NUMBERED ? shortcutOf(String(i + 1)) : undefined} onChange={() => setPicked(o.id)} />
             <span className="choice-text">
               <LessonMarkdown text={o.text} inline />
-              {out && o.hint !== undefined && (open || o.id !== chosen) && (
+              {beside !== undefined && (
                 <span className="choice-hint">
-                  <LessonMarkdown text={o.hint} inline />
+                  <LessonMarkdown text={beside} inline />
                 </span>
               )}
             </span>
@@ -191,19 +210,10 @@ function PickForm({ question, body, tries, seen, several, open, onTry, name }: F
   );
 }
 
-function PickFeedback({ body, response, correct }: { body: Body<"pick">; response: Response; correct: boolean }) {
-  const picked = response.kind === "pick" ? body.options.find((o) => o.id === response.choice) : undefined;
+/** Under a right pick: the key's feedback, what decides it. A miss shows the explanation instead, and the key is marked in place. */
+function PickFeedback({ body }: { body: Body<"pick"> }) {
   const key = body.options.find((o) => o.right);
-  return (
-    <>
-      {picked !== undefined && <LessonMarkdown text={picked.feedback} />}
-      {!correct && key !== undefined && (
-        <p className="the-answer">
-          The answer: <LessonMarkdown text={key.text} inline />
-        </p>
-      )}
-    </>
-  );
+  return key === undefined ? null : <LessonMarkdown text={withoutVerdict(key.feedback)} />;
 }
 
 // ---- Choose all that apply ---------------------------------------------------------------
@@ -214,6 +224,7 @@ function SelectForm({ question, body, tries, seen, open, onTry, name }: FormProp
   const fixed = (id: string): boolean => seen.ruledOut.has(id) || seen.belong.has(id);
   // While the question is open, the ticks are the items known to belong and the user's own, never a crossed-out one.
   const ticks: ReadonlySet<string> = open ? new Set([...seen.belong, ...[...own].filter((id) => !fixed(id))]) : new Set(last?.kind === "select_all" ? last.chosen : []);
+  const gaveUp = !open && last?.kind === "idk";
   const given: Response = { kind: "select_all", chosen: [...ticks] };
   const canCheck = ticks.size > 0 && !tries.some((t) => sameResponse(t, given));
   const check = (): void => {
@@ -243,18 +254,20 @@ function SelectForm({ question, body, tries, seen, open, onTry, name }: FormProp
         const out = seen.ruledOut.has(item.id);
         const state = open ? (out ? "wrong" : seen.belong.has(item.id) ? "key" : "") : item.in ? "key" : out || ticks.has(item.id) ? "wrong" : "";
         const usable = open && !fixed(item.id);
+        // Once the question is done every item shows its why in place, and an item that belongs but was left unticked says so.
+        const missed = !open && item.in && !ticks.has(item.id) && !gaveUp;
         return (
           <label key={item.id} className={`choice ${state} ${ticks.has(item.id) ? "chosen" : ""}`}>
             <input type="checkbox" checked={ticks.has(item.id)} disabled={!usable} aria-keyshortcuts={usable && i < MOST_NUMBERED ? shortcutOf(String(i + 1)) : undefined} onChange={() => toggle(item.id)} />
             <span className="choice-text">
               <LessonMarkdown text={item.text} inline />
-              {open && out && (
+              {(!open || out) && (
                 <span className="choice-hint">
                   <LessonMarkdown text={item.why} inline />
                 </span>
               )}
             </span>
-            {state === "key" && <span className="choice-flag">Belongs</span>}
+            {state === "key" && <span className="choice-flag">{missed ? "Missed" : "Belongs"}</span>}
             {state === "wrong" && <span className="choice-flag">Does not belong</span>}
             {usable && i < MOST_NUMBERED && <KeyChip keys={String(i + 1)} />}
           </label>
@@ -272,44 +285,6 @@ function withFlipped(set: ReadonlySet<string>, id: string): ReadonlySet<string> 
   if (next.has(id)) next.delete(id);
   else next.add(id);
   return next;
-}
-
-/**
- * Each item's mark and why, read from the last try. An item ticked on an earlier try that does not belong is marked as such,
- * as the box above it is, though the last try left it out.
- */
-function SelectFeedback({ body, response, tickedEarlier }: { body: Body<"select_all">; response: Response; tickedEarlier: ReadonlySet<string> }) {
-  const chosen = new Set(response.kind === "select_all" ? response.chosen : []);
-  const gaveUp = response.kind === "idk";
-  return (
-    <ul className="item-whys">
-      {body.items.map((item) => {
-        const picked = chosen.has(item.id);
-        const earlier = tickedEarlier.has(item.id) && !picked;
-        const mark = earlier
-          ? "Ticked earlier: it does not belong"
-          : gaveUp
-            ? item.in
-              ? "It belongs"
-              : "It does not belong"
-            : item.in
-              ? picked
-                ? "Right: it belongs"
-                : "Missed: it belongs"
-              : picked
-                ? "Wrong: it does not belong"
-                : "Rightly left out";
-        return (
-          <li key={item.id} className={!earlier && (gaveUp || item.in === picked) ? "ok" : "off"}>
-            <strong>
-              <LessonMarkdown text={item.text} inline />
-            </strong>
-            <span className="item-mark"> — {mark}.</span> <LessonMarkdown text={item.why} inline />
-          </li>
-        );
-      })}
-    </ul>
-  );
 }
 
 // ---- Put in order ---------------------------------------------------------------------------
@@ -337,11 +312,12 @@ function OrderForm({ body, tries, open, onTry, name }: FormProps<"order">) {
   );
 }
 
-function OrderFeedback({ body, correct }: { body: Body<"order">; correct: boolean }) {
+/** Under an order question: its right-order feedback, or after a wrong order its wrong-order feedback and the right order; after "I don't know" only the right order, as the explanation follows. */
+function OrderFeedback({ body, correct, idk }: { body: Body<"order">; correct: boolean; idk: boolean }) {
   const text = (id: string): string => body.pieces.find((p) => p.id === id)?.text ?? id;
   return (
     <>
-      <LessonMarkdown text={correct ? body.feedback.right : body.feedback.wrong} />
+      {!idk && <LessonMarkdown text={correct ? withoutVerdict(body.feedback.right) : body.feedback.wrong} />}
       {!correct && (
         <div className="right-order">
           <p className="the-answer">The right order:</p>
@@ -394,8 +370,4 @@ function MatchAnswer({ body, response }: { body: Body<"match">; response: Respon
       })}
     </ul>
   );
-}
-
-function MatchFeedback({ body, correct }: { body: Body<"match">; correct: boolean }) {
-  return <LessonMarkdown text={correct ? body.feedback.right : body.feedback.wrong} />;
 }

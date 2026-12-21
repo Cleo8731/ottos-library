@@ -546,6 +546,16 @@ test("Describe it's checks: every ticked id must exist in the course plan, and e
   // The ticks an answer comes to read the way the boxes do: every concept named makes the section whole.
   assert.deepEqual(scopeOfAnswer(answer({ concepts: ["d", "e"] }), sections), { kind: "part", sections: ["Patterns"], ticked: [], unticked: [] });
 });
+test("a copied title resolves to the plan's actual tick and never picks between look-alikes", () => {
+  const [first, second] = courseSectionsOf();
+  const sections = [{ ...first!, title: "The river’s ﬂow" }, second!];
+  const answer = { summary: "A topic sheet.", sections: ["The river's flow"], concepts: [], leftOut: [], notInCourse: [] };
+  assert.deepEqual(scopeReadProblems(answer, sections), []);
+  assert.deepEqual(scopeOfAnswer(answer, sections).sections, ["The river’s ﬂow"]);
+  const ambiguous = [...sections, { ...second!, title: "The river’s flow" }];
+  assert.match(scopeReadProblems(answer, ambiguous).join(), /not a section/);
+});
+
 function courseSectionsOf(): ScopeSection[] {
   return SECTIONS;
 }

@@ -8,7 +8,7 @@
 // (step 1c). A bank problem with no solution gets a reference the writer writes, marked as the app's own (P-9).
 import * as z from "zod/v4";
 import { runModelCall, type CallDeps, type CallOutcome } from "../calls/call.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import type { Outage } from "../calls/outage.ts";
 import { systemClock, type Clock } from "../clock.ts";
 import { declaredTests } from "../containers/code-tests.ts";
@@ -27,6 +27,7 @@ import type { PageDeps } from "../sources/page.ts";
 import type { PastAssessment, WriterNote } from "../../shared/review.ts";
 import type { ItemSpec } from "../../shared/practice.ts";
 import { groundedEditor, keyAnswer, onlyFormula, splitQuantity, type StructuredEditor } from "../../shared/answer-record.ts";
+import { copyKey, locateQuote } from "../../shared/locate-quote.ts";
 import { onlyMatrixCells } from "../../shared/final-answer.ts";
 import { SYMBOL_GROUP_NAMES } from "../../shared/symbols.ts";
 import { partSetList } from "../parts/store.ts";
@@ -55,7 +56,7 @@ import { figureMarks } from "../../shared/figures.ts";
 
 // No field has a longest length and no list a largest size: how long an item is and how many key points it has are the writer's to
 // decide (the user, 2026-11-27: no limit on what the user gets).
-const text = z.string().trim().min(1);
+const text = prose.trim().min(1);
 /** A file's text, kept exactly as given (a test program or a solution is run as written, so its spaces are not trimmed). */
 const fileText = z.string().refine((s) => s.trim() !== "", "must not be empty");
 
@@ -105,7 +106,7 @@ const answerEditorSchema = z
         columns: z.number().int().min(1).nullable().describe("The columns, only when the statement states the size. Otherwise null: the learner sets them."),
         divider: z.number().int().min(1).nullable().describe("For a matrix the statement gives with a dividing line: the column the line stands after. Otherwise null: the learner may draw one."),
         headings: z.array(text).min(1).nullable().describe("For a table: its column headings, only when the statement gives them, as it writes them. Otherwise null."),
-        given: z.array(z.array(z.string())).min(1).nullable().describe("The cells of a matrix or table the statement gives to complete, row by row (a table's headings not included), with \"\" for each cell the learner fills. Otherwise null."),
+        given: z.array(z.array(prose)).min(1).nullable().describe("The cells of a matrix or table the statement gives to complete, row by row (a table's headings not included), with \"\" for each cell the learner fills. Otherwise null."),
       })
       .describe("A matrix or a table of cells."),
   ])
@@ -186,18 +187,18 @@ export const itemOutputSchema = z.object({
   basis: z.enum(WRITER_BASES).describe("What the key rests on: source_solution (the solution the source gave for the problem served as itself), code_run (a value you worked out with run_code in this call, printed as the last line of a run that finished cleanly), tests_passed (the code box's reference solution passed every declared test when you ran exactly these files with run_tests), outside_site (the outside site's own judge checks the work; the item has no key of its own), writer_answer (your own working; it will be shown as 'the writer's answer, not checked'), key_points (open work: the key points are the key)."),
   code: z
     .object({
-      language: text.describe("The code box's language, by its id."),
+      language: z.string().trim().min(1).describe("The code box's language, by its id."),
       testProgram: fileText.describe("The whole test program. It loads the user's file, runs the tests and prints one marked line for each test, as the rules for the code box say. It prints nothing else of its own."),
       solution: fileText.describe("The reference solution as the user's file: the whole file, the code that passes every test. It is never shown to the user while they work."),
       starter: z.string().nullable().describe("The file the user's editor opens with: the signature and a stub with the work left to do, or null for an empty file. It is not the solution."),
       exampleTests: z.array(text).min(1).describe("The example tests, which the user sees and may Run: each as one short line with the call and what it should give. They are e1, e2, ... in this order, and the test program must report each by that id."),
       hiddenTests: z.array(text).describe("The hidden tests, which only Submit runs: the kind of case each checks, one short line each (for example 'a list with one item', 'a large input that only the intended approach finishes in time'). They are h1, h2, ... in this order. The user is told this line when the test fails, never its input, so do not put the input in it."),
-      dataFiles: z.array(z.object({ name: text, content: z.string() })).describe("Small data files the code reads (a CSV file, for example), each with its name and contents; an empty list when there are none."),
+      dataFiles: z.array(z.object({ name: z.string().trim().min(1), content: z.string() })).describe("Small data files the code reads (a CSV file, for example), each with its name and contents; an empty list when there are none."),
     })
     .nullable()
     .describe("For an item done in the code box: its parts. Otherwise null."),
   alsoUses: z
-    .array(text)
+    .array(z.string().trim().min(1))
     .nullable()
     .optional()
     .describe("For a mixed problem you write: the keys of the other skills its answer needs, each one from the list of skills the learner has started. Otherwise null."),
@@ -315,8 +316,7 @@ export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[
     problems.push(`statement: the problem is at ${ctx.readFrom}. Read that page with read_page in this call, check its title, examples and constraints, and give the statement as the page gives it; never write an outside problem from memory.`);
   }
   if (writesOwn(ctx)) {
-    const squash = (s: string): string => s.replace(/\s+/g, " ").trim();
-    if ((ctx.earlier ?? []).some((e) => squash(e) === squash(out.statement))) {
+    if ((ctx.earlier ?? []).some((e) => copyKey(e) === copyKey(out.statement))) {
       problems.push("statement: it repeats, word for word, a problem it varies, replaces or is modelled on. Keep the idea and the kind of work, give the learner new givens or a new setting, and work out the answer for them.");
     }
   }
@@ -426,8 +426,7 @@ function numbersIn(text: string): number[] {
 
 /** Table fences and LaTeX layout commands are part of the notation, not words of the answer. */
 function answerWords(text: string): string[] {
-  return text
-    .normalize()
+  return copyKey(text)
     .toLowerCase()
     .replace(/```table|\\(?:begin|end)\{[^{}]*\}|\\(?:[dt]?frac|left|right|text|mathrm)\b/g, " ")
     .match(/\p{L}[\p{L}\p{M}]*/gu) ?? [];
@@ -542,13 +541,13 @@ function editorProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   if (editor === null || editor.kind === "text") return [];
   if (!asksFinal(ctx.spec)) return ["answerEditor: this item asks for no final answer, so answerEditor must be null."];
   const problems: string[] = [];
-  const statement = out.statement;
-  const named = (word: string): boolean => statement.toLowerCase().includes(word.trim().toLowerCase());
+  const statement = ctx.savedStatement ?? out.statement;
+  const named = (word: string): boolean => locateQuote(statement.toLowerCase(), word.toLowerCase()) !== null;
   const kind = out.answerKind?.kind ?? null;
   if (editor.kind === "number") {
     const unit = (editor.givenUnit ?? "").trim();
     if (editor.unit === "given" && unit === "") problems.push("answerEditor.givenUnit: with unit given, write the unit the statement states.");
-    else if (editor.unit === "given" && !statement.includes(unit)) problems.push(`answerEditor.givenUnit: "${unit}" is not in the statement. A given unit is one the statement states, written as it writes it; when the learner must give the unit, use unit learner.`);
+    else if (editor.unit === "given" && locateQuote(statement, unit) === null) problems.push(`answerEditor.givenUnit: "${unit}" is not in the statement. A given unit is one the statement states, written as it writes it; when the learner must give the unit, use unit learner.`);
     if (editor.unit !== "given" && editor.givenUnit !== null) problems.push("answerEditor.givenUnit: only for unit given; otherwise null.");
     const kinds = editor.unit === "none" ? ["number"] : editor.unit === "learner" ? ["quantity"] : ["number", "quantity"];
     if (kind !== null && !kinds.includes(kind)) problems.push(`answerKind: a number box with unit ${editor.unit} holds ${editor.unit === "learner" ? "a quantity" : "a number"}, so its kind is ${kinds.join(" or ")}.`);

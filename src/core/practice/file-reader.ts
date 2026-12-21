@@ -2,7 +2,7 @@
 // past exams make ten small calls and not one large one. The call is given the file's saved text (a scan was already written out by
 // the PDF reader when the file was taken in) with its page marks, and answers with every problem: its words exactly as the file has them,
 // its solution when the file holds one, the skills it uses, a difficulty guess, and whether it needs a figure. Code checks that each
-// statement and each solution is in the file word for word (only runs of white space may differ), works out the page itself, and the
+// statement and each solution is in the file word for word (allowing for typography), works out the page itself, and the
 // caller keeps a picture of the page for a problem that needs a figure.
 //
 // A long file (a book with exercises) is read in parts, one call for each (partsOf), so no call is asked to copy out a whole book.
@@ -13,10 +13,10 @@
 // says which problem each answers. A match the model is not sure of is not made: the user is asked.
 import * as z from "zod/v4";
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import type { LearnerSubject } from "../learner.ts";
 import { PAGE_BREAK, pageAt } from "../sources/pdf.ts";
-import { locateQuote, normaliseSpace } from "../sources/quote.ts";
+import { cleanText, copyKey, locateQuote, quoteLookup } from "../../shared/locate-quote.ts";
 import type { FileRef } from "../../shared/practice.ts";
 import type { FileProblem, KeptSolution } from "./files-store.ts";
 import { whereInFile } from "./files-store.ts";
@@ -28,11 +28,11 @@ const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // user, 2026-11-27: no limit on what the user gets; PD-16).
 const problemSchema = z.object({
   key: z.string().regex(KEY, "a key is lowercase words joined by dashes, such as exam-2-q4").describe("A short name for the problem, such as exam-2-q4. Lowercase words joined by dashes."),
-  label: z.string().nullable().describe("The problem's own number or name in the file, such as 'Question 4(b)' or 'Exercise 7'; null when it has none."),
-  title: z.string().min(2).describe("A short title for lists, such as 'Balancing a combustion equation'."),
-  statement: z.string().min(1).describe("The problem exactly as the file words it: every word, number and symbol, with its parts (a), (b) together. Copy it; never reword, shorten or correct it. Do not copy the '=== Page N ===' lines."),
-  solution: z.string().nullable().describe("The file's own solution for this problem (an answer, a worked solution or a marking scheme entry), copied exactly as the file words it. null when the file has none. Never write a solution yourself."),
-  summary: z.string().min(8).describe("What it asks, in one plain line."),
+  label: prose.nullable().describe("The problem's own number or name in the file, such as 'Question 4(b)' or 'Exercise 7'; null when it has none."),
+  title: prose.min(2).describe("A short title for lists, such as 'Balancing a combustion equation'."),
+  statement: prose.min(1).describe("The problem exactly as the file words it: every word, number and symbol, with consecutive parts (a), (b) together. Copy it; never reword, shorten or correct it. Do not copy the '=== Page N ===' lines."),
+  solution: prose.nullable().describe("The file's own solution for this problem (an answer, a worked solution or a marking scheme entry), copied exactly as the file words it. null when the file has none. Never write a solution yourself."),
+  summary: prose.min(8).describe("What it asks, in one plain line."),
   skills: z.array(z.string()).describe("The keys of the course's concepts it uses, every one needed to find its answer. Empty when no concept fits."),
   difficulty: z.number().int().min(1).max(5).describe("Your guess at its difficulty, from 1 (easiest) to 5 (hardest)."),
   needsFigure: z.boolean().describe("True when the problem cannot be done without a picture the text does not give in full: a graph, a diagram, a drawn table or a figure."),
@@ -40,13 +40,13 @@ const problemSchema = z.object({
 });
 
 export const fileReadSchema = z.object({
-  summary: z.string().min(8).describe("What the file is, in one plain line to the learner, as 'your': for example 'Your 2024 chemistry exam, with its marking scheme'."),
-  problems: z.array(problemSchema).describe("Every problem the file holds, in the order the file has them. A question with parts is one problem. Empty when the file holds no problem."),
+  summary: prose.min(8).describe("What the file is, in one plain line to the learner, as 'your': for example 'Your 2024 chemistry exam, with its marking scheme'."),
+  problems: z.array(problemSchema).describe("Every problem the file holds, in the order the file has them. A question with consecutive parts is one problem. Empty when the file holds no problem."),
   solutions: z
     .array(
       z.object({
         problem: z.string().describe("The key of a problem that is already in the bank and has no solution yet."),
-        solution: z.string().min(1).describe("Its solution, copied exactly as this file words it."),
+        solution: prose.min(1).describe("Its solution, copied exactly as this file words it."),
         sure: z.boolean().optional().describe("False when the solution only may answer that problem: its number fits but its content does not clearly, or the other way round. The learner is then asked. True, or left out, when it clearly answers it."),
       }),
     )
@@ -54,9 +54,9 @@ export const fileReadSchema = z.object({
   keptSolutions: z
     .array(
       z.object({
-        label: z.string().describe("The solution's own number or name in the file, such as 'Question 3(b)'; empty when it has none."),
-        about: z.string().min(4).describe("What the problem it answers seems to ask, in one plain line, judged from the solution."),
-        solution: z.string().min(1).describe("The solution, copied exactly as this file words it."),
+        label: prose.describe("The solution's own number or name in the file, such as 'Question 3(b)'; empty when it has none."),
+        about: prose.min(4).describe("What the problem it answers seems to ask, in one plain line, judged from the solution."),
+        solution: prose.min(1).describe("The solution, copied exactly as this file words it."),
       }),
     )
     .optional()
@@ -79,6 +79,8 @@ export type FileReadAnswer = z.infer<typeof fileReadSchema>;
 export interface FileReadContext {
   /** The text the statements and solutions must be in: the file's saved text, or the part of it this call reads. */
   text: string;
+  /** A part may stop immediately before the list its last sentence introduces. */
+  listFollows?: boolean;
   /** The number of pages of a PDF; null for any other file. */
   pageCount: number | null;
   /** The keys of the course's concepts. */
@@ -89,9 +91,28 @@ export interface FileReadContext {
   keptIds: ReadonlySet<number>;
 }
 
-/** Whether a copy of some text is in the file, word for word; only runs of white space may differ. */
+/** A complete run of words. Even across a page break, no intervening line can be skipped. */
 export function inFile(text: string, copy: string): boolean {
-  return locateQuote(text, copy) !== null;
+  return locateQuote(text, copy, "words") !== null;
+}
+
+const listStart = /^[\s\p{Cf}]*[\u0088\uF0B7\uF111•][\s\p{Cf}]*(?=\S)/u;
+
+// A lead-in alone can pass a substring check when the options start with a PDF bullet.
+// Avoid treating separate bulleted questions or a solution as missing options.
+function stopsAtBullet(ctx: FileReadContext, start: number, end: number, answer: FileReadAnswer): boolean {
+  const { text } = ctx;
+  const tail = text.slice(end);
+  if (ctx.listFollows && tail.trim() === "") return true;
+  const next = listStart.exec(tail);
+  if (next === null) return false;
+  const line = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
+  if (/^[ \t]*[\u0088\uF0B7\uF111•]\s*$/u.test(line)) return false;
+  const rest = copyKey(tail.slice(next[0].length));
+  const follows = (copy: string | null) => copy !== null && rest.startsWith(copyKey(copy));
+  return !answer.problems.some((p) => follows(p.statement) || follows(p.solution))
+    && !answer.solutions.some((s) => follows(s.solution))
+    && !answer.keptSolutions?.some((s) => follows(s.solution));
 }
 
 /** Everything wrong with a reading answer, one plain sentence each; none when it passes. */
@@ -99,16 +120,20 @@ export function fileReadProblems(answer: FileReadAnswer, ctx: FileReadContext): 
   const problems: string[] = [];
   const keys = new Set<string>();
   const statements = new Set<string>();
+  const lookup = quoteLookup(ctx.text, "words");
+  const find = (copy: string) => lookup(copy).next().value;
   answer.problems.forEach((p, i) => {
     const at = `problems.${i} (${p.key})`;
     if (keys.has(p.key)) problems.push(`${at}: the key is used for two problems.`);
     keys.add(p.key);
+    const match = find(p.statement);
     if (p.statement.trim().length < 10) problems.push(`${at}: the statement is too short to be a whole problem.`);
-    else if (!inFile(ctx.text, p.statement)) problems.push(`${at}: the statement is not word for word in the text you were given. Copy the problem exactly as the file words it, without the '=== Page N ===' lines, and without rewording, shortening or fixing anything. A problem that is cut off at the end of a part is left out.`);
-    const same = normaliseSpace(p.statement);
+    else if (match === undefined) problems.push(`${at}: the statement is not word for word in the text you were given. Copy the problem exactly as the file words it, without the '=== Page N ===' lines, and without rewording, shortening or fixing anything. Include every bullet and option. Only leave a problem for the next request if the file is being read in parts and this part ends mid-problem.`);
+    else if (stopsAtBullet(ctx, match.start, match.end, answer)) problems.push(`${at}: the statement stops just before a bullet. Include every bullet and option belonging to this problem. If the list is in the next part, leave the whole problem for that part.`);
+    const same = copyKey(p.statement);
     if (statements.has(same)) problems.push(`${at}: its statement is the same as another problem's.`);
     statements.add(same);
-    if (p.solution !== null && !inFile(ctx.text, p.solution)) problems.push(`${at}: the solution is not word for word in the file. Copy the file's own solution exactly, or give null when the file has none. Never write one yourself.`);
+    if (p.solution !== null && find(p.solution) === undefined) problems.push(`${at}: the solution is not word for word in the file. Copy the file's own solution exactly, or give null when the file has none. Never write one yourself.`);
     for (const k of p.skills) if (!ctx.conceptKeys.has(k)) problems.push(`${at}: the skill "${k}" is not a concept of this course.`);
     if (ctx.pageCount === null) {
       if (p.figurePage !== null) problems.push(`${at}: the file has no pages, so figurePage must be null.`);
@@ -121,10 +146,10 @@ export function fileReadProblems(answer: FileReadAnswer, ctx: FileReadContext): 
     if (!ctx.unsolvedKeys.has(s.problem)) problems.push(`${at}: "${s.problem}" is not a problem of the bank that is waiting for a solution.`);
     if (answered.has(s.problem)) problems.push(`${at}: the problem has two solutions.`);
     answered.add(s.problem);
-    if (!inFile(ctx.text, s.solution)) problems.push(`${at}: the solution is not word for word in the file. Copy it exactly as the file words it.`);
+    if (find(s.solution) === undefined) problems.push(`${at}: the solution is not word for word in the file. Copy it exactly as the file words it.`);
   });
   (answer.keptSolutions ?? []).forEach((s, i) => {
-    if (!inFile(ctx.text, s.solution)) problems.push(`keptSolutions.${i}: the solution is not word for word in the file. Copy it exactly as the file words it.`);
+    if (find(s.solution) === undefined) problems.push(`keptSolutions.${i}: the solution is not word for word in the file. Copy it exactly as the file words it.`);
   });
   const matched = new Set<number>();
   (answer.keptMatches ?? []).forEach((m, i) => {
@@ -217,10 +242,11 @@ export interface ReadProblem extends FileProblem {
 }
 
 /** The answer's problems as the bank keeps them: the page of each is worked out here from where its words are in the whole file. */
-export function problemsOf(answer: FileReadAnswer, text: string, pdf = false): ReadProblem[] {
+export function problemsOf(answer: FileReadAnswer, text: string, pdf = false, part?: FilePart): ReadProblem[] {
+  const lookup = quoteLookup(part === undefined ? text : text.slice(part.from, part.to), "words");
   return answer.problems.map((p) => {
-    const at = locateQuote(text, p.statement);
-    const page = at === null ? null : pageAt(text, at.start) ?? (pdf ? 1 : null);
+    const at = lookup(p.statement).next().value;
+    const page = at === undefined ? null : pageAt(text, (part?.from ?? 0) + at.start) ?? (pdf ? 1 : null);
     const ref: FileRef = { page, label: p.label?.trim() === "" ? null : (p.label?.trim() ?? null) };
     return {
       key: p.key,
@@ -242,8 +268,8 @@ export function problemsOf(answer: FileReadAnswer, text: string, pdf = false): R
 export const FILE_SYSTEM = `You read one file of a learner's course for a personal study app, and list the problems in it. The learner studies a course of concepts and practises its skills on problems; the file is their own material: a problem set, homework, a worksheet, a past exam or textbook exercises, with or without solutions. The app puts each problem you list into a problem bank, and later serves it to the learner as it is, or uses it as a model for new problems.
 
 What you do:
-1. List every problem the file holds, in the order the file has them. A question with parts (a), (b), (c) is one problem. Skip instructions, examples that are already solved in the text, and anything that is not a problem to work. There is no limit on how many problems a file gives.
-2. Give each problem's statement exactly as the file words it: every word, number and symbol, copied and never reworded, shortened, corrected or translated. Code checks that each statement is in the file word for word, and refuses the answer when one is not. A figure that the text gives only as words in square brackets stays as the file has it.
+1. List every problem the file holds, in the order the file has them. Keep consecutive parts together. When answers separate the parts, give each part as its own problem. Skip instructions, examples that are already solved in the text, and anything that is not a problem to work. There is no limit on how many problems a file gives.
+2. Give each problem's statement exactly as the file words it: every word, number and symbol, copied and never reworded, shortened, corrected or translated. Include every bullet and option, even when a list mark is missing or odd. Code checks that each statement is in the file word for word, and refuses the answer when one is not. A figure that the text gives only as words in square brackets stays as the file has it.
 3. Give a problem's solution only when the file holds one for it (an answer at the back, a worked solution, a marking scheme), copied exactly as the file words it. When the file has none, give null. Never write a solution yourself: the app writes its own reference later and marks it as its own.
 4. A file that holds only solutions gives no new problems. Where a solution answers a problem that is already in the bank, list it by that problem's key under "solutions"; do the same for a solution you find in this file for a problem that is already in the bank. Say sure: false when the solution only may answer that problem, and the learner is asked. Where a solution answers a problem that is neither in this file nor in the bank (an answer key given before its exam), list it under "keptSolutions": the app keeps it until the problem comes.
 5. The request may list solutions kept from earlier files. For each kept solution that answers a problem of this file, say so under "keptMatches", with sure: true only when its number and its content both fit the problem. Leave out a kept solution that answers nothing here.
@@ -304,7 +330,7 @@ export function fileReadPrompt(input: FileReadInput): string {
   if (shown === null) lines.push(text.trim());
   else shown.forEach((page, i) => lines.push(`=== Page ${(part?.part.pages?.from ?? 1) + i} ===`, page, ""));
   lines.push("", "Give the problems by calling the output tool.");
-  return lines.join("\n");
+  return cleanText(lines.join("\n"));
 }
 
 export interface FileReadDeps {
@@ -320,6 +346,7 @@ export async function runFileRead(deps: FileReadDeps, input: FileReadInput): Pro
     prompt: fileReadPrompt(input),
     shape: fileReadShape({
       text: input.part === undefined ? input.file.text : input.file.text.slice(input.part.part.from, input.part.part.to),
+      listFollows: input.part !== undefined && listStart.test(input.file.text.slice(input.part.part.to)),
       pageCount: pages === null ? null : pages.length,
       conceptKeys: new Set(input.concepts.map((c) => c.key)),
       unsolvedKeys: new Set(input.unsolved.map((b) => b.key)),

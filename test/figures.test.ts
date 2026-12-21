@@ -150,6 +150,9 @@ test("a trimmed note keeps the drawing of each figure it keeps unchanged; a chan
   const request = ({ id, shows, notice, claims, details }: NoteFigure): NoteFigure => ({ id, shows, notice, claims, details });
   const after: FiguresFile = { figures: [{ ...request(kept), claims: ["c1"] }, { ...request(changed), shows: "The tree after two splits" }] };
   const out = trimmedFigures(before, JSON.parse(JSON.stringify(after)) as FiguresFile);
+  const retyped = { ...request(kept), shows: kept.shows.replace("middle", "mid\u200Bdle"), details: "8\u00a0items." };
+  assert.deepEqual(trimmedFigures(before, { figures: [retyped] })?.figures[0]?.drawn, drawn);
+  assert.equal(trimmedFigures(before, { figures: [{ ...retyped, details: "7 items." }] })?.figures[0]?.drawn, undefined);
   assert.deepEqual(out?.figures.map((f) => [f.id, f.claims, f.drawn !== undefined, f.asks ?? null]), [["f1", ["c1"], true, ["Make it larger"]], ["f2", [], false, null]]);
   assert.deepEqual(trimmedFigures(before, null), { figures: [] }, "every figure cut: the file is emptied, so none is drawn or offered");
   assert.equal(trimmedFigures(null, null), undefined, "a note that had no figure and has none leaves its files alone");

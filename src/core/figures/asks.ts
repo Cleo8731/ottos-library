@@ -7,6 +7,7 @@
 // The writers are told in their own instructions when a figure fits; nothing here names a number of figures. Whether a new
 // figure can be drawn now, and which drawn figures the notes have, is said in each request (`figuresSection`).
 import * as z from "zod/v4";
+import { prose } from "../calls/output-shape.ts";
 import { FIGURE_ID, figureMarks, readFigures, type FigureAsk, type NoteFigureOffer } from "../../shared/figures.ts";
 
 /** What a writer's request says about figures: whether a new one can be drawn, and the notes' drawn figures. */
@@ -23,9 +24,9 @@ export const figureAsksSchema = z
   .array(
     z.object({
       id: z.string().regex(FIGURE_ID, "a figure id looks like f1"),
-      notice: z.string().describe("What the learner should notice in the figure, in a sentence or two. Empty with sameAs."),
-      details: z.string().describe("The names, values, equations, data and relations of your text that the figure must use exactly, copied from it. Empty when notice already holds them, and with sameAs."),
-      hidden: z.string().describe("What the figure must not show or give away, because the learner is asked to predict it, remember it or work it out. Empty when nothing is hidden, and with sameAs."),
+      notice: prose.describe("What the learner should notice in the figure, in a sentence or two. Empty with sameAs."),
+      details: prose.describe("The names, values, equations, data and relations of your text that the figure must use exactly, copied from it. Empty when notice already holds them, and with sameAs."),
+      hidden: prose.describe("What the figure must not show or give away, because the learner is asked to predict it, remember it or work it out. Empty when nothing is hidden, and with sameAs."),
       sameAs: z
         .object({ note: z.string(), figure: z.string() })
         .nullable()

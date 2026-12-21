@@ -4,7 +4,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { claimsPath } from "../notes/paths.ts";
 import type { NoteStore } from "../notes/store.ts";
-import { locateQuoteOn } from "../sources/quote.ts";
+import { cleanText } from "../../shared/locate-quote.ts";
+import { quotePassage } from "../sources/quote.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { basisMark, claimMarks, type SourceName } from "../../shared/claim-marks.ts";
 import { claimSpans, type Claim, type ClaimsFile } from "../../shared/claims.ts";
@@ -35,15 +36,9 @@ export function quoteContext(
   const text = sources.text(claim.basis.source);
   if (text === null) return null;
   // Best effort: the quote is the writer's, and may not be in the saved text word for word.
-  const found = locateQuoteOn(text, claim.basis.quote, claim.basis.page);
-  if (found === null) return null;
-  return {
-    before: text.slice(Math.max(0, found.start - context), found.start),
-    quote: text.slice(found.start, found.end),
-    after: text.slice(found.end, found.end + context),
-    cutBefore: found.start > context,
-    cutAfter: found.end + context < text.length,
-  };
+  const passage = quotePassage(text, claim.basis.quote, context, claim.basis.page);
+  if (passage === null) return null;
+  return { before: passage.before, quote: passage.text, after: passage.after, cutBefore: passage.cutStart, cutAfter: passage.cutEnd };
 }
 
 /** A note's claims file, or null when it has none or it cannot be read. */
@@ -102,7 +97,7 @@ export function claimDetail(studyDir: string, sources: SourceStore, notes: NoteS
       title: record?.title ?? "",
       url: record?.url ?? "",
       before: context?.before ?? "",
-      quote: context?.quote ?? basis.quote,
+      quote: context?.quote ?? cleanText(basis.quote),
       after: context?.after ?? "",
       cutBefore: context?.cutBefore ?? false,
       cutAfter: context?.cutAfter ?? false,

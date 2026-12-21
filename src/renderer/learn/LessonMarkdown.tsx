@@ -11,7 +11,7 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { FIGURE_ADDRESS } from "../../shared/figures.ts";
-import { escapeMoneyDollars } from "../../shared/markdown-dollars.ts";
+import { mathForScreens } from "../../shared/markdown-dollars.ts";
 import { onlyFigure, useFigures } from "../figures/FiguresOf.tsx";
 import { NoteFigure } from "../library/NoteFigure.tsx";
 import { mathTails, mathTies } from "../math-ties.ts";
@@ -86,7 +86,7 @@ export function LessonMarkdown({ text, inline = false, after, mark, lines = fals
           urlTransform={(url) => (FIGURE_ADDRESS.test(url) ? url : defaultUrlTransform(url))}
           components={COMPONENTS}
         >
-          {escapeMoneyDollars(text)}
+          {mathForScreens(text, inline)}
         </ReactMarkdown>
       </DrawingContext.Provider>
     </div>

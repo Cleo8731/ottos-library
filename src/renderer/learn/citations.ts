@@ -11,7 +11,7 @@
 // A mark carries its evidence as data (the kept citations, the note's words, the working), never
 // as words made up for it, so the panel draws each kind the way it should look.
 import type { SourceKind } from "../../shared/notes.ts";
-import { citationKey, type Citation, type ClaimRef, type Lesson, type LessonBlock, type LessonSource } from "../../shared/lesson.ts";
+import { citationKey, exampleLines, type Citation, type ClaimRef, type Lesson, type LessonBlock, type LessonSource } from "../../shared/lesson.ts";
 
 type Citations = Record<string, Citation>;
 
@@ -99,7 +99,7 @@ function sourcesInOrder(blocks: readonly LessonBlock[]): (LessonSource | ClaimRe
   const out: (LessonSource | ClaimRef)[] = [];
   for (const b of blocks) {
     if (b.kind === "text") out.push(b.source);
-    else if (b.kind === "example") b.steps.forEach((s) => out.push(s.source));
+    else if (b.kind === "example") exampleLines(b).forEach((s) => out.push(s.source));
     else if (b.kind === "reveal") out.push(b.answer.source);
     else if (b.kind === "question") out.push(b.question.source);
     else if (b.kind === "excerpt") out.push(b.ref);

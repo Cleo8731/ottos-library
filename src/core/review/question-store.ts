@@ -5,6 +5,7 @@
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import type { NoteUses } from "../teach/claim-uses.ts";
+import { cleanText } from "../../shared/locate-quote.ts";
 import { studyDayOf } from "../study-day.ts";
 import type { AuthorTag } from "../calls/author.ts";
 import type { ReviewQuestionState, ReviewWriterInput, WrittenReviewQuestion } from "../../shared/review.ts";
@@ -37,6 +38,11 @@ interface Row {
   state: ReviewQuestionState;
 }
 
+/** Clean the question on read as well. Evidence cleans its own context after measuring the two sides. */
+export function readWrittenQuestion(json: string): WrittenReviewQuestion {
+  return JSON.parse(json, (name, value) => typeof value === "string" && name !== "before" && name !== "after" && name !== "url" ? cleanText(value) : value) as WrittenReviewQuestion;
+}
+
 const fromRow = (r: Row): StoredReviewQuestion => ({
   id: r.id,
   noteId: r.note_id,
@@ -47,7 +53,7 @@ const fromRow = (r: Row): StoredReviewQuestion => ({
   callId: r.call_id,
   author: JSON.parse(r.author) as AuthorTag,
   input: JSON.parse(r.input) as ReviewWriterInput,
-  written: JSON.parse(r.question) as WrittenReviewQuestion,
+  written: readWrittenQuestion(r.question),
   state: r.state,
 });
 

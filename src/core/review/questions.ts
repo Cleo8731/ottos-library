@@ -14,9 +14,9 @@ import type { ReviewWriterInput, WrittenReviewQuestion } from "../../shared/revi
 import type { SourceName } from "../../shared/claim-marks.ts";
 import type { AuthorTag } from "../calls/author.ts";
 import { runModelCall, type CallDeps, type CallOutcome } from "../calls/call.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import type { Outage } from "../calls/outage.ts";
-import { citationFor, looksLike, refsOf, SAME_ORDER, seededRandom, shuffled, sourceChecker, toSource, type LessonContext, type NoteContext } from "../teach/lesson-shape.ts";
+import { arranged, citationFor, looksLike, refsOf, SAME_ORDER, seededRandom, shuffled, sourceChecker, toSource, type LessonContext, type NoteContext } from "../teach/lesson-shape.ts";
 import { CHECKED_FIELD_HELP, openCodeTool, withCodeRules, type CodeRuns } from "../containers/code-tool.ts";
 import { REVIEW_QUESTION_MAX_WORDS, REVIEW_QUESTION_TARGET_WORDS, REVIEW_WRITER_BRIEF, reviewWriterPrompt } from "./writer-brief.ts";
 import { wordCount } from "./timing.ts";
@@ -29,7 +29,7 @@ import type { KeptText, NewKeptFigure } from "../figures/kept.ts";
 
 // No field has a longest length and no list has a largest size: how long a question is and how many
 // options it has are the writer's to decide (the user, 2026-11-27: no limit on what the user gets).
-const text = z.string().trim().min(1);
+const text = prose.trim().min(1);
 
 const claimRef = z.strictObject({
   note: z.string().describe("The note's id, such as ab-05."),
@@ -208,13 +208,6 @@ export function reviewQuestionShape(ctx: Pick<LessonContext, "notes">, onRefused
 
 // ---- From what the writer wrote to the question as shown ---------------------------------
 
-/** Whether every option is a plain number, so the options keep their numeric order instead of being shuffled (M24.3). */
-function allNumbers(texts: readonly string[]): boolean {
-  return texts.length > 0 && texts.every((t) => /^[-+]?\d[\d,]*(\.\d+)?$/.test(t.trim()) && Number.isFinite(Number(t.trim().replace(/,/g, ""))));
-}
-
-const numeric = (t: string): number => Number(t.trim().replace(/,/g, ""));
-
 function buildBody(a: Answer, random: () => number): QuestionBody {
   if (a.format === "pick") {
     const options = a.options.map((o, i) => ({
@@ -225,11 +218,11 @@ function buildBody(a: Answer, random: () => number): QuestionBody {
       ...(o.lure === undefined ? {} : { lure: o.lure }),
       ...(o.error === undefined ? {} : { error: o.error }),
     }));
-    return { format: "pick", options: allNumbers(options.map((o) => o.text)) ? [...options].sort((x, y) => numeric(x.text) - numeric(y.text)) : shuffled(options, random) };
+    return { format: "pick", options: arranged(options, random) };
   }
   if (a.format === "select_all") {
     const items = a.items.map((it, i) => ({ id: `i${i + 1}`, text: it.text, in: it.in, why: it.why }));
-    return { format: "select_all", items: allNumbers(items.map((i) => i.text)) ? [...items].sort((x, y) => numeric(x.text) - numeric(y.text)) : shuffled(items, random) };
+    return { format: "select_all", items: arranged(items, random) };
   }
   if (a.format === "order") {
     const key = a.steps.map((_, i) => `p${i + 1}`);

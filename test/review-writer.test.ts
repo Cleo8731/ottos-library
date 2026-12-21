@@ -578,6 +578,25 @@ test("through Codex: the question's schema is accepted in Codex's strict form an
   }
 });
 
+test("new review questions and earlier saved questions are readable without changing stored evidence", async () => {
+  const f = await fixture();
+  try {
+    const stem = "Which in\u200Bdex is first?\n\u0088 Select one.";
+    const fake = scripted([goodQuestion({ stem })]);
+    const result = await writeAndKeepQuestion({ db: f.study.db, studyDir: f.study.dir, notes: f.store, call: { query: fake, tempRoot: f.study.dir }, clock: () => NOW }, "cd-05");
+    assert.ok(result.ok);
+    const raw = () => String(f.study.db.prepare("SELECT question FROM review_questions WHERE id = ?").get(result.questionId)?.question);
+    const saved = JSON.parse(raw());
+    assert.equal(saved.question.stem, "Which index is first?\n• Select one.");
+    saved.question.stem = stem;
+    f.study.db.prepare("UPDATE review_questions SET question = ? WHERE id = ?").run(JSON.stringify(saved), result.questionId);
+    assert.equal(reviewQuestionRow(f.study.db, result.questionId)?.written.question.stem, "Which index is first?\n• Select one.");
+    assert.equal(JSON.parse(raw()).question.stem, stem);
+  } finally {
+    f.study.dispose();
+  }
+});
+
 // ---- The store -----------------------------------------------------------------------------------
 
 test("a written question is stored with its note's fingerprint, its writer, its call and its input; a newer one replaces the waiting one", async () => {

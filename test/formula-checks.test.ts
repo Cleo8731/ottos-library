@@ -4,6 +4,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { flatFormula, formulaProblems, keptProblems } from "../src/core/librarian/formula-checks.ts";
 
+test("a formula rewrite can reproduce printed words but still has to keep each word and value", () => {
+  const original = "The ﬂow at Cafe\u0301 A is 20.";
+  assert.deepEqual(keptProblems(original, "The flow at Café A is 20."), []);
+  assert.ok(keptProblems(original, "The flow at Café B is 20.").length);
+  assert.ok(keptProblems(original, "The flow at Café A is 21.").length);
+});
+
 // A shortened real note (bf-11, the CAPM), as the note writer wrote it before formulas: maths as plain text and in a text block.
 const BEFORE = String.raw`The **capital asset pricing model (CAPM)** says that the return investors require equals the risk-free rate plus beta times the market risk premium: E(Rj) = RF + βj × [E(RM) − RF].⟦c1⟧ See [Beta](bf-10).
 

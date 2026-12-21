@@ -13,7 +13,7 @@ import { withClaimRuns } from "../../shared/claim-marks.ts";
 import type { ClaimMark } from "../../shared/courses.ts";
 import { FIGURE_ADDRESS, type FigureView } from "../../shared/figures.ts";
 import { isNoteId } from "../../shared/notes.ts";
-import { escapeMoneyDollars } from "../../shared/markdown-dollars.ts";
+import { mathForScreens } from "../../shared/markdown-dollars.ts";
 import { mathTails, mathTies } from "../math-ties.ts";
 import { claimRuns } from "./claim-runs.ts";
 import { onlyFigure } from "../figures/FiguresOf.tsx";
@@ -180,7 +180,7 @@ export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumber
         },
       }}
     >
-      {escapeMoneyDollars(withClaimRuns(markdown, marks))}
+      {mathForScreens(withClaimRuns(markdown, marks))}
     </ReactMarkdown>
   );
   if (inline) return <span className="note-inline">{draw(body)}</span>;

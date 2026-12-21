@@ -16,7 +16,7 @@
 //
 // Several quotes of one source that share their stretch of text are one passage with several marked stretches (mergePassages).
 import { PASSAGE_CONTEXT, type QuoteCitation } from "../../shared/lesson.ts";
-import { locateQuote } from "../../shared/locate-quote.ts";
+import { cleanText, copyKey, locateQuote } from "../../shared/locate-quote.ts";
 
 /** Private-use characters that stand where marked words start and end, until passage-marks.ts turns them into <mark>. */
 export const MARK_START = "\uE000";
@@ -458,10 +458,9 @@ export function withEllipses(text: PassageText): string {
 
 /** Line breaks as \n, a PDF's page break as a paragraph break, permalink marks gone, and no half character at either edge. */
 function tidySaved(s: string): string {
-  return s
+  return cleanText(s)
     .replace(/\r\n?/g, "\n")
     .replace(/\f/g, "\n")
-    .replace(/[\uE000-\uE002]/g, "")
     .replace(/[ \t]*(?:\u{1F517}|¶)(?=\s|$)/gu, "")
     .replace(/^[\uDC00-\uDFFF]/, "")
     .replace(/[\uD800-\uDBFF]$/, "");
@@ -487,14 +486,14 @@ export function passageFrom(parts: PassageParts): Passage {
   return { raw: before + text + after, marks: [[before.length, before.length + text.length]], cutStart: parts.cutStart, cutEnd: parts.cutEnd, found: true };
 }
 
-/** The passage a quote citation kept. A side as long as the lesson keeps was cut short; lessons from before `found` was kept count a quote with no context as not found. */
+/** The passage a quote citation kept. For a citation without cut flags use its context lengths. Without `found` require some context. */
 export function passageOf(quote: QuoteCitation): Passage {
   return passageFrom({
     before: quote.before,
     text: quote.text,
     after: quote.after,
-    cutStart: quote.before.length >= PASSAGE_CONTEXT,
-    cutEnd: quote.after.length >= PASSAGE_CONTEXT,
+    cutStart: quote.cutStart ?? quote.before.length >= PASSAGE_CONTEXT,
+    cutEnd: quote.cutEnd ?? quote.after.length >= PASSAGE_CONTEXT,
     found: quote.found ?? (quote.before !== "" || quote.after !== ""),
   });
 }
@@ -514,7 +513,7 @@ export interface PassageGroup<K> {
 /** The marked words of a passage. */
 const quotesOf = (p: Passage): string[] => p.marks.map(([s, e]) => p.raw.slice(s, e));
 
-/** The places of these words in a text, compared with whitespace normalised; null when any is missing. */
+/** The places of these words in a text, allowing for typography; null when any is missing. */
 function placesIn(raw: string, quotes: readonly string[]): [number, number][] | null {
   const out: [number, number][] = [];
   for (const q of quotes) {
@@ -538,7 +537,7 @@ function tailOf(raw: string): string | null {
  */
 export function joinPassages(a: Passage, b: Passage): Passage | null {
   if (!a.found || !b.found) {
-    if (a.raw === b.raw) return a;
+    if (copyKey(a.raw) === copyKey(b.raw)) return a;
     return null;
   }
   const inA = placesIn(a.raw, quotesOf(b));

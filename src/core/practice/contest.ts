@@ -6,7 +6,7 @@
 // is one live call and follows the user's press, so it runs past the usage stop (PD-33). The call is the judge's own job (PD-32).
 import * as z from "zod/v4";
 import { runModelCall } from "../calls/call.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import { systemClock } from "../clock.ts";
 import { logEvent } from "../events.ts";
 import { finalForModel, type AnswerRecord } from "../../shared/answer-record.ts";
@@ -27,7 +27,7 @@ import { entryById, markSourceBroken } from "./store.ts";
 import { workOf } from "./work.ts";
 import type { PracticeWriter } from "./writer-queue.ts";
 
-const text = z.string().trim().min(1);
+const text = prose.trim().min(1);
 
 export const contestSchema = z.object({
   decision: z.enum(["keep", "change"]).describe('"keep" when the verdict stands, "change" when the learner is right.'),
@@ -37,8 +37,7 @@ export const contestSchema = z.object({
     .describe('When you change a verdict that was given by key points: one entry for every key point, in order, as you now read the work. Otherwise an empty list.'),
   passes: z.boolean().nullable().describe("When the request asks whether the learner's answer is right: true when it is right, false when it is not. Otherwise null."),
   slower: z.boolean().describe("True only when the request gives the reference's cost and the learner's approach still has a worse time or space cost than it, in a way the intended approach is meant to avoid. False otherwise, and always false when the request says speed is not part of this skill."),
-  faultyProblem: z
-    .string()
+  faultyProblem: prose
     .nullable()
     .optional()
     .describe("Only when the learner's argument shows that the problem itself is faulty (its statement can be read two ways or leaves out a fact the answer needs, or its test or answer key is wrong): what is wrong, in one or two plain sentences. Otherwise null."),

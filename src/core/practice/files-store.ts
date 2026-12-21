@@ -2,6 +2,7 @@
 // where its read stands, the bank rows its reading calls made, and the solutions kept until their problems come (migration 41).
 // Nothing here calls a model or reads a file.
 import { systemClock, timestamp, type Clock } from "../clock.ts";
+import { copyKey } from "../../shared/locate-quote.ts";
 import type { StudyDb } from "../db.ts";
 import type { FileReadStatus, FileRef } from "../../shared/practice.ts";
 import { bankOf, problemAllowed, type EntryRow, freeProblemKey, linkProblem, linkFileSkills, type BankRow } from "./store.ts";
@@ -146,17 +147,20 @@ export interface FileProblem {
   ref: FileRef;
 }
 
-/** An exact statement in the same saved file identifies one Library problem. */
+/** A statement in the same saved file identifies one Library problem across readings. */
 export function saveFileProblems(db: StudyDb, subject: string, source: FileSourceRow, problems: readonly FileProblem[], clock: Clock = systemClock): BankRow[] {
   const ids = new Set<number>();
   const insert = db.prepare(
     `INSERT INTO practice_bank (subject_code, key, origin, source_id, title, summary, statement, solution, solution_by, difficulty, needs_figure, file_ref, added_at)
      VALUES (?, ?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
+  const known = new Map(db.prepare("SELECT id, statement FROM practice_bank WHERE origin = 'file' AND source_id = ?").all(source.id)
+    .map((r) => [copyKey(String(r.statement)), Number(r.id)]));
   for (const p of problems) {
-    const known = db.prepare("SELECT id FROM practice_bank WHERE origin = 'file' AND source_id = ? AND statement = ?").get(source.id, p.statement);
-    const id = known ? Number(known.id) : Number(insert.run(subject, freeProblemKey(db, p.key), source.id, p.title, p.summary, p.statement,
+    const key = copyKey(p.statement);
+    const id = known.get(key) ?? Number(insert.run(subject, freeProblemKey(db, p.key), source.id, p.title, p.summary, p.statement,
       p.solution, p.solution === null ? null : "source", p.difficulty, p.needsFigure ? 1 : 0, JSON.stringify(p.ref), timestamp(clock())).lastInsertRowid);
+    known.set(key, id);
     ids.add(id);
     linkProblem(db, id, subject, p.skills, source.id);
   }

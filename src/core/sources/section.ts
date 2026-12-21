@@ -2,6 +2,7 @@
 // web page that has no page numbers ("Binary search › How fast it is"). A saved text marks its headings the way Markdown does
 // ("## Binary search"; html-to-text.ts writes them so). A page's one top heading is its own title, which the citation already
 // names, so it is left out; a text with several top headings uses them as sections. Lines inside a block of code are not headings.
+import { cleanText } from "../../shared/locate-quote.ts";
 import { locateQuoteOn } from "./quote.ts";
 
 /** A heading's words without what pages hang on them: a link mark (🔗, ¶, §, #) at either end, a link's address, bold or italics. */
@@ -18,7 +19,8 @@ export function sectionAt(text: string, offset: number): string[] {
   const headings: { at: number; level: number; words: string }[] = [];
   let fence: string | null = null;
   let at = 0;
-  for (const line of text.split("\n")) {
+  for (const raw of text.split("\n")) {
+    const line = cleanText(raw);
     const opener = /^\s*(```|~~~)/.exec(line)?.[1];
     if (opener !== undefined) fence = fence === null ? opener : fence === opener ? null : fence;
     else if (fence === null) {
@@ -28,7 +30,7 @@ export function sectionAt(text: string, offset: number): string[] {
         if (words !== "") headings.push({ at, level: h[1].length, words });
       }
     }
-    at += line.length + 1;
+    at += raw.length + 1;
   }
   const titleOnly = headings.filter((h) => h.level === 1).length === 1;
   const path: { level: number; words: string }[] = [];

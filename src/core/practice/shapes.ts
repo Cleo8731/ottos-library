@@ -4,7 +4,7 @@
 // Step 1 (PD-13) answers for the whole subject: its sources, the problems found for the bank, a recipe for every Apply concept,
 // and the capstones. Step 2 (PD-44) answers for one section: each entry's ladder.
 import * as z from "zod/v4";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import {
   CHECKS,
   RUNG_KINDS,
@@ -34,7 +34,7 @@ export const recipeSchema = z.object({
   codeLanguage: z.string().nullable().describe("The language of the code box, by its id (for example python), when workspaces has code_box; otherwise null."),
   microphone: z.boolean().describe("True when the user may speak the answer into the text box (needs text_box)."),
   sources: z.array(z.string()).describe("The addresses of the sources (from your sources list) whose problems the items come from. Empty when the app writes every problem itself."),
-  reason: z.string().min(8).describe("Why this recipe fits the skill, in one plain line to the learner."),
+  reason: prose.min(8).describe("Why this recipe fits the skill, in one plain line to the learner."),
 });
 
 /** What a recipe may use: the switches and containers, and the sources the plan lists (as normalized addresses). */
@@ -78,14 +78,14 @@ export const sourceUrlSet = (sources: readonly Pick<PlanSource, "url">[]): Set<s
 const keySchema = (what: string) => z.string().regex(KEY, `a key is lowercase words joined by dashes, such as past-tense, cell-division or two-pointers`).describe(what);
 
 export const step1Schema = z.object({
-  paragraph: z.string().min(20).describe("One short paragraph to the learner, as 'you': how this subject will be practised, and why."),
+  paragraph: prose.min(20).describe("One short paragraph to the learner, as 'you': how this subject will be practised, and why."),
   sources: z
     .array(
       z.object({
         url: z.string().describe("The source's web address, starting with https://."),
-        title: z.string().min(2).describe("Its name."),
+        title: prose.min(2).describe("Its name."),
         origin: z.enum(["user", "found"]).describe('"user" for a link the learner gave (every one of them must be listed); "found" for a site you found.'),
-        offers: z.string().min(8).describe("What it offers, in one plain line."),
+        offers: prose.min(8).describe("What it offers, in one plain line."),
         checksAnswers: z.boolean().describe("True when the site checks answers itself, as a site with an automatic grader does."),
         account: z.enum(["none", "sign_in", "paid"]).describe("What the site needs: nothing, a free sign-in, or a paid plan."),
         canRead: z
@@ -99,9 +99,9 @@ export const step1Schema = z.object({
       z.object({
         key: keySchema("A short name for the problem, such as verb-endings, balance-the-equation or two-sum."),
         source: z.string().describe("The address of the source (from your sources list) it was found on."),
-        title: z.string().min(2),
+        title: prose.min(2),
         url: z.string().describe("The problem's own web address."),
-        summary: z.string().min(8).describe("What it asks, in one line."),
+        summary: prose.min(8).describe("What it asks, in one line."),
         skills: z.array(z.string()).min(1).describe("The keys of the course's concepts it uses, every one needed to find its answer."),
         difficulty: z.number().int().min(1).max(5).describe("Your guess at its difficulty, from 1 (easiest) to 5 (hardest)."),
         needsFigure: z.boolean().describe("True when the problem needs a figure."),
@@ -112,7 +112,7 @@ export const step1Schema = z.object({
     .array(z.object({
       concept: z.string().describe("The key of an Apply concept."),
       recipe: recipeSchema,
-      task: z.string().trim().min(3).describe("The task in a short action phrase, including language or proof where relevant."),
+      task: prose.trim().min(3).describe("The task in a short action phrase, including language or proof where relevant."),
       reuse: z.number().int().positive().nullable().optional().describe("The existing skill id for this task on this note. Null for a new task."),
       target: z.number().int().positive().nullable().optional().describe("Last rung this course needs passed on a reused skill, including any new rungs above the top."),
     }))
@@ -121,14 +121,14 @@ export const step1Schema = z.object({
     .array(
       z.object({
         key: keySchema("A short name for the capstone, such as short-essay, whole-proof or whole-url-shortener."),
-        title: z.string().min(2).describe('The capstone\'s name, such as "Whole essays: Argument", "Whole proofs: Induction" or "Whole designs: Caching".'),
+        title: prose.min(2).describe('The capstone\'s name, such as "Whole essays: Argument", "Whole proofs: Induction" or "Whole designs: Caching".'),
         needs: z.array(z.string()).min(1).describe("The keys of the Apply concepts it needs, from any section."),
         recipe: recipeSchema,
-        why: z.string().min(8).describe("Why the subject has this capstone, in one line to the learner."),
+        why: prose.min(8).describe("Why the subject has this capstone, in one line to the learner."),
       }),
     )
     .describe("Capstones: whole problems that use many skills at once. Only where the subject's ideas combine into a larger piece of work (any large piece of work that fits the subject: an essay, a proof, a program, a design, a translation). Empty when none fit."),
-  noCapstones: z.string().nullable().describe("When capstones is empty: why the subject has none, in one plain line to the learner. When capstones has some: null."),
+  noCapstones: prose.nullable().describe("When capstones is empty: why the subject has none, in one plain line to the learner. When capstones has some: null."),
 });
 
 /** What the step 1 checks need to know about the subject. */
@@ -284,10 +284,10 @@ export function step1Shape(ctx: Step1Context) {
 export const itemSchema = z.object({
   origin: z.enum(["bank", "outside", "written"]).describe('"bank": a problem of the problem bank; "outside": a problem on an outside site that is not in the bank, by name and address; "written": the app writes the problem.'),
   bank: z.string().nullable().describe('For "bank": the problem\'s key from the bank list. Otherwise null.'),
-  name: z.string().nullable().describe('For "outside": the problem\'s name. Otherwise null.'),
+  name: prose.nullable().describe('For "outside": the problem\'s name. Otherwise null.'),
   url: z.string().nullable().describe('For "outside": the problem\'s web address. Otherwise null.'),
-  like: z.string().nullable().describe('For "written": what the problem should be like (its setting, its size, what it asks), in a sentence or two. Otherwise null.'),
-  insight: z.string().min(8).describe("The insight this item needs: what the learner must notice or know, in one line."),
+  like: prose.nullable().describe('For "written": what the problem should be like (its setting, its size, what it asks), in a sentence or two. Otherwise null.'),
+  insight: prose.min(8).describe("The insight this item needs: what the learner must notice or know, in one line."),
   varies: z.string().nullable().describe('The earlier item of this ladder it varies, as "rung.item" counted from 1 (for example "2.1"), or null.'),
   modelledOn: z.string().nullable().describe("The key of a bank problem a written item is modelled on, or null."),
   workspace: z.enum(WORKSPACES).describe("Where the user does this item; one of the entry's recipe."),
@@ -308,7 +308,7 @@ export const step2Schema = z.object({
   entries: z
     .array(
       z.object({
-        task: z.string().trim().min(3).nullable().optional().describe("For a concept without a task, name the task in a short action phrase."),
+        task: prose.trim().min(3).nullable().optional().describe("For a concept without a task, name the task in a short action phrase."),
         reuse: z.number().int().positive().nullable().optional().describe("Only for a concept without a task. The skill id on this note to use."),
         target: z.number().int().positive().nullable().optional().describe("The last rung the course needs on the reused ladder."),
         entry: z.string().describe("The key of one of the section's entries."),
@@ -319,7 +319,7 @@ export const step2Schema = z.object({
         start: z
           .object({
             rung: z.number().int().min(1).describe("The rung the learner starts on, counted from 1 (the plainest)."),
-            reason: z.string().describe("For a related skill or a start above rung 1, give the reason in one plain sentence to the learner as \"you\". Otherwise empty."),
+            reason: prose.describe("For a related skill or a start above rung 1, give the reason in one plain sentence to the learner as \"you\". Otherwise empty."),
             passes: z.array(z.number().int().positive()).optional().describe("The clean attempt ids on the related skill that demonstrate the lower demands. Empty if none."),
           })
           .describe("Where the learner starts on this ladder, judged from demonstrated demands, About me and the studied-before marks."),

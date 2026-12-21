@@ -2,18 +2,26 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as z from "zod/v4";
 import {
+  arranged,
   buildLesson,
   checkLesson,
   citationFor,
+  keepNoteWords,
   CITED_CLAIMS_GUARD,
   EXAMPLE_STEPS_GUARD,
   LESSON_BLOCKS_GUARD,
+  lessonBlockSchema,
+  lessonBlockSchemaWithCode,
   lessonSchema,
+  lessonShape,
+  naturalOrder,
   ORDER_PIECES_GUARD,
   TEXT_GUARD,
   type LessonContext,
   type TeacherLesson,
 } from "../src/core/teach/lesson-shape.ts";
+import { lessonFigureText } from "../src/core/teach/lesson-figures.ts";
+import { lessonAsText } from "../src/core/review/lesson-text.ts";
 import { teachingOrder } from "../src/core/teach/order.ts";
 import { lessonPrompt } from "../src/core/teach/prompt.ts";
 import {
@@ -114,6 +122,134 @@ test("with no About me or goal yet, the request says so and asks for no goal lin
 test("a good lesson passes the schema and every check", () => {
   assert.equal(lessonSchema.safeParse(goodLesson()).success, true);
   assert.deepEqual(checkLesson(goodLesson(), ctx), []);
+});
+
+const example = { kind: "example" as const, title: "Which half stays?" };
+const middle = { text: "Compare with the middle item.", source: note("c1") };
+const left = { name: "Smaller target", lines: [{ text: "Keep the left half.", source: note("c2") }] };
+const right = { name: "Larger target", lines: [middle, { title: "Narrow the range", text: "Keep the right half.", source: note("c2") }] };
+
+test("an example has either two or more steps or two or more named cases, each with at least one sourced line", () => {
+  const steps = [middle, left.lines[0]!];
+  const cases = [left, right];
+  for (const schema of [lessonBlockSchema, lessonBlockSchemaWithCode]) {
+    assert.deepEqual(schema.parse({ ...example, steps }), { ...example, steps });
+    assert.deepEqual(schema.parse({ ...example, cases }), { ...example, cases });
+    for (const fields of [{}, { steps, cases }, { steps: [middle] }, { cases: [left] }]) {
+      assert.equal(schema.safeParse({ ...example, ...fields }).success, false);
+    }
+    for (const bad of [
+      { lines: [middle] },
+      { name: " ", lines: [middle] },
+      { name: "Larger target" },
+      { ...right, lines: [] },
+      { ...right, lines: [{ text: "No source." }] },
+      { ...right, lines: [{ ...middle, text: " " }] },
+      { ...right, lines: [{ ...middle, title: " " }] },
+    ]) {
+      assert.equal(schema.safeParse({ ...example, cases: [left, bad] }).success, false);
+    }
+  }
+});
+
+test("choices that are all numbers or all steps are shown from the smallest up; any other set is shuffled", () => {
+  assert.deepEqual(naturalOrder(["Step 3", "Step 1", "step 2"]), [3, 1, 2]);
+  assert.deepEqual(naturalOrder(["$-2$", "0", "1,000", "1.5"]), [-2, 0, 1000, 1.5]);
+  assert.equal(naturalOrder(["Step 1", "The middle item"]), null);
+  assert.equal(naturalOrder([]), null);
+  const steps = ["Step 3", "Step 1", "Step 4", "Step 2"].map((text) => ({ text }));
+  assert.deepEqual(arranged(steps, () => 0).map((c) => c.text), ["Step 1", "Step 2", "Step 3", "Step 4"]);
+  const words = ["a", "b", "c"].map((text) => ({ text }));
+  assert.deepEqual(arranged(words, () => 0).map((c) => c.text), ["b", "c", "a"], "words are shuffled, not sorted");
+});
+
+test("an example may instead be free text with one source, and never two forms at once", () => {
+  const free = { ...example, text: "| Target | Half kept |\n| --- | --- |\n| 2 | left |\n| 9 | right |", source: note("c2") };
+  for (const schema of [lessonBlockSchema, lessonBlockSchemaWithCode]) {
+    assert.deepEqual(schema.parse(free), free);
+    for (const fields of [{ steps: [middle, middle] }, { cases: [left, right] }, { source: undefined }]) {
+      assert.equal(schema.safeParse({ ...free, ...fields }).success, false);
+    }
+    assert.equal(schema.safeParse({ ...example, steps: [middle, middle], source: note("c2") }).success, false, "a source belongs only to text");
+  }
+  const lesson = goodLesson();
+  lesson.blocks[1] = free;
+  assert.deepEqual(checkLesson(lesson, ctx), []);
+  assert.deepEqual(buildLesson(lesson, ctx).blocks[1], free);
+  lesson.blocks[1] = { ...free, source: note("c3") };
+  assert.match(checkLesson(lesson, ctx).join("\n"), /blocks\.1\.source: claim c3 of note cd-05 is not usable/);
+});
+
+test("a case checks its name and each line's title and source, including a claim of checked working", () => {
+  const bad = {
+    name: "**Larger** target",
+    lines: [
+      { ...middle, source: note("c3"), title: "Use $m$" },
+      { ...middle, source: { type: "note-text" as const, note: "cd-99" } },
+      { ...middle, source: { type: "computed" as const, how: "3 + 1", checked: true } },
+    ],
+  };
+  const lesson = goodLesson();
+  lesson.blocks[1] = { ...example, cases: [left, bad] };
+  const problems = checkLesson(lesson, ctx).join("\n");
+  assert.match(problems, /blocks\.1\.cases\.1\.name: a case name is plain text/);
+  assert.match(problems, /blocks\.1\.cases\.1\.lines\.0\.title: a title is plain text/);
+  assert.match(problems, /blocks\.1\.cases\.1\.lines\.0\.source: claim c3 of note cd-05 is not usable/);
+  assert.match(problems, /blocks\.1\.cases\.1\.lines\.1\.source: note cd-99 is not one of the notes/);
+  assert.match(problems, /blocks\.1\.cases\.1\.lines\.2\.source: the working is marked "checked"/);
+});
+
+test("the step guard counts lines separately in each case", () => {
+  const lesson = goodLesson();
+  const lines = Array.from({ length: EXAMPLE_STEPS_GUARD }, () => middle);
+  lesson.blocks[1] = { ...example, cases: [left, { ...right, lines }] };
+  assert.deepEqual(checkLesson(lesson, ctx), []);
+  lines.push(middle);
+  assert.equal(lessonSchema.safeParse(lesson).success, true);
+  assert.match(checkLesson(lesson, ctx).join("\n"), /blocks\.1\.cases\.1\.lines: \d+ steps is far more/);
+});
+
+test("a built example keeps the cases, each line's evidence and only the words found in its note", () => {
+  const lesson = goodLesson();
+  const own = { type: "note-text" as const, note: "cd-05" };
+  const first = { text: "The row is an array.", source: note("c1", "cd-01") };
+  const second = { ...middle, source: { ...own, words: "Each step halves the range." } };
+  lesson.blocks[1] = {
+    ...example,
+    cases: [
+      { name: " Smaller target ", lines: [first] },
+      { name: right.name, lines: [second, { ...middle, title: " Compare ", source: { ...own, words: "Missing." } }] },
+    ],
+  };
+  assert.deepEqual(checkLesson(lesson, ctx), []);
+  const built = buildLesson(lesson, ctx);
+  assert.deepEqual(built.blocks[1], {
+    ...example,
+    cases: [
+      { name: left.name, lines: [first] },
+      { name: right.name, lines: [second, { text: middle.text, title: "Compare", source: own }] },
+    ],
+  });
+  assert.equal(built.citations["cd-01#c1"]?.quote?.text, "An array keeps its items one after another in memory.");
+  assert.deepEqual(built.noteTitles, { "cd-05": "Binary search" });
+});
+
+test("case lines can hold figures, and later writers read each case with its own steps", () => {
+  const lesson = goodLesson();
+  const figure = "![The left half shaded](figure:f1)";
+  const shown = { ...middle, title: "Compare", text: `${middle.text}\n\n${figure}` };
+  lesson.blocks[1] = { ...example, cases: [left, { ...right, lines: [shown, right.lines[1]!] }] };
+  lesson.figures = [{ id: "f1", notice: "The left half drops out.", details: "", hidden: "" }];
+  const shape = lessonShape({ ...ctx, figures: { canDraw: true, offers: [] } });
+  assert.deepEqual(shape.extraChecks!(lesson), []);
+  const built = buildLesson(lesson, ctx);
+  assert.ok(lessonFigureText(built).includes(`Case: Smaller target\n\nKeep the left half.\n\nCase: Larger target\n\nStep 1 (Compare):\n\n${shown.text}\n\nStep 2 (Narrow the range):\n\nKeep the right half.`));
+  assert.match(lessonAsText(built), /Case: Smaller target\nKeep the left half\.\nCase: Larger target\n1\. Compare: Compare with the middle item\.\s+2\. Narrow the range: Keep the right half\./);
+  assert.doesNotMatch(lessonAsText(built), /figure:f1/);
+  lesson.blocks[1] = { ...example, cases: [{ ...left, name: figure }, { ...right, lines: [{ ...shown, title: figure }] }] };
+  const problems = shape.extraChecks!(lesson).join("\n");
+  assert.match(problems, /cannot stand in a case name/);
+  assert.match(problems, /cannot stand in a title/);
 });
 
 test("a line citing a claim that failed its check is refused, and so is one resting on such a claim", () => {
@@ -280,7 +416,8 @@ test("a title is plain text and belongs to a block with a role; so is an example
   }
   assert.match(checkLesson(withBlock({ ...first, title: "No role here" } as TeacherBlock), ctx).join("\n"), /blocks\.0\.title: only a block with a role has a title/);
 
-  const example = lesson.blocks[1] as Extract<TeacherBlock, { kind: "example" }>;
+  const example = lesson.blocks[1];
+  assert.ok(example?.kind === "example" && example.steps !== undefined);
   const steps = (title: string): TeacherLesson => ({ ...lesson, blocks: [first, { ...example, steps: [{ ...example.steps[0]!, title }, example.steps[1]!] }, ...lesson.blocks.slice(2)] });
   assert.deepEqual(checkLesson(steps("Solve it by hand"), ctx), []);
   assert.match(checkLesson(steps("**Solve** it"), ctx).join("\n"), /blocks\.1\.steps\.0\.title: a title is plain text with no Markdown/);
@@ -327,7 +464,8 @@ test("size guards are code's alone: far above real lessons, and a choice questio
 
   // Long text, long examples and many options are accepted when they are not runaway.
   assert.deepEqual(checkLesson(withBlock({ ...first, text: "x".repeat(TEXT_GUARD) }), ctx), []);
-  const example = lesson.blocks[1] as Extract<TeacherBlock, { kind: "example" }>;
+  const example = lesson.blocks[1];
+  assert.ok(example?.kind === "example" && example.steps !== undefined);
   const steps = (n: number) => Array.from({ length: n }, () => example.steps[0]!);
   assert.deepEqual(checkLesson(withBlock({ ...example, steps: steps(EXAMPLE_STEPS_GUARD) }), ctx), []);
   const question = lesson.blocks.find((b) => b.kind === "question" && b.answer.format === "pick") as Extract<TeacherBlock, { kind: "question" }>;
@@ -349,7 +487,8 @@ test("size guards are code's alone: far above real lessons, and a choice questio
 
 test("the built lesson keeps sub-heading levels, box titles and step titles, and the titles of notes cited by their own words", () => {
   const lesson = goodLesson();
-  const [first, example, ...rest] = lesson.blocks as [TeacherBlock, Extract<TeacherBlock, { kind: "example" }>, ...TeacherBlock[]];
+  const [first, example, ...rest] = lesson.blocks;
+  assert.ok(example?.kind === "example" && example.steps !== undefined);
   const own = { type: "note-text" as const, note: "cd-05" };
   const built = buildLesson(
     {
@@ -369,7 +508,8 @@ test("the built lesson keeps sub-heading levels, box titles and step titles, and
   const tip = built.blocks[3];
   assert.ok(tip?.kind === "text" && tip.role === "tip" && tip.title === "Before you code");
   const steps = built.blocks[4];
-  assert.ok(steps?.kind === "example" && steps.steps[0]?.title === "Solve it by hand" && !("title" in (steps.steps[1] as object)));
+  assert.ok(steps?.kind === "example" && steps.steps?.[0]?.title === "Solve it by hand" && !("title" in (steps.steps[1] as object)));
+  assert.equal("cases" in steps, false);
   assert.deepEqual(built.noteTitles, { "cd-05": "Binary search" });
   assert.equal("noteTitles" in buildLesson(goodLesson(), ctx), false, "a lesson that cites no note by its own words keeps no titles");
 });
@@ -391,6 +531,22 @@ test("a quoted claim keeps its source's address and kind, where the quote starts
   assert.equal(unsaved?.found, false);
   assert.equal(unsaved?.at, undefined);
   assert.equal(unsaved?.url, undefined, "a source with no address keeps none");
+});
+
+test("lesson words tolerate printing differences without losing word boundaries, and citations keep their saved position", () => {
+  const claims = { claims: [{ id: "c1", basis: { kind: "quote" as const, source: "pdf-01", quote: "The flow is -3.", page: 2 }, status: "cited" as const }] };
+  const note = noteContext("ab-01", "Rule", { body: "A **ﬁne** line.⟦c1⟧", claims, sources: [{ id: "pdf-01", kind: "yours" }] });
+  const notes = new Map([["ab-01", note]]);
+  const own = { type: "note-text" as const, note: "ab-01" };
+  const copy = { ...own, words: "A fine line." };
+  assert.deepEqual(keepNoteWords(copy, notes), copy);
+  assert.deepEqual(keepNoteWords({ ...own, words: "A fineline." }, notes), own);
+  const pdf = "The flow is -3.\f\n\u0088 The ﬂow is −3.\n\uF00C En\u200Bd.";
+  const quote = citationFor({ note: "ab-01", claim: "c1" }, { concept: note, notes, readSource: () => pdf }).quote;
+  assert.equal(quote?.at, pdf.lastIndexOf("The"));
+  assert.ok(quote?.before.endsWith("• "));
+  assert.equal(quote?.text, "The ﬂow is −3.");
+  assert.equal(quote?.after, "\n• End.");
 });
 
 test("a quote a PDF repeats is placed on the page the claim names", () => {

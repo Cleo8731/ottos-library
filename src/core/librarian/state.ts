@@ -3,6 +3,7 @@
 // waiting. Every change is saved as it happens, so closing the app loses nothing.
 import { forgetMaterial, gapOnlyIds, setMaterial } from "../materials/uses.ts";
 import type { StudyDb } from "../db.ts";
+import { copyKey } from "../../shared/locate-quote.ts";
 import { timestamp } from "../clock.ts";
 import type { CoursePlan, Depth, PlanConcept, PlanEdits, PlanRepairs, RefineMarks } from "../../shared/courses.ts";
 import type { PassageChoice } from "./sifting.ts";
@@ -476,10 +477,11 @@ export function unfinishedSplitIds(db: StudyDb): Set<string> {
 
 /** Saves what a yes decided about passages of the user's files; a passage already saved for the subject is not saved twice. */
 export function insertPassageChoices(db: StudyDb, subject: string, choices: readonly PassageChoice[]): void {
-  const have = new Set(passageChoices(db, subject).map((c) => `${c.verdict}|${c.source}|${c.startsWith}|${c.conceptKey ?? ""}`));
+  const key = (c: PassageChoice) => `${c.verdict}|${c.source}|${copyKey(c.startsWith)}|${c.conceptKey ?? ""}`;
+  const have = new Set(passageChoices(db, subject).map(key));
   const insert = db.prepare("INSERT INTO passage_choices (subject_code, source, starts_with, verdict, about, concept_key) VALUES (?, ?, ?, ?, ?, ?)");
   for (const c of choices) {
-    const id = `${c.verdict}|${c.source}|${c.startsWith}|${c.conceptKey ?? ""}`;
+    const id = key(c);
     if (have.has(id)) continue;
     have.add(id);
     insert.run(subject, c.source, c.startsWith, c.verdict, c.about, c.conceptKey);

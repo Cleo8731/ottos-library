@@ -5,6 +5,7 @@
 // them) are in the note, and the front matter reads back. Git keeps the old text, so the trim can be undone. Beside the
 // note, the trim says where each Practice skill on the older note goes (the user, 2026-12-20): to the general note, staying
 // on the trimmed note, or joined to the same skill already on the general note.
+import { copyKey } from "../../shared/locate-quote.ts";
 import * as z from "zod/v4";
 import { runModelCall, type CallResult } from "../calls/call.ts";
 import { defineShape } from "../calls/output-shape.ts";
@@ -89,7 +90,8 @@ export function trimmedFigures(before: FiguresFile | null, after: FiguresFile | 
   const old = before?.figures ?? [];
   const kept = (after?.figures ?? []).map((f): NoteFigure => {
     const was = old.find((o) => o.id === f.id);
-    return was !== undefined && was.shows === f.shows && was.notice === f.notice && was.details === f.details ? { ...was, claims: f.claims } : f;
+    if (was === undefined || copyKey(was.shows) !== copyKey(f.shows) || copyKey(was.notice) !== copyKey(f.notice) || copyKey(was.details) !== copyKey(f.details)) return f;
+    return { ...was, shows: f.shows, notice: f.notice, details: f.details, claims: f.claims };
   });
   return old.length === 0 && kept.length === 0 ? undefined : { figures: kept };
 }

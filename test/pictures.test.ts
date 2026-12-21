@@ -182,13 +182,14 @@ test("read_source shows the pictures of the stretch it reads, and stops before a
     const cost = Math.ceil((1800 * 1800) / 750);
     const fit = Math.floor(PICTURE_ROOM / cost);
     assert.ok(fit >= 1 && fit < 5, "the test's pictures must be large enough that five do not fit in one reply");
-    const text = `# Queues\n\nA queue hands work to whoever is free next.\n\n${[1, 2, 3, 4, 5].map((n) => `![](images/q${n}.png)\n\nWords after picture ${n}.`).join("\n\n")}\n`;
+    const text = `# Queues\n\nA qu\u200Beue hands work to whoever is free next.\n\n${[1, 2, 3, 4, 5].map((n) => `![](images/q${n}.png)\n\nWords after picture ${n}.`).join("\n\n")}\n`;
     const files = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`images/q${n}.png`, big]));
     await takeFile(store, "cd", "queues.md", enc(text), { beside: besideOf(files) });
     const read = sourceTools({ store, subject: "cd", db: study.db, reader: "writer" }).find((t) => t.name === "read_source")!;
     const saved = store.text("yours-01") ?? "";
 
     const first = await read.run({ source: "yours-01" });
+    assert.match(first.text, /A queue hands work/);
     assert.equal(first.images?.length, fit);
     assert.deepEqual(first.images?.[0], { data: big, mediaType: "image/png" });
     // The stretch ends just before the first picture that did not fit, and the reply says where to go on.

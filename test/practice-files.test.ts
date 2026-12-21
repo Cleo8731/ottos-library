@@ -15,7 +15,7 @@ import { createElement, type ComponentType } from "react";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { CodeRuns, type CodeChecking, type CodeOffer } from "../src/core/containers/code-tool.ts";
 import { DockerCli } from "../src/core/containers/docker.ts";
-import { PART_CHARS, fileReadProblems, fileReadSchema, pagesOfText, partsOf, problemsOf, type FileReadContext } from "../src/core/practice/file-reader.ts";
+import { PART_CHARS, fileReadProblems, fileReadSchema, inFile, pagesOfText, partsOf, problemsOf, type FileReadContext } from "../src/core/practice/file-reader.ts";
 import { bankOfFile, fileSourcesOf, fileIndexOf, keptSolutions, usableBank } from "../src/core/practice/files-store.ts";
 import { calculableKey, checkItemOutput, type ItemCheckContext, type ItemOutput } from "../src/core/practice/item-writer.ts";
 import { itemScreen, resultView } from "../src/core/practice/item-screen.ts";
@@ -155,7 +155,7 @@ test("the checks of a reading answer: each statement and solution is in the file
   const ctx: FileReadContext = { text: EXAM, pageCount: null, conceptKeys: new Set(["binary-search", "two-pointers"]), unsolvedKeys: new Set(["old-q"]), keptIds: new Set() };
   const check = (a: Answer): string => fileReadProblems(fileReadSchema.parse(a), ctx).join(" | ");
   assert.equal(check(goodExam()), "");
-  // Only runs of white space may differ.
+  // A line break in a copy can stand for a space.
   assert.equal(check(goodExam({ problems: [problem({ statement: Q1.replace(/ /g, "\n ") })] })), "");
   assert.match(check(goodExam({ problems: [problem({ statement: `${Q1} Show your working.` })] })), /statement is not word for word/);
   assert.match(check(goodExam({ problems: [problem({ solution: "10 comparisons." })] })), /solution is not word for word/);
@@ -166,6 +166,73 @@ test("the checks of a reading answer: each statement and solution is in the file
   assert.match(check(goodExam({ problems: [], solutions: [{ problem: "other", solution: A1 }] })), /not a problem of the bank that is waiting for a solution/);
   assert.equal(check(goodExam({ problems: [], solutions: [{ problem: "old-q", solution: A1 }] })), "");
   assert.equal(pagesOfText(EXAM), null);
+});
+
+test("an incomplete lead-in is rewritten with its options and the bank keeps readable words and solutions", async () => {
+  const start = "Which route gets the sample to the lab using a";
+  const rest = "\n\u0088 train or\n\u0088 ferry?";
+  const solution = "Rubric:\n\uF00C Choose the ferry.\n\uF111 Explain the tide.";
+  const raw = start + rest + "\n\n" + solution;
+  const r = await practiceRig({ file: (_name, n) => goodExam({ problems: [problem({
+    statement: n === 1 ? start : start + "\n\uF0B7 tr\u200Bain or\n\uF0B7 ferry?",
+    solution: "Rubric: Choose the ferry. Explain the ti\u00ADde.",
+  })] }) });
+  try {
+    await takeText(r, "Routes.txt", raw);
+    await r.files.idle();
+    const file = fileSourcesOf(db(r), "cd")[0]!;
+    assert.equal(file.status, "read");
+    assert.equal(r.files.text(file.fileId), raw);
+    assert.equal(db(r).prepare("SELECT attempts FROM model_calls WHERE id = ?").get(file.callId!)?.attempts, 2);
+    assert.match(r.model.seen[0]!.prompt, /• train or\n• ferry\?/);
+    const row = bankOfFile(db(r), "cd", file.id)[0]!;
+    assert.equal(row.statement, start + "\n• train or\n• ferry?");
+    assert.equal(row.solution, "Rubric: Choose the ferry. Explain the tide.");
+  } finally {
+    r.dispose();
+  }
+});
+
+test("statement and all three solution paths use the same comparison and page offsets", () => {
+  const raw = "Find the ﬂow at −12°C.\n\u0088 Explain why.";
+  const statement = "Find the flow at -12°C. Explain why.";
+  const text = raw + "\n\f\n" + raw + "\nRubric:\n\uF00C One point.\n\uF111 Two points.";
+  const solution = "Rubric: One point. Two points.";
+  const ctx: FileReadContext = { text, pageCount: 2, conceptKeys: new Set(["binary-search"]), unsolvedKeys: new Set(["old"]), keptIds: new Set() };
+  const reading = (s: string) => fileReadSchema.parse(goodExam({
+    problems: [problem({ statement, solution: s })],
+    solutions: [{ problem: "old", solution: s }],
+    keptSolutions: [{ label: "A", about: "The flow", solution: s }],
+  }));
+  assert.deepEqual(fileReadProblems(reading(solution), ctx), []);
+  assert.equal(fileReadProblems(reading("Rubric: Three points."), ctx).length, 3);
+  const part = { from: text.indexOf("\f") + 1, to: text.length, pages: { from: 2, to: 2 } };
+  assert.equal(problemsOf(reading(solution), text, true, part)[0]?.ref.page, 2);
+  const check = (s: string) => fileReadProblems(fileReadSchema.parse(goodExam({ problems: [problem({ statement: s, solution: null })] })), ctx);
+  assert.match(check("Find the flow at -12°C.").join(), /stops just before a bullet/);
+  for (const wrong of ["Find the flow at -1", "Find the flow at 12°C.", "Find the flow at -12°C. Why?", "Find flow at -12°C.", "Find the new flow at -12°C."]) {
+    assert.match(check(wrong).join(), /not word for word/);
+  }
+  const twice = fileReadSchema.parse(goodExam({ problems: [problem({ statement, solution }), problem({ statement: raw, solution, key: "other" })] }));
+  assert.match(fileReadProblems(twice, ctx).join(), /same as another problem/);
+});
+
+test("a file copy cannot borrow a fragment of a word, number or intervening answer", () => {
+  for (const wrong of ["rain", "train", "12", "2.5", "−12", "12.5"]) assert.equal(inFile("trains −12.5", wrong), false, wrong);
+  assert.equal(inFile("trains −12.5", "-12.5"), true);
+  assert.equal(inFile("first (a) Compute.\nSolution: 40.\n(b) Explain.", "first (a) Compute. (b) Explain."), false);
+  assert.equal(inFile("first (a) Compute.\n\f\nSheet 2\n(b) Explain.", "first (a) Compute. (b) Explain."), false);
+  assert.equal(inFile("first (a) Compute.\n\f\n(b) Explain.", "first (a) Compute. (b) Explain."), true);
+});
+
+test("a part ending at a list lead-in leaves the whole problem for the next part, and separate bullets may each be problems", () => {
+  const stem = "Choose the route using a";
+  const answer = fileReadSchema.parse(goodExam({ problems: [problem({ statement: stem, solution: null })] }));
+  const ctx: FileReadContext = { text: stem, listFollows: true, pageCount: null, conceptKeys: new Set(["binary-search"]), unsolvedKeys: new Set(), keptIds: new Set() };
+  assert.match(fileReadProblems(answer, ctx).join(), /leave the whole problem/);
+  const two = fileReadSchema.parse(goodExam({ problems: [problem({ solution: null }), problem({ key: "other", statement: Q2, solution: null })] }));
+  assert.deepEqual(fileReadProblems(two, { ...ctx, listFollows: false, text: "• " + Q1 + "\n• " + Q2 }), []);
+  assert.deepEqual(fileReadProblems(two, { ...ctx, listFollows: false, text: Q1 + "\n• " + Q2 }), []);
 });
 
 test("a PDF's problems carry the page worked out from where their words are, and the picture of the page that shows a figure is kept", async () => {

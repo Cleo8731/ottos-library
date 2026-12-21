@@ -2,6 +2,7 @@
 // practice sites and problem lists to see what they offer, and the app notes which sites it could read. The app fetches the page
 // itself, with its own honest name, and never tries to get around a refusal or a bot check (a practice site answered a plain
 // request with status 403 and a "Just a moment" check, 2026-11-30). A refused page is an ordinary reply the model reads.
+import { cleanText } from "../../shared/locate-quote.ts";
 import * as z from "zod/v4";
 import { defineAppTool, type AppTool } from "../calls/app-tools.ts";
 import { PageRefused, takePage, type PageDeps } from "../sources/page.ts";
@@ -42,7 +43,7 @@ export function readPageTool(reads: PageReads, page?: PageDeps): AppTool {
       const part = taken.text.slice(start, start + CHUNK);
       const end = start + part.length;
       const more = end < taken.text.length ? ` Continue with from=${end}.` : " That is the end of the page.";
-      return { text: `[${taken.title}: characters ${start} to ${end} of ${taken.text.length}.${more}]\n${part}` };
+      return { text: `[${cleanText(taken.title)}: characters ${start} to ${end} of ${taken.text.length}.${more}]\n${cleanText(part)}` };
     },
   });
 }

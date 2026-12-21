@@ -63,6 +63,26 @@ export function escapeMoneyDollars(md: string): string {
     .join("\n");
 }
 
+/** A line that holds only a formula between double dollar signs, the way writers often put display maths: "$$x = 1$$". */
+const ONE_LINE_DISPLAY = /^([ \t]*)\$\$([^$\n]+)\$\$[ \t]*$/gm;
+
+/**
+ * The text as the screens draw it: escapeMoneyDollars, and each line that holds only $$…$$ split onto three lines. remark-math draws
+ * "$$x = 1$$" on one line as maths inside the sentence, and only $$ on lines of their own as a formula set apart; the writers often put
+ * display maths on one line (the user, 2026-12-21). A $$ on its own line also ends a paragraph above it, so the line needs no blank
+ * lines round it. Code blocks are left as they are. A short phrase drawn in line (`inline`, an answer
+ * choice or a hint) that is one line only stays as it is, so a choice that is a formula stays beside its button.
+ */
+export function mathForScreens(md: string, inline = false): string {
+  if (!md.includes("$$") || (inline && !md.includes("\n"))) return escapeMoneyDollars(md);
+  const display = (text: string): string => text.replace(ONE_LINE_DISPLAY, (_, indent: string, tex: string) => `${indent}$$\n${indent}${tex.trim()}\n${indent}$$`);
+  return escapeMoneyDollars(
+    blocks(md)
+      .map((b) => (b.kind === "prose" ? display(b.text) : b.lines.join("\n")))
+      .join("\n"),
+  );
+}
+
 /** A formula as the screens draw it: its LaTeX (a dollar sign in it already written {\char36}), and whether it is display maths ($$). */
 export interface Formula {
   tex: string;

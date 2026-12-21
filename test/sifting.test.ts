@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { completeFirstRun } from "../src/core/learner.ts";
 import { choicesOf } from "../src/core/librarian/sifting.ts";
 import { importedPlanOf, importedPlanSchema, planProblems, planSchema, type PlanCheckContext } from "../src/core/librarian/plan.ts";
-import { passageChoices } from "../src/core/librarian/state.ts";
+import { insertPassageChoices, passageChoices } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import { takeFile } from "../src/core/sources/files.ts";
 import { SourceStore } from "../src/core/sources/store.ts";
@@ -150,6 +150,28 @@ test("an imported course: padding is left out silently, unsure passages are aske
     const eviction = promptOf(f, "Write the note sd-02");
     assert.match(eviction, /the passage that starts "After conducting thousands of interviews"/);
     assert.ok(!eviction.includes("The learner chose these passages"), "a passage the user ticked feeds only its own concept");
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a writer receives the rest of a passage beyond a copied opening, and equivalent openings share one decision", async () => {
+  const f = await fixture({ imported: () => cachingPlan(), note: notesFrom, savesPage: true }, { planSize: { min: 1, max: 150 } });
+  try {
+    const text = PAGE.replace("cache keeps copies", "ca\u200Bche keeps\n\u0088 copies").replace("database", "data\u00ADbase");
+    await takeFile(f.sources, "sd", "caching.md", enc(text));
+    firstRun(f, { cd: "taught", sd: "course" });
+    f.librarian.start();
+    await f.librarian.idle();
+    f.librarian.approve("sd");
+    await f.librarian.idle();
+    const cache = promptOf(f, "Write the note sd-01");
+    assert.match(cache, /close to the user so that a read does not have to reach the database/);
+    assert.doesNotMatch(cache, /[\u200B\u0088\u00AD]/);
+    const choices = passageChoices(f.study.db, "sd");
+    assert.ok(choices.length > 0);
+    insertPassageChoices(f.study.db, "sd", choices.map((c) => ({ ...c, startsWith: c.startsWith.replace(" ", "\n\uF0B7 ") })));
+    assert.deepEqual(passageChoices(f.study.db, "sd"), choices);
   } finally {
     f.dispose();
   }

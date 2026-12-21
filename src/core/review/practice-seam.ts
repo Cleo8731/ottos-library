@@ -3,9 +3,10 @@
 // step. Practice's own code (practice/conversation.ts) builds these from its records and hands them in, so the conversation never
 // imports Practice. Nothing here touches the disk or a model.
 import * as z from "zod/v4";
+import { prose } from "../calls/output-shape.ts";
 import type { CallAttachment } from "../calls/call-types.ts";
 
-const text = z.string().trim().min(1);
+const text = prose.trim().min(1);
 
 /**
  * The ladder's next step, as the assessment of a Practice conversation names it (PD-11, PD-21, PD-30). For an entry being climbed:
@@ -22,7 +23,7 @@ export const ladderSchema = z.object({
   skills: z
     .array(
       z.object({
-        skill: text.describe("The key of an earlier skill from the list in the request."),
+        skill: z.string().trim().min(1).describe("The key of an earlier skill from the list in the request."),
         rung: z.number().int().min(1).describe("The rung of that skill's ladder whose demand the work failed to meet. Use 1 when the plain idea itself was wrong."),
         why: text.describe("One short sentence to the learner: how the work used this skill badly."),
       }),

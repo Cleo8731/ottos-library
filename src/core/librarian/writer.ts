@@ -15,7 +15,7 @@
 // requests match one to one.
 import * as z from "zod/v4";
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import type { AuthorTag } from "../calls/author.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { parseNote, serializeNote } from "../notes/format.ts";
@@ -40,21 +40,21 @@ const basisSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("quote"),
     source: z.string().describe("The id of a saved source, for example web-03."),
-    quote: z.string().min(12).describe("A passage copied character for character from that source's saved text, so the reader can show it in its context. Long enough to carry the claim, at most a few sentences."),
+    quote: prose.min(12).describe("A passage copied character for character from that source's saved text, so the reader can show it in its context. Long enough to carry the claim, at most a few sentences."),
     page: z.number().int().optional().describe("The page number, only for a source that has pages."),
   }),
-  z.object({ kind: z.literal("computed"), detail: z.string().min(3).describe('The working as arithmetic that code can check, for example "2^10 = 1024", "1^3/3 - 0^3/3 = 1/3", "0.5 / sqrt(1/3) ≈ 0.8660", "acos(sqrt(3)/2) = 30°" or "(1, 2) * (3, 4) = 11; (2*1, 2*2) = (2, 4)".') }),
+  z.object({ kind: z.literal("computed"), detail: prose.min(3).describe('The working as arithmetic that code can check, for example "2^10 = 1024", "1^3/3 - 0^3/3 = 1/3", "0.5 / sqrt(1/3) ≈ 0.8660", "acos(sqrt(3)/2) = 30°" or "(1, 2) * (3, 4) = 11; (2*1, 2*2) = (2, 4)".') }),
   z.object({ kind: z.literal("reasoned"), from: z.array(z.string()).min(1).describe("The ids of this note's other claims that this one follows from.") }),
 ]);
 
 export const writtenNoteSchema = z.object({
-  terms: z.array(z.string().min(1)).min(1).describe("Key terms. The first is the main one, used everywhere. Start from the plan's terms and keep alternate names for the same idea."),
+  terms: z.array(prose.min(1)).min(1).describe("Key terms. The first is the main one, used everywhere. Start from the plan's terms and keep alternate names for the same idea."),
   prerequisites: z.array(z.string()).describe("The ids of the notes to study first. Include every planned prerequisite you were given; add another existing note only if the text truly needs it."),
   kindOf: z.string().nullable().describe("The id of the parent idea this is a kind of, or null."),
-  followsFrom: z.array(z.object({ premises: z.array(z.string()).min(1), basis: z.string() })).describe("Arguments: ids of notes whose ideas together give this note's idea, with a short statement of why. Usually empty."),
+  followsFrom: z.array(z.object({ premises: z.array(z.string()).min(1), basis: prose })).describe("Arguments: ids of notes whose ideas together give this note's idea, with a short statement of why. Usually empty."),
   // A note has no word target (the user, 2026-11-27). Its runaway guard,
   // NOTE_BODY_GUARD, is checked in writerProblems and never shown to the writer.
-  body: z.string().min(300).describe("The note's Markdown text with each claim's anchor, for example ⟦c1⟧, at the end of its sentence."),
+  body: prose.min(300).describe("The note's Markdown text with each claim's anchor, for example ⟦c1⟧, at the end of its sentence."),
   claims: z
     .array(
       z.object({
@@ -69,9 +69,9 @@ export const writtenNoteSchema = z.object({
     .array(
       z.object({
         id: z.string().regex(/^f\d+$/, "a figure id looks like f1"),
-        notice: z.string().min(10).describe("What the learner should notice in the figure, in a sentence or two."),
+        notice: prose.min(10).describe("What the learner should notice in the figure, in a sentence or two."),
         claims: z.array(z.string()).describe("The ids of this note's claims that the figure shows. Empty when it shows the example or an explanation of your own; then say which part in notice."),
-        details: z.string().describe("The note's names, values, equations, data and relations that the figure must use exactly, copied from the text. Empty when notice already holds them."),
+        details: prose.describe("The note's names, values, equations, data and relations that the figure must use exactly, copied from the text. Empty when notice already holds them."),
       }),
     )
     .optional()

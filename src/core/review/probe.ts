@@ -19,12 +19,13 @@ import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { studyDayOf } from "../study-day.ts";
+import { cleanText } from "../../shared/locate-quote.ts";
 import { citationKey, type Citation, type ClaimRef, type Response } from "../../shared/lesson.ts";
 import type { ProbeMark, ProbeReply, ProbeTurnView, StoredUnit } from "../../shared/probe.ts";
 import type { LinkedSummary, PastAssessment, PastQuestion } from "../../shared/review.ts";
 import { noAnswerWords, runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import { describeOutage, type Outage } from "../calls/outage.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import type { AuthorTag } from "../calls/author.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { lessonLearner, type LessonLearner } from "../teach/learner-context.ts";
@@ -57,7 +58,7 @@ export interface ProbeDeps {
 
 // ---- What the Teacher writes -------------------------------------------------------------
 
-const text = z.string().trim().min(1);
+const text = prose.trim().min(1);
 
 const cause = z.object({
   note: z.string().describe("The id of the concept the cause is in, such as ab-05: a ticked concept, one of its prerequisites, or a concept linked to a ticked one."),
@@ -105,8 +106,7 @@ const practiceNext = z.discriminatedUnion("type", [
 ]);
 
 // The explanation comes first so that it can be shown while the rest is still being written.
-const explanationField = z
-  .string()
+const explanationField = prose
   .describe(
     "What you say to the user before the question: a short explanation in plain words (Markdown, with maths between dollar signs and code in fences). Where it states a fact from a note, put a mark such as [1] after the sentence and list it in citations. Leave it empty when the turn opens straight with its question, and when you give the assessment.",
   );
@@ -731,7 +731,7 @@ export async function writeProbeTurn(deps: ProbeDeps, sessionId: number, mode: P
       prompt: probePrompt(ctx, turns, mode),
       shape: probeShape(ctx, mode),
       ...(attachments.length === 0 ? {} : { attachments }),
-      ...(onText === undefined ? {} : { stream: { field: "explanation", onText } }),
+      ...(onText === undefined ? {} : { stream: { field: "explanation", onText: (s) => onText(cleanText(s)) } }),
     },
   );
   if (!result.ok) {

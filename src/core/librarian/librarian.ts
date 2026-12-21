@@ -25,6 +25,7 @@ import { moveSplitSkills, skillsForSplit } from "../practice/split.ts";
 import type { PageDeps } from "../sources/page.ts";
 import { ownPageIds, ownPagesOf, type OwnPage } from "../sources/own-pages.ts";
 import { factsOnlyIds, isUnsorted, materialRows, readableBy } from "../materials/uses.ts";
+import { cleanText, copyKey } from "../../shared/locate-quote.ts";
 import { locateQuote } from "../sources/quote.ts";
 import type { SourceRecord, SourceStore } from "../sources/store.ts";
 import { CLAIM_ANCHOR } from "../../shared/claims.ts";
@@ -865,7 +866,7 @@ export class Librarian {
       kind: old.kind,
       keyInsight: old.keyInsight,
       terms: [...new Set([...old.terms, ...holder.entry.terms])],
-      passages: [...new Map(passages.map((p) => [`${p.source}|${p.startsWith}`, p])).values()],
+      passages: [...new Map(passages.map((p) => [`${p.source}|${copyKey(p.startsWith)}`, p])).values()],
       prerequisites: [...new Set([...old.prerequisites, ...earlier].flatMap((p) => resolve(p) ?? []))],
       kindOf: old.kindOf === null ? null : resolve(old.kindOf),
     };
@@ -1590,11 +1591,11 @@ export class Librarian {
         // Then the writer gets them as given, with the source's name, and looks the passage up itself.
         const at = locateQuote(text, p.startsWith);
         const about = course === null ? p.about : `${course}: ${p.about}`;
-        return [{ source: p.source, short: record.short, about, text: at === null ? p.startsWith : text.slice(at.start, at.start + PASSAGE_CHARS) }];
+        return [{ source: p.source, short: record.short, about, text: cleanText(at === null ? p.startsWith : text.slice(at.start, Math.max(at.end, at.start + PASSAGE_CHARS))) }];
       });
     const passages = [
       ...new Map(
-        [...readPassages(entry.passages, mayRead, null), ...holders.flatMap((h) => readPassages(h.row.entry.passages, h.mayRead, h.name))].map((p) => [`${p.source}|${p.text.slice(0, 80)}`, p]),
+        [...readPassages(entry.passages, mayRead, null), ...holders.flatMap((h) => readPassages(h.row.entry.passages, h.mayRead, h.name))].map((p) => [`${p.source}|${copyKey(p.text)}`, p]),
       ).values(),
     ];
     // What the yes pages decided about the user's own passages: left out for every note, or material for this one.

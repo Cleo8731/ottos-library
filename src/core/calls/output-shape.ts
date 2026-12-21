@@ -2,6 +2,11 @@
 // checks it before anything uses it. The shape is a Zod object; `extraChecks` adds
 // rules a schema can't say (for example "no two options that look the same").
 import * as z from "zod/v4";
+import { cleanText } from "../../shared/locate-quote.ts";
+
+/** Model-written prose, cleaned before validation and storage. Keep ids, URLs, executable
+ * files and source transcriptions on their own string schemas. */
+export const prose = z.string().overwrite((s) => cleanText(s).replaceAll("\f", "\n"));
 
 export interface OutputShape<S extends z.ZodObject = z.ZodObject> {
   /** The tool's name, which the model calls to give its answer (letters, digits, underscores). */

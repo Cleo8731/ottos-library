@@ -14,6 +14,7 @@
 // superscripts go (R_{F} is RF, 1.08^{2} is 1.082). In the old text, superscript and subscript characters become plain ones (1.08² is
 // 1.082, βⱼ is βj), so the two sides meet.
 import katex from "katex";
+import { copyKey } from "../../shared/locate-quote.ts";
 import { CLAIM_ANCHOR } from "../../shared/claims.ts";
 import { figureMarks, withoutFigures } from "../../shared/figures.ts";
 import { mathParts, type CodeBlock, type Formula } from "../../shared/markdown-dollars.ts";
@@ -131,8 +132,8 @@ function read(body: string): Reading {
     links: [...proseText.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)].map((m) => m[1] as string),
     figures: figureMarks(body).filter((m) => !m.inCode).map((m) => body.slice(m.at, m.end)),
     code: parts.code.filter((c) => !PLAIN_BLOCKS.has(c.info.toLowerCase())),
-    words: words(textSide),
-    mathLetters: words(mathSide.join(" ")).join("").toLowerCase(),
+    words: words(copyKey(textSide)),
+    mathLetters: words(copyKey(mathSide.join(" "))).join("").toLowerCase(),
     numbers: [...numbers(textSide), ...mathSide.flatMap(numbers)],
     money: [...money(textSide), ...mathSide.flatMap(money)],
     bold: (parts.prose.match(/\*\*/g) ?? []).length,

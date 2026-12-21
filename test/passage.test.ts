@@ -114,6 +114,14 @@ test("money and angle brackets in the words are escaped; a quote not found is th
   assert.equal(passageViews(lost).full, null);
 });
 
+test("evidence removes invisible characters before marking and joins quotes across printing styles", () => {
+  const one = passageOf(quoteOf("ﬁrst", "A\u200B ﬁrst result.\n\u0088 Cafe\u0301’s rule."));
+  const two = passageOf(quoteOf("Café's rule", "First result. Café's rule."));
+  const joined = joinPassages(one, two)!;
+  assert.equal(joined.raw, "A ﬁrst result.\n• Cafe\u0301’s rule.");
+  assert.deepEqual(joined.marks.map(([start, end]) => joined.raw.slice(start, end)), ["ﬁrst", "Cafe\u0301’s rule"]);
+});
+
 test("two quotes in one stretch of a source are one passage with both marked, in the source's order", () => {
   const groups = mergePassages([
     { key: "c3", quote: quoteOf("Each comparison discards half of the remaining items.") },

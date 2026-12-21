@@ -88,6 +88,18 @@ test("a prerequisite loop is found, with its path", () => {
 
 const written = (patch: Partial<WrittenNote> = {}): WrittenNote => ({ ...(goodNote() as unknown as WrittenNote), ...patch });
 
+test("note prose and the quote in its claims are cleaned on the way through the output schema", () => {
+  const sample = goodNote({ title: "Ha\u200Blving" });
+  const clean = writtenNoteSchema.parse({
+    ...sample,
+    body: sample.body.replace("Binary", "Bi\u200Bnary").replace("halving", "\u0088 halving"),
+    claims: [{ id: "c1", basis: { kind: "quote", source: "web-01", quote: "Bi\u200Bnary search\uE88Eworks." } }, sample.claims[1]],
+  });
+  assert.equal(clean.body, sample.body.replace("halving", "• halving"));
+  assert.deepEqual(clean.terms, ["Halving"]);
+  assert.deepEqual(clean.claims[0]?.basis, { kind: "quote", source: "web-01", quote: "Binary search works." });
+});
+
 test("a good note passes the writer's checks", async () => {
   const w = await world();
   try {

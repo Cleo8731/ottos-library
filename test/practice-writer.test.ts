@@ -837,6 +837,7 @@ test("a variant that repeats the problem it varies, word for word, is sent back;
   const earlier = "Given a sorted list of 12 numbers,  say how many steps\na halving search needs at most, and why.";
   const same = out({ statement: "Given a sorted list of 12 numbers, say how many steps a halving search needs at most, and why." });
   assert.match(problemsOf(same, ctx({ earlier: [earlier] })), /it repeats, word for word, a problem it varies, replaces or is modelled on/);
+  assert.match(problemsOf(same, ctx({ earlier: [earlier.replace("list", "li\u200Bst").replace("say", "\u0088 say")] })), /it repeats, word for word/);
   assert.equal(problemsOf(out({ statement: "Given a sorted list of 40 numbers, say how many steps a halving search needs at most, and why." }), ctx({ earlier: [earlier] })), "");
   assert.equal(problemsOf(same, ctx({ earlier: [earlier], savedStatement: earlier })), "");
 });

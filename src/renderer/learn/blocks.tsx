@@ -6,7 +6,7 @@
 // Figures wait for a later milestone.
 import { Bookmark, CircleHelp, Eye, Lightbulb, ListOrdered, Tag, ThumbsUp, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useState, type ReactElement, type ReactNode } from "react";
-import { TEXT_ROLE_LABELS, citationKey, type ClaimRef, type Line, type LessonBlock } from "../../shared/lesson.ts";
+import { TEXT_ROLE_LABELS, citationKey, stepNumbers, type ClaimRef, type ExampleBlock, type Line, type LessonBlock } from "../../shared/lesson.ts";
 import { CiteMarks } from "./Cites.tsx";
 import { EvidenceMarkdown } from "../evidence/EvidenceMarkdown.tsx";
 import { quoteMarkdown } from "../evidence/passage.ts";
@@ -76,42 +76,75 @@ function LineView({ line, index, inline = true }: { line: Line; index: CiteIndex
   return <LessonMarkdown text={line.text} inline={inline} after={marksFor(line.source, index)} />;
 }
 
-/** The number each titled step shows: titled steps count 1, 2, 3 in order, and untitled ones get none (null). */
-export function stepNumbers(steps: readonly { title?: string | undefined }[]): (number | null)[] {
-  let n = 0;
-  return steps.map((s) => (s.title === undefined ? null : ++n));
+/**
+ * A step's label run into the start of its line ("**Step 1: Look at the middle.** The middle item…"), for steps inside a case: the
+ * case's name is the only heading there, since two headings of one size never stand one under the other (docs/design-rules.md). A
+ * line that opens with a block (a formula, code, a list, a table, a figure) keeps the label on a line of its own above it. A title
+ * is plain text (checkLesson), so it can be set in bold as it is.
+ */
+export function withRunInLabel(label: string, text: string): string {
+  const opensWithBlock = /^\s*(\$\$|```|~~~|\||#|>|[-*+]\s|\d+[.)]\s|!\[|<)/.test(text);
+  if (opensWithBlock) return `**${label}**\n\n${text}`;
+  return `**${/[.?!:]$/.test(label) ? label : `${label}.`}** ${text.trimStart()}`;
 }
 
-export function ExampleBlockView({ block, index }: { block: Extract<LessonBlock, { kind: "example" }>; index: CiteIndex }) {
-  // Steps with titles are sections of their own ("Step 2: Solve it by hand"); steps without are a numbered list.
-  // In an example with titles, only the titled steps are numbered, so an untitled step (such as the code the steps
-  // then trace) reads as a lead-in and the titles still start at "Step 1".
-  const titled = block.steps.some((s) => s.title !== undefined);
-  const numbers = stepNumbers(block.steps);
+function ExampleLines({ lines, index, inCase = false }: { lines: Line[]; index: CiteIndex; inCase?: boolean }) {
+  if (lines.every((s) => s.title === undefined)) {
+    if (inCase && lines.length === 1) return <LineView line={lines[0]!} index={index} inline={false} />;
+    return (
+      <ol>
+        {lines.map((line, i) => (
+          <li key={i}>
+            <LineView line={line} index={index} />
+          </li>
+        ))}
+      </ol>
+    );
+  }
+  // An untitled lead-in (such as the code to trace) leaves the first title at Step 1.
+  const numbers = stepNumbers(lines);
+  if (inCase) {
+    return (
+      <div className="case-lines">
+        {lines.map((line, i) => (
+          <LineView key={i} line={line.title === undefined ? line : { ...line, text: withRunInLabel(`Step ${numbers[i]}: ${line.title}`, line.text) }} index={index} inline={false} />
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="example-steps">
+      {lines.map((line, i) => (
+        <div key={i} className="example-step">
+          {line.title !== undefined && (
+            <h3 className="step-title">
+              Step {numbers[i]}: {line.title}
+            </h3>
+          )}
+          <LineView line={line} index={index} inline={false} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ExampleBlockView({ block, index }: { block: ExampleBlock; index: CiteIndex }) {
   return (
     <section className="lesson-block example-block role-block role-example">
       <BoxLabel label="Example" title={block.title} />
-      {titled ? (
+      {block.text !== undefined ? (
+        <LessonMarkdown text={block.text} after={marksFor(block.source, index)} />
+      ) : block.steps !== undefined ? (
+        <ExampleLines lines={block.steps} index={index} />
+      ) : (
         <div className="example-steps">
-          {block.steps.map((step, i) => (
-            <div key={i} className="example-step">
-              {step.title !== undefined && (
-                <h3 className="step-title">
-                  Step {numbers[i]}: {step.title}
-                </h3>
-              )}
-              <LineView line={step} index={index} inline={false} />
-            </div>
+          {block.cases.map((c, i) => (
+            <section key={i} className="example-step">
+              <h3 className="step-title">{c.name}</h3>
+              <ExampleLines lines={c.lines} index={index} inCase />
+            </section>
           ))}
         </div>
-      ) : (
-        <ol>
-          {block.steps.map((step, i) => (
-            <li key={i}>
-              <LineView line={step} index={index} />
-            </li>
-          ))}
-        </ol>
       )}
     </section>
   );

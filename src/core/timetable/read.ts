@@ -4,15 +4,16 @@
 // key and section title the answer names, so a row can only point at something the course has.
 //
 // The call runs under the course planning job, as sorting a course's files does: it reads the same files for the same course.
+import { cleanText } from "../../shared/locate-quote.ts";
 import * as z from "zod/v4";
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import type { StudyDb } from "../db.ts";
 import type { LearnerSubject } from "../learner.ts";
-import { scopeReadProblems } from "../review/scope-reader.ts";
+import { scopeOfAnswer, scopeReadProblems } from "../review/scope-reader.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { sourceTools } from "../sources/tools.ts";
-import { ALL_OF_IT, tidyScope, type ScopeSection, type SubjectScope } from "../../shared/goal-scope.ts";
+import { ALL_OF_IT, type ScopeSection, type SubjectScope } from "../../shared/goal-scope.ts";
 import { isDay, type TimetableKind } from "../../shared/timetable.ts";
 
 /**
@@ -24,12 +25,12 @@ import { isDay, type TimetableKind } from "../../shared/timetable.ts";
 export const WHOLE_FILE_CHARS = 100_000;
 
 const when = {
-  when: z.string().describe('The file\'s own words for when, copied as they are: "Week 3", "15 Sep", "Sep 15-19", "TBD". Empty when the file gives none.'),
+  when: prose.describe('The file\'s own words for when, copied as they are: "Week 3", "15 Sep", "Sep 15-19", "TBD". Empty when the file gives none.'),
   date: z.string().nullable().describe("The day as YYYY-MM-DD; the first day when the file gives a span of days. null unless the file gives the day itself."),
   dateEnd: z.string().nullable().describe("The last day as YYYY-MM-DD, only when the file gives a span of several days. null otherwise."),
   week: z.number().int().nullable().describe('The number of the week or session, when the file numbers them (3 for "Week 3"). null otherwise.'),
   source: z.string().describe("The id of the file the row was read from, as the request lists it, for example yours-04."),
-  passage: z.string().describe("The line or lines of the file the row was read from, copied as they are. A few lines at most."),
+  passage: prose.describe("The line or lines of the file the row was read from, copied as they are. A few lines at most."),
   sameAs: z
     .number()
     .int()
@@ -42,7 +43,7 @@ export const timetableReadSchema = z.object({
   topics: z
     .array(
       z.object({
-        title: z.string().min(1).describe('What the class meeting, week or unit teaches, as the file names it: "Time value of money". Without the week or the date, which have their own fields.'),
+        title: prose.min(1).describe('What the class meeting, week or unit teaches, as the file names it: "Time value of money". Without the week or the date, which have their own fields.'),
         ...when,
         concepts: z.array(z.string()).describe("The keys of the course plan's concepts that this topic teaches. Empty when none matches, or when you are not sure."),
       }),
@@ -51,9 +52,9 @@ export const timetableReadSchema = z.object({
   exams: z
     .array(
       z.object({
-        title: z.string().min(1).describe('The exam\'s name as the file has it: "Midterm 1", "Final exam", "Quiz 3".'),
+        title: prose.min(1).describe('The exam\'s name as the file has it: "Midterm 1", "Final exam", "Quiz 3".'),
         ...when,
-        covers: z.string().describe('What the exam covers, in the file\'s own words: "Chapters 1 to 6", "Everything up to week 5". Empty when the file does not say.'),
+        covers: prose.describe('What the exam covers, in the file\'s own words: "Chapters 1 to 6", "Everything up to week 5". Empty when the file does not say.'),
         coverage: z.enum(["all", "part", "unknown"]).describe('"all": the file says the exam covers the whole course. "part": the file names what it covers. "unknown": the file does not say.'),
         sections: z.array(z.string()).describe('Only for "part": the titles of the course plan\'s sections the exam covers whole, each copied exactly. Empty otherwise.'),
         concepts: z.array(z.string()).describe('Only for "part": the keys of single concepts the exam covers that sit in a section you did NOT list under sections. Empty otherwise.'),
@@ -103,7 +104,7 @@ export function timetableReadPrompt(input: ReadInput): string {
   const lines: string[] = [`Read the timetable of the learner's ${subject.name} course (subject code ${subject.code}). Today is ${input.today}.`, "", `THE FILES (${files.length})`];
   for (const f of files) {
     const whole = f.text.length <= WHOLE_FILE_CHARS;
-    lines.push("", `=== ${f.id} "${f.name}" (${f.text.length} characters)`, whole ? "Its whole text:" : `Its first ${WHOLE_FILE_CHARS} characters; read on with read_source:`, f.text.slice(0, WHOLE_FILE_CHARS).trim());
+    lines.push("", `=== ${f.id} "${f.name}" (${f.text.length} characters)`, whole ? "Its whole text:" : `Its first ${WHOLE_FILE_CHARS} characters; read on with read_source:`, cleanText(f.text.slice(0, WHOLE_FILE_CHARS)).trim());
   }
   lines.push("", "THE COURSE PLAN");
   for (const s of sections) {
@@ -195,7 +196,7 @@ export function rowsOfAnswer(answer: TimetableReadAnswer, sections: readonly Sco
 function examScope(exam: TimetableReadAnswer["exams"][number], sections: readonly ScopeSection[]): SubjectScope | null {
   if (exam.coverage === "all") return ALL_OF_IT;
   if (exam.coverage === "unknown") return null;
-  const scope = tidyScope(sections, { kind: "part", sections: exam.sections, ticked: exam.concepts, unticked: exam.leftOut });
+  const scope = scopeOfAnswer(exam, sections);
   return scope.sections.length === 0 && scope.ticked.length === 0 ? null : scope;
 }
 

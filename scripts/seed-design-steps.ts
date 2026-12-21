@@ -23,7 +23,7 @@ import { withdrawWaiting } from "../src/core/practice/items.ts";
 import { entryByKey, insertEntry, saveBankProblem, saveSource } from "../src/core/practice/store.ts";
 import { itemFigures, lessonFigures, questionFigures, type FiguresFile } from "../src/shared/figures.ts";
 import { keepText, type NewKeptFigure } from "../src/core/figures/kept.ts";
-import type { Lesson } from "../src/shared/lesson.ts";
+import { exampleLines, type Lesson } from "../src/shared/lesson.ts";
 import { NoteStore } from "../src/core/notes/store.ts";
 import { lessonContextFor, readyNotes } from "../src/core/review/note-context.ts";
 import { noteHash } from "../src/core/teach/claims-io.ts";
@@ -952,7 +952,10 @@ function textFigures(): void {
     let texts = 0;
     for (const block of built.blocks) {
       if (block.kind === "text" && texts++ === 0) block.text += `\n\n${line("f1", ROW)}`;
-      if (block.kind === "example" && block.steps[1] !== undefined) block.steps[1].text += `\n\n${line("f2", HALF)}`;
+      if (block.kind === "example") {
+        const second = exampleLines(block)[1];
+        if (second !== undefined) second.text += `\n\n${line("f2", HALF)}`;
+      }
       if (block.kind === "reveal") block.answer.text += `\n\n${line("f3", UNSORTED)}`;
     }
     db.prepare("UPDATE lessons SET lesson = ? WHERE id = ?").run(JSON.stringify(built), lesson.id);

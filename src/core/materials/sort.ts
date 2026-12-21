@@ -5,9 +5,10 @@
 // `files` list (plannedFilesField). This file's own call is for what no planner reads: files given to a course that has its plan,
 // and the files of a course made before uses existed, when the user asks for them to be sorted. It is one call for all the files
 // of a drop, never one for each file, under the course planning job.
+import { cleanText } from "../../shared/locate-quote.ts";
 import * as z from "zod/v4";
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
 import { systemClock, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import type { LearnerSubject } from "../learner.ts";
@@ -21,7 +22,7 @@ export type { SortedFile };
 
 export const sortedFileSchema = z.object({
   source: z.string().describe("The file's id as the request lists it, for example yours-04."),
-  kind: z.string().min(2).describe('What the file is, in a few plain words, written as a label that stands beside its name: "Lecture slides, week 3", "Past exam 2024, with answers", "Syllabus". Not a sentence.'),
+  kind: prose.min(2).describe('What the file is, in a few plain words, written as a label that stands beside its name: "Lecture slides, week 3", "Past exam 2024, with answers", "Syllabus". Not a sentence.'),
   uses: z.array(z.enum(MATERIAL_USES)).describe("Every use that fits the file. Empty when the app should not use the file at all."),
 });
 
@@ -112,7 +113,7 @@ export function sortPrompt(input: SortInput): string {
       continue;
     }
     const whole = f.text.length <= START_CHARS;
-    lines.push("", `=== ${f.id} "${f.name}" (${f.text.length} characters${where})`, whole ? "Its whole text:" : `Its first ${START_CHARS} characters:`, f.text.slice(0, START_CHARS).trim());
+    lines.push("", `=== ${f.id} "${f.name}" (${f.text.length} characters${where})`, whole ? "Its whole text:" : `Its first ${START_CHARS} characters:`, cleanText(f.text.slice(0, START_CHARS)).trim());
   }
   lines.push("", "Give what each file is and its uses by calling the output tool.");
   return lines.join("\n");

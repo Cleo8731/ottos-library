@@ -1,6 +1,6 @@
 // Finding a quote in a saved source's text (src/shared/locate-quote.ts), and a quote's place on the page a claim names, for a saved
 // PDF that repeats it.
-import { escapeRegex, locateQuote, type QuoteMatch } from "../../shared/locate-quote.ts";
+import { cleanText, locateQuote, quoteLookup, type QuoteMatch } from "../../shared/locate-quote.ts";
 
 export { locateQuote, type QuoteMatch };
 
@@ -10,17 +10,28 @@ export { locateQuote, type QuoteMatch };
  * the claim names.
  */
 export function locateQuoteOn(text: string, quote: string, page?: number): QuoteMatch | null {
-  const words = quote.split(/\s+/).filter((w) => w !== "");
-  if (words.length === 0) return null;
-  const pattern = new RegExp(words.map(escapeRegex).join("\\s+"), "gu");
   let first: QuoteMatch | null = null;
-  for (const m of text.matchAll(pattern)) {
-    const match = { start: m.index, end: m.index + m[0].length };
+  for (const match of quoteLookup(text)(quote)) {
     first ??= match;
     if (page === undefined || !text.includes("\f")) break;
     if (pageAt(text, match.start) === page) return match;
   }
   return first;
+}
+
+/** Cut the passage in saved coordinates, then clean each piece separately. Cleaning can
+ * shorten a side, so its displayed length cannot tell the reader whether the source goes on. */
+export function quotePassage(text: string, quote: string, context: number, page?: number) {
+  const found = locateQuoteOn(text, quote, page);
+  if (found === null) return null;
+  return {
+    at: found.start,
+    before: cleanText(text.slice(Math.max(0, found.start - context), found.start)),
+    text: cleanText(text.slice(found.start, found.end)),
+    after: cleanText(text.slice(found.end, found.end + context)),
+    cutStart: found.start > context,
+    cutEnd: found.end + context < text.length,
+  };
 }
 
 /** The page (from 1) a place in a saved PDF text is on, counting the form feeds before it (one on the place itself included). */
@@ -30,7 +41,7 @@ function pageAt(text: string, offset: number): number {
   return page;
 }
 
-/** The text with every run of whitespace made one space; used to tell whether two saved texts are the same. */
+/** The stable input to saved source hashes. Folding typography here could merge distinct documents. */
 export function normaliseSpace(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }

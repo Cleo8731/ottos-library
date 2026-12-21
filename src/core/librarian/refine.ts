@@ -14,7 +14,8 @@
 // remain, finds what the refine added, changed and dropped by comparing concept keys, and keeps
 // the sifting of the earlier files (the planner sifts only the new files).
 import { mapAnswer, runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
-import { defineShape } from "../calls/output-shape.ts";
+import { defineShape, prose } from "../calls/output-shape.ts";
+import { copyKey } from "../../shared/locate-quote.ts";
 import * as z from "zod/v4";
 import type { LearnerContext, LearnerSubject } from "../learner.ts";
 import { folderLines, ownPageLines, pictureLines, splitByRole, type OwnPage } from "../sources/own-pages.ts";
@@ -214,7 +215,7 @@ function systemChange(imported: boolean, newFiles: boolean): string {
 
 // ---- The answer's shape ---------------------------------------------------------------------
 
-const whatChanged = z.string().min(10).describe('One or two plain sentences to the learner, as "you": what you did with their input (added, filled in, merged, changed, removed, or left alone because the plan already had it).');
+const whatChanged = prose.min(10).describe('One or two plain sentences to the learner, as "you": what you did with their input (added, filled in, merged, changed, removed, or left alone because the plan already had it).');
 const putBack = z.array(z.string()).describe("The keys of concepts the learner dropped that their words clearly ask for back. Usually empty.");
 
 export const refinedTaughtSchema = z.object({
@@ -223,7 +224,7 @@ export const refinedTaughtSchema = z.object({
   sections: planSchema.shape.sections,
   forwardLinks: planSchema.shape.forwardLinks,
   putBack,
-  newReferences: z.array(z.object({ title: z.string().min(2), url: z.string().min(8) })).describe("Syllabi or contents pages you used for this refine that the plan did not list before. Usually empty."),
+  newReferences: z.array(z.object({ title: prose.min(2), url: z.string().min(8) })).describe("Syllabi or contents pages you used for this refine that the plan did not list before. Usually empty."),
   padding: planSchema.shape.padding,
   unsure: planSchema.shape.unsure,
 });
@@ -255,7 +256,7 @@ function checkContext(input: RefineInput, sources: SourceStore): PlanCheckContex
   };
 }
 
-const norm = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
+const norm = (s: string): string => copyKey(s).toLowerCase();
 
 /** What is wrong with a refined plan beyond the planner's own checks, one plain sentence each. */
 function refineProblems(answer: RefineAnswer, input: RefineInput, log?: RepairLog): string[] {
@@ -413,7 +414,7 @@ export function mergedPlan(old: CoursePlan, answer: CoursePlan): CoursePlan {
     return key === u.key ? u : { ...u, key };
   });
   const urls = new Set(old.references.map((r) => r.url));
-  const passageId = (p: { source: string; startsWith: string }): string => `${p.source}|${p.startsWith}`;
+  const passageId = (p: { source: string; startsWith: string }): string => `${p.source}|${copyKey(p.startsWith)}`;
   const seen = new Set((old.padding ?? []).map(passageId));
   return {
     summary: answer.summary,
@@ -437,8 +438,12 @@ export function carriedEdits(edits: PlanEdits, plan: CoursePlan, putBack: readon
   const additions = new Set((plan.additions ?? []).map((a) => a.key));
   const unsure = new Set((plan.unsure ?? []).map((u) => u.key));
   // A "Studied before" tick the user set stays while the refined plan still has a section of that title.
-  const titles = new Set(plan.sections.map((s) => s.title));
-  const studied = Object.fromEntries(Object.entries(edits.studied ?? {}).filter(([title]) => titles.has(title)));
+  const titles = new Map(plan.sections.map((s) => [copyKey(s.title), s.title]));
+  const studied: Record<string, boolean> = {};
+  for (const [title, choice] of Object.entries(edits.studied ?? {})) {
+    const kept = titles.get(copyKey(title));
+    if (kept !== undefined) studied[kept] = choice;
+  }
   // So does a tick on one concept, while the refined plan still has that concept.
   const studiedConcepts = Object.fromEntries(Object.entries(edits.studiedConcepts ?? {}).filter(([key]) => concepts.has(key)));
   // A section may have been renamed or reorganised. Carry its user's choice to the concepts that moved.
@@ -447,7 +452,7 @@ export function carriedEdits(edits: PlanEdits, plan: CoursePlan, putBack: readon
     const choice = edits.studied?.[section.title];
     if (choice === undefined) continue;
     for (const c of section.concepts) {
-      if (concepts.has(c.key) && sectionOf.get(c.key) !== section.title) studiedConcepts[c.key] ??= choice;
+      if (concepts.has(c.key) && sectionOf.get(c.key) !== titles.get(copyKey(section.title))) studiedConcepts[c.key] ??= choice;
     }
   }
   return {
