@@ -1,7 +1,8 @@
 // The Librarian's side of the bridge: the first run, the course plans, the writing
 // progress and the note claims. It owns the one Librarian of the app and tells the
 // window when a note is committed or the courses' state changes.
-import { BrowserWindow, ipcMain } from "electron";
+import { ipcMain } from "electron";
+import { handlePress, notifier } from "./press-bridge.ts";
 import type { PlanUsage } from "../core/calls/plan-usage.ts";
 import type { StudyDb } from "../core/db.ts";
 import { aboutMe, addSubject, completeFirstRun, firstRunDone, firstRunGoalOf, firstRunProblem, renameSubject, setAboutMe } from "../core/learner.ts";
@@ -13,7 +14,7 @@ import { gapFileIds } from "../core/librarian/state.ts";
 import { devPlanSize } from "../core/librarian/planner.ts";
 import { coursesView, type SortingNow } from "../core/librarian/view.ts";
 import { ownPagesOf, savedPagesOf } from "../core/sources/own-pages.ts";
-import { removalProblem } from "../core/sources/remove.ts";
+import { removalCheck } from "../core/sources/remove.ts";
 import type { NoteStore } from "../core/notes/store.ts";
 import type { SourceStore } from "../core/sources/store.ts";
 import { studyDayOf } from "../core/study-day.ts";
@@ -24,18 +25,6 @@ import { aboutMeTooLong, firstRunTooLong, refineTooLong } from "../shared/input-
 import { SUBJECT_CODE } from "../shared/subject-codes.ts";
 import { LIBRARIAN_CHANNELS as CH, type ApprovePlanResult, type CompleteFirstRunResult, type RefinePlanResult } from "../shared/librarian-api.ts";
 import { isNoteId } from "../shared/notes.ts";
-
-/** Tells every window something changed, after a short wait so a burst of changes is one message. */
-function notifier(channel: string, waitMs: number): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return () => {
-    if (timer !== undefined) return;
-    timer = setTimeout(() => {
-      timer = undefined;
-      for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(channel);
-    }, waitMs);
-  };
-}
 
 const isText = (v: unknown, max = 200): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
 /** A subject as the window sent it; the learner module checks the rest (a name of more than 60 characters is refused there, not cut). */
@@ -68,7 +57,7 @@ export type LibrarianHooks = Pick<LibrarianOptions, "onPlanReady" | "onCourseApp
 };
 
 export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: SourceStore, studyDir: string, usage?: PlanUsage, hooks: LibrarianHooks = {}): Librarian {
-  const coursesChanged = notifier(CH.coursesChanged, 150);
+  const coursesChanged = notifier(CH.coursesChanged);
   const notesChanged = notifier(CH.notesChanged, 300);
   const dev = devPlanSize(process.env["OTTO_DEV_PLAN_SIZE"]);
   const librarian = new Librarian({
@@ -87,17 +76,20 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
 
   ipcMain.handle(CH.getSavedPages, (_event, codes: unknown) => {
     const wanted = Array.isArray(codes) ? codes.filter((c): c is string => typeof c === "string" && SUBJECT_CODE.test(c)).slice(0, 50) : [];
+    if (wanted.length === 0) return {};
+    const records = sources.index();
     return Object.fromEntries(
       wanted.map((code) => {
         const gap = gapFileIds(db, code);
-        return [code, savedPagesOf(sources, code, gap).map((p) => ({ ...p, removable: removalProblem(db, sources, code, p.id) === null }))];
+        const check = removalCheck(db, code);
+        return [code, savedPagesOf(records, code, gap).map((p) => ({ ...p, removable: check(records.record(p.id)) === null }))];
       }),
     );
   });
   ipcMain.handle(CH.getFirstRun, (): FirstRunState => ({ done: firstRunDone(db) }));
 
   // The window is not trusted to send only what the bridge promises.
-  ipcMain.handle(CH.completeFirstRun, (_event, input: unknown): CompleteFirstRunResult => {
+  handlePress(CH.completeFirstRun, (_event, input: unknown): CompleteFirstRunResult => {
     const i = input as Partial<FirstRunInput> | null;
     if (i === null || typeof i !== "object" || typeof i.aboutMe !== "string" || !Array.isArray(i.goals) || !Array.isArray(i.subjects)) {
       return { ok: false, reason: "The first-run form is not complete." };
@@ -131,7 +123,7 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
   });
 
   // Home's "Add a subject": the same rules as at the first run.
-  ipcMain.handle(CH.addSubject, (_event, input: unknown, goals: unknown): CompleteFirstRunResult => {
+  handlePress(CH.addSubject, (_event, input: unknown, goals: unknown): CompleteFirstRunResult => {
     if (!firstRunDone(db)) return { ok: false, reason: "Finish the first run first." };
     const subject = subjectOf(input as Partial<NewSubject> | null);
     try {
@@ -147,7 +139,7 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
 
   // A course's three dots, Rename. The notes' files stay as they are (notes/store.ts), so the search index is filled again
   // with the new name, and the windows that show notes read them again.
-  ipcMain.handle(CH.renameCourse, (_event, subject: unknown, name: unknown): CompleteFirstRunResult => {
+  handlePress(CH.renameCourse, (_event, subject: unknown, name: unknown): CompleteFirstRunResult => {
     if (!isText(subject, 4) || typeof name !== "string") return { ok: false, reason: "The new name was not sent as text." };
     const result = renameSubject(db, subject, name);
     if (!result.ok) return result;
@@ -167,36 +159,36 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
       // A click on a plan that has already moved on (for example a second yes) changes nothing.
     }
   };
-  ipcMain.handle(CH.setConceptDepth, (_e, subject: unknown, key: unknown, depth: unknown, part: unknown) => {
+  handlePress(CH.setConceptDepth, (_e, subject: unknown, key: unknown, depth: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(key) && DEPTHS.includes(depth as Depth)) guarded(() => librarian.setDepth(subject, key, depth as Depth, partOf(part)));
   });
-  ipcMain.handle(CH.setConceptDropped, (_e, subject: unknown, key: unknown, dropped: unknown, part: unknown) => {
+  handlePress(CH.setConceptDropped, (_e, subject: unknown, key: unknown, dropped: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(key) && typeof dropped === "boolean") guarded(() => librarian.setDropped(subject, key, dropped, partOf(part)));
   });
-  ipcMain.handle(CH.setSectionDropped, (_e, subject: unknown, section: unknown, dropped: unknown, part: unknown) => {
+  handlePress(CH.setSectionDropped, (_e, subject: unknown, section: unknown, dropped: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(section, 300) && typeof dropped === "boolean") guarded(() => librarian.setSectionDropped(subject, section, dropped, partOf(part)));
   });
-  ipcMain.handle(CH.setAdditionTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
+  handlePress(CH.setAdditionTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setAdded(subject, key, ticked, partOf(part)));
   });
-  ipcMain.handle(CH.setUnsureTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
+  handlePress(CH.setUnsureTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setUnsureTicked(subject, key, ticked, partOf(part)));
   });
-  ipcMain.handle(CH.setStudiedTicked, (_e, subject: unknown, section: unknown, ticked: unknown, part: unknown) => {
+  handlePress(CH.setStudiedTicked, (_e, subject: unknown, section: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(section, 300) && typeof ticked === "boolean") guarded(() => librarian.setStudiedTicked(subject, section, ticked, partOf(part)));
   });
-  ipcMain.handle(CH.setConceptStudiedTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
+  handlePress(CH.setConceptStudiedTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setConceptStudiedTicked(subject, key, ticked, partOf(part)));
   });
-  ipcMain.handle(CH.setAllStudiedTicked, (_e, subject: unknown, ticked: unknown, part: unknown) => {
+  handlePress(CH.setAllStudiedTicked, (_e, subject: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && typeof ticked === "boolean") guarded(() => librarian.setAllStudiedTicked(subject, ticked, partOf(part)));
   });
-  ipcMain.handle(CH.setStudiedBefore, (_e, subject: unknown, section: unknown, studied: unknown) => {
+  handlePress(CH.setStudiedBefore, (_e, subject: unknown, section: unknown, studied: unknown) => {
     if (isText(subject, 4) && isText(section, 300) && typeof studied === "boolean") guarded(() => librarian.setStudiedBefore(subject, section, studied));
   });
   // A tick's save says whether it worked, so the box never shows a tick that was not kept. A plan's keys have no length of their own; the
   // default of 200 characters only turns away what is not a key.
-  ipcMain.handle(CH.setConceptStudiedBefore, (_e, subject: unknown, key: unknown, studied: unknown): CompleteFirstRunResult => {
+  handlePress(CH.setConceptStudiedBefore, (_e, subject: unknown, key: unknown, studied: unknown): CompleteFirstRunResult => {
     if (!isText(subject, 4) || !isText(key) || typeof studied !== "boolean") return { ok: false, reason: "The tick was not sent as a course, a concept and a yes or no." };
     try {
       const reason = librarian.setConceptStudiedBefore(subject, key, studied);
@@ -205,10 +197,10 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
       return { ok: false, reason: e instanceof Error ? e.message : String(e) };
     }
   });
-  ipcMain.handle(CH.setInClass, (_e, subject: unknown, inClass: unknown) => {
+  handlePress(CH.setInClass, (_e, subject: unknown, inClass: unknown) => {
     if (isText(subject, 4) && typeof inClass === "boolean") guarded(() => librarian.setInClass(subject, inClass));
   });
-  ipcMain.handle(CH.approvePlan, (_e, subject: unknown, part: unknown): ApprovePlanResult => {
+  handlePress(CH.approvePlan, (_e, subject: unknown, part: unknown): ApprovePlanResult => {
     if (!isText(subject, 4)) return { ok: false, reason: "The course could not be found." };
     try {
       librarian.approve(subject, partOf(part));
@@ -218,13 +210,19 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
       return { ok: false, reason: e instanceof Error ? e.message : String(e) };
     }
   });
-  ipcMain.handle(CH.planAgain, (_e, subject: unknown, part: unknown) => {
-    if (isText(subject, 4)) guarded(() => librarian.planAgain(subject, partOf(part)));
+  // A row can move on while its button is still shown. Even a request that has nothing left to start
+  // needs the current view to replace that button. The press sends at most one courses message.
+  const start = (action: () => void): void => {
+    guarded(action);
+    coursesChanged();
+  };
+  handlePress(CH.planAgain, (_e, subject: unknown, part: unknown) => {
+    if (isText(subject, 4)) start(() => librarian.planAgain(subject, partOf(part)));
   });
-  ipcMain.handle(CH.dismissMore, (_e, subject: unknown) => {
+  handlePress(CH.dismissMore, (_e, subject: unknown) => {
     if (isText(subject, 4)) guarded(() => librarian.dismissMore(subject));
   });
-  ipcMain.handle(CH.refinePlan, (_e, subject: unknown, part: unknown, text: unknown): RefinePlanResult => {
+  handlePress(CH.refinePlan, (_e, subject: unknown, part: unknown, text: unknown): RefinePlanResult => {
     if (!isText(subject, 4) || typeof text !== "string") return { ok: false, reason: "That refine could not be read." };
     const tooLong = refineTooLong(text);
     if (tooLong !== null) return { ok: false, reason: tooLong };
@@ -234,28 +232,35 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
       return { ok: false, reason: e instanceof Error ? e.message : String(e) };
     }
   });
-  ipcMain.handle(CH.retryRefine, (_e, subject: unknown, part: unknown) => {
-    if (isText(subject, 4)) guarded(() => librarian.retryRefine(subject, partOf(part)));
+  handlePress(CH.retryRefine, (_e, subject: unknown, part: unknown) => {
+    if (isText(subject, 4)) start(() => librarian.retryRefine(subject, partOf(part)));
   });
-  ipcMain.handle(CH.dismissRefine, (_e, subject: unknown, part: unknown) => {
+  handlePress(CH.dismissRefine, (_e, subject: unknown, part: unknown) => {
     if (isText(subject, 4)) guarded(() => librarian.dismissRefine(subject, partOf(part)));
   });
-  ipcMain.handle(CH.retryNote, (_e, subject: unknown, key: unknown) => {
-    if (isText(subject, 4) && isText(key)) guarded(() => librarian.retryNote(subject, key));
+  handlePress(CH.retryNote, (_e, subject: unknown, key: unknown) => {
+    if (isText(subject, 4) && isText(key)) start(() => librarian.retryNote(subject, key));
   });
-  ipcMain.handle(CH.dropNote, (_e, subject: unknown, key: unknown) => {
+  // A press always tells the window, so its button gets the view that shows the press even when another press got there first.
+  handlePress(CH.retryFailedNotes, (_e, subject: unknown) => {
+    if (isText(subject, 4)) start(() => librarian.retryFailedNotes(subject));
+  });
+  handlePress(CH.retryPrerequisites, (_e, subject: unknown, key: unknown) => {
+    if (isText(subject, 4) && isText(key)) start(() => librarian.retryPrerequisites(subject, key));
+  });
+  handlePress(CH.dropNote, (_e, subject: unknown, key: unknown) => {
     if (isText(subject, 4) && isText(key)) guarded(() => librarian.dropNote(subject, key));
   });
-  ipcMain.handle(CH.writeNow, (_e, subject: unknown, key: unknown) => {
-    if (isText(subject, 4) && isText(key)) guarded(() => librarian.writeNow(subject, key));
+  handlePress(CH.writeNow, (_e, subject: unknown, key: unknown) => {
+    if (isText(subject, 4) && isText(key)) start(() => librarian.writeNow(subject, key));
   });
-  ipcMain.handle(CH.writeMore, (_e, subject: unknown, count: unknown, atOnce: unknown) => {
-    if (isText(subject, 4) && typeof count === "number" && Number.isInteger(count) && count >= 1 && isAtOnce(atOnce)) guarded(() => librarian.writeMore(subject, count, atOnce));
+  handlePress(CH.writeMore, (_e, subject: unknown, count: unknown, atOnce: unknown) => {
+    if (isText(subject, 4) && typeof count === "number" && Number.isInteger(count) && count >= 1 && isAtOnce(atOnce)) start(() => librarian.writeMore(subject, count, atOnce));
   });
-  ipcMain.handle(CH.putBackMore, (_e, subject: unknown) => {
+  handlePress(CH.putBackMore, (_e, subject: unknown) => {
     if (isText(subject, 4)) guarded(() => void librarian.putBackMore(subject));
   });
-  ipcMain.handle(CH.resumeWriting, () => librarian.resumeNow());
+  handlePress(CH.resumeWriting, () => librarian.resumeNow());
 
   ipcMain.handle(CH.getNoteClaims, (_e, id: unknown) => (isNoteId(id) ? noteClaimsView(studyDir, sources, notes, id) : null));
   ipcMain.handle(CH.getNoteLenses, (_e, id: unknown): NoteLensView[] =>

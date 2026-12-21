@@ -372,6 +372,7 @@ export interface FiguresApi {
   getFiguresOf(owner: string): Promise<FigureView[]>;
   /** Starts a failed figure over. */
   drawFigureAgain(owner: string, figureId: string): Promise<void>;
+  drawFailedFigures(owner: string): Promise<void>;
   /** Has a drawn figure drawn again; `words` say what should change, and may be empty. */
   redrawFigure(owner: string, figureId: string, words: string): Promise<void>;
   /** Keeps the figure in view after a new drawing of it failed: the failure is no longer shown. */
@@ -390,6 +391,7 @@ export interface FiguresApi {
 export const FIGURES_CHANNELS = {
   figuresOf: "otto:get-figures-of",
   drawAgain: "otto:draw-figure-again",
+  drawFailed: "otto:draw-failed-figures",
   redraw: "otto:redraw-figure",
   keep: "otto:keep-figure",
   getWords: "otto:get-figure-words",

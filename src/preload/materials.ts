@@ -12,6 +12,7 @@ export function materialsApi(ipc: IpcRenderer): MaterialsApi {
     answerCopy: (subject, sourceId, answer) => ipc.invoke(CH.answerCopy, subject, sourceId, answer),
     answerSolution: (subject, id, answers) => ipc.invoke(CH.answerSolution, subject, id, answers),
     retryIntake: (subject, id) => ipc.invoke(CH.retryIntake, subject, id),
+    retryFailedIntakes: (subject) => ipc.invoke(CH.retryFailedIntakes, subject),
     dismissIntake: (subject, id) => ipc.invoke(CH.dismissIntake, subject, id),
     removeMaterial: (subject, sourceId) => ipc.invoke(CH.removeMaterial, subject, sourceId),
     showMaterial: (subject, sourceId) => ipc.invoke(CH.showMaterial, subject, sourceId),

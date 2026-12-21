@@ -5,7 +5,7 @@
 import { colorRegions, type RegionColor } from "./region-colors.ts";
 import { shadeRegions, type RegionShading, type ShadeImage } from "./region-shading.ts";
 import type { DisplaySettings } from "./graph-settings.ts";
-import { labelOf } from "./graph-text.ts";
+import { labelsFor } from "./graph-text.ts";
 import { nameAlphas, typicalSpacing } from "./label-fade.ts";
 import { coreMembers, type RegionModel } from "./regions.ts";
 
@@ -66,6 +66,7 @@ export class RegionLayer {
   /** The typical distance between neighbouring notes, in graph units. */
   private spacing = 0;
   private boxes: NameBox[] = [];
+  private sectionLabel = labelsFor(SECTION_MAX_WIDTH_PX, SECTION_MAX_LINES);
   /** Every name drawn in the last frame, however faint, so the notes' titles can keep clear of them. */
   private drawn: Box[] = [];
 
@@ -76,6 +77,7 @@ export class RegionLayer {
   /** Gives the layer its regions, the theme's palette of region colours and the colour of the page under the graph. */
   setRegions(model: RegionModel | null, palette: readonly string[], page?: string): void {
     this.model = model;
+    this.sectionLabel = labelsFor(SECTION_MAX_WIDTH_PX, SECTION_MAX_LINES);
     this.core = model === null ? { sections: new Map(), courses: new Map() } : coreMembers(model);
     this.colors = model === null ? { courses: new Map(), sections: new Map() } : colorRegions(model, palette, page);
     this.stale = true;
@@ -194,7 +196,7 @@ export class RegionLayer {
         if (sectionCount.get(section.courseKey) === 1 && model.oneCourse !== true) continue;
         const middle = middleOf(this.core.sections.get(section.key) ?? section.members);
         if (middle === null || !onScreen(middle)) continue;
-        const label = labelOf(measure, section.title, SECTION_MAX_WIDTH_PX, SECTION_MAX_LINES);
+        const label = this.sectionLabel(section.title, measure);
         const height = label.lines.length * SECTION_LINE_PX;
         const box: Box = { minX: middle.x - label.width / 2, maxX: middle.x + label.width / 2, minY: middle.y - height / 2, maxY: middle.y + height / 2 };
         const padded = { minX: box.minX - NAME_CLEARANCE_PX, maxX: box.maxX + NAME_CLEARANCE_PX, minY: box.minY - NAME_CLEARANCE_PX, maxY: box.maxY + NAME_CLEARANCE_PX };

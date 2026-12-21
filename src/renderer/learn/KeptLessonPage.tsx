@@ -8,13 +8,15 @@ import { lessonFigures } from "../../shared/figures.ts";
 import type { Answers, SavedAnswer } from "../../shared/lesson.ts";
 import { FoldSummary } from "../Fold.tsx";
 import { FiguresOf } from "../figures/FiguresOf.tsx";
+import { pointAt } from "../banner-target.ts";
 import { showLibraryPage } from "../library/library-state.ts";
 import { openView } from "../nav.ts";
 import { LessonMarkdown } from "./LessonMarkdown.tsx";
 import { LessonFrame } from "./LessonPage.tsx";
 
 /** Opens a note in the Library. */
-function openNote(id: string): void {
+function openNote(id: string, claim?: string): void {
+  pointAt(`note/${id}`, "note", claim);
   showLibraryPage({ kind: "note", id });
   openView("library", "target");
 }
@@ -37,7 +39,11 @@ function ChangedLine({ view }: { view: KeptLessonView }): ReactElement | null {
     <div className="lesson-kept-changed" role="note">
       <p>
         {words}{" "}
-        <button type="button" className="learn-link" onClick={() => openNote(lesson.conceptId)}>
+        <button type="button" className="learn-link" onClick={() => {
+          const first = changes[0];
+          if (first) openNote(first.noteId, first.claim);
+          else openNote(lesson.conceptId);
+        }}>
           Open the note
         </button>
       </p>
@@ -48,7 +54,7 @@ function ChangedLine({ view }: { view: KeptLessonView }): ReactElement | null {
             {changes.map((c, i) => (
               <li key={i}>
                 <p className="lesson-kept-from">
-                  <button type="button" className="learn-link" onClick={() => openNote(c.noteId)}>
+                  <button type="button" className="learn-link" onClick={() => openNote(c.noteId, c.claim)}>
                     {c.noteTitle}
                   </button>
                 </p>

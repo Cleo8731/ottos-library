@@ -157,6 +157,8 @@ export class Figures implements TextFigures {
   private wake: { cancel(): void } | null = null;
   /** Figures being drawn now, as `note/figure`. */
   private readonly drawing = new Set<string>();
+  /** Failed drawings the user asked for. Only those drawings may pass the usage stop. */
+  private readonly retries = new Set<string>();
   /** Sets of parts being made now, by the key of their kind, so two problems that name one kind wait for one making. */
   private readonly makingParts = new Map<string, Promise<PartSet | null>>();
   /** Sets of parts growing now, by their id: one growth at a time for a set, so two never add a part of the same id. */
@@ -198,7 +200,20 @@ export class Figures implements TextFigures {
 
   /** Starts a failed figure over (the reader's Draw again). */
   drawAgain(owner: string, figureId: string): void {
-    this.deps.db.prepare("DELETE FROM figure_work WHERE owner = ? AND figure_id = ?").run(owner, figureId);
+    this.retryFigures(owner, [figureId]);
+  }
+
+  drawFailed(owner: string): void {
+    this.retryFigures(owner, this.figuresOf(owner).filter((f) => f.state === "failed").map((f) => f.id));
+  }
+
+  private retryFigures(owner: string, ids: string[]): void {
+    if (!ids.length) return;
+    const clear = this.deps.db.prepare("DELETE FROM figure_work WHERE owner = ? AND figure_id = ?");
+    for (const id of ids) {
+      clear.run(owner, id);
+      this.retries.add(`${owner}/${id}`);
+    }
     this.count();
     this.changed();
     this.kick();
@@ -605,7 +620,13 @@ export class Figures implements TextFigures {
     let hold: { until: number | null } | null = null;
     // A lesson's figures are drawn one after another, so that each is drawn with the ones before it in view; notes' are not.
     const busy = (owner: string): boolean => !isNote(owner) && [...this.drawing].some((key) => key.startsWith(`${owner}/`));
-    const next = (): Waiting | undefined => (hold !== null || this.stopped ? undefined : this.waiting().find((w) => !this.drawing.has(`${w.owner}/${w.figure.id}`) && !busy(w.owner)));
+    const next = (): Waiting | undefined => {
+      if (hold !== null || this.stopped) return;
+      const waiting = this.waiting();
+      // A background job hitting the usage stop holds the queue. Finish the user's requests first.
+      const pressed = waiting.filter((w) => this.retries.has(`${w.owner}/${w.figure.id}`));
+      return (pressed.length ? pressed : waiting).find((w) => !this.drawing.has(`${w.owner}/${w.figure.id}`) && !busy(w.owner));
+    };
     const worker = async (): Promise<void> => {
       for (let job = next(); job !== undefined; job = next()) {
         const key = `${job.owner}/${job.figure.id}`;
@@ -619,6 +640,7 @@ export class Figures implements TextFigures {
           this.setWork(job.owner, job.figure.id, this.work(job.owner, job.figure.id)?.starts ?? 1, `Drawing stopped by a program error: ${reason}`);
           logEvent(this.deps.db, "figure_error", { ...named(job.owner), figure: job.figure.id, reason }, this.clock);
         } finally {
+          if (this.retries.has(key) && (this.work(job.owner, job.figure.id)?.problem || this.svgOf(job.owner, job.figure.id) !== null)) this.retries.delete(key);
           this.drawing.delete(key);
           this.count();
           this.changed();
@@ -648,7 +670,7 @@ export class Figures implements TextFigures {
   private async drawOne(job: Waiting): Promise<{ until: number | null } | null> {
     const { db, usage } = this.deps;
     const { owner, figure } = job;
-    if (usage !== undefined) {
+    if (usage !== undefined && !this.retries.has(`${owner}/${figure.id}`)) {
       const stop = await usage.stopFor(resolveSetting(db, FIGURE_JOB).model);
       if (stop !== null) return { until: Date.parse(stop.until) };
     }

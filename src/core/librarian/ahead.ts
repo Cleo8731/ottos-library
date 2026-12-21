@@ -195,11 +195,13 @@ export function nextToAsk(rows: readonly ConceptRow[], count: number, forward: F
 /** The statuses of a concept whose note has no file yet. */
 const NOT_WRITTEN: ReadonlySet<string> = new Set(["shell", "queued", "writing", "failed"]);
 
+type Dependency = Pick<ConceptRow, "status" | "noteId" | "title">;
+
 /**
  * The notes some course holds as a concept that is not written yet, by note id, with the concept's title. A course that
  * reuses one of them (its own row is "existing") or names it as a prerequisite waits until it is written.
  */
-export function pendingNotes(rows: readonly ConceptRow[]): Map<string, string> {
+export function pendingNotes(rows: readonly Dependency[]): Map<string, string> {
   return new Map(rows.filter((r) => NOT_WRITTEN.has(r.status)).map((r): [string, string] => [r.noteId, r.title]));
 }
 
@@ -208,7 +210,7 @@ export function pendingNotes(rows: readonly ConceptRow[]): Map<string, string> {
  * yet, and a note another course holds that is not written yet (a reused note, or a note id named under prerequisites).
  * A concept that was dropped, or a note no plan holds, is not waited for.
  */
-export function waitingFor(row: ConceptRow, forward: Forward, byKey: ReadonlyMap<string, ConceptRow>, pending: ReadonlyMap<string, string>): string[] {
+export function waitingFor(row: ConceptRow, forward: Forward, byKey: ReadonlyMap<string, Dependency>, pending: ReadonlyMap<string, string>): string[] {
   return dependenciesOf(row, forward).flatMap((k) => {
     const dep = byKey.get(k);
     if (dep === undefined) return pending.has(k) ? [pending.get(k) as string] : [];

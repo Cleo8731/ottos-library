@@ -17,27 +17,35 @@
 // problems stays, because the problems in the bank say where in it they are.
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
-import { clearRefineFiles, conceptRows, filesRead, planRow, refineFiles, unmarkGapFile } from "../librarian/state.ts";
-import { materialRow } from "../materials/uses.ts";
-import { fileSourceByFileId } from "../practice/files-store.ts";
+import { clearRefineFiles, filesRead, refineFiles, unmarkGapFile } from "../librarian/state.ts";
+import { materialRows } from "../materials/uses.ts";
+import { fileSourcesOf } from "../practice/files-store.ts";
 import type { RemoveSourceResult } from "../../shared/inbox.ts";
-import type { SourceStore } from "./store.ts";
+import type { SourceRecord, SourceStore } from "./store.ts";
+
+/** One course's removal rules for one read of its file list. A removal itself checks afresh. */
+export function removalCheck(db: StudyDb, subject: string, rows = materialRows(db, subject), practice: ReadonlySet<string> = new Set(fileSourcesOf(db, subject).map((f) => f.fileId))) {
+  const picked = new Set(refineFiles(db, subject));
+  const used = db.prepare("SELECT 1 FROM course_plans WHERE subject_code = ? AND status IN ('planning','ready','approved')").get(subject)
+    ?? db.prepare("SELECT 1 FROM plan_concepts WHERE subject_code = ? LIMIT 1").get(subject);
+  let read: Set<string> | undefined;
+  return (record: SourceRecord | null): string | null => {
+    if (record === null || record.kind !== "yours" || !record.subjects.includes(subject)) return "That file is not one of this course's files any more.";
+    if (practice.has(record.id)) return "Practice has read this file for problems, so it stays. To stop using it, mark it as not used.";
+    if (record.unread === true || !used) return null;
+    const row = rows.get(record.id);
+    // Waiting for a refine or a sorting does not cancel a previous plan's use of the file.
+    if (picked.has(record.id) || (row?.sortedBy === null && row.uses.length === 0)) {
+      read ??= filesRead(db, subject);
+      if (!read.has(record.id)) return null;
+    }
+    return "The app has already used this file to plan the course, and notes may cite it, so it stays. To stop using it, mark it as not used.";
+  };
+}
 
 /** Why one of a subject's files cannot be removed, in plain words; null when it can. */
 export function removalProblem(db: StudyDb, store: SourceStore, subject: string, sourceId: string): string | null {
-  const record = store.record(sourceId);
-  if (record === null || record.kind !== "yours" || !record.subjects.includes(subject)) return "That file is not one of this course's files any more.";
-  if (fileSourceByFileId(db, subject, sourceId) !== null) return "Practice has read this file for problems, so it stays. To stop using it, mark it as not used.";
-  if (record.unread === true) return null;
-  const row = materialRow(db, subject, sourceId);
-  // Waiting for a refine or a sorting does not cancel a previous plan's use of the file.
-  const waiting = refineFiles(db, subject).includes(sourceId) || (row !== null && row.sortedBy === null && row.uses.length === 0);
-  if (waiting && !filesRead(db, subject).has(sourceId)) return null;
-  const status = planRow(db, subject)?.status;
-  if (status === "planning" || status === "ready" || status === "approved" || conceptRows(db, subject).length > 0) {
-    return "The app has already used this file to plan the course, and notes may cite it, so it stays. To stop using it, mark it as not used.";
-  }
-  return null;
+  return removalCheck(db, subject)(store.record(sourceId));
 }
 
 /**

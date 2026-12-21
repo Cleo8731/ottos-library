@@ -14,8 +14,7 @@ export type LibraryPage =
   | { kind: "split" }
   /** `course` is the course whose order the note's page follows (note-run.ts): the one the user came from. */
   | { kind: "note"; id: string; course?: string }
-  /** `mark` names a saved source whose row the course's Materials opens on (a note's source line led there). */
-  | { kind: "course"; code: string; what: CoursePageKind; mark?: string }
+  | { kind: "course"; code: string; what: CoursePageKind }
   | { kind: "add" };
 
 const SPLIT: LibraryPage = { kind: "split" };
@@ -66,7 +65,7 @@ export function libraryPlace(page: LibraryPage, left: LeftAt): string {
     page.kind === "note"
       ? { kind: "note", id: page.id, ...(page.course === undefined ? {} : { course: page.course }) }
       : page.kind === "course"
-        ? { kind: "course", code: page.code, what: page.what, ...(page.mark === undefined ? {} : { mark: page.mark }) }
+        ? { kind: "course", code: page.code, what: page.what }
         : { kind: page.kind };
   const side: LeftAt = left.kind === "course" ? { kind: "course", code: left.code } : { kind: left.kind };
   return JSON.stringify({ page: open, left: side });

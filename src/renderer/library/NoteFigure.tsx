@@ -10,6 +10,8 @@ import { RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { FIGURE_LOOK_COLOURS, inLookColours, type FigureView } from "../../shared/figures.ts";
 import { HelpTip } from "../HelpTip.tsx";
+import { RetryBanner } from "../courses/RetryBanner.tsx";
+import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { forgetLasting, useLasting } from "../lasting.ts";
 import { Popover } from "../materials/Popover.tsx";
 import "../materials/materials.css";
@@ -42,6 +44,7 @@ interface Props {
   /** The key of the text the figure is of: a note's id, or a lesson's, a question's or a problem's key. */
   owner: string;
   figure: FigureView;
+  figures?: readonly FigureView[] | undefined;
 }
 
 /** The box that asks what should change in a figure. Its words are optional: with none, the figure is only drawn again. */
@@ -88,7 +91,7 @@ function AskBox({ anchor, words, onWords, onSend, onClose }: { anchor: React.Ref
   );
 }
 
-export function NoteFigure({ owner, figure }: Props): ReactElement {
+export function NoteFigure({ owner, figure, figures = [] }: Props): ReactElement {
   const colours = useFigureColours();
   const askKey = `figure-ask/${owner}/${figure.id}`;
   const [words, setWords] = useLasting(askKey, "");
@@ -147,15 +150,31 @@ export function NoteFigure({ owner, figure }: Props): ReactElement {
     );
   }
   if (figure.state === "failed") {
+    const failed = figures.filter((f) => f.state === "failed");
     return (
-      <p className="note-figure-line" role="status">
-        This figure could not be drawn.
-        <HelpTip tip={figure.problem ?? "No reason was given."} label="Why this figure could not be drawn" place="above-start" />
-        <button type="button" className="quiet" onClick={() => void window.otto.drawFigureAgain(owner, figure.id)}>
-          Draw again
-        </button>
-      </p>
+      <>
+        {failed.length > 1 && failed[0]?.id === figure.id && <FailedFigures owner={owner} count={failed.length} />}
+        <p className="note-figure-line" role="status">
+          This figure could not be drawn.
+          <HelpTip tip={figure.problem ?? "No reason was given."} label="Why this figure could not be drawn" place="above-start" />
+          <button type="button" className="quiet" onClick={() => void window.otto.drawFigureAgain(owner, figure.id)}>
+            Draw again
+          </button>
+        </p>
+      </>
     );
   }
   return <p className="note-figure-line">This figure is not drawn yet.</p>;
+}
+
+function FailedFigures({ owner, count }: { owner: string; count: number }) {
+  const again = useWork(`figures-retry/${owner}`);
+  return (
+    <RetryBanner text={`${count} figures could not be drawn.`}>
+      <WorkButton className="quiet" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.drawFailedFigures(owner))}>
+        Draw all again
+      </WorkButton>
+      {again.error !== null && <WorkError>{again.error}</WorkError>}
+    </RetryBanner>
+  );
 }

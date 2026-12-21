@@ -11,14 +11,17 @@
 // Everything shown is the main process's (materials-bridge.ts): this page keeps only the tab shown and which groups are collapsed,
 // both under the app's own stores, so coming back shows the same thing.
 import { ChevronRight, Ellipsis, TriangleAlert, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import type { MaterialFile, MaterialIntake, MaterialPage, MaterialSite, MaterialTaking, MaterialsView, SolutionAsk } from "../../shared/materials.ts";
-import { USE_WORDS, MATERIAL_USES } from "../../shared/materials.ts";
+import { intakeFailures, USE_WORDS, MATERIAL_USES } from "../../shared/materials.ts";
+import { useDestination } from "../banner-target.ts";
+import { intakeText, readText } from "../courses/course-needs.ts";
+import { CourseFailure } from "../courses/RetryBanner.tsx";
 import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
 import { FloatTip, HoverNote } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
 import { DropArea } from "../inbox/DropArea.tsx";
-import { useLasting } from "../lasting.ts";
+import { WorkView, useLasting } from "../lasting.ts";
 import { usePageNarrowerThan } from "../page-room.ts";
 import { ColumnName, RowButton, RowState, type RowTone } from "../TableParts.tsx";
 import { TabsBox, type TabSpec } from "../TabsBox.tsx";
@@ -27,12 +30,6 @@ import { Popover } from "./Popover.tsx";
 import { useMaterials } from "./useMaterials.ts";
 import { UsesMenu } from "./UsesMenu.tsx";
 import "./materials.css";
-
-interface Props {
-  subject: string;
-  /** The saved source whose row is marked and brought into view (a note's source line opened the page); null for none. */
-  mark: string | null;
-}
 
 type TabId = "files" | "pages" | "sites";
 
@@ -103,23 +100,30 @@ function entriesOf(view: MaterialsView): Entry[] {
   return [...alone, ...groups].sort((a, b) => b.at.localeCompare(a.at));
 }
 
-export function MaterialsPage({ subject, mark }: Props): ReactElement {
+export function MaterialsPage({ subject }: { subject: string }): ReactElement {
   const view = useMaterials(subject);
+  return view === null ? <p className="working">Loading the materials…</p> : <MaterialsContent subject={subject} view={view} />;
+}
+
+export function MaterialsContent({ subject, view }: { subject: string; view: MaterialsView }) {
   const [chosen, setChosen] = useLasting<TabId>(pageKey(subject, "tab"), "files");
 
-  // A note's source line opened the page: the tab that holds the source is shown, and its group is expanded.
-  const marked = useRef<string | null>(null);
-  useEffect(() => {
-    if (view === null || mark === null || marked.current === mark) return;
-    marked.current = mark;
-    if (view.pages.some((p) => p.id === mark)) setChosen("pages");
-    const file = view.files.find((f) => f.id === mark);
-    if (file === undefined) return;
+  const root = useDestination<HTMLDivElement>(`materials/${subject}`, ({ kind, id }) => {
+    if (kind === "source" && view.pages.some((p) => p.id === id)) {
+      setChosen("pages");
+      return;
+    }
     setChosen("files");
-    if (file.intake !== null) setFolds([pageKey(subject, "collapsed", String(file.intake))], false);
-  }, [view, mark, subject, setChosen]);
-
-  if (view === null) return <p className="working">Loading the materials…</p>;
+    const expand = (group: number) => setFolds([pageKey(subject, "collapsed", String(group))], false);
+    if (kind === "intake") {
+      const group = view.intakes.find((i) => i.failed.length > 0);
+      if (group) expand(group.id);
+    }
+    if (kind === "source" || kind === "read") {
+      const file = view.files.find((f) => kind === "source" ? f.id === id : f.read?.state === "failed");
+      if (file?.intake != null) expand(file.intake);
+    }
+  });
 
   const entries = entriesOf(view);
   const tabs: TabSpec<TabId>[] = [
@@ -128,19 +132,21 @@ export function MaterialsPage({ subject, mark }: Props): ReactElement {
       label: "Files",
       count: view.files.length,
       mark: view.sorting || view.taking.length > 0 ? <span className="spinner" role="img" aria-label="at work" /> : undefined,
-      above: <DropArea subject={subject} />,
-      body: <FilesTab subject={subject} view={view} entries={entries} mark={mark} />,
+      above: <div data-destination="files"><DropArea subject={subject} /></div>,
+      body: <FilesTab subject={subject} view={view} entries={entries} />,
     },
-    ...(view.pages.length > 0 ? [{ id: "pages" as const, label: "Saved pages", count: view.pages.length, body: <PageTable pages={view.pages} mark={mark} /> }] : []),
+    ...(view.pages.length > 0 ? [{ id: "pages" as const, label: "Saved pages", count: view.pages.length, body: <PageTable pages={view.pages} /> }] : []),
     ...(view.sites.length > 0 ? [{ id: "sites" as const, label: "Practice sites", count: view.sites.length, body: <SiteTable sites={view.sites} /> }] : []),
   ];
   const shown = tabs.some((t) => t.id === chosen) ? chosen : "files";
 
   return (
-    <div className="materials">
-      <Asks subject={subject} view={view} />
-      <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Kinds of material" place={`materials/${subject}`} />
-    </div>
+    <WorkView value={view}>
+      <div className="materials" ref={root}>
+        <Asks subject={subject} view={view} />
+        <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Kinds of material" place={`materials/${subject}`} />
+      </div>
+    </WorkView>
   );
 }
 
@@ -162,7 +168,7 @@ function Asks({ subject, view }: { subject: string; view: MaterialsView }) {
     </WorkButton>
   );
   const sortFailed = view.sortProblem ?? sort.error;
-  if (copies.length === 0 && view.solutionAsks.length === 0 && sortFailed === null && (unsorted === 0 || sorting)) return null;
+  if (copies.length === 0 && view.solutionAsks.length === 0 && sortFailed === null && (unsorted === 0 || view.sorting)) return null;
   return (
     <div className="goal-banners materials-asks" data-design-rules>
       {copies.map((file) => (
@@ -170,7 +176,7 @@ function Asks({ subject, view }: { subject: string; view: MaterialsView }) {
       ))}
       {view.solutionAsks.length > 0 && <SolutionAsks subject={subject} asks={view.solutionAsks} />}
       {sortFailed !== null && (
-        <section className="goal-banner is-trouble" aria-label="Sorting did not work out">
+        <section className="goal-banner is-trouble" data-destination="sort" aria-label="Sorting did not work out">
           <p className="goal-banner-question">
             <TriangleAlert {...ICON} size={15} className="banner-mark" />
             {sortFailed}
@@ -178,8 +184,8 @@ function Asks({ subject, view }: { subject: string; view: MaterialsView }) {
           <div className="goal-banner-actions">{sortButton}</div>
         </section>
       )}
-      {sortFailed === null && unsorted > 0 && !sorting && (
-        <section className="goal-banner is-offer" aria-label="Files not sorted yet">
+      {sortFailed === null && unsorted > 0 && !view.sorting && (
+        <section className="goal-banner is-offer" data-destination="sort" aria-label="Files not sorted yet">
           <p className="goal-banner-question with-tip">
             {count(unsorted, "file is", "files are")} not sorted yet
             <FloatTip label="About: sorting files" tip="Sorting says what each file is and what the app may use it for, in one call for all of them. You can correct any file afterwards. Until a file is sorted the app reads it as course material." />
@@ -198,7 +204,7 @@ function CopyAsk({ subject, file }: { subject: string; file: MaterialFile }) {
   if (older === null) return null;
   const say = (what: "version" | "both"): void => void answer.run(() => window.otto.answerCopy(subject, file.id, what));
   return (
-    <section className="goal-banner" aria-label={`A changed copy of ${older.name}`}>
+    <section className="goal-banner" data-destination="copy" aria-label={`A changed copy of ${older.name}`}>
       <p className="goal-banner-question with-tip">
         Is the new “{file.name}” a new version of the one you gave on {day(older.takenAt)}?
         <FloatTip
@@ -229,7 +235,7 @@ function SolutionAsks({ subject, asks }: { subject: string; asks: readonly Solut
   if (ask === undefined) return null;
   const say = (answers: boolean): void => void answer.run(() => window.otto.answerSolution(subject, ask.id, answers));
   return (
-    <section className="goal-banner materials-solution" aria-label="A solution whose problem is not clear">
+    <section className="goal-banner materials-solution" data-destination="solution" aria-label="A solution whose problem is not clear">
       <p className="goal-banner-question with-tip">
         Does this solution answer this problem?
         {asks.length > 1 && <span className="plan-count">({asks.length} to answer)</span>}
@@ -286,14 +292,19 @@ const useNarrow = (): boolean => usePageNarrowerThan(1000);
 /** How many cells a row's words run across when they take the place of the kind, the uses and the two counts. */
 const wordsSpan = (narrow: boolean): number => (narrow ? 3 : 4);
 
-function FilesTab({ subject, view, entries, mark }: { subject: string; view: MaterialsView; entries: readonly Entry[]; mark: string | null }) {
+function FilesTab({ subject, view, entries }: { subject: string; view: MaterialsView; entries: readonly Entry[] }) {
   const groupIds = entries.flatMap((e) => (e.intake !== undefined && e.intake.what !== "file" ? [pageKey(subject, "collapsed", String(e.intake.id))] : []));
   const expanded = useOpenCount(groupIds) < groupIds.length;
   const grouped = groupIds.length > 0;
   const narrow = useNarrow();
+  const reads = view.files.filter((f) => f.read?.state === "failed").length;
+  const failed = view.intakes.reduce((n, i) => n + intakeFailures(i.failed, i.notes), 0);
+  const retryable = view.intakes.reduce((n, i) => n + (i.canRetry ? intakeFailures(i.failed, i.notes) : 0), 0);
   const nothing = entries.length === 0 && view.taking.length === 0;
   return (
     <>
+      {failed > 1 && retryable > 0 && <CourseFailure subject={subject} retry={{ action: "intake", count: retryable, text: intakeText(failed) }} />}
+      {reads > 1 && <CourseFailure subject={subject} retry={{ action: "read", count: reads, text: readText(reads) }} />}
       {nothing ? (
         <p className="materials-none">This course has no files of yours.</p>
       ) : (
@@ -337,14 +348,14 @@ function FilesTab({ subject, view, entries, mark }: { subject: string; view: Mat
           {entries.map((e) =>
             e.file !== undefined ? (
               <tbody key={e.file.id}>
-                <FileRow subject={subject} file={e.file} marked={mark === e.file.id} />
+                <FileRow subject={subject} file={e.file} />
               </tbody>
             ) : e.intake.what === "file" ? (
               <tbody key={`intake-${e.intake.id}`}>
                 <FailedRow subject={subject} intake={e.intake} />
               </tbody>
             ) : (
-              <GroupRows key={`intake-${e.intake.id}`} subject={subject} intake={e.intake} files={e.files} mark={mark} />
+              <GroupRows key={`intake-${e.intake.id}`} subject={subject} intake={e.intake} files={e.files} />
             ),
           )}
         </table>
@@ -406,16 +417,11 @@ export function KindWords({ kind, className }: { kind: string; className?: strin
 }
 
 /** One of the learner's files: its name, what it is, what it is used for, and what it gave. */
-function FileRow({ subject, file, marked, inGroup = false }: { subject: string; file: MaterialFile; marked: boolean; inGroup?: boolean }) {
+function FileRow({ subject, file, inGroup = false }: { subject: string; file: MaterialFile; inGroup?: boolean }) {
   const state = stateOf(file);
   const narrow = useNarrow();
-  const row = useRef<HTMLTableRowElement>(null);
-  // The row a note's source line asked for is brought into view once, when the page opens on it.
-  useEffect(() => {
-    if (marked) row.current?.scrollIntoView({ block: "center" });
-  }, [marked]);
   return (
-    <tr ref={row} className={`${inGroup ? "plan-item-row" : "mat-top-row"}${state === null && notUsed(file) ? " is-unused" : ""}${marked ? " is-marked" : ""}`} aria-current={marked ? "true" : undefined}>
+    <tr data-destination={file.read?.state === "failed" ? "source read" : "source"} data-destination-id={file.id} className={`${inGroup ? "plan-item-row" : "mat-top-row"}${state === null && notUsed(file) ? " is-unused" : ""}`}>
       <th scope="row" className="plan-name">
         <FileName name={file.name} path={file.path} />
         <StateTag state={state} />
@@ -454,8 +460,8 @@ function FileRow({ subject, file, marked, inGroup = false }: { subject: string; 
 
 /** For a file whose read for problems stopped: the button that carries on with it, at the end of its row. */
 function ReadAgain({ subject, file }: { subject: string; file: MaterialFile }) {
-  const again = useWork(`materials-read/${subject}/${file.id}`);
   const row = file.practiceRow;
+  const again = useWork(`read-again/${subject}/${row ?? file.id}`);
   if (file.read?.state !== "failed" || row === null) return null;
   return (
     <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.readPracticeFileAgain(subject, row))}>
@@ -565,7 +571,7 @@ function FailedRow({ subject, intake }: { subject: string; intake: MaterialIntak
   const narrow = useNarrow();
   const reason = intake.failed[0]?.reason ?? intake.notes[0] ?? "The file could not be read.";
   return (
-    <tr className="mat-top-row">
+    <tr className="mat-top-row" data-destination="intake">
       <th scope="row" className="plan-name">
         <span className="name">{intake.name}</span>
         <StateTag state="failed" />
@@ -593,7 +599,7 @@ function groupWords(intake: MaterialIntake): string {
  * A zip or a folder: a sub-heading row with the number of its files, then its files, the ones that could not be read, and one row
  * that expands onto the files the app left out.
  */
-function GroupRows({ subject, intake, files, mark }: { subject: string; intake: MaterialIntake; files: readonly MaterialFile[]; mark: string | null }) {
+function GroupRows({ subject, intake, files }: { subject: string; intake: MaterialIntake; files: readonly MaterialFile[] }) {
   const [collapsed, toggle] = useFold(pageKey(subject, "collapsed", String(intake.id)));
   const [leftOutShown, toggleLeftOut] = useFold(pageKey(subject, "left-out", String(intake.id)));
   const state = groupState(intake, files, collapsed);
@@ -601,7 +607,7 @@ function GroupRows({ subject, intake, files, mark }: { subject: string; intake: 
   const troubled = intake.failed.length > 0 || intake.notes.length > 0;
   return (
     <tbody>
-      <tr className="plan-section-row">
+      <tr className="plan-section-row" data-destination={intake.notes.length > 0 ? "intake" : undefined}>
         <th scope="rowgroup" className="plan-name">
           <RowButton open={!collapsed} onToggle={toggle}>
             <span className="name">{intake.name}</span>
@@ -619,10 +625,10 @@ function GroupRows({ subject, intake, files, mark }: { subject: string; intake: 
       {!collapsed && (
         <>
           {files.map((file) => (
-            <FileRow key={file.id} subject={subject} file={file} marked={mark === file.id} inGroup />
+            <FileRow key={file.id} subject={subject} file={file} inGroup />
           ))}
           {intake.failed.map((f) => (
-            <tr key={`failed-${f.name}`} className="plan-item-row">
+            <tr key={`failed-${f.name}`} className="plan-item-row" data-destination="intake">
               <th scope="row" className="plan-name">
                 <FileName path={f.name} />
                 <StateTag state="failed" />
@@ -673,11 +679,7 @@ function WebLink({ url, children }: { url: string; children: ReactNode }) {
 }
 
 /** The web pages the app saved for the course's notes: each one's title, which opens it, the short name notes cite it by, and how many notes cite it. */
-function PageTable({ pages, mark }: { pages: readonly MaterialPage[]; mark: string | null }) {
-  const marked = useRef<HTMLTableRowElement>(null);
-  useEffect(() => {
-    marked.current?.scrollIntoView({ block: "center" });
-  }, [mark]);
+function PageTable({ pages }: { pages: readonly MaterialPage[] }) {
   return (
     <table className="plan-table materials-table is-links">
       <thead>
@@ -695,7 +697,7 @@ function PageTable({ pages, mark }: { pages: readonly MaterialPage[]; mark: stri
       </thead>
       <tbody>
         {pages.map((p) => (
-          <tr key={p.id} ref={p.id === mark ? marked : undefined} className={p.id === mark ? "is-marked" : undefined} aria-current={p.id === mark ? "true" : undefined}>
+          <tr key={p.id} data-destination="source" data-destination-id={p.id}>
             <th scope="row" className="plan-name">
               <WebLink url={p.url}>{p.title === "" ? p.url : p.title}</WebLink>
             </th>

@@ -400,13 +400,7 @@ export function useDrafts<T>(prefix: string, saved: (key: string) => T, o: Draft
  * Work that reads the settings, such as planning Practice: the waiting changes are applied first, and the work runs only when every
  * one of them was applied. Outside a scope it runs at once.
  */
-export function useApplyFirst(): (work: () => void) => void {
+export function useApplyFirst(): (() => Promise<boolean>) | undefined {
   const scope = useApplyScope();
-  return (work) => {
-    if (scope === null || scope.changes.length === 0) {
-      work();
-      return;
-    }
-    void scope.apply().then((ok) => ok && work());
-  };
+  return scope !== null && scope.changes.length > 0 ? scope.apply : undefined;
 }

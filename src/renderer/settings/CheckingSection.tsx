@@ -9,9 +9,10 @@ import { useCallback, useEffect, useState } from "react";
 import { checkingMessage, type CheckingState, type ContainerRowView, type ContainersView, type DockerInstallResult, type DockerStartStatus } from "../../shared/checking.ts";
 import { sizeText } from "../../shared/finder.ts";
 import { useDockerStart, useOwnDockerLine } from "../DockerStart.tsx";
-import { useLasting, useUntilSeen } from "../lasting.ts";
+import { readForWork, useLasting, useUntilSeen } from "../lasting.ts";
 import { useLookAgain } from "../look-again.ts";
-import { WorkButton, WorkError } from "../WorkButton.tsx";
+import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
+import { useDestination } from "../banner-target.ts";
 
 /** Where an install from this page stands: not asked, running, or how it ended. */
 export type InstallState = { kind: "idle" } | { kind: "installing" } | { kind: "done"; result: DockerInstallResult };
@@ -26,6 +27,7 @@ interface ViewProps {
   /** The app's start of Docker Desktop, if one is going or has ended; null when not known. */
   start?: DockerStartStatus | null;
   onStart?: () => void;
+  startingHere?: boolean;
   install?: InstallState;
   onInstall?: () => void;
 }
@@ -37,10 +39,11 @@ function installOutcome(result: DockerInstallResult): { text: string; good: bool
   return { text: "Docker Desktop is installed. The first time it opens it asks you to accept Docker's terms.", good: true };
 }
 
-export function CheckingView({ state, containers = null, onRemove, start = null, onStart, install = { kind: "idle" }, onInstall }: ViewProps) {
+export function CheckingView({ state, containers = null, onRemove, start = null, onStart, startingHere = false, install = { kind: "idle" }, onInstall }: ViewProps) {
   const message = state === null ? null : checkingMessage(state);
+  const root = useDestination<HTMLDivElement>("settings");
   const installing = install.kind === "installing";
-  const starting = start?.state === "starting";
+  const starting = startingHere || start?.state === "starting";
   const outcome = install.kind === "done" ? installOutcome(install.result) : null;
   // An install that needs Windows to restart first leaves Docker Desktop unable to start until then, so Start is not offered.
   const restartFirst = install.kind === "done" && install.result.ok && install.result.restartNeeded;
@@ -48,7 +51,7 @@ export function CheckingView({ state, containers = null, onRemove, start = null,
   const canStart = state?.docker === "stopped" && onStart !== undefined && !restartFirst;
   return (
     <>
-      <div role="status">
+      <div role="status" ref={message === null ? undefined : root}>
         {message === null ? (
           <p className="settings-codex">Looking for Docker Desktop…</p>
         ) : restartFirst && outcome !== null ? (
@@ -56,7 +59,7 @@ export function CheckingView({ state, containers = null, onRemove, start = null,
           <p className="settings-codex">{outcome.text}</p>
         ) : (
           // Each state is said plainly, not as a fault: the buttons under it start or install Docker Desktop.
-          <p className="settings-codex">
+          <p className="settings-codex" data-destination="checking">
             {message.text}
             {message.showDownload && state !== null && (
               <>
@@ -195,11 +198,12 @@ export function CheckingSection() {
   const [containers, setContainers] = useState<ContainersView | null>(null);
   const [install, setInstall] = useUntilSeen<InstallState>(DOCKER_INSTALL, NOT_ASKED, installStays);
   const start = useDockerStart();
+  const launch = useWork("docker-start", state);
   // This page says itself how a start of Docker Desktop is going.
   useOwnDockerLine(true);
   // What is shown stays until the new answer is here, so a look the page makes by itself never blanks it.
   const look = useCallback(async (): Promise<void> => {
-    const [docker, list] = await Promise.all([window.otto.getCheckingState(), window.otto.getContainers()]);
+    const [docker, list] = await Promise.all([readForWork(window.otto.getCheckingState()), window.otto.getContainers()]);
     setState(docker);
     setContainers(list);
   }, []);
@@ -210,13 +214,17 @@ export function CheckingSection() {
     if (installKind === "done") void look();
   }, [installKind, look]);
   // While Docker Desktop is missing or stopped the user may be installing or starting it by hand, so the page keeps looking.
-  useLookAgain(look, state !== null && state.docker !== "running" && installKind !== "installing");
+  useLookAgain(look, state !== null && state.docker !== "running" && installKind !== "installing" && !launch.working);
   // A start that ends, here or anywhere in the app, changes what this page says.
   const startState = start?.state;
   useEffect(() => {
     if (startState === "started" || startState === "failed") void look();
   }, [startState, look]);
-  const startDocker = useCallback(() => void window.otto.startDocker(), []);
+  const startDocker = (): void => void launch.run(async () => {
+    const end = await window.otto.startDocker();
+    // When Docker is running already the starter may keep its status, so there is no change to trigger a look.
+    if (end.state === "idle" || end.state === startState) await look();
+  });
   const installDocker = useCallback(() => {
     setInstall({ kind: "installing" });
     void window.otto.installDocker().then((result) => setInstall({ kind: "done", result }));
@@ -226,5 +234,5 @@ export function CheckingSection() {
     setContainers(await window.otto.getContainers());
     return result.ok ? null : result.reason;
   }, []);
-  return <CheckingView state={state} containers={containers} onRemove={remove} start={start} onStart={startDocker} install={install} onInstall={installDocker} />;
+  return <CheckingView state={state} containers={containers} onRemove={remove} start={start} startingHere={launch.working} onStart={startDocker} install={install} onInstall={installDocker} />;
 }

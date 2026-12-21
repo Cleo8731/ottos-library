@@ -2,6 +2,7 @@
 // course plan says about the concept where the note's text would be, "Write now", and its links. Opening it writes nothing.
 import type { ReactElement } from "react";
 import type { NoteLensView, ShellView } from "../../shared/courses.ts";
+import { pointAt } from "../banner-target.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { NoteLenses } from "./NoteLenses.tsx";
 import { PlaceLine, ReaderTitle, Terms } from "./NoteReader.tsx";
@@ -22,13 +23,14 @@ interface Props {
 
 export function ShellReader({ shell, lenses, graph, run, onOpenNote, onCourse, onOpenWindow }: Props) {
   const titles = new Map(graph.notes.map((n) => [n.id, n.title] as const));
-  const link = (target: string): ReactElement =>
+  const link = (target: string, failed = false): ReactElement =>
     titles.has(target) ? (
       <a
         className="note-link"
         href={`#${target}`}
         onClick={(e) => {
           e.preventDefault();
+          if (failed) pointAt(`shell/${target}`, "prerequisite");
           onOpenNote(target);
         }}
       >
@@ -113,7 +115,7 @@ export function ShellReader({ shell, lenses, graph, run, onOpenNote, onCourse, o
  * Where the note's writing stands, and the button that writes it now. A note that builds on one that could not be written is not
  * written until that one is, so the page says so and links to it, where Try again and Drop are, instead of offering Write now.
  */
-function WritingStatus({ shell, link, run }: { shell: ShellView; link: (id: string) => ReactElement; run: NoteRunView | null }) {
+function WritingStatus({ shell, link, run }: { shell: ShellView; link: (id: string, failed: boolean) => ReactElement; run: NoteRunView | null }) {
   const work = useWork(`write-now/${shell.id}`);
   const writeNow = (): void => void work.run(() => window.otto.writeNow(shell.subject, shell.key));
   const retry = (): void => void work.run(() => window.otto.retryNote(shell.subject, shell.key));
@@ -131,7 +133,7 @@ function WritingStatus({ shell, link, run }: { shell: ShellView; link: (id: stri
   }
   if (shell.status === "failed") {
     return (
-      <div className="shell-status failed" role="alert">
+      <div className="shell-status failed" role="alert" data-destination="prerequisite">
         <p>
           <b>This note could not be written.</b>
         </p>
@@ -158,11 +160,18 @@ function WritingStatus({ shell, link, run }: { shell: ShellView; link: (id: stri
           {first.map((n, i) => (
             <span key={n.id}>
               {i > 0 && (i === first.length - 1 ? " and " : ", ")}
-              {link(n.id)}
+              {link(n.id, true)}
             </span>
           ))}
           , which could not be written.
         </p>
+        <div className="shell-actions button-row">
+          <WorkButton className="quiet" working={work.working} workingLabel="Starting…" tick={false}
+            onClick={() => void work.run(() => window.otto.retryPrerequisites(shell.subject, shell.key))}>
+            {first.length === 1 ? "Try again" : "Try all again"}
+          </WorkButton>
+        </div>
+        {work.error !== null && <WorkError>{work.error}</WorkError>}
       </div>
     );
   }

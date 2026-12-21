@@ -2,13 +2,22 @@
 // later concepts the user said yes to both name sections; a concept no section holds (a recommended addition of an imported course) sits in
 // "Other concepts". Both Review's goal scopes and Practice read the plan through here, so a section means the same thing everywhere.
 import type { StudyDb } from "../db.ts";
-import { conceptRows, moreRows, planRow } from "./state.ts";
+import { moreRows, planRow, type ConceptRow } from "./state.ts";
+
+export type ConceptPlace = Pick<ConceptRow, "subject" | "key" | "noteId" | "title" | "status" | "depth" | "position" | "section">;
+
+/** The outline and history need the placements, without the planner's passages and other writer input. */
+export function conceptPlaces(db: StudyDb, subject?: string): ConceptPlace[] {
+  const where = subject === undefined ? "" : "WHERE subject_code = ?";
+  return db.prepare(`SELECT subject_code AS subject, key, note_id AS noteId, title, status, depth, position, section FROM plan_concepts
+    ${where} ORDER BY subject_code, position`).all(...(subject === undefined ? [] : [subject])) as ConceptPlace[];
+}
 
 /** A lens's stored section takes precedence over the plans, which have no entry for a lens added by another course's split. */
-export function sectionOfConcepts(db: StudyDb, subject: string): Map<string, string> {
-  const rows = db.prepare("SELECT key, section FROM plan_concepts WHERE subject_code = ? ORDER BY position").all(subject) as { key: string; section: string | null }[];
+export function sectionOfConcepts(db: StudyDb, subject: string, concepts?: ConceptPlace[]): Map<string, string> {
+  const rows = concepts ?? db.prepare("SELECT key, section FROM plan_concepts WHERE subject_code = ? ORDER BY position").all(subject) as { key: string; section: string | null }[];
   const map = new Map<string, string>();
-  for (const row of rows) if (row.section !== null) map.set(row.key, row.section);
+  for (const row of rows) if (row.section != null) map.set(row.key, row.section);
   if (rows.length > 0 && map.size === rows.length) return map;
   const take = (sections: { title: string; concepts: { key: string }[] }[] | undefined): void => {
     for (const s of sections ?? []) for (const c of s.concepts) if (!map.has(c.key)) map.set(c.key, s.title);
@@ -23,7 +32,7 @@ export function sectionOfConcepts(db: StudyDb, subject: string): Map<string, str
  * plan first, then the plans for later concepts the user said yes to. A section that a later plan names again counts once, as it
  * was first named, so what the user said yes to is never regrouped.
  */
-export function plannedSections(db: StudyDb, subject: string): { title: string; chapter: string | null }[] {
+export function plannedSections(db: StudyDb, subject: string, plan = planRow(db, subject)?.plan): { title: string; chapter: string | null }[] {
   const sections: { title: string; chapter: string | null }[] = [];
   const seen = new Set<string>();
   const take = (planned: { title: string; chapter?: string | null | undefined }[] | undefined): void => {
@@ -33,7 +42,7 @@ export function plannedSections(db: StudyDb, subject: string): { title: string; 
       sections.push({ title: s.title, chapter: s.chapter ?? null });
     }
   };
-  take(planRow(db, subject)?.plan?.sections);
+  take(plan?.sections);
   for (const more of moreRows(db, subject)) if (more.status === "approved") take(more.plan?.sections);
   return sections;
 }
@@ -51,15 +60,15 @@ export interface NotePlace {
  * Where each note of the approved plans stands, by note id. A note that several courses hold takes its place in the course its id
  * names (the course it was written for), else in the first course that lists it. A dropped concept has no place.
  */
-export function notePlaces(db: StudyDb): Map<string, NotePlace> {
+export function notePlaces(db: StudyDb, rows = conceptPlaces(db)): Map<string, NotePlace> {
   const places = new Map<string, NotePlace>();
   const own = new Set<string>();
   const courses = new Map<string, { sectionOf: Map<string, string>; chapterOf: Map<string, string | null> }>();
-  for (const c of conceptRows(db)) {
+  for (const c of rows) {
     if (c.status === "dropped") continue;
     let course = courses.get(c.subject);
     if (course === undefined) {
-      course = { sectionOf: sectionOfConcepts(db, c.subject), chapterOf: new Map(plannedSections(db, c.subject).map((s) => [s.title, s.chapter])) };
+      course = { sectionOf: sectionOfConcepts(db, c.subject, rows.filter((r) => r.subject === c.subject)), chapterOf: new Map(plannedSections(db, c.subject).map((s) => [s.title, s.chapter])) };
       courses.set(c.subject, course);
     }
     const isOwn = c.noteId.startsWith(`${c.subject}-`);
@@ -76,7 +85,7 @@ export function placesIn(db: StudyDb, subject: string): Map<string, NotePlace> {
   const sectionOf = sectionOfConcepts(db, subject);
   const chapterOf = new Map(plannedSections(db, subject).map((s) => [s.title, s.chapter]));
   const places = new Map<string, NotePlace>();
-  for (const c of conceptRows(db, subject)) {
+  for (const c of conceptPlaces(db, subject)) {
     if (c.status === "dropped") continue;
     const section = sectionOf.get(c.key) ?? OTHER_SECTION;
     places.set(c.noteId, { section, chapter: chapterOf.get(section) ?? null });
@@ -96,11 +105,11 @@ export interface CourseSection {
  * A course's sections as the user ticks them: the concepts of the approved plans that are not dropped, each under its section, the
  * sections in the order their first concept comes in teaching order. Empty while the course has no approved plan.
  */
-export function courseSections(db: StudyDb, subject: string): CourseSection[] {
-  const sectionOf = sectionOfConcepts(db, subject);
-  const chapterOf = new Map(plannedSections(db, subject).map((s) => [s.title, s.chapter]));
+export function courseSections(db: StudyDb, subject: string, rows = conceptPlaces(db, subject), plan = planRow(db, subject)?.plan): CourseSection[] {
+  const sectionOf = sectionOfConcepts(db, subject, rows);
+  const chapterOf = new Map(plannedSections(db, subject, plan).map((s) => [s.title, s.chapter]));
   const sections: CourseSection[] = [];
-  for (const c of conceptRows(db, subject)) {
+  for (const c of rows) {
     if (c.status === "dropped") continue;
     const title = sectionOf.get(c.key) ?? OTHER_SECTION;
     let section = sections.find((s) => s.title === title);

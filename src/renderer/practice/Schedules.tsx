@@ -4,8 +4,10 @@
 // it is made and changed here). The schedules page holds each
 // schedule with its colour, level, minutes a day and days, and the form that makes a new one; the archive holds the schedules whose
 // goal's day has come.
+import { readForWork } from "../lasting.ts";
 import { Check, LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { useDestination } from "../banner-target.ts";
 import { ICON } from "../icons.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
@@ -40,7 +42,7 @@ const LEVEL_MEANING: Record<GoalLevel, string> = {
 export function useSchedules(): { view: PracticeSchedulesView | null; reload: () => void } {
   const [view, setView] = useState<PracticeSchedulesView | null>(null);
   const reload = useCallback((): void => {
-    if (hasSchedules()) void window.otto.getPracticeSchedules().then(setView);
+    if (hasSchedules()) void readForWork(window.otto.getPracticeSchedules()).then(setView);
   }, []);
   useEffect(() => {
     reload();
@@ -152,6 +154,7 @@ export function SchedulesPage({ view, openOn, startMaking, onPractise, blocked, 
 
 /** One schedule: its goal, where it stands, the level and minutes, what does not fit, and its days. */
 function ScheduleCard({ schedule: s, today, onPractise, blocked, onLesson }: { schedule: PracticeScheduleView; today: string; onPractise: (entryId: number) => void; blocked: (entryId: number) => string | null; onLesson: (noteId: string, title: string, courseCode?: string) => void }) {
+  const root = useDestination<HTMLElement>(`schedule/${s.goalId}`);
   const again = useWork(`schedule-again/${s.goalId}`);
   const show = useWork(`schedule-show/${s.goalId}`);
   const [removing, setRemoving] = useState(false);
@@ -159,8 +162,8 @@ function ScheduleCard({ schedule: s, today, onPractise, blocked, onLesson }: { s
   const daysLeft = s.days.length;
   const unreachable = s.unreachable.includes(s.level);
   return (
-    <article className="schedule-card" data-sched={s.color} aria-label={`The schedule for ${s.goalName}`}>
-      <header className="schedule-card-head">
+    <article ref={root} className="schedule-card" data-sched={s.color} aria-label={`The schedule for ${s.goalName}`}>
+      <header className="schedule-card-head" data-destination="schedule">
         <div>
           <h3 className="schedule-goal">{s.goalName}</h3>
           <p className="schedule-when muted">
@@ -189,7 +192,7 @@ function ScheduleCard({ schedule: s, today, onPractise, blocked, onLesson }: { s
         </p>
       )}
       {s.state === "failed" && s.failure !== null && (
-        <div className="practice-problem schedule-failed" role="alert">
+        <div className="practice-problem schedule-failed" data-destination="schedule-failure" role="alert">
           <p>{s.failure}</p>
           <WorkButton className="small" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.planScheduleAgain(s.goalId))}>
             Plan again
@@ -211,7 +214,7 @@ function ScheduleCard({ schedule: s, today, onPractise, blocked, onLesson }: { s
           <LevelChoice schedule={s} recommended={s.recommended} />
           {(!unreachable || s.recommended[s.level] > 0) && <MinutesChoice schedule={s} recommended={s.recommended[s.level]} />}
           {s.wontFit.length > 0 && (
-            <div className="schedule-wont-fit">
+            <div className="schedule-wont-fit" data-destination="wont-fit">
               <p>
                 <b>
                   {s.minutesPerDay ? `At ${minutesText(s.minutesPerDay)} a day, this does not fit before ${dayName(s.dueDate)}` : `Work that does not fit before ${dayName(s.dueDate)}`}
@@ -420,7 +423,7 @@ function DayRow({
   onLesson: (noteId: string, title: string, courseCode?: string) => void;
 }) {
   return (
-    <li className="schedule-day" data-today={label === "Today"}>
+    <li className="schedule-day" data-today={label === "Today"} data-destination={label === "Today" ? "today" : undefined}>
       <p className="schedule-day-head">
         <span className="schedule-day-name">{label}</span>
         {eve && <span className="muted"> · the day before, kept light</span>}

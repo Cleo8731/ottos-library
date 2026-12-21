@@ -25,6 +25,8 @@ import type { Note } from "../../shared/notes.ts";
 import type { LadderOfferPlace } from "../../shared/practice.ts";
 import { aheadPicks, inCourse, isEligibleNew, nextAfterFinish, nextOfEachCourse } from "../../shared/learn-next.ts";
 import { readClaims, readSourceText } from "./claims-io.ts";
+import { FileValues } from "../file-values.ts";
+import { claimsPath } from "../notes/paths.ts";
 import { citedUses, noteVersions, refreshUses } from "./claim-uses.ts";
 import { currentWork } from "./waiting-work.ts";
 import { deepestTaught, type Taught } from "./taught.ts";
@@ -107,9 +109,10 @@ interface Owed {
 /**
  * A course needs a Deeper lesson when it asks more than the learner knows, however the note started.
  */
-export function deeperOwed(db: StudyDb): Map<string, Owed> {
+export function deeperOwed(db: StudyDb, places?: ReturnType<typeof lessonPlans>["places"]): Map<string, Owed> {
   const owed = new Map<string, Owed>();
   for (const [noteId, taught] of deepestTaught(db)) {
+    if (places && !places.get(noteId)?.some((p) => isDeeper(p.depth, taught.depth))) continue;
     const lens = deepestLens(lensesOf(db, noteId));
     if (lens !== undefined && isDeeper(lens.depth, taught.depth)) owed.set(noteId, { taught, lens });
   }
@@ -149,6 +152,7 @@ export function inClassOnly(db: StudyDb, noteIds: readonly string[]): Set<string
 }
 
 export class LessonService {
+  private readonly ready = new FileValues<boolean>();
   private readonly deps: LessonServiceDeps;
   private readonly clock: Clock;
   /** Lessons being written now, by note id: a second request for the same note waits for the first. */
@@ -161,6 +165,18 @@ export class LessonService {
   }
 
   // ---- The list ------------------------------------------------------------------
+
+  /** Listing lessons only needs to know whether the claims are readable. Retry missing or unreadable files. */
+  private claimsReady(id: string): boolean {
+    const path = claimsPath(this.deps.studyDir, id);
+    try {
+      const ready = this.ready.get(path, () => isReady(readClaims(this.deps.studyDir, id)));
+      if (!ready) this.ready.forget(path);
+      return ready;
+    } catch {
+      return false;
+    }
+  }
 
   /**
    * The concepts ready to learn (M22), in teaching order, an unfinished lesson first (M22.6); and apart from them the concepts marked
@@ -176,8 +192,8 @@ export class LessonService {
     const codes = new Map([...plan.names].map(([code, name]) => [name, code]));
     const started = this.startedIds();
     const learned = this.learnedIds();
-    const owed = deeperOwed(db);
-    const places = notePlaces(db);
+    const owed = deeperOwed(db, plan.places);
+    const places = notePlaces(db, plan.concepts);
     const coursePlaces = new Map<string, Map<string, NotePlace>>();
     const placeOf = (id: string): NotePlace | undefined => {
       const course = owed.get(id)?.lens.subject;
@@ -187,8 +203,9 @@ export class LessonService {
     };
     // A new tick or class can meet the requirement while the learner is partway
     // through a Deeper lesson. The answers and the option to finish stay.
-    const underWay = new Set(db.prepare("SELECT note_id FROM lessons WHERE state = 'written' AND answers <> '{}'").all().map((r) => r.note_id));
-    const ready = notes.filter((n) => (!learned.has(n.id) || owed.has(n.id) || underWay.has(n.id)) && isReady(readClaims(this.deps.studyDir, n.id)));
+    const written = db.prepare("SELECT note_id, MAX(answers <> '{}') AS begun FROM lessons WHERE state = 'written' GROUP BY note_id").all() as { note_id: string; begun: number }[];
+    const underWay = new Set(written.filter((r) => r.begun).map((r) => r.note_id));
+    const ready = notes.filter((n) => (!learned.has(n.id) || owed.has(n.id) || underWay.has(n.id)) && this.claimsReady(n.id));
     const byId = new Map(ready.map((n) => [n.id, n] as const));
     // A plan can name a prerequisite even when another course has yet to write it.
     // Keep it in the order so Next can offer the actual writer's Write now action.
@@ -209,7 +226,8 @@ export class LessonService {
     const startedBy = new Map([...withoutLesson].filter(([id]) => !owed.has(id)));
 
     const rows = new Map<string, LessonRow>();
-    for (const id of byId.keys()) {
+    for (const { note_id: id } of written) {
+      if (!byId.has(id)) continue;
       const row = this.currentRow(id, owed.get(id)?.taught.depth);
       if (row !== undefined) rows.set(id, row);
     }

@@ -13,7 +13,7 @@ import { windowsFromEvent, windowsFromUsage, type RawUsage } from "../src/core/c
 import type { StudyDb } from "../src/core/db.ts";
 import { Librarian } from "../src/core/librarian/librarian.ts";
 import { devPlanSize, type PlanSize } from "../src/core/librarian/planner.ts";
-import { conceptRows, getPause, getUsageStopped } from "../src/core/librarian/state.ts";
+import { conceptRows, getPause, getUsageStopped, updatePlan } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import { LessonService } from "../src/core/teach/lessons.ts";
 import { NoteStore } from "../src/core/notes/store.ts";
@@ -443,6 +443,24 @@ test("Try again now reads the usage again and starts the work if the stop is ove
     await librarian.idle();
     assert.equal(getPause(f.study.db), null);
     assert.ok(coursesView(f.study.db).subjects.find((s) => s.code === "cd")?.queue.every((q) => q.status === "done"));
+    librarian.stop();
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a retry of a failed plan starts past the usage stop without releasing the other course", async () => {
+  const f = await fixture();
+  try {
+    await planned(f);
+    f.librarian.stop();
+    updatePlan(f.study.db, "sd", { status: "failed", note: "Stopped" });
+    const { librarian } = withUsage(f, { five: 99, weekly: 99 });
+    f.calls.length = 0;
+    librarian.approve("cd");
+    librarian.planAgain("sd");
+    await librarian.idle();
+    assert.deepEqual(f.calls, ["plan:sd"]);
     librarian.stop();
   } finally {
     f.dispose();

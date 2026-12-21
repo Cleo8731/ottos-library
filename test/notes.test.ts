@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { NoteStore, USER_WRITER, modelWriter } from "../src/core/notes/store.ts";
 import { claimsPath, notePath, sourcePath, sourcesDirPath } from "../src/core/notes/paths.ts";
@@ -33,6 +34,10 @@ function draft(id: string, overrides: Partial<NoteDraft> = {}): NoteDraft {
 
 async function openStore(study: TempStudy, now: Date = T1): Promise<NoteStore> {
   return NoteStore.open(study.dir, study.db, () => now);
+}
+
+function noteText(id: string, overrides: Partial<NoteDraft> = {}): string {
+  return serializeNote({ ...draft(id, overrides), author: { by: "the user", at: T1.toISOString() }, revised: [] });
 }
 
 function gitLog(study: TempStudy, ...args: string[]): string {
@@ -121,6 +126,111 @@ test("a later change keeps the first author, adds a revised entry and makes its 
   }
 });
 
+test("read, list, scan and graph share file reads and pick up edits and removals", async (t) => {
+  const study = tempStudy();
+  try {
+    const store = await openStore(study);
+    const first = notePath(study.dir, "cd-01");
+    const second = notePath(study.dir, "cd-02");
+    writeFileSync(second, noteText("cd-02"));
+    writeFileSync(first, noteText("cd-01", { title: "Heap" }));
+    utimesSync(first, T1, T1);
+
+    const reads = t.mock.method(fs, "readFileSync");
+    syncBuiltinESMExports();
+    try {
+      assert.equal(store.read("cd-02")?.title, "Title of cd-02");
+      assert.deepEqual(store.list().map((n) => n.id), ["cd-01", "cd-02"]);
+      assert.equal(store.read("cd-01")?.title, "Heap");
+      assert.equal(store.graph().notes[0]?.title, "Heap");
+      assert.equal(reads.mock.callCount(), 2);
+
+      // An edit of the same length, then a longer edit with the same modification time.
+      writeFileSync(first, noteText("cd-01", { title: "Trie" }));
+      utimesSync(first, T2, T2);
+      assert.equal(store.scan().notes[0]?.title, "Trie");
+      assert.equal(store.read("cd-01")?.title, "Trie");
+      writeFileSync(first, noteText("cd-01", { title: "Radix tree" }));
+      utimesSync(first, T2, T2);
+      assert.equal(store.read("cd-01")?.title, "Radix tree");
+      assert.equal(store.graph().notes[0]?.title, "Radix tree");
+      assert.equal(reads.mock.callCount(), 4);
+
+      // Replacing a file can preserve both its size and its modification time.
+      const replacement = join(study.dir, "replacement.md");
+      writeFileSync(replacement, noteText("cd-01", { title: "Parse tree" }));
+      utimesSync(replacement, T2, T2);
+      renameSync(replacement, first);
+      assert.equal(store.read("cd-01")?.title, "Parse tree");
+
+      rmSync(first);
+      assert.deepEqual(store.list().map((n) => n.id), ["cd-02"]);
+      assert.equal(store.read("cd-01"), null);
+      assert.equal(reads.mock.callCount(), 5);
+    } finally {
+      reads.mock.restore();
+      syncBuiltinESMExports();
+    }
+  } finally {
+    study.dispose();
+  }
+});
+
+test("changing a returned note or its nested fields cannot change another read", async () => {
+  const study = tempStudy();
+  try {
+    const store = await openStore(study);
+    const note = {
+      ...draft("cd-02", {
+        prerequisites: ["cd-01"],
+        followsFrom: [{ premises: ["cd-01"], basis: "by definition" }],
+        sources: [{ id: "web-01", kind: "web" }],
+      }),
+      author: { by: "test-model", at: T1.toISOString() },
+      revised: [{ by: "the user", at: T2.toISOString(), meaningChanged: true }],
+    };
+    writeFileSync(notePath(study.dir, note.id), serializeNote(note));
+    const read = store.read(note.id);
+    assert.ok(read);
+    read.title = "Edited";
+    read.terms.push("more");
+    read.prerequisites.pop();
+    read.followsFrom[0]!.premises.push("cd-03");
+    read.followsFrom[0]!.basis = "another reason";
+    read.sources[0]!.id = "web-02";
+    read.author.by = "someone else";
+    read.revised[0]!.meaningChanged = false;
+    const listed = store.list()[0];
+    assert.deepEqual(listed, note);
+    listed.sources.pop();
+    listed.followsFrom.pop();
+    listed.revised.pop();
+    assert.deepEqual(store.read(note.id), note);
+  } finally {
+    study.dispose();
+  }
+});
+
+test("a failed commit restores the old note even when the draft is read during the write", async () => {
+  const study = tempStudy();
+  try {
+    const store = await openStore(study);
+    const request = { draft: draft("cd-01"), by: MODEL, what: "Add cd-01", why: "first" };
+    await store.write(request);
+    const original = store.read("cd-01");
+    writeFileSync(join(study.dir, "notes", ".git", "HEAD.lock"), "");
+    const writing = store.write({ ...request, draft: draft("cd-01", { body: "A draft." }), what: "Edit cd-01" });
+    await Promise.resolve(); // Let the queued write reach its first git call.
+    const during = store.read("cd-01");
+    await assert.rejects(writing, /git commit failed/);
+    assert.equal(during?.body, "A draft.");
+    assert.deepEqual(store.read("cd-01"), original);
+    assert.deepEqual(store.list(), [original]);
+  } finally {
+    study.dispose();
+  }
+});
+
 test("claims written with a note go in the same commit, beside it", async () => {
   const study = tempStudy();
   try {
@@ -195,10 +305,20 @@ test("a note file that cannot be read is reported and does not hide the others",
   try {
     const store = await openStore(study);
     await store.write({ draft: draft("cd-01"), by: MODEL, what: "a", why: "b" });
-    writeFileSync(join(study.dir, "notes", "cd-02.md"), "no front matter here", "utf8");
+    const path = notePath(study.dir, "cd-02");
+    writeFileSync(path, noteText("cd-02"));
+    assert.equal(store.list().length, 2);
+    writeFileSync(path, "no front matter here", "utf8");
     const scan = store.scan();
     assert.deepEqual(scan.notes.map((n) => n.id), ["cd-01"]);
     assert.equal(scan.unreadable[0]?.file, "cd-02.md");
+    assert.throws(() => store.read("cd-02"), /no front matter/);
+    assert.deepEqual(store.scan(), scan);
+    writeFileSync(path, noteText("cd-03"));
+    assert.match(store.scan().unreadable[0]!.reason, /does not match the file name/);
+    writeFileSync(path, noteText("cd-02"));
+    assert.deepEqual(store.scan().unreadable, []);
+    assert.deepEqual(store.list().map((n) => n.id), ["cd-01", "cd-02"]);
   } finally {
     study.dispose();
   }
@@ -259,11 +379,15 @@ test("opening the store again rebuilds the search index from the files", async (
   try {
     const store = await openStore(study);
     await store.write({ draft: draft("cd-01", { title: "Heap" }), by: MODEL, what: "a", why: "b" });
-    // A note put in the folder by hand (or by git) is found after the next open.
-    const text = serializeNote({ ...draft("cd-02", { title: "Trie" }), author: { by: "the user", at: "2026-11-24T10:00:00.000Z" }, revised: [] });
-    writeFileSync(join(study.dir, "notes", "cd-02.md"), text, "utf8");
+    assert.equal(store.read("cd-01")?.title, "Heap");
+    // A restore or an edit outside the app can replace an existing note and add another.
+    writeFileSync(notePath(study.dir, "cd-01"), noteText("cd-01", { title: "Queue" }));
+    writeFileSync(notePath(study.dir, "cd-02"), noteText("cd-02", { title: "Trie" }));
     assert.deepEqual(searchNotes(study.db, "trie"), []);
-    await openStore(study);
+    const reopened = await openStore(study);
+    assert.equal(reopened.read("cd-01")?.title, "Queue");
+    assert.deepEqual(searchNotes(study.db, "heap"), []);
+    assert.deepEqual(searchNotes(study.db, "queue").map((h) => h.id), ["cd-01"]);
     assert.deepEqual(searchNotes(study.db, "trie").map((h) => h.id), ["cd-02"]);
   } finally {
     study.dispose();
@@ -280,7 +404,9 @@ test("after a course is renamed its notes name it as it is called now, and their
     const file = readFileSync(notePath(study.dir, "cd-01"), "utf8");
     const hash = noteHash(study.dir, "cd-01");
 
+    assert.equal(store.read("cd-01")?.subject, "Coding");
     assert.deepEqual(renameSubject(study.db, "cd", "Interview coding"), { ok: true, changed: true });
+    assert.equal(store.read("cd-01")?.subject, "Interview coding");
     store.reindex();
     assert.equal(store.read("cd-01")?.subject, "Interview coding");
     assert.deepEqual(store.list().map((n) => [n.id, n.subject]), [["cd-01", "Interview coding"], ["sd-01", "System design"]]);

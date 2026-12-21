@@ -15,7 +15,7 @@ import { checkSkillStarts, placeEntry } from "../practice/start.ts";
 import { studyDayOf } from "../study-day.ts";
 import { studiedTimes } from "./marks.ts";
 import { courseSections } from "./sections.ts";
-import { conceptRows, type ConceptRow } from "./state.ts";
+import { conceptRow, conceptRows, type ConceptRow } from "./state.ts";
 
 export interface StudiedMark {
   studied: boolean;
@@ -42,9 +42,9 @@ export function conceptMarks(db: StudyDb, subject: string): Map<string, boolean>
 }
 
 /** The keys of a course's concepts that count as studied before: a concept's own tick where it has one, else its section's mark. */
-export function studiedConceptKeys(db: StudyDb, subject: string): Set<string> {
+export function studiedConceptKeys(db: StudyDb, subject: string, rows = conceptRows(db, subject)): Set<string> {
   const marked = studiedTimes(db, subject);
-  return new Set(conceptRows(db, subject).filter((r) => marked.has(r.noteId)).map((r) => r.key));
+  return new Set(rows.filter((r) => marked.has(r.noteId)).map((r) => r.key));
 }
 
 export { studiedStartRung } from "../practice/start.ts";
@@ -80,8 +80,8 @@ function startStudied(db: StudyDb, subject: string, noteId: string, at: Date): b
  * the note; returns its note id, or null when it was not started now (it is not studied before, or it was started already).
  */
 export function startIfStudied(db: StudyDb, subject: string, key: string, clock: Clock = systemClock): string | null {
-  const row = conceptRows(db, subject).find((c) => c.key === key);
-  if (row === undefined || !isWritten(db, row)) return null;
+  const row = conceptRow(db, subject, key);
+  if (row === null || !isWritten(db, row)) return null;
   const holders = db.prepare("SELECT subject_code FROM plan_concepts WHERE note_id = ? AND status <> 'dropped'").all(row.noteId) as { subject_code: string }[];
   const at = clock();
   let fresh = false;

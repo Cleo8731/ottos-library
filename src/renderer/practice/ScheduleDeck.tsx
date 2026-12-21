@@ -7,6 +7,8 @@
 // under the bar. Pressing the goal's name opens the schedule's page.
 import { Check, ChevronLeft, ChevronRight, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement } from "react";
+import { pointAt } from "../banner-target.ts";
+import { useWork, WorkButton } from "../WorkButton.tsx";
 import { ICON } from "../icons.tsx";
 import type { PracticeScheduleView, PracticeSchedulesView } from "../../shared/practice-schedule.ts";
 import { dayName } from "./Schedules.tsx";
@@ -183,10 +185,16 @@ function AllCard({ dir, onCreate, onArchive }: { dir: "next" | "prev" | null; on
 /** A schedule's card, two lines: its goal and date, then today's practice. The goal's name is the button that opens the schedule (the user, 2026-12-08). */
 function ScheduleFace({ schedule: s, dir, onOpen }: { schedule: PracticeScheduleView; dir: "next" | "prev" | null; onOpen: () => void }) {
   const today = todayOf(s);
+  const again = useWork(`schedule-again/${s.goalId}`);
+  const failed = s.state === "failed";
   return (
     <div className="sched-card sched-card-plan" data-sched={s.color} data-dir={dir ?? undefined} role="group" aria-roledescription="slide" aria-label={s.goalName}>
       <span className="sched-card-top">
-        <button type="button" className="sched-card-name sched-card-open" title="Open the schedule" onClick={onOpen}>
+        <button type="button" className="sched-card-name sched-card-open" title="Open the schedule" onClick={() => {
+          const target = failed ? "schedule-failure" : today.kind === "bar" ? "today" : today.warn ? "wont-fit" : "schedule";
+          pointAt(`schedule/${s.goalId}`, target);
+          onOpen();
+        }}>
           {s.goalName}
         </button>
         <span className="sched-card-date">{dayName(s.dueDate)}</span>
@@ -204,7 +212,12 @@ function ScheduleFace({ schedule: s, dir, onOpen }: { schedule: PracticeSchedule
         <span className={today.warn ? "sched-card-status is-warn" : "sched-card-status"} role={today.busy ? "status" : undefined} title={today.text}>
           {today.busy && <LoaderCircle {...ICON} size={15} className="spin" />}
           {today.warn && <TriangleAlert {...ICON} size={15} />}
-          <span>{today.text}</span>
+          <span>{again.error ?? today.text}</span>
+          {failed && (
+            <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.planScheduleAgain(s.goalId))}>
+              Plan again
+            </WorkButton>
+          )}
         </span>
       )}
     </div>
@@ -217,7 +230,7 @@ type Today = { kind: "bar"; share: number; percent: number; figures: string[] } 
 function todayOf(s: PracticeScheduleView): Today {
   const line = (text: string, how: { warn?: boolean; busy?: boolean } = {}): Today => ({ kind: "line", text, warn: how.warn ?? false, busy: how.busy ?? false });
   if ((s.state === "ladders" || s.state === "planning") && s.days.length === 0) return line(s.state === "ladders" ? "Planning the Practice ladders it needs first…" : "Planning your schedule…", { busy: true });
-  if (s.state === "failed" && !s.replanning && s.days.length === 0) return line("This schedule could not be planned. Open it to plan again.", { warn: true });
+  if (s.state === "failed") return line("This schedule could not be planned.", { warn: true });
   const p = s.todayProgress;
   const topics = s.days[0]?.topics ?? [];
   if (s.wontFit.length > 0 && s.unreachable.includes(s.level)) return line(`Some work cannot fit before ${dayName(s.dueDate)}.`, { warn: true });

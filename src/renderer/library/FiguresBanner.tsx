@@ -6,6 +6,8 @@ import { TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactElement } from "react";
 import { FIGURE_TOOLS_DISK_MB, FIGURE_TOOLS_DOWNLOAD_MB, type FiguresView } from "../../shared/figures.ts";
 import { HelpTip } from "../HelpTip.tsx";
+import { pointAt } from "../banner-target.ts";
+import { openView } from "../nav.ts";
 
 const TOOLS_TIP = `The app draws a figure by running drawing code inside a sealed Docker container, where the code can reach nothing on this computer. The download is that container. It takes ${FIGURE_TOOLS_DISK_MB} MB in Docker's own store.`;
 
@@ -34,6 +36,12 @@ export function FiguresBanner(): ReactElement | null {
     return (
       <section className="goal-banner figures-banner" aria-label="Figures need Docker Desktop">
         <p className="goal-banner-question">Docker Desktop is not installed on this computer, so your notes&apos; figures cannot be drawn yet. Settings &gt; Checking code can install it.</p>
+        <div className="goal-banner-actions">
+          <button type="button" className="quiet" onClick={() => {
+            pointAt("settings", "checking");
+            openView("settings", "target");
+          }}>Open</button>
+        </div>
       </section>
     );
   }

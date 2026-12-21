@@ -7,6 +7,9 @@
 // for what) is not said here (the user, 2026-12-13).
 import { useState } from "react";
 import { writingCounts, writingMinutes, writingStatus, type LibrarianPause, type QueueItemView, type SubjectCourse } from "../../shared/courses.ts";
+import { useDestination } from "../banner-target.ts";
+import { notesText } from "./course-needs.ts";
+import { CourseFailure } from "./RetryBanner.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 
@@ -17,6 +20,7 @@ import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
  */
 export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pause: LibrarianPause | null; atOnce: number }) {
   const { total, written, writing, notWritten } = writingCounts(course);
+  const root = useDestination<HTMLDivElement>(`writing/${course.code}`);
   const now = course.queue.filter((q) => writingStatus(q) === "writing");
   const failed = course.queue.filter((q) => writingStatus(q) === "failed");
   const waiting = course.queue.filter((q) => q.status === "queued");
@@ -28,7 +32,7 @@ export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pau
   const percent = total === 0 ? 100 : Math.floor(share(written));
 
   return (
-    <div className="progress">
+    <div className="progress" ref={root}>
       <p className="progress-count">
         <b>Notes written ({written} of {total})</b>
         {writing > 0 && ` · Being written (${writing})`}
@@ -66,6 +70,7 @@ export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pau
       )}
       <HeldLine pause={pause} waiting={waiting} />
 
+      {failed.length > 1 && <CourseFailure subject={course.code} retry={{ action: "notes", count: failed.length, text: notesText(failed.length) }} />}
       {failed.map((q) => (
         <FailedNote key={q.key} subject={course.code} item={q} />
       ))}
@@ -74,9 +79,9 @@ export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pau
 }
 
 function FailedNote({ subject, item }: { subject: string; item: QueueItemView }) {
-  const retry = useWork(`write-again/${subject}/${item.key}`);
+  const retry = useWork(`write-now/${item.noteId}`);
   return (
-    <div className="failed" role="group" aria-label={`${item.title} is not ready`}>
+    <div className="failed" data-destination="notes" data-destination-id={item.key} role="group" aria-label={`${item.title} is not ready`}>
       <p className="failed-title">
         <b>{item.title}</b> is not ready.
       </p>

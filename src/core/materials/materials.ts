@@ -29,7 +29,7 @@ import { removeOwnSource } from "../sources/remove.ts";
 import type { SourceRecord, SourceStore } from "../sources/store.ts";
 import type { CoursePlan } from "../../shared/courses.ts";
 import { mayRead, type CopyAnswer, type MaterialsResult, type MaterialUse, type UsesTouch } from "../../shared/materials.ts";
-import { deleteIntake, intakeById, recordIntake } from "./intakes.ts";
+import { deleteIntake, intakeById, intakesOf, recordIntake } from "./intakes.ts";
 import { applySorted, runSort, SORT_BATCH, type SortFile } from "./sort.ts";
 import { ensureMaterial, isUnsorted, materialRow, materialRows, setCopyOf, setMaterial, setReplacedBy, tidyUses, usesInForce } from "./uses.ts";
 
@@ -350,8 +350,20 @@ export class Materials {
     const intake = intakeById(this.o.db, subject, id);
     if (intake === null || intake.path === null) return null;
     deleteIntake(this.o.db, subject, id);
+    logEvent(this.o.db, "material_intake_retry", { subject, id }, this.clock);
     this.changed();
     return intake.path;
+  }
+
+  /** Give a zip or folder once, however many of its files failed. Keep every line with no path to retry. */
+  takeFailedIntakes(subject: string): string[] {
+    const paths = new Set<string>();
+    for (const intake of intakesOf(this.o.db, subject)) {
+      if (!intake.refused.length && !intake.notes.length) continue;
+      const path = this.takeIntakeForRetry(subject, intake.id);
+      if (path !== null) paths.add(path);
+    }
+    return [...paths];
   }
 
   dismissIntake(subject: string, id: number): void {

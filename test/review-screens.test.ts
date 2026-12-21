@@ -330,10 +330,11 @@ test("the end card offers Keep going: 10 more or All N when the limit left due r
   assert.doesNotMatch(endHtml(end({ keepGoing: { available: 7 } })), /10 more/, "fewer than 10 are left: only the whole of them is offered");
 });
 
-test("the end card tells about questions that could not be written, with Try again", () => {
+test("the end card tells about questions that could not be written, with one retry for them all", () => {
   const html = endHtml(end({ couldNotWrite: 2 }));
   assert.match(html, /2 questions could not be written; they wait for tomorrow\./);
-  assert.match(html, />Try again<\/button>/);
+  assert.match(html, />Try all again<\/button>/);
+  assert.match(endHtml(end({ couldNotWrite: 1 })), />Try again<\/button>/);
   assert.match(endHtml(end({ how: "nothing_due", answered: 0 })), /Nothing is due for review today\./);
 });
 
@@ -375,7 +376,8 @@ test("Home asks for the minutes first, and shows the notices only when they appl
   // Questions being written ahead are the app's own work: the card has no line on them.
   assert.doesNotMatch(busy, /written ahead|to go/);
   assert.match(busy, /2 questions could not be written; they wait for tomorrow\./);
-  assert.match(busy, />Try again<\/button>/);
+  assert.match(busy, />Try all again<\/button>/);
+  assert.match(cardHtml(homeReview({ couldNotWrite: 1 })), />Try again<\/button>/);
   // The usage stop holds the writing: its notice says so, with its way on.
   const held = cardHtml(homeReview({ writing: 3, held: "Your Claude usage is at 95% of the 5-hour window." }));
   assert.match(held, /Writing questions ahead is paused\. Your Claude usage is at 95% of the 5-hour window\./);

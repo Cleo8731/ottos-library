@@ -4,6 +4,7 @@ import { drawnGraphOf } from "../src/renderer/library/graph/derive.ts";
 import { junctionId, layOut, seedPlaces } from "../src/renderer/library/graph/layout.ts";
 import { arrowGeometry, fitTransform, labelOf, pickNearest, wrapLabel } from "../src/renderer/library/graph/graph-canvas.ts";
 import { dotColor, mixHex, type GraphPalette } from "../src/renderer/library/graph/colors.ts";
+import { labelsFor } from "../src/renderer/library/graph/graph-text.ts";
 import type { NoteGraph } from "../src/shared/notes.ts";
 
 const graph: NoteGraph = {
@@ -12,6 +13,25 @@ const graph: NoteGraph = {
   arguments: [{ id: "cd-04#1", conclusion: "cd-04", premises: ["cd-01", "cd-02"], basis: "together" }],
   kindOf: [{ child: "cd-03", parent: "cd-01" }],
 };
+
+test("titles wrap on demand, sharing measurements across frames and words within the same font", () => {
+  const measured: string[] = [];
+  const width = (s: string) => s.length;
+  const measure = (text: string) => {
+    measured.push(text);
+    return width(text);
+  };
+  const label = labelsFor(10, 2);
+  const title = "Survey of shorelines and cliffs";
+  assert.deepEqual(label(title, measure), labelOf(width, title, 10, 2));
+  measured.length = 0;
+  label(title, measure);
+  assert.equal(measured.length, 0);
+  assert.deepEqual(label("Survey of tides", measure), labelOf(width, "Survey of tides", 10, 2));
+  assert.ok(!measured.includes("Survey of"));
+  const wider = (s: string) => 2 * s.length;
+  assert.deepEqual(labelsFor(10, 2)(title, wider), labelOf(wider, title, 10, 2));
+});
 
 test("each kind of link becomes its own kind of line, and an argument gets one junction dot", () => {
   const drawn = drawnGraphOf(graph);

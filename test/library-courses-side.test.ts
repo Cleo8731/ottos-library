@@ -101,6 +101,7 @@ test("a course's page has its name and count, what is still to write, a banner f
   assert.doesNotMatch(html, /← Courses/);
   assert.match(html, /<h2 class="lib-course-title"><i class="lib-swatch" aria-hidden="true"><\/i><span class="name">Coding<\/span><span class="lib-count">\(3\)<\/span><\/h2>/);
   assert.deepEqual(texts(html, "lib-working"), ["Not written yet (1)"]);
+  assert.match(html, />Try again<\/button><button [^>]*>See why<\/button>/);
   // An ask first, then what went wrong, then an offer, which is a plain box.
   assert.deepEqual(
     [...html.matchAll(/<section class="goal-banner course-banner([^"]*)" aria-label="([^"]*)"/g)].map((m) => [m[2], m[1]!.trim()]),

@@ -126,7 +126,7 @@ export function EndCard({ end, busy, onHome, onContinueQuiz, onKeepGoing, onTryA
             {questions(end.couldNotWrite)} could not be written; {end.couldNotWrite === 1 ? "it waits" : "they wait"} for tomorrow.
           </p>
           <WorkButton className="quiet" working={again.working} workingLabel="Trying again…" failed={again.error !== null} doneLabel="Asked" onClick={() => void again.run(onTryAgain)}>
-            Try again
+            {end.couldNotWrite === 1 ? "Try again" : "Try all again"}
           </WorkButton>
           {again.error !== null && <WorkError>{again.error}</WorkError>}
         </div>

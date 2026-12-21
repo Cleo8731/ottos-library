@@ -209,6 +209,8 @@ export interface MaterialNeeds {
   solutions: number;
   /** Files the app could not read when they were given; a zip or folder that could not be opened counts as one. */
   failedFiles: number;
+  /** How many of those files can be given again from their original location. */
+  retryableFiles: number;
   /** Files whose read for problems did not work out. */
   failedReads: number;
   /** Files nobody has sorted yet, when no call is sorting them now. */
@@ -218,7 +220,12 @@ export interface MaterialNeeds {
 }
 
 /** A course whose materials wait for nothing. */
-export const NO_MATERIAL_NEEDS: MaterialNeeds = { copies: 0, solutions: 0, failedFiles: 0, failedReads: 0, unsorted: 0, sortProblem: null };
+export const NO_MATERIAL_NEEDS: MaterialNeeds = { copies: 0, solutions: 0, failedFiles: 0, retryableFiles: 0, failedReads: 0, unsorted: 0, sortProblem: null };
+
+/** Each refused file counts once. A failure of the whole folder or zip counts once too. */
+export function intakeFailures(refused: readonly unknown[], notes: readonly string[]): number {
+  return refused.length || (notes.length > 0 ? 1 : 0);
+}
 
 /** What taking uses away from a file touches. Nothing here is undone by the change: notes and attempts stay. */
 export interface UsesTouch {
@@ -252,6 +259,7 @@ export interface MaterialsApi {
   answerSolution(subject: string, id: number, answers: boolean): Promise<MaterialsResult>;
   /** Gives a zip, a folder or a file again from where it was on the computer. */
   retryIntake(subject: string, id: number): Promise<MaterialsResult>;
+  retryFailedIntakes(subject: string): Promise<MaterialsResult>;
   /** Takes a line about a file that could not be read off the list. */
   dismissIntake(subject: string, id: number): Promise<void>;
   /** Takes a file out of a course, while nothing has used it. */
@@ -273,6 +281,7 @@ export const MATERIALS_CHANNELS = {
   answerCopy: "otto:answer-copy",
   answerSolution: "otto:answer-solution",
   retryIntake: "otto:retry-intake",
+  retryFailedIntakes: "otto:retry-failed-intakes",
   dismissIntake: "otto:dismiss-intake",
   removeMaterial: "otto:remove-material",
   showMaterial: "otto:show-material",

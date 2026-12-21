@@ -1,7 +1,8 @@
 // Practice's side of the bridge (milestone 3): runs the Practice planner and the item writer, and answers the buttons of a course's Practice plan and settings and the
 // Practice page. It owns the app's one PracticePlanner and one PracticeWriter. The planner tells the window when something changed through the
 // same message the courses use, so the card and the course refresh together; the page and Home's card hear the Practice message.
-import { BrowserWindow, ipcMain } from "electron";
+import { ipcMain } from "electron";
+import { handlePress, notifier } from "./press-bridge.ts";
 import type { CodeChecking } from "../core/containers/code-tool.ts";
 import type { TextFigures } from "../core/figures/figures.ts";
 import type { PlanUsage } from "../core/calls/plan-usage.ts";
@@ -64,18 +65,6 @@ export interface PracticeBridgeHooks {
   onFilesChanged?: () => void;
 }
 
-/** Tells every window a message, after a short wait so a burst of changes is one message. */
-function notifier(channel: string, waitMs: number): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return () => {
-    if (timer !== undefined) return;
-    timer = setTimeout(() => {
-      timer = undefined;
-      for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(channel);
-    }, waitMs);
-  };
-}
-
 /** The page's options as the window sent them: a known sort, and a list of subject codes and one of sections, or nothing. */
 function pageOptionsOf(v: unknown): PracticePageOptions {
   const o = (v ?? {}) as { sort?: unknown; subjects?: unknown; sections?: unknown };
@@ -100,9 +89,9 @@ export function registerPracticeBridge(
   hooks: PracticeBridgeHooks = {},
   figures?: TextFigures,
 ): PracticeBridge {
-  const coursesChanged = notifier(LIBRARIAN_CHANNELS.coursesChanged, 150);
-  const practiceChanged = notifier(LCH.practiceChanged, 150);
-  const schedulesChanged = notifier(SCH.practiceSchedulesChanged, 150);
+  const coursesChanged = notifier(LIBRARIAN_CHANNELS.coursesChanged);
+  const practiceChanged = notifier(LCH.practiceChanged);
+  const schedulesChanged = notifier(SCH.practiceSchedulesChanged);
   // The schedules are made after the planner exists (they ask it for ladders); a planner change before then has no schedule to tell.
   let schedules: PracticeSchedules | null = null;
   // The card lives on the courses' list, so a planner change is told as a change of the courses too. A schedule waiting for its
@@ -197,32 +186,35 @@ export function registerPracticeBridge(
     void files.whenIdle().then(() => planner.setUp(subject));
     return { ok: true };
   };
-  ipcMain.handle(CH.setUpPractice, (_e, subject: unknown): PracticeResult => (isText(subject, 4) ? setUp(subject) : no("That course could not be read.")));
-  ipcMain.handle(CH.setPracticeWanted, (_e, subject: unknown, on: unknown) => {
+  handlePress(CH.setUpPractice, (_e, subject: unknown): PracticeResult => (isText(subject, 4) ? setUp(subject) : no("That course could not be read.")));
+  handlePress(CH.setPracticeWanted, (_e, subject: unknown, on: unknown) => {
     if (isText(subject, 4) && typeof on === "boolean") planner.setWanted(subject, on);
   });
-  ipcMain.handle(CH.refinePractice, (_e, subject: unknown, text: unknown): PracticeResult => {
+  handlePress(CH.refinePractice, (_e, subject: unknown, text: unknown): PracticeResult => {
     const words = typed(text);
     if (!isText(subject, 4) || typeof words !== "string") return typeof words === "string" ? no("That course could not be read.") : words;
     return planner.refine(subject, words);
   });
-  ipcMain.handle(CH.askForCapstones, (_e, subject: unknown): PracticeResult => (isText(subject, 4) ? planner.askForCapstones(subject) : no("That course could not be read.")));
-  ipcMain.handle(CH.setPracticeRecipe, (_e, subject: unknown, concept: unknown, preset: unknown) => {
+  handlePress(CH.askForCapstones, (_e, subject: unknown): PracticeResult => (isText(subject, 4) ? planner.askForCapstones(subject) : no("That course could not be read.")));
+  handlePress(CH.setPracticeRecipe, (_e, subject: unknown, concept: unknown, preset: unknown) => {
     if (isText(subject, 4) && isText(concept, 60) && isText(preset, 40)) planner.setRecipe(subject, concept, preset);
   });
-  ipcMain.handle(CH.setPracticeSourceTicked, (_e, subject: unknown, url: unknown, ticked: unknown) => {
+  handlePress(CH.setPracticeSourceTicked, (_e, subject: unknown, url: unknown, ticked: unknown) => {
     if (isText(subject, 4) && isText(url, 2000) && typeof ticked === "boolean") planner.setSourceTicked(subject, url, ticked);
   });
-  ipcMain.handle(CH.readPracticeFileAgain, (_e, subject: unknown, id: unknown): PracticeResult => (isText(subject, 4) && isId(id) ? files.readAgain(subject, id) : no("That file could not be read.")));
-  ipcMain.handle(CH.setPracticeFileTicked, (_e, subject: unknown, id: unknown, ticked: unknown) => {
+  handlePress(CH.readPracticeFileAgain, (_e, subject: unknown, id: unknown): PracticeResult => (isText(subject, 4) && isId(id) ? files.readAgain(subject, id) : no("That file could not be read.")));
+  handlePress(CH.readAllPracticeFilesAgain, (_e, subject: unknown): PracticeResult => {
+    return isText(subject, 4) ? files.readAllAgain(subject) : no("That file could not be read.");
+  });
+  handlePress(CH.setPracticeFileTicked, (_e, subject: unknown, id: unknown, ticked: unknown) => {
     if (!isText(subject, 4) || !isId(id) || typeof ticked !== "boolean") return;
     const file = fileSourceById(db, subject, id);
     if (file !== null && planner.setFileTicked(subject, id, ticked)) hooks.onFileTicked?.(subject, file.fileId, ticked);
   });
-  ipcMain.handle(CH.setCapstoneDropped, (_e, subject: unknown, key: unknown, dropped: unknown) => {
+  handlePress(CH.setCapstoneDropped, (_e, subject: unknown, key: unknown, dropped: unknown) => {
     if (isText(subject, 4) && isText(key, 60) && typeof dropped === "boolean") planner.setCapstoneDropped(subject, key, dropped);
   });
-  ipcMain.handle(CH.approvePractice, (_e, subject: unknown): PracticeResult => {
+  handlePress(CH.approvePractice, (_e, subject: unknown): PracticeResult => {
     if (!isText(subject, 4)) return no("That course could not be read.");
     try {
       return planner.approve(subject);
@@ -233,45 +225,53 @@ export function registerPracticeBridge(
   ipcMain.handle(CH.suggestPracticeSetup, (_e, subject: unknown) => {
     if (isText(subject, 4)) planner.suggestSetup(subject);
   });
-  ipcMain.handle(CH.setPracticeSwitch, (_e, subject: unknown, which: unknown, on: unknown) => {
+  handlePress(CH.setPracticeSwitch, (_e, subject: unknown, which: unknown, on: unknown) => {
     if (isText(subject, 4) && (SWITCHES as readonly unknown[]).includes(which) && typeof on === "boolean") planner.setSwitch(subject, which as (typeof SWITCHES)[number], on);
   });
-  ipcMain.handle(CH.setPracticeWords, (_e, subject: unknown, words: unknown): PracticeResult => {
+  handlePress(CH.setPracticeWords, (_e, subject: unknown, words: unknown): PracticeResult => {
     const text = typed(words);
     if (!isText(subject, 4)) return no("That course could not be read.");
     if (typeof text !== "string") return text;
     planner.setWords(subject, text);
     return { ok: true };
   });
-  ipcMain.handle(CH.addPracticeLink, (_e, subject: unknown, url: unknown, line: unknown): PracticeResult => {
+  handlePress(CH.addPracticeLink, (_e, subject: unknown, url: unknown, line: unknown): PracticeResult => {
     const text = typed(line);
     if (!isText(subject, 4) || !isText(url, 2000)) return no("That link could not be read.");
     return typeof text === "string" ? planner.addLink(subject, url, text) : text;
   });
-  ipcMain.handle(CH.removePracticeLink, (_e, subject: unknown, id: unknown) => {
+  handlePress(CH.removePracticeLink, (_e, subject: unknown, id: unknown) => {
     if (isText(subject, 4) && typeof id === "number" && Number.isInteger(id)) planner.removeLink(subject, id);
   });
-  ipcMain.handle(CH.setPracticeLinkLine, (_e, subject: unknown, id: unknown, line: unknown): PracticeResult => {
+  handlePress(CH.setPracticeLinkLine, (_e, subject: unknown, id: unknown, line: unknown): PracticeResult => {
     const text = typed(line);
     if (!isText(subject, 4) || typeof id !== "number" || !Number.isInteger(id)) return no("That line could not be read.");
     if (typeof text !== "string") return text;
     planner.setLinkLine(subject, id, text);
     return { ok: true };
   });
-  ipcMain.handle(CH.planPracticeSection, (_e, subject: unknown, section: unknown, scope: unknown) => {
+  handlePress(CH.planPracticeSection, (_e, subject: unknown, section: unknown, scope: unknown) => {
     // A window older than this build sends no scope: it asked for the whole section, as it always did.
-    if (isText(subject, 4) && isText(section, 200)) planner.planSection(subject, section, scope === "missing" ? "missing" : "all");
+    if (!isText(subject, 4) || !isText(section, 200)) return;
+    planner.planSection(subject, section, scope === "missing" ? "missing" : "all");
+    // The section may already be at work when the press reaches it. Its button still needs that view.
+    practiceChanged();
+  });
+  handlePress(CH.retryPracticeSections, (_e, sections: unknown) => {
+    if (Array.isArray(sections) && sections.every((s) => isText(s?.subject, 4) && isText(s?.section, 200))) planner.retrySections(sections);
+    // As for one section: the button needs the view even when the sections were already at work.
+    practiceChanged();
   });
   ipcMain.handle(CH.getLadderOffer, (_e, subject: unknown, section: unknown) =>
     isText(subject, 4) && isText(section, 200) ? planner.ladderOfferState(subject, section) : null,
   );
-  ipcMain.handle(CH.dismissRecipeNotice, (_e, subject: unknown, entry: unknown) => {
+  handlePress(CH.dismissRecipeNotice, (_e, subject: unknown, entry: unknown) => {
     if (isText(subject, 4) && isText(entry, 60)) planner.dismissRecipeNotice(subject, entry);
   });
-  ipcMain.handle(CH.setEntryRecipe, (_e, subject: unknown, entry: unknown, preset: unknown) => {
+  handlePress(CH.setEntryRecipe, (_e, subject: unknown, entry: unknown, preset: unknown) => {
     if (isText(subject, 4) && isText(entry, 60) && isText(preset, 40)) planner.setEntryRecipe(subject, entry, preset);
   });
-  ipcMain.handle(CH.setEntryStart, (_e, subject: unknown, entry: unknown, rung: unknown) => {
+  handlePress(CH.setEntryStart, (_e, subject: unknown, entry: unknown, rung: unknown) => {
     if (!isText(subject, 4) || !isText(entry, 60) || (rung !== null && !(typeof rung === "number" && Number.isInteger(rung)))) return;
     // A moved entry's waiting item was for its old rung: the writer writes it again from the new one.
     const moved = planner.setEntryStart(subject, entry, rung as number | null);
@@ -288,14 +288,17 @@ export function registerPracticeBridge(
     writer.rescanIfNewDay();
     return homePractice({ db, writer });
   });
-  ipcMain.handle(LCH.openPracticeEntry, async (_e, entryId: unknown): Promise<OpenItemResult> => {
+  handlePress(LCH.openPracticeEntry, async (_e, entryId: unknown): Promise<OpenItemResult> => {
     if (!isId(entryId)) return no("That row could not be read.");
     const opened = await writer.openItem(entryId);
     const entry = entryById(db, entryId);
     if (!opened.ok || entry === null) return no(opened.ok ? "That entry is not there any more." : opened.message);
     return { ok: true, item: itemScreen(db, entry, opened.item) };
   });
-  ipcMain.handle(LCH.practiceTooEasy, (_e, entryId: unknown): PracticeResult => {
+  handlePress(LCH.retryPracticeItems, async (_e, ids: unknown) => {
+    if (Array.isArray(ids) && ids.every(isId)) await writer.retryFailed(ids);
+  });
+  handlePress(LCH.practiceTooEasy, (_e, entryId: unknown): PracticeResult => {
     if (!isId(entryId)) return no("That row could not be read.");
     try {
       tooEasy({ db }, entryId);
@@ -309,7 +312,7 @@ export function registerPracticeBridge(
     practiceChanged();
     return { ok: true };
   });
-  ipcMain.handle(LCH.practiceKnowThis, (_e, entryId: unknown): KnowResult => {
+  handlePress(LCH.practiceKnowThis, (_e, entryId: unknown): KnowResult => {
     if (!isId(entryId)) return no("That row could not be read.");
     try {
       const effect = knowThis({ db }, entryId);
@@ -320,7 +323,7 @@ export function registerPracticeBridge(
       throw e;
     }
   });
-  ipcMain.handle(LCH.undoPracticeKnowThis, (_e, wordId: unknown): PracticeResult => {
+  handlePress(LCH.undoPracticeKnowThis, (_e, wordId: unknown): PracticeResult => {
     if (!isId(wordId)) return no("That could not be read.");
     try {
       undoKnowThis({ db }, wordId);
@@ -372,7 +375,7 @@ export function registerPracticeBridge(
     return patch;
   };
   const unread = { ok: false, reason: "That could not be read." } as const;
-  ipcMain.handle(ICH.savePracticeStatement, (_e, itemId: unknown, text: unknown) => (isId(itemId) && typeof text === "string" ? doing.saveStatement(itemId, text) : unread));
+  handlePress(ICH.savePracticeStatement, (_e, itemId: unknown, text: unknown) => (isId(itemId) && typeof text === "string" ? doing.saveStatement(itemId, text) : unread));
   ipcMain.handle(ICH.savePracticeWork, (_e, itemId: unknown, patch: unknown) => {
     const read = patchOf(patch);
     return isId(itemId) && read !== null ? doing.saveWork(itemId, read) : unread;
@@ -393,49 +396,49 @@ export function registerPracticeBridge(
   ipcMain.handle(ICH.getPracticeFigure, (_e, itemId: unknown) => (isId(itemId) ? doing.figureData(itemId) : null));
   ipcMain.handle(ICH.removePracticeImage, (_e, itemId: unknown, imageId: unknown) => (isId(itemId) && isId(imageId) ? doing.removeImage(itemId, imageId) : unread));
   ipcMain.handle(ICH.getPracticeImage, (_e, itemId: unknown, imageId: unknown) => (isId(itemId) && isId(imageId) ? doing.imageData(itemId, imageId) : null));
-  ipcMain.handle(ICH.askPracticeHint, (_e, itemId: unknown, stuck: unknown) => (isId(itemId) && typeof stuck === "string" ? doing.hint(itemId, stuck) : unread));
-  ipcMain.handle(ICH.showPracticeNudge, (_e, itemId: unknown) => (isId(itemId) ? doing.nudge(itemId) : unread));
-  ipcMain.handle(ICH.openPracticeStudy, (_e, itemId: unknown) => (isId(itemId) ? doing.study(itemId) : unread));
+  handlePress(ICH.askPracticeHint, (_e, itemId: unknown, stuck: unknown) => (isId(itemId) && typeof stuck === "string" ? doing.hint(itemId, stuck) : unread));
+  handlePress(ICH.showPracticeNudge, (_e, itemId: unknown) => (isId(itemId) ? doing.nudge(itemId) : unread));
+  handlePress(ICH.openPracticeStudy, (_e, itemId: unknown) => (isId(itemId) ? doing.study(itemId) : unread));
   const unreadReport = { ...unread, saved: false } as const;
-  ipcMain.handle(ICH.givePracticeUp, (_e, itemId: unknown) => (isId(itemId) ? doing.giveUp(itemId) : unreadReport));
-  ipcMain.handle(ICH.reportPracticeBack, (_e, itemId: unknown) => (isId(itemId) ? doing.report(itemId) : unreadReport));
-  ipcMain.handle(ICH.submitPracticeAnswer, (_e, itemId: unknown) => (isId(itemId) ? doing.submit(itemId) : unreadReport));
+  handlePress(ICH.givePracticeUp, (_e, itemId: unknown) => (isId(itemId) ? doing.giveUp(itemId) : unreadReport));
+  handlePress(ICH.reportPracticeBack, (_e, itemId: unknown) => (isId(itemId) ? doing.report(itemId) : unreadReport));
+  handlePress(ICH.submitPracticeAnswer, (_e, itemId: unknown) => (isId(itemId) ? doing.submit(itemId) : unreadReport));
   ipcMain.handle(ICH.getPracticeCodeBox, (_e, itemId: unknown) => (isId(itemId) ? doing.codeBox(itemId) : { ready: false, reason: "no_container", text: "That could not be read." }));
   ipcMain.handle(ICH.runPracticeTests, (_e, itemId: unknown) => (isId(itemId) ? doing.runTests(itemId) : unread));
-  ipcMain.handle(ICH.revealPracticeSketch, (_e, itemId: unknown) => (isId(itemId) ? doing.reveal(itemId) : unread));
+  handlePress(ICH.revealPracticeSketch, (_e, itemId: unknown) => (isId(itemId) ? doing.reveal(itemId) : unread));
   ipcMain.handle(ICH.savePracticeTicks, (_e, itemId: unknown, ticks: unknown) =>
     isId(itemId) && Array.isArray(ticks) && ticks.every((n) => typeof n === "number") ? doing.saveTicks(itemId, ticks as number[]) : unread,
   );
-  ipcMain.handle(ICH.finishPracticeTicks, (_e, itemId: unknown) => (isId(itemId) ? doing.finishTicks(itemId) : unreadReport));
-  ipcMain.handle(ICH.backPracticeToRung, (_e, findingId: unknown) => (isId(findingId) ? doing.backToRung(findingId) : unread));
-  ipcMain.handle(ICH.retryPracticeJudge, (_e, itemId: unknown, how: unknown) =>
+  handlePress(ICH.finishPracticeTicks, (_e, itemId: unknown) => (isId(itemId) ? doing.finishTicks(itemId) : unreadReport));
+  handlePress(ICH.backPracticeToRung, (_e, findingId: unknown) => (isId(findingId) ? doing.backToRung(findingId) : unread));
+  handlePress(ICH.retryPracticeJudge, (_e, itemId: unknown, how: unknown) =>
     isId(itemId) && (how === "again" || how === "skip" || how === "nothing") ? doing.retryJudge(itemId, how) : unreadReport,
   );
-  ipcMain.handle(ICH.markPracticeBroken, (_e, itemId: unknown, reason: unknown) => (isId(itemId) && typeof reason === "string" ? doing.broken(itemId, reason) : unread));
+  handlePress(ICH.markPracticeBroken, (_e, itemId: unknown, reason: unknown) => (isId(itemId) && typeof reason === "string" ? doing.broken(itemId, reason) : unread));
   ipcMain.handle(ICH.getPracticeResult, (_e, attemptId: unknown) => (isId(attemptId) ? doing.result(attemptId) : unread));
-  ipcMain.handle(ICH.choosePracticeAfterHints, (_e, attemptId: unknown, choice: unknown) => (isId(attemptId) && (choice === "same" || choice === "up") ? doing.choose(attemptId, choice) : unread));
-  ipcMain.handle(ICH.writePracticeReference, (_e, attemptId: unknown) => (isId(attemptId) ? doing.writeReference(attemptId) : unread));
-  ipcMain.handle(ICH.savePracticeResultStatement, (_e, attemptId: unknown, text: unknown) => (isId(attemptId) && typeof text === "string" ? doing.saveResultStatement(attemptId, text) : unread));
+  handlePress(ICH.choosePracticeAfterHints, (_e, attemptId: unknown, choice: unknown) => (isId(attemptId) && (choice === "same" || choice === "up") ? doing.choose(attemptId, choice) : unread));
+  handlePress(ICH.writePracticeReference, (_e, attemptId: unknown) => (isId(attemptId) ? doing.writeReference(attemptId) : unread));
+  handlePress(ICH.savePracticeResultStatement, (_e, attemptId: unknown, text: unknown) => (isId(attemptId) && typeof text === "string" ? doing.saveResultStatement(attemptId, text) : unread));
   ipcMain.handle(ICH.leavePracticeResult, (_e, entryId: unknown) => {
     if (isId(entryId)) doing.leaveResult(entryId);
   });
 
   // ---- Probing and re-teaching, and contests (PD-28, PD-30) --------------------------------------------------------
   const none = { kind: "none" } as const;
-  ipcMain.handle(VCH.startPracticeConversation, (_e, attemptId: unknown, findingId: unknown) =>
+  handlePress(VCH.startPracticeConversation, (_e, attemptId: unknown, findingId: unknown) =>
     isId(attemptId) && (findingId === null || isId(findingId)) ? conversations.start(attemptId, findingId) : unread,
   );
   ipcMain.handle(VCH.getPracticeConversation, () => conversations.view());
-  ipcMain.handle(VCH.replyPracticeConversation, (_e, sessionId: unknown, turnNumber: unknown, reply: unknown, thinking: unknown) =>
+  handlePress(VCH.replyPracticeConversation, (_e, sessionId: unknown, turnNumber: unknown, reply: unknown, thinking: unknown) =>
     isId(sessionId) && isId(turnNumber) && typeof reply === "object" && reply !== null ? conversations.reply(sessionId, turnNumber, reply as ProbeReply, typeof thinking === "string" ? thinking : "") : none,
   );
-  ipcMain.handle(VCH.continuePracticeConversation, (_e, sessionId: unknown) => (isId(sessionId) ? conversations.continue(sessionId) : none));
-  ipcMain.handle(VCH.teachMeNowPractice, (_e, sessionId: unknown) => (isId(sessionId) ? conversations.teachMeNow(sessionId) : none));
-  ipcMain.handle(VCH.writePracticeReteach, (_e, sessionId: unknown) => (isId(sessionId) ? conversations.writeReteach(sessionId) : none));
-  ipcMain.handle(VCH.leavePracticeConversation, (_e, sessionId: unknown) => (isId(sessionId) ? conversations.leave(sessionId) : none));
-  ipcMain.handle(VCH.finishPracticeReteach, (_e, reteachId: unknown) => (isId(reteachId) ? conversations.finishReteach(reteachId) : none));
-  ipcMain.handle(VCH.takePracticeBack, (_e, conversationId: unknown) => (isId(conversationId) ? conversations.takeBack(conversationId) : unread));
-  ipcMain.handle(VCH.contestPracticeVerdict, (_e, attemptId: unknown, argument: unknown) => {
+  handlePress(VCH.continuePracticeConversation, (_e, sessionId: unknown) => (isId(sessionId) ? conversations.continue(sessionId) : none));
+  handlePress(VCH.teachMeNowPractice, (_e, sessionId: unknown) => (isId(sessionId) ? conversations.teachMeNow(sessionId) : none));
+  handlePress(VCH.writePracticeReteach, (_e, sessionId: unknown) => (isId(sessionId) ? conversations.writeReteach(sessionId) : none));
+  handlePress(VCH.leavePracticeConversation, (_e, sessionId: unknown) => (isId(sessionId) ? conversations.leave(sessionId) : none));
+  handlePress(VCH.finishPracticeReteach, (_e, reteachId: unknown) => (isId(reteachId) ? conversations.finishReteach(reteachId) : none));
+  handlePress(VCH.takePracticeBack, (_e, conversationId: unknown) => (isId(conversationId) ? conversations.takeBack(conversationId) : unread));
+  handlePress(VCH.contestPracticeVerdict, (_e, attemptId: unknown, argument: unknown) => {
     if (!isId(attemptId) || typeof argument !== "string") return unread;
     const words = typed(argument);
     return typeof words === "string" ? doing.contest(attemptId, words) : words;
@@ -445,17 +448,17 @@ export function registerPracticeBridge(
   // The window is not trusted to send only what the bridge promises: goal ids are whole numbers and a level is one of the three.
   const noSchedule: ScheduleResult = { ok: false, reason: "That could not be read." };
   ipcMain.handle(SCH.getPracticeSchedules, () => plans.view());
-  ipcMain.handle(SCH.makePracticeSchedule, (_e, goalId: unknown, level: unknown) => (isId(goalId) && isLevel(level) ? plans.make(goalId, level) : noSchedule));
-  ipcMain.handle(SCH.setScheduleLevel, (_e, goalId: unknown, level: unknown) => (isId(goalId) && isLevel(level) ? plans.setLevel(goalId, level) : noSchedule));
-  ipcMain.handle(SCH.setScheduleMinutes, (_e, goalId: unknown, minutes: unknown) =>
+  handlePress(SCH.makePracticeSchedule, (_e, goalId: unknown, level: unknown) => (isId(goalId) && isLevel(level) ? plans.make(goalId, level) : noSchedule));
+  handlePress(SCH.setScheduleLevel, (_e, goalId: unknown, level: unknown) => (isId(goalId) && isLevel(level) ? plans.setLevel(goalId, level) : noSchedule));
+  handlePress(SCH.setScheduleMinutes, (_e, goalId: unknown, minutes: unknown) =>
     isId(goalId) && (minutes === null || typeof minutes === "number") ? plans.setMinutes(goalId, minutes) : noSchedule,
   );
-  ipcMain.handle(SCH.showPracticeSchedule, (_e, goalId: unknown) => (goalId === null || isId(goalId) ? plans.show(goalId) : noSchedule));
-  ipcMain.handle(SCH.planScheduleAgain, (_e, goalId: unknown) => (isId(goalId) ? plans.planAgain(goalId) : noSchedule));
-  ipcMain.handle(SCH.setScheduleColor, (_e, goalId: unknown, color: unknown) =>
+  handlePress(SCH.showPracticeSchedule, (_e, goalId: unknown) => (goalId === null || isId(goalId) ? plans.show(goalId) : noSchedule));
+  handlePress(SCH.planScheduleAgain, (_e, goalId: unknown) => (isId(goalId) ? plans.planAgain(goalId) : noSchedule));
+  handlePress(SCH.setScheduleColor, (_e, goalId: unknown, color: unknown) =>
     isId(goalId) && (SCHEDULE_COLORS as readonly unknown[]).includes(color) ? plans.setColor(goalId, color as ScheduleColor) : noSchedule,
   );
-  ipcMain.handle(SCH.removePracticeSchedule, (_e, goalId: unknown) => (isId(goalId) ? plans.remove(goalId) : noSchedule));
+  handlePress(SCH.removePracticeSchedule, (_e, goalId: unknown) => (isId(goalId) ? plans.remove(goalId) : noSchedule));
 
   // A plan or a section that was running when the app last closed is shown as stopped; sections that waited go on; entries without
   // a next item are written for. A schedule that was being planned is shown as stopped too.

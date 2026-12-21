@@ -419,6 +419,8 @@ export interface PracticeApi {
   setPracticeSourceTicked(subject: string, url: string, ticked: boolean): Promise<void>;
   /** Reads a file again after its read did not work out. */
   readPracticeFileAgain(subject: string, id: number): Promise<PracticeResult>;
+  readAllPracticeFilesAgain(subject: string): Promise<PracticeResult>;
+  retryPracticeSections(sections: { subject: string; section: string }[]): Promise<void>;
   /** The yes page's tick on a file: whether its problems are offered to the ladders. It is the file's use "Problems", so the course's Materials shows the same. */
   setPracticeFileTicked(subject: string, id: number, ticked: boolean): Promise<void>;
   setCapstoneDropped(subject: string, key: string, dropped: boolean): Promise<void>;
@@ -455,6 +457,8 @@ export const PRACTICE_CHANNELS = {
   setPracticeRecipe: "otto:set-practice-recipe",
   setPracticeSourceTicked: "otto:set-practice-source-ticked",
   readPracticeFileAgain: "otto:read-practice-file-again",
+  readAllPracticeFilesAgain: "otto:read-all-practice-files-again",
+  retryPracticeSections: "otto:retry-practice-sections",
   setPracticeFileTicked: "otto:set-practice-file-ticked",
   setCapstoneDropped: "otto:set-capstone-dropped",
   approvePractice: "otto:approve-practice",

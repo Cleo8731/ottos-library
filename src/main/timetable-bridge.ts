@@ -2,7 +2,8 @@
 // timetable from its files of course facts and takes the user's words on it, and it answers the course's Timetable page. A change
 // reaches the window as one message; the courses are told too, because a course's banners count what its timetable waits for,
 // and so is Practice, because a class's pace moves which skills wait to join New.
-import { BrowserWindow, ipcMain } from "electron";
+import { ipcMain } from "electron";
+import { handlePress, notifier } from "./press-bridge.ts";
 import type { PlanUsage } from "../core/calls/plan-usage.ts";
 import type { StudyDb } from "../core/db.ts";
 import type { SourceStore } from "../core/sources/store.ts";
@@ -38,19 +39,13 @@ const DAY_CHECK_MS = 10 * 60_000;
 
 /** `onConceptsStarted` gets the notes a class's pace started, for Review and Practice. */
 export function registerTimetableBridge(db: StudyDb, sources: SourceStore, usage: PlanUsage | undefined, onConceptsStarted: (noteIds: string[]) => void): Timetables {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  // A burst of changes reaches the window as one message.
+  const timetableChanged = notifier(CH.timetableChanged);
+  const coursesChanged = notifier(LIBRARIAN_CHANNELS.coursesChanged);
+  const practiceChanged = notifier(PRACTICE_LIST_CHANNELS.practiceChanged);
   const changed = (): void => {
-    if (timer !== undefined) return;
-    timer = setTimeout(() => {
-      timer = undefined;
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (win.isDestroyed()) continue;
-        win.webContents.send(CH.timetableChanged);
-        win.webContents.send(LIBRARIAN_CHANNELS.coursesChanged);
-        win.webContents.send(PRACTICE_LIST_CHANNELS.practiceChanged);
-      }
-    }, 150);
+    timetableChanged();
+    coursesChanged();
+    practiceChanged();
   };
   const timetables = new Timetables({ db, sources, ...(usage === undefined ? {} : { usage }), onChange: changed, onConceptsStarted });
   // A class's pace moves with the days: when the study day turns while the app is open, the notes of the topics covered since start.
@@ -66,25 +61,25 @@ export function registerTimetableBridge(db: StudyDb, sources: SourceStore, usage
   ipcMain.handle(CH.getTimetable, (_e, subject: unknown): TimetableView | null =>
     isSubject(subject) ? timetableView({ db, sources, reading: (s) => timetables.reading(s) }, subject, studyDayOf(new Date())) : null,
   );
-  ipcMain.handle(CH.answerTimetableOwn, (_e, subject: unknown, own: unknown): TimetableResult => (isSubject(subject) && typeof own === "boolean" ? timetables.answerOwn(subject, own) : NOT_READ));
-  ipcMain.handle(CH.setTimetableWeekOne, (_e, subject: unknown, day: unknown): TimetableResult =>
+  handlePress(CH.answerTimetableOwn, (_e, subject: unknown, own: unknown): TimetableResult => (isSubject(subject) && typeof own === "boolean" ? timetables.answerOwn(subject, own) : NOT_READ));
+  handlePress(CH.setTimetableWeekOne, (_e, subject: unknown, day: unknown): TimetableResult =>
     isSubject(subject) && (day === null || typeof day === "string") ? timetables.setWeekOne(subject, day === "" ? null : day) : NOT_READ,
   );
-  ipcMain.handle(CH.saveTimetableRow, (_e, subject: unknown, row: unknown): TimetableResult => {
+  handlePress(CH.saveTimetableRow, (_e, subject: unknown, row: unknown): TimetableResult => {
     const input = rowOf(row);
     return isSubject(subject) && input !== null ? timetables.saveRow(subject, input) : NOT_READ;
   });
-  ipcMain.handle(CH.removeTimetableRow, (_e, subject: unknown, id: unknown): TimetableResult => (isSubject(subject) && isId(id) ? timetables.removeRow(subject, id) : NOT_READ));
-  ipcMain.handle(CH.answerExam, (_e, subject: unknown, id: unknown, answer: unknown): TimetableResult => {
+  handlePress(CH.removeTimetableRow, (_e, subject: unknown, id: unknown): TimetableResult => (isSubject(subject) && isId(id) ? timetables.removeRow(subject, id) : NOT_READ));
+  handlePress(CH.answerExam, (_e, subject: unknown, id: unknown, answer: unknown): TimetableResult => {
     const said = answerOf(answer);
     return isSubject(subject) && isId(id) && said !== null ? timetables.answerExam(subject, id, said) : NOT_READ;
   });
-  ipcMain.handle(CH.answerExamDate, (_e, subject: unknown, id: unknown, use: unknown): TimetableResult =>
+  handlePress(CH.answerExamDate, (_e, subject: unknown, id: unknown, use: unknown): TimetableResult =>
     isSubject(subject) && isId(id) && typeof use === "boolean" ? timetables.answerExamDate(subject, id, use) : NOT_READ,
   );
-  ipcMain.handle(CH.readTimetableAgain, (_e, subject: unknown): TimetableResult => (isSubject(subject) ? timetables.readAgain(subject) : NOT_READ));
-  ipcMain.handle(CH.startTimetableTopic, (_e, subject: unknown, id: unknown): TimetableResult => (isSubject(subject) && isId(id) ? timetables.startTopic(subject, id) : NOT_READ));
-  ipcMain.handle(CH.setCoveredThrough, (_e, subject: unknown, id: unknown): TimetableResult => (isSubject(subject) && isId(id) ? timetables.coveredThrough(subject, id) : NOT_READ));
-  ipcMain.handle(CH.followTimetableDates, (_e, subject: unknown): TimetableResult => (isSubject(subject) ? timetables.followDates(subject) : NOT_READ));
+  handlePress(CH.readTimetableAgain, (_e, subject: unknown): TimetableResult => (isSubject(subject) ? timetables.readAgain(subject) : NOT_READ));
+  handlePress(CH.startTimetableTopic, (_e, subject: unknown, id: unknown): TimetableResult => (isSubject(subject) && isId(id) ? timetables.startTopic(subject, id) : NOT_READ));
+  handlePress(CH.setCoveredThrough, (_e, subject: unknown, id: unknown): TimetableResult => (isSubject(subject) && isId(id) ? timetables.coveredThrough(subject, id) : NOT_READ));
+  handlePress(CH.followTimetableDates, (_e, subject: unknown): TimetableResult => (isSubject(subject) ? timetables.followDates(subject) : NOT_READ));
   return timetables;
 }

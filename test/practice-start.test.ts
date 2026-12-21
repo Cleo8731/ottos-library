@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { replayEntry } from "../src/core/practice/replay.ts";
+import { markConceptStudied } from "../src/core/librarian/studied.ts";
 import { step2Problems, type Step2Context } from "../src/core/practice/shapes.ts";
-import { entryByKey } from "../src/core/practice/store.ts";
+import { entryByKey, replaceRungs, rungsOf } from "../src/core/practice/store.ts";
+import { practiceView } from "../src/core/practice/view.ts";
 import { goodStep2, recipe, writtenRig, type PracticeRig } from "./helpers/practice-fixture.ts";
 
 type Answer = Parameters<typeof step2Problems>[0];
@@ -42,6 +44,43 @@ test("the planner's start is a rung of the ladder, has a reason above rung 1, an
 async function startRig(): Promise<PracticeRig> {
   return writtenRig({ step2: (_section, _n, prompt) => goodStep2(entriesIn(prompt), { "two-pointers": { start: { rung: 2, reason: REASON } } }) });
 }
+
+test("the Practice view follows changes to Studied before on an untouched ladder", async () => {
+  const rig = await writtenRig();
+  try {
+    const db = rig.f.study.db;
+    const entry = entryByKey(db, "cd", "two-pointers")!;
+    const rungs = rungsOf(db, entry.id);
+    replaceRungs(db, entry.id, [...rungs, { ...rungs[1]!, number: 3 }], null);
+    const suggested = () => practiceView(db).subjects.find((s) => s.subject === "cd")!.sections.flatMap((s) => s.entries).find((e) => e.key === entry.key)?.start?.suggested;
+    assert.equal(suggested(), 1);
+    markConceptStudied(db, "cd", entry.key, true);
+    assert.equal(suggested(), 2);
+    markConceptStudied(db, "cd", entry.key, false);
+    assert.equal(suggested(), 1);
+  } finally {
+    rig.dispose();
+  }
+});
+
+test("the Practice view follows the active target and a learner starting an item", async () => {
+  const rig = await startRig();
+  try {
+    const db = rig.f.study.db;
+    const entry = entryByKey(db, "cd", "two-pointers")!;
+    const shown = () => practiceView(db).subjects.find((s) => s.subject === "cd")!.sections.flatMap((s) => s.entries).find((e) => e.key === entry.key)!;
+    assert.equal(shown().start?.rung, 2);
+    db.prepare("UPDATE practice_holds SET target = 1 WHERE entry_id = ?").run(entry.id);
+    assert.deepEqual(shown().rungs?.map((r) => r.number), [1]);
+    assert.equal(shown().start, null);
+    db.prepare("UPDATE practice_holds SET target = 2 WHERE entry_id = ?").run(entry.id);
+    assert.equal(shown().start?.rung, 2);
+    db.prepare("UPDATE practice_items SET state = 'started' WHERE entry_id = ?").run(entry.id);
+    assert.equal(shown().start, null);
+  } finally {
+    rig.dispose();
+  }
+});
 
 test("a skill starts on the rung the planner suggests, and the user can change it until they begin it", async () => {
   const rig = await startRig();

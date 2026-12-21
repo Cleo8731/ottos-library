@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import type { LadderOfferPlace, LadderOfferState } from "../../shared/practice.ts";
 import { HelpTip } from "../HelpTip.tsx";
-import { useWork } from "../lasting.ts";
+import { readForWork, useWork } from "../lasting.ts";
 import { PLAN_IT_NOW_ABOUT } from "../practice/PracticeLadders.tsx";
 import { RowState, type RowTone } from "../TableParts.tsx";
 import { WorkButton, WorkError } from "../WorkButton.tsx";
@@ -21,11 +21,21 @@ export function LadderOffer({ place }: { place: LadderOfferPlace }): ReactElemen
   const { subject, section } = place;
   const [state, setState] = useState<LadderOfferState | null>(null);
   // The same key as Practice's Plan it now, so a press on either page shows on both.
-  const plan = useWork(`ladders-missing/${subject}/${section}`);
+  const plan = useWork(`ladders-missing/${subject}/${section}`, state);
   useEffect(() => {
-    const read = (): void => void window.otto.getLadderOffer(subject, section).then(setState);
+    let latest = 0;
+    const read = (): void => {
+      const asked = ++latest;
+      void readForWork(window.otto.getLadderOffer(subject, section)).then((next) => {
+        if (asked === latest) setState(next);
+      });
+    };
     read();
-    return window.otto.onPracticeChanged(read);
+    const stop = window.otto.onPracticeChanged(read);
+    return () => {
+      latest++;
+      stop();
+    };
   }, [subject, section]);
   if (state === null) return null;
   const tag = STATE[state.status];

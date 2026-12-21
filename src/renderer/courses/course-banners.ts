@@ -3,18 +3,12 @@
 import type { CoursesView } from "../../shared/courses.ts";
 import type { ToolsView } from "../../shared/finder.ts";
 import type { PracticeView } from "../../shared/practice.ts";
-import { attention, type CoursePageKind } from "./course-needs.ts";
+import { attention, type Attention } from "./course-needs.ts";
 
-export interface CourseBanner {
+export interface CourseBanner extends Attention {
   /** The subject's code, which says which course the banner's Open button shows. */
   code: string;
   name: string;
-  /** What waits, as a line after the name, such as "Please confirm the course plan". */
-  text: string;
-  /** An ask, or something that went wrong: the banner's colour. */
-  kind: "yes" | "trouble";
-  /** The page of the course that answers the most urgent thing that waits: what the banner's Open button shows. */
-  page: CoursePageKind;
 }
 
 /** One banner for each course that needs the user, in the courses' own order. */
@@ -22,7 +16,7 @@ export function courseBanners(courses: CoursesView, tools: ToolsView | null, pra
   const banners: CourseBanner[] = [];
   for (const course of courses.subjects) {
     const waits = attention(course, tools?.subjects.find((t) => t.subject === course.code) ?? null, practice?.subjects.find((p) => p.subject === course.code) ?? null);
-    if (waits !== null) banners.push({ code: course.code, name: course.name, text: waits.text, kind: waits.kind, page: waits.page });
+    if (waits !== null) banners.push({ code: course.code, name: course.name, ...waits });
   }
   return banners;
 }

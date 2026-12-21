@@ -29,8 +29,9 @@ export function lessonPlans(db: StudyDb, today: string) {
   const needs = new Map<string, Set<string>>();
   const titles = new Map<string, string>();
   const writers = new Map<string, PendingNote>();
+  const concepts = conceptRows(db);
   for (const { code, name } of subjects) {
-    const rows = conceptRows(db, code).filter((r) => r.status !== "dropped");
+    const rows = concepts.filter((r) => r.subject === code && r.status !== "dropped");
     const ids = new Map(rows.map((r) => [r.key, r.noteId]));
     const pace = classPace(db, code, today);
     for (const row of rows) {
@@ -44,7 +45,7 @@ export function lessonPlans(db: StudyDb, today: string) {
       if (status === "shell" || status === "queued" || status === "writing" || status === "failed") writers.set(noteId, { subject: code, key, status });
     }
   }
-  return { names, places, needs, titles, writers };
+  return { names, places, needs, titles, writers, concepts };
 }
 
 export interface OrderNote {
@@ -84,8 +85,8 @@ export function planRanks(db: StudyDb, inCourse: ReadonlyMap<string, string> = n
  */
 export function teachingOrder(notes: readonly OrderNote[], ranks: ReadonlyMap<string, number> = new Map()): string[] {
   const ids = new Set(notes.map((n) => n.id));
-  const waitingFor = new Map<string, Set<string>>(
-    notes.map((n) => [n.id, new Set(n.prerequisites.filter((p) => ids.has(p) && p !== n.id))]),
+  const waitingFor = new Map<string, string[]>(
+    notes.map((n) => [n.id, n.prerequisites.filter((p) => ids.has(p) && p !== n.id)]),
   );
   const rankOf = (id: string): number => ranks.get(id) ?? Number.POSITIVE_INFINITY;
   const byRank = (a: string, b: string): number => rankOf(a) - rankOf(b) || (a < b ? -1 : a > b ? 1 : 0);
@@ -93,7 +94,13 @@ export function teachingOrder(notes: readonly OrderNote[], ranks: ReadonlyMap<st
   const left = new Set([...ids].sort(byRank));
   while (left.size > 0) {
     // The first note, in rank order, with nothing left to wait for.
-    const next = [...left].find((id) => [...(waitingFor.get(id) ?? [])].every((p) => !left.has(p)));
+    let next: string | undefined;
+    for (const id of left) {
+      if (waitingFor.get(id)!.every((p) => !left.has(p))) {
+        next = id;
+        break;
+      }
+    }
     if (next === undefined) {
       order.push(...[...left].sort());
       break;

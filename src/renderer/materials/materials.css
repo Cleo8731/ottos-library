@@ -178,11 +178,6 @@
   color: var(--ink-2);
 }
 
-/* The row a note's source line opened the page on: the wash of a chosen row. */
-.materials-table tr.is-marked > * {
-  --row: var(--blue-wash);
-}
-
 /* ---- What a file is used for: the button in its row ---- */
 
 .uses-button {

@@ -104,6 +104,25 @@ test("after the yes, notes are written in teaching order and committed with thei
   }
 });
 
+test("independent writers share a source list and the dependent writer reads it afresh", async () => {
+  const f = await fixture();
+  try {
+    await planned(f);
+    const events: string[] = [];
+    const forSubject = f.sources.forSubject.bind(f.sources);
+    f.sources.forSubject = (subject) => {
+      events.push(subject);
+      return forSubject(subject);
+    };
+    f.librarian.approve("cd");
+    await f.librarian.idle();
+    assert.deepEqual(events, ["cd", "cd"]);
+    assert.deepEqual(f.changes.committed, ["cd-01", "cd-02", "cd-03"]);
+  } finally {
+    f.dispose();
+  }
+});
+
 test("notes that do not depend on each other are written together, up to three, and a dependent one waits", async () => {
   const f = await fixture({ hold: true });
   try {

@@ -9,6 +9,9 @@ import { useCallback, useEffect, useState } from "react";
 import type { CoursesView } from "../../shared/courses.ts";
 import type { ToolsView } from "../../shared/finder.ts";
 import type { PracticeView } from "../../shared/practice.ts";
+import { pointAt } from "../banner-target.ts";
+import { readForWork, WorkView } from "../lasting.ts";
+import { CourseRetry } from "../courses/RetryBanner.tsx";
 import type { CoursePageKind } from "../courses/course-needs.ts";
 import { courseBanners, type CourseBanner } from "../courses/course-banners.ts";
 import { ICON } from "../icons.tsx";
@@ -27,7 +30,11 @@ export function CourseBannerList({ banners, onOpen }: { banners: readonly Course
             <b className="banner-name">{b.name}:</b> {b.text}
           </p>
           <div className="goal-banner-actions">
-            <button type="button" className="quiet" onClick={() => onOpen(b.code, b.page)}>
+            {b.retries.length > 0 && <CourseRetry subject={b.code} retries={b.retries} />}
+            <button type="button" className="quiet" onClick={() => {
+              pointAt(`${b.page}/${b.code}`, b.target, b.target === "notes" ? b.retries[0]?.key : undefined);
+              onOpen(b.code, b.page);
+            }}>
               Open
             </button>
           </div>
@@ -38,22 +45,23 @@ export function CourseBannerList({ banners, onOpen }: { banners: readonly Course
 }
 
 export function CourseBanners({ onOpenCourse }: { onOpenCourse: (code: string, page: CoursePageKind) => void }) {
-  const [courses, setCourses] = useState<CoursesView | null>(null);
-  const [tools, setTools] = useState<ToolsView | null>(null);
-  const [practice, setPractice] = useState<PracticeView | null>(null);
+  const [views, setViews] = useState<{ courses: CoursesView; tools: ToolsView | null; practice: PracticeView | null } | null>(null);
 
   // The courses change as the Librarian works, and the tools and Practice cards change with them (the Library reads them the same way).
+  // The three are read as one view, so a retry's button stays at work until the banners it changed are drawn (lasting.ts, WorkView).
   const load = useCallback(() => {
-    void window.otto.getCourses().then(setCourses);
-    void window.otto.getTools().then(setTools);
-    void loadPractice().then(setPractice);
+    void readForWork(Promise.all([window.otto.getCourses(), window.otto.getTools(), loadPractice()]).then(([courses, tools, practice]) => ({ courses, tools, practice }))).then(setViews);
   }, []);
   useEffect(() => {
     load();
-    const stops = [window.otto.onCoursesChanged(load), window.otto.onInboxChanged(load), window.otto.onMaterialsChanged(load)];
+    const stops = [window.otto.onCoursesChanged(load), window.otto.onInboxChanged(load), window.otto.onPracticeChanged(load), window.otto.onMaterialsChanged(load)];
     return () => stops.forEach((stop) => stop());
   }, [load]);
 
-  if (courses === null) return null;
-  return <CourseBannerList banners={courseBanners(courses, tools, practice)} onOpen={onOpenCourse} />;
+  if (views === null) return null;
+  return (
+    <WorkView value={views}>
+      <CourseBannerList banners={courseBanners(views.courses, views.tools, views.practice)} onOpen={onOpenCourse} />
+    </WorkView>
+  );
 }

@@ -3,6 +3,7 @@
 // waits for Apply (applying.tsx); it is saved through model-settings.ts, so both places and every model menu show the same choice.
 import { type ReactElement } from "react";
 import { EFFORT_LABEL, JOB_GROUPS, PROVIDER_LABEL, PROVIDERS, providerOfModel, type EffortLevel, type JobSettingView, type ModelOption, type SettingsState } from "../../shared/settings.ts";
+import { useDestination } from "../banner-target.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { HoverNote } from "../HoverNote.tsx";
 import { useDrafts } from "../applying.tsx";
@@ -32,7 +33,7 @@ function JobRow({ job, models, notOffered, onChange, onReset }: { job: JobSettin
   const inputId = `model-${job.job}`;
   const effortId = `effort-${job.job}`;
   return (
-    <tr className="plan-item-row">
+    <tr className="plan-item-row" data-destination={known === undefined ? "models" : undefined} data-destination-id={known === undefined ? providerOfModel(job.model) : undefined}>
       {/* Only a changed job has the tag and the way back to its default, which stands at the cell's end, beside the menus. What the
           job does is wanted now and then, so it shows under the pointer. */}
       <th scope="row" className="plan-name">
@@ -85,6 +86,7 @@ function JobRow({ job, models, notOffered, onChange, onReset }: { job: JobSettin
 
 /** The table for a given state; the part below loads and saves. */
 export function ModelsByJobView({ state, problem, onChange, onReset, heading = true }: ModelsByJobProps): ReactElement {
+  const root = useDestination<HTMLDivElement>("settings");
   const said = problem !== null ? <p className="settings-problem">{problem}</p> : null;
   return (
     <>
@@ -102,7 +104,7 @@ export function ModelsByJobView({ state, problem, onChange, onReset, heading = t
       )}
       {/* One table: "Model" and "Effort" are said once, at its head, and every job is in view under its group's name. Without a
           heading it stands alone in a window (the welcome page's), where the box scrolls inside its own frame. */}
-      <div className={heading ? "settings-models" : "settings-models window-scroll"}>
+      <div ref={root} className={heading ? "settings-models" : "settings-models window-scroll"}>
         <table className="plan-table grouped">
           <thead>
             <tr>

@@ -5,6 +5,7 @@
 // The frame keeps where the note was scrolled to (scroll-place.ts), told by the paragraph at the top of the box.
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { FoldSummary } from "../Fold.tsx";
+import { useDestination } from "../banner-target.ts";
 import { OutlineList, scrollToAnchor, useActiveAnchor, useFoldedMargins, type OutlineEntry } from "../page-outline.tsx";
 import { useScrollPlace } from "../scroll-place.ts";
 
@@ -27,6 +28,7 @@ interface Props {
    * title, and a note not written yet has a name of its own.
    */
   place: string;
+  destination?: string;
   /** The outline's entries, in page order; none for a page with no outline. */
   outline: readonly OutlineEntry[];
   /** A class of the page's own, beside "reader". */
@@ -35,8 +37,8 @@ interface Props {
   children: (fold: ReactNode) => ReactNode;
 }
 
-export function ReaderFrame({ place, outline: entries, className, children }: Props) {
-  const article = useRef<HTMLElement | null>(null);
+export function ReaderFrame({ place, destination, outline: entries, className, children }: Props) {
+  const article = useDestination<HTMLElement>(destination ?? place);
   const probe = useRef<HTMLSpanElement | null>(null);
   // The box that scrolls the note: the Library's reading body, in the main window or the note's own.
   const scroller = useRef<HTMLElement | null>(null);

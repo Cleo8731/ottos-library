@@ -3,7 +3,7 @@
 import type { StudyDb } from "../db.ts";
 import { getFind } from "../containers/finder-state.ts";
 import { learnerContext } from "../learner.ts";
-import { planRow } from "../librarian/state.ts";
+import { conceptPlaces } from "../librarian/sections.ts";
 import {
   WORKSPACE_LABEL,
   type CapstoneYesView,
@@ -20,25 +20,24 @@ import {
   type SourceView,
   type SubjectPracticeView,
 } from "../../shared/practice.ts";
-import { bankOfFile, fileSourcesOf, unfinishedFiles, whereInFile } from "./files-store.ts";
+import { fileSourcesOf, unfinishedFiles, whereInFile } from "./files-store.ts";
 import { presetOf, presetRecipes, PLANNED } from "./presets.ts";
 import { recipeFor, tickedUrls } from "./planner.ts";
-import { effectiveStart, isStudied, suggestedStart, untouched } from "./start.ts";
+import { effectiveStart, ladderStarts, suggestedStart } from "./start.ts";
 import { recipeShort, recipeText } from "./step2.ts";
 import { suggestStatus } from "./suggest.ts";
 import {
+  activeLadders,
   allowedFor,
   applyConcepts,
   bankOf,
-  courseConcepts,
   entriesOf,
   getPlan,
   getSettings,
   hostOf,
   normalizeUrl,
   practiceWanted,
-  rungsOf,
-  sectionRun,
+  sectionRuns,
   sourcesOf,
   type BankRow,
   type EntryRow,
@@ -108,9 +107,9 @@ function yesView(db: StudyDb, subject: string, plan: PracticePlanRow): PracticeY
  * Where an entry starts, while the user can still choose it: an untouched entry whose ladder has a rung to skip. A skill studied before
  * that the planner gave no reason for (one planned before starts were suggested) says the mark is why.
  */
-function startView(db: StudyDb, entry: EntryRow, top: number): EntryStartView | null {
-  if (top < 2 || entry.kind === "rehearsal" || !untouched(db, entry)) return null;
-  const studied = isStudied(db, entry);
+function startView(starts: ReturnType<typeof ladderStarts>, entry: EntryRow, top: number): EntryStartView | null {
+  if (top < 2 || entry.kind === "rehearsal" || entry.phase === "mastered" || starts.touched.has(entry.id)) return null;
+  const studied = entry.kind === "skill" && starts.studied.has(entry.id);
   const suggested = suggestedStart(entry, top, studied);
   const planned = entry.startReason?.trim() ?? "";
   const raisedByMark = studied && suggested > 1 && (planned === "" || (entry.startPlanned ?? 1) < suggested);
@@ -118,12 +117,12 @@ function startView(db: StudyDb, entry: EntryRow, top: number): EntryStartView | 
   return { rung: effectiveStart(entry, top, studied), suggested, reason };
 }
 
-function laddersView(db: StudyDb, subject: string): SectionLaddersView[] {
-  const bank = new Map(bankOf(db, subject).map((b) => [b.key, b]));
+function laddersView(db: StudyDb, subject: string, entries: EntryRow[], problems: BankRow[], ladders: ReturnType<typeof activeLadders>, starts: ReturnType<typeof ladderStarts>): SectionLaddersView[] {
+  const bank = new Map(problems.map((b) => [b.key, b]));
   const bySection = new Map<string, { position: number; entries: EntryLadderView[]; lacking: number }>();
-  for (const e of entriesOf(db, subject)) {
+  for (const e of entries) {
     if (e.kind === "rehearsal") continue;
-    const rungs = rungsOf(db, e.id);
+    const rungs = ladders.get(e.id) ?? [];
     const section = e.section ?? "";
     const group = bySection.get(section) ?? { position: e.position, entries: [], lacking: 0 };
     group.entries.push({
@@ -135,25 +134,30 @@ function laddersView(db: StudyDb, subject: string): SectionLaddersView[] {
       // The notice says the app proposed a way only once it has: a concept added later has none until its section is planned.
       recipeProposed: e.recipeNotice && e.recipe !== null,
       rungs: rungs.length === 0 ? null : rungs.map((r) => ({ number: r.number, kind: r.kind, items: r.items.map((i) => itemText(i, bank)) })),
-      start: startView(db, e, rungs.length),
+      start: startView(starts, e, rungs.length),
     });
     if (rungs.length < (e.target ?? 1)) group.lacking += 1;
     bySection.set(section, group);
   }
+  const runs = new Map(sectionRuns(db, subject).map((r) => [r.section, r]));
   return [...bySection.entries()]
     .sort((a, b) => a[1].position - b[1].position)
     .map(([section, g]): SectionLaddersView => {
-      const run = sectionRun(db, subject, section);
+      const run = runs.get(section) ?? null;
       const status: SectionStatus = run !== null && run.status !== "planned" ? run.status : g.lacking === 0 ? "planned" : "not_planned";
       return { section, status, note: run === null || run.status === "planned" ? null : run.note, entries: g.entries };
     });
 }
 
 /** A subject's practice files with the problems read from each (PD-14), for the settings and the yes page. */
-function filesView(db: StudyDb, subject: string, plan: PracticePlanRow | null): PracticeFileView[] {
-  const files = fileSourcesOf(db, subject);
-  if (files.length === 0) return [];
-  const titles = new Map(courseConcepts(db, subject).map((c) => [c.key, c.title]));
+function filesView(files: ReturnType<typeof fileSourcesOf>, bank: BankRow[], titles: Map<string, string>, plan: PracticePlanRow | null): PracticeFileView[] {
+  const byFile = new Map<number, BankRow[]>();
+  for (const b of bank) {
+    if (b.origin !== "file" || b.sourceId === null) continue;
+    const rows = byFile.get(b.sourceId) ?? [];
+    rows.push(b);
+    byFile.set(b.sourceId, rows);
+  }
   return files.map((f) => ({
     id: f.id,
     name: f.fileName,
@@ -162,7 +166,7 @@ function filesView(db: StudyDb, subject: string, plan: PracticePlanRow | null): 
     note: f.note,
     offers: f.offers,
     ticked: f.ticked,
-    problems: bankOfFile(db, subject, f.id).map((b) => ({
+    problems: (byFile.get(f.id) ?? []).map((b) => ({
       key: b.key,
       title: b.title,
       where: whereInFile(b.fileRef),
@@ -181,15 +185,19 @@ function filesView(db: StudyDb, subject: string, plan: PracticePlanRow | null): 
 export function practiceView(db: StudyDb, planner?: PlannerState): PracticeView {
   const learner = learnerContext(db);
   const reading = new Set(unfinishedFiles(db).map((f) => f.subject));
+  const ladders = activeLadders(db);
+  const starts = ladderStarts(db);
   const subjects = (learner?.subjects ?? []).map((s): SubjectPracticeView => {
-    const course = planRow(db, s.code);
-    const skills = applyConcepts(db, s.code).length;
+    const course = db.prepare("SELECT status FROM course_plans WHERE subject_code = ?").get(s.code);
+    const concepts = conceptPlaces(db, s.code).filter((c) => c.status !== "dropped");
+    const skills = concepts.filter((c) => c.depth === "Apply").length;
     // "Nothing to practise" was true when it was recorded; a course that has a skill since (a refine added one) has no plan yet.
     const stored = getPlan(db, s.code);
     const plan = stored?.status === "none" && skills > 0 ? null : stored;
     const settings = getSettings(db, s.code);
     const { allowed } = allowedFor(db, s.code);
-    const links = sourcesOf(db, s.code).filter((x) => x.origin === "user");
+    const sources = sourcesOf(db, s.code);
+    const links = sources.filter((x) => x.origin === "user");
     const refining = planner?.refining(s.code) === true;
     const wanted = practiceWanted(db, s.code);
     const approved = course?.status === "approved";
@@ -204,6 +212,9 @@ export function practiceView(db: StudyDb, planner?: PlannerState): PracticeView 
     } else stage = plan.status;
     // The plan read the settings when it started, so a change made later (even while it was being made) is not in it.
     const changed = plan !== null && plan.status !== "none" && settings.updatedAt !== null && settings.updatedAt > plan.startedAt;
+    const entries = plan === null ? [] : entriesOf(db, s.code);
+    const files = fileSourcesOf(db, s.code);
+    const bank = entries.length > 0 || files.length > 0 ? bankOf(db, s.code) : [];
     return {
       subject: s.code,
       stage,
@@ -221,11 +232,11 @@ export function practiceView(db: StudyDb, planner?: PlannerState): PracticeView 
         changed,
         suggesting: suggestStatus(db, s.code) === "working",
       },
-      presets: presetRecipes(allowed, sourcesOf(db, s.code).filter((x) => x.ticked)).map((p) => ({ id: p.id, label: p.label })),
+      presets: presetRecipes(allowed, sources.filter((x) => x.ticked)).map((p) => ({ id: p.id, label: p.label })),
       yes: plan !== null && plan.status === "ready" ? yesView(db, s.code, plan) : null,
-      sections: stage === "approved" || (plan !== null && entriesOf(db, s.code).length > 0) ? laddersView(db, s.code) : [],
+      sections: laddersView(db, s.code, entries, bank, ladders, starts),
       refining,
-      files: filesView(db, s.code, plan),
+      files: filesView(files, bank, new Map(concepts.map((c) => [c.key, c.title])), plan),
     };
   });
   return { subjects };

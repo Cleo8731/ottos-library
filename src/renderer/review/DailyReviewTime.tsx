@@ -8,6 +8,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useDraft } from "../applying.tsx";
 import { HelpTip } from "../HelpTip.tsx";
+import { useDestination } from "../banner-target.ts";
 
 /** What the minutes count, behind the question mark beside the box's name, the same wherever the box is shown. */
 export const DAILY_REVIEW_ABOUT = "Review's questions only: lessons, the review screen and Explore are not counted. 0 means no Review.";
@@ -100,7 +101,7 @@ export function MinutesInput({ id, saved, onValid, autoFocus = false, children }
 /** The box with its label over it, and what a save answered with under it. */
 function MinutesBox({ id, saved, onValid, problem, children }: { id: string; saved: number | null; onValid: (minutes: number | null) => void; problem: string | null; children?: ReactNode }) {
   return (
-    <div className="daily-review-time">
+    <div className="daily-review-time" data-destination="minutes">
       <span className="daily-review-time-name">
         <label htmlFor={id} className="daily-review-time-label">
           Daily review time
@@ -164,11 +165,12 @@ export function ReviewSettings() {
 
 /** The page's middle while no minutes are set: the question, the box and Start. The saved number lets Review start. */
 export function MinutesNeeded({ onSaved }: { onSaved: () => void }) {
+  const root = useDestination<HTMLElement>("review");
   const daily = useDailyMinutes();
   const [typed, setTyped] = useState<number | null>(null);
   if (!daily.loaded) return null;
   return (
-    <section className="review-note label-block review-minutes-needed" aria-label="Minutes needed">
+    <section ref={root} className="review-note label-block review-minutes-needed" aria-label="Minutes needed">
       <h2 className="review-minutes-question">How many minutes a day can you give Review?</h2>
       <MinutesBox id="review-minutes-first" saved={daily.minutes} problem={daily.problem} onValid={setTyped}>
         <button type="button" className="primary" disabled={typed === null} onClick={() => typed !== null && void daily.save(typed).then((refused) => refused === null && onSaved())}>

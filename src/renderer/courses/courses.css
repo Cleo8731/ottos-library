@@ -354,6 +354,11 @@
   margin: 0 0 6px;
 }
 
+/* The banner that retries every failed note stands in the same column as the failed notes, with the same space above it. */
+.progress > .goal-banner {
+  margin-top: 16px;
+}
+
 /* ---- Checking code answers: a course's tools card (RD-61) ---- */
 
 .tools {

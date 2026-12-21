@@ -6,6 +6,7 @@
 import { useEffect, useId, useState, type ReactElement } from "react";
 import { percentOf } from "../../shared/review.ts";
 import type { GoalProgress } from "../../shared/review-session.ts";
+import { pointAt } from "../banner-target.ts";
 import { GoalReadiness, useGoalProgress } from "../goals/GoalReadiness.tsx";
 import { useShowTargets } from "../retention-targets.ts";
 import "./home.css";
@@ -48,7 +49,10 @@ function ProgressLine({ line, today, showTargets, onOpenGoals }: { line: GoalPro
         onKeyDown={(e) => {
           if (e.key === "Escape") setFocus(false);
         }}
-        onClick={onOpenGoals}
+        onClick={() => {
+          pointAt("goals", "goal", String(line.goalId));
+          onOpenGoals();
+        }}
       >
         <span className="progress-goal">{line.name}</span>
         <GoalReadiness line={line} />

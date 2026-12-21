@@ -187,7 +187,7 @@ test("in the Practice settings window the part is two cards with no heading of i
     rig.planner.setUp("cd");
     await rig.planner.idle();
     const waiting = inWindow(rig);
-    assert.match(waiting, /Please confirm the Practice plan on this course&#x27;s page in the Library\./);
+    assert.match(waiting, /Please confirm the Practice plan.*>Open<\/button>/);
     assert.ok(!waiting.includes("Yes, set up Practice"), "the yes page is on the course's page, never in the window");
     rig.planner.approve("cd");
     const page = inWindow(rig);

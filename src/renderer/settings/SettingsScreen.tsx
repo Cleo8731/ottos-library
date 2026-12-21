@@ -9,6 +9,7 @@ import { PROVIDER_LABEL, type ProviderName, type UsageCostView, type UsageState 
 import { Applying, ApplyBar, useApplyScope, useDraft } from "../applying.tsx";
 import { setLeaveCheck } from "../nav.ts";
 import { HelpTip } from "../HelpTip.tsx";
+import { destinationOf } from "../banner-target.ts";
 import { effortAfterModelChange, useModelSettings } from "../model-settings.ts";
 import { ProviderPart, providersInUse } from "../providers/Providers.tsx";
 import { AboutYouSection } from "./AboutYouSection.tsx";
@@ -261,7 +262,10 @@ function useAskBeforeLeaving(): void {
 }
 
 function SettingsPage() {
-  const [tab, setTab] = useState<SettingsTab>(lastTab);
+  const [tab, setTab] = useState<SettingsTab>(() => {
+    const target = destinationOf("settings")?.kind;
+    return target === "checking" ? "checking" : target === "models" ? "llm" : lastTab;
+  });
   useAskBeforeLeaving();
 
   const pick = useCallback((next: SettingsTab) => {

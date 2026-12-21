@@ -2,7 +2,7 @@
 // answers. The verdict is theirs to see, so it is kept above the pages (lasting.ts) until a page opens its result. The box of the same
 // problem opens it at once, whichever box asked. With no such box on the page, the Practice page opens it when its lists are next shown.
 import { useEffect, useRef } from "react";
-import { forgetLastingUnder, lasting, setLasting, useLasting } from "../lasting.ts";
+import { afterLastViewer, forgetLastingUnder, lasting, setLasting, useLasting } from "../lasting.ts";
 
 interface Judged {
   itemId: number;
@@ -17,8 +17,11 @@ const NONE: readonly Judged[] = [];
  * (a run's output, a failure's words) and of its hints is forgotten; the problem opened for another attempt starts from its saved work.
  */
 export function answerJudged(itemId: number, attemptId: number): void {
-  forgetLastingUnder(`practice-box/${itemId}/`);
-  forgetLastingUnder(`practice-item/${itemId}/`);
+  // Keep the pressed face and its row intact until the result replaces the answer box.
+  afterLastViewer(`practice-box/${itemId}/busy`, () => {
+    forgetLastingUnder(`practice-box/${itemId}/`);
+    forgetLastingUnder(`practice-item/${itemId}/`);
+  });
   setLasting<readonly Judged[]>(WAITING, (now) => [...now.filter((j) => j.itemId !== itemId), { itemId, attemptId }], NONE);
 }
 

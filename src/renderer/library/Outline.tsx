@@ -5,12 +5,15 @@
 // there; a chapter shows its sections until the user collapses it; a press on a section expands it in place; a press on a note
 // marks it on both sides, and a second press opens it (LibraryScreen.tsx decides what a press does, and library-state.ts keeps
 // which course is shown).
+import { WorkView } from "../lasting.ts";
 import { ArrowRight, ChevronRight, Ellipsis, LoaderCircle, Plus, SquareArrowOutUpRight, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { chapterRuns, writingCounts, writingStatus, type ChapterRun, type CoursesView, type LibrarianPause, type SubjectCourse } from "../../shared/courses.ts";
 import type { SubjectToolsView, ToolsView } from "../../shared/finder.ts";
 import type { PracticeView, SubjectPracticeView } from "../../shared/practice.ts";
 import { courseNeeds, failedNotes, waiting, WRITING_STAGES, type CoursePageKind, type Need } from "../courses/course-needs.ts";
+import { pointAt } from "../banner-target.ts";
+import { CourseRetry } from "../courses/RetryBanner.tsx";
 import { RenameCourse } from "../courses/RenameCourse.tsx";
 import { useFold } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
@@ -175,7 +178,11 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
         </button>
       </div>
       <TreeScroll place="library/courses">
-        {courses.pause !== null && <PauseNotice pause={courses.pause} />}
+        {courses.pause !== null && (
+          <WorkView value={courses}>
+            <PauseNotice pause={courses.pause} />
+          </WorkView>
+        )}
         {courses.subjects.length === 0 && <p className="lib-none">Create a course to start: the app plans it, and its notes appear here and in the graph.</p>}
         <ul className="lib-list">
           {courses.subjects.map((course) => {
@@ -254,7 +261,12 @@ function CourseSide({ course, sections, tools, practice, pause, writing, chosen,
   if (counts.writing > 0) working.push({ text: `Being written (${counts.writing})`, turns: true });
   if (counts.notWritten > 0) working.push({ text: `Not written yet (${counts.notWritten})`, turns: writing && counts.writing === 0 });
   const banner = (need: Need): React.ReactNode => (
-    <Banner key={`${need.page}/${need.text}`} text={need.text} why={need.why} kind={need.kind} button="Open" onOpen={() => actions.onPage(course.code, need.page)} />
+    <Banner key={`${need.page}/${need.target}`} text={need.text} why={need.why} kind={need.kind} button="Open"
+      retry={need.retry && <CourseRetry subject={course.code} retries={[need.retry]} />}
+      onOpen={() => {
+        pointAt(`${need.page}/${course.code}`, need.target);
+        actions.onPage(course.code, need.page);
+      }} />
   );
   return (
     <>
@@ -280,7 +292,14 @@ function CourseSide({ course, sections, tools, practice, pause, writing, chosen,
           <div className="goal-banners lib-banners">
             {needs.filter((n) => n.kind !== "offer").map(banner)}
             {/* The course's settings name each note that failed, with why and the button that tries it again. */}
-            {failed !== null && <Banner text={failed} why="" kind="trouble" button="See why" onOpen={() => actions.onCourseSettings(course.code)} />}
+            {failed !== null && (
+              <Banner text={failed} why="" kind="trouble" button="See why"
+                retry={<CourseRetry subject={course.code} retries={[{ action: "notes", count: counts.failed, text: failed }]} />}
+                onOpen={() => {
+                  pointAt(`writing/${course.code}`, "notes");
+                  actions.onCourseSettings(course.code);
+                }} />
+            )}
             {needs.filter((n) => n.kind === "offer").map(banner)}
           </div>
         )}
@@ -318,7 +337,7 @@ function TreeScroll({ place, course, children }: { place: string; course?: strin
  * answers it. An ask is blue and something that went wrong is red with a warning mark, as on Home; an offer, which may be left,
  * is a plain box. The one line of detail shows as a tooltip.
  */
-function Banner({ text, why, kind, button, onOpen }: { text: string; why: string; kind: Need["kind"]; button: string; onOpen: () => void }) {
+function Banner({ text, why, kind, button, retry, onOpen }: { text: string; why: string; kind: Need["kind"]; button: string; retry: React.ReactNode; onOpen: () => void }) {
   return (
     <section className={`goal-banner course-banner${kind === "offer" ? " is-offer" : kind === "trouble" ? " is-trouble" : ""}`} aria-label={text} title={why === "" ? undefined : why}>
       <p className="goal-banner-question">
@@ -326,6 +345,7 @@ function Banner({ text, why, kind, button, onOpen }: { text: string; why: string
         {text}
       </p>
       <div className="goal-banner-actions">
+        {retry}
         <button type="button" className="quiet" aria-label={`${button}: ${text}`} onClick={onOpen}>
           {button}
         </button>
@@ -496,7 +516,10 @@ function CourseMenu({ course, onPage, onCourseSettings }: { course: SubjectCours
           </li>
           {(writing || course.stage === "ready") && (
             <li role="none">
-              <button type="button" role="menuitem" onClick={() => pick(() => onPage(course.code, refineOn))}>
+              <button type="button" role="menuitem" onClick={() => pick(() => {
+                pointAt(`${refineOn}/${course.code}`, "refine");
+                onPage(course.code, refineOn);
+              })}>
                 Refine the plan
               </button>
             </li>

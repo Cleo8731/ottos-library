@@ -14,7 +14,7 @@ import { select } from "d3-selection";
 import { zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import type { GraphLine } from "./derive.ts";
 import { DEFAULT_SETTINGS, forcesOf, type DisplaySettings, type ForceSettings } from "./graph-settings.ts";
-import { labelOf, type Label } from "./graph-text.ts";
+import { labelOf, labelsFor, type Label } from "./graph-text.ts";
 import { nameAlphas } from "./label-fade.ts";
 import { REST_ALPHA, createSimulation, isJunction, type GraphDot, type LayoutSimulation } from "./layout.ts";
 import { RegionLayer, type Box } from "./region-layer.ts";
@@ -277,8 +277,8 @@ export class GraphCanvasRenderer {
   private sharedPath = new Path2D();
   private junctionPath = new Path2D();
   private linePaths: LinePaths = emptyLinePaths();
-  /** Each note's title, wrapped for the screen, and how wide it is. */
-  private labels = new Map<string, Label>();
+  /** Titles are measured as they come into view. Moving the dots leaves their text and font alone. */
+  private title = labelsFor(LABEL_MAX_WIDTH_PX, LABEL_MAX_LINES);
   /** The notes in the order their titles are tried: the most linked first, so crowded titles keep the important ones. */
   private labelOrder: GraphDot[] = [];
   private labelFont = "";
@@ -344,6 +344,13 @@ export class GraphCanvasRenderer {
   setData(data: CanvasData): void {
     this.data = data;
     this.dotById = new Map(data.dots.map((d) => [d.id, d]));
+    this.title = labelsFor(LABEL_MAX_WIDTH_PX, LABEL_MAX_LINES);
+    const links = new Map<string, number>();
+    for (const line of data.lines) {
+      links.set(line.from, (links.get(line.from) ?? 0) + 1);
+      links.set(line.to, (links.get(line.to) ?? 0) + 1);
+    }
+    this.labelOrder = data.dots.filter((d) => d.kind === "note").sort((x, y) => (links.get(y.id) ?? 0) - (links.get(x.id) ?? 0) || x.id.localeCompare(y.id));
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -376,6 +383,9 @@ export class GraphCanvasRenderer {
   /** Gives the renderer its colours and font. */
   setStyle(style: CanvasStyle): void {
     this.style = style;
+    this.labelFont = `600 ${LABEL_FONT_PX}px ${style.fontFamily}`;
+    // A font finishing loading can change widths even with the same family name.
+    this.title = labelsFor(LABEL_MAX_WIDTH_PX, LABEL_MAX_LINES);
     this.regions.setRegions(this.data?.regions ?? null, style.regionPalette, style.colors.ring);
     this.geometryVersion++;
     this.markDirty();
@@ -841,24 +851,6 @@ export class GraphCanvasRenderer {
     }
 
     this.linePaths = this.pathsOf(data.lines);
-
-    // Titles are wrapped here, once per build, not on every frame. Their size is in screen pixels.
-    this.labelFont = `600 ${LABEL_FONT_PX}px ${style.fontFamily}`;
-    const ctx = this.ctx;
-    const previousFont = ctx.font;
-    ctx.font = this.labelFont;
-    const measure = (text: string): number => ctx.measureText(text).width;
-    this.labels = new Map();
-    for (const d of data.dots) {
-      if (d.kind === "note") this.labels.set(d.id, labelOf(measure, d.label, LABEL_MAX_WIDTH_PX, LABEL_MAX_LINES));
-    }
-    ctx.font = previousFont;
-    const links = new Map<string, number>();
-    for (const line of data.lines) {
-      links.set(line.from, (links.get(line.from) ?? 0) + 1);
-      links.set(line.to, (links.get(line.to) ?? 0) + 1);
-    }
-    this.labelOrder = data.dots.filter((d) => d.kind === "note").sort((x, y) => (links.get(y.id) ?? 0) - (links.get(x.id) ?? 0) || x.id.localeCompare(y.id));
   }
 
   /** The paths of a set of lines, drawn from the dots' current places. */
@@ -1148,13 +1140,17 @@ export class GraphCanvasRenderer {
       draw(spot, full, style.colors.hoverLabel, 1);
     }
     // Then the titles of the notes linked to it, then the rest, the most linked first.
+    if (alpha === 0) {
+      ctx.globalAlpha = 1;
+      return;
+    }
+    const measure = (text: string): number => ctx.measureText(text).width;
     const order = linked === null ? this.labelOrder : [...this.labelOrder].sort((x, y) => Number(!linked.has(x.id)) - Number(!linked.has(y.id)));
     for (const d of order) {
       if (d.id === hovered?.id || d.id === chosen?.id) continue;
       const p = screen(d);
       if (p.x < -LABEL_MAX_WIDTH_PX || p.x > viewW + LABEL_MAX_WIDTH_PX || p.y < -radius || p.y > viewH + radius) continue;
-      const label = this.labels.get(d.id);
-      if (label === undefined) continue;
+      const label = this.title(d.label, measure);
       const spot = SPOTS.map((where) => spotOf(d, label, where)).find((s) => clear(s.rect, d.id));
       if (spot === undefined) continue;
       taken.push(spot.rect);

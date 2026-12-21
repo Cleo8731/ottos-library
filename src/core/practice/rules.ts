@@ -96,13 +96,18 @@ export function syncTargets(deps: RulesDeps): void {
  * sent back down (PD-9). Returns the entries that joined now, so the item writer can write their first items.
  */
 export function syncNew(deps: RulesDeps): number[] {
+  return syncedEntries(deps).joined;
+}
+
+/** The lists also need the active entries, including the day of any skill that just joined. */
+export function syncedEntries(deps: RulesDeps) {
   const { db } = deps;
   const clock = deps.clock ?? systemClock;
   const today = studyDayOf(clock());
   syncTargets(deps);
   const entries = allEntries(db);
   const waiting = entries.filter((e) => e.phase === "new" && e.joinedNewDay === null);
-  if (waiting.length === 0) return [];
+  if (waiting.length === 0) return { entries, joined: [] };
   const opening = skillOpening(db);
   const byKey = workByKey(entries);
   // A note can be shared before it has any Practice at all. Its first skill still joins on the Apply lesson's day.
@@ -129,9 +134,11 @@ export function syncNew(deps: RulesDeps): number[] {
     })) day = today;
     if (day === null) continue;
     patchEntry(db, e.id, { joinedNewDay: day });
+    e.joinedNewDay = day;
+    for (const course of e.courses) course.joinedNewDay = day;
     joined.push(e.id);
   }
-  return joined;
+  return { entries, joined };
 }
 
 /** True when the entry is on one of the three lists: it has joined New, or it has been tried. */

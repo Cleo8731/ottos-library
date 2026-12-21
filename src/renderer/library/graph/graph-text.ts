@@ -7,6 +7,26 @@ export interface Label {
   width: number;
 }
 
+/** Wraps names on demand for one font and size. Names often share words, so they can share the widths of their parts too. */
+export function labelsFor(maxWidth: number, maxLines: number) {
+  const labels = new Map<string, Label>();
+  const widths = new Map<string, number>();
+  return (text: string, measure: (part: string) => number): Label => {
+    const known = labels.get(text);
+    if (known !== undefined) return known;
+    const width = (part: string): number => {
+      const saved = widths.get(part);
+      if (saved !== undefined) return saved;
+      const value = measure(part);
+      widths.set(part, value);
+      return value;
+    };
+    const label = labelOf(width, text, maxWidth, maxLines);
+    labels.set(text, label);
+    return label;
+  };
+}
+
 /** Splits a title into lines no wider than maxWidth. A word wider than the line is broken by letter. */
 export function wrapLabel(measure: (text: string) => number, text: string, maxWidth: number): string[] {
   const lines: string[] = [];

@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import type { CoursesView } from "../../shared/courses.ts";
 import type { PracticeView } from "../../shared/practice.ts";
-import { useLasting } from "../lasting.ts";
+import { readForWork, WorkView, useLasting } from "../lasting.ts";
 import { PracticeCard } from "./PracticeCard.tsx";
 import { loadPractice } from "./usePractice.ts";
 import "./practice.css";
@@ -22,7 +22,7 @@ export function PracticeSettings() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   useEffect(() => {
     let current = true;
-    const load = (): void => void Promise.all([window.otto.getCourses(), loadPractice()]).then(([courses, practice]) => current && setLoaded({ courses, practice }));
+    const load = (): void => void Promise.all([window.otto.getCourses(), readForWork(loadPractice())]).then(([courses, practice]) => current && setLoaded({ courses, practice }));
     load();
     const stops = [window.otto.onCoursesChanged(load), window.otto.onInboxChanged(load), window.otto.onPracticeChanged(load)];
     return () => {
@@ -56,7 +56,9 @@ export function PracticeSettings() {
         <p className="course-pick-one">{shown.course.name}</p>
       )}
       {/* The key gives each course its own boxes, so words typed for one course never show under another. */}
-      <PracticeCard key={shown.course.code} practice={shown.practice} courseName={shown.course.name} inWindow />
+      <WorkView value={loaded.practice}>
+        <PracticeCard key={shown.course.code} practice={shown.practice} courseName={shown.course.name} inWindow />
+      </WorkView>
     </div>
   );
 }

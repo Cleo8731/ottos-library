@@ -35,6 +35,8 @@ export function librarianApi(ipc: IpcRenderer): LibrarianApi {
     retryRefine: (subject, part) => ipc.invoke(CH.retryRefine, subject, part),
     dismissRefine: (subject, part) => ipc.invoke(CH.dismissRefine, subject, part),
     retryNote: (subject, key) => ipc.invoke(CH.retryNote, subject, key),
+    retryFailedNotes: (subject) => ipc.invoke(CH.retryFailedNotes, subject),
+    retryPrerequisites: (subject, key) => ipc.invoke(CH.retryPrerequisites, subject, key),
     dropNote: (subject, key) => ipc.invoke(CH.dropNote, subject, key),
     writeNow: (subject, key) => ipc.invoke(CH.writeNow, subject, key),
     writeMore: (subject, count, atOnce) => ipc.invoke(CH.writeMore, subject, count, atOnce),

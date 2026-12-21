@@ -294,10 +294,10 @@ export function updateRefine(db: StudyDb, id: number, patch: { status?: RefineSt
 
 /** The ids of the files a subject's plans and refines have read or been given. */
 export function filesRead(db: StudyDb, subject: string): Set<string> {
-  const used = new Set(planRow(db, subject)?.pages ?? []);
-  for (const more of moreRows(db, subject)) if (more.status !== "dismissed" && more.status !== "failed") for (const id of more.pages) used.add(id);
-  for (const refine of refineRows(db, subject)) for (const id of refine.sources) used.add(id);
-  return used;
+  const rows = db.prepare(`SELECT pages FROM course_plans WHERE subject_code = ?
+    UNION ALL SELECT pages FROM course_more WHERE subject_code = ? AND status NOT IN ('dismissed', 'failed')
+    UNION ALL SELECT sources FROM course_refines WHERE subject_code = ?`).all(subject, subject, subject);
+  return new Set(rows.flatMap((r) => JSON.parse(String(r.pages)) as string[]));
 }
 
 /** The files waiting for the subject's next refine, in the order they were given. */
@@ -406,6 +406,18 @@ export function conceptRows(db: StudyDb, subject?: string): ConceptRow[] {
 export function conceptRow(db: StudyDb, subject: string, key: string): ConceptRow | null {
   const row = db.prepare("SELECT * FROM plan_concepts WHERE subject_code = ? AND key = ?").get(subject, key) as RawConcept | undefined;
   return row === undefined ? null : conceptFromRaw(row);
+}
+
+/** The writer only needs the full plan entry of a queued concept to check its prerequisites. */
+export function queuedConcepts(db: StudyDb, subject: string): ConceptRow[] {
+  const rows = db.prepare("SELECT * FROM plan_concepts WHERE subject_code = ? AND status = 'queued' ORDER BY position").all(subject);
+  return (rows as unknown as RawConcept[]).map(conceptFromRaw);
+}
+
+/** The other courses that still hold this note, in the same order as conceptRows. */
+export function otherHolders(db: StudyDb, noteId: string, subject: string): ConceptRow[] {
+  const rows = db.prepare("SELECT * FROM plan_concepts WHERE note_id = ? AND subject_code <> ? AND status <> 'dropped' ORDER BY subject_code, position").all(noteId, subject);
+  return (rows as unknown as RawConcept[]).map(conceptFromRaw);
 }
 
 export function insertConcept(db: StudyDb, row: Omit<ConceptRow, "attempts" | "problem" | "urgent" | "asked">, now: Date): void {

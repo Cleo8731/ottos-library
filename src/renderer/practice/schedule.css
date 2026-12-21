@@ -463,6 +463,21 @@
   line-height: 1.25;
 }
 
+.sched-card:has(.sched-card-status .work-button) {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.sched-card:has(.sched-card-status .work-button) .sched-card-top {
+  flex-direction: column;
+  gap: 0;
+}
+
+.sched-card-status .work-button {
+  flex: none;
+}
+
 .sched-card-status > span {
   min-width: 0;
   overflow: hidden;

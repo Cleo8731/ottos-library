@@ -104,7 +104,7 @@ export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumber
   /** A figure's line as the figure; nothing where the note's figures were not given or the note's file does not list it. */
   const figureOf = (figureId: string): ReactNode => {
     const figure = figures?.find((f) => f.id === figureId);
-    return figure === undefined || noteId === undefined ? null : <NoteFigure owner={noteId} figure={figure} />;
+    return figure === undefined || noteId === undefined ? null : <NoteFigure owner={noteId} figure={figure} figures={figures} />;
   };
   // Claim runs (a sentence a source backs, told apart by its number; both kinds are in ink) exist only in a note that has claims.
   const runs = marks.length === 0 ? [] : [claimRuns({ tones: new Map(marks.map((m) => [m.id, m.tone])), active: activeClaim })];

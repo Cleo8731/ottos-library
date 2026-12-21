@@ -12,6 +12,7 @@ export function finderApi(ipc: IpcRenderer): FinderApi {
     downloadTools: (subject) => ipc.invoke(CH.downloadTools, subject),
     declineTools: (subject) => ipc.invoke(CH.declineTools, subject),
     addLibrary: (id) => ipc.invoke(CH.addLibrary, id),
+    confirmLibraries: (subject, ids) => ipc.invoke(CH.confirmLibraries, subject, ids),
     dismissLibrary: (id) => ipc.invoke(CH.dismissLibrary, id),
   };
 }

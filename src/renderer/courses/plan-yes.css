@@ -46,6 +46,12 @@
   scroll-snap-type: y proximity;
 }
 
+/* A stack of asks can fill the page. Let the page scroll far enough to show the tab's rows under
+   the sticky heads, while a shorter tab still ends at its content. */
+.plan-page :is(.materials, .timetable):has(> .goal-banners) .plan-box {
+  min-height: calc-size(max-content, min(size, 12rem));
+}
+
 .panel .lib-page-column.plan-page > h1 {
   margin-bottom: var(--s4);
 }
@@ -285,8 +291,7 @@
   height: 40px;
   padding: var(--s1) var(--s3);
   border-bottom: 1px solid var(--hair);
-  /* A row is filled only when it is the one a link led to (materials.css sets --row). */
-  background-color: var(--row, transparent);
+  background-color: transparent;
   font-weight: 400;
   text-align: left;
   vertical-align: middle;

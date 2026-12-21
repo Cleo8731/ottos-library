@@ -21,7 +21,7 @@ import { workOf } from "../src/core/practice/work.ts";
 import { dayNumber } from "../src/core/review/days.ts";
 import { afterRating } from "../src/core/review/memory.ts";
 import { studyDayOf } from "../src/core/study-day.ts";
-import type { ResultView } from "../src/shared/practice-item.ts";
+import type { ItemScreen, ResultView } from "../src/shared/practice-item.ts";
 import { capstone, goodItem, goodStep1, goodStep2, goodVerdict, approvePlan, practiceRig, recipe, startConcept, type Answer, type Behaviour, type PracticeRig } from "./helpers/practice-fixture.ts";
 import { OFFICE_REL, zip } from "./helpers/office-zip.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
@@ -574,6 +574,31 @@ test("the written box says what to do for a design on paper: the one line, photo
     assert.doesNotMatch(text, />Finish</);
     assert.match(text, />Submit</);
     assert.match(text, /<textarea[^>]*rows="16"/);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("the plain final answer box shows a multiline example only as a placeholder, and an older item keeps its empty box", async () => {
+  const { r } = await capstoneRig();
+  try {
+    const { WrittenBox } = await rendering.load<{ WrittenBox: ComponentType<{ item: ItemScreen; onFinished: () => void; onRevealed: () => void }> }>("src/renderer/practice/WrittenBox.tsx");
+    const html = (item: ItemScreen) => rendering.html(createElement(WrittenBox, { item, onFinished: () => undefined, onRevealed: () => undefined }));
+    const skill = entry(r, "two-pointers");
+    const item = waitingItem(db(r), skill.id)!;
+    const content = { ...item.content, checks: ["answer_key" as const], answerKey: ["x = 6\ny = 8"] };
+    const old = itemScreen(db(r), skill, { ...item, content });
+    assert.equal(old.answerExample, null);
+    assert.doesNotMatch(html(old), /id="item-final"[^>]*placeholder/);
+    const answerExample = "x = 3\ny = -2";
+    const screen = itemScreen(db(r), skill, { ...item, content: { ...content, answerExample } });
+    const empty = html(screen);
+    assert.match(empty, /id="item-final"[^>]*placeholder="x = 3\ny = -2"[^>]*><\/textarea>/);
+    assert.equal(empty.split(answerExample).length, 2, "shown only once");
+    assert.doesNotMatch(empty, /item-hand-in|x = 6/);
+    const filled = html({ ...screen, work: { ...screen.work, finalAnswer: "x = 9" } });
+    assert.match(filled, /id="item-final"[^>]*>x = 9<\/textarea>/);
+    assert.equal(itemScreen(db(r), skill, { ...item, content: { ...item.content, answerExample } }).answerExample, null, "no final answer tab");
   } finally {
     r.dispose();
   }

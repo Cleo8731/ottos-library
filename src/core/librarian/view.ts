@@ -42,6 +42,7 @@ import { studiedConceptKeys } from "./studied.ts";
 import { conceptRows, courseForwardLinks, filesRead, getPause, getUsageStopped, openMore, openRefine, planRow, planRows, refineFiles, startedNoteIds, type ConceptRow, type MoreRow, type PlanRow } from "./state.ts";
 
 const TITLE_FALLBACK = "(unnamed)";
+type Sources = Pick<SourceStore, "record" | "forSubject">;
 
 /**
  * What a queued plan, refine or plan for new pages says while the usage stop holds the planner back
@@ -55,7 +56,7 @@ function plannerWaitNote(db: StudyDb): string | null {
 }
 
 /** The names of the user's pages a concept is written from, in the order the plan gives them. */
-function pageNames(concept: PlanConcept, sources: SourceStore | undefined): string[] {
+function pageNames(concept: PlanConcept, sources: Sources | undefined): string[] {
   const names = concept.passages.flatMap((p) => {
     if (sources === undefined) return [p.source];
     const record = sources.record(p.source);
@@ -69,7 +70,7 @@ function planPartView(
   db: StudyDb,
   row: PlanRow | MoreRow,
   part: PlanPart,
-  sources: SourceStore | undefined,
+  sources: Sources | undefined,
   unwritten: (id: string) => boolean,
   inClass: boolean,
 ): Omit<PlanPartView, "summary" | "references" | "refine"> {
@@ -165,10 +166,11 @@ function nearestGoalDate(goals: readonly GoalSetting[], subject: string, today: 
 }
 
 /** A course's sections after its yes, each concept with its depth in this course and whether it counts as studied before (studied.ts). */
-function studiedSectionsView(db: StudyDb, subject: string): StudiedSectionView[] {
-  const studied = studiedConceptKeys(db, subject);
-  const rows = new Map(conceptRows(db, subject).map((r) => [r.key, r] as const));
-  return courseSections(db, subject).map((s) => {
+function studiedSectionsView(db: StudyDb, plan: PlanRow, concepts: ConceptRow[]): StudiedSectionView[] {
+  const subject = plan.subject;
+  const studied = studiedConceptKeys(db, subject, concepts);
+  const rows = new Map(concepts.map((r) => [r.key, r] as const));
+  return courseSections(db, subject, concepts, plan.plan).map((s) => {
     const ticked = s.concepts.filter((c) => studied.has(c.key)).length;
     return {
       title: s.title,
@@ -185,7 +187,7 @@ function studiedSectionsView(db: StudyDb, subject: string): StudiedSectionView[]
   });
 }
 
-function moreView(db: StudyDb, more: MoreRow, sources: SourceStore | undefined, unwritten: (id: string) => boolean, inClass: boolean): MoreCourse {
+function moreView(db: StudyDb, more: MoreRow, sources: Sources | undefined, unwritten: (id: string) => boolean, inClass: boolean, refine: RefineView): MoreCourse {
   const part = planPartView(db, more, "more", sources, unwritten, inClass);
   return {
     stage: more.status as MoreStage,
@@ -195,7 +197,7 @@ function moreView(db: StudyDb, more: MoreRow, sources: SourceStore | undefined, 
     pages: more.pages.map((id) => sources?.record(id)?.short ?? id),
     text: more.text,
     ...part,
-    refine: refineView(db, sources, more.subject, "more"),
+    refine,
   };
 }
 
@@ -207,9 +209,11 @@ function moreView(db: StudyDb, more: MoreRow, sources: SourceStore | undefined, 
  * course's yes it adds a plan for later concepts, so it waits while one is being made or is open.
  */
 export function refineBlocked(db: StudyDb, subject: string, part: PlanPart): string | null {
-  const plan = planRow(db, subject);
+  return blockedBy(part, planRow(db, subject), openMore(db, subject), openRefine(db, subject, part));
+}
+
+function blockedBy(part: PlanPart, plan: PlanRow | null, more: MoreRow | null, open: ReturnType<typeof openRefine>): string | null {
   if (plan === null) return "This course has no plan yet.";
-  const more = openMore(db, subject);
   if (part === "more") {
     if (more === null || more.status !== "ready") return "No new concepts are waiting to be confirmed.";
   } else if (plan.status === "queued" || plan.status === "planning") {
@@ -220,37 +224,36 @@ export function refineBlocked(db: StudyDb, subject: string, part: PlanPart): str
     if (more.status === "queued" || more.status === "planning") return "The app is still planning the new concepts from your earlier input. Refining works once they are ready.";
     if (more.status === "ready") return "Your new concepts are waiting to be confirmed. Refine them there, or confirm them first.";
   }
-  const open = openRefine(db, subject, part);
   if (open !== null && open.status !== "failed") return open.confirmOnSuccess ? "The plan is being confirmed." : "The app is already refining this plan.";
   return null;
 }
 
-/** The "Refine the plan" area of one plan of a subject. */
-function refineView(db: StudyDb, sources: SourceStore | undefined, subject: string, part: PlanPart): RefineView {
-  const open = openRefine(db, subject, part);
-  // The course's files a refine could read: the ones a planner may read (materials/uses.ts) that no plan has read yet.
+/** The course's files a refine could read, shared by the two plans. */
+function availableFiles(db: StudyDb, sources: Sources | undefined, subject: string, rows: ReturnType<typeof materialRows>): RefineFile[] {
+  if (sources === undefined) return [];
   const read = filesRead(db, subject);
   const picked = new Set(refineFiles(db, subject));
-  const rows = materialRows(db, subject);
-  const files: RefineFile[] =
-    sources === undefined
-      ? []
-      : ownPageIds(sources, subject, readableBy(db, subject, "planner"))
-          .filter((id) => picked.has(id) || !read.has(id))
-          .flatMap((id) => {
-            const record = sources.record(id, subject);
-            if (record === null) return [];
-            const uses = usesInForce(rows.get(id) ?? null);
-            return [{ id, name: record.fileName ?? record.title, path: record.path ?? null, kind: rows.get(id)?.kind ?? "", forGaps: uses.includes("gaps") && !uses.includes("teach"), picked: picked.has(id) }];
-          });
+  return ownPageIds(sources, subject, readableBy(db, subject, "planner", rows))
+    .filter((id) => picked.has(id) || !read.has(id))
+    .flatMap((id) => {
+      const record = sources.record(id, subject);
+      if (record === null) return [];
+      const uses = usesInForce(rows.get(id) ?? null);
+      return [{ id, name: record.fileName ?? record.title, path: record.path ?? null, kind: rows.get(id)?.kind ?? "", forGaps: uses.includes("gaps") && !uses.includes("teach"), picked: picked.has(id) }];
+    });
+}
+
+/** The "Refine the plan" area of one plan of a subject. */
+function refineView(db: StudyDb, plan: PlanRow, more: MoreRow | null, part: PlanPart, files: RefineFile[]): RefineView {
+  const open = openRefine(db, plan.subject, part);
   return {
     stage: open === null ? "idle"
       : open.confirmOnSuccess ? (open.status === "failed" ? "confirmation_failed" : "confirming")
       : open.status === "failed" ? "failed" : "refining",
     note: open?.status === "failed" ? open.note : open?.status === "queued" ? plannerWaitNote(db) : null,
-    blocked: refineBlocked(db, subject, part),
+    blocked: blockedBy(part, plan, more, open),
     files,
-    addsOnly: part === "course" && planRow(db, subject)?.status === "approved",
+    addsOnly: part === "course" && plan.status === "approved",
   };
 }
 
@@ -294,7 +297,9 @@ export type SortingNow = Parameters<typeof materialNeeds>[3];
  * The courses for the window. `sources` gives the names of the user's pages on the yes page;
  * without it the pages show by their ids. `sorting` is for what each course's materials wait for.
  */
-export function coursesView(db: StudyDb, sources?: SourceStore, notes?: NoteStore, sorting?: SortingNow): CoursesView {
+export function coursesView(db: StudyDb, store?: SourceStore, notes?: NoteStore, sorting?: SortingNow): CoursesView {
+  const plans = planRows(db);
+  const sources = plans.length === 0 ? undefined : store?.index();
   const subjectRows = db.prepare("SELECT code, name, mode, in_class FROM subjects ORDER BY position").all() as { code: string; name: string; mode: SubjectMode; in_class: number }[];
   const info = new Map(subjectRows.map((s, order) => [s.code, { ...s, order }]));
   const all = conceptRows(db);
@@ -313,7 +318,7 @@ export function coursesView(db: StudyDb, sources?: SourceStore, notes?: NoteStor
   const today = studyDayOf(new Date());
   const goals = readGoals(db);
   const atOnce = courseNumbers(db);
-  const subjects: SubjectCourse[] = planRows(db).map((plan) => {
+  const subjects: SubjectCourse[] = plans.map((plan) => {
     const rows = all.filter((r) => r.subject === plan.subject);
     const forward = courseForwardLinks(db, plan.subject, plan.plan);
     const inClass = info.get(plan.subject)?.in_class === 1;
@@ -321,6 +326,8 @@ export function coursesView(db: StudyDb, sources?: SourceStore, notes?: NoteStor
     const queue = plan.status === "approved" ? queueView(rows, forward, pending, writers, sharedFailures) : [];
     const unstarted = queue.filter((r) => !started.has(r.noteId)).map(writingStatus);
     const more = openMore(db, plan.subject);
+    const materials = materialRows(db, plan.subject);
+    const files = availableFiles(db, sources, plan.subject, materials);
     return {
       code: plan.subject,
       name: info.get(plan.subject)?.name ?? plan.subject,
@@ -335,14 +342,14 @@ export function coursesView(db: StudyDb, sources?: SourceStore, notes?: NoteStor
       queue,
       ahead: unstarted.filter((s) => s === "done" || s === "writing" || s === "queued").length,
       writtenUnstarted: unstarted.filter((s) => s === "done").length,
-      studiedSections: plan.status === "approved" ? studiedSectionsView(db, plan.subject) : [],
+      studiedSections: plan.status === "approved" ? studiedSectionsView(db, plan, rows) : [],
       keepAhead: inClass ? null : NOTES_AHEAD,
       atOnce: atOnce.get(plan.subject) ?? WRITE_CONCURRENCY,
       atOnceOwn: atOnce.has(plan.subject),
       goalDate: inClass ? null : nearestGoalDate(goals, plan.subject, today),
-      refine: refineView(db, sources, plan.subject, "course"),
-      more: more === null ? null : moreView(db, more, sources, unwritten, inClass),
-      materials: sources === undefined ? NO_MATERIAL_NEEDS : materialNeeds(db, sources, plan.subject, sorting),
+      refine: refineView(db, plan, more, "course", files),
+      more: more === null ? null : moreView(db, more, sources, unwritten, inClass, refineView(db, plan, more, "more", files)),
+      materials: sources === undefined ? NO_MATERIAL_NEEDS : materialNeeds(db, sources, plan.subject, sorting, materials),
       timetable: timetableNeeds(db, plan.subject, today),
     };
   });

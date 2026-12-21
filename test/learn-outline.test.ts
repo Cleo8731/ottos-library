@@ -2,6 +2,8 @@
 // chapters and sections with every lesson's state; History is every finished lesson and re-teach unit, newest first; a finished
 // lesson opens as it was kept, saying when its note or a passage it cites reads differently now.
 import { test } from "node:test";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { claimsPath } from "../src/core/notes/paths.ts";
 import assert from "node:assert/strict";
 import { NoteStore } from "../src/core/notes/store.ts";
 import { keptLesson, keptReteachUnit, learnOutline, lessonHistory, passageChanges } from "../src/core/teach/outline.ts";
@@ -93,6 +95,24 @@ function finishReteach(db: StudyDb, at: string): number {
   return Number(saved.lastInsertRowid);
 }
 
+test("the Learn list follows a missing, unreadable and restored claims file without reopening the study", async () => {
+  const { study, service } = await setup();
+  try {
+    const listed = () => service.list().entries.some((e) => e.id === "cd-01");
+    const path = claimsPath(study.dir, "cd-01");
+    const original = readFileSync(path);
+    assert.equal(listed(), true);
+    unlinkSync(path);
+    assert.equal(listed(), false);
+    writeFileSync(path, "{}");
+    assert.equal(listed(), false);
+    writeFileSync(path, original);
+    assert.equal(listed(), true);
+  } finally {
+    study.dispose();
+  }
+});
+
 test("the outline is each course's chapters in plan order, a section outside a chapter on its own, and notes no plan lists last", async () => {
   const s = await setup();
   try {
@@ -168,7 +188,7 @@ test("a finished lesson opens as it was kept, and says when its note has changed
     assert.equal(view?.finishedAt, "2026-12-10T15:00:00Z");
     assert.deepEqual(view?.answers, { q1: { kind: "idk" } }, "the answers the user gave");
     assert.equal(view?.noteChanged, true);
-    assert.deepEqual(view?.changes, [{ noteId: "cd-01", noteTitle: "Array", then: "An older wording of the claim.", now: ARRAY_NOW }]);
+    assert.deepEqual(view?.changes, [{ noteId: "cd-01", claim: "c1", noteTitle: "Array", then: "An older wording of the claim.", now: ARRAY_NOW }]);
 
     const same = lessonOf("cd-05", "Binary search", [citation("cd-01", "c1", "Array", ARRAY_NOW)]);
     const sameId = finishLesson(db, "cd-05", same, "2026-12-11T15:00:00Z", noteHash(s.study.dir, "cd-05"));
@@ -192,8 +212,8 @@ test("a passage whose claim is gone from its note, or whose note is gone, reads 
       citation("cd-05", "c1", "Binary search", ""),
     ]);
     assert.deepEqual(passageChanges(lesson, s.store), [
-      { noteId: "cd-05", noteTitle: "Binary search", then: "A claim the note no longer has.", now: null },
-      { noteId: "cd-77", noteTitle: "A removed note", then: "A claim of a note that is gone.", now: null },
+      { noteId: "cd-05", claim: "c9", noteTitle: "Binary search", then: "A claim the note no longer has.", now: null },
+      { noteId: "cd-77", claim: "c1", noteTitle: "A removed note", then: "A claim of a note that is gone.", now: null },
     ]);
   } finally {
     s.study.dispose();

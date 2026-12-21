@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { planRow, refineFiles } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
-import { intakesOf } from "../src/core/materials/intakes.ts";
+import { intakesOf, recordIntake } from "../src/core/materials/intakes.ts";
 import { Materials, type MaterialsRoutes } from "../src/core/materials/materials.ts";
 import { SORT_BATCH, sortingLines } from "../src/core/materials/sort.ts";
 import { materialRow, readableBy, usesInForce } from "../src/core/materials/uses.ts";
@@ -100,6 +100,20 @@ const needs = (r: Rig) => materialNeeds(r.f.study.db, r.f.sources, "cd", { sorti
 const idOf = (r: Rig, name: string): string => r.f.sources.forSubject("cd").find((s) => s.fileName === name)?.id ?? "?";
 const view = (r: Rig) => materialsView({ db: r.f.study.db, sources: r.f.sources, notes: r.f.notes, taking: () => r.inbox.items(), sorting: (s, id) => r.materials.sorting(s, id), sortProblem: (s) => r.materials.sortProblem(s), partOf: () => null }, "cd")!;
 
+test("the file list checks the course's use of each file again when a refine reads it", async () => {
+  const r = await rig();
+  try {
+    await r.give({ "lecture.md": LECTURE, "extra.md": EXTRA });
+    const removable = () => view(r).files.map((f) => [f.name, f.removable]);
+    assert.deepEqual(removable(), [["lecture.md", false], ["extra.md", true]]);
+    const id = idOf(r, "extra.md");
+    r.f.study.db.prepare("UPDATE course_plans SET pages = ? WHERE subject_code = 'cd'").run(JSON.stringify([id]));
+    assert.deepEqual(removable(), [["lecture.md", false], ["extra.md", false]]);
+  } finally {
+    r.f.dispose();
+  }
+});
+
 test("a drop on a course that has its plan is sorted in one call, and each file goes on by its uses", async () => {
   const r = await rig();
   try {
@@ -172,13 +186,32 @@ test("until a new file is sorted nobody reads it; a sorting that fails says why,
     assert.deepEqual([...r.uses(key)], ["solutions"]);
     assert.deepEqual(r.sent, ["problems cd", "pagesAdded cd"]);
     assert.deepEqual(r.materials.sortCourse("cd"), { ok: false, reason: "Every file of this course is sorted." });
-    assert.deepEqual(needs(r), { copies: 0, solutions: 0, failedFiles: 0, failedReads: 0, unsorted: 0, sortProblem: null });
+    assert.deepEqual(needs(r), { copies: 0, solutions: 0, failedFiles: 0, retryableFiles: 0, failedReads: 0, unsorted: 0, sortProblem: null });
 
     // A file the app cannot read is counted for the course's banner until its line is taken off the list.
     await r.give({ "slides.pages": "not a kind of file the app reads" });
     assert.equal(needs(r).failedFiles, 1);
     for (const intake of intakesOf(r.f.study.db, "cd").filter((i) => i.refused.length > 0)) r.materials.dismissIntake("cd", intake.id);
     assert.equal(needs(r).failedFiles, 0);
+  } finally {
+    r.f.dispose();
+  }
+});
+
+test("retrying a drop gives each failed path once, keeping successful groups and failures with no path", async () => {
+  const r = await rig();
+  try {
+    const db = r.f.study.db;
+    const refused = ["one", "two"].map((name) => ({ name, reason: "Unreadable" }));
+    const zip = { name: "Examples", what: "zip" as const, from: "examples.zip", taken: [], refused, skipped: [], notes: [] };
+    recordIntake(db, "cd", zip);
+    recordIntake(db, "cd", { ...zip, from: null });
+    recordIntake(db, "cd", { ...zip, from: "empty.zip", refused: [], notes: ["Could not open"] });
+    recordIntake(db, "cd", { ...zip, from: "kept.zip", refused: [] });
+    assert.deepEqual([needs(r).failedFiles, needs(r).retryableFiles], [5, 3]);
+    assert.deepEqual(r.materials.takeFailedIntakes("cd"), ["examples.zip", "empty.zip"]);
+    assert.deepEqual(intakesOf(db, "cd").map((i) => i.path), [null, "kept.zip"]);
+    assert.deepEqual(r.materials.takeFailedIntakes("cd"), []);
   } finally {
     r.f.dispose();
   }

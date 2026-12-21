@@ -7,8 +7,9 @@ import { PRIORITIES, priorityLabel, type Priority } from "../../shared/review.ts
 import type { GoalProgress } from "../../shared/review-session.ts";
 import { ALL_OF_IT, type SubjectScope } from "../../shared/goal-scope.ts";
 import { GOAL_TICK_ABOUT, KIND_PRESETS, type GoalChange, type GoalFields, type GoalKind, type GoalView, type GoalsPage, type NewGoalInput, type PastGoalView, type SubjectView } from "../../shared/goals.ts";
+import { useDestination } from "../banner-target.ts";
 import { HelpTip } from "../HelpTip.tsx";
-import { Fold, FoldButton, openOnly, useGroupedFold } from "../Fold.tsx";
+import { Fold, FoldButton, openOnly, setFolds, useGroupedFold } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { forgetLastingUnder, useLasting } from "../lasting.ts";
 import { showLibraryPage } from "../library/library-state.ts";
@@ -66,6 +67,12 @@ const NO_SUBJECTS: string[] = [];
 const NO_SCOPES: Record<string, SubjectScope> = {};
 
 function GoalsSection({ page, progress, showTargets, actions }: Props) {
+  const root = useDestination<HTMLElement>("goals", ({ id }) => {
+    if (!page.goals.some((g) => String(g.id) === id)) return;
+    // The goal rows register with their group after layout. Close the other rows before measuring this one.
+    setFolds(page.goals.filter((g) => String(g.id) !== id).map((g) => `goal/${g.id}`), false);
+    setFolds([`goal/${id}`], true);
+  });
   // A goal being added is the user's until it is added or cancelled: the app keeps the open form and what is in it (lasting.ts).
   const [adding, setAdding] = useLasting(`${NEW_GOAL}/open`, false);
   // Added or cancelled: the form closes and nothing of it is kept.
@@ -75,7 +82,7 @@ function GoalsSection({ page, progress, showTargets, actions }: Props) {
     actions.reorderGoals,
   );
   return (
-    <section className="goals-section tray-section" aria-label="Your goals">
+    <section ref={root} className="goals-section tray-section" aria-label="Your goals">
       <h2 className="tray-head">
         Your goals
         <HelpTip label="About: the order of your goals" tip="Home shows your goals in this order. The first goal wins when a course plan has to choose. A course's plan is written from each goal's name and description." />
@@ -168,7 +175,7 @@ function GoalRow({ goal, line, page, showTargets, actions, reorder }: { goal: Go
   const bodyId = `${idBase}-body`;
   return (
     <li ref={ref} data-reorder-row data-fold-group={GOALS_GROUP} className={`goal-item tray-card fold${open ? " is-open" : ""} ${mark}${reorder.dragging === goal.id ? " is-dragging" : ""}`} {...reorder.row(goal.id)}>
-      <div className="goal-head">
+      <div className="goal-head" data-destination="goal" data-destination-id={goal.id}>
         <button type="button" className="grip" aria-label={`Move this goal. Drag it, or press the up and down arrow keys.`} title="Drag to reorder" disabled={page.goals.length < 2} {...reorder.handle(goal.id)}>
           <GripVertical {...ICON} size={18} />
         </button>

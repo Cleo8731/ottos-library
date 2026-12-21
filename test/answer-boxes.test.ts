@@ -189,7 +189,40 @@ test("a box is given only what the statement gives, and its key fits it", () => 
   assert.equal(problemsOf(out({ answerKey: ["4"], answerEditor: { kind: "text" } })), "", "the plain box needs nothing more");
 });
 
+test("number, values, grid and drawing boxes show their own shape and take no example", () => {
+  for (const answerEditor of [number("learner"), values("in_order"), grid("matrix"), grid("table"), { kind: "drawing", on: null }]) {
+    assert.match(problemsOf(out({ answerEditor, answerKey: ["5"], answerExample: "7" })), /answerExample: only the plain and formula boxes take an example/);
+  }
+});
+
 // ---- Saving, submitting and judging an answer in a box -----------------------------------------------------------------
+
+test("a formula example is separate from the answer and the judge accepts another clear form", async () => {
+  const r = await writtenRig();
+  try {
+    const db = r.f.study.db;
+    const entry = entryByKey(db, "cd", "two-pointers")!;
+    const item = waitingItem(db, entry.id)!;
+    const content = {
+      ...item.content, statement: "Find the equation of the line with slope 2 through the origin.",
+      checks: ["answer_key"], answerKey: ["$y=2x$"], answerKind: { kind: "expression", several: false, form: null },
+      answerEditor: { kind: "formula" }, answerExample: "y=5x+7",
+    };
+    db.prepare("UPDATE practice_items SET content = ? WHERE id = ?").run(JSON.stringify(content), item.id);
+    const d = new PracticeDoing({ db, studyDir: r.f.study.dir, clock: () => r.f.now.value, call: { query: r.model, tempRoot: r.f.study.dir }, writer: r.writer });
+    const screen = itemScreen(db, entry, itemById(db, item.id)!);
+    assert.deepEqual([screen.answerExample, screen.work.finalAnswer, screen.work.finalRecord], ["y=5x+7", "", null]);
+    d.saveWork(item.id, { finalRecord: emptyAnswer({ kind: "formula" }) });
+    assert.deepEqual(await d.submit(item.id), { ok: false, reason: "Give your final answer first, on the Final answer tab.", saved: false });
+    d.saveWork(item.id, { finalRecord: { v: 1, kind: "formula", latex: "2x-y=0" } });
+    const prompt = judgePrompt(itemContext(db, item.id)!, "judge");
+    assert.match(prompt, /example from a different problem as a help, never a requirement of form\. Accept any clear way.*\ny=5x\+7/);
+    assert.match(prompt, /THE LEARNER'S FINAL ANSWER\n\[A formula .*\]\n\$2x-y=0\$/);
+    assert.doesNotMatch(judgePrompt(itemContext(db, item.id)!, "reference_only"), /y=5x\+7/);
+  } finally {
+    r.dispose();
+  }
+});
 
 test("an answer in a box is saved as its parts with its text made from them, is compared by code, and reaches the judge described", async () => {
   const r = await writtenRig({ judge: () => goodVerdict() });

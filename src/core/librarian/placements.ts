@@ -2,8 +2,7 @@
 // pulls a note toward these places (M36.2). A note held by two courses has a place in each; a note no plan lists has none.
 import type { StudyDb } from "../db.ts";
 import type { NotePlacement } from "../../shared/notes.ts";
-import { sectionOfConcepts } from "./sections.ts";
-import { conceptRows } from "./state.ts";
+import { conceptPlaces, sectionOfConcepts } from "./sections.ts";
 
 /** The places of every note the plans hold, by note id. A course's places come in teaching order of the course. */
 export function notePlacements(db: StudyDb): Record<string, NotePlacement[]> {
@@ -11,7 +10,7 @@ export function notePlacements(db: StudyDb): Record<string, NotePlacement[]> {
   const subjects = new Map((db.prepare("SELECT code, name, position FROM subjects ORDER BY position").all() as { code: string; name: string; position: number }[]).map((s, i) => [s.code, { name: s.name, order: i }]));
   const sections = new Map<string, Map<string, string>>();
   const placements: Record<string, NotePlacement[]> = {};
-  for (const row of conceptRows(db)) {
+  for (const row of conceptPlaces(db)) {
     if (row.status === "dropped") continue;
     let sectionOf = sections.get(row.subject);
     if (sectionOf === undefined) sections.set(row.subject, (sectionOf = sectionOfConcepts(db, row.subject)));

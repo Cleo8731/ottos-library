@@ -1,5 +1,6 @@
 // The note reader (M30, M36): a note's text, its terms and its links, its sources, and a
 // small "why" detail that names who wrote it.
+import { readForWork, WorkView } from "../lasting.ts";
 import { SquareArrowOutUpRight } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import type { ClaimDetail, NoteClaimsView, NoteLensView, ShellView } from "../../shared/courses.ts";
@@ -57,7 +58,7 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
     const read = () => Promise.all([window.otto.getNote(id), window.otto.getNoteClaims(id), window.otto.getNoteLenses(id), window.otto.getFiguresOf(id)]);
     void read().then(async (first) => {
       let [note, claims, lenses, figures] = first;
-      const shell = note === null ? await window.otto.getShell(id) : null;
+      const shell = note === null ? await readForWork(window.otto.getShell(id)) : null;
       // A note written between the two reads is neither a note at the first nor a shell at the second: it is read again, once.
       if (note === null && shell === null) [note, claims, lenses, figures] = await read();
       if (current) setLoaded({ id, note, claims, shell, lenses, figures });
@@ -106,7 +107,13 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
   useActivity(loaded !== null && loaded.id === id && loaded.note !== null ? "reading" : null);
 
   if (loaded === null || loaded.id !== id) return <p className="reader-status">Opening…</p>;
-  if (loaded.shell !== null) return <ShellReader shell={loaded.shell} lenses={loaded.lenses} graph={graph} run={run} onOpenNote={onOpenNote} onCourse={onCourse} onOpenWindow={onOpenWindow} />;
+  if (loaded.shell !== null) {
+    return (
+      <WorkView value={loaded.shell}>
+        <ShellReader shell={loaded.shell} lenses={loaded.lenses} graph={graph} run={run} onOpenNote={onOpenNote} onCourse={onCourse} onOpenWindow={onOpenWindow} />
+      </WorkView>
+    );
+  }
   const note = loaded.note;
   if (note === null) return <p className="reader-status">This note could not be found.</p>;
 
@@ -173,7 +180,7 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
   // The note and the version of its text: a note written again since opens at its title.
   const place = `note/${note.id}/${note.revised.at(-1)?.at ?? note.author.at}`;
   return (
-    <ReaderFrame place={place} outline={outline}>
+    <ReaderFrame place={place} destination={`note/${note.id}`} outline={outline}>
       {(fold) => (
         <>
       <header className="reader-head">

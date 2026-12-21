@@ -41,7 +41,7 @@ import { comparisonRequest, libraryChange } from "./compare.ts";
 import { runPlanner, planSize, type PlanSize } from "./planner.ts";
 import { carriedEdits, mergedPlan, refineMarks, runRefine as runRefinePlanner, runTaughtMore } from "./refine.ts";
 import { choicesOf, goalsForCourse, type PassageNote, type PromptGoal } from "./sifting.ts";
-import { OTHER_SECTION, courseSections, plannedSections } from "./sections.ts";
+import { OTHER_SECTION, conceptPlaces, courseSections, plannedSections } from "./sections.ts";
 import { markConceptStudied, markStudied, startIfStudied, studiedConceptKeys } from "./studied.ts";
 import { setInClass, startClassNotes, startIfInClass, type ClassEffect } from "./in-class.ts";
 import { startSplit } from "../teach/taught.ts";
@@ -66,9 +66,11 @@ import {
   noEdits,
   openMore,
   openRefine,
+  otherHolders,
   passageChoices,
   planRow,
   planRows,
+  queuedConcepts,
   refineFiles,
   refineRow,
   refineRows,
@@ -154,6 +156,12 @@ const defaultSchedule: NonNullable<LibrarianOptions["schedule"]> = (run, ms) => 
 
 type Job = { kind: "plan"; subject: string } | { kind: "more"; id: number; subject: string } | { kind: "refine"; id: number } | { kind: "write"; row: ConceptRow };
 
+/** Shared by writers launched in one synchronous pass, never across a wait for a model or a user action. */
+interface WriteBatch {
+  courses: Map<string, { plan: CoursePlan; rows: ConceptRow[]; pages: OwnPage[] }>;
+  library?: { id: string; title: string }[];
+}
+
 /** What a call that did not work means for the work it was doing. */
 type Failure = "paused" | "retry" | "failed";
 
@@ -169,6 +177,8 @@ export class Librarian {
   private wake: { cancel(): void } | null = null;
   private readonly runningPlans = new Set<string>();
   private readonly runningMore = new Set<number>();
+  /** A retry of failed planning is a press. A fresh plan still follows the planner's normal usage checks. */
+  private readonly planRetries = new Set<string | number>();
   private readonly runningRefines = new Set<number>();
   private readonly runningWrites = new Set<string>();
 
@@ -533,10 +543,12 @@ export class Librarian {
     if (part === "more") {
       const row = openMore(this.o.db, subject);
       if (row === null || (row.status !== "failed" && row.status !== "ready")) return;
+      if (row.status === "failed") this.planRetries.add(row.id);
       updateMore(this.o.db, row.id, { status: "queued", note: null, plan: null, edits: noEdits(), marks: null, repairs: null, pages: [...new Set([...row.pages, ...this.unplannedPages(subject)])] });
     } else {
       const row = planRow(this.o.db, subject);
       if (row === null || (row.status !== "failed" && row.status !== "ready")) return;
+      if (row.status === "failed") this.planRetries.add(subject);
       updatePlan(this.o.db, subject, { status: "queued", note: null, plan: null, edits: noEdits(), marks: null, repairs: null });
     }
     this.dismissFailedRefine(subject, part);
@@ -692,6 +704,7 @@ export class Librarian {
   retryRefine(subject: string, part: PlanPart): void {
     const row = openRefine(this.o.db, subject, part);
     if (row === null || row.status !== "failed" || row.confirmOnSuccess) return;
+    this.planRetries.add(`refine/${row.id}`);
     updateRefine(this.o.db, row.id, { status: "queued", note: null });
     this.changed();
     this.kick();
@@ -720,9 +733,30 @@ export class Librarian {
   /** Sends a note that failed back for another try. The user pressed for it, so it passes the usage stop. */
   retryNote(subject: string, key: string): void {
     const here = conceptRow(this.o.db, subject, key);
-    const row = here?.status === "existing" ? conceptRows(this.o.db).find((r) => r.noteId === here.noteId && r.status === "failed") : here;
+    const row = here?.status === "existing" ? otherHolders(this.o.db, here.noteId, subject).find((r) => r.status === "failed") : here;
     if (row?.status !== "failed") return;
-    setConceptState(this.o.db, row.subject, row.key, { status: "queued", problem: null, attempts: 0, asked: true }, this.clock());
+    this.retryWriters([row]);
+  }
+
+  /** A shared note has just one writer, even when the press comes from a course that holds it. */
+  retryFailedNotes(subject: string): void {
+    const rows = conceptRows(this.o.db);
+    const here = new Set(rows.filter((r) => r.subject === subject && (r.status === "existing" || r.status === "failed")).map((r) => r.noteId));
+    this.retryWriters(rows.filter((r) => r.status === "failed" && here.has(r.noteId)));
+  }
+
+  /** The unwritten note's links can lead to failures in several courses. */
+  retryPrerequisites(subject: string, key: string): void {
+    const needed = notesNeeded(this.approvedCourses(), [{ subject, key }], ["failed"]);
+    this.retryWriters(needed);
+  }
+
+  private retryWriters(rows: readonly { subject: string; key: string }[]): void {
+    if (rows.length === 0) return;
+    for (const { subject, key } of rows) {
+      setConceptState(this.o.db, subject, key, { status: "queued", problem: null, attempts: 0, asked: true }, this.clock());
+      logEvent(this.o.db, "note_retry", { subject, key }, this.clock);
+    }
     this.changed();
     this.kick();
   }
@@ -789,7 +823,7 @@ export class Librarian {
     const db = this.o.db;
     const row = conceptRow(db, subject, key);
     if (row === null || row.status === "done" || row.status === "writing" || row.status === "dropped") return;
-    const others = conceptRows(db).filter((r) => r.subject !== subject && r.noteId === row.noteId && r.status !== "dropped");
+    const others = otherHolders(db, row.noteId, subject);
     if (row.status === "existing" && !others.some((r) => r.status === "failed")) return;
     const next = others.find((r) => r.status === "existing");
     const now = this.clock();
@@ -878,9 +912,9 @@ export class Librarian {
       // a model whose windows are not full, is not held back by it.
       if (!this.stopped && (pause === null || pause.why === "usage_stop")) {
         const judged = new Map<JobName, UsageStop | null>();
-        const allow = (job: Job): boolean => this.mayStart(job, judged);
-        for (let job = this.nextJob(allow); job !== undefined; job = this.nextJob(allow)) {
-          const run = this.run(job).finally(() => flying.delete(run));
+        const batch: WriteBatch = { courses: new Map() };
+        for (const job of this.jobs((job) => this.mayStart(job, judged))) {
+          const run = this.run(job, batch).finally(() => flying.delete(run));
           flying.add(run);
         }
         this.settleUsageStops(judged);
@@ -915,7 +949,7 @@ export class Librarian {
         released++;
       }
     }
-    const needed = shellsQueuedNotesNeed(this.approvedCourses());
+    const needed = shellsQueuedNotesNeed(released === 0 ? courses : this.approvedCourses());
     for (const { subject, key } of needed) setConceptState(this.o.db, subject, key, { status: "queued" }, now);
     released += needed.length;
     if (released > 0) this.changed();
@@ -949,7 +983,8 @@ export class Librarian {
     const pause = getPause(this.o.db);
     if (this.o.usage === undefined || (pause !== null && pause.why !== "usage_stop")) return;
     const usage = this.o.usage;
-    const providers = new Set([...this.candidates()].map((job) => providerOf(resolveSetting(this.o.db, this.jobNameOf(job)).model)));
+    const names = new Set([...this.candidates()].map((job) => this.jobNameOf(job)));
+    const providers = new Set([...names].map((name) => providerOf(resolveSetting(this.o.db, name).model)));
     await Promise.all([...providers].map((provider) => usage.ensureFresh(provider)));
   }
 
@@ -963,7 +998,11 @@ export class Librarian {
     const name = this.jobNameOf(job);
     if (this.o.usage === undefined) return true;
     if (!judged.has(name)) judged.set(name, this.o.usage.stopNow(resolveSetting(this.o.db, name).model));
-    return judged.get(name) === null || (job.kind === "write" && job.row.asked);
+    if (judged.get(name) === null) return true;
+    if (job.kind === "plan") return this.planRetries.has(job.subject);
+    if (job.kind === "more") return this.planRetries.has(job.id);
+    if (job.kind === "refine") return this.planRetries.has(`refine/${job.id}`);
+    return job.row.asked;
   }
 
   /**
@@ -1011,15 +1050,23 @@ export class Librarian {
 
   /** The pieces of work that could start now, most urgent first: plans, then notes in teaching order. Nothing is marked as running. */
   private *candidates(): Generator<Job> {
-    if (this.runningPlans.size + this.runningMore.size + this.runningRefines.size < 2) {
-      for (const plan of planRows(this.o.db)) if (plan.status === "queued" && !this.runningPlans.has(plan.subject)) yield { kind: "plan", subject: plan.subject };
+    const db = this.o.db;
+    const plannerFree = () => this.runningPlans.size + this.runningMore.size + this.runningRefines.size < 2;
+    if (plannerFree()) {
+      const plans = db.prepare("SELECT s.code FROM subjects s JOIN course_plans p ON s.code = p.subject_code WHERE p.status = 'queued' ORDER BY s.position").all() as { code: string }[];
+      for (const { code } of plans) if (plannerFree() && !this.runningPlans.has(code)) yield { kind: "plan", subject: code };
       // A refine of a plan that waits for its yes: the user is looking at that plan.
-      for (const refine of refineRows(this.o.db)) if (refine.status === "queued" && refine.target !== "new" && !this.runningRefines.has(refine.id)) yield { kind: "refine", id: refine.id };
+      const refines = db.prepare("SELECT id FROM course_refines WHERE status = 'queued' AND target <> 'new' ORDER BY id").all() as { id: number }[];
+      for (const { id } of refines) if (plannerFree() && !this.runningRefines.has(id)) yield { kind: "refine", id };
       // Pages added later are planned once the course's own plan has had its yes, so the planner can be told what the course has.
-      for (const more of moreRows(this.o.db)) {
-        if (more.status === "queued" && !this.runningMore.has(more.id) && planRow(this.o.db, more.subject)?.status === "approved") yield { kind: "more", id: more.id, subject: more.subject };
-      }
+      const later = db.prepare(`SELECT m.id, m.subject_code FROM course_more m JOIN course_plans p USING(subject_code)
+        WHERE m.status = 'queued' AND p.status = 'approved' ORDER BY m.id`).all() as { id: number; subject_code: string }[];
+      for (const more of later) if (plannerFree() && !this.runningMore.has(more.id)) yield { kind: "more", id: more.id, subject: more.subject_code };
     }
+    const queued = db.prepare(`SELECT s.code FROM subjects s JOIN course_plans p ON s.code = p.subject_code
+      WHERE p.status = 'approved' AND EXISTS (SELECT 1 FROM plan_concepts c WHERE c.subject_code = s.code AND c.status = 'queued')
+      ORDER BY s.position`).all() as { code: string }[];
+    if (queued.length === 0) return;
     // A course with a number of the user's own (while notes it asked for are left) writes that many of its notes at once; the other
     // courses share the app's own number. Each pool fills apart, so one course's notes never hold up another's (the user, 2026-12-20).
     const own = courseNumbers(this.o.db);
@@ -1034,41 +1081,56 @@ export class Librarian {
     // Notes the user asked for ("Write now") go first, the latest ask first; the rest follow teaching order.
     const writes: ConceptRow[] = [];
     // A note another course holds and has not written yet is waited for, also by a course that only reuses it.
-    const pending = pendingNotes(conceptRows(this.o.db));
-    for (const plan of planRows(this.o.db)) {
-      if (plan.status !== "approved") continue;
-      const rows = conceptRows(this.o.db, plan.subject);
+    const available = queued.filter(({ code }) => free(code));
+    if (available.length === 0) return;
+    const all = conceptPlaces(db);
+    const pending = pendingNotes(all);
+    for (const { code } of available) {
+      const rows = all.filter((r) => r.subject === code);
       const byKey = new Map(rows.map((r) => [r.key, r]));
-      const forward = courseForwardLinks(this.o.db, plan.subject, plan.plan);
-      for (const row of rows) {
-        if (row.status !== "queued" || this.runningWrites.has(`${row.subject}/${row.key}`) || !free(row.subject)) continue;
+      const forward = courseForwardLinks(db, code);
+      for (const row of queuedConcepts(db, code)) {
+        if (this.runningWrites.has(`${row.subject}/${row.key}`)) continue;
         // A key with no row is a note the Library already has, or a concept the user dropped.
         if (waitingFor(row, forward, byKey, pending).length === 0) writes.push(row);
       }
     }
     // The sort keeps the order of equal numbers, so notes nobody asked for stay in teaching order.
-    for (const row of writes.sort((a, b) => b.urgent - a.urgent)) yield { kind: "write", row };
+    for (const row of writes.sort((a, b) => b.urgent - a.urgent)) {
+      if (!free(row.subject)) continue;
+      yield { kind: "write", row };
+      // A usage check only looks. Count a slot only if the caller actually started the writer.
+      if (this.runningWrites.has(`${row.subject}/${row.key}`)) {
+        const pool = poolOf(row.subject);
+        busy.set(pool, (busy.get(pool) ?? 0) + 1);
+      }
+    }
   }
 
-  /** The next piece of work that may start now and that `allow` accepts, marked as running; undefined when there is none. */
-  private nextJob(allow: (job: Job) => boolean = () => true): Job | undefined {
+  /** Starting a write leaves its dependants waiting, so one pass over the queue can fill every free slot. */
+  private *jobs(allow: (job: Job) => boolean): Generator<Job> {
     for (const job of this.candidates()) {
       if (!allow(job)) continue;
-      if (job.kind === "plan") this.runningPlans.add(job.subject);
-      else if (job.kind === "more") this.runningMore.add(job.id);
-      else if (job.kind === "refine") this.runningRefines.add(job.id);
-      else this.runningWrites.add(`${job.row.subject}/${job.row.key}`);
-      return job;
+      if (job.kind === "plan") {
+        this.planRetries.delete(job.subject);
+        this.runningPlans.add(job.subject);
+      } else if (job.kind === "more") {
+        this.planRetries.delete(job.id);
+        this.runningMore.add(job.id);
+      } else if (job.kind === "refine") {
+        this.planRetries.delete(`refine/${job.id}`);
+        this.runningRefines.add(job.id);
+      } else this.runningWrites.add(`${job.row.subject}/${job.row.key}`);
+      yield job;
     }
-    return undefined;
   }
 
-  private async run(job: Job): Promise<void> {
+  private async run(job: Job, batch: WriteBatch): Promise<void> {
     try {
       if (job.kind === "plan") await this.runPlan(job.subject);
       else if (job.kind === "more") await this.runMore(job.id);
       else if (job.kind === "refine") await this.runRefine(job.id);
-      else await this.runWrite(job.row);
+      else await this.runWrite(job.row, batch);
     } catch (e) {
       // A bug or a full disk: the work is marked failed with the reason, and the Librarian goes on.
       // After stop() the app is closing and the database may already be shut; the work is picked up at the next start.
@@ -1362,15 +1424,15 @@ export class Librarian {
 
   // ---- Writing -----------------------------------------------------------------------
 
-  private async runWrite(row: ConceptRow): Promise<void> {
+  private async runWrite(row: ConceptRow, batch: WriteBatch): Promise<void> {
     const { db } = this.o;
     const starts = row.attempts + 1;
     setConceptState(db, row.subject, row.key, { status: "writing", attempts: starts, problem: null }, this.clock());
     this.changed();
 
-    const plan = planRow(db, row.subject)?.plan;
+    const plan = batch.courses.get(row.subject)?.plan ?? planRow(db, row.subject)?.plan;
     if (plan === null || plan === undefined) throw new Error("the plan is missing");
-    const { input, ctx } = this.gather(row, plan);
+    const { input, ctx } = this.gather(row, plan, batch);
     const deps = { call: this.callDeps(), sources: this.o.sources, ...(this.o.page === undefined ? {} : { page: this.o.page }) };
 
     // A general note made by a split (SN-8) may be written already: the trim of the older note failed, or the app closed
@@ -1485,11 +1547,12 @@ export class Librarian {
   }
 
   /** What the writer is given, and what code checks its note against. */
-  private gather(row: ConceptRow, plan: CoursePlan): { input: WriterInput; ctx: WriterCheckContext } {
+  private gather(row: ConceptRow, plan: CoursePlan, batch: WriteBatch): { input: WriterInput; ctx: WriterCheckContext } {
     const { db, notes, sources } = this.o;
     const learner = learnerContext(db);
     if (learner === null) throw new Error("the first run is not done");
-    const rows = conceptRows(db, row.subject);
+    const course = batch.courses.get(row.subject);
+    const rows = course?.rows ?? conceptRows(db, row.subject);
     const byKey = new Map(rows.map((r) => [r.key, r]));
     const concepts = new Map(conceptsOf(plan).map((c) => [c.key, c]));
     const entry: PlanConcept = row.entry;
@@ -1514,8 +1577,7 @@ export class Librarian {
     const { mayRead, mayCite: ownMayCite } = this.writerSources(row.subject, noteIds);
     // A note other courses hold is written from every holder's planned passages, each read with that course's own permissions,
     // so the shared idea is written from all its courses' material and not only from the course that happens to write it.
-    const holders = conceptRows(db)
-      .filter((r) => r.noteId === row.noteId && r.subject !== row.subject && r.status !== "dropped")
+    const holders = otherHolders(db, row.noteId, row.subject)
       .map((r) => ({ row: r, name: learner.subjects.find((s) => s.code === r.subject)?.name ?? r.subject, ...this.writerSources(r.subject, noteIds) }));
     const mayCite = (source: SourceRecord): boolean => ownMayCite(source) || holders.some((h) => h.mayRead(source));
     const readPassages = (planned: readonly PlanPassage[], may: (s: SourceRecord) => boolean, course: string | null) =>
@@ -1541,7 +1603,9 @@ export class Librarian {
       const source = sources.record(c.source);
       return source !== null && mayRead(source);
     });
-    const all = notes.list();
+    const all = (batch.library ??= notes.list().map(({ id, title }) => ({ id, title })));
+    const pages = course?.pages ?? ownPagesOf(sources, row.subject, gapFileIds(db, row.subject), mayRead);
+    if (!course) batch.courses.set(row.subject, { plan, rows, pages });
     const subjectName = learner.subjects.find((s) => s.code === row.subject)?.name ?? row.subject;
     const input: WriterInput = {
       learner,
@@ -1563,7 +1627,7 @@ export class Librarian {
       passages,
       // What builds on this note in every course that holds it, so the note leaves each later concept's material to that concept.
       builtOn: [row, ...holders.map((h) => h.row)].flatMap((holder) =>
-        conceptRows(db, holder.subject)
+        (holder.subject === row.subject ? rows : conceptRows(db, holder.subject))
           .filter((r) => r.status !== "dropped" && r.noteId !== row.noteId && [...r.entry.prerequisites, r.entry.kindOf].some((ref) => ref === holder.key || ref === row.noteId))
           .map((r) => ({ title: r.title, course: learner.subjects.find((s) => s.code === r.subject)?.name ?? r.subject })),
       ),
@@ -1573,10 +1637,10 @@ export class Librarian {
         const n = noteFor(f.earlier);
         return n === null ? [] : [{ earlierId: n.id, earlierTitle: n.title, detail: f.detail, text: withoutFigures(n.body) }];
       }),
-      linkable: all.filter((n) => n.id !== row.noteId).map((n) => ({ id: n.id, title: n.title })),
+      linkable: all.filter((n) => n.id !== row.noteId),
       origin: typeof (entry as Partial<PlanAddition>).reason === "string" ? "recommended" : learner.subjects.find((s) => s.code === row.subject)?.mode === "course" ? "pages" : "plan",
       // A gap file is first place only for a concept whose planned passages come from it (the concepts it added).
-      ownPages: ownPagesOf(sources, row.subject, gapFileIds(db, row.subject), mayRead).map((p) => (p.forGaps && entry.passages.some((q) => q.source === p.id) ? { ...p, forGaps: false } : p)),
+      ownPages: pages.map((p) => (p.forGaps && entry.passages.some((q) => q.source === p.id) ? { ...p, forGaps: false } : p)),
       leftOut: choices.filter((c) => c.verdict === "left_out").map(note),
       chosen: choices.filter((c) => c.verdict === "material" && c.conceptKey === row.key).map(note),
       splitFrom:

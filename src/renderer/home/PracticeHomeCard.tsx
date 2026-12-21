@@ -2,6 +2,7 @@
 // subject and time, as the Practice page's rows show it), which one press opens.
 // With no Practice entries yet the box says so. A Practice conversation or re-teach left waiting shows a line with Continue, as
 // Home's Review card shows one (RD-43, PD-36).
+import { readForWork, WorkView } from "../lasting.ts";
 import { HomeBox } from "./HomeBox.tsx";
 import { HomeNotice } from "./HomeNotice.tsx";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
@@ -104,7 +105,7 @@ export function PracticeHomeCard({ onOpenPractice, onOpenConversation }: Props):
   const [practice, setPractice] = useState<HomePractice | null>(null);
   const load = useCallback((): void => {
     if (typeof window.otto?.getHomePractice !== "function") return;
-    void window.otto.getHomePractice().then(setPractice, () => setPractice(null));
+    void readForWork(window.otto.getHomePractice()).then(setPractice, () => setPractice(null));
   }, []);
   useEffect(() => {
     load();
@@ -112,5 +113,9 @@ export function PracticeHomeCard({ onOpenPractice, onOpenConversation }: Props):
   }, [load]);
   // Until the lists are read (or in a window opened before this build) the box shows only its heading.
   if (practice === null) return <HomeBox mode="practice" />;
-  return <PracticeCardView practice={practice} onOpenPractice={onOpenPractice} onOpenConversation={onOpenConversation} />;
+  return (
+    <WorkView value={practice}>
+      <PracticeCardView practice={practice} onOpenPractice={onOpenPractice} onOpenConversation={onOpenConversation} />
+    </WorkView>
+  );
 }

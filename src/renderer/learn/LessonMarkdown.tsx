@@ -58,7 +58,7 @@ const COMPONENTS = {
     const figureId = onlyFigure(node);
     if (figureId === null) return <p>{children}</p>;
     const figure = held?.figures.find((f) => f.id === figureId);
-    return held === null || figure === undefined ? null : <NoteFigure owner={held.owner} figure={figure} />;
+    return held === null || figure === undefined ? null : <NoteFigure owner={held.owner} figure={figure} figures={held.figures} />;
   },
   // A figure's line that shares its paragraph with words (the writers' checks refuse it) shows nothing.
   img: ({ src, alt }) => (typeof src === "string" && FIGURE_ADDRESS.test(src) ? null : <img src={src} alt={alt ?? ""} />),

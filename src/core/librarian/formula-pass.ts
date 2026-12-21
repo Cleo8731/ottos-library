@@ -51,22 +51,43 @@ What stays exactly as it is:
 
 Code checks your answer: the same words, numbers, amounts of money, anchors, links, figures' lines, bold labels, headings, list items and code; every word that left a sentence must be inside a formula; and every formula must draw in KaTeX. Give back the whole note text, with the maths rewritten, by calling the output tool. If the note has no maths to rewrite, give it back unchanged.`;
 
+// An equals sign between spaces, or a maths sign, a raised or lowered digit, or a Greek letter used as a symbol.
+const MATHS = /\s=\s|[×÷√Σ∑≈≤≥²³ⁿ₀-₉βσμρδλθ]/;
+
 /** Whether a note shows maths as plain text and has no formula yet: the notes the pass is for. A note written with formulas never is. */
 export function showsPlainMaths(body: string): boolean {
+  // With no dollars or fences mathParts returns the whole text as one prose block.
+  if (!/\$|`{3}|~{3}/.test(body)) return MATHS.test(body + "\n");
   const parts = mathParts(body);
   if (parts.formulas.length > 0) return false;
   const text = [parts.prose, ...parts.code.filter((c) => PLAIN_BLOCKS.has(c.info.toLowerCase())).map((c) => c.text)].join("\n");
-  // An equals sign between spaces, or a maths sign, a raised or lowered digit, or a Greek letter used as a symbol.
-  return /\s=\s|[×÷√Σ∑≈≤≥²³ⁿ₀-₉βσμρδλθ]/.test(text);
+  return MATHS.test(text);
 }
+
+type MathsCheck = { body: string; plain: boolean };
+const checks = new WeakMap<NoteStore, Map<string, MathsCheck>>();
+
+/** Only the body determines the maths check. Read membership, completions and the notes themselves afresh. */
+function eligibleNotes(db: StudyDb, notes: NoteStore): Note[] {
+  const finished = new Set((db.prepare("SELECT note_id FROM formula_pass").all() as { note_id: string }[]).map((r) => r.note_id));
+  const previous = checks.get(notes);
+  const current = new Map<string, MathsCheck>();
+  const result = notes.list().filter(({ id, body }) => {
+    if (finished.has(id)) return false;
+    const saved = previous?.get(id);
+    const check = saved?.body === body ? saved : { body, plain: showsPlainMaths(body) };
+    current.set(id, check);
+    return check.plain;
+  });
+  checks.set(notes, current);
+  return result;
+}
+
+const idOrder = new Intl.Collator("en", { numeric: true });
 
 /** The notes the pass is for, in the order of their ids: plain-text maths, and not finished by an earlier run. */
 export function waitingNotes(db: StudyDb, notes: NoteStore): Note[] {
-  const finished = new Set((db.prepare("SELECT note_id FROM formula_pass").all() as { note_id: string }[]).map((r) => r.note_id));
-  return notes
-    .scan()
-    .notes.filter((n) => !finished.has(n.id) && showsPlainMaths(n.body))
-    .sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
+  return eligibleNotes(db, notes).sort((a, b) => idOrder.compare(a.id, b.id));
 }
 
 /** The request for one note: its id, title and course, then its text. */
@@ -128,7 +149,7 @@ export class FormulaPass {
   view(): FormulaPassView {
     const { model, effort } = resolveSetting(this.deps.db, FORMULA_JOB);
     const active = this.phase === "backing-up" || this.phase === "running";
-    const waiting = active || this.phase === "held" ? this.queue.length : waitingNotes(this.deps.db, this.deps.notes).length;
+    const waiting = active || this.phase === "held" ? this.queue.length : eligibleNotes(this.deps.db, this.deps.notes).length;
     // Before a run, the card shows only while notes wait; after one, it stays until it is closed.
     let phase = this.phase;
     if (phase === "offer" && waiting === 0) phase = "none";

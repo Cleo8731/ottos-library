@@ -22,7 +22,8 @@
 // Which sections and chapters are collapsed is kept by stable keys (a section's title, a chapter's), so the live refreshes of the
 // plan never move them.
 import { ChevronRight, X } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, type ReactNode } from "react";
+import { destinationOf, pointAt } from "../banner-target.ts";
 import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { HoverNote } from "../HoverNote.tsx";
@@ -169,12 +170,21 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
   ];
   // The tab shown is the app's to keep, so the page is as the user left it when they come back to it.
   const [chosen, setChosen] = useLasting<TabId>(pageKey(subject, part, "tab"), "proposal");
+  const place = `${part === "course" ? "plan" : "more"}/${subject}`;
+  useLayoutEffect(() => {
+    const target = destinationOf(place)?.kind;
+    if (target === "proposal" || target === "refine") setChosen(target);
+  }, [place, setChosen]);
+  const show = (tab: TabId) => {
+    if (tab === "refine" && plan.refine.stage === "failed") pointAt(place, "refine");
+    setChosen(tab);
+  };
   const shown = tabs.some((t) => t.id === chosen) ? chosen : "proposal";
 
   return (
     <div className="plan">
       {plan.refined !== null && <RefineSummary subject={subject} part={part} refined={plan.refined} />}
-      <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Parts of the plan" place={`plan/${subject}/${part}`} />
+      <TabsBox tabs={tabs} shown={shown} onShow={show} label="Parts of the plan" place={`plan/${subject}/${part}`} />
       <div className="plan-end bottom-bar" data-design-rules>
         <footer className="plan-foot action-row">
           <div className="plan-facts row-start">
@@ -322,7 +332,7 @@ function ConceptTable({ subject, part, sections }: { subject: string; part: Plan
   const kept = sections.flatMap((s) => s.concepts).filter((c) => !c.dropped);
   const studied = kept.filter((c) => c.studied).length;
   return (
-    <table className="plan-table grouped">
+    <table className="plan-table grouped" data-destination="proposal">
       <thead>
         <tr>
           <th scope="col" className="plan-col-name">

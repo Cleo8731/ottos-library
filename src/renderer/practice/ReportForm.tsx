@@ -72,11 +72,11 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
     // The latest words and the time spent reach the record before the report does; the minutes come from the time spent alone.
     await Promise.all([window.otto.savePracticeWork(id, { outcome, code, words, seconds: secondsSoFar(), minutes: null, ...(how === "skip" ? { skipCheck: true } : {}) }), photos.settled()]);
     const result = how === "report" ? await window.otto.reportPracticeBack(id) : await window.otto.retryPracticeJudge(id, how);
-    setBusy(false);
     if (result.ok) {
       answerJudged(id, result.attemptId);
       return;
     }
+    setBusy(false);
     if (result.reason === wording.refusal) setAskedForCode(true);
     else if (result.saved) setStuckJudge(result.reason);
     else setProblem(result.reason);

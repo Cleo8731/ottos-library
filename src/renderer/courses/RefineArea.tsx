@@ -14,8 +14,8 @@ import { REFINE_MAX } from "../../shared/input-caps.ts";
 import { Fold, setFolds } from "../Fold.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { useInbox } from "../inbox/useInbox.ts";
-import { useLasting, useUntilSeen } from "../lasting.ts";
-import { useLibraryPage } from "../library/library-state.ts";
+import { useLasting } from "../lasting.ts";
+import { useCourseLink } from "./course-links.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 
 interface Props {
@@ -35,8 +35,8 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
   // What the user has written but not sent is theirs until it is sent, and the send goes on when they leave the page: the app keeps
   // both, by the plan they are for (lasting.ts).
   const [text, setText] = useLasting(`${foldId}/text`, "");
-  const [problem, setProblem] = useUntilSeen<string | null>(`${foldId}/problem`, null);
-  const [sending, setSending] = useLasting(`${foldId}/sending`, false);
+  const sending = useWork(`${foldId}/sending`);
+  const problem = sending.error;
   const retry = useWork(`refine-again/${subject}/${part}`);
   const { items } = useInbox();
   // A file still being read is not taken yet, so a refine started now would leave it out.
@@ -51,20 +51,18 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
       : refine.addsOnly
         ? "Notes already written stay as they are. A refine can only add new concepts, which come back for you to confirm."
         : "The app reworks the plan with your words and the files you tick, keeps the changes you made, and marks what it changed. Nothing is written until you confirm.";
-  const refining = sending || refine.stage === "refining";
+  const refining = sending.working || refine.stage === "refining";
 
-  async function send(): Promise<void> {
-    setSending(true);
-    setProblem(null);
-    const result = practice === undefined ? await window.otto.refinePlan(subject, part, text) : await practice.send(text);
-    setSending(false);
-    if (result.ok) {
-      setText("");
-      setFolds([foldId], false);
-    } else {
-      setProblem(result.reason);
-    }
-  }
+  const send = (): void => {
+    void sending.run(async () => {
+      const result = practice === undefined ? await window.otto.refinePlan(subject, part, text) : await practice.send(text);
+      if (result.ok) {
+        setText("");
+        setFolds([foldId], false);
+      }
+      return result;
+    });
+  };
 
   const status =
     refine.stage === "refining" ? (
@@ -73,7 +71,7 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
         {page ? "The new concepts come back for you to confirm." : tab ? "The proposal stays as it was until the refine is done." : "The plan above is the one from before."}
       </p>
     ) : refine.stage === "failed" ? (
-      <p className="refine-status refine-status-failed">
+      <p className="refine-status refine-status-failed" data-destination="refine">
         <WorkError>{refine.note ?? "The refine did not work out."}</WorkError>
         <span className="refine-status-actions">
           <WorkButton className="quiet small" working={retry.working} workingLabel="Refining again…" tick={false} onClick={() => void retry.run(() => window.otto.retryRefine(subject, part))}>
@@ -88,7 +86,7 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
 
   const body = (
     <div className="refine-body">
-      <p className="refine-ask">
+      <p className="refine-ask" data-destination="refine">
         <label className="field-label" htmlFor={`refine-text-${subject}-${part}`}>
           What should change?
         </label>
@@ -104,14 +102,14 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
       />
       {practice === undefined && <RefineFiles subject={subject} files={refine.files} />}
       <div className="refine-foot button-row">
-        <WorkButton className="primary" working={refining} workingLabel="Refining the plan…" failed={problem !== null || refine.stage === "failed"} disabled={nothing || why !== null} onClick={() => void send()}>
+        <WorkButton className="primary" working={refining} workingLabel="Refining the plan…" failed={problem !== null || refine.stage === "failed"} disabled={nothing || why !== null} onClick={send}>
           Refine
         </WorkButton>
         <p className="gate" role="status">
           {refining ? "" : (why ?? "")}
         </p>
       </div>
-      {problem !== null && <WorkError onRetry={() => void send()}>{problem}</WorkError>}
+      {problem !== null && <WorkError onRetry={send}>{problem}</WorkError>}
     </div>
   );
 
@@ -158,13 +156,13 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
 
 /** The files of the course a refine could read, each with a tick box. A file is given to the course in its Materials, which the button opens. */
 function RefineFiles({ subject, files }: { subject: string; files: readonly RefineFile[] }) {
-  const [, setPage] = useLibraryPage();
+  const open = useCourseLink(subject);
   return (
     <div className="refine-files">
       <p className="refine-ask">
         <span className="field-label">Files to read</span>
         <HelpTip label="About: Files to read" tip="The files of this course that no plan has read yet. This refine reads the ones you tick. A file that only fills gaps never decides what the course contains." />
-        <button type="button" className="quiet small" onClick={() => setPage({ kind: "course", code: subject, what: "materials" })}>
+        <button type="button" className="quiet small" onClick={() => open("materials", "files")}>
           Add files
         </button>
       </p>

@@ -100,6 +100,7 @@ export function itemScreen(db: StudyDb, entry: EntryRow, item: ItemRow): ItemScr
     asksFinalAnswer: asks,
     marksWork: marks,
     handIn: asks ? (item.content.handIn ?? null) : null,
+    answerExample: asks ? (item.content.answerExample ?? null) : null,
     // The plain box needs no description; one of the app's own boxes opens with what the problem gives it.
     answerEditor: asks && item.content.answerEditor != null && item.content.answerEditor.kind !== "text" ? item.content.answerEditor : null,
     showWork: marks ? (item.content.showWork ?? null) : null,

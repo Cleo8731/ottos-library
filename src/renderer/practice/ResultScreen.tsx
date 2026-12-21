@@ -8,6 +8,7 @@
 // answer key may be contested with one message and one live call (PD-28). A code box item shows the result of its tests (a hidden test by its
 // kind of case, never its input); after a failed test the second button is Try again, which opens the next problem on the same idea (PD-26).
 import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { PracticeConversationView } from "../../shared/practice-conversation.ts";
 import type { ImageView, ResultView } from "../../shared/practice-item.ts";
 import { Byline } from "../Byline.tsx";
@@ -152,7 +153,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
   const [pasted, setPasted] = useLasting(`${kept}/pasted`, "");
   const [choosing, setChoosing] = useState(false);
   /** The finding whose "Back to rung N" is being sent. */
-  const [going, setGoing] = useState<number | null>(null);
+  const [going, setGoing] = useLasting<number | null>(`${kept}/going`, null);
   /** The conversation being started: "own" for this result's, or the finding it is about. */
   const [starting, setStarting] = useLasting<"own" | number | null>(`${kept}/starting`, null);
   const [contesting, setContesting] = useLasting(`${kept}/contesting`, false);
@@ -162,7 +163,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
   const [contested, setContested] = useUntilSeen<string | null>(`${kept}/contested`, null);
   /** Hands a changed result to the page while this result is on it; one the user has left is read fresh when it is next opened. */
   const change = (next: ResultView): void => {
-    if (shown.current) onChange(next);
+    if (shown.current) flushSync(() => onChange(next));
   };
 
   // A call that an earlier opening of this result made can end with this opening on the page: the user left the result while the call
@@ -202,13 +203,14 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
     mine.current = true;
     setStarting(findingId ?? "own");
     const started = await window.otto.startPracticeConversation(result.attemptId, findingId);
-    setStarting(null);
     if (!started.ok) {
+      setStarting(null);
       setProblem({ at: findingId === null ? "own" : `find-${findingId}`, reason: started.reason });
       return;
     }
     // A conversation that started after the user left this result does not pull them to it: its row on the Practice page opens it.
-    if (shown.current) onConversation(started.view);
+    if (shown.current) flushSync(() => onConversation(started.view));
+    setStarting(null);
   }
 
   async function contest(): Promise<void> {
@@ -237,9 +239,9 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
     mine.current = true;
     setWriting(true);
     const next = await window.otto.writePracticeReference(result.attemptId);
-    setWriting(false);
     if (next.ok) change(next.result);
     else setProblem({ at: "reference", reason: next.reason });
+    setWriting(false);
   }
 
   // A pasted problem has no reference until one call writes it: it starts at once, because the user came here to read it.
@@ -250,18 +252,20 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
   }, [result.attemptId]);
 
   async function savePasted(): Promise<void> {
+    setProblem(null);
+    mine.current = true;
+    setWriting(true);
     const next = await window.otto.savePracticeResultStatement(result.attemptId, pasted);
     if (!next.ok) {
       setProblem({ at: "paste", reason: next.reason });
+      setWriting(false);
       return;
     }
     change(next.result);
-    mine.current = true;
-    setWriting(true);
     const written = await window.otto.writePracticeReference(result.attemptId);
-    setWriting(false);
     if (written.ok) change(written.result);
     else setProblem({ at: "paste", reason: written.reason });
+    setWriting(false);
   }
 
   async function choose(choice: "same" | "up"): Promise<void> {
@@ -288,8 +292,8 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
       return;
     }
     const next = await window.otto.getPracticeResult(result.attemptId);
-    setGoing(null);
     if (next.ok) change(next.result);
+    setGoing(null);
   }
 
   const tone = result.outcome === "pass" ? "good" : result.outcome === "nothing" ? "plain" : "bad";
@@ -500,7 +504,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
                   <div className="button-row">
                     <span className="muted">It is due for upkeep on the next study day.</span>
                     {w.canGoBack && w.findingId !== null && (
-                      <WorkButton className="quiet" working={going === w.findingId} workingLabel="Sending it back…" disabled={going !== null} onClick={() => void goBack(w.findingId as number)}>
+                      <WorkButton className="quiet" working={going === w.findingId} workingLabel="Sending it back…" failed={problem?.at === `back-${w.findingId}`} disabled={going !== null} onClick={() => void goBack(w.findingId as number)}>
                         {`Back to rung ${w.rung}`}
                       </WorkButton>
                     )}
@@ -647,7 +651,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
           )}
           {result.referenceState === "can_write" && (
             <>
-              <WorkButton className="quiet" working={writing} workingLabel="Writing the reference solution…" onClick={() => void writeReference()}>
+              <WorkButton className="quiet" working={writing} workingLabel="Writing the reference solution…" failed={problem?.at === "reference"} onClick={() => void writeReference()}>
                 Write the reference solution
               </WorkButton>
               {failure("reference", () => void writeReference())}
@@ -657,7 +661,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
             <div className="item-paste">
               <p className="muted">No statement was pasted for this problem, so there is nothing to write a reference from. Paste it to have the reference written.</p>
               <textarea rows={6} value={pasted} aria-label="The problem's statement" onChange={(e) => setPasted(e.target.value)} />
-              <WorkButton className="quiet" working={writing} workingLabel="Writing the reference solution…" disabled={pasted.trim() === ""} onClick={() => void savePasted()}>
+              <WorkButton className="quiet" working={writing} workingLabel="Writing the reference solution…" failed={problem?.at === "paste"} disabled={pasted.trim() === ""} onClick={() => void savePasted()}>
                 Save it and write the reference
               </WorkButton>
               {failure("paste", () => void savePasted())}

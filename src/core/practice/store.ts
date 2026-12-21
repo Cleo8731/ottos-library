@@ -386,12 +386,11 @@ const bankFromRaw = (r: RawBank): BankRow => ({
   brokenReason: r.broken_reason,
 });
 
-// Model calls use a short Library-wide key. The problem's skills and other
-// prerequisites are independent of each course's concept keys.
-export function bankOf(db: StudyDb, subject: string): BankRow[] {
-  const rows = db.prepare(`SELECT b.*, (
-      SELECT json_group_array(DISTINCT c.key) FROM practice_problem_notes n
-      JOIN plan_concepts c ON c.note_id = n.note_id AND c.status <> 'dropped'
+function bankRows(db: StudyDb, subject: string, columns: "b.*" | "b.id") {
+  // Start with the problem's few notes, then look each up by course and note id. Keep the course key order.
+  return db.prepare(`SELECT ${columns}, (
+      SELECT json_group_array(c.key ORDER BY c.key) FROM practice_problem_notes n
+      CROSS JOIN plan_concepts c ON c.note_id = n.note_id AND c.status <> 'dropped'
       WHERE n.problem_id = b.id AND c.subject_code = ?) AS skills
     FROM practice_bank b WHERE b.subject_code = ? OR b.id IN (
       SELECT p.problem_id FROM practice_problem_sources p JOIN practice_sources s ON s.id = p.source_id
@@ -399,7 +398,17 @@ export function bankOf(db: StudyDb, subject: string): BankRow[] {
       UNION SELECT problem_id FROM practice_available_problems WHERE subject_code = ?
       UNION SELECT p.problem_id FROM practice_problem_skills p JOIN practice_holds h ON h.entry_id = p.entry_id WHERE h.subject_code = ?
     ) ORDER BY b.id`).all(subject, subject, subject, subject, subject);
-  return (rows as unknown as RawBank[]).map(bankFromRaw);
+}
+
+// Model calls use a short Library-wide key. The problem's skills and other
+// prerequisites are independent of each course's concept keys.
+export function bankOf(db: StudyDb, subject: string): BankRow[] {
+  return (bankRows(db, subject, "b.*") as unknown as RawBank[]).map(bankFromRaw);
+}
+
+/** The same problems in the course, without reading statements, solutions or file references. */
+export function bankSkills(db: StudyDb, subject: string): Map<number, string[]> {
+  return new Map(bankRows(db, subject, "b.id").map((r) => [Number(r.id), JSON.parse(String(r.skills)) as string[]]));
 }
 
 export function freeProblemKey(db: StudyDb, wanted: string): string {
@@ -452,11 +461,17 @@ export function problemId(db: StudyDb, spec: { bank: string | null; url: string 
   return row ? Number(row.id) : null;
 }
 
+/** Prepare the permission check once when choosing problems for a list of skills. */
+export function problemAccess(db: StudyDb) {
+  const check = db.prepare(`SELECT 1 FROM practice_available_problems WHERE problem_id = ? AND subject_code IN
+      (SELECT subject_code FROM practice_placements WHERE entry_id = ? AND active
+       UNION SELECT subject_code FROM practice_entries WHERE id = ?)`);
+  return (entry: EntryRow, id: number): boolean => !!check.get(id, entry.id, entry.id);
+}
+
 /** A tick in any active course holding the skill makes the source available. */
 export function problemAllowed(db: StudyDb, entry: EntryRow, id: number): boolean {
-  return !!db.prepare(`SELECT 1 FROM practice_available_problems WHERE problem_id = ? AND subject_code IN
-      (SELECT subject_code FROM practice_placements WHERE entry_id = ? AND active
-       UNION SELECT subject_code FROM practice_entries WHERE id = ?)`).get(id, entry.id, entry.id);
+  return problemAccess(db)(entry, id);
 }
 
 export function bankRowOf(db: StudyDb, subject: string, spec: { bank: string | null; url: string | null }, itemUrl: string | null): BankRow | null {
@@ -747,6 +762,20 @@ export interface RungRow {
   callId: number | null;
 }
 
+/** All the ladders as rungsOf shows them, with one read of the active courses' targets. */
+export function activeLadders(db: StudyDb): Map<number, RungRow[]> {
+  const rows = db.prepare(`SELECT entry_id, number, kind, items, call_id FROM practice_rungs
+    LEFT JOIN practice_tops USING(entry_id) WHERE COALESCE(active, 1) AND number <= COALESCE(top, number)
+    ORDER BY entry_id, number`).all() as { entry_id: number; number: number; kind: RungRow["kind"]; items: string; call_id: number | null }[];
+  const byEntry = new Map<number, RungRow[]>();
+  for (const r of rows) {
+    const list = byEntry.get(r.entry_id) ?? [];
+    list.push({ entryId: r.entry_id, number: r.number, kind: r.kind, items: JSON.parse(r.items) as RungRow["items"], callId: r.call_id });
+    byEntry.set(r.entry_id, list);
+  }
+  return byEntry;
+}
+
 export function rungsOf(db: StudyDb, entryId: number): RungRow[] {
   const demand = db.prepare("SELECT top, active FROM practice_tops WHERE entry_id = ?").get(entryId);
   if (demand?.active === 0) return [];
@@ -890,8 +919,7 @@ export function skillOpening(db: StudyDb, only?: string): (subject: string, note
  * The notes of a course's concepts a problem may ask the user to use: a skill's (an Apply concept's) once it has opened, any other
  * concept's once it is started.
  */
-export function readyNotes(db: StudyDb, subject: string): Set<string> {
+export function readyNotes(db: StudyDb, subject: string, concepts: Pick<CourseConcept, "noteId" | "depth">[] = courseConcepts(db, subject), opening = skillOpening(db)): Set<string> {
   const started = startedNotes(db);
-  const opening = skillOpening(db);
-  return new Set(courseConcepts(db, subject).filter((c) => (c.depth === "Apply" ? opening(subject, c.noteId) !== null : started.has(c.noteId))).map((c) => c.noteId));
+  return new Set(concepts.filter((c) => (c.depth === "Apply" ? opening(subject, c.noteId) !== null : started.has(c.noteId))).map((c) => c.noteId));
 }

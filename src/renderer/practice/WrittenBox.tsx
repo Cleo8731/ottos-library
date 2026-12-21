@@ -243,9 +243,12 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
       return;
     }
     const result = how === "submit" ? await window.otto.submitPracticeAnswer(id) : await window.otto.retryPracticeJudge(id, how);
+    if (result.ok) {
+      answerJudged(id, result.attemptId);
+      return;
+    }
     setBusy(false);
-    if (result.ok) answerJudged(id, result.attemptId);
-    else if (result.saved) setStuckJudge(result.reason);
+    if (result.saved) setStuckJudge(result.reason);
     else setProblem({ reason: result.reason, how: "submit" });
   }
 
@@ -371,7 +374,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
         )
       ) : boxed ? (
         <>
-          <AnswerBox key={boxMade} editor={editor} record={record} onChange={setRecord} disabled={busy} onSubmitKey={submitByKey} first={boxFirst} formula={boxFormula} focusOnMade={boxMade > 0} />
+          <AnswerBox key={boxMade} editor={editor} record={record} answerExample={item.answerExample} onChange={setRecord} disabled={busy} onSubmitKey={submitByKey} first={boxFirst} formula={boxFormula} focusOnMade={boxMade > 0} />
           {boxPreview && (
             <div className="work-preview lesson-prose" aria-label="Your final answer, with its formulas drawn">
               <FormulaText text={final} />
@@ -389,6 +392,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
         className="written item-final-box"
         rows={Math.min(8, Math.max(2, final.split("\n").length + 1))}
         value={final}
+        placeholder={item.answerExample ?? undefined}
         aria-label="Your final answer"
         autoComplete="off"
         spellCheck={false}

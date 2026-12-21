@@ -40,6 +40,7 @@ function registries(down: string[] = []): FakeNetwork {
     "https://pypi.org/pypi/sympy/json": pypi("sympy", "1.14.0", 6_300_000),
     "https://pypi.org/pypi/numpy/json": pypi("numpy", "2.5.5", 15_700_000),
     "https://pypi.org/pypi/scipy/json": pypi("scipy", "1.16.0", 35_000_000),
+    "https://pypi.org/pypi/pandas/json": pypi("pandas", "2.3.0", 12_000_000),
     "https://pypi.org/pypi/sympyy/json": notFound,
     [hubUrl("3.99-slim")]: notFound,
     [hubUrl("24-slim", "node")]: hubTag(81_000_000),
@@ -638,6 +639,23 @@ test("a requested library PyPI does not have is dropped quietly; one that could 
     const rows = requestsOf(r.f.study.db, "cd", ["asked", "ready", "not_found"]);
     assert.deepEqual(rows.map((q) => [q.name, q.status]), [["sympyy", "not_found"], ["scipy", "asked"]]);
     assert.equal(subjectTools(r.f.study.db, r.finder, "cd").requests.length, 0, "nothing to show for either");
+  } finally {
+    await end(r);
+  }
+});
+
+test("Confirm all adds the shown libraries in order so a later build keeps the first addition", async () => {
+  const r = await rig();
+  try {
+    const { ask } = await writerTools(r);
+    for (const name of ["scipy", "pandas"]) await ask.run({ language: "python", name, why: "Checks the data." });
+    await r.finder.idle();
+    const view = () => subjectTools(r.f.study.db, r.finder, "cd");
+    const ids = view().requests.map((q) => q.id);
+    assert.equal(ids.length, 2);
+    assert.deepEqual(await r.finder.confirmLibraries("cd", ids), { ok: true });
+    assert.deepEqual(view().requests, []);
+    assert.deepEqual(view().containers[0]?.libraries.map((l) => l.name).sort(), ["numpy", "pandas", "scipy", "sympy"]);
   } finally {
     await end(r);
   }

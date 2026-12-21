@@ -313,6 +313,21 @@ test("a pause holds a note that was asked for, and the reader's view says so", a
   }
 });
 
+test("Try all again releases every failed writer as asked and leaves unrelated shells alone", async () => {
+  const f = await fixture(big(25), options);
+  try {
+    await approved(f);
+    for (const key of ["c16", "c21"]) setConceptState(f.study.db, "cd", key, { status: "failed", problem: "Stopped", attempts: 2 }, f.now.value);
+    f.librarian.retryFailedNotes("cd");
+    const retried = conceptRows(f.study.db, "cd").filter((r) => r.asked);
+    assert.deepEqual(retried.map((r) => [r.key, r.attempts, r.problem]), [["c16", 0, null], ["c21", 0, null]]);
+    await f.librarian.idle();
+    assert.deepEqual(conceptRows(f.study.db, "cd").slice(20, 22).map((r) => r.status), ["done", "shell"]);
+  } finally {
+    f.dispose();
+  }
+});
+
 test("a note not written yet names the note that could not be written which it waits on, however far down", async () => {
   const f = await fixture(big(25), options);
   try {
@@ -325,6 +340,10 @@ test("a note not written yet names the note that could not be written which it w
     assert.deepEqual(failedFirst("cd-22"), ["cd-21"]);
     assert.deepEqual(failedFirst("cd-24"), ["cd-21"], "two notes down the chain");
     assert.deepEqual(failedFirst("cd-20"), []);
+    f.librarian.retryPrerequisites("cd", "c24");
+    assert.deepEqual(failedFirst("cd-24"), []);
+    assert.equal(conceptRows(f.study.db, "cd").find((c) => c.key === "c21")?.asked, true);
+    await f.librarian.idle();
   } finally {
     f.dispose();
   }

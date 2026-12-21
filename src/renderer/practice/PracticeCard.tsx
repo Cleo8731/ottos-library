@@ -16,6 +16,7 @@ import { useApplyFirst } from "../applying.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { PracticeLadders } from "./PracticeLadders.tsx";
+import { useCourseLink } from "../courses/course-links.ts";
 import { PracticeSetup } from "./PracticeSetup.tsx";
 import { PracticeYes } from "./PracticeYes.tsx";
 import "./practice.css";
@@ -23,9 +24,10 @@ import "./practice.css";
 /** `inWindow`: the part stands in the Practice settings window, which points to the course's page for a plan that waits. */
 export function PracticeCard({ practice, inWindow = false, courseName }: { practice: SubjectPracticeView; inWindow?: boolean; courseName?: string }) {
   const { stage, subject, settings } = practice;
+  const open = useCourseLink(subject);
   const setUp = useWork(`practice-set-up/${subject}`);
   const applyFirst = useApplyFirst();
-  const start = (): void => applyFirst(() => void setUp.run(() => window.otto.setUpPractice(subject)));
+  const start = (): void => void setUp.run(() => window.otto.setUpPractice(subject), applyFirst);
   if (stage === "idle") return null;
   if (stage === "ready" && practice.yes !== null && !inWindow) return <PracticeYes subject={subject} practice={practice} yes={practice.yes} />;
   // The settings are a form to send while Practice is not set up, and a thing to change once it is.
@@ -43,12 +45,19 @@ export function PracticeCard({ practice, inWindow = false, courseName }: { pract
       )}
       {stage === "none" && <p>This course has no concept at Apply depth, so it has no Practice.</p>}
       {stage === "off" && <p>Practice is off for this course.</p>}
-      {stage === "ready" && <p>Please confirm the Practice plan on this course's page in the Library.</p>}
+      {stage === "ready" && (
+        <section className="goal-banner">
+          <p className="goal-banner-question">Please confirm the Practice plan</p>
+          <div className="goal-banner-actions">
+            <button type="button" className="quiet" onClick={() => open("practice", "skills")}>Open</button>
+          </div>
+        </section>
+      )}
       {stage === "approved" && <Counts practice={practice} />}
       {stage === "failed" && (
-        <div className="practice-state" role="group" aria-label="The Practice plan did not work out">
+        <div className="practice-state" data-destination="practice" role="group" aria-label="The Practice plan did not work out">
           <p className="problem">{practice.note ?? "The Practice plan did not work out."}</p>
-          <WorkButton className="quiet small" working={setUp.working} workingLabel="Planning Practice…" failed={setUp.error !== null} doneLabel="Started" onClick={start}>
+          <WorkButton className="quiet small" working={setUp.working} workingLabel="Planning Practice…" failed={setUp.failed} doneLabel="Started" onClick={start}>
             Try again
           </WorkButton>
           {setUp.error !== null && <WorkError onRetry={start}>{setUp.error}</WorkError>}
@@ -57,7 +66,7 @@ export function PracticeCard({ practice, inWindow = false, courseName }: { pract
       {changed && (
         <div className="practice-state" role="status">
           <p>The plan was made before these settings changed.</p>
-          <WorkButton className="quiet small" working={setUp.working} workingLabel="Planning Practice…" failed={setUp.error !== null} doneLabel="Started" onClick={start}>
+          <WorkButton className="quiet small" working={setUp.working} workingLabel="Planning Practice…" failed={setUp.failed} doneLabel="Started" onClick={start}>
             Plan Practice again
           </WorkButton>
           {setUp.error !== null && <WorkError onRetry={start}>{setUp.error}</WorkError>}
@@ -67,13 +76,13 @@ export function PracticeCard({ practice, inWindow = false, courseName }: { pract
       {form && (
         <>
           {/* The form's end: the button that steps aside, then the one that goes on, at the right (styles.css, .action-row). */}
-          <div className="action-row practice-send">
+          <div className="action-row practice-send" data-destination="practice">
             {stage === "offer" && (
               <button type="button" className="quiet" disabled={setUp.working} onClick={() => void window.otto.setPracticeWanted(subject, false)}>
                 No thanks
               </button>
             )}
-            <WorkButton className="primary" working={setUp.working} workingLabel="Planning Practice…" failed={setUp.error !== null} doneLabel="Started" onClick={start}>
+            <WorkButton className="primary" working={setUp.working} workingLabel="Planning Practice…" failed={setUp.failed} doneLabel="Started" onClick={start}>
               Set up Practice
             </WorkButton>
             <HelpTip

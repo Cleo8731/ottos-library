@@ -80,13 +80,14 @@ interface AsksProps {
   onLookAgain: () => void;
   /** Where the user chooses a job's model, as the page that asks names the place: the part beside it, or a place in Settings. */
   modelsWhere?: string;
+  onOpenModels?: (tool: ToolProvider) => void;
 }
 
 /**
  * What the user has to do for ChatGPT and Gemini, for each of the two a job is set to: sign the tool in, install it, or choose
  * another model where the sign-in's plan leaves one out. Claude's ask is the sign-in card, which the part below adds.
  */
-export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models by job" }: AsksProps): ReactElement | null {
+export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models by job", onOpenModels }: AsksProps): ReactElement | null {
   const asks: ReactElement[] = [];
   for (const tool of TOOLS) {
     const info = tools[tool];
@@ -119,6 +120,11 @@ export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models 
             <TriangleAlert {...ICON} size={15} className="banner-mark" />
             Your {PROVIDER_LABEL[tool]} sign-in doesn't offer {listOf(info.notOffered)}. A job set to {info.notOffered.length === 1 ? "it" : "one of them"} can't run. Please choose another model for it in {modelsWhere}.
           </p>
+          {onOpenModels && (
+            <div className="goal-banner-actions">
+              <button type="button" className="quiet" onClick={() => onOpenModels(tool)}>Open</button>
+            </div>
+          )}
         </section>,
       );
     }

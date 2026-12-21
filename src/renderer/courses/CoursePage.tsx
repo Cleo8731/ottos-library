@@ -7,6 +7,7 @@ import type { DockerStatus } from "../../shared/checking.ts";
 import type { MoreCourse, SubjectCourse } from "../../shared/courses.ts";
 import type { SubjectToolsView } from "../../shared/finder.ts";
 import type { SubjectPracticeView } from "../../shared/practice.ts";
+import { useDestination } from "../banner-target.ts";
 import { MaterialsPage } from "../materials/MaterialsPage.tsx";
 import { PracticeCard } from "../practice/PracticeCard.tsx";
 import { TimetablePage } from "../timetable/TimetablePage.tsx";
@@ -22,8 +23,6 @@ interface Props {
   tools: SubjectToolsView | null;
   docker: DockerStatus | null;
   practice: SubjectPracticeView | null;
-  /** For the course's Materials: the saved source whose row the page opens on, when a note's source line led here. */
-  mark?: string | null;
   /** The page has nothing left to show: the Library shows its two sides again, with this course's row open. */
   onDone: () => void;
 }
@@ -41,21 +40,22 @@ function hasContent(course: SubjectCourse, what: CoursePageKind, tools: SubjectT
   return writing;
 }
 
-export function CoursePage({ course, what, tools, docker, practice, mark = null, onDone }: Props) {
+export function CoursePage({ course, what, tools, docker, practice, onDone }: Props) {
+  const root = useDestination<HTMLElement>(`${what}/${course.code}`);
   const shows = hasContent(course, what, tools, practice);
   useEffect(() => {
     if (!shows) onDone();
   }, [shows, onDone]);
   if (!shows) return null;
   return (
-    <article className={`lib-page-column course-page${keepsTabsInView(course, what, practice) ? " plan-page" : ""}${what === "materials" ? " materials-page" : ""}`} data-drop-course={course.code}>
+    <article ref={what === "materials" || what === "timetable" ? undefined : root} className={`lib-page-column course-page${keepsTabsInView(course, what, practice) ? " plan-page" : ""}${what === "materials" ? " materials-page" : ""}`} data-drop-course={course.code}>
       <h1>{pageTitle(course, what, practice)}</h1>
       {what === "plan" && <PlanPage course={course} />}
       {what === "more" && course.more !== null && <MorePages course={course} more={course.more} />}
       {what === "tools" && tools !== null && <ToolsCard tools={tools} docker={docker} />}
       {what === "practice" && practice !== null && <PracticeCard practice={practice} />}
       {what === "refine" && <RefineArea subject={course.code} part="course" refine={course.refine} page />}
-      {what === "materials" && <MaterialsPage subject={course.code} mark={mark} />}
+      {what === "materials" && <MaterialsPage subject={course.code} />}
       {what === "timetable" && <TimetablePage subject={course.code} />}
     </article>
   );
@@ -101,7 +101,7 @@ function PlanPage({ course }: { course: SubjectCourse }) {
     return (
       <>
         <h2 className="course-page-what">Planning stopped</h2>
-        <p className="problem">{course.note ?? "The plan did not work out."}</p>
+        <p className="problem" data-destination="plan-failure">{course.note ?? "The plan did not work out."}</p>
         <div className="button-row">
           <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} onClick={() => void planAgain.run(() => window.otto.planAgain(course.code))}>
             Plan again
@@ -165,7 +165,7 @@ function MorePages({ course, more, underPlan = false }: { course: SubjectCourse;
       <h2 className="course-page-what">{refined ? "Your refine" : `New pages: ${names === "" ? "waiting" : names}`}</h2>
       {more.stage === "failed" ? (
         <>
-          <p className="problem">{more.note ?? (refined ? "The refine could not be planned." : "The new pages could not be planned.")}</p>
+          <p className="problem" data-destination="plan-failure">{more.note ?? (refined ? "The refine could not be planned." : "The new pages could not be planned.")}</p>
           <div className="button-row">
             <WorkButton className="quiet small" working={planAgain.working} workingLabel="Planning again…" tick={false} onClick={() => void planAgain.run(() => window.otto.planAgain(course.code, "more"))}>
               Plan again

@@ -5,6 +5,7 @@
 // yes, its checking tools, its Practice plan, Refine the plan) and the form that adds a course open across the page too. Each of
 // these is a place in the app's list of places (nav.ts), so the title strip's back button leads out of it. What is open is kept by
 // the app (library-state.ts), so leaving the Library and coming back shows the same thing.
+import { readForWork, WorkView } from "../lasting.ts";
 import { PanelLeft, PanelRight, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CoursesView } from "../../shared/courses.ts";
@@ -12,6 +13,7 @@ import type { ToolsView } from "../../shared/finder.ts";
 import type { LibraryGraph } from "../../shared/notes.ts";
 import type { PracticeView } from "../../shared/practice.ts";
 import { AddCourse } from "../courses/AddCourse.tsx";
+import { pointAt, scrollRow } from "../banner-target.ts";
 import type { CoursePageKind } from "../courses/course-needs.ts";
 import { CoursePage } from "../courses/CoursePage.tsx";
 import { ReadingCourse, sourceCourse } from "../evidence/source-facts.ts";
@@ -54,9 +56,7 @@ function showRow(selector: string): void {
     const row = document.querySelector(`.lib-tree ${selector}`);
     const list = row?.closest(".lib-tree-scroll");
     if (row == null || list == null) return;
-    const r = row.getBoundingClientRect();
-    const l = list.getBoundingClientRect();
-    if (r.top < l.top || r.bottom > l.bottom) row.scrollIntoView({ block: "center", behavior: "smooth" });
+    scrollRow(row, list);
   });
 }
 
@@ -100,7 +100,7 @@ export function LibraryScreen({ onCourseSettings }: Props) {
     const loadCourses = (): void => {
       const asked = ++latest;
       const since = tickClock();
-      void Promise.all([window.otto.getCourses(), window.otto.getTools(), loadPractice()]).then(([c, t, p]) => {
+      void Promise.all([readForWork(window.otto.getCourses()), window.otto.getTools(), loadPractice()]).then(([c, t, p]) => {
         if (asked !== latest) return;
         setTools(t);
         setPractice(p);
@@ -235,7 +235,8 @@ export function LibraryScreen({ onCourseSettings }: Props) {
     const code = sourceCourse(available, noteId, followed?.code);
     if (code === null) return;
     setAt({ kind: "course", code });
-    setPage({ kind: "course", code, what: "materials", mark: sourceId });
+    pointAt(`materials/${code}`, "source", sourceId);
+    setPage({ kind: "course", code, what: "materials" });
   };
   // A search result names the place the note would open in: in the course the user is in when that course holds it.
   const wherePlace = (id: string): string => {
@@ -367,18 +368,19 @@ export function LibraryScreen({ onCourseSettings }: Props) {
         ) : page.kind === "course" ? (
           <KeptScroll place={`library/page/${page.code}/${page.what}`} className="library-body lib-page" key={`${page.code}/${page.what}`}>
             {openCourse !== null && (
-              <CoursePage
-                course={openCourse}
-                what={page.what}
-                tools={tools?.subjects.find((t) => t.subject === page.code) ?? null}
-                docker={tools?.docker ?? null}
-                practice={practice?.subjects.find((p) => p.subject === page.code) ?? null}
-                mark={page.mark ?? null}
-                onDone={() => {
-                  setAt({ kind: "course", code: page.code });
-                  backToSplit();
-                }}
-              />
+              <WorkView value={courses}>
+                <CoursePage
+                  course={openCourse}
+                  what={page.what}
+                  tools={tools?.subjects.find((t) => t.subject === page.code) ?? null}
+                  docker={tools?.docker ?? null}
+                  practice={practice?.subjects.find((p) => p.subject === page.code) ?? null}
+                  onDone={() => {
+                    setAt({ kind: "course", code: page.code });
+                    backToSplit();
+                  }}
+                />
+              </WorkView>
             )}
           </KeptScroll>
         ) : nothing ? (
@@ -407,23 +409,26 @@ export function LibraryScreen({ onCourseSettings }: Props) {
               style={{ "--lib-left": (dragged ?? layout.left) === null ? "50%" : `${dragged ?? layout.left}px` } as React.CSSProperties}
             >
               {layout.courses && (
-                <Outline
-                  courses={courses}
-                  outline={outline}
-                  tools={tools}
-                  practice={practice}
-                  at={at}
-                  chosen={chosen}
-                  dotOf={dotOf}
-                  onAt={showAt}
-                  onSection={(code, region, opened) => (opened ? graph.current?.showRegion("section", region) : graph.current?.showRegion("course", code))}
-                  onNote={pressNote}
-                  onOpenNote={openNote}
-                  onOpenWindow={openWindow}
-                  onPage={showPage}
-                  onCourseSettings={onCourseSettings}
-                  onAdd={() => setPage({ kind: "add" })}
-                />
+                // The course side's buttons (a retry on a course's banner) stay at work until the courses read after the press are drawn.
+                <WorkView value={courses}>
+                  <Outline
+                    courses={courses}
+                    outline={outline}
+                    tools={tools}
+                    practice={practice}
+                    at={at}
+                    chosen={chosen}
+                    dotOf={dotOf}
+                    onAt={showAt}
+                    onSection={(code, region, opened) => (opened ? graph.current?.showRegion("section", region) : graph.current?.showRegion("course", code))}
+                    onNote={pressNote}
+                    onOpenNote={openNote}
+                    onOpenWindow={openWindow}
+                    onPage={showPage}
+                    onCourseSettings={onCourseSettings}
+                    onAdd={() => setPage({ kind: "add" })}
+                  />
+                </WorkView>
               )}
               {both && <Divider split={split} left={layout.left} onDrag={setDragged} />}
               {layout.graph && (

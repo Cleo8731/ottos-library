@@ -14,14 +14,13 @@ import type { ItemSpec } from "../../shared/practice.ts";
 import { plannedSections } from "../librarian/sections.ts";
 import { filterSectionKey, sourceLine, type GoalGroup, type HomePractice, type PracticeHeld, type PracticeList, type PracticePageOptions, type PracticePageView, type PracticeRow, type PracticeSort, type PracticeWaitingSection, type RowState } from "../../shared/practice-lists.ts";
 import { entryConceptKeys, nearestGoal } from "./goal-scope.ts";
-import { waitingItem, writeFailures, type ItemRow } from "./items.ts";
+import { writeFailures, type ItemRow } from "./items.ts";
 import { topRung, type ItemPlan } from "./ladder.ts";
-import { nextPlanOf, waitsForSkill } from "./partners.ts";
+import { nextPlanOf, partnerChecks, waitsForSkill } from "./partners.ts";
 import { EFFECTIVE_COUNTED_AS } from "./regrades.ts";
-import { openConversationOfEntry } from "./conversation-records.ts";
 import { savedConversation } from "./conversation.ts";
-import { isListed, syncNew } from "./rules.ts";
-import { allEntries, courseNames, entriesOf, entryById, reached, hostOf, sectionRun, sectionRuns, sourcesOf, workByKey, type EntryRow, type RungRow, type SectionRun } from "./store.ts";
+import { isListed, syncedEntries } from "./rules.ts";
+import { activeLadders, courseNames, entryById, reached, hostOf, sectionRun, sectionRuns, sourcesOf, workByKey, type EntryRow, type PracticeWork, type SectionRun } from "./store.ts";
 import { entryTarget, loadTargetContext } from "./targets.ts";
 import { currentPracticeFit } from "./theta.ts";
 import { nextUpkeepDay, recallOnDay } from "./upkeep.ts";
@@ -128,41 +127,43 @@ function shownBy(options: Pick<PracticePageOptions, "subjects" | "sections">): S
 
 /** A subject's sections that have Practice entries, in the course plan's order, each with its chapter; a section no plan lists comes last. */
 function filterSections(db: StudyDb, subject: string): { title: string; chapter: string | null }[] {
-  const used = new Set(entriesOf(db, subject).filter((e) => e.kind !== "rehearsal").map((e) => e.section ?? ""));
+  // The filter includes inactive placements too. Read just their section names in entriesOf order.
+  const rows = db.prepare(`SELECT CASE WHEN h.key IS NULL THEN e.section ELSE h.section END AS section
+    FROM practice_entries e LEFT JOIN practice_holds h ON h.entry_id = e.id
+    WHERE COALESCE(h.subject_code, e.subject_code) = ? AND e.kind <> 'rehearsal'
+    ORDER BY COALESCE(h.position, e.position), e.id`).all(subject) as { section: string | null }[];
+  const used = new Set(rows.map((r) => r.section ?? ""));
   const planned = plannedSections(db, subject).filter((s) => used.has(s.title));
   const known = new Set(planned.map((s) => s.title));
   return [...planned, ...[...used].filter((t) => t !== "" && !known.has(t)).map((title) => ({ title, chapter: null }))];
 }
 
 /** The entries with their rows, scores and tiers, for a study day; the entries the filter leaves out are not read. */
-function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepared[] } {
+function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepared[]; all: PracticeWork[] } {
   const { db } = deps;
   const clock = deps.clock ?? systemClock;
   const today = studyDayOf(clock());
-  syncNew({ db, clock });
-  const entries = allEntries(db).flatMap((e) => {
+  const { entries: all } = syncedEntries({ db, clock });
+  const entries = all.flatMap((e) => {
     const visible = e.courses.filter((c) => shown(c.subject, c.section));
     // The shown course that needs the skill highest; a course with no target needs the whole ladder.
     const course = visible.sort((a, b) => (b.target ?? Infinity) - (a.target ?? Infinity) || 0)[0];
     return course && isListed(e) ? [{ ...course, courses: e.courses, visible }] : [];
   });
-  if (entries.length === 0) return { today, items: [] };
+  if (entries.length === 0) return { today, items: [], all };
 
   const targets = loadTargetContext(db, today, entries);
   const theta = currentPracticeFit(db, today, clock).theta;
   const names = new Map((learnerContext(db)?.subjects ?? []).map((s) => [s.code, s.name]));
-  const rungsBy = new Map<number, RungRow[]>();
-  for (const r of db.prepare("SELECT entry_id, number, kind, items, call_id FROM practice_rungs LEFT JOIN practice_tops USING(entry_id) WHERE number <= COALESCE(top, number) ORDER BY entry_id, number").all() as { entry_id: number; number: number; kind: RungRow["kind"]; items: string; call_id: number | null }[]) {
-    const list = rungsBy.get(r.entry_id) ?? [];
-    list.push({ entryId: r.entry_id, number: r.number, kind: r.kind, items: JSON.parse(r.items) as RungRow["items"], callId: r.call_id });
-    rungsBy.set(r.entry_id, list);
+  const rungsBy = activeLadders(db);
+  const checks = partnerChecks(db);
+  // The row only needs the waiting item's content. Keep the latest non-spare as waitingItem does.
+  const waitingBy = new Map<number, string>();
+  for (const item of db.prepare("SELECT entry_id, content FROM practice_items WHERE spare = 0 AND state IN ('written', 'served', 'started') ORDER BY id").all()) {
+    waitingBy.set(Number(item.entry_id), String(item.content));
   }
-  // Only the waiting items are read for every entry (a long history of items is not); an entry with none reads its own items below.
-  const waitingBy = new Map<number, ItemRow>();
-  for (const e of entries) {
-    const waiting = waitingItem(db, e.id);
-    if (waiting !== null) waitingBy.set(e.id, waiting);
-  }
+  const conversations = new Set(db.prepare(`SELECT c.entry_id FROM practice_conversations c JOIN review_sessions s ON s.id = c.session_id
+    WHERE s.mode = 'practice' AND s.step <> 'ended' AND c.ended_at IS NULL`).all().map((c) => Number(c.entry_id)));
   const attemptsBy = new Map<number, { day: string; counted: string; at: string }[]>();
   for (const a of db.prepare(`SELECT a.entry_id AS entry_id, a.study_day AS study_day, ${EFFECTIVE_COUNTED_AS} AS counted_as, a.finished_at AS finished_at FROM practice_attempts a ORDER BY a.id`).all() as { entry_id: number; study_day: string; counted_as: string; finished_at: string }[]) {
     const list = attemptsBy.get(a.entry_id) ?? [];
@@ -185,16 +186,17 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
   for (const entry of entries) {
     const subject = entry.subject ?? "";
     const rungs = rungsBy.get(entry.id) ?? [];
-    const waiting = waitingBy.get(entry.id) ?? null;
+    const content = waitingBy.get(entry.id);
+    const waiting = content === undefined ? null : JSON.parse(content) as ItemRow["content"];
     const attempts = attemptsBy.get(entry.id) ?? [];
     const failure = failures.get(entry.id) ?? null;
 
     // Where the next item is done: the waiting item, or the place on the ladder it will be written for.
-    let workspace: ItemSpec["workspace"] | null = waiting?.content.workspace ?? null;
-    let url: string | null = waiting?.content.url ?? null;
+    let workspace: ItemSpec["workspace"] | null = waiting?.workspace ?? null;
+    let url: string | null = waiting?.url ?? null;
     let plan: ItemPlan | null = null;
     if (workspace === null && rungs.length > 0) {
-      plan = nextPlanOf(db, entry);
+      plan = nextPlanOf(db, entry, undefined, rungs, checks);
       if (plan !== null) {
         workspace = plan.spec.workspace;
         url = plan.spec.origin === "outside" ? plan.spec.url : null;
@@ -202,15 +204,17 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
     }
     let state: RowState = "ready";
     let note: string | null = null;
+    let ladderFailed = false;
     if (rungs.length === 0 || entry.phase === "climbing" && entry.rung > rungs.length) {
       const run = entry.section === null ? null : sectionRun(db, subject, entry.section);
       state = run?.status === "planning" ? "ladder_planning" : run !== null && sectionHeld(run, now) ? "ladder_paused" : "no_ladder";
       note = run === null || run.status === "planned" ? null : run.note;
+      ladderFailed = run?.status === "failed";
     } else if (waiting === null) {
-      const talking = openConversationOfEntry(db, entry.id);
-      const needs = talking === null ? waitsForSkill(db, entry, plan) : null;
+      const talking = conversations.has(entry.id);
+      const needs = talking ? null : waitsForSkill(db, entry, plan, rungs, checks);
       state =
-        talking !== null ? "in_conversation" : needs !== null ? "waiting_for_skill" : failure !== null ? "write_failed" : writerHeld && deps.writer?.isWriting(entry.id) !== true ? "paused" : "being_written";
+        talking ? "in_conversation" : needs !== null ? "waiting_for_skill" : failure !== null ? "write_failed" : writerHeld && deps.writer?.isWriting(entry.id) !== true ? "paused" : "being_written";
       note = needs ?? failure?.message ?? null;
     }
 
@@ -259,13 +263,14 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
       rungCount: topRung(rungs),
       target: entry.target,
       where: workspace === null ? null : whereText(workspace, url, siteName(subject)),
-      minutes: waiting?.content.minutes ?? null,
+      minutes: waiting?.minutes ?? null,
       state,
       note,
+      ...(ladderFailed ? { ladderFailed } : {}),
       dueOn,
       lastDay,
       ...(doneHere ? { inProgressFor: courseNames({ ...entry, courses: entry.courses.filter((c) => !reached(c)) }, names) } : {}),
-      ...(waiting?.content.source == null ? {} : { from: sourceLine(waiting.content.source) }),
+      ...(waiting?.source == null ? {} : { from: sourceLine(waiting.source) }),
     };
     items.push({
       entry,
@@ -278,7 +283,7 @@ function prepare(deps: ListsDeps, shown: Shown): { today: string; items: Prepare
       joinedAt: joinedAt(entry.noteId === null ? undefined : startedAt.get(entry.noteId), entry.joinedNewDay),
     });
   }
-  return { today, items };
+  return { today, items, all };
 }
 
 // ---- Tiers and sorts ----------------------------------------------------------------------------------------------
@@ -315,14 +320,14 @@ function tiers(items: readonly Prepared[], compare: Compare): PracticeList {
 export function practicePage(deps: ListsDeps, options: PracticePageOptions): PracticePageView {
   const { db } = deps;
   const shown = shownBy(options);
-  const { today, items } = prepare(deps, shown);
+  const { today, items, all } = prepare(deps, shown);
   const compare = comparator(options.sort);
   const due = items.filter((p) => p.entry.phase === "mastered" && p.row.dueOn !== null && p.row.dueOn <= today);
   const mastered = items
     .filter((p) => p.row.phase === "mastered")
     .map((p) => p.row)
     .sort((a, b) => (a.dueOn ?? "9999-12-31").localeCompare(b.dueOn ?? "9999-12-31") || a.title.localeCompare(b.title));
-  const withEntries = new Set(allEntries(db).flatMap((e) => e.courses.map((c) => c.subject)));
+  const withEntries = new Set(all.flatMap((e) => e.courses.map((c) => c.subject)));
   return {
     today,
     sort: options.sort,
@@ -332,7 +337,7 @@ export function practicePage(deps: ListsDeps, options: PracticePageOptions): Pra
     due: tiers(due, compare),
     fresh: tiers(items.filter((p) => p.entry.phase === "new"), byNew),
     mastered,
-    waiting: waitingSections(db, shown, today),
+    waiting: waitingSections(db, shown, today, all),
     held: heldSummary(deps, items, shown),
     saved: savedConversation(db),
   };
@@ -342,11 +347,10 @@ export function practicePage(deps: ListsDeps, options: PracticePageOptions): Pra
  * The entries of the Practice plans that have not joined New (`prepare` has just joined every one that may), grouped by section in
  * teaching order, for the subjects shown. A capstone names the skills it still waits for.
  */
-function waitingSections(db: StudyDb, shown: Shown, today: string): PracticeWaitingSection[] {
+function waitingSections(db: StudyDb, shown: Shown, today: string, all: PracticeWork[]): PracticeWaitingSection[] {
   // The notes whose class has not covered their topic yet (a course learned in class that follows its timetable).
   const forClass = classWaits(db, today);
   const written = new Set((db.prepare("SELECT note_id FROM plan_concepts WHERE status IN ('done', 'existing')").all() as { note_id: string }[]).map((r) => r.note_id));
-  const all = allEntries(db);
   const names = new Map((learnerContext(db)?.subjects ?? []).map((s) => [s.code, s.name]));
   const byKey = workByKey(all);
   const inClass = classCourses(db);

@@ -616,6 +616,28 @@ test("a course learned in class needs no lessons: the yes plans every section, a
   }
 });
 
+test("retrying the failed sections plans each one once", async () => {
+  let fix = false;
+  const r = await practiceRig({ step2: (_section, _n, prompt) => fix ? goodStep2([...prompt.matchAll(/^- ([a-z0-9-]+): .* \(a skill\)$/gm)].map((m) => m[1]!)) : "error" });
+  try {
+    startConcept(r, "cd-02");
+    startConcept(r, "cd-03");
+    await approved(r);
+    const sections = subjectView(r).sections.map((s) => ({ section: s.section, subject: "cd" }));
+    assert.deepEqual(subjectView(r).sections.map((s) => s.status), ["failed", "failed"]);
+    fix = true;
+    r.planner.retrySections(sections);
+    await r.planner.idle();
+    assert.deepEqual(subjectView(r).sections.map((s) => s.status), ["planned", "planned"]);
+    const calls = r.calls.length;
+    r.planner.retrySections(sections);
+    await r.planner.idle();
+    assert.equal(r.calls.length, calls);
+  } finally {
+    r.dispose();
+  }
+});
+
 test("a section's call that fails or is refused twice loses only that section, which Plan it now plans", async () => {
   let fix = false;
   const r = await practiceRig({

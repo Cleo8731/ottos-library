@@ -28,6 +28,7 @@ import { TermLogs } from "../term-log.ts";
 import type { TermLine } from "../../shared/terminal.ts";
 import { sizeText } from "../../shared/finder.ts";
 import { runFinder, type FinderAnswer } from "./finder-job.ts";
+import { subjectTools } from "./finder-view.ts";
 import {
   allFinds,
   dismissOffer,
@@ -411,8 +412,23 @@ export class ToolFinder {
     this.track(this.checkRequests());
   }
 
+  /** Confirm only requests shown at the press. Each build must see the preceding build's recipe. */
+  async confirmLibraries(subject: string, ids: readonly number[]): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const shown = new Set(ids);
+    for (const request of subjectTools(this.o.db, this, subject).requests) {
+      if (!shown.has(request.id) || request.adding) continue;
+      const result = await this.startAdd(request.id, true);
+      if (!result.ok) return result;
+    }
+    return { ok: true };
+  }
+
   /** "Add": rebuilds the subject's checking container for the request's language with the requested library in it. */
   async addRequest(id: number): Promise<{ ok: true } | { ok: false; reason: string }> {
+    return this.startAdd(id, false);
+  }
+
+  private async startAdd(id: number, wait: boolean): Promise<{ ok: true } | { ok: false; reason: string }> {
     const request = getRequest(this.o.db, id);
     if (request?.status !== "ready" || request.version === null) return { ok: false, reason: "That library is not waiting to be confirmed." };
     if (this.adding.has(id)) return { ok: false, reason: "That library is already being added." };
@@ -424,12 +440,13 @@ export class ToolFinder {
     this.logs.start(request.subject);
     updateRequest(this.o.db, id, { note: null });
     this.changed();
-    this.track(
+    const building = this.track(
       this.runAdd(docker, request.subject, id, recipe.language, recipe.base, recipe.libraries, { name: request.name, version: request.version }).finally(() => {
         this.adding.delete(id);
         this.changed();
       }),
     );
+    if (wait) await building;
     return { ok: true };
   }
 

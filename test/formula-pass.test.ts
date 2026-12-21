@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { PlanUsage } from "../src/core/calls/plan-usage.ts";
-import { FormulaPass, showsPlainMaths } from "../src/core/librarian/formula-pass.ts";
+import { FormulaPass, showsPlainMaths, waitingNotes } from "../src/core/librarian/formula-pass.ts";
 import { NoteStore, modelWriter } from "../src/core/notes/store.ts";
 import { noteHash } from "../src/core/teach/claims-io.ts";
 import { LessonService } from "../src/core/teach/lessons.ts";
@@ -71,6 +71,26 @@ test("a note is offered when it shows maths as plain text and has no formula yet
   );
   assert.equal(showsPlainMaths("Definition.\n\n```text\nRA = RF + βA × MRP\n```"), true, "formula lines in a text block");
   assert.equal(showsPlainMaths("```python\nx = 1\n```"), false, "code is not maths");
+});
+
+test("the card and its queue follow edits, new notes and completed checks in note number order", async () => {
+  const { s, notes } = await study();
+  try {
+    const pass = new FormulaPass({ db: s.db, notes, backup: async () => ({ ok: true, error: null }) });
+    assert.equal(pass.view().waiting, 2);
+    const save = (id: string, body: string) => notes.write({
+      draft: { ...draft(id), body }, by: modelWriter({ model: "test", effort: "none" }), what: "Set the rate", why: "Test the offer.",
+    });
+    await save("fi-02", REWRITES["fi-02"]!);
+    await save("fi-03", "The rate is r = 0.02.");
+    await save("fi-100", "The rate is r = 0.03.");
+    await save("fi-12", "The rate is r = 0.04.");
+    s.db.prepare("INSERT INTO formula_pass VALUES ('fi-01', 'unchanged', 'x')").run();
+    assert.equal(pass.view().waiting, 3);
+    assert.deepEqual(waitingNotes(s.db, notes).map((n) => n.id), ["fi-03", "fi-12", "fi-100"]);
+  } finally {
+    s.dispose();
+  }
 });
 
 test("the pass takes a backup, rewrites only the maths, saves each note as one commit whose meaning did not change, and offers nothing after", async () => {

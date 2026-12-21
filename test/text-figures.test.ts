@@ -126,6 +126,23 @@ test("a lesson's figures are kept under its key and drawn one after another, eac
   }
 });
 
+test("retrying the failed figures of a text draws them all without retrying another text", async () => {
+  const { s, notes } = await study();
+  try {
+    let fail = true;
+    const r = rig(s, notes, model((id) => picture(fail ? "BAD" : id)));
+    for (const id of [4, 5]) r.figures.keep(lessonFigures(id), LESSON, r.figures.resolve([ask("f1"), ask("f2")], marksIn([LESSON.text])));
+    await r.figures.idle();
+    fail = false;
+    r.figures.drawFailed(lessonFigures(4));
+    await r.figures.idle();
+    assert.deepEqual(r.figures.figuresOf(lessonFigures(4)).map((f) => f.state), ["drawn", "drawn"]);
+    assert.deepEqual(r.figures.figuresOf(lessonFigures(5)).map((f) => f.state), ["failed", "failed"]);
+  } finally {
+    s.dispose();
+  }
+});
+
 test("a figure of a lesson that cannot be drawn is kept as failed, and Draw again starts it over", async () => {
   const { s, notes } = await study();
   try {

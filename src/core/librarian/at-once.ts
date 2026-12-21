@@ -4,7 +4,6 @@
 // many at a time, beside the notes of every other course. The number is kept in the study record, so it holds when the app is closed
 // and opened again with such notes left.
 import type { StudyDb } from "../db.ts";
-import { conceptRows } from "./state.ts";
 
 /** How many notes are written at the same time when the user has given no number of their own (the user, 2026-12-12). */
 export const WRITE_CONCURRENCY = 4;
@@ -27,7 +26,8 @@ export function setAskedAtOnce(db: StudyDb, subject: string, n: number): void {
 
 /** The courses with a note the user asked for, other than one asked for with Write now, that waits or is being written. */
 function coursesAsking(db: StudyDb): Set<string> {
-  return new Set(conceptRows(db).filter((r) => (r.status === "queued" || r.status === "writing") && r.asked && r.urgent === 0).map((r) => r.subject));
+  const rows = db.prepare("SELECT DISTINCT subject_code FROM plan_concepts WHERE status IN ('queued', 'writing') AND asked = 1 AND urgent = 0 ORDER BY subject_code").all();
+  return new Set(rows.map((r) => String(r.subject_code)));
 }
 
 function savedNumber(db: StudyDb, name: string): number | null {

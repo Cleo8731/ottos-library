@@ -7,11 +7,11 @@
 import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { inCourse } from "../../shared/learn-next.ts";
-import type { HistoryEntry, KeptLessonView, LearnEvent, LearnList, LearnOutline, LearnStage, LessonView } from "../../shared/learn.ts";
+import type { HistoryEntry, KeptLessonView, LearnEvent, LearnList, LearnOutline, LearnStage, LessonView, WriteLessonResult } from "../../shared/learn.ts";
 import type { LadderOfferPlace } from "../../shared/practice.ts";
 import { ReadingCourse } from "../evidence/source-facts.ts";
 import { ICON } from "../icons.tsx";
-import { useLasting, useUntilSeen } from "../lasting.ts";
+import { readForWork, WorkView, useLasting, useUntilSeen } from "../lasting.ts";
 import { PageTitle } from "../ModeMark.tsx";
 import { placeIsOver, usePlace } from "../nav.ts";
 import { PageMessage } from "../PageMessage.tsx";
@@ -76,8 +76,6 @@ interface LearnProps {
   start?: LessonStart | undefined;
 }
 
-const NONE_WRITING: readonly string[] = [];
-
 export function LearnScreen({ start }: LearnProps = {}) {
   const [list, setList] = useState<LearnList | null>(null);
   const [outline, setOutline] = useState<LearnOutline | null>(null);
@@ -91,18 +89,14 @@ export function LearnScreen({ start }: LearnProps = {}) {
   // The step each lesson being written is on, kept from the first message: a lesson started
   // in the background is already past its first step when the user opens it.
   const [stages, setStages] = useState<Record<string, LearnStage>>({});
-  // Write is a call that goes on when the user leaves Learn, so the app keeps which lessons are being written and why one
-  // failed (lasting.ts): coming back shows the button still working, or the failure under it.
   const [problem, setProblem] = useUntilSeen<string | null>("learn/problem", null);
   /** The concept whose Write or Start failed: its words stand under its button, not at the top of the page. */
   const [problemFor, setProblemFor] = useUntilSeen<string | null>("learn/problem-for", null);
-  /** The concepts whose lessons Write is writing now (more than one may be pressed). */
-  const [writing, setWriting] = useLasting<readonly string[]>("learn/writing", NONE_WRITING);
   const [finishing, setFinishing] = useState(false);
 
   const refresh = useCallback(() => {
-    void window.otto.getLearnList().then(setList);
-    void window.otto.getLearnOutline().then(setOutline);
+    void readForWork(window.otto.getLearnList()).then(setList);
+    void readForWork(window.otto.getLearnOutline()).then(setOutline);
     void window.otto.getLearnHistory().then(setHistory);
   }, []);
 
@@ -136,17 +130,16 @@ export function LearnScreen({ start }: LearnProps = {}) {
         : startingPlace(outline);
 
   /** Write: the button shows "Writing lesson…" meanwhile, then Start; a lesson that could not be written says why. */
-  async function write(id: string): Promise<void> {
+  async function write(id: string): Promise<WriteLessonResult> {
     setProblem(null);
     setProblemFor(null);
-    setWriting((w) => [...w, id]);
     const result = await window.otto.writeLesson(id);
-    setWriting((w) => w.filter((x) => x !== id));
     if (!result.ok) {
       setProblem(result.message);
       setProblemFor(id);
     }
     refresh();
+    return result;
   }
 
   /** The lesson being opened: a lesson the user has left while it opened does not take the page when it is ready. */
@@ -251,10 +244,9 @@ export function LearnScreen({ start }: LearnProps = {}) {
   }, [page.kind]);
 
   const handlers: LessonHandlers = {
-    writing,
     problem: problemFor === null ? null : { id: problemFor, message: problem ?? "" },
     onOpen: (id, title, courseCode) => void open(id, title, courseCode),
-    onWrite: (id) => void write(id),
+    onWrite: write,
   };
 
   if (page.kind === "lesson") {
@@ -316,7 +308,9 @@ export function LearnScreen({ start }: LearnProps = {}) {
               <section className="tray-section" aria-label="Next lesson">
                 <h2 className="tray-head">Next lesson</h2>
                 <div className="tray">
-                  <LessonCard entry={card} outline={outline} handlers={handlers} onOutline={showOutline} />
+                  <WorkView value={list}>
+                    <LessonCard entry={card} outline={outline} handlers={handlers} onOutline={showOutline} />
+                  </WorkView>
                 </div>
               </section>
             )}
@@ -356,14 +350,18 @@ export function LearnScreen({ start }: LearnProps = {}) {
           <p className="learn-muted">Loading…</p>
         ) : view === "next" ? (
           <KeptScroll place="learn/next" keep className="learn-body learn-next">
-            <NextLessons list={list} outline={outline} handlers={handlers} onOutline={showOutline} />
+            <WorkView value={list}>
+              <NextLessons list={list} outline={outline} handlers={handlers} onOutline={showOutline} />
+            </WorkView>
           </KeptScroll>
         ) : view === "outline" ? (
           shownAt === null ? (
             <PageMessage title="No course has a plan yet." />
           ) : (
             <div className="learn-body">
-              <CourseOutline outline={outline} at={shownAt} onAt={setOutlineAt} handlers={handlers} onRevisit={(id, title) => void openKept({ kind: "lesson", id }, title)} />
+              <WorkView value={outline}>
+                <CourseOutline outline={outline} at={shownAt} onAt={setOutlineAt} handlers={handlers} onRevisit={(id, title) => void openKept({ kind: "lesson", id }, title)} />
+              </WorkView>
             </div>
           )
         ) : (

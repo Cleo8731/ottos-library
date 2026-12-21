@@ -128,8 +128,7 @@ export function setReplacedBy(db: StudyDb, subject: string, older: string, newer
  * may always be read by a writer or a planner, and never holds problems. The rows are read once, when this is made, so make it at
  * the start of each call that hands a model its reading tools.
  */
-export function readableBy(db: StudyDb, subject: string, reader: MaterialReader): (source: { id: string; kind: string }) => boolean {
-  const rows = materialRows(db, subject);
+export function readableBy(db: StudyDb, subject: string, reader: MaterialReader, rows = materialRows(db, subject)): (source: { id: string; kind: string }) => boolean {
   return (source) => {
     const row = rows.get(source.id) ?? null;
     if (source.kind !== "yours" && row === null) return reader !== "problems";

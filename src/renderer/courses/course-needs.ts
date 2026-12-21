@@ -4,6 +4,14 @@
 import { writingCounts, type SubjectCourse } from "../../shared/courses.ts";
 import { sizeText, type SubjectToolsView } from "../../shared/finder.ts";
 import type { SubjectPracticeView } from "../../shared/practice.ts";
+import type { BannerTarget } from "../banner-target.ts";
+
+export interface Retry {
+  action: "plan" | "more" | "refine" | "refine-more" | "practice" | "sort" | "timetable" | "tools" | "read" | "intake" | "notes";
+  count: number;
+  text: string;
+  key?: string;
+}
 
 /** The stages in which a course has had its yes and shows its writing progress. */
 export const WRITING_STAGES: ReadonlySet<SubjectCourse["stage"]> = new Set(["writing", "ahead", "done"]);
@@ -15,6 +23,8 @@ export const WRITING_STAGES: ReadonlySet<SubjectCourse["stage"]> = new Set(["wri
 export type CoursePageKind = "plan" | "more" | "tools" | "practice" | "refine" | "materials" | "timetable" | "writing";
 
 export interface Need {
+  target: BannerTarget;
+  retry?: Retry;
   text: string;
   kind: "yes" | "trouble" | "offer";
   /** One line of detail, shown when the pointer rests on the words, such as the tools' names and size; empty when there is none. */
@@ -57,34 +67,42 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
   const yes: Need[] = [];
   const trouble: Need[] = [];
   const offers: Need[] = [];
-  const add = (list: Need[], kind: Need["kind"], page: CoursePageKind, text: string, why = ""): void => void list.push({ text, kind, page, why });
-  if (course.more?.stage === "ready" && course.stage !== "ready") add(yes, "yes", "more", "Please confirm the new concepts", planSize(course.more.sections));
-  if (writing && tools !== null) {
-    if (tools.stage === "pick") add(yes, "yes", "tools", "Please confirm the checking tools", pickLine(tools));
-    if (tools.requests.length > 0) {
-      add(yes, "yes", "tools", tools.requests.length === 1 ? "Please confirm a library" : `Please confirm ${tools.requests.length} libraries`, joined(tools.requests.map((r) => r.name)));
-    }
+  function add(list: Need[], kind: Need["kind"], page: CoursePageKind, target: BannerTarget, text: string, why = "", action?: Retry["action"], count = 1): void {
+    const need: Need = { text, kind, page, target, why };
+    if (action && count > 0) need.retry = { action, count, text };
+    list.push(need);
   }
-  if (writing && practice?.stage === "ready") add(yes, "yes", "practice", "Please confirm the Practice plan", "How each skill of this course is practised");
+  if (course.more?.stage === "ready" && course.stage !== "ready") add(yes, "yes", "more", "proposal", "Please confirm the new concepts", planSize(course.more.sections));
+  if (writing && tools !== null) {
+    if (tools.stage === "pick") add(yes, "yes", "tools", "tools", "Please confirm the checking tools", pickLine(tools));
+    const requests = tools.requests.filter((r) => !r.adding);
+    if (requests.length > 0) {
+      add(yes, "yes", "tools", "libraries", requests.length === 1 ? "Please confirm a library" : `Please confirm ${requests.length} libraries`, joined(requests.map((r) => r.name)));
+    }
+    if (tools.stage === "failed") add(trouble, "trouble", "tools", "tools", "The tool finder did not work out.", tools.note ?? "", "tools");
+  }
+  if (writing && practice?.stage === "ready") add(yes, "yes", "practice", "skills", "Please confirm the Practice plan", "How each skill of this course is practised");
   // What the course's files wait for is answered on its Materials.
   const files = course.materials;
-  if (files.copies > 0) add(yes, "yes", "materials", files.copies === 1 ? "Please confirm a changed file" : `Please confirm ${files.copies} changed files`, "A file has the name of one this course has, with other words in it");
-  if (files.solutions > 0) add(yes, "yes", "materials", files.solutions === 1 ? "Please confirm a solution's problem" : `Please confirm the problems of ${files.solutions} solutions`, "The app is not sure which problem a solution answers");
+  if (files.copies > 0) add(yes, "yes", "materials", "copy", files.copies === 1 ? "Please confirm a changed file" : `Please confirm ${files.copies} changed files`, "A file has the name of one this course has, with other words in it");
+  if (files.solutions > 0) add(yes, "yes", "materials", "solution", files.solutions === 1 ? "Please confirm a solution's problem" : `Please confirm the problems of ${files.solutions} solutions`, "The app is not sure which problem a solution answers");
   // What the course's timetable waits for is answered on its Timetable.
   const table = course.timetable;
-  if (table.confirm) add(yes, "yes", "timetable", "Please confirm the timetable", "Whether its dates are your own class's, for this term");
-  if (table.exams > 0) add(yes, "yes", "timetable", table.exams === 1 ? "Please confirm an exam" : `Please confirm ${table.exams} exams`, "An exam of the timetable can be one of your goals");
-  if (table.dates > 0) add(yes, "yes", "timetable", table.dates === 1 ? "Please confirm an exam's new date" : `Please confirm ${table.dates} exams' new dates`, "Your files give another day than the exam's goal has");
-  if (table.failure !== null) add(trouble, "trouble", "timetable", "Timetable could not be read", table.failure);
-  if (files.sortProblem !== null) add(trouble, "trouble", "materials", "Files could not be sorted", files.sortProblem);
-  if (files.failedFiles > 0) add(trouble, "trouble", "materials", `${count(files.failedFiles, "file", "files")} you gave could not be read`);
-  if (files.failedReads > 0) add(trouble, "trouble", "materials", `${count(files.failedReads, "file", "files")} could not be read for problems`);
-  if (course.more?.stage === "failed") add(trouble, "trouble", "more", "New pages could not be planned", course.more.note ?? "");
-  if (writing && practice?.stage === "failed") add(trouble, "trouble", "practice", "Practice plan did not work out", practice.note ?? "");
+  if (table.confirm) add(yes, "yes", "timetable", "timetable", "Please confirm the timetable", "Whether its dates are your own class's, for this term");
+  if (table.exams > 0) add(yes, "yes", "timetable", "exam", table.exams === 1 ? "Please confirm an exam" : `Please confirm ${table.exams} exams`, "An exam of the timetable can be one of your goals");
+  if (table.dates > 0) add(yes, "yes", "timetable", "date", table.dates === 1 ? "Please confirm an exam's new date" : `Please confirm ${table.dates} exams' new dates`, "Your files give another day than the exam's goal has");
+  if (table.failure !== null) add(trouble, "trouble", "timetable", "timetable-failure", "Timetable could not be read", table.failure, "timetable");
+  if (files.sortProblem !== null) add(trouble, "trouble", "materials", "sort", "Files could not be sorted", files.sortProblem, "sort");
+  if (files.failedFiles > 0) add(trouble, "trouble", "materials", "intake", intakeText(files.failedFiles), "", "intake", files.retryableFiles);
+  if (files.failedReads > 0) add(trouble, "trouble", "materials", "read", readText(files.failedReads), "", "read", files.failedReads);
+  if (course.more?.stage === "failed") add(trouble, "trouble", "more", "plan-failure", "New pages could not be planned", course.more.note ?? "", "more");
+  if (course.refine?.stage === "failed") add(trouble, "trouble", writing ? "refine" : "plan", "refine", "Refine failed", course.refine.note ?? "", "refine");
+  if (course.more?.refine?.stage === "failed") add(trouble, "trouble", "more", "refine", "Refine failed", course.more.refine.note ?? "", "refine-more");
+  if (writing && practice?.stage === "failed") add(trouble, "trouble", "practice", "practice", "Practice plan did not work out", practice.note ?? "", "practice");
   // An offer starts something, so it is named for what it starts.
-  if (writing && tools?.stage === "offer") add(offers, "offer", "tools", "Look for checking tools", "They check answers that are code");
-  if (writing && practice?.stage === "offer") add(offers, "offer", "practice", "Set up Practice", "The app plans how this course is practised");
-  if (files.sortProblem === null && files.unsorted > 0) add(offers, "offer", "materials", `Sort ${count(files.unsorted, "file", "files")}`, "The app says what each file is and what it may be used for");
+  if (writing && tools?.stage === "offer") add(offers, "offer", "tools", "tools", "Look for checking tools", "They check answers that are code");
+  if (writing && practice?.stage === "offer") add(offers, "offer", "practice", "practice", "Set up Practice", "The app plans how this course is practised");
+  if (files.sortProblem === null && files.unsorted > 0) add(offers, "offer", "materials", "sort", `Sort ${count(files.unsorted, "file", "files")}`, "The app says what each file is and what it may be used for");
   return [...yes, ...trouble, ...offers];
 }
 
@@ -94,26 +112,38 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
  */
 export function courseNeeds(course: SubjectCourse, tools: SubjectToolsView | null, practice: SubjectPracticeView | null): Need[] {
   const list = needs(course, tools, practice);
-  if (course.stage === "ready") list.unshift({ text: "Please confirm the course plan", kind: "yes", page: "plan", why: planSize(course.sections) });
-  else if (course.stage === "failed") list.unshift({ text: "Planning stopped", kind: "trouble", page: "plan", why: course.note ?? "The plan did not work out." });
+  if (course.stage === "ready") list.unshift({ text: "Please confirm the course plan", kind: "yes", page: "plan", target: "proposal", why: planSize(course.sections) });
+  else if (course.stage === "failed") list.unshift({ text: "Planning stopped", kind: "trouble", page: "plan", target: "plan-failure", retry: { action: "plan", count: 1, text: "Planning stopped" }, why: course.note ?? "The plan did not work out." });
   return list;
 }
 
-/** The most urgent need, with "+N more" when others wait too. */
-function needLabel(list: readonly string[]): string | null {
-  if (list.length === 0) return null;
-  return list.length === 1 ? list[0]! : `${list[0]!} +${list.length - 1} more`;
+/**
+ * The most urgent need, then each other need that the banner's retry button acts on, with "+N more" for the rest. A retry is
+ * named in the words beside it, so its button never acts on something the line hides.
+ */
+function needLabel(list: readonly Need[]): string | null {
+  const first = list[0];
+  if (first === undefined) return null;
+  const named = [first, ...list.slice(1).filter((n) => n.retry !== undefined)];
+  const rest = list.length - named.length;
+  return named.map((n) => n.text).join(" · ") + (rest > 0 ? ` +${rest} more` : "");
 }
+
+export const intakeText = (n: number): string => `${count(n, "file", "files")} you gave could not be read`;
+export const readText = (n: number): string => `${count(n, "file", "files")} could not be read for problems`;
+export const notesText = (n: number): string => `${count(n, "note", "notes")} could not be written`;
 
 /** The notes of a course that could not be written, as a line such as "1 note could not be written"; null when none failed. */
 export function failedNotes(course: SubjectCourse): string | null {
   if (!WRITING_STAGES.has(course.stage)) return null;
   const { failed } = writingCounts(course);
-  return failed === 0 ? null : `${count(failed, "note", "notes")} could not be written`;
+  return failed === 0 ? null : notesText(failed);
 }
 
 /** What a course needs the user for on Home: the words of its banner, and the page of the course its Open button shows. */
 export interface Attention {
+  target: BannerTarget;
+  retries: Retry[];
   /** A line of its own after the course's name: "Please confirm the course plan". */
   text: string;
   /** Whether the most urgent thing is an ask or something that went wrong: the banner's colour. */
@@ -128,15 +158,20 @@ export interface Attention {
 export function attention(course: SubjectCourse, tools: SubjectToolsView | null, practice: SubjectPracticeView | null): Attention | null {
   const list = courseNeeds(course, tools, practice).filter((n) => n.kind !== "offer");
   // Each note has one writer. Its other courses show the failure locally without adding another request on Home.
-  const failed = WRITING_STAGES.has(course.stage) ? course.queue.filter((q) => q.status === "failed").length : 0;
-  if (failed > 0) list.push({ text: `${count(failed, "note", "notes")} could not be written`, kind: "trouble", why: "", page: "writing" });
+  const failed = WRITING_STAGES.has(course.stage) ? course.queue.filter((q) => q.status === "failed") : [];
+  if (failed.length > 0) {
+    const text = notesText(failed.length);
+    const retry: Retry = { action: "notes", text, count: failed.length };
+    if (failed.length === 1) retry.key = failed[0]!.key;
+    list.push({ text, kind: "trouble", why: "", page: "writing", target: "notes", retry });
+  }
   return firstNeed(list);
 }
 
 function firstNeed(list: Need[]): Attention | null {
-  const label = needLabel(list.map((n) => n.text));
+  const label = needLabel(list);
   const first = list[0];
-  return label === null || first === undefined ? null : { text: label, kind: first.kind === "trouble" ? "trouble" : "yes", page: first.page };
+  return label === null || first === undefined ? null : { text: label, kind: first.kind === "trouble" ? "trouble" : "yes", page: first.page, target: first.target, retries: list.flatMap((n) => n.retry ?? []) };
 }
 
 /**

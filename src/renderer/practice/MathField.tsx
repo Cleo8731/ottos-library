@@ -66,6 +66,8 @@ export interface MathFieldHandle {
 interface Props {
   /** The formula the field opens on, in LaTeX. */
   initial: string;
+  /** LaTeX drawn while the field is empty, separate from its value. */
+  placeholder?: string | null;
   /** Called after each change with the formula as KaTeX reads it. */
   onChange?: (latex: string) => void;
   /** Keys heard before the field hears them; true when the key was handled, so the field never sees it. */
@@ -81,7 +83,7 @@ interface Props {
 }
 
 /** MathLive's math field, made once with `initial`, in a slot of its own; it goes when the component goes. */
-export function MathField({ initial, onChange, onKey, autoFocus, disabled = false, label, onReady, className }: Props): ReactElement {
+export function MathField({ initial, placeholder, onChange, onKey, autoFocus, disabled = false, label, onReady, className }: Props): ReactElement {
   const slot = useRef<HTMLDivElement>(null);
   const field = useRef<MathfieldElement | null>(null);
   const [failed, setFailed] = useState(false);
@@ -107,6 +109,7 @@ export function MathField({ initial, onChange, onKey, autoFocus, disabled = fals
         mf = new MathfieldElement();
         mf.className = "formula-field";
         mf.setAttribute("aria-label", label);
+        if (placeholder != null) mf.placeholder = placeholder;
         // The keyboard opens only from its button, never by itself when the field takes the keyboard.
         mf.mathVirtualKeyboardPolicy = "manual";
         if (popped) mf.classList.add("no-keyboard");

@@ -19,12 +19,13 @@ import { Ellipsis, TriangleAlert } from "lucide-react";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { GOAL_MAX } from "../../shared/input-caps.ts";
 import type { ExamAnswer, LinkableGoal, TimetableExam, TimetableKind, TimetableRow, TimetableTopic, TimetableView } from "../../shared/timetable.ts";
+import { useDestination } from "../banner-target.ts";
 import { useFold } from "../Fold.tsx";
 import { formatDay, formatDays } from "../goals/format-day.ts";
 import { FloatTip, HoverNote } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
-import { useLasting } from "../lasting.ts";
-import { useLibraryPage } from "../library/library-state.ts";
+import { WorkView, useLasting } from "../lasting.ts";
+import { useCourseLink } from "../courses/course-links.ts";
 import { Popover } from "../materials/Popover.tsx";
 import { PageMessage } from "../PageMessage.tsx";
 import { ColumnName, RowButton, RowState } from "../TableParts.tsx";
@@ -62,7 +63,10 @@ function whenOf(row: TimetableRow): { words: string; quiet: boolean } {
 export function TimetablePage({ subject }: { subject: string }) {
   const view = useTimetable(subject);
   const [chosen, setChosen] = useLasting<TabId>(`timetable/${subject}/tab`, "topics");
-  const [, setPage] = useLibraryPage();
+  const root = useDestination<HTMLDivElement>(`timetable/${subject}`, ({ kind }) => {
+    if (kind === "exam" || kind === "date") setChosen("exams");
+  });
+  const open = useCourseLink(subject);
 
   if (view === undefined) return <p className="working">Loading the timetable…</p>;
   if (view === null) return null;
@@ -72,7 +76,7 @@ export function TimetablePage({ subject }: { subject: string }) {
       <PageMessage title="This course has no timetable yet.">
         <p>The app reads it from a syllabus or a class schedule in the course’s Materials.</p>
         <p className="button-row">
-          <button type="button" className="quiet" onClick={() => setPage({ kind: "course", code: subject, what: "materials" })}>
+          <button type="button" className="quiet" onClick={() => open("materials", "files")}>
             Open Materials
           </button>
         </p>
@@ -83,7 +87,7 @@ export function TimetablePage({ subject }: { subject: string }) {
     return (
       <PageMessage title="The timetable is read once you confirm the course plan.">
         <p className="button-row">
-          <button type="button" className="quiet" onClick={() => setPage({ kind: "course", code: subject, what: "plan" })}>
+          <button type="button" className="quiet" onClick={() => open("plan", "proposal")}>
             Open the course plan
           </button>
         </p>
@@ -98,11 +102,13 @@ export function TimetablePage({ subject }: { subject: string }) {
     { id: "exams", label: "Exams", count: view.exams.length, body: <RowTable subject={subject} kind="exam" rows={view.exams} paced={false} /> },
   ];
   return (
-    <div className="timetable">
-      <Asks subject={subject} view={view} />
-      <TabsBox tabs={tabs} shown={chosen} onShow={setChosen} label="Parts of the timetable" place={`timetable/${subject}`} />
-      <Foot subject={subject} view={view} />
-    </div>
+    <WorkView value={view}>
+      <div className="timetable" ref={root}>
+        <Asks subject={subject} view={view} />
+        <TabsBox tabs={tabs} shown={chosen} onShow={setChosen} label="Parts of the timetable" place={`timetable/${subject}`} />
+        <Foot subject={subject} view={view} />
+      </div>
+    </WorkView>
   );
 }
 
@@ -120,7 +126,7 @@ function Asks({ subject, view }: { subject: string; view: TimetableView }) {
   return (
     <div className="goal-banners timetable-asks" data-design-rules>
       {view.failure !== null && !view.reading && (
-        <section className="goal-banner is-trouble" aria-label="The timetable could not be read">
+        <section className="goal-banner is-trouble" data-destination="timetable-failure" aria-label="The timetable could not be read">
           <p className="goal-banner-question">
             <TriangleAlert {...ICON} size={15} className="banner-mark" />
             {view.failure}
@@ -146,7 +152,7 @@ function OwnAsk({ subject, files, inClass }: { subject: string; files: readonly 
   const say = (own: boolean): void => void answer.run(() => window.otto.answerTimetableOwn(subject, own));
   const yes = inClass ? "Yes: the app uses the dates in it, and a topic’s notes start once your class has covered it." : "Yes: the app uses the dates in it.";
   return (
-    <section className="goal-banner" aria-label="Whose timetable this is">
+    <section className="goal-banner" data-destination="timetable" aria-label="Whose timetable this is">
       <p className="goal-banner-question with-tip">
         {files.length === 1 ? `Is “${files[0]}” your own class’s timetable for this term?` : "Are these files your own class’s timetable for this term?"}
         <FloatTip label="About: your own class's timetable" tip={`${yes} No: the topics and exams stay listed, none of its dates is used, and you can type your own.`} />
@@ -169,7 +175,7 @@ function WeekOneAsk({ subject }: { subject: string }) {
   const answer = useWork(`timetable-week-one/${subject}`);
   const [day, setDay] = useLasting(`timetable/${subject}/week-one`, "");
   return (
-    <section className="goal-banner" aria-label="The day week 1 starts">
+    <section className="goal-banner" data-destination="timetable" aria-label="The day week 1 starts">
       <p className="goal-banner-question with-tip">
         <label htmlFor={`week-one-${subject}`}>Which day does week 1 start?</label>
         <FloatTip label="About: the day week 1 starts" tip="The files number their weeks and give no days. Each week’s rows are dated from this day." />
@@ -195,7 +201,7 @@ function ExamAsk({ subject, exam, waiting, goals }: { subject: string; exam: Tim
   const likely = goals.find((g) => g.id === exam.likely) ?? null;
   const others = goals.filter((g) => g.id !== likely?.id);
   return (
-    <section className="goal-banner" aria-label={`A goal for ${exam.title}`}>
+    <section className="goal-banner" data-destination="exam" aria-label={`A goal for ${exam.title}`}>
       <p className="goal-banner-question with-tip">
         Make a goal for “{exam.title}”{exam.date === null ? "" : ` on ${formatDay(exam.date)}`}?{waiting > 1 && <span className="plan-count">({waiting} to answer)</span>}
         <FloatTip
@@ -251,7 +257,7 @@ function DateAsk({ subject, exam }: { subject: string; exam: TimetableExam }) {
   if (exam.fileDate === null || exam.goal === null) return null;
   const say = (use: boolean): void => void answer.run(() => window.otto.answerExamDate(subject, exam.id, use));
   return (
-    <section className="goal-banner" aria-label={`A new date for ${exam.title}`}>
+    <section className="goal-banner" data-destination="date" aria-label={`A new date for ${exam.title}`}>
       <p className="goal-banner-question with-tip">
         Your files give {formatDay(exam.fileDate)} for “{exam.title}”. Move its goal{exam.date === null ? "" : ` from ${formatDay(exam.date)}`}?
         <FloatTip label="About: an exam's new date" tip={`Move it: the goal “${exam.goal.name}” gets the new day, and Review and the goal’s Practice schedule plan for that day.`} />

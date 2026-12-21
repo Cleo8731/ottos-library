@@ -2,7 +2,8 @@
 // reads and takes each file in as a source (a zip's or folder's files one by one), and tells the window as each file's state
 // changes. The one queue of the app lives here. What follows from a file is the course's Materials' to decide
 // (materials-bridge.ts), which is told what became of each drop.
-import { BrowserWindow, ipcMain } from "electron";
+import { ipcMain } from "electron";
+import { fromPress, handlePress, notifier } from "./press-bridge.ts";
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { StudyDb } from "../core/db.ts";
@@ -10,7 +11,7 @@ import { scanCachePath } from "../core/notes/paths.ts";
 import { folderSource, kindOfPath, zipSource } from "../core/sources/bundle.ts";
 import { Inbox, type DropEntry, type EntryOutcome, type InboxFile } from "../core/sources/inbox.ts";
 import { isPictureName, placeBeside } from "../core/sources/pictures.ts";
-import { removalProblem, removeOwnSource } from "../core/sources/remove.ts";
+import { removalCheck, removeOwnSource } from "../core/sources/remove.ts";
 import { ScanCache } from "../core/sources/scan-cache.ts";
 import type { SourceStore } from "../core/sources/store.ts";
 import { INBOX_CHANNELS as CH, type InboxItem, type RemoveSourceResult } from "../shared/inbox.ts";
@@ -54,7 +55,9 @@ function fileAt(path: string): InboxFile {
 export async function giveFiles(inbox: Inbox, subject: unknown, paths: unknown): Promise<void> {
   if (typeof subject !== "string" || !SUBJECT_CODE.test(subject) || !Array.isArray(paths)) return;
   const given = paths.filter((p): p is string => typeof p === "string" && p !== "");
-  if (given.length > 0) inbox.addDrop(subject, await Promise.all(given.map(entryAt)));
+  if (given.length === 0) return;
+  const entries = await Promise.all(given.map(entryAt));
+  fromPress(() => inbox.addDrop(subject, entries));
 }
 
 export interface InboxBridgeOptions {
@@ -67,15 +70,10 @@ export interface InboxBridgeOptions {
 }
 
 export function registerInboxBridge(db: StudyDb, sources: SourceStore, options: InboxBridgeOptions = {}): Inbox {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  // A burst of page-by-page progress reaches the window as one message at a time.
+  const inboxChanged = notifier(CH.inboxChanged, 100);
   const changed = (): void => {
     options.onChange?.();
-    if (timer !== undefined) return;
-    timer = setTimeout(() => {
-      timer = undefined;
-      for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(CH.inboxChanged);
-    }, 100);
+    inboxChanged();
   };
   const inbox = new Inbox({
     store: sources,
@@ -88,13 +86,21 @@ export function registerInboxBridge(db: StudyDb, sources: SourceStore, options: 
   });
 
   // A taken file says whether it can still be removed, so the window shows Remove only then.
-  ipcMain.handle(CH.getInbox, (): InboxItem[] => inbox.items().map((i) => (i.state.kind === "taken" ? { ...i, removable: removalProblem(db, sources, i.subject, i.state.sourceId) === null } : i)));
-  ipcMain.handle(CH.removeSource, (_e, subject: unknown, sourceId: unknown): RemoveSourceResult => {
+  ipcMain.handle(CH.getInbox, (): InboxItem[] => {
+    const checks = new Map<string, ReturnType<typeof removalCheck>>();
+    return inbox.items().map((i) => {
+      if (i.state.kind !== "taken") return i;
+      const check = checks.get(i.subject) ?? removalCheck(db, i.subject);
+      checks.set(i.subject, check);
+      return { ...i, removable: check(sources.record(i.state.sourceId)) === null };
+    });
+  });
+  handlePress(CH.removeSource, (_e, subject: unknown, sourceId: unknown): RemoveSourceResult => {
     if (typeof subject !== "string" || !SUBJECT_CODE.test(subject) || typeof sourceId !== "string") return { ok: false, reason: "That file could not be found." };
     const result = removeOwnSource(db, sources, subject, sourceId);
     if (result.ok) inbox.forget(subject, sourceId);
     return result;
   });
-  ipcMain.handle(CH.clearInboxFinished, () => inbox.clearFinished());
+  handlePress(CH.clearInboxFinished, () => inbox.clearFinished());
   return inbox;
 }

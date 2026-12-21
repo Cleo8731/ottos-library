@@ -44,6 +44,8 @@ function FindButton({ subject, className, children }: { subject: string; classNa
 
 /** What the card shows about the tools for one course. */
 export function ToolsCard({ tools, docker, missing = false }: Props) {
+  const confirm = useWork(`confirm-libraries/${tools.subject}`);
+  const waiting = tools.requests.filter((r) => !r.adding);
   if (tools.stage === "idle" && tools.requests.length === 0 && tools.containers.length === 0) return <FindAgain subject={tools.subject} bare />;
   const replaced = tools.stage === "pick" || tools.stage === "finding" || tools.stage === "downloading";
   // The finder has something to do when the course has no tools: the user said not now, or none are here though the card is past its yes.
@@ -64,7 +66,7 @@ export function ToolsCard({ tools, docker, missing = false }: Props) {
         </p>
       )}
       {tools.stage === "failed" && (
-        <div className="failed" role="group" aria-label="The tool finder did not work out">
+        <div className="failed" data-destination="tools" role="group" aria-label="The tool finder did not work out">
           <p>{tools.note ?? "The tool finder did not work out."}</p>
           <div className="button-row">
             <FindButton subject={tools.subject} className="quiet">
@@ -79,8 +81,21 @@ export function ToolsCard({ tools, docker, missing = false }: Props) {
       {tools.containers.map((c) => (
         <Container key={c.language} container={c} replaced={replaced} />
       ))}
+      {waiting.length > 1 && (
+        <section className="goal-banner">
+          <p className="goal-banner-question">Please confirm {waiting.length} libraries</p>
+          <div className="goal-banner-actions">
+            <WorkButton className="quiet" working={confirm.working} workingLabel="Starting…" tick={false}
+              disabled={!canGoOn(docker) || waiting.length !== tools.requests.length}
+              onClick={() => void confirm.run(() => window.otto.confirmLibraries(tools.subject, waiting.map((r) => r.id)))}>
+              Confirm all
+            </WorkButton>
+          </div>
+        </section>
+      )}
+      {confirm.error !== null && <WorkError>{confirm.error}</WorkError>}
       {tools.requests.map((r) => (
-        <Request key={r.id} request={r} docker={docker} />
+        <Request key={r.id} request={r} docker={docker} confirming={confirm.working} />
       ))}
       {findAgain && <FindAgain subject={tools.subject} />}
       {/* Last in the card, so that on the course's page of its own it can reach down to the page's bottom edge (library.css). */}
@@ -102,7 +117,7 @@ function FindAgain({ subject, bare = false }: { subject: string; bare?: boolean 
 /** The one-time offer to a course approved before the finder existed. */
 function Offer({ subject }: { subject: string }) {
   return (
-    <div className="tools-offer-body">
+    <div className="tools-offer-body" data-destination="tools">
       <p>Some answers in this course can be checked by running code in a sealed box on your computer. The app can look for the free tools that would help. It searches the web and downloads nothing until you confirm.</p>
       <div className="button-row">
         <FindButton subject={subject} className="quiet">
@@ -124,7 +139,7 @@ function YesCard({ tools, docker }: Props) {
   const ready = canGoOn(docker) && anyLanguage;
   const ticked = pick.languages.filter((l) => l.ticked).reduce((n, l) => n + l.libraries.filter((x) => x.ticked).length, 0);
   return (
-    <div className="tools-yes" role="group" aria-label="Download the checking tools?">
+    <div className="tools-yes" data-destination="tools" role="group" aria-label="Download the checking tools?">
       <p>{pick.summary}</p>
       <ul className="tools-languages" aria-label="Languages to download">
         {pick.languages.map((l) => (
@@ -213,10 +228,10 @@ function Container({ container, replaced }: { container: ToolContainerView; repl
 }
 
 /** A writer asked for a library the checking container lacks: a small yes card. */
-function Request({ request, docker }: { request: LibraryRequestView; docker: DockerStatus | null }) {
+function Request({ request, docker, confirming }: { confirming: boolean; request: LibraryRequestView; docker: DockerStatus | null }) {
   const sentence = dockerSentence(docker);
   return (
-    <div className="tools-request" role="group" aria-label={`Add ${request.name} to the checking container?`}>
+    <div className="tools-request" data-destination={request.adding ? undefined : "libraries"} role="group" aria-label={`Add ${request.name} to the checking container?`}>
       <p>
         A writer asked for a {request.languageName} library the checking container does not have: <b>{request.name}</b> {request.version} <span className="muted">({sizeText(request.downloadBytes)})</span>.
       </p>
@@ -229,10 +244,10 @@ function Request({ request, docker }: { request: LibraryRequestView; docker: Doc
       {sentence !== null && !request.adding && <p className={docker === "missing" ? "problem" : "muted"}>{sentence}</p>}
       {!request.adding && (
         <div className="button-row">
-          <button type="button" className="quiet" disabled={!canGoOn(docker)} onClick={() => void window.otto.addLibrary(request.id)}>
+          <button type="button" className="quiet" disabled={confirming || !canGoOn(docker)} onClick={() => void window.otto.addLibrary(request.id)}>
             Add to the checking container
           </button>
-          <button type="button" className="quiet" onClick={() => void window.otto.dismissLibrary(request.id)}>
+          <button type="button" className="quiet" disabled={confirming} onClick={() => void window.otto.dismissLibrary(request.id)}>
             Not now
           </button>
         </div>

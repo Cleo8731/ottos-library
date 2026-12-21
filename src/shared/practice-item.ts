@@ -193,6 +193,8 @@ export interface ItemScreen {
   marksWork: boolean;
   /** How to enter the final answer in the app, shown on the Final answer tab, apart from the problem; null when nothing needs saying. */
   handIn: string | null;
+  /** An example for the empty final answer box, separate from the learner's work. */
+  answerExample: string | null;
   /** The box the final answer is given in, with what the problem gives it; null for the plain box of several lines, and for an item that asks for no final answer. */
   answerEditor: AnswerEditor | null;
   /** The groups of the Symbols picker this problem's learner needs, shown first; empty when the usual order serves. */

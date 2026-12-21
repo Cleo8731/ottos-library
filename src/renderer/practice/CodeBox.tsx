@@ -17,7 +17,7 @@ import type { CodeBoxStatus, ItemScreen, TestsView } from "../../shared/practice
 import { ToolsCard } from "../courses/ToolsCard.tsx";
 import { InBottomBar } from "../BottomBar.tsx";
 import { useDockerStart, useOwnDockerLine } from "../DockerStart.tsx";
-import { useLasting, useUntilSeen } from "../lasting.ts";
+import { readForWork, WorkView, useLasting, useUntilSeen } from "../lasting.ts";
 import { useLookAgain } from "../look-again.ts";
 import { WorkButton, WorkError } from "../WorkButton.tsx";
 import { enterEdit, indentEdit } from "./code-editor.ts";
@@ -36,14 +36,24 @@ interface Props {
 /** The tools card for a course whose checking container is missing: it downloads the container after the user's yes. */
 function SetupTools({ subject }: { subject: string }): ReactElement | null {
   const [tools, setTools] = useState<ToolsView | null>(null);
-  const load = useCallback(() => void window.otto.getTools().then(setTools), []);
   useEffect(() => {
+    let latest = 0;
+    const load = (): void => {
+      const asked = ++latest;
+      void readForWork(window.otto.getTools()).then((next) => {
+        if (asked === latest) setTools(next);
+      });
+    };
     load();
     // The tools card changes as the finder works and a download runs; the courses' message says so.
     return window.otto.onCoursesChanged(load);
-  }, [load]);
+  }, []);
   const mine = tools?.subjects.find((s) => s.subject === subject) ?? null;
-  return mine === null ? null : <ToolsCard tools={mine} docker={tools?.docker ?? null} missing />;
+  return mine === null ? null : (
+    <WorkView value={tools}>
+      <ToolsCard tools={mine} docker={tools?.docker ?? null} missing />
+    </WorkView>
+  );
 }
 
 /** Why the box cannot run code, in one line right above Run and Submit. */
@@ -179,9 +189,12 @@ export function CodeBox({ item, onFinished }: Props): ReactElement {
     setBusy(how);
     await window.otto.savePracticeWork(id, { code });
     const result = how === "submit" ? await window.otto.submitPracticeAnswer(id) : await window.otto.retryPracticeJudge(id, how);
+    if (result.ok) {
+      answerJudged(id, result.attemptId);
+      return;
+    }
     setBusy(null);
-    if (result.ok) answerJudged(id, result.attemptId);
-    else if (result.saved) setStuckJudge(result.reason);
+    if (result.saved) setStuckJudge(result.reason);
     else {
       setProblem({ reason: result.reason, how: "submit" });
       // The box may have lost its container or its engine since the page opened.

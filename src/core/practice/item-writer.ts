@@ -26,14 +26,14 @@ import type { CallAttachment } from "../calls/call-types.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { PastAssessment, WriterNote } from "../../shared/review.ts";
 import type { ItemSpec } from "../../shared/practice.ts";
-import { groundedEditor, keyAnswer, splitQuantity, type StructuredEditor } from "../../shared/answer-record.ts";
+import { groundedEditor, keyAnswer, onlyFormula, splitQuantity, type StructuredEditor } from "../../shared/answer-record.ts";
 import { onlyMatrixCells } from "../../shared/final-answer.ts";
 import { SYMBOL_GROUP_NAMES } from "../../shared/symbols.ts";
 import { partSetList } from "../parts/store.ts";
 import { NOTATION_NAMES } from "../../shared/notations.ts";
 import type { PartSet } from "../../shared/part-sets.ts";
 import { ANSWER_KINDS, type AnswerKindName, type Basis, type CodeParts, type ItemContent, type ItemSource } from "../../shared/practice-lists.ts";
-import { compareFinal, isNumericKey } from "./answer-key.ts";
+import { compareFinal, isNumericKey, sameLatex } from "./answer-key.ts";
 import { problemFile, fromText, whereInFile } from "./files-store.ts";
 import { imageForModel, readImage } from "./images.ts";
 import { attemptsOf, insertItem, waitingItem, type AttemptRow, type ItemRow } from "./items.ts";
@@ -145,7 +145,11 @@ export const itemOutputSchema = z.object({
   handIn: text
     .nullable()
     .default(null)
-    .describe("When the item is done in the app (typed, or on paper) and its checks include answer_key: how to enter the final answer in the app, in one short line, only where the answer box alone does not make it plain (a matrix, a table, several labelled values). Never a requirement of the subject (that stays in the statement), and never an example that uses this problem's values. Null when nothing needs saying, and for every other item."),
+    .describe("One short line on entering the final answer, only for what the box and answerExample cannot show. Keep requirements in the statement. Usually null."),
+  answerExample: text
+    .nullable()
+    .default(null)
+    .describe("For a final answer in the plain or formula box that needs an example, a different problem's answer exactly as entered, with no lead-in. Use bare LaTeX in the formula box. Never share a value with the problem or the key, or a word of the key that the question does not give. Otherwise null."),
   answerEditor: answerEditorSchema.describe("When the item is done in the app (typed, or on paper) and its checks include answer_key: the box the learner gives the final answer in, by the rules for the answer box. Null for every other item."),
   symbols: z
     .array(z.enum(SYMBOL_GROUP_NAMES as [string, ...string[]]))
@@ -218,7 +222,7 @@ export interface ItemCheckContext {
   /** The runs of run_tests in this call (a code box item); absent when the call has no such tool. */
   tests?: TestRuns | undefined;
   /** The statement is a problem's saved words, which code puts into the item whatever the writer gives (a problem of the user's own files, or one the user pasted). */
-  servesSaved?: boolean;
+  savedStatement?: string | null;
   /** Which figures the item may use; without it, none. */
   figures?: FigureChoices;
   /** For a mixed problem the app writes: the keys of the other skills it may draw on. When there are some, it must name the ones it uses. */
@@ -243,7 +247,7 @@ export function allowedBases(checks: readonly string[], hasSourceSolution: boole
 export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[] {
   const problems: string[] = [];
   const checks = ctx.spec.checks;
-  if (out.statement.length < 20 && ctx.servesSaved !== true) problems.push("statement: the statement is too short to be a whole problem.");
+  if (out.statement.length < 20 && ctx.savedStatement == null) problems.push("statement: the statement is too short to be a whole problem.");
   if ((checks.includes("judge") || checks.includes("ticks")) && out.keyPoints.length < 2) problems.push("keyPoints: a problem that is judged or ticked needs at least two key points.");
   if (new Set(out.keyPoints.map((p) => p.toLowerCase())).size !== out.keyPoints.length) problems.push("keyPoints: two key points are the same.");
 
@@ -345,7 +349,7 @@ function numericGrid(entry: string): boolean {
 
 /** Whether the statement is the writer's own: neither a problem's saved words nor a page it was read from. */
 function writesOwn(ctx: ItemCheckContext): boolean {
-  return ctx.servesSaved !== true && ctx.readFrom === null;
+  return ctx.savedStatement == null && ctx.readFrom === null;
 }
 
 /**
@@ -412,20 +416,70 @@ function answerKindProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   return [];
 }
 
-/**
- * The problems with how to hand in the answer and what work to show (the user, 2026-12-18: the submission format apart from the problem):
- * handIn only for an item that asks for a final answer, and never holding one of the key's values, which would give the answer away;
- * showWork exactly for an item that asks for a final answer and marks the method too.
- */
+/** Compare individual numbers even inside a point, quantity or formula. A change of sign or trailing zeros still gives a value away. */
+function numbersIn(text: string): number[] {
+  // A comma can separate entries even without a space, as in (12,345). Check the thousands reading too.
+  const values = text.match(/(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/gi) ?? [];
+  const grouped = text.match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?/g) ?? [];
+  return [...values.map(Number), ...grouped.map((n) => Number(n.replaceAll(",", "")))];
+}
+
+/** Table fences and LaTeX layout commands are part of the notation, not words of the answer. */
+function answerWords(text: string): string[] {
+  return text
+    .normalize()
+    .toLowerCase()
+    .replace(/```table|\\(?:begin|end)\{[^{}]*\}|\\(?:[dt]?frac|left|right|text|mathrm)\b/g, " ")
+    .match(/\p{L}[\p{L}\p{M}]*/gu) ?? [];
+}
+
+/** The empty box may show how to write an answer, never a piece of the answer itself (the user, 2026-12-20). */
+function exampleProblem(out: ItemOutput, ctx: ItemCheckContext): string | null {
+  const example = out.answerExample ?? null;
+  if (!asksFinal(ctx.spec)) return example === null ? null : "answerExample: this item asks for no final answer, so answerExample must be null.";
+  const box = out.answerEditor?.kind ?? "text";
+  if (box !== "text" && box !== "formula") return example === null ? null : "answerExample: only the plain and formula boxes take an example. Leave it null for this box.";
+
+  const key = out.answerKey ?? [];
+  const answer = key.join("\n");
+  const kind = out.answerKind?.kind;
+  const needsExample = ["quantity", "values_in_order", "values_any_order", "expression", "matrix", "table"].includes(kind ?? "") || /[\n=:]/.test(answer);
+  if (example === null) return needsExample ? "answerExample: give a different problem's answer of the same shape, exactly as it goes in the empty box." : null;
+  if (box === "formula" && onlyFormula(example) !== example) return "answerExample: give one formula in LaTeX without dollar signs or line breaks.";
+
+  const shown = new Set(numbersIn(example));
+  if (key.some((k) => sameLatex(k, example)) || numbersIn(answer).some((n) => shown.has(n))) return "answerExample: it shows a value from the answer key. Use entirely different values.";
+  // A number of the problem's own is not refused: only the key's values give the answer away, and a writer has one try to mend a
+  // refused answer, so a check on every small number the statement holds would lose good problems. The instructions still ask for
+  // different values.
+  // A word the question itself gives (a label in "x = …", a variable, the unit it asks for) shows how to write the answer, not
+  // the answer, so the example may keep it; it should, or the grey example would show another unit than the one asked for.
+  const given = new Set(answerWords(ctx.savedStatement ?? out.statement));
+  const words = new Set(answerWords(example));
+  for (const word of answerWords(answer)) {
+    if (given.has(word)) continue;
+    if (words.has(word)) return `answerExample: it shows the answer word "${word}". Use a different problem's words.`;
+  }
+  // Separate key entries may be joined on one line. The size of a matrix or table can itself be part of the answer.
+  if (key.length === 1 && kind !== "matrix" && kind !== "table" && answer.includes("\n") && example.split("\n").length !== answer.split("\n").length) {
+    return "answerExample: show each line of a different answer on its own line, with the same line breaks as the key.";
+  }
+  return needsExample ? null : "answerExample: a single number, word, name or ordinary prose needs no example. Leave it null.";
+}
+
+/** Check the help beside and inside the final answer box, and the work to show when the method is marked too. */
 function handInProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   const problems: string[] = [];
+  const example = exampleProblem(out, ctx);
+  if (example !== null) problems.push(example);
   const handIn = out.handIn ?? null;
   const showWork = out.showWork ?? null;
   if (handIn !== null) {
     if (!asksFinal(ctx.spec)) problems.push("handIn: this item asks for no final answer, so handIn must be null.");
     else {
-      const shown = (out.answerKey ?? []).map((k) => k.trim()).filter((k) => /\d/.test(k) && handIn.includes(k));
-      if (shown.length > 0) problems.push(`handIn: it shows the key's value "${shown[0]}". Say only how to enter an answer, with an example that uses none of this problem's values, or leave handIn null.`);
+      const numbers = new Set(numbersIn(handIn));
+      const shown = (out.answerKey ?? []).flatMap(numbersIn).find((n) => numbers.has(n));
+      if (shown !== undefined) problems.push(`handIn: it shows the key's value "${shown}". Say only what the box and example cannot show, or leave handIn null.`);
     }
   }
   if (marksMethod(ctx.spec) && showWork === null) problems.push("showWork: this item marks the method as well as the final answer, so name the part of the work the learner must show, as the statement asks for it.");
@@ -697,7 +751,9 @@ Do this as you write. The learner gets the finished problem and the worked refer
 - The answer key is only for an item whose checks include answer_key; otherwise it is null. It is a value, the complete set of values asked for, or a short exact answer, each as a plain string.
 - An item done in the app (typed, or on paper) whose checks include answer_key asks the learner for a final answer, which the app checks against the key. The learner gives it on a tab of its own, apart from the problem, in the box you choose in answerEditor (the rules for the answer box, below).
 - The statement is the problem as it would stand on a sheet of paper: what is given, what to find, and every requirement of the subject that the answer must meet. For a numerical final answer, say where it matters which unit and how to round it. Say "decimal places" or "significant figures", never only "places" or "digits". Say whether to round only at the end or at each step, and how to round an exact half where that changes the answer. The statement never says how to type or enter the answer in the app.
-- handIn says how to enter the answer in the app, in one short line, only where the box alone does not make it plain. Use a neutral example that shares nothing with this problem. It never adds a requirement: the judge takes any clear way of entering the right answer. The app's own boxes show how they are filled, so with one of them handIn is null; so it is for a number, a quantity, a word or a formula in the plain box.
+- answerExample appears in grey inside the empty final answer box. In the plain or formula box, give one for every quantity with a unit, set or ordered list of values (including a point), expression or equation, matrix, table, or answer with labels or several lines. Leave it null for a lone number, word, name or ordinary prose, for number, values, grid and drawing boxes, and for items with no final answer.
+- Give just a right answer to a DIFFERENT problem of the same shape, exactly as the learner would enter it, without a lead-in or explanation. For example, "(-1, 4)" or "x = 3, y = -2". For two lines, use a real line break. In the formula box give one formula in bare LaTeX without dollar signs. Use none of this problem's values. Keep the labels, variables and unit the question gives, and no word of the answer that the question does not give. Never hint at the method, the answer or anything the learner must find, including how many solutions there are.
+- handIn says how to enter the answer in the app, in one short line, only for a detail the box and answerExample cannot show, such as a unit's spelling or a convention. Usually it is null. Do not repeat the example or put an answer in this line. It never adds a requirement. The judge takes any clear way of entering the right answer.
 - Give the key in the form the problem asks for. Usually ask for a number in a stated unit. Write a number with a decimal point where needed, without grouping commas, and to the full precision asked for, trailing zeros included (12.30 for 2 decimal places). When finding or giving the unit is part of the work, keep that.
 - Several entries in the key mean that every one is needed, in any order, except in a values box whose order is in_order. Never put other spellings or other forms of one answer in separate entries. In the plain box, give an ordered answer (a point, a sequence) as one entry in the plain form a person would write it, such as (2, 3). The answer box rules say how the key fits each of the app's own boxes. Use a short exact answer only where the learner can tell which word or notation to give.
 - The app accepts the key's answer written another correct way (1/2 for 0.5, 2x + x^2 for x^2 + 2x, 5 m/s for 18 km/h) unless the statement asks for one form: then an answer in another form is wrong. So say the form only where it matters to the work (a rounding, a unit, expanded or factorised, an order), and say it plainly.
@@ -794,8 +850,9 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
     parts.push(
       fixed
         ? "- The problem's own words stay as they are. Give the key for the answer those words ask for, in the form they ask for, and choose the answer box that fits it."
-        : "- The statement holds the problem and its requirements, and never how to enter the answer in the app. Choose the answer box in answerEditor; handIn is only for what that box does not make plain.",
+        : "- The statement holds the problem and its requirements, and never how to enter the answer in the app. Choose the answer box in answerEditor.",
     );
+    parts.push("- Follow the answerExample rule for the empty box. Leave handIn null unless there is something the box and example cannot show.");
     const sets = input.partSets ?? [];
     if (sets.length === 0) parts.push("- The app has no sets of parts for drawings yet.");
     else if (sets.every((set) => typeof set === "string")) parts.push(`- The app's sets of parts for drawings: ${sets.map((n) => `"${n}"`).join(", ")}.`);
@@ -1140,6 +1197,7 @@ function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { s
     answerKey: out.answerKey,
     ...(out.answerKind == null || !asksFinal(plan.spec) ? {} : { answerKind: out.answerKind }),
     ...(out.handIn == null || !asksFinal(plan.spec) ? {} : { handIn: out.handIn }),
+    ...(out.answerExample == null || !asksFinal(plan.spec) ? {} : { answerExample: out.answerExample }),
     ...(out.showWork == null || !marksMethod(plan.spec) ? {} : { showWork: out.showWork }),
     ...(out.answerEditor == null || out.answerEditor.kind === "text" || !asksFinal(plan.spec) ? {} : { answerEditor: from.editor ?? out.answerEditor }),
     ...(out.symbols == null || !inApp(plan.spec) ? {} : { symbols: out.symbols }),
@@ -1223,7 +1281,7 @@ async function writeReserved(deps: WriteItemDeps, entry: EntryRow, plan: ItemPla
     reads,
     runs: code?.runs,
     tests: code?.tests,
-    servesSaved: input.bank?.asItself === true,
+    savedStatement: input.bank?.asItself === true ? input.bank.statement : null,
     ...(input.availableSkills === undefined ? {} : { mixedOffers: input.availableSkills.map((s) => s.key) }),
     earlier: [input.variantOf?.statement, input.varies?.statement, input.replaces?.statement, input.bank !== null && !input.bank.asItself ? input.bank.statement : null].filter((t): t is string => typeof t === "string"),
     rungKind: input.entry.rungKind,

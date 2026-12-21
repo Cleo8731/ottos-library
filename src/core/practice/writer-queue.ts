@@ -205,6 +205,18 @@ export class PracticeWriter {
     return { ok: true, item: waitingItem(db, entryId) ?? item };
   }
 
+  /** Retry only the failures on the lists the user saw. Leave the new items waiting for their rows to be opened. */
+  async retryFailed(entryIds: readonly number[]): Promise<void> {
+    const db = this.o.db;
+    const failures = writeFailures(db);
+    const todo = entryIds.filter((id) => {
+      const entry = failures.has(id) ? entryById(db, id) : null;
+      return entry !== null && needsItem(db, entry);
+    });
+    for (const id of todo) clearWriteFailure(db, id);
+    await this.writeNow(todo);
+  }
+
   /** Writes these entries' next items now, a few at a time, past the usage stop. Resolves when all are done. */
   async writeNow(entryIds: readonly number[]): Promise<WriteOutcome[]> {
     const todo = [...new Set(entryIds)];

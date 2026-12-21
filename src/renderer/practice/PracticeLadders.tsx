@@ -4,6 +4,7 @@
 // course's Practice page once the Practice plan has had its yes.
 import { useApplyFirst, useDraft } from "../applying.tsx";
 import { Fold } from "../Fold.tsx";
+import { RetryBanner } from "../courses/RetryBanner.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { RowState, type RowTone } from "../TableParts.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
@@ -32,12 +33,30 @@ export function PracticeLadders({ practice, inWindow = false }: { practice: Subj
           <span className="field-label">The ladders</span>
         </p>
       )}
+      <FailedSections sections={practice.sections.filter((s) => s.status === "failed").map((s) => ({ subject: practice.subject, section: s.section }))} />
       <div className="ladder-list">
         {practice.sections.map((s) => (
           <SectionLadders key={s.section} practice={practice} section={s} />
         ))}
       </div>
     </section>
+  );
+}
+
+/** Several skills may share the same failed section plan. */
+export function FailedSections({ sections }: { sections: { subject: string; section: string }[] }) {
+  const failed = [...new Map(sections.map((s) => [`${s.subject}/${s.section}`, s])).values()];
+  const retry = useWork(`ladders-retry/${JSON.stringify(failed)}`);
+  const applyFirst = useApplyFirst();
+  if (failed.length < 2) return null;
+  return (
+    <RetryBanner text={`${failed.length} sections could not be planned`}>
+      <WorkButton className="quiet" working={retry.working} workingLabel="Planning…" tick={false}
+        onClick={() => void retry.run(() => window.otto.retryPracticeSections(failed), applyFirst)}>
+        Try all again
+      </WorkButton>
+      {retry.error !== null && <WorkError>{retry.error}</WorkError>}
+    </RetryBanner>
   );
 }
 
@@ -69,13 +88,13 @@ function SectionLadders({ practice, section }: { practice: SubjectPracticeView; 
       <div className="button-row">
         {/* Plan it now plans only the entries that have no ladder; Plan this section again plans every entry of the section again. */}
         {missing && (
-          <WorkButton className="quiet small" working={busy || planMissing.working} workingLabel="Planning…" failed={planMissing.error !== null} doneLabel="Started" disabled={planAll.working} onClick={() => applyFirst(() => void planMissing.run(() => window.otto.planPracticeSection(subject, section.section, "missing")))}>
+          <WorkButton className="quiet small" working={busy || planMissing.working} workingLabel="Planning…" failed={planMissing.failed} doneLabel="Started" disabled={planAll.working} onClick={() => void planMissing.run(() => window.otto.planPracticeSection(subject, section.section, "missing"), applyFirst)}>
             Plan it now
           </WorkButton>
         )}
         {missing && <HelpTip label="About: Plan it now" tip={PLAN_IT_NOW_ABOUT} />}
         {(!missing || section.entries.some((e) => e.rungs !== null)) && (
-          <WorkButton className="quiet small" working={(busy && !missing) || planAll.working} workingLabel="Planning…" failed={planAll.error !== null} doneLabel="Started" disabled={busy || planMissing.working} onClick={() => applyFirst(() => void planAll.run(() => window.otto.planPracticeSection(subject, section.section, "all")))}>
+          <WorkButton className="quiet small" working={(busy && !missing) || planAll.working} workingLabel="Planning…" failed={planAll.failed} doneLabel="Started" disabled={busy || planMissing.working} onClick={() => void planAll.run(() => window.otto.planPracticeSection(subject, section.section, "all"), applyFirst)}>
             Plan this section again
           </WorkButton>
         )}

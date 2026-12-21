@@ -3,7 +3,10 @@
 // and the notices that apply: minutes not set yet, a saved conversation or re-teach, questions being written, questions that
 // could not be written.
 // "Why" shows the scheduler's numbers for the day's plan (M15), always with the real numbers, in a window over the app.
+import { readForWork, WorkView } from "../lasting.ts";
 import { HomeBox } from "./HomeBox.tsx";
+import { pointAt, useDestination } from "../banner-target.ts";
+import { RetryBanner } from "../courses/RetryBanner.tsx";
 import { HomeNotice } from "./HomeNotice.tsx";
 import { useCallback, useEffect, useState, type ReactElement, type ReactNode } from "react";
 import type { DayPlan, PlanCandidate } from "../../shared/review.ts";
@@ -56,7 +59,10 @@ export function ReviewCardView({ review, onOpenReview, onKeepGoing, onOpenGoals,
         <HomeNotice
           tone="warn"
           action={
-            <button type="button" className="primary" onClick={onOpenReview}>
+            <button type="button" className="primary" onClick={() => {
+              pointAt("review", "minutes");
+              onOpenReview();
+            }}>
               Set my minutes
             </button>
           }
@@ -123,7 +129,7 @@ export function ReviewCardView({ review, onOpenReview, onKeepGoing, onOpenGoals,
           tone="warn"
           action={
             <WorkButton className="quiet" working={again.working} workingLabel="Trying again…" failed={again.error !== null} doneLabel="Asked" onClick={() => void again.run(onTryAgain)}>
-              Try again
+              {review.couldNotWrite === 1 ? "Try again" : "Try all again"}
             </WorkButton>
           }
         >
@@ -146,9 +152,19 @@ function resultOf(t: PlanCandidate): string {
 
 /** "Why": the day's plan with its trace (RD-17), always with the real numbers. */
 export function WhyPlan({ plan }: { plan: DayPlan }): ReactElement {
+  const root = useDestination<HTMLDivElement>("review/why");
+  const retry = useWork("review-card/again");
+  const failed = plan.trace.filter((t) => t.cut === "no_question").length;
+  const button = (
+    <WorkButton className="quiet" working={retry.working} workingLabel="Trying again…" tick={false} onClick={() => void retry.run(() => window.otto.tryWritingAgain())}>
+      {failed === 1 ? "Try again" : "Try all again"}
+    </WorkButton>
+  );
   const rows = [...plan.trace].sort((a, b) => (a.place ?? 9999) - (b.place ?? 9999) || a.dueDay.localeCompare(b.dueDay));
   return (
-    <div className="why-plan window-scroll">
+    <div className="why-plan window-scroll" ref={root}>
+      {failed > 1 && <RetryBanner target="questions" text={`${questions(failed)} could not be written`}>{button}</RetryBanner>}
+      {retry.error !== null && <WorkError>{retry.error}</WorkError>}
       <p>
         The day's limit is {plan.limitMinutes} minutes. {plan.heldMinutes} are already held by questions shown today, so the plan had {plan.roomMinutes} to fill. {plan.order.length}{" "}
         {plan.order.length === 1 ? "review is" : "reviews are"} asked and {plan.leftOut.length} left out by the limit.
@@ -174,7 +190,9 @@ export function WhyPlan({ plan }: { plan: DayPlan }): ReactElement {
                   <td>{percentOf(t.recall)}</td>
                   <td>{percentOf(t.target)}</td>
                   <td>{t.minutes.toFixed(1)}</td>
-                  <td>{resultOf(t)}</td>
+                  <td data-destination={t.cut === "no_question" ? "questions" : undefined}>
+                    {resultOf(t)}{t.cut === "no_question" && failed === 1 && <> {button}</>}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -191,7 +209,7 @@ export function ReviewCard({ onOpenReview, onKeepGoing, onOpenGoals }: Props): R
   const [showWhy, setShowWhy] = useState(false);
 
   const load = useCallback((): void => {
-    void window.otto.getHomeReview().then(setReview);
+    void readForWork(window.otto.getHomeReview()).then(setReview);
   }, []);
   useEffect(() => {
     // Home opened: what is due is found, so a new study day with the app left open finds it too.
@@ -207,13 +225,19 @@ export function ReviewCard({ onOpenReview, onKeepGoing, onOpenGoals }: Props): R
   if (review === null) return <HomeBox mode="review" />;
   // "Why" opens the day's plan in a window over the app: Home's boxes keep one size, and the plan's table needs more room than a box.
   const whyButton = (
-    <button type="button" className="settings-default" onClick={() => setShowWhy(true)}>
+    <button type="button" className="settings-default" onClick={() => {
+      if (review.couldNotWrite > 0) pointAt("review/why", "questions");
+      setPlan(undefined);
+      setShowWhy(true);
+    }}>
       Why
     </button>
   );
   return (
     <>
-      <ReviewCardView review={review} onOpenReview={onOpenReview} onKeepGoing={onKeepGoing} onOpenGoals={onOpenGoals} onTryAgain={() => window.otto.tryWritingAgain().then(load)} whyButton={whyButton} />
+      <WorkView value={review}>
+        <ReviewCardView review={review} onOpenReview={onOpenReview} onKeepGoing={onKeepGoing} onOpenGoals={onOpenGoals} onTryAgain={() => window.otto.tryWritingAgain()} whyButton={whyButton} />
+      </WorkView>
       {showWhy && plan !== undefined && (
         <SettingsWindow title="Today's review plan" size="wide" onClose={() => setShowWhy(false)}>
           {plan === null ? <p className="muted">There is no plan yet. Set your daily review time first.</p> : <WhyPlan plan={plan} />}

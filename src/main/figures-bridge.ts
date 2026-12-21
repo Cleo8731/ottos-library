@@ -82,6 +82,9 @@ export function registerFiguresBridge(db: StudyDb, notes: NoteStore, usage: Plan
     const pair = ids(owner, figureId);
     if (pair !== null) figures.drawAgain(pair[0], pair[1]);
   });
+  ipcMain.handle(CH.drawFailed, (_e, owner: unknown) => {
+    if (isOwner(owner)) figures.drawFailed(owner);
+  });
   ipcMain.handle(CH.redraw, (_e, owner: unknown, figureId: unknown, words: unknown) => {
     const pair = ids(owner, figureId);
     if (pair !== null) figures.redraw(pair[0], pair[1], typeof words === "string" ? words : "");

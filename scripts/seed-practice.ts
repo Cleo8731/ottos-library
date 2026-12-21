@@ -17,7 +17,7 @@
 //   its result opens with a score and no model call; Tree traversal's has a hint and a report that skips the approach check, so its
 //   result asks for the choice after a pass with hints. The notes of Binary search, Sliding window and Frequency counting are written.
 // - Items answered in the app: Cache's item is a text-box problem checked by its answer key alone (so the work shown is optional), with its
-//   work and its final answer typed; Binary search's upkeep item is a code box item
+//   work started and a two-line example in the empty final answer box. Binary search's upkeep item is a code box item
 //   (Python) with code typed and the judge's answer kept. It is a real code item (slice 5): a test program with three example tests and four
 //   hidden ones, a data file, a starting file and a reference solution; its Run and Submit run in Docker's python:3.13-slim, which the seed
 //   records as the course's checking container. With every test passing, Submit uses the kept judge answer, so no model is called.
@@ -510,16 +510,18 @@ const SEEDS: Seeded[] = [
   { subject: "sd", key: "load-balancer", section: "Scaling out", phase: "climbing", rung: 2, rungs: TOP(3), recipe: recipePaper, attempts: [{ daysAgo: 8, counted: "pass", rung: 1 }, { daysAgo: 6, counted: "assisted", rung: 2 }], waiting: { minutes: 30, statement: "Three servers have different speeds. Sketch how a load balancer shares 1,000 requests a second over them, and say what could go wrong.", extra: { workspace: "paper", checks: ["judge", "ticks"], nudge: "What does the balancer need to know about each server to be fair to the slow one?", reference: "Put the balancer in front of the three servers. Give each server a weight in proportion to its speed, and send each request to the server with the most spare weight (weighted round robin, or least connections). The balancer checks each server's health every few seconds and stops sending to one that fails.\n\nWhat could go wrong: the balancer is itself a single point of failure, so run two of them with a shared address; a slow server can still pile up requests, so cap each server's queue.", keyPoints: ["Puts the load balancer in front of the three servers.", "Shares requests by each server's speed, not equally.", "Uses weights, least connections or a similar rule.", "Checks each server's health and stops sending to a failed one.", "Names the balancer itself as a single point of failure and says how to remove it.", "Keeps a slow server from piling up requests (a cap or queue limit)."] } } },
   { subject: "sd", key: "cache", section: "Scaling out", phase: "new", rung: 1, rungs: TOP(4), joinedAgo: 3, recipe: recipeText, waiting: {
     minutes: 10,
-    statement: "A page is read 800 times for each time it changes. The cache drops the page when it changes, and the first read after a change misses. At best, what share of reads can the cache answer? Give a number between 0 and 1 with three decimals.",
+    statement: "Between changes, page A is read 800 times and page B is read 250 times. The cache drops a page when it changes, so the first read after a change misses. At best, what share of reads can the cache answer for each page? Round each share to three decimal places.",
     spec: written("A variant of the homework's cache problem with new numbers.", "A cache is only as good as the share of requests it answers.", { modelledOn: "scaling-q1", checks: ["answer_key"] }),
     basis: "code_run",
     referenceBy: "app",
     extra: {
       checks: ["answer_key"],
-      nudge: "Which of the 800 reads can never be answered by the cache?",
-      reference: "Of 800 reads, the first one after a change misses, because the cache dropped the page. The other 799 are answered. So at best the cache answers 799 of 800 reads, which is 0.99875, or 0.999 to three decimals.",
-      keyPoints: ["Sees that the first read after a change misses.", "Counts the other 799 reads as hits.", "Divides 799 by 800 and gives 0.999."],
-      answerKey: ["0.999"],
+      nudge: "Which reads must miss even if the cache has room for both pages?",
+      reference: "At best only the first read of each page misses. For A the share is 799 / 800 = 0.99875, which rounds to 0.999. For B it is 249 / 250 = 0.996.",
+      keyPoints: ["Counts one miss per page between changes.", "Divides each page's hits by its reads.", "Gives 0.999 for A and 0.996 for B."],
+      answerKey: ["A = 0.999\nB = 0.996"],
+      answerKind: { kind: "values_in_order", several: false, form: "each share rounded to three decimal places" },
+      answerExample: "A = 0.875\nB = 0.950",
       source: { title: "Scaling homework 2024", where: "Question 1", as: "model", plain: false },
     },
   } },
@@ -597,7 +599,7 @@ for (const s of SEEDS) {
 
 const author = { model: "claude-opus-5-5", effort: "high", at: new Date().toISOString() };
 const waitingOf = (subject: string, key: string): number =>
-  (db.prepare("SELECT i.id FROM practice_items i JOIN practice_entries e ON e.id = i.entry_id WHERE e.subject_code = ? AND e.key = ? AND i.state = 'written' AND i.spare = 0 ORDER BY i.id DESC LIMIT 1").get(subject, key) as { id: number }).id;
+  (db.prepare("SELECT i.id FROM practice_items i JOIN practice_entries e ON e.id = i.entry_id LEFT JOIN practice_placements h ON h.entry_id = e.id WHERE COALESCE(h.subject_code, e.subject_code) = ? AND COALESCE(h.key, e.key) = ? AND i.state = 'written' AND i.spare = 0 ORDER BY i.id DESC LIMIT 1").get(subject, key) as { id: number }).id;
 const hint = (n: number, stuck: string, text: string): HintRecord => ({ kind: "stuck", stuck, text, at: new Date(Date.now() - (3 - n) * 120_000).toISOString(), author });
 
 // Frequency counting: the statement is pasted and the user has asked for two hints.
@@ -661,12 +663,11 @@ const hint = (n: number, stuck: string, text: string): HintRecord => ({ kind: "s
     reportedAt: new Date().toISOString(),
   });
 }
-// Cache: a text-box problem with an answer key, so it asks for a final answer: the work shown and the final answer are typed so far. Binary search: a code box item with code typed and the judge's answer kept.
+// Cache has typed work and an empty final answer box. Binary search has code typed and the judge's answer kept.
 {
   patchWork(db, waitingOf("sd", "cache"), {
     seconds: 410,
-    code: "799 of the 800 reads are hits, so the share is 799 / 800 = 0.99875, which is 0.999.",
-    finalAnswer: "0.999",
+    code: "For each page the first read after a change is a miss.",
   });
   const code = "def search(nums, target):\n    lo, hi = 0, len(nums) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if nums[mid] == target:\n            return mid\n        if nums[mid] < target:\n            lo = mid + 1\n        else:\n            hi = mid - 1\n    return -1";
   const points: JudgeRecord["points"] = [
@@ -744,7 +745,7 @@ function scribbleInk(lines: number[][]): InkDoc {
 }
 // Sliding window: a finished miss, and a Practice conversation waiting on a choice question (with its "Other…" row). Its next item waits for the conversation (PD-19).
 {
-  const entryId = (db.prepare("SELECT id FROM practice_entries WHERE subject_code = 'cd' AND key = 'sliding-window'").get() as { id: number }).id;
+  const entryId = (db.prepare("SELECT entry_id AS id FROM practice_placements WHERE subject_code = 'cd' AND key = 'sliding-window'").get() as { id: number }).id;
   const itemId = insertItem(db, { entryId, rung: 2, slot: 1, kind: "ladder", layer: "skill", spec: written("A problem on the longest stretch with no repeats.", "Shrink the window when it stops being valid."), content: { workspace: "text_box", checks: ["judge"], name: null, url: null, statement: "Given a string, find the length of the longest stretch with no repeated letter. Say how you would do it and why it is fast.", minutes: 15, nudge: null, reference: "Keep a window with a set of the letters inside it. Move the right end one step at a time; while the new letter is already in the window, drop letters from the left. Track the longest window seen.", keyPoints: ["Keeps a window with the letters inside it.", "Moves the right end forward one step at a time.", "Shrinks the window from the left when a letter repeats.", "Tracks the longest window seen."], costs: null, answerKey: null, code: null }, basis: "key_points", referenceBy: "app", author: itemAuthor });
   db.prepare("UPDATE practice_items SET state = 'finished', finished_at = ? WHERE id = ?").run(at(0), itemId);
   const record: JudgeRecord = {

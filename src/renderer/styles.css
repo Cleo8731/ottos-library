@@ -52,6 +52,13 @@
 /* ======================================================================================================
    What both themes share: the type families, the spacing scale and the motion.
    ====================================================================================================== */
+/* A destination takes the same blue wash as a marked file. Sticky headings keep their opaque fill under it. */
+[data-destination].is-marked:not(tr),
+.reader .is-marked,
+.plan-table tr.is-marked > * {
+  background-image: linear-gradient(var(--blue-wash), var(--blue-wash));
+}
+
 :root {
   color-scheme: light;
 
@@ -1993,7 +2000,8 @@ select:disabled {
 
 /* The words in an empty box that say what goes in it: light and at the normal weight, so they never read as text already typed (the
    user, 2026-12-08), whatever weight the box's label has. */
-::placeholder {
+::placeholder,
+math-field.formula-field::part(placeholder) {
   color: color-mix(in srgb, var(--ink-2) 58%, transparent);
   font-weight: 400;
   opacity: 1;

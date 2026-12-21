@@ -197,6 +197,7 @@ export interface HistoryEntry {
 /** A cited passage that reads differently now than when the lesson was shown, or is gone from its note. */
 export interface PassageChange {
   noteId: string;
+  claim: string;
   noteTitle: string;
   then: string;
   /** What the claim says now; null when the note no longer has it. */

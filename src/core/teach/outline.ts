@@ -5,9 +5,8 @@
 // whether its note, or a passage it cites, reads differently now.
 import type { StudyDb } from "../db.ts";
 import type { NoteStore } from "../notes/store.ts";
-import { conceptRows } from "../librarian/state.ts";
 import { isDeeper } from "../librarian/lenses.ts";
-import { courseSections, notePlaces, OTHER_SECTION, placesIn, type NotePlace } from "../librarian/sections.ts";
+import { conceptPlaces, courseSections, notePlaces, OTHER_SECTION, placesIn, type NotePlace } from "../librarian/sections.ts";
 import { courseName } from "./lessons.ts";
 import { deepestTaught } from "./taught.ts";
 import type { Depth } from "../../shared/courses.ts";
@@ -54,7 +53,8 @@ export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): Le
   const starts = startsOf(db);
   const allNotes = notes.list();
   const noteById = new Map(allNotes.map((n) => [n.id, n] as const));
-  const planned = new Set(conceptRows(db).map((c) => c.noteId));
+  const all = conceptPlaces(db);
+  const planned = new Set(all.map((c) => c.noteId));
   const subjects = db.prepare("SELECT code, name FROM subjects ORDER BY position").all() as { code: string; name: string }[];
 
   // A lesson that goes deeper is listed in the courses that need the depth it teaches; a course its finished lesson served already
@@ -84,9 +84,9 @@ export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): Le
 
   const courses: OutlineCourse[] = [];
   for (const subject of subjects) {
-    const rows = conceptRows(db, subject.code).filter((c) => c.status !== "dropped");
+    const rows = all.filter((c) => c.subject === subject.code && c.status !== "dropped");
     const rowOf = new Map(rows.map((r) => [r.key, r] as const));
-    const chapters = chapterRuns(courseSections(db, subject.code)).map((run) =>
+    const chapters = chapterRuns(courseSections(db, subject.code, rows)).map((run) =>
       chapterOf(
         run.key,
         run.chapter ?? run.sections[0]?.title ?? OTHER_SECTION,
@@ -119,13 +119,13 @@ function startedByOf(how: string | undefined): OutlineLesson["startedBy"] {
  * Where a note stands now: its course (code and name) and its chapter, or its section where that stands outside a chapter. A lesson
  * written for one course (`writtenFor`, its code) stands in that course while the course still holds the note.
  */
-function placeFinder(db: StudyDb, notes: NoteStore): (noteId: string, subjectThen: string, writtenFor?: string | null) => { course: string | null; courseCode: string | null; chapter: string | null } {
-  const places = notePlaces(db);
+function placeFinder(db: StudyDb, notes: NoteStore, concepts: ReturnType<typeof conceptPlaces>): (noteId: string, subjectThen: string, writtenFor?: string | null) => { course: string | null; courseCode: string | null; chapter: string | null } {
+  const places = notePlaces(db, concepts);
   const subjects = db.prepare("SELECT code, name FROM subjects").all() as { code: string; name: string }[];
   const nameOf = new Map(subjects.map((s) => [s.code, s.name] as const));
   const codeOf = new Map(subjects.map((s) => [s.name, s.code] as const));
   const planCourse = new Map<string, string>();
-  for (const c of conceptRows(db)) if (c.status !== "dropped" && !planCourse.has(c.noteId)) planCourse.set(c.noteId, c.subject);
+  for (const c of concepts) if (c.status !== "dropped" && !planCourse.has(c.noteId)) planCourse.set(c.noteId, c.subject);
   const notesById = new Map<string, Note | null>();
   const coursePlaces = new Map<string, Map<string, NotePlace>>();
   const placeIn = (code: string, noteId: string): NotePlace | undefined => {
@@ -146,10 +146,11 @@ function placeFinder(db: StudyDb, notes: NoteStore): (noteId: string, subjectThe
 
 /** Every finished lesson and every unit of a finished re-teach, newest first; the units of one re-teach in their order. */
 export function lessonHistory(db: StudyDb, notes: NoteStore): HistoryEntry[] {
-  const placeOf = placeFinder(db, notes);
+  const concepts = conceptPlaces(db);
+  const placeOf = placeFinder(db, notes, concepts);
   const finished = finishedOf(db);
   const served = new Map<number, string[]>();
-  for (const c of conceptRows(db)) {
+  for (const c of concepts) {
     if (c.status === "dropped") continue;
     const version = finished(c.noteId, c.depth);
     if (version !== undefined) served.set(version.lessonId, [...(served.get(version.lessonId) ?? []), c.subject]);
@@ -190,7 +191,7 @@ export function passageChanges(lesson: Lesson, notes: NoteStore): PassageChange[
     const note = read.get(noteId) ?? null;
     const span = note === null ? undefined : claimSpans(note.body).find((s) => s.id === claim);
     const now = note === null || span === undefined ? null : note.body.slice(span.start, span.anchorStart).trim();
-    if (now !== citation.claimText) changes.push({ noteId, noteTitle: note?.title ?? citation.noteTitle, then: citation.claimText, now });
+    if (now !== citation.claimText) changes.push({ noteId, claim, noteTitle: note?.title ?? citation.noteTitle, then: citation.claimText, now });
   }
   return changes;
 }

@@ -1,7 +1,8 @@
 // Materials' side of the bridge (milestone 5b, step 4): it owns the app's one Materials object, which follows up every file given
 // to a course, and answers the course's Materials page. The page is told of a change by one message, whatever changed: a file
 // being taken in, a sorting call, a file read for problems, a note written.
-import { BrowserWindow, ipcMain, shell } from "electron";
+import { ipcMain, shell } from "electron";
+import { handlePress, notifier } from "./press-bridge.ts";
 import type { PlanUsage } from "../core/calls/plan-usage.ts";
 import type { StudyDb } from "../core/db.ts";
 import { Materials, type MaterialsRoutes } from "../core/materials/materials.ts";
@@ -41,15 +42,7 @@ const NOT_READ: MaterialsResult = { ok: false, reason: "That could not be read."
 
 export function registerMaterialsBridge(options: MaterialsBridgeOptions): MaterialsBridge {
   const { db, sources, notes, inbox } = options;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  // A burst of changes reaches the window as one message.
-  const changed = (): void => {
-    if (timer !== undefined) return;
-    timer = setTimeout(() => {
-      timer = undefined;
-      for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(CH.materialsChanged);
-    }, 150);
-  };
+  const changed = notifier(CH.materialsChanged);
   const materials = new Materials({
     db,
     sources,
@@ -70,28 +63,33 @@ export function registerMaterialsBridge(options: MaterialsBridgeOptions): Materi
     const list = usesOf(uses);
     return isSubject(subject) && isSourceId(sourceId) && list !== null ? materials.touch(subject, sourceId, list) : { notes: 0, problems: 0, refine: false };
   });
-  ipcMain.handle(CH.setMaterialUses, (_e, subject: unknown, sourceId: unknown, uses: unknown): MaterialsResult => {
+  handlePress(CH.setMaterialUses, (_e, subject: unknown, sourceId: unknown, uses: unknown): MaterialsResult => {
     const list = usesOf(uses);
     return isSubject(subject) && isSourceId(sourceId) && list !== null ? materials.setUses(subject, sourceId, list) : NOT_READ;
   });
-  ipcMain.handle(CH.sortMaterials, (_e, subject: unknown): MaterialsResult => (isSubject(subject) ? materials.sortCourse(subject) : NOT_READ));
-  ipcMain.handle(CH.answerCopy, (_e, subject: unknown, sourceId: unknown, answer: unknown): MaterialsResult =>
+  handlePress(CH.sortMaterials, (_e, subject: unknown): MaterialsResult => (isSubject(subject) ? materials.sortCourse(subject) : NOT_READ));
+  handlePress(CH.answerCopy, (_e, subject: unknown, sourceId: unknown, answer: unknown): MaterialsResult =>
     isSubject(subject) && isSourceId(sourceId) && (answer === "version" || answer === "both") ? materials.answerCopy(subject, sourceId, answer) : NOT_READ,
   );
-  ipcMain.handle(CH.answerSolution, (_e, subject: unknown, id: unknown, answers: unknown): MaterialsResult =>
+  handlePress(CH.answerSolution, (_e, subject: unknown, id: unknown, answers: unknown): MaterialsResult =>
     isSubject(subject) && isId(id) && typeof answers === "boolean" ? materials.answerSolution(subject, id, answers) : NOT_READ,
   );
-  ipcMain.handle(CH.retryIntake, async (_e, subject: unknown, id: unknown): Promise<MaterialsResult> => {
+  handlePress(CH.retryIntake, async (_e, subject: unknown, id: unknown): Promise<MaterialsResult> => {
     if (!isSubject(subject) || !isId(id)) return NOT_READ;
     const path = materials.takeIntakeForRetry(subject, id);
     if (path === null) return { ok: false, reason: "The app does not know where that was on this computer. Give it again." };
     await giveFiles(inbox, subject, [path]);
     return { ok: true };
   });
-  ipcMain.handle(CH.dismissIntake, (_e, subject: unknown, id: unknown): void => {
+  handlePress(CH.retryFailedIntakes, async (_e, subject: unknown): Promise<MaterialsResult> => {
+    if (!isSubject(subject)) return NOT_READ;
+    await giveFiles(inbox, subject, materials.takeFailedIntakes(subject));
+    return { ok: true };
+  });
+  handlePress(CH.dismissIntake, (_e, subject: unknown, id: unknown): void => {
     if (isSubject(subject) && isId(id)) materials.dismissIntake(subject, id);
   });
-  ipcMain.handle(CH.removeMaterial, (_e, subject: unknown, sourceId: unknown): MaterialsResult => {
+  handlePress(CH.removeMaterial, (_e, subject: unknown, sourceId: unknown): MaterialsResult => {
     if (!isSubject(subject) || !isSourceId(sourceId)) return NOT_READ;
     const result = materials.remove(subject, sourceId);
     if (result.ok) inbox.forget(subject, sourceId);
@@ -103,7 +101,7 @@ export function registerMaterialsBridge(options: MaterialsBridgeOptions): Materi
     const path = sources.originalPath(sourceId);
     if (path !== null) shell.showItemInFolder(path);
   });
-  ipcMain.handle(CH.setRefinePick, (_e, subject: unknown, sourceId: unknown, picked: unknown): void => {
+  handlePress(CH.setRefinePick, (_e, subject: unknown, sourceId: unknown, picked: unknown): void => {
     if (isSubject(subject) && isSourceId(sourceId) && typeof picked === "boolean") options.setRefinePick(subject, sourceId, picked);
   });
   return { materials, changed };

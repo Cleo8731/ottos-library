@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { htmlToText } from "../src/core/sources/html-to-text.ts";
 import { locateQuote } from "../src/core/sources/quote.ts";
 import { SourceStore } from "../src/core/sources/store.ts";
+import { ownPagesOf } from "../src/core/sources/own-pages.ts";
 import { PageRefused, isPrivateHost, takePage } from "../src/core/sources/page.ts";
 import { readSource, searchSources } from "../src/core/sources/search.ts";
 import { sourceTools } from "../src/core/sources/tools.ts";
@@ -52,6 +53,32 @@ test("a quote is located with whitespace normalised, and only then", () => {
   assert.equal(locateQuote(text, "halves the ranges, so"), null);
   assert.equal(locateQuote(text, "Halves the range"), null, "capital letters count");
   assert.equal(locateQuote(text, "   "), null);
+});
+
+test("source lists and writer outlines follow sharing, renaming and replacement under the same id", () => {
+  const dir = tempStudyDir();
+  try {
+    const store = new SourceStore(dir.dir);
+    const other = new SourceStore(dir.dir);
+    const add = (text: string) => store.add({ kind: "yours", text, original: Buffer.from(text), originalExtension: "md", url: "", title: "Trees", short: "Trees", subject: "cd", contentType: "text/markdown" }).record;
+    const first = add("# Roots\n\nStart at the root.");
+    assert.match(ownPagesOf(store, "cd")[0]!.headings, /Roots/);
+    const list = store.list();
+    list[0]!.subjects.push("xx");
+    assert.equal(store.record(first.id, "xx"), null);
+    other.join(first, "ab");
+    assert.deepEqual(store.index().record(first.id, "ab")?.subjects, ["ab", "cd"]);
+    store.update({ ...store.record(first.id)!, short: "Trunk" });
+    assert.equal(ownPagesOf(store, "cd", new Set([first.id]))[0]?.short, "Trunk");
+    assert.equal(ownPagesOf(store, "cd")[0]?.forGaps, false);
+    other.release(first.id, "ab");
+    store.release(first.id, "cd");
+    assert.equal(store.record(first.id), null);
+    assert.equal(add("# Leaves\n\nA leaf has no children.").id, first.id);
+    assert.match(ownPagesOf(store, "cd")[0]!.headings, /Leaves/);
+  } finally {
+    dir.remove();
+  }
 });
 
 test("the same text saved twice is one source; a second subject is added to it", () => {

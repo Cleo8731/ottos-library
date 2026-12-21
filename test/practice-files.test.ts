@@ -786,6 +786,27 @@ test("the files that hold problems are listed with where each problem is from; a
   }
 });
 
+test("the file list keeps each file's problems in order and follows the concepts the course still holds", async () => {
+  const r = await practiceRig({ file: () => goodExam() });
+  try {
+    await takeText(r, "Search exam 2024.txt", EXAM);
+    await r.files.idle();
+    await takeText(r, "Search exam 2025.txt", EXAM.replace("2024", "2025"));
+    await r.files.idle();
+    const files = () => practiceView(db(r)).subjects.find((s) => s.subject === "cd")!.files;
+    assert.deepEqual(files().map((f) => f.problems.map((p) => p.key)), [
+      ["exam-q1", "exam-q2", "exam-q3"],
+      ["exam-q1-2", "exam-q2-2", "exam-q3-2"],
+    ]);
+    db(r).prepare("INSERT INTO practice_problem_notes SELECT id, 'cd-01' FROM practice_bank WHERE key = 'exam-q1'").run();
+    assert.deepEqual(files()[0]?.problems[0]?.skills, ["Binary search", "Hash map"]);
+    db(r).prepare("UPDATE plan_concepts SET status = 'dropped' WHERE note_id = 'cd-01'").run();
+    assert.deepEqual(files()[0]?.problems[0]?.skills, ["Binary search"]);
+  } finally {
+    r.dispose();
+  }
+});
+
 test("the app's start shows a read that was cut off as stopped, with its button", async () => {
   const r = await practiceRig({ file: () => goodExam() });
   try {
@@ -850,6 +871,13 @@ test("the yes page shows each file with its problems and where they are from, a 
       assert.match(page, />Reading stopped</);
       assert.match(page, /Reading this file did not work out/);
       assert.match(page, />Read again</);
+      assert.doesNotMatch(page, /Read all again/);
+      await takeText(r, "Another scan.txt", "Another unreadable scan with no clear questions or solutions.");
+      await r.files.idle();
+      assert.match(renderer.html(createElement(PracticeCard, { practice: view() })), />Read all again</);
+      assert.deepEqual(r.files.readAllAgain("cd"), { ok: true });
+      assert.deepEqual(view().files.map((file) => file.status), ["read", "waiting", "waiting"]);
+      await r.files.idle();
       // The file's row has the box that leaves its problems out.
       assert.match(page, /aria-label="Use the problems of Search exam 2024\.txt"[^>]*checked=""/);
     } finally {

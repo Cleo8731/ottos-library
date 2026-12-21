@@ -5,6 +5,7 @@
 // is practised is set in the Practice settings window (PracticeSettings.tsx). It reads the courses itself and again whenever
 // they change. A setting waits for Apply at the window's foot (applying.tsx), and Apply reads the courses again before it is done,
 // so the rows never show the old value for a moment. A change to one course still waits after the drop-down picks another.
+import { readForWork, WorkView } from "../lasting.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CoursesView } from "../../shared/courses.ts";
 import type { ToolsView } from "../../shared/finder.ts";
@@ -29,18 +30,18 @@ interface Loaded {
 
 export function CourseSettings({ course: picked, onPick }: Props) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const live = useRef(true);
+  const latest = useRef(0);
   const reload = useCallback(async (): Promise<void> => {
-    const [courses, tools] = await Promise.all([window.otto.getCourses(), window.otto.getTools()]);
-    if (live.current) setLoaded({ courses, tools });
+    const asked = ++latest.current;
+    const [courses, tools] = await Promise.all([readForWork(window.otto.getCourses()), window.otto.getTools()]);
+    if (asked === latest.current) setLoaded({ courses, tools });
   }, []);
   useEffect(() => {
-    live.current = true;
     const load = (): void => void reload();
     load();
     const stops = [window.otto.onCoursesChanged(load), window.otto.onInboxChanged(load)];
     return () => {
-      live.current = false;
+      latest.current++;
       stops.forEach((stop) => stop());
     };
   }, [reload]);
@@ -67,16 +68,18 @@ export function CourseSettings({ course: picked, onPick }: Props) {
       {withSettings.length === 1 && <p className="course-pick-one">{course.name}</p>}
       <CourseKind course={course} reload={reload} />
       <StudiedSections course={course} reload={reload} />
-      <section className="settings-window-section" aria-labelledby="writing-title">
-        <h3 id="writing-title">Writing notes</h3>
-        <Progress course={course} pause={loaded.courses.pause} atOnce={course.atOnce} />
-      </section>
-      <FigureWords course={course.code} courseName={course.name} />
-      {tools !== null && (
-        <section className="settings-window-section" aria-label="Checking code answers">
-          <ToolsCard tools={tools} docker={loaded.tools?.docker ?? null} />
+      <WorkView value={loaded.courses}>
+        <section className="settings-window-section" aria-labelledby="writing-title">
+          <h3 id="writing-title">Writing notes</h3>
+          <Progress course={course} pause={loaded.courses.pause} atOnce={course.atOnce} />
         </section>
-      )}
+        <FigureWords course={course.code} courseName={course.name} />
+        {tools !== null && (
+          <section className="settings-window-section" aria-label="Checking code answers">
+            <ToolsCard tools={tools} docker={loaded.tools?.docker ?? null} />
+          </section>
+        )}
+      </WorkView>
     </div>
   );
 }

@@ -113,6 +113,7 @@ export interface FinderApi {
   declineTools(subject: string): Promise<void>;
   /** "Add" on a requested library: rebuilds the checking container with it. */
   addLibrary(id: number): Promise<{ ok: true } | { ok: false; reason: string }>;
+  confirmLibraries(subject: string, ids: number[]): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** "Not now" on a requested library: it is not shown again. */
   dismissLibrary(id: number): Promise<void>;
 }
@@ -126,6 +127,7 @@ export const FINDER_CHANNELS = {
   downloadTools: "otto:download-tools",
   declineTools: "otto:decline-tools",
   addLibrary: "otto:add-library",
+  confirmLibraries: "otto:confirm-libraries",
   dismissLibrary: "otto:dismiss-library",
 } as const;
 

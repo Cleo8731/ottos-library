@@ -51,6 +51,23 @@ export function untouched(db: StudyDb, entry: Pick<EntryRow, "id" | "phase">): b
   return db.prepare("SELECT 1 FROM practice_items WHERE entry_id = ? AND state = 'started' LIMIT 1").get(entry.id) === undefined;
 }
 
+/** For a whole course list, collect the same work and study marks as untouched and isStudied once. */
+export function ladderStarts(db: StudyDb) {
+  const touched = new Set(db.prepare(`SELECT entry_id FROM practice_attempts
+    UNION SELECT entry_id FROM practice_word WHERE undone_at IS NULL
+    UNION SELECT entry_id FROM practice_items WHERE state = 'started'`).all().map((r) => Number(r.entry_id)));
+  const holders = db.prepare(`SELECT h.entry_id, h.subject_code, e.note_id FROM practice_holds h
+    JOIN practice_entries e ON e.id = h.entry_id JOIN concept_starts s ON s.note_id = e.note_id`).all() as { entry_id: number; subject_code: string; note_id: string }[];
+  const studied = new Set<number>();
+  const marks = new Map<string, Map<string, string>>();
+  for (const h of holders) {
+    const times = marks.get(h.subject_code) ?? studiedTimes(db, h.subject_code);
+    marks.set(h.subject_code, times);
+    if (times.has(h.note_id)) studied.add(h.entry_id);
+  }
+  return { touched, studied };
+}
+
 /**
  * Puts an untouched entry on its starting rung, in New, or in In progress for a skill studied before. Its waiting item, written for the
  * rung it was on, is withdrawn so the writer writes it again. Returns true when the entry moved. An entry with no ladder, or one the user

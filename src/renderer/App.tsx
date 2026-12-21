@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import type { View } from "../shared/api.ts";
 import type { OpenReviewOptions } from "../shared/review-session.ts";
 import type { FirstRunState } from "../shared/first-run.ts";
+import { CourseFromSettings } from "./courses/course-links.ts";
 import type { CoursePageKind } from "./courses/course-needs.ts";
 import { DockerStartNotice } from "./DockerStart.tsx";
 import { FirstRun } from "./firstrun/FirstRun.tsx";
@@ -238,7 +239,12 @@ export function App() {
       {settingsFor !== null && Settings !== undefined && (
         // A page's settings wait for Apply at the window's foot, and closing it with a change not applied asks first (applying.tsx).
         <ApplyingWindow title={`${VIEW_INFO[settingsFor].label} settings`} onClose={() => setSettingsFor(null)}>
-          <Settings />
+          <CourseFromSettings value={(code, page) => {
+            setSettingsFor(null);
+            openCourse(code, page);
+          }}>
+            <Settings />
+          </CourseFromSettings>
         </ApplyingWindow>
       )}
       {/* Files dropped anywhere on the window are given to a course; the app asks which one when the place does not say. */}

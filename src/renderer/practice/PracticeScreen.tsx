@@ -6,6 +6,7 @@
 // title row: the card in view picks the schedule shown on the lists, which lifts its next skill to the top of its list with a soft glow in
 // the schedule's colour (Schedules.tsx). The lists keep one order, the best next first (the Sort menu is set aside for now, the user
 // 2026-12-07).
+import { readForWork, WorkView } from "../lasting.ts";
 import { ChevronDown, ChevronRight, CirclePause, Hourglass, ListFilter, LoaderCircle, MessageCircle, TriangleAlert } from "lucide-react";
 import { chapterRuns } from "../../shared/courses.ts";
 import { ICON } from "../icons.tsx";
@@ -24,7 +25,8 @@ import { ScheduleArchive, SchedulesPage, useSchedules } from "./Schedules.tsx";
 import { ScheduleDeck } from "./ScheduleDeck.tsx";
 import { useJudgedAway } from "./judged.ts";
 import { PracticeConversationScreen } from "./PracticeConversation.tsx";
-import { PLAN_IT_NOW_ABOUT } from "./PracticeLadders.tsx";
+import { RetryBanner } from "../courses/RetryBanner.tsx";
+import { FailedSections, PLAN_IT_NOW_ABOUT } from "./PracticeLadders.tsx";
 import { ResultScreen } from "./ResultScreen.tsx";
 import { ResumeNowButton } from "../ResumeNow.tsx";
 import { useActivity } from "../lifetime/time-count.ts";
@@ -134,7 +136,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
   const load = useCallback((): void => {
     if (!hasPage()) return;
     const { filter: f } = latest.current;
-    void window.otto.getPracticePage(pageQuery(f)).then((v) => {
+    void readForWork(window.otto.getPracticePage(pageQuery(f))).then((v) => {
       // A load for choices that have changed since is not shown.
       if (latest.current.filter === f) setView(v);
     });
@@ -410,7 +412,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
         {view === null ? (
           <p className="muted">Loading…</p>
         ) : (
-          <>
+          <WorkView value={view}>
             {view.held !== null && (
               <div className="practice-notice paused" role="status">
                 <CirclePause {...ICON} size={16} className="practice-notice-icon" />
@@ -420,6 +422,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
                 <ResumeNowButton />
               </div>
             )}
+            {(page === "lists" || page === "mastered") && <PracticeFailures view={view} mastered={page === "mastered"} />}
             {problem !== null && (
               <p className="practice-problem" role="alert">
                 {problem}
@@ -447,14 +450,16 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
               </div>
             )}
             {page === "schedules" && schedules.view !== null ? (
-              <SchedulesPage
-                view={schedules.view}
-                openOn={schedulesOpen.goalId}
-                startMaking={schedulesOpen.making}
-                onPractise={(id) => void openRow(id)}
-                blocked={blocked}
-                onLesson={lesson}
-              />
+              <WorkView value={schedules.view}>
+                <SchedulesPage
+                  view={schedules.view}
+                  openOn={schedulesOpen.goalId}
+                  startMaking={schedulesOpen.making}
+                  onPractise={(id) => void openRow(id)}
+                  blocked={blocked}
+                  onLesson={lesson}
+                />
+              </WorkView>
             ) : page === "archive" && schedules.view !== null ? (
               <ScheduleArchive view={schedules.view} />
             ) : page === "mastered" ? (
@@ -464,7 +469,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
             ) : (
               <PracticeColumns view={view} actions={rowActions} next={nextUp} onMastered={() => goPage("mastered")} onWaiting={() => goPage("waiting")} />
             )}
-          </>
+          </WorkView>
         )}
       </KeptScroll>
     </main>
@@ -735,6 +740,27 @@ function pageQuery(f: PracticeFilter): Parameters<typeof window.otto.getPractice
   return { sort: "best", subjects: f.subjects.length === 0 ? null : f.subjects, sections: f.sections.length === 0 ? null : f.sections };
 }
 
+/** Retry the failures in the lists on screen, including the current course and section filter. */
+export function PracticeFailures({ view, mastered }: { view: PracticePageView; mastered: boolean }) {
+  const rows = mastered ? view.mastered : [view.inProgress, view.due, view.fresh].flatMap((list) => [...list.tier1.flatMap((g) => g.rows), ...list.tier2]);
+  const ids = rows.filter((r) => r.state === "write_failed").map((r) => r.entryId);
+  const retry = useWork(`items-retry/${ids.join(",")}`);
+  return (
+    <>
+      {ids.length > 1 && (
+        <RetryBanner text={`${ids.length} problems could not be written`}>
+          <WorkButton className="quiet" working={retry.working} workingLabel="Trying again…" tick={false}
+            onClick={() => void retry.run(() => window.otto.retryPracticeItems(ids))}>
+            Try all again
+          </WorkButton>
+          {retry.error !== null && <WorkError>{retry.error}</WorkError>}
+        </RetryBanner>
+      )}
+      <FailedSections sections={rows.filter((r) => r.ladderFailed).map(({ subject, section }) => ({ subject, section }))} />
+    </>
+  );
+}
+
 /** Every row's state on the page, by entry. */
 function rowStates(view: PracticePageView | null): Map<number, RowState> {
   const out = new Map<number, RowState>();
@@ -749,7 +775,7 @@ function rowStates(view: PracticePageView | null): Map<number, RowState> {
 
 /** Why a row's next item is not written, for its tag's tooltip. */
 function writeFailedText(row: PracticeRow): string {
-  return `It could not be written${row.note === null ? "." : `: ${row.note}`} Open it to try again.`;
+  return `It could not be written${row.note === null ? "." : `: ${row.note}`}`;
 }
 
 /**
@@ -935,6 +961,7 @@ function MasteredList({ view, actions }: { view: PracticePageView; actions: RowA
                   {rowOpens(r.state) && <ChevronRight {...ICON} size={16} className="practice-row-chevron" />}
                 </button>
               </div>
+              {r.state === "write_failed" && <p className="practice-row-note problem">{r.note ?? "Not written"}</p>}
               {r.state === "being_written" && <p className="practice-row-note muted">Being written</p>}
               {r.state === "paused" && <p className="practice-row-note muted">Paused by the usage stop</p>}
             </li>

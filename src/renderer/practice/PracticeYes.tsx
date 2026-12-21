@@ -10,7 +10,10 @@
 // leaves a source out), Capstones, the Settings the plan was made from, and Refine. A tab that would hold no row is not drawn,
 // but for Capstones, which then holds the button that asks for some.
 import { ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
+import { destinationOf, pointAt } from "../banner-target.ts";
+import { readText } from "../courses/course-needs.ts";
+import { CourseFailure } from "../courses/RetryBanner.tsx";
 import { RefineArea } from "../courses/RefineArea.tsx";
 import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
 import { HelpTip } from "../HelpTip.tsx";
@@ -45,22 +48,14 @@ export function filesBusy(practice: Pick<SubjectPracticeView, "files">): boolean
 type TabId = "skills" | "sites" | "files" | "capstones" | "settings" | "refine";
 
 export function PracticeYes({ subject, practice, yes }: Props) {
-  const [sending, setSending] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const approval = useWork(`practice-approve/${subject}`);
   const planAgain = useWork(`practice-yes-again/${subject}`);
   const again = (): void => void planAgain.run(() => window.otto.setUpPractice(subject));
   const waitingOnFiles = filesBusy(practice);
+  const failedReads = practice.files.filter((f) => f.status === "failed").length;
   const kept = yes.capstones.filter((c) => !c.dropped).length;
 
-  async function approve(): Promise<void> {
-    setSending(true);
-    setProblem(null);
-    const result = await window.otto.approvePractice(subject);
-    if (!result.ok) {
-      setProblem(result.reason);
-      setSending(false);
-    }
-  }
+  const approve = (): void => void approval.run(() => window.otto.approvePractice(subject));
 
   const tabs: TabSpec<TabId>[] = [
     { id: "skills", label: "Skills", count: yes.skills.length, body: <SkillTable subject={subject} yes={yes} /> },
@@ -72,7 +67,12 @@ export function PracticeYes({ subject, practice, yes }: Props) {
             label: "Files",
             count: practice.files.length,
             mark: waitingOnFiles ? <span className="spinner" role="img" aria-label="being read" /> : practice.files.some((f) => f.status === "failed") ? <span className="plan-tab-failed">failed</span> : undefined,
-            body: <FileTable subject={subject} files={practice.files} />,
+            body: (
+              <>
+                {failedReads > 1 && <CourseFailure subject={subject} retry={{ action: "read", count: failedReads, text: readText(failedReads) }} />}
+                <FileTable subject={subject} files={practice.files} />
+              </>
+            ),
           },
         ]
       : []),
@@ -116,7 +116,14 @@ export function PracticeYes({ subject, practice, yes }: Props) {
   ];
   // The tab shown is the app's to keep, so the page is as the user left it when they come back to it.
   const [chosen, setChosen] = useLasting<TabId>(pageKey(subject, "tab"), "skills");
+  useLayoutEffect(() => {
+    if (destinationOf(`practice/${subject}`)?.kind === "skills") setChosen("skills");
+  }, [subject, setChosen]);
   const shown = tabs.some((t) => t.id === chosen) ? chosen : "skills";
+  const show = (tab: TabId) => {
+    if (tab === "files" && failedReads > 0) pointAt(`practice/${subject}`, "read");
+    setChosen(tab);
+  };
 
   return (
     <div className="plan practice-yes">
@@ -126,7 +133,7 @@ export function PracticeYes({ subject, practice, yes }: Props) {
         </p>
       )}
       {yes.toolsNote !== null && <p className="practice-yes-note">{yes.toolsNote}</p>}
-      <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Parts of the Practice plan" place={`practice-yes/${subject}`} />
+      <TabsBox tabs={tabs} shown={shown} onShow={show} label="Parts of the Practice plan" place={`practice-yes/${subject}`} />
       <div className="plan-end bottom-bar" data-design-rules>
         <footer className="plan-foot action-row">
           {waitingOnFiles && (
@@ -137,13 +144,13 @@ export function PracticeYes({ subject, practice, yes }: Props) {
           <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} disabled={practice.refining || waitingOnFiles} onClick={again}>
             Plan again
           </WorkButton>
-          <WorkButton className="primary" working={sending || practice.refining} workingLabel={practice.refining ? "Refining…" : "Setting up Practice…"} tick={false} onClick={() => void approve()}>
+          <WorkButton className="primary" working={approval.working || practice.refining} workingLabel={practice.refining ? "Refining…" : "Setting up Practice…"} tick={false} onClick={approve}>
             Yes, set up Practice
           </WorkButton>
           <HelpTip place="above-end" label="What happens after you confirm" tip="A skill opens for Practice when you have learned it. Matching skills can share their progress and upkeep." />
         </footer>
         {planAgain.error !== null && <WorkError onRetry={again}>{planAgain.error}</WorkError>}
-        {problem !== null && <WorkError onRetry={() => void approve()}>{problem}</WorkError>}
+        {approval.error !== null && <WorkError onRetry={approve}>{approval.error}</WorkError>}
       </div>
     </div>
   );
@@ -157,7 +164,7 @@ function SkillTable({ subject, yes }: { subject: string; yes: PracticeYesView })
   const collapsedIds = sections.map((s) => pageKey(subject, "collapsed", s));
   const expanded = useOpenCount(collapsedIds) < collapsedIds.length;
   return (
-    <table className="plan-table grouped practice-skills">
+    <table className="plan-table grouped practice-skills" data-destination="skills">
       <thead>
         <tr>
           <th scope="col" className="plan-col-name">
@@ -327,7 +334,7 @@ function FileRows({ subject, file }: { subject: string; file: PracticeFileView }
   );
   return (
     <tbody>
-      <tr className={`plan-section-row${file.ticked ? "" : " is-dropped"}`}>
+      <tr className={`plan-section-row${file.ticked ? "" : " is-dropped"}`} data-destination={file.status === "failed" ? "read" : undefined}>
         <th scope="rowgroup" className="plan-name">
           {count > 0 ? (
             <RowButton open={open} onToggle={toggle}>

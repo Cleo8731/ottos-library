@@ -2,11 +2,15 @@
 // M27): which "yours" sources the subject has, what each is called, how long it is and where
 // its headings are, so the model can go to the right place before it searches the web.
 import { PAGE_BREAK } from "./pdf.ts";
+import { FileValues } from "../file-values.ts";
 import type { SourceRecord, SourceStore } from "./store.ts";
 import { headingOutline } from "./tools.ts";
 
 /** How many headings of one file are listed; a long book is found by searching, not by a long list. */
 const HEADINGS_LISTED = 25;
+
+// The prompt needs the same outline for every writer. Keep only what comes from the text.
+const outlines = new WeakMap<SourceStore, FileValues<Pick<OwnPage, "pages" | "headings">>>();
 
 export interface OwnPage {
   /** The source id, for example yours-02. */
@@ -44,18 +48,23 @@ export function ownPagesOf(
   allowed: (record: SourceRecord) => boolean = () => true,
   facts: ReadonlySet<string> = new Set(),
 ): OwnPage[] {
+  let saved = outlines.get(store);
+  if (saved === undefined) outlines.set(store, (saved = new FileValues()));
   return store
     .forSubject(subject)
     .filter((r) => r.kind === "yours" && r.unread !== true && allowed(r))
     .map((r) => {
-      const text = store.text(r.id) ?? "";
-      const breaks = text.split(PAGE_BREAK).length - 1;
-      return { id: r.id, short: r.short, title: r.title, path: r.path ?? null, characters: r.textLength, pages: breaks > 0 ? breaks + 1 : null, headings: headingOutline(text, HEADINGS_LISTED), forGaps: gap.has(r.id), ...((r.pictures ?? []).length > 0 ? { pictures: (r.pictures ?? []).length } : {}), ...((r.shownPages ?? []).length > 0 ? { shownPages: (r.shownPages ?? []).length } : {}), ...(facts.has(r.id) && !gap.has(r.id) ? { facts: true } : {}) };
+      const outline = saved.get(store.textPath(r.id), () => {
+        const text = store.text(r.id) ?? "";
+        const breaks = text.split(PAGE_BREAK).length - 1;
+        return { pages: breaks > 0 ? breaks + 1 : null, headings: headingOutline(text, HEADINGS_LISTED) };
+      });
+      return { id: r.id, short: r.short, title: r.title, path: r.path ?? null, characters: r.textLength, ...outline, forGaps: gap.has(r.id), ...((r.pictures ?? []).length > 0 ? { pictures: (r.pictures ?? []).length } : {}), ...((r.shownPages ?? []).length > 0 ? { shownPages: (r.shownPages ?? []).length } : {}), ...(facts.has(r.id) && !gap.has(r.id) ? { facts: true } : {}) };
     });
 }
 
 /** The ids of the "yours" sources of a subject, without reading their text; `allowed` as in ownPagesOf. */
-export function ownPageIds(store: SourceStore, subject: string, allowed: (record: SourceRecord) => boolean = () => true): string[] {
+export function ownPageIds(store: Pick<SourceStore, "forSubject">, subject: string, allowed: (record: SourceRecord) => boolean = () => true): string[] {
   return store
     .forSubject(subject)
     .filter((r) => r.kind === "yours" && r.unread !== true && allowed(r))
@@ -63,7 +72,7 @@ export function ownPageIds(store: SourceStore, subject: string, allowed: (record
 }
 
 /** The saved pages of a subject for the first-run screen, in the order they were taken, each with its role (`gap`: the ids that are gap material); no text is read. */
-export function savedPagesOf(store: SourceStore, subject: string, gap: ReadonlySet<string> = new Set()): { id: string; short: string; fileName: string; path: string | null; forGaps: boolean }[] {
+export function savedPagesOf(store: Pick<SourceStore, "forSubject">, subject: string, gap: ReadonlySet<string> = new Set()): { id: string; short: string; fileName: string; path: string | null; forGaps: boolean }[] {
   return store
     .forSubject(subject)
     .filter((r) => r.kind === "yours")

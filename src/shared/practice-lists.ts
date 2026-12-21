@@ -96,6 +96,8 @@ export interface ItemContent {
    * item written before the field.
    */
   handIn?: string | null;
+  /** A different problem's answer for the empty final answer box (the user, 2026-12-20). Plain text, or bare LaTeX in the formula box. */
+  answerExample?: string | null;
   /**
    * For an item that asks for a final answer and marks the method too (its checks include the judge): the part of the work the learner
    * must show, in a short line ("how conservation of energy gives the speed"). Absent or null for any other item, and in an item written
@@ -245,6 +247,8 @@ export function heldLine(held: PracticeHeld): string {
 }
 
 export interface PracticeRow {
+  /** A missing ladder may simply be unplanned. Only a failed plan can be retried. */
+  ladderFailed?: boolean;
   entryId: number;
   subject: string;
   subjectName: string;
@@ -430,6 +434,7 @@ export interface PracticeListsApi {
   getPracticePage(options: PracticePageOptions): Promise<PracticePageView>;
   /** Opens a row: the entry's waiting item, written now past the usage stop when it is not written yet. */
   openPracticeEntry(entryId: number): Promise<OpenItemResult>;
+  retryPracticeItems(entryIds: number[]): Promise<void>;
   /** Too easy, move me up (PD-11). */
   practiceTooEasy(entryId: number): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** I know this (PD-21): a Good review today. The result carries what Undo needs. */
@@ -442,6 +447,7 @@ export interface PracticeListsApi {
 export const PRACTICE_LIST_CHANNELS = {
   getPracticePage: "otto:get-practice-page",
   openPracticeEntry: "otto:open-practice-entry",
+  retryPracticeItems: "otto:retry-practice-items",
   practiceTooEasy: "otto:practice-too-easy",
   practiceKnowThis: "otto:practice-know-this",
   undoPracticeKnowThis: "otto:undo-practice-know-this",

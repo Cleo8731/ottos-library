@@ -12,13 +12,7 @@ import type { PracticeView, SubjectPracticeView } from "../src/shared/practice.t
 import { VIEW_INFO } from "../src/renderer/views.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
-interface Banner {
-  code: string;
-  name: string;
-  text: string;
-  kind: string;
-  page: string;
-}
+type Banner = import("../src/renderer/courses/course-banners.ts").CourseBanner;
 let r: Renderer;
 let waits: (c: SubjectCourse, t: SubjectToolsView | null, p: SubjectPracticeView | null) => { text: string; page: string } | null;
 /** The words of a course's banner, or null when it has none. */
@@ -67,11 +61,11 @@ test("an offer, work in hand and a finished course get no banner", () => {
   assert.equal(attention(course({ stage: "done" }), null, null), null);
 });
 
-test("when several things wait the banner names the most urgent and counts the rest, never counting an offer", () => {
+test("when several things wait the banner names the most urgent and each one its retry acts on, counts the rest, and never counts an offer", () => {
   const writing = course({ more: more("failed") });
-  assert.equal(attention(writing, toolsOf("sd", { stage: "pick" }), practiceOf("sd", "offer")), "Please confirm the checking tools +1 more");
+  assert.equal(attention(writing, toolsOf("sd", { stage: "pick" }), practiceOf("sd", "offer")), "Please confirm the checking tools · New pages could not be planned");
   assert.equal(attention(course({ stage: "ready", more: more("ready") }), null, null), "Please confirm the course plan");
-  assert.equal(attention(course({ stage: "ready", more: more("failed") }), null, null), "Please confirm the course plan +1 more");
+  assert.equal(attention(course({ stage: "ready", more: more("failed") }), null, null), "Please confirm the course plan · New pages could not be planned");
 });
 
 test("a banner's Open button shows the page of the course that answers the most urgent thing", () => {
@@ -90,25 +84,40 @@ test("only the courses that need the user get a banner, each with its tools and 
     practiceView(practiceOf("ds", "offer")),
   );
   assert.deepEqual(banners, [
-    { code: "sd", name: "System design", text: "Please confirm the course plan", kind: "yes", page: "plan" },
-    { code: "ml", name: "Statistics", text: "Please confirm the checking tools", kind: "yes", page: "tools" },
+    { code: "sd", name: "System design", text: "Please confirm the course plan", kind: "yes", page: "plan", target: "proposal", retries: [] },
+    { code: "ml", name: "Statistics", text: "Please confirm the checking tools", kind: "yes", page: "tools", target: "tools", retries: [] },
   ]);
   // Something that went wrong is told apart from an ask.
-  assert.deepEqual(courseBanners(coursesOf(course({ stage: "failed" })), null, null), [{ code: "sd", name: "System design", text: "Planning stopped", kind: "trouble", page: "plan" }]);
+  assert.deepEqual(courseBanners(coursesOf(course({ stage: "failed" })), null, null), [{ code: "sd", name: "System design", text: "Planning stopped", kind: "trouble", page: "plan", target: "plan-failure", retries: [{ action: "plan", count: 1, text: "Planning stopped" }] }]);
   assert.deepEqual(courseBanners(coursesOf(), null, null), []);
   // Tools and Practice not read yet: only what the course says itself.
   assert.deepEqual(courseBanners(coursesOf(course({ stage: "ready" }), course({ code: "ml", name: "Statistics" })), null, null).map((b) => b.code), ["sd"]);
 });
 
 test("a banner is one thin line in the goal banners' style: the course's name in bold, what waits, and one quiet Open button", () => {
-  const html = r.html(createElement(CourseBannerList, { banners: [{ code: "sd", name: "System design", text: "Please confirm the course plan", kind: "yes", page: "plan" }], onOpen: () => undefined }));
+  const html = r.html(createElement(CourseBannerList, { banners: [{ code: "sd", name: "System design", text: "Please confirm the course plan", kind: "yes", page: "plan", target: "proposal", retries: [] }], onOpen: () => undefined }));
   assert.match(html, /<div class="goal-banners"><section class="goal-banner course-banner" aria-label="System design: Please confirm the course plan">/);
   assert.match(html, /<p class="goal-banner-question"><b class="banner-name">System design:<\/b> Please confirm the course plan<\/p>/);
   assert.deepEqual([...html.matchAll(/<button type="button" class="quiet">([^<]*)<\/button>/g)].map((m) => m[1]), ["Open"]);
   assert.equal(r.html(createElement(CourseBannerList, { banners: [], onOpen: () => undefined })), "");
   // A banner for something that went wrong is red, as a goal's banner is once its date has passed.
-  const stopped = r.html(createElement(CourseBannerList, { banners: [{ code: "sd", name: "System design", text: "Planning stopped", kind: "trouble", page: "plan" }], onOpen: () => undefined }));
+  const stopped = r.html(createElement(CourseBannerList, { banners: [{ code: "sd", name: "System design", text: "Planning stopped", kind: "trouble", page: "plan", target: "plan-failure", retries: [{ action: "plan", count: 1, text: "Planning stopped" }] }], onOpen: () => undefined }));
   assert.match(stopped, /<section class="goal-banner course-banner is-trouble" aria-label="System design: Planning stopped">/);
+  assert.match(stopped, />Plan again<\/button>/);
+});
+
+test("a mixed banner opens the first ask and retries only its failures, with one verb for one kind", () => {
+  const materials = { ...NO_MATERIAL_NEEDS, copies: 1, failedReads: 2, failedFiles: 1, retryableFiles: 1 };
+  const banners = courseBanners(coursesOf(course({ materials })), null, null);
+  assert.equal(banners[0]?.target, "copy");
+  assert.deepEqual(banners[0]?.retries.map((r) => r.action), ["intake", "read"]);
+  const render = (banners: Banner[]) => r.html(createElement(CourseBannerList, { banners, onOpen: () => undefined }));
+  assert.match(render(banners), />Try all again<\/button>/);
+  assert.doesNotMatch(render(banners), />Confirm/);
+  for (const failedReads of [1, 2]) {
+    const oneKind = courseBanners(coursesOf(course({ materials: { ...NO_MATERIAL_NEEDS, failedReads } })), null, null);
+    assert.match(render(oneKind), failedReads === 1 ? />Read again</ : />Read all again</);
+  }
 });
 
 test("the courses have no place of their own: they are in the Library", () => {

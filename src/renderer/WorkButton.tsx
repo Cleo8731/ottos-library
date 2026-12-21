@@ -3,7 +3,7 @@
 // work ends and the page stays, it shows a short tick. WorkError is the failure's place: one line directly under the button, with Try again.
 // Whether the work runs is not the button's to keep, nor its page's: see lasting.ts.
 import { Check } from "lucide-react";
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
 
 /** How long the tick stays after work ends. */
 const TICK_MS = 600;
@@ -25,30 +25,21 @@ interface WorkButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
 
 /** Only the face that is showing is in the page. The button is as wide as that face, so a long working label never widens it at rest. */
 export function WorkButton({ working, workingLabel, doneLabel = "Done", tick = true, failed = false, disabled, className, children, ...rest }: WorkButtonProps): ReactElement {
-  const [ticking, setTicking] = useState(false);
-  const wasWorking = useRef(working);
+  // Choose the next face during render so the first commit after a success already shows the tick.
+  const [face, setFace] = useState<"working" | "done" | "rest">(working ? "working" : "rest");
+  if (working && face !== "working") setFace("working");
+  if (!working && face === "working") setFace(tick && !failed ? "done" : "rest");
   useEffect(() => {
-    const ended = wasWorking.current && !working;
-    wasWorking.current = working;
-    if (working) {
-      setTicking(false);
-      return undefined;
-    }
-    if (!ended || failed || !tick) return undefined;
-    setTicking(true);
-    const timer = setTimeout(() => setTicking(false), TICK_MS);
+    if (face !== "done") return;
+    const timer = setTimeout(() => setFace("rest"), TICK_MS);
     return () => clearTimeout(timer);
-    // The tick starts when the work ends; a later change of `failed` or `tick` must not start it again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [working]);
-
-  const state = working ? "working" : ticking ? "done" : "rest";
+  }, [face]);
   return (
-    <button type="button" {...rest} className={`work-button ${className ?? ""}`.trim()} data-state={state} disabled={working || disabled} aria-busy={working}>
+    <button type="button" {...rest} className={`work-button ${className ?? ""}`.trim()} data-state={face} disabled={working || disabled} aria-busy={working}>
       <span className="work-face">
-        {state === "working" && <span className="work-spinner" aria-hidden="true" />}
-        {state === "done" && <Check className="work-tick" size={14} strokeWidth={2.5} aria-hidden="true" />}
-        {state === "rest" ? children : state === "working" ? workingLabel : doneLabel}
+        {face === "working" && <span className="work-spinner" aria-hidden="true" />}
+        {face === "done" && <Check className="work-tick" size={14} strokeWidth={2.5} aria-hidden="true" />}
+        {face === "rest" ? children : face === "working" ? workingLabel : doneLabel}
       </span>
     </button>
   );

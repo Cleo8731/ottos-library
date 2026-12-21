@@ -2,6 +2,7 @@
 // choices live in the study record (src/core/calls/settings.ts); each call reads its job's
 // choice when it starts, so a change here applies from the next call.
 import { ipcMain } from "electron";
+import { fromPress } from "./press-bridge.ts";
 import type { StudyDb } from "../core/db.ts";
 import { sdkClaudeModels, type ClaudeModelsReader } from "../core/calls/claude-models.ts";
 import { realCodexBackend, type CodexBackend } from "../core/calls/codex-backend.ts";
@@ -153,7 +154,7 @@ export function registerSettingsBridge(
 
   // A job's model may now be another plan's, whose usage the stop judges: the work it holds is judged again.
   const judgedAgain = (result: SaveSettingResult): SaveSettingResult => {
-    if (result.ok) onUsageStopChanged?.();
+    if (result.ok) fromPress(() => onUsageStopChanged?.());
     return result;
   };
   ipcMain.handle(CH.saveJobSetting, (_event, job: unknown, model: unknown, effort: unknown): SaveSettingResult =>
@@ -165,7 +166,7 @@ export function registerSettingsBridge(
   ipcMain.handle(CH.setDefaultProvider, (_event, provider: unknown): SaveSettingResult => {
     const result = attempt(() => setDefaultProvider(db, provider), "", { defaultProvider: provider });
     // The jobs may now run on another plan, whose usage the stop judges.
-    if (result.ok) onUsageStopChanged?.();
+    if (result.ok) fromPress(() => onUsageStopChanged?.());
     return result;
   });
 
@@ -190,7 +191,7 @@ export function registerSettingsBridge(
     if (typeof on !== "boolean") return advancedOptions(db);
     logEvent(db, "auto_ladders_changed", { on });
     const options = setAutoLadders(db, on);
-    onAutoLaddersChanged?.(on);
+    fromPress(() => onAutoLaddersChanged?.(on));
     return options;
   });
 
@@ -225,7 +226,7 @@ export function registerSettingsBridge(
     }
     logEvent(db, "usage_limits_changed", { fiveHour, weekly });
     // A stop held at the old percents is judged again at once.
-    onUsageStopChanged?.();
+    fromPress(() => onUsageStopChanged?.());
     return { ok: true, state: usageState(usage) };
   });
   ipcMain.handle(CH.resumePastUsageStop, async (): Promise<{ ok: true } | { ok: false; reason: string }> => {
@@ -235,7 +236,7 @@ export function registerSettingsBridge(
     } catch (e) {
       return { ok: false, reason: `The app could not go on past the usage stop: ${e instanceof Error ? e.message : String(e)}` };
     }
-    onUsageStopChanged?.();
+    fromPress(() => onUsageStopChanged?.());
     return { ok: true };
   });
   return bridge;

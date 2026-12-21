@@ -71,8 +71,11 @@ const out = (over: Answer): ItemOutput => goodItem({ basis: "writer_answer", ...
 const problemsOf = (o: ItemOutput, c: ItemCheckContext = ctx()): string => checkItemOutput(o, c).join(" | ");
 
 test("the formula box holds an expression, and its key is one formula", () => {
-  const derivative = (over: Answer = {}) => out({ statement: "Differentiate $f(x) = x^3 \\sin x$ with respect to $x$.", answerKey: ["$3x^2 \\sin x + x^3 \\cos x$"], answerKind: { kind: "expression", several: false, form: null }, answerEditor: FORMULA, ...over });
+  const derivative = (over: Answer = {}) => out({ statement: "Differentiate $f(x) = x^3 \\sin x$ with respect to $x$.", answerKey: ["$3x^2 \\sin x + x^3 \\cos x$"], answerKind: { kind: "expression", several: false, form: null }, answerEditor: FORMULA, answerExample: "5x^4 + 7", ...over });
   assert.equal(problemsOf(derivative()), "");
+  assert.match(problemsOf(derivative({ answerExample: null })), /answerExample: give a different problem/);
+  assert.match(problemsOf(derivative({ answerExample: "$5x^4 + 7$" })), /without dollar signs or line breaks/);
+  assert.match(problemsOf(derivative({ answerExample: "5x^2 + 7" })), /value from the answer key/);
   assert.match(problemsOf(derivative({ answerKind: { kind: "number", several: false, form: null } })), /answerKind: the formula box holds an expression or an equation, so its kind is expression/);
   assert.match(problemsOf(derivative({ answerKey: ["The derivative is $3x^2 \\sin x + x^3 \\cos x$"] })), /answerKey: a formula box takes one entry, the formula in LaTeX between \$ signs and nothing else/);
   assert.match(problemsOf(derivative(), ctx({ spec: { ...ctx().spec, checks: ["judge"] } })), /answerEditor: this item asks for no final answer/);

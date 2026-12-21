@@ -25,6 +25,8 @@ const FORMULA_MARK = /[\\^_{}]/;
 interface Props {
   editor: StructuredEditor;
   record: AnswerRecord;
+  /** Only the formula box needs an example. The other boxes already show a place for each part. */
+  answerExample: string | null;
   onChange: (record: AnswerRecord) => void;
   disabled: boolean;
   /** Ctrl+Enter in any field: hand the answer in, when it may be. */
@@ -56,11 +58,12 @@ export function AnswerBox(props: Props): ReactElement {
 
 // ---- A formula ------------------------------------------------------------------------------------------------------------
 
-function FormulaBox({ record, onChange, disabled, onSubmitKey, formula, focusOnMade = false }: Narrow<"formula">): ReactElement {
+function FormulaBox({ record, answerExample, onChange, disabled, onSubmitKey, formula, focusOnMade = false }: Narrow<"formula">): ReactElement {
   return (
     <div className="answer-formula">
       <MathField
         initial={record.latex}
+        placeholder={answerExample}
         autoFocus={focusOnMade}
         disabled={disabled}
         label="Your answer"

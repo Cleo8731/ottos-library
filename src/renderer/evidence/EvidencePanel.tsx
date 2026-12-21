@@ -13,6 +13,7 @@ import { plainClaimSentence } from "../../shared/claim-sentence.ts";
 import type { Citation } from "../../shared/lesson.ts";
 import { escapeMoneyDollars } from "../../shared/markdown-dollars.ts";
 import { FoldSummary } from "../Fold.tsx";
+import { pointAt } from "../banner-target.ts";
 import { showLibraryPage } from "../library/library-state.ts";
 import { openView } from "../nav.ts";
 import type { Cite, CitePart, NumberedSource, SourceLink } from "../learn/citations.ts";
@@ -32,7 +33,8 @@ export function openNote(id: string): void {
 
 /** Opens a saved source's row in a course's Materials. */
 function openMaterials(code: string, sourceId: string): void {
-  showLibraryPage({ kind: "course", code, what: "materials", mark: sourceId });
+  pointAt(`materials/${code}`, "source", sourceId);
+  showLibraryPage({ kind: "course", code, what: "materials" });
   openView("library", "target");
 }
 

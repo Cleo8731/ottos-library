@@ -16,7 +16,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useApplyScope, useDraft, useDrafts } from "../applying.tsx";
 import { FloatTip } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
-import { useLibraryPage } from "../library/library-state.ts";
+import { useCourseLink } from "../courses/course-links.ts";
 import { FileName, KindWords } from "../materials/MaterialsPage.tsx";
 import { UsesMenu } from "../materials/UsesMenu.tsx";
 import { ColumnName, RowState } from "../TableParts.tsx";
@@ -373,7 +373,7 @@ function servesPractice(file: MaterialFile): boolean {
  */
 function Files({ subject }: { subject: string }) {
   const [view, setView] = useState<MaterialsView | null>(null);
-  const [, setPage] = useLibraryPage();
+  const open = useCourseLink(subject);
   useEffect(() => {
     let current = true;
     const load = (): void => void window.otto.getMaterials(subject).then((next) => current && setView(next));
@@ -393,7 +393,7 @@ function Files({ subject }: { subject: string }) {
         count={view === null ? undefined : files.length}
         tip="The files of this course that hold problems, their solutions or a marking guide, and the files a problem needs. Practice reads them for problems once the course is confirmed."
       >
-        <button type="button" className="quiet small" onClick={() => setPage({ kind: "course", code: subject, what: "materials" })}>
+        <button type="button" className="quiet small" onClick={() => open("materials", "files")}>
           Add files
         </button>
       </PartName>

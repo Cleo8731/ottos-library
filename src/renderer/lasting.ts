@@ -6,10 +6,12 @@
 //
 // A name carries the thing the work is for (a course's code, a problem's id), so a late result never shows on another course or
 // problem. Kept in memory only: it lasts until the app closes. What must last longer than that is the main process's to save.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 
 const values = new Map<string, unknown>();
 const listeners = new Map<string, Set<() => void>>();
+const afterViewing = new Map<string, () => void>();
 
 function tell(key: string): void {
   for (const listener of listeners.get(key) ?? []) listener();
@@ -21,8 +23,22 @@ function listen(key: string, listener: () => void): () => void {
   set.add(listener);
   return () => {
     set.delete(listener);
-    if (set.size === 0) listeners.delete(key);
+    if (set.size === 0) {
+      listeners.delete(key);
+      const finish = afterViewing.get(key);
+      if (finish) {
+        afterViewing.delete(key);
+        // React can resubscribe in the same commit.
+        queueMicrotask(() => afterLastViewer(key, finish));
+      }
+    }
   };
+}
+
+/** Clear a finished task's fields together when its last viewer leaves, or at once if nobody is showing it. */
+export function afterLastViewer(key: string, finish: () => void): void {
+  if (listeners.has(key)) afterViewing.set(key, finish);
+  else finish();
 }
 
 /** What is kept under a name, or `initial` when nothing is. */
@@ -105,7 +121,30 @@ export interface Work {
   error: string | null;
 }
 
-const AT_REST: Work = { working: false, error: null };
+// A press and the reads of a view share a clock. A read already in flight when the user presses can still
+// return the old row. The next read includes the press because the window sends the two calls in order.
+let pressClock = 0;
+const readAt = new WeakMap<object, number>();
+
+/** The view that replaces these buttons when their presses take effect. Keep the request's clock with the view
+ * so a refresh of another part of the page cannot release them. Nothing here holds a view once it leaves the page. */
+export const WorkView = createContext<object | null>(null);
+
+/** Read the view for a WorkView, taking the clock at the request, even if its answer takes a while. */
+export async function readForWork<T>(request: Promise<T>): Promise<T> {
+  const since = pressClock;
+  const view = await request;
+  if (view !== null && typeof view === "object") readAt.set(view, since);
+  return view;
+}
+
+interface KeptWork extends Work {
+  /** A successful press whose effect is shown by a separately read view. */
+  press?: number;
+  cancelled?: boolean;
+}
+
+const AT_REST: KeptWork = { working: false, error: null };
 const isWorking = (work: Work): boolean => work.working;
 
 /** The words of a call's failure, if it failed: a result that says `ok: false` with a reason (or a message); null when it did not fail. */
@@ -126,24 +165,45 @@ export function workOf(key: string): Work {
  * user is by then. A failed answer is kept as the work's error until the work is run again. A press while it runs starts nothing, so one
  * piece of work is never two calls.
  */
-export async function runWork(key: string, call: () => Promise<unknown>): Promise<void> {
-  if (workOf(key).working) return;
+export async function runWork(key: string, call: () => Promise<unknown>, since?: number, prepare?: () => Promise<boolean>): Promise<void> {
+  if (waiting(lasting(key, AT_REST), since)) return;
   setLasting<Work>(key, { working: true, error: null }, AT_REST);
   let error: string | null;
+  let press: number | undefined;
   try {
+    // Applying settings can itself cause a refresh. Only the reads after the actual request count.
+    if (prepare && !(await prepare())) {
+      setLasting<KeptWork>(key, { ...AT_REST, cancelled: true }, AT_REST);
+      return;
+    }
+    if (since !== undefined) press = ++pressClock;
     error = failureOf(await call());
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
-  setLasting<Work>(key, { working: false, error }, AT_REST);
+  if (error === null && press !== undefined) {
+    setLasting<KeptWork>(key, { working: false, error, press }, AT_REST);
+  } else {
+    setLasting<Work>(key, { working: false, error }, AT_REST);
+  }
 }
 
-/** The work kept under `key`, for a button: whether it runs, its failure, and `run`, which starts it. */
-export function useWork(key: string): Work & { run: (call: () => Promise<unknown>) => Promise<void> } {
-  // A failure is kept until a page has shown it, then forgotten when that page is left.
-  const [work] = useUntilSeen<Work>(key, AT_REST, isWorking);
-  const run = useCallback((call: () => Promise<unknown>) => runWork(key, call), [key]);
-  return { working: work.working, error: work.error, run };
+function waiting(work: KeptWork, since?: number): boolean {
+  return work.working || (work.press !== undefined && since !== undefined && since < work.press);
+}
+
+/**
+ * For a call whose answer is the result, the wait ends at the answer. For a button replaced by a change in a view,
+ * give the page a WorkView. Each page holds its own button until it shows a read that includes the press.
+ * A failure always releases the button. A row that disappears needs no further acknowledgement.
+ */
+export function useWork(key: string, ownView?: object | null): Work & { failed: boolean; run: (call: () => Promise<unknown>, prepare?: () => Promise<boolean>) => Promise<void> } {
+  const page = useContext(WorkView);
+  const view = ownView === undefined ? page : ownView;
+  const since = view === null ? undefined : readAt.get(view);
+  const [work] = useUntilSeen<KeptWork>(key, AT_REST, isWorking);
+  const run = useCallback((call: () => Promise<unknown>, prepare?: () => Promise<boolean>) => runWork(key, call, since, prepare), [key, since]);
+  return { working: waiting(work, since), error: work.error, failed: work.error !== null || work.cancelled === true, run };
 }
 
 /**
@@ -174,7 +234,9 @@ export function useActions(key: string, readAgain: () => void): { busy: boolean;
     <T,>(action: () => Promise<T>, then: (result: T) => void): Promise<void> =>
       runWork(key, async () => {
         const result = await action();
-        if (shown.current) then(result);
+        // The answer replaces the page directly. Commit it before releasing the external store's busy state,
+        // whose synchronous update can otherwise overtake a React state change.
+        if (shown.current) flushSync(() => then(result));
         else setLasting<number>(`${key}/missed`, (n) => n + 1, 0);
       }),
     [key],

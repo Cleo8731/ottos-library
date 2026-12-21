@@ -242,6 +242,8 @@ test("the model menu names the model a job runs on, from the app's one copy of t
     const table = r.html(createElement(ModelsByJobView, { state: lacking, problem: null, onChange: none, onReset: none }));
 const row = (job: string): string => table.split("<tr").find((part) => part.includes(`id="model-${job}"`)) ?? "";
     assert.match(row("teacher"), /<span class="tag row-state" data-tone="bad">Not offered<\/span>/);
+    assert.match(row("teacher"), /data-destination="models" data-destination-id="gemini"/);
+    assert.doesNotMatch(row("pdf_reader"), /data-destination=/);
     assert.match(row("teacher"), /<select id="model-teacher"[^>]*><option value="gemini-4-neon" selected="">Gemini 4 Neon<\/option>/);
     assert.ok(!row("pdf_reader").includes("Not offered"), "a job on a model the sign-in offers has no tag");
   } finally {

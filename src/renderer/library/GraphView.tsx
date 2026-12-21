@@ -7,35 +7,21 @@
 // the graph shows that course alone, every note in its own section of the course, a note other courses share too, with "All courses"
 // one press away (the user, 2026-12-19).
 import { ChevronUp } from "lucide-react";
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import type { LibraryGraph } from "../../shared/notes.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { dotColor, readPalette, readRegionPalette, type GraphPalette } from "./graph/colors.ts";
 import { drawnGraphOf, graphOfNotes } from "./graph/derive.ts";
-import { GraphCanvasRenderer, type Camera } from "./graph/graph-canvas.ts";
+import { GraphCanvasRenderer } from "./graph/graph-canvas.ts";
 import { forcesOf, sameForces, type GraphSettings } from "./graph/graph-settings.ts";
 import { GRAPH_SETTINGS_CHANGED, loadGraphSettings } from "./graph/graph-settings-store.ts";
-import { layOut } from "./graph/layout.ts";
-import { buildRegions, courseRegions, sharedNotes, type RegionModel } from "./graph/regions.ts";
+import { buildRegions, courseRegions, sharedNotes } from "./graph/regions.ts";
+import { layoutFor } from "./graph/view-layout.ts";
 
 /** The key of the view of the whole Library; a course's view is keyed by its code. */
 const ALL = "";
 
-/** Where one view of the graph was left: its dots, its camera, and the sections each note was in then. */
-interface ViewPlace {
-  places: Map<string, { x: number; y: number }>;
-  camera: Camera | null;
-  sections: Map<string, string>;
-}
-
-/**
- * Where the dots and the camera of each view (the whole Library, and each course's own graph) were when the user last left it, so
- * opening a note or switching views and coming back finds it as it was. It lasts until the app closes.
- */
-const remembered = new Map<string, ViewPlace>();
-
-/** Each note's sections in a view, as one string, so a note whose sections changed is placed afresh. */
-const sectionsByNote = (regions: RegionModel): Map<string, string> => new Map([...regions.sectionsOf].map(([id, keys]) => [id, keys.join("\n")] as const));
+type Move = (renderer: GraphCanvasRenderer) => void;
 
 /** What the page can ask the graph for: the courses' side moves it. */
 export interface GraphHandle {
@@ -90,13 +76,14 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, w
   const [regionPalette, setRegionPalette] = useState<string[]>(readRegionPalette);
   const [settings, setSettings] = useState<GraphSettings>(loadGraphSettings);
   const shared = useMemo(() => sharedNotes(library.placements), [library.placements]);
+  const code = course?.code;
   // The notes of the course on the courses' side, when the graph shows that course alone; null for the whole Library. A course with no
   // notes in the graph yet is shown among the others.
   const courseNotes = useMemo(() => {
-    if (course === null) return null;
-    const own = new Set(Object.entries(library.placements).flatMap(([id, placed]) => (placed.some((p) => p.course === course.code) ? [id] : [])));
+    if (code === undefined) return null;
+    const own = new Set(Object.entries(library.placements).flatMap(([id, placed]) => (placed.some((p) => p.course === code) ? [id] : [])));
     return library.graph.notes.some((n) => own.has(n.id)) ? own : null;
-  }, [course, library.graph, library.placements]);
+  }, [code, library.graph, library.placements]);
   const ownNotes = whole ? null : courseNotes;
   const viewKey = ownNotes === null || course === null ? ALL : course.code;
   const drawn = useMemo(() => {
@@ -105,13 +92,14 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, w
     return { ...d, dots: d.dots.map((dot) => (shared.has(dot.id) ? { ...dot, shared: true } : dot)) };
   }, [library.graph, ownNotes, shared]);
   const regions = useMemo(
-    () => (ownNotes === null || course === null ? buildRegions(library.graph.notes, library.placements) : courseRegions(library.graph.notes, library.placements, course.code)),
-    [library.graph, library.placements, ownNotes, course],
+    () => (viewKey === ALL ? buildRegions(library.graph.notes, library.placements) : courseRegions(library.graph.notes, library.placements, viewKey)),
+    [library.graph, library.placements, viewKey],
   );
-  /** The view drawn now, and the sections its notes were in when it was drawn. */
-  const shown = useRef<{ key: string; sections: Map<string, string> } | null>(null);
-  const viewKeyRef = useRef(viewKey);
-  viewKeyRef.current = viewKey;
+  // Only a view with no picture yet shows the spinner. A refresh can be placing new dots while the old ones are visible.
+  const [waiting, setWaiting] = useState(true);
+  const previousKey = useRef(viewKey);
+  const placing = useRef(true);
+  const nextMove = useRef<Move | null>(null);
   const courseRef = useRef(course);
   courseRef.current = course;
   /** The settings now, for the effects that must not run again when only a setting changes. */
@@ -120,60 +108,72 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, w
   /** The forces last given to the layout, so a change to the display alone does not set the layout moving. */
   const appliedForces = useRef(forcesOf(settings));
 
-  // The renderer lives as long as the canvas does.
-  useEffect(() => {
+  // Each view has its own canvas. Closing it stops any glide or drag, even while the next view is settling.
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (canvas === null) return;
+    setWaiting(true);
+    const view = layoutFor(viewKey);
     const renderer = new GraphCanvasRenderer(
       canvas,
       {
         onSelect: (id) => pressRef.current(id),
         onRegion: (kind, key) => regionRef.current(kind, key),
         onCameraMove: (camera) => {
-          const key = shown.current?.key;
-          const view = key === undefined ? undefined : remembered.get(key);
-          if (view !== undefined) view.camera = camera;
+          view.camera = camera;
         },
       },
-      remembered.get(viewKeyRef.current)?.camera ?? null,
+      view.camera,
       library.blendedRegions ? "blended" : "seamed",
     );
     rendererRef.current = renderer;
+    // Switching back to the whole Library shows where the open course sits. A later press can choose another destination.
+    if (previousKey.current !== viewKey && viewKey === ALL) {
+      nextMove.current = (r) => {
+        const open = courseRef.current;
+        if (open !== null) r.zoomToRegion("course", open.code);
+        else r.fit();
+      };
+    }
+    previousKey.current = viewKey;
     return () => {
-      if (shown.current !== null) remembered.set(shown.current.key, { places: renderer.getPlaces(), camera: renderer.getCamera(), sections: shown.current.sections });
       renderer.destroy();
       rendererRef.current = null;
+      nextMove.current = null;
     };
-  }, []);
+  }, [viewKey]);
 
-  // The dots and lines: placed once per graph, from where they were if the graph is the same. A switch between the whole Library and a
-  // course keeps where the view being left was, and puts the other back where it was left. A note whose sections changed since is
-  // placed afresh (the layout would otherwise keep every remembered place and not move at all).
-  useEffect(() => {
+  // Keep a settled picture on screen during a refresh of the same view. Only the current request can update the canvas.
+  useLayoutEffect(() => {
     const renderer = rendererRef.current;
     if (renderer === null) return;
-    const before = shown.current;
-    if (before !== null && before.key !== viewKey) remembered.set(before.key, { places: renderer.getPlaces(), camera: renderer.getCamera(), sections: before.sections });
-    const switching = before === null || before.key !== viewKey;
-    const saved = switching ? remembered.get(viewKey) : { places: renderer.getPlaces(), camera: null, sections: before.sections };
-    const sections = sectionsByNote(regions);
-    const places = new Map([...(saved?.places ?? [])].filter(([id]) => saved?.sections.get(id) === undefined || saved.sections.get(id) === sections.get(id)));
-    const dots = drawn.dots.map((d) => ({ ...d })); // the simulation changes these objects
-    const forces = forcesOf(settingsRef.current);
-    layOut(dots, drawn.lines, places, { forces, regions });
-    appliedForces.current = forces;
-    renderer.setForces(forces, false);
-    renderer.setDisplay(settingsRef.current);
-    renderer.setData({ dots, lines: drawn.lines, regions });
-    shown.current = { key: viewKey, sections };
-    remembered.set(viewKey, { places: renderer.getPlaces(), camera: saved?.camera ?? null, sections });
-    if (!switching || before === null) return;
-    // A course's own graph opens where it was left, or framed whole. Back on the whole Library, the view goes to the course on the
-    // courses' side, so the user sees where it sits among the others; with no course there, the whole Library is framed.
-    renderer.setCamera(saved?.camera ?? null);
-    const open = courseRef.current;
-    if (viewKey === ALL && open !== null) renderer.zoomToRegion("course", open.code);
-    else if (viewKey === ALL) renderer.fit();
+    const view = layoutFor(viewKey);
+    let current = true;
+    placing.current = true;
+    const draw = (): void => {
+      if (!current) return;
+      const latest = forcesOf(settingsRef.current);
+      const dots = view.place(drawn, regions, latest);
+      if (dots instanceof Promise) {
+        void dots.then(draw);
+        return;
+      }
+      const forces = view.settledWith ?? latest;
+      appliedForces.current = latest;
+      renderer.setForces(forces, false);
+      renderer.setDisplay(settingsRef.current);
+      renderer.setData({ dots, lines: drawn.lines, regions });
+      if (!sameForces(forces, latest)) renderer.setForces(latest);
+      placing.current = false;
+      setWaiting(false);
+      nextMove.current?.(renderer);
+      nextMove.current = null;
+    };
+    draw();
+    return () => {
+      current = false;
+      if (!placing.current) view.remember(renderer.getPlaces());
+    };
   }, [drawn, regions, viewKey]);
 
   // A setting changed: the forces move the layout, the display settings redraw it.
@@ -190,13 +190,21 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, w
 
   // The colours: follow the user's recall and the chosen theme without moving anything.
   useEffect(() => {
+    const renderer = rendererRef.current;
+    if (renderer === null) return;
     // A shell (a note not written yet) has no recall: it is a pale ring, not a coloured dot.
     const dotColors = new Map(library.graph.notes.map((n) => [n.id, n.shell === true ? palette.shell : dotColor(library.recall[n.id], palette)] as const));
-    const apply = (): void => rendererRef.current?.setStyle({ dotColors, colors: palette, regionPalette, fontFamily: getComputedStyle(document.body).fontFamily });
+    const apply = (): void => renderer.setStyle({ dotColors, colors: palette, regionPalette, fontFamily: getComputedStyle(document.body).fontFamily });
     apply();
     // Titles are measured in the page's font, so measure again once it has loaded.
-    void document.fonts.ready.then(apply);
-  }, [library, palette, regionPalette, drawn]);
+    let current = true;
+    void document.fonts.ready.then(() => {
+      if (current) apply();
+    });
+    return () => {
+      current = false;
+    };
+  }, [library, palette, regionPalette, viewKey]);
 
   useEffect(() => {
     // The canvas cannot follow a stylesheet by itself, so it reads its colours again when the theme changes (theme-store.ts).
@@ -210,7 +218,7 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, w
 
   useEffect(() => {
     rendererRef.current?.setPhysics(settings.moving);
-  }, [settings.moving]);
+  }, [settings.moving, viewKey]);
 
   // The settings are changed in the Library settings window (GraphSettingsPanel.tsx), which the graph follows as they change.
   useEffect(() => {
@@ -221,23 +229,27 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, w
 
   useEffect(() => {
     rendererRef.current?.setChosen(chosen);
-  }, [chosen]);
+  }, [chosen, viewKey]);
 
-  useImperativeHandle(
-    handle,
-    () => ({
-      showRegion: (kind, key) => rendererRef.current?.zoomToRegion(kind, key),
-      showNote: (id) => rendererRef.current?.showNote(id),
-      showAll: () => rendererRef.current?.fit(true),
-      refit: () => rendererRef.current?.fit(),
-    }),
-    [],
-  );
+  useImperativeHandle(handle, () => {
+    const move = (go: Move): void => {
+      // Follow the press on a visible graph immediately. A new note or section may only be in the incoming data.
+      if (placing.current) nextMove.current = go;
+      if (rendererRef.current !== null && (!placing.current || !waiting)) go(rendererRef.current);
+    };
+    return {
+      showRegion: (kind, key) => move((r) => r.zoomToRegion(kind, key)),
+      showNote: (id) => move((r) => r.showNote(id)),
+      showAll: () => move((r) => r.fit(true)),
+      refit: () => move((r) => r.fit()),
+    };
+  }, [waiting]);
 
   return (
     <div className="graph">
-      <div className="graph-stage">
-        <canvas ref={canvasRef} className="graph-canvas" aria-label="Graph of your notes. The courses' side lists every note for the keyboard." />
+      <div className="graph-stage" aria-busy={waiting}>
+        <canvas key={viewKey} ref={canvasRef} className="graph-canvas" aria-label="Graph of your notes. The courses' side lists every note for the keyboard." style={{ visibility: waiting ? "hidden" : "visible" }} />
+        {waiting && <span className="work-spinner" role="img" aria-label="at work" style={{ position: "absolute", inset: 0, margin: "auto" }} />}
         {course !== null && courseNotes !== null && (
           <div className="lib-sides graph-view" role="group" aria-label="Courses the graph shows">
             <button type="button" aria-pressed={whole} onClick={() => onWhole(true)}>
@@ -250,13 +262,13 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, w
         )}
         <div className="graph-controls">
           <div className="graph-zoom">
-            <button type="button" className="tool" aria-label="Zoom out" onClick={() => rendererRef.current?.zoomBy(1 / 1.4)}>
+            <button type="button" className="tool" aria-label="Zoom out" disabled={waiting} onClick={() => rendererRef.current?.zoomBy(1 / 1.4)}>
               −
             </button>
-            <button type="button" className="tool" aria-label="Zoom in" onClick={() => rendererRef.current?.zoomBy(1.4)}>
+            <button type="button" className="tool" aria-label="Zoom in" disabled={waiting} onClick={() => rendererRef.current?.zoomBy(1.4)}>
               +
             </button>
-            <button type="button" className="tool" onClick={() => rendererRef.current?.fit(true)}>
+            <button type="button" className="tool" disabled={waiting} onClick={() => rendererRef.current?.fit(true)}>
               Fit
             </button>
           </div>

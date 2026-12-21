@@ -12,6 +12,7 @@
 // course may do with a file is kept apart, in the study record (materials/uses.ts).
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { FileValues } from "../file-values.ts";
 import { join } from "node:path";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import { sourcePath, sourcesDirPath } from "../notes/paths.ts";
@@ -107,6 +108,7 @@ const PICTURES_FOLDER = "pictures";
 const hashOf = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 export class SourceStore {
+  private readonly records = new FileValues<SourceRecord>();
   private readonly dir: string;
   private readonly clock: Clock;
   private readonly studyDir: string;
@@ -135,6 +137,19 @@ export class SourceStore {
     return records;
   }
 
+  /** One read of the records for a view that asks about several courses or many passages. */
+  index(): Pick<SourceStore, "record" | "forSubject"> {
+    const records = this.list();
+    const byId = new Map(records.map((r) => [r.id, r]));
+    return {
+      forSubject: (subject) => records.filter((r) => r.subjects.includes(subject)),
+      record: (id, subject) => {
+        const r = byId.get(id);
+        return r && (subject === undefined || r.subjects.includes(subject)) ? r : null;
+      },
+    };
+  }
+
   /** The records of the sources that serve one subject. */
   forSubject(subject: string): SourceRecord[] {
     return this.list().filter((r) => r.subjects.includes(subject));
@@ -142,25 +157,23 @@ export class SourceStore {
 
   /** When a course is specified, return the source only if that course holds it. */
   record(id: string, subject?: string): SourceRecord | null {
-    let path: string;
     try {
-      path = join(this.folderOf(id), RECORD_FILE);
-    } catch {
-      return null;
-    }
-    if (!existsSync(path)) return null;
-    try {
-      const record = JSON.parse(readFileSync(path, "utf8")) as SourceRecord;
-      return subject === undefined || record.subjects.includes(subject) ? record : null;
+      const path = join(this.folderOf(id), RECORD_FILE);
+      const record = this.records.get(path, () => JSON.parse(readFileSync(path, "utf8")) as SourceRecord);
+      return subject === undefined || record.subjects.includes(subject) ? structuredClone(record) : null;
     } catch {
       return null;
     }
   }
 
+  textPath(id: string): string {
+    return join(this.folderOf(id), TEXT_FILE);
+  }
+
   /** The saved text of a source; null when there is no such source. */
   text(id: string): string | null {
     if (this.record(id) === null) return null;
-    return readFileSync(join(this.folderOf(id), TEXT_FILE), "utf8");
+    return readFileSync(this.textPath(id), "utf8");
   }
 
   /** Where the file of a source is kept as it was given; null when there is no such source. */
@@ -266,12 +279,16 @@ export class SourceStore {
     const record = this.record(id);
     if (record === null) return;
     const subjects = record.subjects.filter((s) => s !== subject);
-    if (subjects.length === 0) rmSync(this.folderOf(id), { recursive: true, force: true });
-    else this.writeRecord({ ...record, subjects });
+    if (subjects.length === 0) {
+      this.records.forget(join(this.folderOf(id), RECORD_FILE));
+      rmSync(this.folderOf(id), { recursive: true, force: true });
+    } else this.writeRecord({ ...record, subjects });
   }
 
   private writeRecord(record: SourceRecord): void {
-    writeFileSync(join(this.folderOf(record.id), RECORD_FILE), `${JSON.stringify(record, null, 2)}\n`, "utf8");
+    const path = join(this.folderOf(record.id), RECORD_FILE);
+    this.records.forget(path);
+    writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, "utf8");
   }
 
   private nextId(kind: SourceKind): string {

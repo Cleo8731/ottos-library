@@ -3,7 +3,7 @@
 // its own, so whatever it shows came from what the app kept.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { createElement, type ReactElement } from "react";
+import { createElement, type Context, type ReactElement } from "react";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
 interface Work {
@@ -19,7 +19,9 @@ interface Lasting {
   useLasting<T>(key: string, initial: T): [T, (next: T) => void];
   workOf(key: string): Work;
   runWork(key: string, call: () => Promise<unknown>): Promise<void>;
-  useWork(key: string): Work;
+  WorkView: Context<object | null>;
+  readForWork<T>(request: Promise<T>): Promise<T>;
+  useWork(key: string): Work & { failed: boolean; run(call: () => Promise<unknown>, prepare?: () => Promise<boolean>): Promise<void> };
 }
 
 let r: Renderer;
@@ -78,6 +80,78 @@ test("work that is still out shows as working on a page drawn later, and a secon
   await running;
   assert.deepEqual(store.workOf("test/install"), { working: false, error: null });
   assert.match(r.html(createElement(WorkLine, { name: "test/install" })), />at rest</);
+});
+
+/** Read the button in its view, including the action a press would call. */
+function button(name: string, view: object): ReturnType<Lasting["useWork"]> {
+  let work!: ReturnType<Lasting["useWork"]>;
+  function Button(): ReactElement {
+    work = store.useWork(name);
+    return createElement("button", { disabled: work.working });
+  }
+  r.html(createElement(store.WorkView, { value: view }, createElement(Button)));
+  return work;
+}
+
+test("a press holds through the reply, a redraw and even a late answer to an earlier read", async () => {
+  const name = "test/read/1";
+  const view = await store.readForWork(Promise.resolve({ status: "failed" }));
+  const pending = openCall();
+  const old = store.readForWork(pending.call());
+  const call = openCall();
+  const running = button(name, view).run(call.call);
+  assert.ok(button(name, view).working);
+  call.end({ ok: true });
+  await running;
+  pending.end({ status: "failed" });
+  const stale = (await old) as object;
+  assert.ok(button(name, stale).working);
+  await button(name, stale).run(call.call);
+  assert.equal(call.calls(), 1);
+  const next = await store.readForWork(Promise.resolve({ status: "waiting" }));
+  assert.equal(button(name, next).working, false);
+  assert.ok(button(name, view).working, "a second page still showing the old row keeps its spinner");
+});
+
+test("a view requested by an immediate notice can arrive before the reply, and a second failure can be tried again", async () => {
+  const name = "test/plan/2";
+  const view = await store.readForWork(Promise.resolve({ state: "failed" }));
+  const first = openCall();
+  const running = button(name, view).run(first.call);
+  const next = await store.readForWork(Promise.resolve({ state: "failed" }));
+  assert.ok(button(name, next).working);
+  first.end(undefined);
+  await running;
+  assert.equal(button(name, next).working, false);
+  await button(name, next).run(async () => ({ ok: false, reason: "Could not start." }));
+  assert.equal(button(name, next).error, "Could not start.");
+  assert.equal(button(name, next).working, false);
+  await button(name, next).run(async () => { throw new Error("Call failed."); });
+  assert.equal(button(name, next).error, "Call failed.");
+  assert.equal(button(name, next).working, false);
+});
+
+test("applying settings holds the planning button, and its own refresh cannot stand in for the plan", async () => {
+  const name = "test/planning";
+  const read = () => store.readForWork(Promise.resolve({}));
+  const view = await read();
+  const prepare = openCall();
+  const plan = openCall();
+  const running = button(name, view).run(plan.call, async () => Boolean(await prepare.call()));
+  assert.ok(button(name, view).working);
+  assert.equal(plan.calls(), 0);
+  const applied = await read();
+  prepare.end(true);
+  plan.end({ ok: true });
+  await running;
+  assert.equal(plan.calls(), 1);
+  assert.ok(button(name, applied).working);
+  const ready = await read();
+  assert.equal(button(name, ready).working, false);
+  await button(name, ready).run(plan.call, async () => false);
+  assert.equal(plan.calls(), 1, "a refused setting starts no plan");
+  assert.equal(button(name, ready).working, false);
+  assert.equal(button(name, ready).failed, true, "no success tick");
 });
 
 test("a failure that came while no page showed it is there when its page is drawn", async () => {

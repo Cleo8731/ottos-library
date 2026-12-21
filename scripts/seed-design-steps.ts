@@ -1013,7 +1013,7 @@ function updatesOff(): void {
  */
 function scheduleArchived(): void {
   const db = openDummy();
-  const skills = db.prepare("SELECT id FROM practice_entries WHERE subject_code = 'cd' AND kind = 'skill' ORDER BY position").all() as { id: number }[];
+  const skills = db.prepare("SELECT e.id FROM practice_entries e JOIN practice_placements h ON h.entry_id = e.id WHERE h.subject_code = 'cd' AND e.kind = 'skill' ORDER BY h.position").all() as { id: number }[];
   const topics = skills.map((e) => ({ entry: e.id, lessonMinutes: null, rungMinutes: 10, good: 1, strong: 1, amazing: 1, why: "The test asks for it." }));
   const insert = db.prepare("INSERT INTO practice_schedules (goal_id, state, plan, minutes, shown, made_at, planned_at, color) VALUES (?, 'ready', ?, NULL, 0, ?, ?, ?)");
   for (const [name, color, made] of [

@@ -8,7 +8,7 @@
 // A note's file records the name its course had when the note was written. Renaming a
 // course leaves that file and its fingerprint alone. A note read from here names its
 // course as the course is called now (`nameNow`).
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
@@ -83,11 +83,18 @@ export interface Scan {
 const COUNTER_FILE = ".ids.json";
 const SUBJECT_CODE_PATTERN = /^[a-z]{2,4}$/;
 
+/** A replacement can keep both the size and the modification time of the original. */
+function sameFile(a: Stats, b: Stats): boolean {
+  return a.mtimeMs === b.mtimeMs && a.size === b.size && a.ctimeMs === b.ctimeMs && a.ino === b.ino;
+}
+
 export class NoteStore {
   private readonly dir: string;
   private readonly studyDir: string;
   private readonly db: StudyDb | undefined;
   private readonly clock: Clock;
+  /** Parsed Markdown by file name, with the course name as written on disk. */
+  private readonly cache = new Map<string, { stat: Stats; note: Note }>();
   /** The Practice queue writes replacements in the background after a correction. */
   onPracticeWithdrawn?: (entryIds: readonly number[]) => void;
   /** Writes run one after another: two git commits at once would fight over the index. */
@@ -115,17 +122,19 @@ export class NoteStore {
     return store;
   }
 
-  /** Reads every note file. A file that cannot be read is reported, not allowed to hide the others. */
+  /** Checks every note file. A file that cannot be read is reported without hiding the others. */
   scan(): Scan {
     const result: Scan = { notes: [], unreadable: [] };
     const names = this.courseNames();
-    for (const file of readdirSync(this.dir).sort()) {
-      if (!file.endsWith(".md")) continue;
+    const files = new Set(readdirSync(this.dir).filter((file) => file.endsWith(".md")).sort());
+    for (const file of this.cache.keys()) if (!files.has(file)) this.cache.delete(file);
+    for (const file of files) {
       try {
-        const note = parseNote(readFileSync(join(this.dir, file), "utf8"));
+        const note = this.parsed(file, statSync(join(this.dir, file)));
         if (`${note.id}.md` !== file) throw new Error(`the id ${note.id} does not match the file name`);
-        result.notes.push({ ...note, subject: this.nameNow(note.id, note.subject, names) });
+        result.notes.push(this.copyNote(note, names));
       } catch (e) {
+        this.cache.delete(file);
         result.unreadable.push({ file, reason: e instanceof Error ? e.message : String(e) });
       }
     }
@@ -145,10 +154,13 @@ export class NoteStore {
   /** One note, or null when there is none with this id. */
   read(id: string): Note | null {
     if (!NOTE_ID_PATTERN.test(id)) return null;
-    const path = notePath(this.studyDir, id);
-    if (!existsSync(path)) return null;
-    const note = parseNote(readFileSync(path, "utf8"));
-    return { ...note, subject: this.nameNow(note.id, note.subject, this.courseNames()) };
+    const file = `${id}.md`;
+    const stat = statSync(notePath(this.studyDir, id), { throwIfNoEntry: false });
+    if (!stat) {
+      this.cache.delete(file);
+      return null;
+    }
+    return this.copyNote(this.parsed(file, stat), this.courseNames());
   }
 
   /** Fills the search index again from the files. For after a course is renamed: the index holds each note's course by name. */
@@ -247,6 +259,29 @@ export class NoteStore {
 
   // ---- Internals ----
 
+  private parsed(file: string, stat: Stats): Note {
+    const cached = this.cache.get(file);
+    if (cached && sameFile(cached.stat, stat)) return cached.note;
+    this.cache.delete(file);
+    const note = parseNote(readFileSync(join(this.dir, file), "utf8"));
+    this.cache.set(file, { stat, note });
+    return note;
+  }
+
+  /** Give callers their own mutable fields and today's course name. The Markdown string can be shared. */
+  private copyNote(note: Note, names: ReadonlyMap<string, string>): Note {
+    return {
+      ...note,
+      subject: this.nameNow(note.id, note.subject, names),
+      terms: [...note.terms],
+      prerequisites: [...note.prerequisites],
+      followsFrom: note.followsFrom.map((a) => ({ ...a, premises: [...a.premises] })),
+      sources: note.sources.map((s) => ({ ...s })),
+      author: { ...note.author },
+      revised: note.revised.map((r) => ({ ...r })),
+    };
+  }
+
   /** The name each course has now, by its code. Empty when the store has no database. */
   private courseNames(): Map<string, string> {
     if (this.db === undefined) return new Map();
@@ -315,7 +350,8 @@ export class NoteStore {
     const text = serializeNote(note);
     parseNote(text); // the file must read back as a valid note, or nothing is written
 
-    const writes = new Map<string, string>([[`${note.id}.md`, text]]);
+    const file = `${note.id}.md`;
+    const writes = new Map<string, string>([[file, text]]);
     if (request.claims !== undefined) {
       writes.set(`${note.id}.claims.json`, `${JSON.stringify(request.claims, null, 2)}\n`);
     }
@@ -346,6 +382,7 @@ export class NoteStore {
       previous.set(name, existsSync(path) ? readFileSync(path, "utf8") : null);
     }
     try {
+      this.cache.delete(file);
       for (const [name, content] of writes) writeFileSync(join(this.dir, name), content, "utf8");
       const names = [...writes.keys()];
       await git(this.dir, ["add", "--", ...names]);
@@ -355,6 +392,8 @@ export class NoteStore {
       }
       await git(this.dir, ["commit", "--quiet", `--author=${authorLine(by)}`, "-m", commitMessage(request, note, before !== null)]);
     } catch (e) {
+      // A read while git runs can cache the draft that the restore replaces.
+      this.cache.delete(file);
       for (const [name, content] of previous) {
         const path = join(this.dir, name);
         if (content === null) rmSync(path, { force: true });

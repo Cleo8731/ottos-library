@@ -694,6 +694,15 @@ export class PracticePlanner {
     }
   }
 
+  /** A failed section with complete ladders can only be a replan. Otherwise leave the ladders already made alone. */
+  retrySections(sections: readonly { subject: string; section: string }[]): void {
+    for (const { subject, section } of sections) {
+      if (sectionRun(this.o.db, subject, section)?.status !== "failed") continue;
+      const lacking = entriesOf(this.o.db, subject).some((e) => e.active && e.section === section && missing(this.o.db, e));
+      this.planSection(subject, section, lacking ? "missing" : "all");
+    }
+  }
+
   /**
    * "Plan it now" (scope "missing") plans only the section's entries that have no ladder; "Plan this section again" (scope "all") plans
    * every entry of the section again. Both run now, past the usage stop, because the user pressed.

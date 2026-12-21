@@ -4,7 +4,7 @@
 //   Resume: a bookmark, the accent's outline; solid accent where it is the page's one main action (Next lessons' unfinished tray).
 import { BookOpen, Bookmark, Check, Pencil, Play, type LucideIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
-import type { LearnEntry, PendingNote } from "../../shared/learn.ts";
+import type { LearnEntry, PendingNote, WriteLessonResult } from "../../shared/learn.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { RowState } from "../TableParts.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
@@ -89,12 +89,10 @@ export function DeeperTag({ entry }: { entry: LearnEntry }): ReactElement | null
 
 /** What a row needs to press a lesson's button, and to show how the press stands. */
 export interface LessonHandlers {
-  /** The concepts whose lessons Write is writing now. */
-  writing: readonly string[];
   /** Why Write or Start failed on one concept, said under its button. */
   problem: { id: string; message: string } | null;
   onOpen: (id: string, title: string, courseCode?: string) => void;
-  onWrite: (id: string) => void;
+  onWrite: (id: string) => Promise<WriteLessonResult>;
 }
 
 /**
@@ -121,8 +119,10 @@ export function WriteNote({ id, note, plain = false }: { id: string; note: Pendi
  * yet. A written lesson that waits for an unfinished one in its course offers that lesson. A failed press says why under the button.
  */
 export function EntryAction({ entry, handlers, main = false }: { entry: LearnEntry; handlers: LessonHandlers; main?: boolean }): ReactElement {
+  const lesson = useWork(`write-lesson/${entry.id}`);
   if (entry.noteToWrite !== undefined) return <WriteNote id={entry.id} note={entry.noteToWrite} />;
-  const { writing, problem, onOpen, onWrite } = handlers;
+  const { problem, onOpen, onWrite } = handlers;
+  const write = (): void => void lesson.run(() => onWrite(entry.id));
   const failed = problem?.id === entry.id ? problem.message : null;
   let button: ReactElement;
   if (entry.status === "in_progress") {
@@ -138,7 +138,7 @@ export function EntryAction({ entry, handlers, main = false }: { entry: LearnEnt
     button = <Act kind="start" onClick={() => onOpen(entry.id, entry.title, entry.courseCode)} />;
   } else {
     button = (
-      <WorkButton className="learn-act write" working={entry.status === "writing" || writing.includes(entry.id)} workingLabel="Writing lesson…" tick={false} failed={failed !== null} onClick={() => onWrite(entry.id)}>
+      <WorkButton className="learn-act write" working={entry.status === "writing" || lesson.working} workingLabel="Writing lesson…" tick={false} failed={failed !== null} onClick={write}>
         <ActIcon kind="write" />
         <span className="learn-act-words">Write</span>
       </WorkButton>
@@ -147,7 +147,7 @@ export function EntryAction({ entry, handlers, main = false }: { entry: LearnEnt
   return (
     <span className="learn-act-cell">
       {button}
-      {failed !== null && failed !== "" && <WorkError onRetry={() => (entry.status === "none" ? onWrite(entry.id) : onOpen(entry.id, entry.title, entry.courseCode))}>{failed}</WorkError>}
+      {failed !== null && failed !== "" && <WorkError onRetry={() => (entry.status === "none" ? write() : onOpen(entry.id, entry.title, entry.courseCode))}>{failed}</WorkError>}
     </span>
   );
 }

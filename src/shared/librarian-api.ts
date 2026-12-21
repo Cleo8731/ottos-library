@@ -69,6 +69,8 @@ export interface LibrarianApi {
   dismissRefine(subject: string, part: PlanPart): Promise<void>;
   /** Sends a note that is not ready back for another try. */
   retryNote(subject: string, key: string): Promise<void>;
+  retryFailedNotes(subject: string): Promise<void>;
+  retryPrerequisites(subject: string, key: string): Promise<void>;
   /** Drops a concept that could not be written. */
   dropNote(subject: string, key: string): Promise<void>;
   /** Writes a note that is not written yet now: it goes to the front of the writing queue, with the notes it builds on. */
@@ -119,6 +121,8 @@ export const LIBRARIAN_CHANNELS = {
   approvePlan: "otto:approve-plan",
   planAgain: "otto:plan-again",
   retryNote: "otto:retry-note",
+  retryFailedNotes: "otto:retry-failed-notes",
+  retryPrerequisites: "otto:retry-prerequisites",
   dropNote: "otto:drop-note",
   writeNow: "otto:write-now",
   writeMore: "otto:write-more",

@@ -6,6 +6,7 @@ export function figuresApi(ipc: IpcRenderer): FiguresApi {
   return {
     getFiguresOf: (owner) => ipc.invoke(CH.figuresOf, owner),
     drawFigureAgain: (owner, figureId) => ipc.invoke(CH.drawAgain, owner, figureId),
+    drawFailedFigures: (owner) => ipc.invoke(CH.drawFailed, owner),
     redrawFigure: (owner, figureId, words) => ipc.invoke(CH.redraw, owner, figureId, words),
     keepFigure: (owner, figureId) => ipc.invoke(CH.keep, owner, figureId),
     getFigureWords: (subject) => ipc.invoke(CH.getWords, subject),

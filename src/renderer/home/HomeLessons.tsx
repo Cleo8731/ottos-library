@@ -1,5 +1,6 @@
 // Lessons on Home (RD-44): in the Lessons box, each course's next lesson in Learn's order, with Start. No lessons-a-day count
 // and no pacing (C-4).
+import { readForWork, WorkView } from "../lasting.ts";
 import { HomeBox } from "./HomeBox.tsx";
 import { WriteNote } from "../learn/LessonActions.tsx";
 import { useEffect, useState, type ReactElement } from "react";
@@ -43,7 +44,7 @@ export function HomeLessonsView({ lessons, onStart }: { lessons: readonly HomeLe
 export function HomeLessons({ onStart }: { onStart: StartLesson }): ReactElement {
   const [lessons, setLessons] = useState<HomeLesson[] | null>(null);
   useEffect(() => {
-    const load = (): void => void window.otto.getHomeLessons().then(setLessons);
+    const load = (): void => void readForWork(window.otto.getHomeLessons()).then(setLessons);
     load();
     const stopLearn = window.otto.onLearnEvent(load);
     const stopCourses = window.otto.onCoursesChanged(load);
@@ -53,5 +54,9 @@ export function HomeLessons({ onStart }: { onStart: StartLesson }): ReactElement
     };
   }, []);
   // Until the lessons are read the box shows only its heading.
-  return lessons === null ? <HomeBox mode="learn" /> : <HomeLessonsView lessons={lessons} onStart={onStart} />;
+  return lessons === null ? <HomeBox mode="learn" /> : (
+    <WorkView value={lessons}>
+      <HomeLessonsView lessons={lessons} onStart={onStart} />
+    </WorkView>
+  );
 }

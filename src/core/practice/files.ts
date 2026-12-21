@@ -160,6 +160,13 @@ export class PracticeFiles {
     return { ok: true };
   }
 
+  readAllAgain(subject: string): PracticeResult {
+    for (const file of fileSourcesOf(this.o.db, subject)) {
+      if (file.status === "failed") this.readAgain(subject, file.id);
+    }
+    return { ok: true };
+  }
+
   private queue(subject: string, id: number): void {
     if (this.queued.has(id)) return;
     this.queued.add(id);
