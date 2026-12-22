@@ -138,7 +138,7 @@ export const itemOutputSchema = z.object({
     .object({
       kind: z.enum(ANSWER_KINDS).describe("What the key is: number (a value with no unit typed: 0.25, 1/4, -3), quantity (a value typed with its unit: 18 km/h), text (a word, name, symbol or short exact answer: Co), expression (a formula or equation: x^2 + 2x), values_in_order (values that keep their order: a point (2, 3), a sequence; one entry in the text box, one entry for each value in a values box), values_any_order (several entries, all needed, in any order), matrix (a matrix, its entries in their places), table (a table, its cells in their places), meaning (a short answer in words, right by what it says), or drawing (a drawing, right by what it shows)."),
       several: z.boolean().describe("True only when the problem has more than one right answer and the key is one of them (\"Give one prime number between 10 and 20\"). False when the key is the only right answer."),
-      form: text.nullable().describe("The form the statement asks the answer in, in a few words (\"a decimal rounded to 3 decimal places\", \"in metres per second, as a number only\", \"expanded\"); null when any correct form of the answer is right."),
+      form: text.nullable().describe("The form the problem asks the answer in (said in handIn), in a few words (\"a decimal rounded to 3 decimal places\", \"in metres per second, as a number only\", \"expanded\"); null when any correct form of the answer is right."),
     })
     .nullable()
     .default(null)
@@ -146,7 +146,7 @@ export const itemOutputSchema = z.object({
   handIn: text
     .nullable()
     .default(null)
-    .describe("One short line on entering the final answer, only for what the box and answerExample cannot show. Keep requirements in the statement. Usually null."),
+    .describe("For an item done in the app (typed, or on paper): how to answer, shown in a box of its own under the statement. The parts the answer must have, its form and length, and every requirement on it (a unit, a rounding, an order), to the learner in one to three short sentences; never the answer. Null when the question leaves nothing to say about the answer, and for every other item."),
   answerExample: text
     .nullable()
     .default(null)
@@ -453,7 +453,7 @@ function exampleProblem(out: ItemOutput, ctx: ItemCheckContext): string | null {
   // different values.
   // A word the question itself gives (a label in "x = …", a variable, the unit it asks for) shows how to write the answer, not
   // the answer, so the example may keep it; it should, or the grey example would show another unit than the one asked for.
-  const given = new Set(answerWords(ctx.savedStatement ?? out.statement));
+  const given = new Set(answerWords(askedOf(out, ctx)));
   const words = new Set(answerWords(example));
   for (const word of answerWords(answer)) {
     if (given.has(word)) continue;
@@ -466,7 +466,10 @@ function exampleProblem(out: ItemOutput, ctx: ItemCheckContext): string | null {
   return needsExample ? null : "answerExample: a single number, word, name or ordinary prose needs no example. Leave it null.";
 }
 
-/** Check the help beside and inside the final answer box, and the work to show when the method is marked too. */
+/** What the learner is told: the statement (a problem served as itself keeps its saved words), then how to answer. */
+const askedOf = (out: ItemOutput, ctx: ItemCheckContext): string => `${ctx.savedStatement ?? out.statement}\n\n${out.handIn ?? ""}`;
+
+/** Check how to answer, the example inside the final answer box, and the work to show when the method is marked too. */
 function handInProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   const problems: string[] = [];
   const example = exampleProblem(out, ctx);
@@ -474,11 +477,13 @@ function handInProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   const handIn = out.handIn ?? null;
   const showWork = out.showWork ?? null;
   if (handIn !== null) {
-    if (!asksFinal(ctx.spec)) problems.push("handIn: this item asks for no final answer, so handIn must be null.");
+    if (!inApp(ctx.spec)) problems.push("handIn: this item is not done in the app, so handIn must be null.");
     else {
+      // A number of one digit is left alone: how to answer often holds one ("2 decimal places", "3 significant figures"), and a writer
+      // has one try to mend a refused answer.
       const numbers = new Set(numbersIn(handIn));
-      const shown = (out.answerKey ?? []).flatMap(numbersIn).find((n) => numbers.has(n));
-      if (shown !== undefined) problems.push(`handIn: it shows the key's value "${shown}". Say only what the box and example cannot show, or leave handIn null.`);
+      const shown = (out.answerKey ?? []).flatMap(numbersIn).find((n) => numbers.has(n) && !(Number.isInteger(n) && Math.abs(n) < 10));
+      if (shown !== undefined) problems.push(`handIn: it shows the key's value "${shown}". handIn says how to answer, never the answer: take the value out.`);
     }
   }
   if (marksMethod(ctx.spec) && showWork === null) problems.push("showWork: this item marks the method as well as the final answer, so name the part of the work the learner must show, as the statement asks for it.");
@@ -541,7 +546,7 @@ function editorProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
   if (editor === null || editor.kind === "text") return [];
   if (!asksFinal(ctx.spec)) return ["answerEditor: this item asks for no final answer, so answerEditor must be null."];
   const problems: string[] = [];
-  const statement = ctx.savedStatement ?? out.statement;
+  const statement = askedOf(out, ctx);
   const named = (word: string): boolean => locateQuote(statement.toLowerCase(), word.toLowerCase()) !== null;
   const kind = out.answerKind?.kind ?? null;
   if (editor.kind === "number") {
@@ -738,6 +743,7 @@ Do this as you write. The learner gets the finished problem and the worked refer
 6. Read the finished statement beside the reference and the key. Trace every value and condition the working uses back to what the learner gets. Check that the result asked for, its form, the reference's conclusion and the key agree. If anything changed, redo the work it touches, including the run or the tests.
 
 ## What the learner gets
+- An item done in the app (typed, or on paper) shows the learner two parts. The statement is the problem itself: the situation, what is given, its conditions, and the question (what to find, decide, prove, write or do). It ends with the question. handIn, shown in a box of its own under the statement, says how to answer: the parts the answer must have, its form and length, every requirement on it, and how to enter it where the answer's box does not make that plain. So "**True or false:** $O(n^2 + 900n)$ simplifies to $O(n^2)$." ends the statement, and "Answer True or False. Then justify it in one line: say which term the simplification drops, whether it may be dropped, and why." is handIn. Never put how to answer in the statement, and never put a given or a condition of the problem in handIn. Write handIn to the learner in one to three short sentences. It is null only when the question leaves nothing to say about the answer. A problem served as itself keeps its own words, and its handIn says only what those words leave out. Any other item has no handIn.
 - A statement you write is one complete problem with one reading. It states each condition the answer depends on, such as units, the domain, conventions, constants, endpoints and special cases, where they matter. It leaves the learner to find what follows from them. It does not teach the idea: the learner has a Study button for the note.
 - A plain first problem is within reach after the lesson. A harder rung may ask for more steps, a less familiar setting, and choosing and combining methods. On a disguised or mixed rung the learner must recognise the methods: keep their names, telltale wording and the intermediate steps out of the problem.
 - For a mixed problem you write, use at least one of the other skills listed for it, and name in alsoUses every one its answer needs.
@@ -749,17 +755,18 @@ Do this as you write. The learner gets the finished problem and the worked refer
 ## A final answer
 - The answer key is only for an item whose checks include answer_key; otherwise it is null. It is a value, the complete set of values asked for, or a short exact answer, each as a plain string.
 - An item done in the app (typed, or on paper) whose checks include answer_key asks the learner for a final answer, which the app checks against the key. The learner gives it on a tab of its own, apart from the problem, in the box you choose in answerEditor (the rules for the answer box, below).
-- The statement is the problem as it would stand on a sheet of paper: what is given, what to find, and every requirement of the subject that the answer must meet. For a numerical final answer, say where it matters which unit and how to round it. Say "decimal places" or "significant figures", never only "places" or "digits". Say whether to round only at the end or at each step, and how to round an exact half where that changes the answer. The statement never says how to type or enter the answer in the app.
+- The statement is the problem as it would stand on a sheet of paper: what is given and what to find. handIn holds every requirement of the subject that the answer must meet. For a numerical final answer, it says where it matters which unit and how to round it. Say "decimal places" or "significant figures", never only "places" or "digits". Say whether to round only at the end or at each step, and how to round an exact half where that changes the answer.
 - answerExample appears in grey inside the empty final answer box. In the plain or formula box, give one for every quantity with a unit, set or ordered list of values (including a point), expression or equation, matrix, table, or answer with labels or several lines. Leave it null for a lone number, word, name or ordinary prose, for number, values, grid and drawing boxes, and for items with no final answer.
 - Give just a right answer to a DIFFERENT problem of the same shape, exactly as the learner would enter it, without a lead-in or explanation. For example, "(-1, 4)" or "x = 3, y = -2". For two lines, use a real line break. In the formula box give one formula in bare LaTeX without dollar signs. Use none of this problem's values. Keep the labels, variables and unit the question gives, and no word of the answer that the question does not give. Never hint at the method, the answer or anything the learner must find, including how many solutions there are.
-- handIn says how to enter the answer in the app, in one short line, only for a detail the box and answerExample cannot show, such as a unit's spelling or a convention. Usually it is null. Do not repeat the example or put an answer in this line. It never adds a requirement. The judge takes any clear way of entering the right answer.
+- handIn says how to type the answer in the app only for a detail the box and answerExample cannot show, such as a unit's spelling. Do not repeat the example, and never put the answer or a value of the key in handIn. The judge takes any clear way of entering a right answer, so a way of typing is never a requirement.
 - Give the key in the form the problem asks for. Usually ask for a number in a stated unit. Write a number with a decimal point where needed, without grouping commas, and to the full precision asked for, trailing zeros included (12.30 for 2 decimal places). When finding or giving the unit is part of the work, keep that.
 - Several entries in the key mean that every one is needed, in any order, except in a values box whose order is in_order. Never put other spellings or other forms of one answer in separate entries. In the plain box, give an ordered answer (a point, a sequence) as one entry in the plain form a person would write it, such as (2, 3). The answer box rules say how the key fits each of the app's own boxes. Use a short exact answer only where the learner can tell which word or notation to give.
-- The app accepts the key's answer written another correct way (1/2 for 0.5, 2x + x^2 for x^2 + 2x, 5 m/s for 18 km/h) unless the statement asks for one form: then an answer in another form is wrong. So say the form only where it matters to the work (a rounding, a unit, expanded or factorised, an order), and say it plainly.
-- In answerKind, say what kind of answer the key is, whether the problem has other right answers, and the form the statement asks for (null when any correct form is right). The form holds only requirements of the subject that the statement sets; how the app enters an answer (its boxes, separators, line breaks) is never a form. Say several is true only for a problem that asks for one of several right answers, and say so in the statement ("Give one prime number between 10 and 20"). Then check that your key meets every condition the statement sets. A problem you write otherwise has exactly one right answer: rule out any answer you did not intend.
-- When the checks include both answer_key and judge, the problem marks part of the method as well as the final answer: a part a correct answer could leave unshown, such as a derivation, a justification or a check the problem asks for. Ask for that part in the statement, name the same part in showWork, and tie the key points to it. For any other item showWork is null, and the learner hands in the finished answer once, with any working optional.
+- The app accepts the key's answer written another correct way (1/2 for 0.5, 2x + x^2 for x^2 + 2x, 5 m/s for 18 km/h) unless handIn asks for one form: then an answer in another form is wrong. So say the form in handIn only where it matters to the work (a rounding, a unit, expanded or factorised, an order), and say it plainly.
+- In answerKind, say what kind of answer the key is, whether the problem has other right answers, and the form the statement asks for (null when any correct form is right). The form holds only requirements of the subject that handIn sets; how the app enters an answer (its boxes, separators, line breaks) is never a form. Say several is true only for a problem that asks for one of several right answers, and say so in the statement ("Give one prime number between 10 and 20"). Then check that your key meets every condition the statement and handIn set. A problem you write otherwise has exactly one right answer: rule out any answer you did not intend.
+- When the checks include both answer_key and judge, the problem marks part of the method as well as the final answer: a part a correct answer could leave unshown, such as a derivation, a justification or a check the problem asks for. Ask for that part in handIn, name the same part in showWork, and tie the key points to it. For any other item showWork is null, and the learner hands in the finished answer once, with any working optional.
 
 ## The answer box
+- In these rules, what "the statement" states, says or gives includes handIn.
 - For an item that asks for a final answer, answerEditor is the box the learner gives it in. Choose the one that fits what the problem asks for:
   - text: the plain box of several lines, with symbols, formulas and tables. For a word, a name, a sentence, an answer of formulas and words together, or any answer the other boxes do not fit.
   - formula: the formula box, where one formula is built as it is drawn. For an answer that is one expression or one equation (answerKind expression). It opens empty.
@@ -849,9 +856,9 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
     parts.push(
       fixed
         ? "- The problem's own words stay as they are. Give the key for the answer those words ask for, in the form they ask for, and choose the answer box that fits it."
-        : "- The statement holds the problem and its requirements, and never how to enter the answer in the app. Choose the answer box in answerEditor.",
+        : "- The statement holds the problem and ends with its question; handIn says how to answer: the answer's parts, its form and its requirements. Choose the answer box in answerEditor.",
     );
-    parts.push("- Follow the answerExample rule for the empty box. Leave handIn null unless there is something the box and example cannot show.");
+    parts.push("- Follow the answerExample rule for the empty box.");
     const sets = input.partSets ?? [];
     if (sets.length === 0) parts.push("- The app has no sets of parts for drawings yet.");
     else if (sets.every((set) => typeof set === "string")) parts.push(`- The app's sets of parts for drawings: ${sets.map((n) => `"${n}"`).join(", ")}.`);
@@ -1195,7 +1202,7 @@ function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { s
     costs: out.costs,
     answerKey: out.answerKey,
     ...(out.answerKind == null || !asksFinal(plan.spec) ? {} : { answerKind: out.answerKind }),
-    ...(out.handIn == null || !asksFinal(plan.spec) ? {} : { handIn: out.handIn }),
+    ...(out.handIn == null || !inApp(plan.spec) ? {} : { handIn: out.handIn }),
     ...(out.answerExample == null || !asksFinal(plan.spec) ? {} : { answerExample: out.answerExample }),
     ...(out.showWork == null || !marksMethod(plan.spec) ? {} : { showWork: out.showWork }),
     ...(out.answerEditor == null || out.answerEditor.kind === "text" || !asksFinal(plan.spec) ? {} : { answerEditor: from.editor ?? out.answerEditor }),

@@ -1,6 +1,7 @@
 // The inbox (M40): the user drops files onto a panel, chooses the subject they are for,
 // and the app takes each one in as a source of their own. This is what the window and the
 // main process agree on; both import it, so a change shows as a type error on both sides.
+import type { SavedPage } from "./first-run.ts";
 
 /** The kinds of file the app reads, by what a file's name ends with. */
 export const FILE_TYPES = {
@@ -101,11 +102,22 @@ export function countFiles(n: number): string {
   return n === 1 ? "1 file" : `${n} files`;
 }
 
+/**
+ * What the screens that add a course list under a course's drop area: the files dropped this session, and the user's own pages
+ * already saved for each subject asked about (kept across a restart). Both are read at the same moment, so each file is counted
+ * once: while it is read it is one of `items`, and once it is taken it is one of `saved`.
+ */
+export interface DropView {
+  items: InboxItem[];
+  saved: Record<string, SavedPage[]>;
+}
+
 /** The inbox's part of the bridge between the window and the main process. `OttoApi` extends this. */
 export interface InboxApi {
-  /** The subjects in the study record, which the files can be given to. */
   /** Every file dropped so far this session, with its state. */
   getInbox(): Promise<InboxItem[]>;
+  /** The files dropped this session and the pages saved for each of the given subject codes, read together; see DropView. */
+  getDropView(codes: string[]): Promise<DropView>;
   /** Removes one of the user's own files from a subject while nothing has used it yet; see src/core/sources/remove.ts. */
   removeSource(subject: string, sourceId: string): Promise<RemoveSourceResult>;
   /** Removes the files that are finished (taken or refused) from the list. */
@@ -118,6 +130,7 @@ export interface InboxApi {
 
 export const INBOX_CHANNELS = {
   getInbox: "otto:get-inbox",
+  getDropView: "otto:get-drop-view",
   clearInboxFinished: "otto:clear-inbox-finished",
   removeSource: "otto:remove-source",
   /** Sent from the main process to the window. */

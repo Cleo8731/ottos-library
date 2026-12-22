@@ -6,7 +6,7 @@
 //     ./node_modules/electron/dist/electron.exe . --remote-debugging-port=9347 "--user-data-dir=$D/userdata/courses"
 //
 //   node scripts/look.ts <out-folder> <name> [--port 9347] [--reload] [--look workbench|reading-room] [--scheme light|dark|system] [--js "<code>"]
-//                        [--check] [--hover "<selector>"] [--clip x,y,w,h] [--zoom 2] [--width 1280] [--height 800]
+//                        [--check] [--hover "<selector>"] [--clip x,y,w,h] [--zoom 2] [--width 1280] [--height 800] [--jpeg]
 //
 //   --reload  loads the page again first, so the picture shows the code of the last `npm run build`
 //   --look    sets the app's look first (the page is loaded again when the look changes, which also undoes --js of an earlier call)
@@ -18,6 +18,7 @@
 //             screen, each kind of text that is too faint to read on what it is drawn on (text-contrast.ts)
 //   --hover   draws that element as it is under the pointer
 //   --clip    the part of the window to draw, in the page's own pixels; --zoom draws that part larger
+//   --jpeg    saves a JPEG (<name>.jpg), a tenth the size of the PNG, for pictures gathered into one page
 //
 // The picture is <out-folder>/<name>.png. Nothing is saved in the app: the page keeps the state the code left it in until it
 // is loaded again.
@@ -161,7 +162,8 @@ if (hover !== undefined) {
 }
 
 await sleep(600);
-const shotParams: Record<string, unknown> = { format: "png" };
+const jpeg = args.includes("--jpeg");
+const shotParams: Record<string, unknown> = jpeg ? { format: "jpeg", quality: 86 } : { format: "png" };
 const clip = flag("--clip");
 if (clip !== undefined) {
   const [x = 0, y = 0, w = width, h = height] = clip.split(",").map(Number);
@@ -170,7 +172,7 @@ if (clip !== undefined) {
 const shot = await send<{ data?: string } | undefined>("Page.captureScreenshot", shotParams);
 if (shot?.data === undefined) throw new Error("no picture was drawn");
 mkdirSync(outFolder, { recursive: true });
-const file = join(outFolder, `${name}.png`);
+const file = join(outFolder, `${name}.${jpeg ? "jpg" : "png"}`);
 writeFileSync(file, Buffer.from(shot.data, "base64"));
 console.log(`wrote ${file}`);
 socket.close();

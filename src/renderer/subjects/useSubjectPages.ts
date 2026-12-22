@@ -2,19 +2,42 @@
 // the one rule that comes with them: a subject made from the user's pages needs at least one
 // page taken before the yes.
 import { useEffect, useState } from "react";
-import { isUnfinished, type InboxItem } from "../../shared/inbox.ts";
+import { isUnfinished, type DropView, type InboxItem } from "../../shared/inbox.ts";
 import type { NewSubject, SavedPage } from "../../shared/first-run.ts";
-import { useInbox } from "../inbox/useInbox.ts";
 
-/** The pages already taken for each of the given subject codes, kept fresh as the inbox takes more. */
+const NOTHING: DropView = { items: [], saved: {} };
+
+/**
+ * The pages already taken for each of the given subject codes and the files dropped this session, kept fresh as the inbox takes
+ * more. The two come from one read (DropView), so a list that adds them, as the drop list's count does, never counts a file
+ * twice or misses one while it moves from being read to taken.
+ */
 export function useSavedPages(codes: readonly string[]): { saved: Record<string, SavedPage[]>; items: InboxItem[] } {
-  const { items } = useInbox();
-  const [saved, setSaved] = useState<Record<string, SavedPage[]>>({});
+  const [view, setView] = useState<DropView>(NOTHING);
   const key = codes.join(",");
   useEffect(() => {
-    void window.otto.getSavedPages(key === "" ? [] : key.split(",")).then(setSaved);
-  }, [items, key]);
-  return { saved, items };
+    const wanted = key === "" ? [] : key.split(",");
+    // Only the newest answer is shown: one that comes back after a later one would put an older count back.
+    let asked = 0;
+    let shown = 0;
+    const load = (): void => {
+      const n = ++asked;
+      void window.otto.getDropView(wanted).then((next) => {
+        if (n < shown) return;
+        shown = n;
+        setView(next);
+      });
+    };
+    load();
+    const stopInbox = window.otto.onInboxChanged(load);
+    // A plan starting changes which files can still be removed.
+    const stopCourses = window.otto.onCoursesChanged(load);
+    return () => {
+      stopInbox();
+      stopCourses();
+    };
+  }, [key]);
+  return view;
 }
 
 /** "A", "A and B" or "A, B and C". */

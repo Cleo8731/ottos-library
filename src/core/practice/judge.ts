@@ -246,7 +246,6 @@ export function judgePrompt(ctx: ItemContext, mode: JudgeMode, skills: readonly 
     if (final !== undefined) {
       const marked = c.checks.includes("judge");
       if (marked && c.showWork != null) parts.push("", `The problem asks the learner to show, besides the final answer: ${c.showWork}`);
-      if (c.handIn != null) parts.push("", `How the app asked for the answer to be entered (a help, never a requirement of form): ${c.handIn}`);
       if (c.answerExample != null) parts.push("", "The empty box showed this example from a different problem as a help, never a requirement of form. Accept any clear way of giving a right answer that meets the problem's requirements.", c.answerExample);
       parts.push("", "THE LEARNER'S FINAL ANSWER", finalForModel(c.answerEditor, work.finalAnswer, work.finalRecord), "", "THE ANSWER KEY", ...keyLines(c));
       if (final.byCode === "right") parts.push("", "Code found the final answer is the key's answer, so it is right. Leave finalAnswer null and wentWrong empty, and judge the work shown by the key points.");

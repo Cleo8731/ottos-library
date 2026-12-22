@@ -1,6 +1,6 @@
 // The item screen (PD-24, PD-25): one item at a time, in two panes that fill the panel and scroll apart, over one bar that runs across
 // the bottom of both (the lines between them make a T upside down). The left pane is the problem: its statement (for an outside item, its name and link and a
-// box to paste the statement), a code item's example tests and data files, then "Stuck or not sure where to start? Try:" and three ways in,
+// box to paste the statement), how to answer in a box of its own under it (the user, 2026-12-21), a code item's example tests and data files, then "Stuck or not sure where to start? Try:" and three ways in,
 // drawn as links (the user, 2026-12-08): Reading the relevant Library Note (the skill's note in a window of its own, NoteWindow.tsx, so the
 // problem and the work stay in place), Get a pre-written hint (the item's first nudge) and Ask for help (the box "Where are you stuck?" for a
 // hint aimed at what the user wrote). The right pane is the workspace: the code box (CodeBox), the text box, pad and files (WrittenBox),
@@ -343,6 +343,12 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
                     <LessonMarkdown text={item.plainStatement === true ? plainMarkdown(statement) : statement} />
                   </FiguresOf>
                 </div>
+              )}
+              {item.handIn !== null && statement !== null && !pasting && (
+                <section className="item-hand-in" aria-label="How to answer">
+                  <p className="role-label item-hand-in-label">How to answer</p>
+                  <LessonMarkdown text={item.handIn} />
+                </section>
               )}
               {outside && (pasting || statement === null) && (
                 <div className="item-paste">

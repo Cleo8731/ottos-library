@@ -10,11 +10,9 @@ import { claimDetail, noteClaimsView } from "../core/librarian/claim-view.ts";
 import { isAtOnce } from "../core/librarian/at-once.ts";
 import { Librarian, type LibrarianOptions } from "../core/librarian/librarian.ts";
 import { lensesOf } from "../core/librarian/lenses.ts";
-import { gapFileIds } from "../core/librarian/state.ts";
 import { devPlanSize } from "../core/librarian/planner.ts";
 import { coursesView, type SortingNow } from "../core/librarian/view.ts";
-import { ownPagesOf, savedPagesOf } from "../core/sources/own-pages.ts";
-import { removalCheck } from "../core/sources/remove.ts";
+import { ownPagesOf } from "../core/sources/own-pages.ts";
 import type { NoteStore } from "../core/notes/store.ts";
 import type { SourceStore } from "../core/sources/store.ts";
 import { studyDayOf } from "../core/study-day.ts";
@@ -22,7 +20,6 @@ import { DEPTHS, type Depth, type NoteLensView, type PlanPart } from "../shared/
 import type { FirstRunGoal, FirstRunInput, FirstRunState, NewSubject, SubjectGoals } from "../shared/first-run.ts";
 import { GOAL_LEVELS, type GoalLevel } from "../shared/review.ts";
 import { aboutMeTooLong, firstRunTooLong, refineTooLong } from "../shared/input-caps.ts";
-import { SUBJECT_CODE } from "../shared/subject-codes.ts";
 import { LIBRARIAN_CHANNELS as CH, type ApprovePlanResult, type CompleteFirstRunResult, type RefinePlanResult } from "../shared/librarian-api.ts";
 import { isNoteId } from "../shared/notes.ts";
 
@@ -74,18 +71,6 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
     },
   });
 
-  ipcMain.handle(CH.getSavedPages, (_event, codes: unknown) => {
-    const wanted = Array.isArray(codes) ? codes.filter((c): c is string => typeof c === "string" && SUBJECT_CODE.test(c)).slice(0, 50) : [];
-    if (wanted.length === 0) return {};
-    const records = sources.index();
-    return Object.fromEntries(
-      wanted.map((code) => {
-        const gap = gapFileIds(db, code);
-        const check = removalCheck(db, code);
-        return [code, savedPagesOf(records, code, gap).map((p) => ({ ...p, removable: check(records.record(p.id)) === null }))];
-      }),
-    );
-  });
   ipcMain.handle(CH.getFirstRun, (): FirstRunState => ({ done: firstRunDone(db) }));
 
   // The window is not trusted to send only what the bridge promises.

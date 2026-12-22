@@ -1,0 +1,78 @@
+{
+ "workbench-light": {
+  "page": "#f4f7f9",
+  "regions": [
+   "#4f7fd8",
+   "#d9822b",
+   "#6aa84f",
+   "#b455c9",
+   "#c9a227",
+   "#d4506b",
+   "#2f9e8f",
+   "#8a6ad8",
+   "#d46a3a",
+   "#3d9ac2",
+   "#a0508a",
+   "#7a8f3a"
+  ],
+  "dot": "#8a929b",
+  "link": "#6f7882"
+ },
+ "workbench-dark": {
+  "page": "#13181f",
+  "regions": [
+   "#7ea5f0",
+   "#f0a35a",
+   "#8ccb76",
+   "#cf86e0",
+   "#e2c35c",
+   "#ee7f96",
+   "#4fc4b4",
+   "#a993f2",
+   "#f09166",
+   "#6cc0e2",
+   "#cc82b4",
+   "#a9bc60"
+  ],
+  "dot": "#6f7782",
+  "link": "#7d8792"
+ },
+ "reading-room-light": {
+  "page": "#f8f5ee",
+  "regions": [
+   "#38567f",
+   "#9a3f24",
+   "#3d7a4a",
+   "#6a3e7f",
+   "#a8730f",
+   "#1b6f6b",
+   "#9e3a68",
+   "#5645a6",
+   "#56691a",
+   "#b0602a",
+   "#2f7f9c",
+   "#8a7b1f"
+  ],
+  "dot": "#8a8173",
+  "link": "#7a7064"
+ },
+ "reading-room-dark": {
+  "page": "#1c1914",
+  "regions": [
+   "#86aee0",
+   "#e48f70",
+   "#7fbf94",
+   "#c6a0d8",
+   "#d9ab45",
+   "#5fbcb6",
+   "#e284b0",
+   "#a99ce8",
+   "#a9bf5c",
+   "#e3a066",
+   "#6fbcd8",
+   "#cbbb5e"
+  ],
+  "dot": "#7f7667",
+  "link": "#8c8270"
+ }
+}

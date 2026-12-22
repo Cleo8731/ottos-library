@@ -10,7 +10,6 @@ export function librarianApi(ipc: IpcRenderer): LibrarianApi {
   };
   return {
     getFirstRun: () => ipc.invoke(CH.getFirstRun),
-    getSavedPages: (codes) => ipc.invoke(CH.getSavedPages, codes),
     completeFirstRun: (input) => ipc.invoke(CH.completeFirstRun, input),
     getAboutMe: () => ipc.invoke(CH.getAboutMe),
     setAboutMe: (text) => ipc.invoke(CH.setAboutMe, text),

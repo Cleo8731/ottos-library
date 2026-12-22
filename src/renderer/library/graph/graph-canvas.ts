@@ -18,7 +18,6 @@ import { labelOf, labelsFor, type Label } from "./graph-text.ts";
 import { nameAlphas } from "./label-fade.ts";
 import { REST_ALPHA, createSimulation, isJunction, type GraphDot, type LayoutSimulation } from "./layout.ts";
 import { RegionLayer, type Box } from "./region-layer.ts";
-import type { RegionShading } from "./region-shading.ts";
 import type { RegionModel } from "./regions.ts";
 
 export { labelOf, wrapLabel } from "./graph-text.ts";
@@ -126,6 +125,15 @@ const OPENING_ZOOM_CAP = 2.8;
 /** Space left round the notes when the view is fitted, in pixels; titles hang below the dots, so this is generous. */
 const FIT_PADDING_PX = 72;
 const ZOOM_EXTENT: [number, number] = [0.05, 40];
+/**
+ * How much of the view the graph keeps when it is panned or zoomed toward an edge (keepInView): this share of the view's width and of its
+ * height stays graph, or the whole graph when it is smaller, and some dot stays in the middle part of the view this share wide and high.
+ * So the graph is never moved out of sight: zoomed in, its edge comes in no further than the middle of the view (the user, 2026-12-21:
+ * an invisible boundary round the graph that follows its size).
+ */
+const KEEP_IN_VIEW = 0.5;
+/** The room kept round the outermost dots, in pixels, so their dots and titles are not cut by the view's edge. */
+const KEEP_PADDING_PX = 24;
 
 /** The ring round the marked note: how far it stands off the dot and how thick it is, in screen pixels at any zoom. */
 const CHOSEN_GAP_PX = 4;
@@ -151,6 +159,59 @@ const DRAG_ALPHA_TARGET = 0.3;
 const SETTING_ALPHA = 0.6;
 
 // ---- Pure helpers (tested) ---------------------------------------------------------------
+
+/**
+ * The camera moved as little as needed to keep the graph in sight; the zoom is not changed. Two rules hold, both in pixels on the screen:
+ * - The box round the dots keeps its part of the view (KEEP_IN_VIEW of its width and of its height, or the whole box when it is smaller).
+ * - Some dot lies in the middle of the view (the middle KEEP_IN_VIEW of its width and of its height), so a view zoomed in over the box's
+ *   empty corners or the gaps between courses is never blank. The camera moves to the dot that needs the shortest move.
+ * The same camera comes back when nothing needs to move, and when there are no dots.
+ */
+export function keepInView(camera: Camera, dots: readonly { x?: number | undefined; y?: number | undefined }[], width: number, height: number): Camera {
+  if (dots.length === 0 || width <= 0 || height <= 0) return camera;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const d of dots) {
+    minX = Math.min(minX, d.x ?? 0);
+    maxX = Math.max(maxX, d.x ?? 0);
+    minY = Math.min(minY, d.y ?? 0);
+    maxY = Math.max(maxY, d.y ?? 0);
+  }
+  const k = camera.k;
+  const boxAxis = (t: number, min: number, max: number, view: number): number => {
+    const near = min * k - KEEP_PADDING_PX;
+    const far = max * k + KEEP_PADDING_PX;
+    const need = Math.min(far - near, view * KEEP_IN_VIEW);
+    // The box's far edge stays at least `need` past the view's start, and its near edge at least `need` short of the view's end.
+    return Math.min(Math.max(t, need - far), view - need - near);
+  };
+  let x = boxAxis(camera.x, minX, maxX, width);
+  let y = boxAxis(camera.y, minY, maxY, height);
+
+  // How far a dot at screen place s must move to come inside the middle of a view this long (0 when it is already inside).
+  const into = (s: number, view: number): number => {
+    const from = (view * (1 - KEEP_IN_VIEW)) / 2;
+    const to = view - from;
+    return s < from ? from - s : s > to ? to - s : 0;
+  };
+  let best: { dx: number; dy: number } | null = null;
+  for (const d of dots) {
+    const dx = into((d.x ?? 0) * k + x, width);
+    const dy = into((d.y ?? 0) * k + y, height);
+    if (dx === 0 && dy === 0) {
+      best = null;
+      break;
+    }
+    if (best === null || Math.hypot(dx, dy) < Math.hypot(best.dx, best.dy)) best = { dx, dy };
+  }
+  if (best !== null) {
+    x += best.dx;
+    y += best.dy;
+  }
+  return x === camera.x && y === camera.y ? camera : { k, x, y };
+}
 
 const clamp01 = (v: number): number => Math.min(Math.max(v, 0), 1);
 
@@ -285,9 +346,9 @@ export class GraphCanvasRenderer {
   /** The links of the note under the pointer, with the notes at their ends; drawn on top of the dimmed rest. */
   private highlight: { id: string; version: number; ids: Set<string>; paths: LinePaths } | null = null;
 
-  constructor(canvas: HTMLCanvasElement, callbacks: RendererCallbacks, initialCamera?: Camera | null, regionShading?: RegionShading) {
+  constructor(canvas: HTMLCanvasElement, callbacks: RendererCallbacks, initialCamera?: Camera | null) {
     this.canvas = canvas;
-    this.regions = new RegionLayer(regionShading);
+    this.regions = new RegionLayer();
     const ctx = canvas.getContext("2d");
     if (ctx === null) throw new Error("the 2d canvas is not available");
     this.ctx = ctx;
@@ -296,6 +357,12 @@ export class GraphCanvasRenderer {
     // d3-zoom supplies the panning and the zoom maths; every change only marks the canvas dirty.
     this.zoomBehavior = zoom<HTMLCanvasElement, unknown>()
       .scaleExtent(ZOOM_EXTENT)
+      // Every pan by hand is held inside the boundary round the graph. The app's own moves (the wheel's glide, Fit, a glide to a note
+      // or a region) set the camera directly; the wheel's glide keeps to the boundary itself (advanceZoom).
+      .constrain((transform: ZoomTransform) => {
+        const kept = keepInView({ k: transform.k, x: transform.x, y: transform.y }, this.data?.dots ?? [], this.viewW, this.viewH);
+        return kept.x === transform.x && kept.y === transform.y ? transform : zoomIdentity.translate(kept.x, kept.y).scale(kept.k);
+      })
       .on("zoom", ({ transform }: { transform: ZoomTransform }) => {
         this.transform = transform;
         this.markDirty();
@@ -364,6 +431,7 @@ export class GraphCanvasRenderer {
       maxY = Math.max(maxY, y);
     }
     if (!this.hasFit && data.dots.length > 0) this.fit();
+    else this.keepGraphInView();
     this.dragId = null;
     this.simActive = false;
     this.sim = createSimulation(data.dots, data.lines, {
@@ -456,6 +524,7 @@ export class GraphCanvasRenderer {
     }
     this.hasFit = true;
     select(this.canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(camera.x, camera.y).scale(camera.k));
+    this.keepGraphInView();
   }
 
   /** Zooms to a course or a section: the same move as pressing its name on the canvas, for the keyboard route (the list of regions under the canvas). */
@@ -496,6 +565,14 @@ export class GraphCanvasRenderer {
     const h = this.canvas.clientHeight;
     if (w < 10 || h < 10) return;
     this.glideTo(fitTransform(box, w, h, FIT_PADDING_PX, REGION_ZOOM_CAP));
+  }
+
+  /** Moves the camera back inside the boundary round the graph (keepInView), if it is outside. */
+  private keepGraphInView(): void {
+    if (this.viewW < 10 || this.viewH < 10) return;
+    const t = this.transform;
+    const kept = keepInView({ k: t.k, x: t.x, y: t.y }, this.data?.dots ?? [], this.viewW, this.viewH);
+    if (kept.x !== t.x || kept.y !== t.y) select(this.canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(kept.x, kept.y).scale(kept.k));
   }
 
   /** The box round every dot where it is now. */
@@ -785,10 +862,10 @@ export class GraphCanvasRenderer {
       done = true;
     }
     const scale = k / t.k;
-    const x = target.x - (target.x - t.x) * scale;
-    const y = target.y - (target.y - t.y) * scale;
+    // Zooming in over empty space would push the graph away from the cursor; it stops at the boundary round the graph instead.
+    const kept = keepInView({ k, x: target.x - (target.x - t.x) * scale, y: target.y - (target.y - t.y) * scale }, this.data?.dots ?? [], this.viewW, this.viewH);
     if (done) this.zoomTarget = null;
-    select(this.canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(x, y).scale(k));
+    select(this.canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(kept.x, kept.y).scale(k));
     return !done;
   }
 

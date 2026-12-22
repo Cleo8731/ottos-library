@@ -88,8 +88,8 @@ export function buildRegions(notes: readonly Pick<GraphNote, "id" | "subject">[]
 
 /**
  * Each region's own notes keep its name from drifting toward notes it shares with other regions of the same level.
- * A region with fewer than two notes of its own keeps all its notes. Seamed shading follows the name's group.
- * Blended shading and zooming to a region use every member.
+ * A region with fewer than two notes of its own keeps all its notes. The region's cloud is round the same notes (region-crossfade.ts);
+ * zooming to a region uses every member.
  */
 export function coreMembers(model: RegionModel): { sections: Map<string, string[]>; courses: Map<string, string[]> } {
   const core = (members: readonly string[], holders: (id: string) => number): string[] => {

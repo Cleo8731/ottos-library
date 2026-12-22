@@ -747,13 +747,6 @@
 
 /* The item's line on how to enter the answer in the app, apart from the problem (the user, 2026-12-18), in the face of the line that
    says what the work is for on the other tabs. */
-.item-hand-in {
-  flex: none;
-  margin: 2px 0 8px;
-  color: var(--ink-2);
-  font-size: var(--fs-2);
-}
-
 /* The answer's box starts about two lines tall and grows with what is written, up to about half the pane; past that it scrolls inside. */
 .item-answer.item-written > .item-tab-final > textarea.written.item-final-box {
   flex: none;

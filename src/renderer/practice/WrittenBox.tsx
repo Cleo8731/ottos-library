@@ -340,7 +340,6 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
       : record.kind === "values" && record.values.some(holdsFormula));
   const finalPanel = (
     <>
-      {item.handIn !== null && <p className="item-hand-in">{item.handIn}</p>}
       {drawingRecord !== null ? (
         drawingRecord.typed?.used === true && editor?.kind === "drawing" && editor.notation != null ? (
           <TypedDrawing

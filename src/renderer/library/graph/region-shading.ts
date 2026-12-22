@@ -1,16 +1,11 @@
 // The soft colour behind each region of the graph (M36.2), as a small picture of the whole graph's area: one pixel
 // is a square of graph units (a "cell"), and the canvas stretches the picture over the graph with smoothing.
 //
-// Paint a disc at each note and blur each region on its own (an earlier study app's "splat" regions), so two
-// neighbouring regions stay two clouds rather than one patch. Two ways to mix them:
-//  - Seamed: each pixel takes the colour of the strongest region, and a thin lighter seam is left where two are about
-//    equally strong. Its strength is how much the regions cover together.
-//  - Blended: colours mix in proportion to how strongly each region covers the pixel, with no winner and no seam, and
-//    the strength is the strongest single cloud's, so an overlap is never darker than one region (the user, 2026-12-20,
-//    to be tried in a test copy before it ships).
+// Paint a disc at each note and blur each region on its own (an earlier study app's "splat" regions), so two neighbouring regions stay
+// two clouds rather than one patch. Each pixel takes the colour of the strongest region, and a thin lighter seam is left where two are
+// about equally strong. Its strength is how much the regions cover together. The notes that several courses share are coloured over this
+// picture (region-crossfade.ts).
 // This file draws nothing itself: it returns pixels, so a test (or the canvas) can use them.
-
-export type RegionShading = "seamed" | "blended";
 
 export interface ShadedRegion {
   /** Where the region's notes are, in graph units. */
@@ -20,14 +15,14 @@ export interface ShadedRegion {
 }
 
 export interface ShadeOptions {
-  /** How neighbouring colours meet. Defaults to seamed shading. */
-  mode?: RegionShading;
   /** How far round a note its region reaches before blurring, in graph units. */
   reach: number;
   /** How far the edge is softened, in graph units. */
   blur: number;
   /** The longest side of the picture, in pixels. */
   maxSide: number;
+  /** More places the picture must have room round, though no region here holds them: notes that are coloured over it afterwards. */
+  roomFor?: readonly { x: number; y: number }[];
 }
 
 export interface ShadeImage {
@@ -47,32 +42,44 @@ const SHOW_FULL = 0.5;
 /** How much of the colour is taken away along a seam between two equally strong regions. */
 const SEAM_DEPTH = 0.55;
 
-const smooth = (edge0: number, edge1: number, x: number): number => {
+export const smooth = (edge0: number, edge1: number, x: number): number => {
   const t = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0), 1);
   return t * t * (3 - 2 * t);
 };
 
-const channels = (hex: string): [number, number, number] => [Number.parseInt(hex.slice(1, 3), 16), Number.parseInt(hex.slice(3, 5), 16), Number.parseInt(hex.slice(5, 7), 16)];
+/** A colour's red, green and blue, 0 to 255, from #rrggbb. */
+export const channels = (hex: string): [number, number, number] => [Number.parseInt(hex.slice(1, 3), 16), Number.parseInt(hex.slice(3, 5), 16), Number.parseInt(hex.slice(5, 7), 16)];
 
-/** One round of box blur over a width by height grid, along rows and then along columns, in place with a scratch grid. */
-function boxBlur(grid: Float32Array, scratch: Float32Array, width: number, height: number, radius: number): void {
-  if (radius <= 0) return;
+/**
+ * One round of box blur over a width by height grid, along rows and then along columns, in place with a scratch grid. Both passes read
+ * the grid row by row, as it lies in memory: this runs three times for every region each time a dot moves.
+ */
+function boxBlur(grid: Float32Array, scratch: Float32Array, sums: Float64Array, width: number, height: number, radius: number): void {
   const span = 2 * radius + 1;
   for (let y = 0; y < height; y++) {
     let sum = 0;
     const row = y * width;
-    for (let x = -radius; x <= radius; x++) sum += grid[row + Math.min(Math.max(x, 0), width - 1)] as number;
-    for (let x = 0; x < width; x++) {
-      scratch[row + x] = sum / span;
-      sum += (grid[row + Math.min(x + radius + 1, width - 1)] as number) - (grid[row + Math.max(x - radius, 0)] as number);
+    const last = row + width - 1;
+    for (let x = -radius; x <= radius; x++) sum += grid[Math.min(Math.max(row + x, row), last)] as number;
+    for (let at = row; at <= last; at++) {
+      scratch[at] = sum / span;
+      sum += (grid[Math.min(at + radius + 1, last)] as number) - (grid[Math.max(at - radius, row)] as number);
     }
   }
-  for (let x = 0; x < width; x++) {
-    let sum = 0;
-    for (let y = -radius; y <= radius; y++) sum += scratch[Math.min(Math.max(y, 0), height - 1) * width + x] as number;
-    for (let y = 0; y < height; y++) {
-      grid[y * width + x] = sum / span;
-      sum += (scratch[Math.min(y + radius + 1, height - 1) * width + x] as number) - (scratch[Math.max(y - radius, 0) * width + x] as number);
+  // Each column keeps its own running sum, and all of them move down a row together.
+  sums.fill(0, 0, width);
+  for (let y = -radius; y <= radius; y++) {
+    const row = Math.min(Math.max(y, 0), height - 1) * width;
+    for (let x = 0; x < width; x++) sums[x] = (sums[x] as number) + (scratch[row + x] as number);
+  }
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    const enters = Math.min(y + radius + 1, height - 1) * width;
+    const leaves = Math.max(y - radius, 0) * width;
+    for (let x = 0; x < width; x++) {
+      const sum = sums[x] as number;
+      grid[row + x] = sum / span;
+      sums[x] = sum + ((scratch[enters + x] as number) - (scratch[leaves + x] as number));
     }
   }
 }
@@ -86,8 +93,8 @@ export function shadeRegions(regions: readonly ShadedRegion[], options: ShadeOpt
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const r of shaded) {
-    for (const p of r.points) {
+  for (const points of [...shaded.map((r) => r.points), options.roomFor ?? []]) {
+    for (const p of points) {
       minX = Math.min(minX, p.x);
       minY = Math.min(minY, p.y);
       maxX = Math.max(maxX, p.x);
@@ -105,16 +112,18 @@ export function shadeRegions(regions: readonly ShadedRegion[], options: ShadeOpt
   const blurPixels = Math.max(1, Math.round(options.blur / cell / 1.7));
   const reachPixels = Math.max(1, options.reach / cell);
 
-  // Both looks need the strongest density. Only a seam needs the runner-up and the combined coverage.
+  // The strongest density at each pixel, the runner-up (for the seams), and the share no region covers.
   const first = new Float32Array(width * height);
-  const seams = options.mode === "blended" ? null : {
-    second: new Float32Array(width * height),
-    uncovered: new Float32Array(width * height).fill(1),
-  };
+  const second = new Float32Array(width * height);
+  const uncovered = new Float32Array(width * height).fill(1);
   const red = new Float32Array(width * height);
   const green = new Float32Array(width * height);
   const blue = new Float32Array(width * height);
   const weight = new Float32Array(width * height);
+  // One region's own picture, blurred; no region's is larger than the whole, so all of them take turns in the same arrays.
+  const grid = new Float32Array(width * height);
+  const scratch = new Float32Array(width * height);
+  const sums = new Float64Array(width);
 
   for (const region of shaded) {
     // The region's own picture is only as large as the region and its edge, so a graph of many regions stays cheap.
@@ -134,8 +143,7 @@ export function shadeRegions(regions: readonly ShadedRegion[], options: ShadeOpt
     const top = Math.max(0, Math.ceil(y0 - margin));
     const w = Math.min(width, Math.floor(x1 + margin) + 1) - left;
     const h = Math.min(height, Math.floor(y1 + margin) + 1) - top;
-    const grid = new Float32Array(w * h);
-    const scratch = new Float32Array(w * h);
+    grid.fill(0, 0, w * h);
     for (const p of region.points) {
       const cx = (p.x - minX) / cell - left;
       const cy = (p.y - minY) / cell - top;
@@ -147,7 +155,7 @@ export function shadeRegions(regions: readonly ShadedRegion[], options: ShadeOpt
       }
     }
     // Three rounds of box blur come close to a Gaussian blur.
-    for (let i = 0; i < 3; i++) boxBlur(grid, scratch, w, h, blurPixels);
+    for (let i = 0; i < 3; i++) boxBlur(grid, scratch, sums, w, h, blurPixels);
 
     const [r, g, b] = channels(region.color);
     for (let y = 0; y < h; y++) {
@@ -155,16 +163,14 @@ export function shadeRegions(regions: readonly ShadedRegion[], options: ShadeOpt
         const d = grid[y * w + x] as number;
         if (d < 0.01) continue;
         const at = (y + top) * width + (x + left);
-        const share = seams === null ? d : d * d * d;
+        const share = d * d * d;
         red[at] = (red[at] as number) + share * r;
         green[at] = (green[at] as number) + share * g;
         blue[at] = (blue[at] as number) + share * b;
         weight[at] = (weight[at] as number) + share;
         const strongest = first[at] as number;
-        if (seams !== null) {
-          seams.uncovered[at] = (seams.uncovered[at] as number) * (1 - Math.min(d, 1));
-          seams.second[at] = Math.max(seams.second[at] as number, Math.min(strongest, d));
-        }
+        uncovered[at] = (uncovered[at] as number) * (1 - Math.min(d, 1));
+        second[at] = Math.max(second[at] as number, Math.min(strongest, d));
         first[at] = Math.max(strongest, d);
       }
     }
@@ -174,9 +180,8 @@ export function shadeRegions(regions: readonly ShadedRegion[], options: ShadeOpt
   for (let i = 0; i < width * height; i++) {
     const w = weight[i] as number;
     if (w <= 0) continue;
-    const strongest = first[i] as number;
-    const seam = seams === null ? 1 : 1 - SEAM_DEPTH * smooth(0.55, 0.95, (seams.second[i] as number) / strongest);
-    const cover = seams === null ? strongest : 1 - (seams.uncovered[i] as number);
+    const seam = 1 - SEAM_DEPTH * smooth(0.55, 0.95, (second[i] as number) / (first[i] as number));
+    const cover = 1 - (uncovered[i] as number);
     pixels[i * 4] = (red[i] as number) / w;
     pixels[i * 4 + 1] = (green[i] as number) / w;
     pixels[i * 4 + 2] = (blue[i] as number) / w;

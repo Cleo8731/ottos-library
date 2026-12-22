@@ -548,6 +548,42 @@ button.practice-filter-open:hover {
   background: var(--well);
 }
 
+/* How to answer (the user, 2026-12-21: what to hand in in a box of its own, not in the problem's face or size): a box just under the
+   problem. Its words are interface Body in Source Sans 3, not the problem's Computer Modern, in ink, since they must be read. The box
+   and its label take the blue of what the app asks of the learner, the Final answer tab's colour. */
+.item-hand-in {
+  margin: 18px 0;
+  padding: 12px 20px 14px;
+  border: 1px solid var(--blue-edge);
+  border-radius: var(--r-bar);
+  background: var(--blue-wash);
+}
+
+.practice-statement + .item-hand-in {
+  margin-top: -8px;
+}
+
+.item-hand-in > .item-hand-in-label {
+  margin: 0 0 6px;
+  color: var(--blue);
+}
+
+.item-hand-in > .lesson-prose {
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--fs-2);
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.item-hand-in > .lesson-prose p {
+  margin: 0 0 0.5em;
+}
+
+.item-hand-in > .lesson-prose > :last-child {
+  margin-bottom: 0;
+}
+
 
 /* Waiting to join New: each section names its course at the right, as a goal names its date. */
 

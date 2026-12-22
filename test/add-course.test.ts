@@ -43,9 +43,9 @@ test("with a course listed and its add form closed, the yes and the page's Cance
 });
 
 test("the shared form has a Cancel while empty only when the page gives it one, and one that closes the form once a course is listed", () => {
-  const empty = { subjects: [], onChange: none, saved: {} };
+  const empty = { subjects: [], onChange: none, saved: {}, items: [] };
   assert.deepEqual(buttons(r.html(createElement(SubjectsEditor, empty))), ["Add this course"], "the first run: no Cancel");
   assert.deepEqual(buttons(r.html(createElement(SubjectsEditor, { ...empty, onCancel: none }))), ["Add this course", "Cancel"]);
-  const listed = { subjects: [{ code: "as", name: "Astronomy", mode: "taught" }], onChange: none, saved: {}, adding: true };
+  const listed = { subjects: [{ code: "as", name: "Astronomy", mode: "taught" }], onChange: none, saved: {}, items: [], adding: true };
   assert.deepEqual(buttons(r.html(createElement(SubjectsEditor, listed))).slice(-2), ["Add this course", "Cancel"]);
 });

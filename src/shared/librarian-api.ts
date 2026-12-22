@@ -2,7 +2,7 @@
 // run, the course plans and their yes page, the writing progress, and the claims the
 // note reader shows. `OttoApi` (api.ts) extends this, so both sides share the types.
 import type { ClaimDetail, CoursesView, Depth, NoteClaimsView, NoteLensView, PlanPart } from "./courses.ts";
-import type { FirstRunInput, FirstRunState, NewSubject, SavedPage, SubjectGoals } from "./first-run.ts";
+import type { FirstRunInput, FirstRunState, NewSubject, SubjectGoals } from "./first-run.ts";
 
 /** The answer to saving the first run, or to adding a subject: done, or why not in plain words. */
 export type CompleteFirstRunResult = { ok: true } | { ok: false; reason: string };
@@ -14,8 +14,6 @@ export type ApprovePlanResult = { ok: true } | { ok: false; reason: string };
 
 export interface LibrarianApi {
   getFirstRun(): Promise<FirstRunState>;
-  /** The user's own pages already saved for each of the given subject codes (kept across a restart), for the screens that add a subject. */
-  getSavedPages(codes: string[]): Promise<Record<string, SavedPage[]>>;
   /** Saves About me, the goals and the subjects, and starts planning the courses. */
   completeFirstRun(input: FirstRunInput): Promise<CompleteFirstRunResult>;
   /** The user's About me as saved (Settings > About you). */
@@ -101,7 +99,6 @@ export const LIBRARIAN_CHANNELS = {
   setAboutMe: "otto:set-about-me",
   addSubject: "otto:add-subject",
   renameCourse: "otto:rename-course",
-  getSavedPages: "otto:get-saved-pages",
   getCourses: "otto:get-courses",
   setConceptDepth: "otto:set-concept-depth",
   setConceptDropped: "otto:set-concept-dropped",

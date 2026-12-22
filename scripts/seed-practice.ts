@@ -510,7 +510,7 @@ const SEEDS: Seeded[] = [
   { subject: "sd", key: "load-balancer", section: "Scaling out", phase: "climbing", rung: 2, rungs: TOP(3), recipe: recipePaper, attempts: [{ daysAgo: 8, counted: "pass", rung: 1 }, { daysAgo: 6, counted: "assisted", rung: 2 }], waiting: { minutes: 30, statement: "Three servers have different speeds. Sketch how a load balancer shares 1,000 requests a second over them, and say what could go wrong.", extra: { workspace: "paper", checks: ["judge", "ticks"], nudge: "What does the balancer need to know about each server to be fair to the slow one?", reference: "Put the balancer in front of the three servers. Give each server a weight in proportion to its speed, and send each request to the server with the most spare weight (weighted round robin, or least connections). The balancer checks each server's health every few seconds and stops sending to one that fails.\n\nWhat could go wrong: the balancer is itself a single point of failure, so run two of them with a shared address; a slow server can still pile up requests, so cap each server's queue.", keyPoints: ["Puts the load balancer in front of the three servers.", "Shares requests by each server's speed, not equally.", "Uses weights, least connections or a similar rule.", "Checks each server's health and stops sending to a failed one.", "Names the balancer itself as a single point of failure and says how to remove it.", "Keeps a slow server from piling up requests (a cap or queue limit)."] } } },
   { subject: "sd", key: "cache", section: "Scaling out", phase: "new", rung: 1, rungs: TOP(4), joinedAgo: 3, recipe: recipeText, waiting: {
     minutes: 10,
-    statement: "Between changes, page A is read 800 times and page B is read 250 times. The cache drops a page when it changes, so the first read after a change misses. At best, what share of reads can the cache answer for each page? Round each share to three decimal places.",
+    statement: "Between changes, page A is read 800 times and page B is read 250 times. The cache drops a page when it changes, so the first read after a change misses. At best, what share of reads can the cache answer for each page?",
     spec: written("A variant of the homework's cache problem with new numbers.", "A cache is only as good as the share of requests it answers.", { modelledOn: "scaling-q1", checks: ["answer_key"] }),
     basis: "code_run",
     referenceBy: "app",
@@ -522,6 +522,7 @@ const SEEDS: Seeded[] = [
       answerKey: ["A = 0.999\nB = 0.996"],
       answerKind: { kind: "values_in_order", several: false, form: "each share rounded to three decimal places" },
       answerExample: "A = 0.875\nB = 0.950",
+      handIn: "Give each page's share as a decimal rounded to three decimal places, page A's on the first line and page B's on the second.",
       source: { title: "Scaling homework 2024", where: "Question 1", as: "model", plain: false },
     },
   } },

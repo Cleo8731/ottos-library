@@ -79,6 +79,7 @@ export function AddCourse({ existing, onDone }: Props) {
         subjects={drafts}
         onChange={setDrafts}
         saved={saved}
+        items={items}
         existing={existing}
         goals={picker}
         adding={adding}

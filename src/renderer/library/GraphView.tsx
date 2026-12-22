@@ -124,7 +124,6 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, w
         },
       },
       view.camera,
-      library.blendedRegions ? "blended" : "seamed",
     );
     rendererRef.current = renderer;
     // Switching back to the whole Library shows where the open course sits. A later press can choose another destination.

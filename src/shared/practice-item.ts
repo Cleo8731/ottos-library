@@ -191,7 +191,7 @@ export interface ItemScreen {
   asksFinalAnswer: boolean;
   /** An item that asks for a final answer is also marked on how the learner got there (its checks include the judge), so showing the work is needed, not optional. */
   marksWork: boolean;
-  /** How to enter the final answer in the app, shown on the Final answer tab, apart from the problem; null when nothing needs saying. */
+  /** How to answer (the answer's parts, its form and requirements, and how to type it), shown in a box of its own under the problem; null when nothing needs saying. */
   handIn: string | null;
   /** An example for the empty final answer box, separate from the learner's work. */
   answerExample: string | null;

@@ -183,6 +183,8 @@ test("a box is given only what the statement gives, and its key fits it", () => 
   assert.equal(problemsOf(roots(values("any_order"))), "");
   assert.match(problemsOf(roots(values("any_order", 2))), /answerEditor\.count: the statement does not say there are 2 values/);
   assert.equal(problemsOf(roots(values("any_order", 2), "Find both real solutions of x^2 - 4 = 0.")), "");
+  // How to answer, in its own box under the problem, counts as what the problem says.
+  assert.equal(problemsOf(out({ ...roots(values("any_order", 2)), handIn: "Give both solutions, one in each box." })), "");
   assert.match(problemsOf(roots(values("in_order"))), /answerKind: a list of values with order in_order is of the kind values_in_order/);
   const point = out({ statement: "Where do y = x + 1 and y = 2x - 1 meet? Give x and y.", answerKey: ["2", "3"], answerKind: { kind: "values_in_order", several: false, form: null }, answerEditor: values("in_order", null, ["x", "y"]) });
   assert.equal(problemsOf(point), "", "a values box in order takes one entry for each value");

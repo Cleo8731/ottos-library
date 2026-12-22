@@ -6,6 +6,7 @@
 import { ChevronRight, Plus, X } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { COURSE_KINDS, kindFields, kindOf, type CourseKind, type NewSubject, type SavedPage } from "../../shared/first-run.ts";
+import type { InboxItem } from "../../shared/inbox.ts";
 import { subjectCodeFor } from "../../shared/subject-codes.ts";
 import { DropList } from "../inbox/DropList.tsx";
 import { ICON } from "../icons.tsx";
@@ -27,6 +28,8 @@ interface Props {
   onChange: (next: NewSubject[]) => void;
   /** The pages already taken for each subject code. */
   saved: Record<string, SavedPage[]>;
+  /** The files dropped this session, read together with `saved` (useSavedPages). */
+  items: readonly InboxItem[];
   /** Subjects the learner already has (on Home): a new subject gets a code and a name of its own. */
   existing?: readonly { code: string; name: string }[];
   /** The goals each subject can serve (RD-53). Left out, no goal is asked about. */
@@ -40,7 +43,7 @@ interface Props {
   onCancel?: () => void;
 }
 
-export function SubjectsEditor({ subjects, onChange, saved, existing = [], goals, adding: shownAdding, onAddingChange, onCancel }: Props) {
+export function SubjectsEditor({ subjects, onChange, saved, items, existing = [], goals, adding: shownAdding, onAddingChange, onCancel }: Props) {
   const [ownAdding, setOwnAdding] = useState(subjects.length === 0);
   const adding = shownAdding ?? ownAdding;
   function setAdding(open: boolean): void {
@@ -83,7 +86,7 @@ export function SubjectsEditor({ subjects, onChange, saved, existing = [], goals
   return (
     <div className="subjects-editor">
       {subjects.map((s) => (
-        <SubjectCard key={s.code} subject={s} saved={saved[s.code] ?? []} goals={goals} onRemove={() => remove(s.code)} />
+        <SubjectCard key={s.code} subject={s} saved={saved[s.code] ?? []} items={items} goals={goals} onRemove={() => remove(s.code)} />
       ))}
       {adding ? (
         // Not a form of its own: on the first run this sits inside the first-run form, and forms do not nest.
@@ -139,7 +142,7 @@ export function SubjectsEditor({ subjects, onChange, saved, existing = [], goals
 }
 
 /** One added subject: its name and kind, a way to remove it, and the drop area for its own files (needed for a course made from the user's pages, optional for a taught one). The files taken so far are listed in the drop list, folded. */
-function SubjectCard({ subject, saved, goals, onRemove }: { subject: NewSubject; saved: readonly SavedPage[]; goals: GoalPicker | undefined; onRemove: () => void }) {
+function SubjectCard({ subject, saved, items, goals, onRemove }: { subject: NewSubject; saved: readonly SavedPage[]; items: readonly InboxItem[]; goals: GoalPicker | undefined; onRemove: () => void }) {
   return (
     // A file dropped anywhere on the subject's block is this subject's, as one dropped on its area is (DropHost.tsx).
     <div className="subject" data-drop-course={subject.code}>
@@ -157,7 +160,7 @@ function SubjectCard({ subject, saved, goals, onRemove }: { subject: NewSubject;
       {subject.mode === "course" ? (
         <div className="subject-pages">
           <h4>Your pages for {subject.name}</h4>
-          <DropList subject={subject.code} scoped saved={saved} compact />
+          <DropList subject={subject.code} items={items} scoped saved={saved} compact />
         </div>
       ) : (
         <details className="subject-pages">
@@ -167,7 +170,7 @@ function SubjectCard({ subject, saved, goals, onRemove }: { subject: NewSubject;
             {saved.length > 0 && <span className="drop-count">{saved.length === 1 ? "1 file" : `${saved.length} files`}</span>}
           </summary>
           <p className="hint">The app reads your files before it searches the web. They do not limit the course: it still plans the whole of {subject.name}.</p>
-          <DropList subject={subject.code} scoped saved={saved} compact />
+          <DropList subject={subject.code} items={items} scoped saved={saved} compact />
         </details>
       )}
     </div>

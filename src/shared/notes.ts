@@ -240,8 +240,6 @@ export interface LibraryGraph {
    * no course holds, such as a general note, has no entry.
    */
   placements: Record<string, NotePlacement[]>;
-  /** Whether the graph blends regions over shared notes, chosen at startup. */
-  blendedRegions?: boolean;
   /** Note files that could not be read, so the screen can say so rather than hide them. */
   unreadable: string[];
 }

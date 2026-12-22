@@ -55,11 +55,18 @@ export const asTyped = (text: string): string => {
   return holdsTable(kept) ? mapTables(kept, tableForModel) : kept;
 };
 
-/** The problem's own words, as the user sees them: the statement, else the outside problem's name and address. */
+/**
+ * The problem's own words, as the user sees them: the statement, else the outside problem's name and address; then what to hand in, which
+ * the learner reads in a box of its own under the problem (the user, 2026-12-21). Its requirements are the problem's, so every call that
+ * reads the problem (the judge, the hints, the conversation) reads them too; only the app's way of typing an answer is never one.
+ */
 export function problemText(item: ItemRow): string {
   const c = item.content;
   const head = c.name === null ? "" : `${c.name}${c.url === null ? "" : ` (${c.url})`}\n\n`;
-  return c.statement === null ? `${head}(The statement has not been pasted.)` : `${head}${c.statement}`;
+  const body = c.statement === null ? `${head}(The statement has not been pasted.)` : `${head}${c.statement}`;
+  return c.handIn == null
+    ? body
+    : `${body}\n\nHOW TO ANSWER (shown in a box of its own under the problem; what it asks of the answer is part of the problem, but the app's way of typing an answer is never a requirement of form)\n${c.handIn}`;
 }
 
 /**

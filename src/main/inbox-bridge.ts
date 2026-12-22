@@ -7,14 +7,17 @@ import { fromPress, handlePress, notifier } from "./press-bridge.ts";
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { StudyDb } from "../core/db.ts";
+import { gapFileIds } from "../core/librarian/state.ts";
 import { scanCachePath } from "../core/notes/paths.ts";
 import { folderSource, kindOfPath, zipSource } from "../core/sources/bundle.ts";
 import { Inbox, type DropEntry, type EntryOutcome, type InboxFile } from "../core/sources/inbox.ts";
+import { savedPagesOf } from "../core/sources/own-pages.ts";
 import { isPictureName, placeBeside } from "../core/sources/pictures.ts";
 import { removalCheck, removeOwnSource } from "../core/sources/remove.ts";
 import { ScanCache } from "../core/sources/scan-cache.ts";
 import type { SourceStore } from "../core/sources/store.ts";
-import { INBOX_CHANNELS as CH, type InboxItem, type RemoveSourceResult } from "../shared/inbox.ts";
+import type { SavedPage } from "../shared/first-run.ts";
+import { INBOX_CHANNELS as CH, type DropView, type InboxItem, type RemoveSourceResult } from "../shared/inbox.ts";
 import { SUBJECT_CODE } from "../shared/subject-codes.ts";
 
 /** What a path on the computer is: a folder or a zip (opened when its turn comes), else a file. The path is kept, so the thing can be given again. */
@@ -86,7 +89,7 @@ export function registerInboxBridge(db: StudyDb, sources: SourceStore, options: 
   });
 
   // A taken file says whether it can still be removed, so the window shows Remove only then.
-  ipcMain.handle(CH.getInbox, (): InboxItem[] => {
+  const itemsNow = (): InboxItem[] => {
     const checks = new Map<string, ReturnType<typeof removalCheck>>();
     return inbox.items().map((i) => {
       if (i.state.kind !== "taken") return i;
@@ -94,6 +97,25 @@ export function registerInboxBridge(db: StudyDb, sources: SourceStore, options: 
       checks.set(i.subject, check);
       return { ...i, removable: check(sources.record(i.state.sourceId)) === null };
     });
+  };
+  /** The user's own pages saved for each subject code, each saying whether it can still be removed. */
+  const savedNow = (codes: readonly string[]): Record<string, SavedPage[]> => {
+    if (codes.length === 0) return {};
+    const records = sources.index();
+    return Object.fromEntries(
+      codes.map((code) => {
+        const check = removalCheck(db, code);
+        return [code, savedPagesOf(records, code, gapFileIds(db, code)).map((p) => ({ ...p, removable: check(records.record(p.id)) === null }))];
+      }),
+    );
+  };
+  ipcMain.handle(CH.getInbox, itemsNow);
+  // Both halves are read in this one handler, with no wait between them, so no file is taken between the two reads: a file is
+  // either still in the list being read or already among the saved pages, never in both or in neither (the count under a drop
+  // area adds the two).
+  ipcMain.handle(CH.getDropView, (_event, codes: unknown): DropView => {
+    const wanted = Array.isArray(codes) ? codes.filter((c): c is string => typeof c === "string" && SUBJECT_CODE.test(c)).slice(0, 50) : [];
+    return { items: itemsNow(), saved: savedNow(wanted) };
   });
   handlePress(CH.removeSource, (_e, subject: unknown, sourceId: unknown): RemoveSourceResult => {
     if (typeof subject !== "string" || !SUBJECT_CODE.test(subject) || typeof sourceId !== "string") return { ok: false, reason: "That file could not be found." };

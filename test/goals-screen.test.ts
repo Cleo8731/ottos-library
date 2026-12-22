@@ -191,7 +191,7 @@ test("after Retire goal the card offers to change its subjects' priorities, whic
 // ---- The goal ticks of a subject being added (RD-53) ---------------------------------------------------
 
 const editor = (goals: Record<string, unknown> | undefined): string =>
-  r.html(createElement(SubjectsEditor, { subjects: [{ code: "st", name: "Statistics", mode: "taught" }], onChange: none, saved: {}, ...(goals === undefined ? {} : { goals }) }));
+  r.html(createElement(SubjectsEditor, { subjects: [{ code: "st", name: "Statistics", mode: "taught" }], onChange: none, saved: {}, items: [], ...(goals === undefined ? {} : { goals }) }));
 
 test("a subject being added asks 'Which goals does this serve?' with none ticked; at the first run only when a goal has been typed", () => {
   const picker = { choices: [{ key: "1", text: "Pass the exam" }, { key: "2", text: "Read papers" }], ticked: {}, onTick: none };

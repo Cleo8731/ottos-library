@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { drawnGraphOf } from "../src/renderer/library/graph/derive.ts";
 import { junctionId, layOut, seedPlaces } from "../src/renderer/library/graph/layout.ts";
-import { arrowGeometry, fitTransform, labelOf, pickNearest, wrapLabel } from "../src/renderer/library/graph/graph-canvas.ts";
+import { arrowGeometry, fitTransform, keepInView, labelOf, pickNearest, wrapLabel } from "../src/renderer/library/graph/graph-canvas.ts";
 import { dotColor, mixHex, type GraphPalette } from "../src/renderer/library/graph/colors.ts";
 import { labelsFor } from "../src/renderer/library/graph/graph-text.ts";
 import type { NoteGraph } from "../src/shared/notes.ts";
@@ -105,4 +105,38 @@ test("the canvas helpers: picking, arrows, framing, labels", () => {
   assert.deepEqual(labelOf(width, "Binary search takes logarithmic time", 14, 2).lines, ["Binary search", "takes…"]);
   assert.equal(labelOf(width, "Binary search", 14, 2).width, 13);
   assert.equal(fitTransform({ minX: 0, maxX: 100, minY: 0, maxY: 50 }, 600, 400, 50, 2.8).k, 2.8);
+});
+
+test("the graph cannot be panned or zoomed out of sight", () => {
+  // A graph with a dot at each corner of 100 by 50 units; at zoom 2 it is 200 by 100 pixels on the screen, plus 24 pixels of room round
+  // it. The view is 1,000 by 600 pixels, and its middle half runs from 250 to 750 across and from 150 to 450 down.
+  const corners = [
+    { x: 0, y: 0 },
+    { x: 100, y: 0 },
+    { x: 0, y: 50 },
+    { x: 100, y: 50 },
+  ];
+  const view = (x: number, y: number) => keepInView({ k: 2, x, y }, corners, 1000, 600);
+
+  // Where it is in view, the camera is not moved (the same object comes back).
+  const still = { k: 2, x: 300, y: 200 };
+  assert.equal(keepInView(still, corners, 1000, 600), still);
+
+  // Dragged far right and down, or far left and up, a small graph stops with its nearest dot at the edge of the view's middle half.
+  assert.deepEqual(view(5000, 5000), { k: 2, x: 750, y: 450 });
+  assert.deepEqual(view(-5000, -5000), { k: 2, x: 250 - 200, y: 150 - 100 });
+
+  // Zoomed in until the graph is larger than the view (2,000 by 1,000 pixels at zoom 20), its edge comes in no further than the middle.
+  assert.deepEqual(keepInView({ k: 20, x: 5000, y: -9000 }, corners, 1000, 600), { k: 20, x: 500 + 24, y: 300 - 24 - 1000 });
+
+  // An L of three dots leaves the box's fourth corner empty. A view zoomed in there moves to the nearest dot, (0, 100), so it is not blank.
+  const ell = [
+    { x: 0, y: 0 },
+    { x: 100, y: 0 },
+    { x: 0, y: 100 },
+  ];
+  assert.deepEqual(keepInView({ k: 20, x: 500 - 90 * 20, y: 300 - 90 * 20 }, ell, 1000, 600), { k: 20, x: 250, y: 300 + 150 - 100 * 20 });
+
+  // No dots: nothing to keep in view.
+  assert.deepEqual(keepInView({ k: 1, x: -9999, y: 9999 }, [], 1000, 600), { k: 1, x: -9999, y: 9999 });
 });

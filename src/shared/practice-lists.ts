@@ -90,10 +90,11 @@ export interface ItemContent {
    */
   answerKind?: AnswerKind | null;
   /**
-   * For an item that asks for a final answer: how to enter it in the app, where the answer's own box does not make that plain (the user,
-   * 2026-12-18: the part about the submission format is kept apart from the problem). It holds only the app's way of entering the answer,
-   * never a requirement of the subject (a rounding or a unit stays in the statement). Absent or null when nothing needs saying, and in an
-   * item written before the field.
+   * For an item done in the app (typed, or on paper): how to answer, shown in a box of its own under the problem (the user, 2026-12-18 and
+   * 2026-12-21: what to hand in is kept apart from the problem). It holds the answer's parts, its form and length, its requirements (a unit,
+   * a rounding, an order) and, where the answer's box does not make it plain, how to type it; the statement holds the problem and ends with
+   * its question. An item written before 2026-12-21 may hold only how to type the answer, with its requirements in the statement. Absent or
+   * null when nothing needs saying.
    */
   handIn?: string | null;
   /** A different problem's answer for the empty final answer box (the user, 2026-12-20). Plain text, or bare LaTeX in the formula box. */

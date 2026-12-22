@@ -456,12 +456,12 @@ test("the judge's request has a section for the final answer, and the brief says
     assert.doesNotMatch(judgePrompt(ctx, "reference_only"), /FINAL ANSWER/);
     assert.match(JUDGE_BRIEF, /final answer/);
     assert.match(JUDGE_BRIEF, /How the app let the learner enter the answer is never part of the form/);
-    // The part of the work the problem marks, and the line on entering the answer, which is a help and never a form.
+    // The part of the work the problem marks, and how to answer, which every call reads as part of the problem.
     assert.doesNotMatch(right, /The problem asks the learner to show/);
     db(m.r).prepare("UPDATE practice_items SET content = json_set(content, '$.showWork', 'how the interest builds up', '$.handIn', 'Enter the amount alone.') WHERE id = ?").run(m.itemId);
     const named = judgePrompt(itemContext(db(m.r), m.itemId)!, "judge");
     assert.match(named, /The problem asks the learner to show, besides the final answer: how the interest builds up/);
-    assert.match(named, /How the app asked for the answer to be entered \(a help, never a requirement of form\): Enter the amount alone\./);
+    assert.match(named, /THE PROBLEM\n[^]*\n\nHOW TO ANSWER \(shown in a box of its own under the problem; what it asks of the answer is part of the problem, but the app's way of typing an answer is never a requirement of form\)\nEnter the amount alone\.\n\nTHE REFERENCE SOLUTION/);
   } finally {
     m.r.dispose();
   }
@@ -569,9 +569,10 @@ test("a hint is shown the final answer the learner has typed so far, marked as n
   }
 });
 
-test("the item writer keeps the subject's requirements in the statement and how to enter the answer apart, in handIn", () => {
-  assert.match(PRACTICE_WRITER_BRIEF, /For a numerical final answer, say where it matters which unit and how to round it\./);
-  assert.match(PRACTICE_WRITER_BRIEF, /The statement never says how to type or enter the answer in the app\./);
-  assert.match(PRACTICE_WRITER_BRIEF, /handIn says how to enter the answer in the app[^\n]*It never adds a requirement/);
+test("the item writer ends the statement with its question and puts how to answer, with the answer's requirements, in handIn", () => {
+  assert.match(PRACTICE_WRITER_BRIEF, /The statement is the problem itself[^\n]*It ends with the question\. handIn, shown in a box of its own under the statement, says how to answer/);
+  assert.match(PRACTICE_WRITER_BRIEF, /Never put how to answer in the statement, and never put a given or a condition of the problem in handIn\./);
+  assert.match(PRACTICE_WRITER_BRIEF, /handIn holds every requirement of the subject that the answer must meet\. For a numerical final answer, it says where it matters which unit and how to round it\./);
+  assert.match(PRACTICE_WRITER_BRIEF, /never put the answer or a value of the key in handIn[^\n]*a way of typing is never a requirement/);
   assert.match(PRACTICE_WRITER_BRIEF, /how the app enters an answer \(its boxes, separators, line breaks\) is never a form/);
 });

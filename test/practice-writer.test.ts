@@ -716,13 +716,17 @@ test("a key the app cannot match as written is sent back; a key of several lines
   assert.equal(problemsOf(mine(["salt and pepper"]), keyed), "", "one entry may hold any words");
 });
 
-test("how to enter the answer is kept apart from the problem, never gives a key's value away, and the work to show is named exactly when it is marked", () => {
+test("how to answer is kept apart from the problem, never gives a key's value away, and the work to show is named exactly when it is marked", () => {
   const keyed = ctx({ spec: { ...ctx().spec, checks: ["answer_key"] } });
   const marked = ctx({ spec: { ...ctx().spec, checks: ["answer_key", "judge"] } });
   const item = (over: Record<string, unknown>) => out({ answerKey: ["12"], basis: "writer_answer", ...over });
   assert.equal(problemsOf(item({ handIn: "Enter a matrix with Formula or Table." }), keyed), "");
   assert.match(problemsOf(item({ handIn: "Type 12 in the box." }), keyed), /handIn: it shows the key's value "12"/);
-  assert.match(problemsOf(out({ handIn: "Type it in." }), ctx()), /handIn: this item asks for no final answer/);
+  // A number of one digit is how an answer is asked for as often as it is an answer: it is left alone.
+  assert.equal(problemsOf(out({ answerKey: ["2"], basis: "writer_answer", handIn: "Give the count as a whole number, to 2 significant figures at most." }), keyed), "");
+  // Any item done in the app may say how to answer; an item done elsewhere may not.
+  assert.equal(problemsOf(out({ handIn: "Answer in three to five sentences." }), ctx()), "");
+  assert.match(problemsOf(out({ handIn: "Type it in." }), ctx({ spec: { ...ctx().spec, workspace: "outside_site", checks: ["outside_verdict"] } })), /handIn: this item is not done in the app/);
   assert.match(problemsOf(item({}), marked), /showWork: this item marks the method as well as the final answer/);
   assert.equal(problemsOf(item({ showWork: "how the halving gives the count" }), marked), "");
   assert.match(problemsOf(item({ showWork: "the steps" }), keyed), /showWork: this item does not mark the method/);
@@ -873,8 +877,8 @@ test("the request names the bases the item may use, whether run_code is there, a
   assert.match(withTool, /- The basis to use: code_run or writer_answer\./);
   assert.match(withTool, /- You have run_code in this call\./);
   assert.match(withTool, /and the judge marks the part of their working named in showWork\./);
-  assert.match(withTool, /- The statement holds the problem and its requirements, and never how to enter the answer in the app\. Choose the answer box in answerEditor\./);
-  assert.match(withTool, /Follow the answerExample rule for the empty box\. Leave handIn null unless there is something the box and example cannot show\./);
+  assert.match(withTool, /- The statement holds the problem and ends with its question; handIn says how to answer: the answer's parts, its form and its requirements\. Choose the answer box in answerEditor\./);
+  assert.match(withTool, /- Follow the answerExample rule for the empty box\.\n/);
   const unmarked = practiceWriterPrompt({ ...input, spec: { ...input.spec, checks: ["answer_key"] } }, NO_FIGURES, true);
   assert.match(unmarked, /Their working is optional, so showWork is null\./);
   const without = practiceWriterPrompt(input, NO_FIGURES, false);

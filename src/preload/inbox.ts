@@ -5,6 +5,7 @@ import { INBOX_CHANNELS as CH, type InboxApi } from "../shared/inbox.ts";
 export function inboxApi(ipc: IpcRenderer): InboxApi {
   return {
     getInbox: () => ipc.invoke(CH.getInbox),
+    getDropView: (codes) => ipc.invoke(CH.getDropView, codes),
     removeSource: (subject, sourceId) => ipc.invoke(CH.removeSource, subject, sourceId),
     clearInboxFinished: () => ipc.invoke(CH.clearInboxFinished),
     onInboxChanged: (callback) => {

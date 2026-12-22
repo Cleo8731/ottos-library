@@ -202,7 +202,7 @@ export function FirstRun({ onDone }: Props) {
 
         <section className="first-part subjects" aria-label="Your courses">
           <h2>Your courses</h2>
-          <SubjectsEditor subjects={subjects} onChange={setSubjects} saved={saved} goals={picker} />
+          <SubjectsEditor subjects={subjects} onChange={setSubjects} saved={saved} items={items} goals={picker} />
         </section>
 
         <div className="first-run-foot action-row">

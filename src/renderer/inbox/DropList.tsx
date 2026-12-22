@@ -1,5 +1,6 @@
 // The drop list of the forms that make a course (M40): the place to drop files (DropArea.tsx), and below it the files dropped so
-// far, each with its state. It stands on its own: give it the code of the subject the files are for, and it does the rest. The files dropped are folded into one line
+// far, each with its state. Give it the code of the subject the files are for, and the files dropped and the pages saved as one
+// read (useSavedPages, useSubjectPages.ts), so its count adds up. The files dropped are folded into one line
 // ("3 files", with any still being read or failed) and open on a click. A taken file has a
 // Remove button while nothing has used it yet. A dropped zip or folder is a row of its own, with its files under it; when it is done, its row
 // lists what was left out and why. A file taken from a zip or folder shows the folders it sat in.
@@ -9,12 +10,13 @@ import type { SavedPage } from "../../shared/first-run.ts";
 import { countFiles, describeInboxState, isUnfinished, type InboxItem, type SkippedFile } from "../../shared/inbox.ts";
 import { ICON } from "../icons.tsx";
 import { DropArea } from "./DropArea.tsx";
-import { useInbox } from "./useInbox.ts";
 import "./inbox.css";
 
 interface Props {
   /** The code of the subject the files are for, for example "ab". */
   subject: string;
+  /** Every file dropped this session, read together with `saved`: the count adds the two, so they must agree on which files are taken. */
+  items: readonly InboxItem[];
   /** Subject names by code. When given, and the files in the list are for more than one subject, each file says which one. */
   subjectNames?: Readonly<Record<string, string>>;
   /** True while a file is being dragged anywhere over the window, so the area can show it is ready. */
@@ -30,11 +32,10 @@ interface Props {
   compact?: boolean;
 }
 
-export function DropList({ subject, subjectNames, dragging = false, scoped = false, saved, compact = false }: Props) {
-  const all = useInbox();
-  const items = all.items.filter((i) => (!scoped || i.subject === subject) && !(saved !== undefined && i.state.kind === "taken"));
+export function DropList({ subject, items: dropped, subjectNames, dragging = false, scoped = false, saved, compact = false }: Props) {
+  const items = dropped.filter((i) => (!scoped || i.subject === subject) && !(saved !== undefined && i.state.kind === "taken"));
   const kept = saved ?? [];
-  const { clearFinished } = all;
+  const clearFinished = (): void => void window.otto.clearInboxFinished();
   const mixed = new Set(items.map((i) => i.subject)).size > 1;
   const finished = items.some((i) => i.state.kind === "taken" || i.state.kind === "refused" || i.state.kind === "unpacked");
   // A zip or folder row is not a file: its files are the rows under it. While it is still being opened it counts as one thing being read.
