@@ -137,15 +137,22 @@ test("the usage section shows the two percents, the newest readings with their r
   const typed = { five: "90", weekly: "97" };
   const html = r.html(createElement(mod.UsageView, { usage, typed, onType: none, onReadNow: none }));
   assert.match(html, /Claude usage/);
-  assert.match(html, /Stop starting new work at \(% of the 5-hour window\)/);
+  assert.match(html, /Pause background work at/);
+  assert.match(html, /5-hour window \(%\)/);
+  assert.match(html, /Any weekly window \(%\)/);
   assert.match(html, /id="usage-five"[^>]*value="90"/);
   assert.match(html, /id="usage-weekly"[^>]*value="97"/);
   // The percents wait for the page's Apply: the section has no Save of its own, and says so only when what is typed cannot be saved.
   assert.ok(!/>Save</.test(html));
   assert.ok(!html.includes("settings-problem"));
   const bad = r.html(createElement(mod.UsageView, { usage, typed: { five: "150", weekly: "97" }, onType: none, onReadNow: none }));
-  assert.match(bad, /Enter a number from 1 to 100 for the 5-hour window\./);
+  assert.match(bad, /id="usage-five"[^>]*aria-invalid="true" aria-describedby="usage-five-error"/);
+  assert.match(bad, /id="usage-five-error"[^>]*>Enter a number from 1 to 100\./);
+  assert.match(bad, /id="usage-weekly"[^>]*aria-invalid="false"/);
+  const waiting = r.html(createElement(mod.UsageView, { usage, typed, onType: none, onReadNow: none, reading: true }));
+  assert.match(waiting, /aria-busy="true"[^>]*>.*Checking…/);
   assert.match(html, /5-hour window<\/strong>: 54% used, resets /);
+  assert.match(html, /<strong>Weekly Fable window<\/strong>/, "a window's name starts its line with a capital");
   assert.match(html, /reset time not known/);
   assert.match(html, /A note uses about 0\.4% of your 5-hour window and too little to measure yet in your weekly window/);
   assert.match(html, /from 12 (<!-- -->)?notes/);
@@ -168,6 +175,19 @@ test("the usage section shows the two percents, the newest readings with their r
   assert.match(both, /Gemini&#x27;s usage could not be read/);
 });
 
+test("every on-or-off setting of Settings is the app's sliding switch, with what it does behind the question mark", async () => {
+  const { SettingSwitch } = await r.load<{ SettingSwitch: ComponentType<Record<string, unknown>> }>("src/renderer/settings/SettingSwitch.tsx");
+  const html = r.html(createElement(SettingSwitch, { name: "Update automatically", on: true, onChange: () => undefined, tip: "What it does." }));
+  assert.match(html, /<button type="button" class="switch" role="switch" aria-checked="true">.*Update automatically<\/button>/);
+  assert.match(html, /aria-label="About: Update automatically"/);
+  assert.match(html, /role="tooltip"[^>]*>What it does\./);
+  for (const file of ["AdvancedSection", "InstallationSection", "BylineSwitch"]) {
+    const source = await readFile(new URL(`../src/renderer/settings/${file}.tsx`, import.meta.url), "utf8");
+    assert.ok(source.includes("<SettingSwitch"), file);
+    assert.ok(!source.includes('type="checkbox"'), `${file} has no tick box for a setting`);
+  }
+});
+
 test("The byline switch is the one reading choice left: no font, text size or line width menus and no sample", async () => {
   const mod = await r.load<{ BylineSwitch: ComponentType<Record<string, unknown>> }>("src/renderer/settings/BylineSwitch.tsx");
   const html = r.html(createElement(mod.BylineSwitch));
@@ -184,6 +204,8 @@ test("Settings is a row of tabs: About you, LLM (the provider, models, the bylin
   }>("src/renderer/settings/SettingsScreen.tsx");
   const html = r.html(createElement(mod.SettingsTabRow, { tab: "llm", onPick: () => undefined }));
   assert.match(html, /role="tablist"/);
+  const busy = r.html(createElement(mod.SettingsTabRow, { tab: "llm", busy: { checking: true }, onPick: () => undefined }));
+  assert.match(busy, /Checking code<span class="work-spinner" role="img" aria-label="In progress"/);
   assert.deepEqual([...html.matchAll(/role="tab"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]), ["About you", "LLM", "Checking code", "Microphone", "Advanced", "Study record", "Installation", "Log"]);
   // Only the open tab is in the Tab order, and it says it is selected.
   assert.match(html, /aria-selected="true" aria-controls="settings-tabpanel" tabindex="0">LLM</);
@@ -240,12 +262,15 @@ test("the model menu names the model a job runs on, from the app's one copy of t
     assert.ok(menu().includes('<span class="model-menu-name">Gemini 4 Neon</span>'));
     const none = (): void => undefined;
     const table = r.html(createElement(ModelsByJobView, { state: lacking, problem: null, onChange: none, onReset: none }));
-const row = (job: string): string => table.split("<tr").find((part) => part.includes(`id="model-${job}"`)) ?? "";
+    const row = (job: string): string => table.split("<tr").find((part) => part.includes(`id="model-${job}"`)) ?? "";
     assert.match(row("teacher"), /<span class="tag row-state" data-tone="bad">Not offered<\/span>/);
     assert.match(row("teacher"), /data-destination="models" data-destination-id="gemini"/);
     assert.doesNotMatch(row("pdf_reader"), /data-destination=/);
     assert.match(row("teacher"), /<select id="model-teacher"[^>]*><option value="gemini-4-neon" selected="">Gemini 4 Neon<\/option>/);
     assert.ok(!row("pdf_reader").includes("Not offered"), "a job on a model the sign-in offers has no tag");
+    assert.equal(row("probe").match(/tag row-state/g)?.length, 1, "the missing model takes precedence over the provider restriction");
+    assert.match(row("probe"), /Not offered/);
+    assert.match(row("probe"), /give each reply whole/, "the restriction is still available at the job name");
   } finally {
     store.forgetLasting("settings/models");
     study.dispose();

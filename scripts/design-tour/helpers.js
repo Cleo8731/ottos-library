@@ -329,7 +329,7 @@ async function planScrolledToEnd() {
 
 /** Dismisses a failed refine on a plan, if one is showing. */
 async function dismissRefine() {
-  const failed = document.querySelector(".refine-status-failed");
+  const failed = document.querySelector(".refine-area > .failed");
   if (!failed) return;
   [...failed.querySelectorAll("button")].find((b) => b.textContent.trim() === "Dismiss").click();
   await sleep(500);
@@ -408,7 +408,9 @@ async function openWaiting(course, text) {
   await openCourse(course);
   const banner = [...libCourse(course).querySelectorAll(".lib-banners .goal-banner")].find((b) => b.textContent.includes(text));
   if (!banner) throw new Error(course + " has nothing waiting with the words " + text);
-  banner.querySelector("button").click();
+  // A failure's banner has the button that tries again before the one that opens the page.
+  const buttons = [...banner.querySelectorAll("button")];
+  (buttons.find((b) => ["See why", "Open"].includes(b.textContent.trim())) ?? buttons[0]).click();
   await sleep(1000);
 }
 

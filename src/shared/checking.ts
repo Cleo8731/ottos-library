@@ -16,7 +16,7 @@ export interface CheckingState {
   downloadUrl: string;
 }
 
-/** What Settings says about the state, in plain words. `showDownload` adds the link to Docker's page. */
+/** What Settings says about the state, in plain words. `showDownload` adds the link to Docker's page, for installing it by hand. */
 export function checkingMessage(state: CheckingState): { text: string; showDownload: boolean } {
   switch (state.docker) {
     case "missing":
@@ -28,7 +28,7 @@ export function checkingMessage(state: CheckingState): { text: string; showDownl
       return { text: "Docker Desktop is installed but not running. The app starts it by itself when it needs to run code, or you can start it now.", showDownload: false };
     case "running":
       return {
-        text: `Docker Desktop is running${state.engineVersion === null ? "" : ` (its engine, the part that runs containers, is version ${state.engineVersion})`}. The app can check answers by running code in a sealed container once a course has one.`,
+        text: "Docker Desktop is running. The app can check answers by running code in a sealed container, a box on your computer that has no internet and cannot see your files.",
         showDownload: false,
       };
   }

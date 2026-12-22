@@ -16,12 +16,12 @@ import { tempStudy, tempStudyDir } from "./helpers/temp.ts";
 test("a job runs on its default until the user chooses; the choice is kept in the study record and 'Default' puts it back", () => {
   const study = tempStudy();
   try {
-    assert.deepEqual(resolveSetting(study.db, "note_writer"), { model: "claude-opus-5-5", effort: "high", provider: "claude", timeoutMs: 720_000 });
+    assert.deepEqual(resolveSetting(study.db, "note_writer"), { model: "claude-opus-5-5", effort: "high", provider: "claude", timeoutMs: 1_800_000 });
     // Scanned page reading starts on Sonnet 5.5 at high effort, so that every job starts on Claude (the user, 2026-12-10).
     assert.deepEqual(resolveSetting(study.db, "pdf_reader"), { model: "claude-sonnet-5-5", effort: "high", provider: "claude", timeoutMs: 900_000 });
 
     saveSetting(study.db, "note_writer", "gpt-6.2-sol", "xhigh");
-    assert.deepEqual(resolveSetting(study.db, "note_writer"), { model: "gpt-6.2-sol", effort: "xhigh", provider: "codex", timeoutMs: 720_000 });
+    assert.deepEqual(resolveSetting(study.db, "note_writer"), { model: "gpt-6.2-sol", effort: "xhigh", provider: "codex", timeoutMs: 1_800_000 });
     // The choice is in the database, so it is still there when the app is opened again.
     assert.deepEqual(study.db.prepare("SELECT job, model, effort FROM model_settings").all().map((r) => ({ ...r })), [{ job: "note_writer", model: "gpt-6.2-sol", effort: "xhigh" }]);
     const view = settingsView(study.db);
@@ -130,24 +130,24 @@ test("scanned page reading follows the setting: pages as pictures to Codex, and 
 
 test("the job table still holds each job's default", () => {
   assert.deepEqual(JOBS.pdf_reader, { model: "claude-sonnet-5-5", effort: "high", timeoutMs: 900_000 });
-  assert.equal(JOBS.course_planner.model, "claude-fable-5-2");
+  assert.equal(JOBS.course_planner.model, "claude-opus-5-5");
 });
 
 // A call that does its own kind of task has its own setting (the user, 2026-12-10). Four calls that shared a job's setting got one.
 const OWN_JOBS = [
-  { job: "file_sorter", shared: "course_planner", group: "library", label: "File sorting" },
-  { job: "timetable_reader", shared: "course_planner", group: "library", label: "Timetable reading" },
-  { job: "problem_reader", shared: "practice_planner", group: "practice", label: "Reading problems from files" },
-  { job: "formula_writer", shared: "note_writer", group: "library", label: "Formula rewriting" },
-  { job: "practice_ladder_planner", shared: "practice_planner", group: "practice", label: "Ladder planning" },
+  { job: "file_sorter", ranOn: "claude-fable-5-2", group: "library", label: "File sorting" },
+  { job: "timetable_reader", ranOn: "claude-fable-5-2", group: "library", label: "Timetable reading" },
+  { job: "problem_reader", ranOn: "claude-fable-5-2", group: "practice", label: "Reading problems from files" },
+  { job: "formula_writer", ranOn: "claude-opus-5-5", group: "library", label: "Formula rewriting" },
+  { job: "practice_ladder_planner", ranOn: "claude-fable-5-2", group: "practice", label: "Ladder planning" },
 ] as const;
 
 test("file sorting, timetable reading, problem reading, the formula rewrite and ladder planning each have a Settings row, on the model they ran on before", () => {
-  for (const { job, shared, group, label } of OWN_JOBS) {
+  for (const { job, ranOn, group, label } of OWN_JOBS) {
     assert.ok((SETTINGS_JOBS as readonly string[]).includes(job), `${job} is a job the user can choose a model for`);
     assert.equal(groupOfJob(job), group);
     assert.equal(JOB_INFO[job].label, label);
-    assert.deepEqual(JOBS[job], JOBS[shared], `${job} starts on the setting it shared`);
+    assert.deepEqual([JOBS[job].model, JOBS[job].effort], [ranOn, "high"], `${job} starts on the model it ran on before`);
   }
   // A group's rows are together, each new row after the job it shared.
   assert.deepEqual(SETTINGS_JOBS.slice(0, 6), ["course_planner", "file_sorter", "timetable_reader", "note_writer", "figure_writer", "formula_writer"]);

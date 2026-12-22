@@ -10,7 +10,7 @@ import { insertPassageChoices, passageChoices } from "../src/core/librarian/stat
 import { coursesView } from "../src/core/librarian/view.ts";
 import { takeFile } from "../src/core/sources/files.ts";
 import { SourceStore } from "../src/core/sources/store.ts";
-import { fixture, firstRun, goodNote, planFor, type Fixture } from "./helpers/librarian-fixture.ts";
+import { fixture, firstRun, notesFrom, planFor, type Fixture } from "./helpers/librarian-fixture.ts";
 import { tempStudy } from "./helpers/temp.ts";
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
@@ -64,10 +64,6 @@ const cachingPlan = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const notesFrom = (id: string, _n: number, prompt: string) => {
-  const section = /Prerequisites \(give[^\n]*\n((?:- [^\n]*\n?)+)/.exec(prompt)?.[1] ?? "";
-  return goodNote({ prerequisites: [...section.matchAll(/^- (\w+-\d+) /gm)].map((m) => m[1] as string), title: id });
-};
 const promptOf = (f: Fixture, header: string): string => f.model.seen.map((s) => s.prompt).find((p) => p.includes(header)) ?? "";
 const course = (f: Fixture, code: string) => coursesView(f.study.db, f.sources).subjects.find((s) => s.code === code)!;
 

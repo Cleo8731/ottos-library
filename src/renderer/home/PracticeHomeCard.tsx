@@ -6,8 +6,9 @@ import { readForWork, WorkView } from "../lasting.ts";
 import { HomeBox } from "./HomeBox.tsx";
 import { HomeNotice } from "./HomeNotice.tsx";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
-import { heldLine, notOpenReason, rowOpens, type HomePractice } from "../../shared/practice-lists.ts";
+import { heldLine, heldShort, notOpenReason, rowOpens, type HomePractice } from "../../shared/practice-lists.ts";
 import { ResumeNowButton } from "../ResumeNow.tsx";
+import { FloatTip } from "../HoverNote.tsx";
 import "./home.css";
 
 const LIST_NAME = { in_progress: "In progress", due: "Due for upkeep", new: "New" } as const;
@@ -42,8 +43,9 @@ export function PracticeCardView({ practice, onOpenPractice, onOpenConversation 
   );
   return (
     <HomeBox mode="practice" aside={allLink}>
-      {/* In the Practice page's order: New, In progress, Due for upkeep. */}
-      <ul className="home-practice-counts">
+      {/* In the Practice page's order: New, In progress, Due for upkeep. With two notices under them the tiles are one line each, so all
+          of it fits the box. */}
+      <ul className={`home-practice-counts${practice.held !== null && practice.saved !== null ? " is-low" : ""}`}>
         <li className="home-tile">
           <strong>{practice.fresh}</strong> new
         </li>
@@ -59,7 +61,11 @@ export function PracticeCardView({ practice, onOpenPractice, onOpenConversation 
       ) : (
         <div className="home-tile home-next">
           <div className="home-next-text">
-            <p className="home-next-label">Up next · {LIST_NAME[practice.top.list].toLowerCase()}</p>
+            <p className="home-next-label">
+              {practice.top.state === "in_conversation"
+                ? practice.saved?.step === "reteach" ? "Re-teach waiting" : "Conversation waiting"
+                : practice.top.state === "write_failed" ? "Problem not written" : `Up next · ${LIST_NAME[practice.top.list].toLowerCase()}`}
+            </p>
             <p className="home-next-title">{practice.top.title}</p>
             <p className="home-next-meta">
               {practice.top.subjectName}
@@ -72,13 +78,13 @@ export function PracticeCardView({ practice, onOpenPractice, onOpenConversation 
             className="primary"
             disabled={!rowOpens(practice.top.state)}
             title={notOpenReason(practice.top.state) ?? undefined}
-            onClick={() => onOpenPractice(practice.top?.entryId)}
+            onClick={() => practice.top?.state === "in_conversation" ? onOpenConversation() : onOpenPractice(practice.top?.entryId)}
           >
-            Open it
+            {practice.top.state === "write_failed" ? "Try again" : practice.top.state === "in_conversation" ? "Continue" : "Open it"}
           </button>
         </div>
       )}
-      {practice.saved !== null && (
+      {practice.saved !== null && practice.top?.state !== "in_conversation" && (
         <HomeNotice
           tone="waiting"
           action={
@@ -93,7 +99,10 @@ export function PracticeCardView({ practice, onOpenPractice, onOpenConversation 
       {/* Items being written ahead are the app's own work and are not said here; a stop that holds them is, with its way on. */}
       {practice.held !== null && (
         <HomeNotice tone="paused" action={<ResumeNowButton />}>
-          {heldLine(practice.held)} {practice.held.text}
+          <span className="with-tip">
+            {heldShort(practice.held)}
+            <FloatTip label="About the usage stop" tip={`${heldLine(practice.held)} ${practice.held.text}`} />
+          </span>
         </HomeNotice>
       )}
     </HomeBox>

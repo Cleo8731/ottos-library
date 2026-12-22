@@ -5,16 +5,21 @@
 // Installation (the app's version and its updates) are the other tabs. A change on any tab waits for Apply, at the page's foot
 // (applying.tsx, the user, 2026-12-17); leaving the page with one not applied asks first.
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import { TriangleAlert } from "lucide-react";
 import { PROVIDER_LABEL, type ProviderName, type UsageCostView, type UsageState } from "../../shared/settings.ts";
 import { Applying, ApplyBar, useApplyScope, useDraft } from "../applying.tsx";
 import { setLeaveCheck } from "../nav.ts";
 import { HelpTip } from "../HelpTip.tsx";
-import { destinationOf } from "../banner-target.ts";
+import { useActions, useLasting } from "../lasting.ts";
+import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
+import { useSignIn } from "../signin/SignInControls.tsx";
+import { useUpdates } from "../updates/Updates.tsx";
+import { destinationOf, pointAt } from "../banner-target.ts";
 import { effortAfterModelChange, useModelSettings } from "../model-settings.ts";
 import { ProviderPart, providersInUse } from "../providers/Providers.tsx";
 import { AboutYouSection } from "./AboutYouSection.tsx";
 import { AdvancedSection } from "./AdvancedSection.tsx";
-import { CheckingSection } from "./CheckingSection.tsx";
+import { CheckingSection, useCheckingBusy } from "./CheckingSection.tsx";
 import { DictationSection } from "./DictationSection.tsx";
 import { LogSection } from "./LogSection.tsx";
 import { InstallationSection } from "./InstallationSection.tsx";
@@ -62,14 +67,15 @@ export interface UsageTyped {
   weekly: string;
 }
 
+function badPercent(text: string): boolean {
+  const n = Number(text);
+  return text.trim() === "" || !Number.isFinite(n) || n < 1 || n > 100;
+}
+
 /** Why the typed percents cannot be saved, in the words of the check in plan-usage.ts, or null. */
 export function usageTypedProblem(typed: UsageTyped): string | null {
-  const bad = (text: string): boolean => {
-    const n = Number(text);
-    return text.trim() === "" || !Number.isFinite(n) || n < 1 || n > 100;
-  };
-  if (bad(typed.five)) return "Enter a number from 1 to 100 for the 5-hour window.";
-  if (bad(typed.weekly)) return "Enter a number from 1 to 100 for the weekly windows.";
+  if (badPercent(typed.five)) return "Enter a number from 1 to 100 for the 5-hour window.";
+  if (badPercent(typed.weekly)) return "Enter a number from 1 to 100 for the weekly windows.";
   return null;
 }
 
@@ -79,11 +85,15 @@ interface UsageViewProps {
   typed: UsageTyped;
   onType: (typed: UsageTyped) => void;
   onReadNow: () => void;
+  reading?: boolean;
+  readError?: string | null;
 }
 
+/** A window's name where it starts a line: "Weekly window". */
+const asStart = (label: string): string => `${label.charAt(0).toUpperCase()}${label.slice(1)}`;
+
 /** The usage stop: its two percents, the newest readings with their reset times, and what one call of each kind uses. */
-export function UsageView({ usage, typed, onType, onReadNow }: UsageViewProps) {
-  const problem = usageTypedProblem(typed);
+export function UsageView({ usage, typed, onType, onReadNow, reading = false, readError }: UsageViewProps) {
   // With one provider in use its name is said once, in the heading; with several, each window's line names its own.
   const one = usage.providers.length === 1 ? (usage.providers[0] as ProviderName) : null;
   const unread = usage.providers.filter((p) => !usage.windows.some((w) => w.provider === p) && !usage.problems.some((x) => x.provider === p));
@@ -93,28 +103,30 @@ export function UsageView({ usage, typed, onType, onReadNow }: UsageViewProps) {
         {one === null ? "Usage" : `${PROVIDER_LABEL[one]} usage`}
         <HelpTip
           label="About: the usage stop"
-          tip="When a plan's usage gets this high, the app stops starting new work on that plan and starts it again when the window resets. Work already running finishes, and what you press for yourself still runs. A job on another provider's plan is not stopped."
+          tip="At either limit, new background work pauses on that plan until the window resets. Work in progress, requests you make yourself and other plans are unaffected."
         />
       </h2>
+      <h3 className="settings-usage-sub">Pause background work at</h3>
       <div className="settings-usage-fields">
-        <div className="settings-field">
-          <label htmlFor="usage-five">Stop starting new work at (% of the 5-hour window)</label>
-          <input id="usage-five" type="number" min={1} max={100} step="any" value={typed.five} onChange={(e) => onType({ ...typed, five: e.target.value })} />
-        </div>
-        <div className="settings-field">
-          <label htmlFor="usage-weekly">and at (% of any weekly window)</label>
-          <input id="usage-weekly" type="number" min={1} max={100} step="any" value={typed.weekly} onChange={(e) => onType({ ...typed, weekly: e.target.value })} />
-        </div>
-      </div>
-      <div className="settings-status" role="status">
-        {problem !== null && <p className="settings-problem">{problem}</p>}
+        {(["five", "weekly"] as const).map((key) => {
+          const id = `usage-${key}`;
+          const bad = badPercent(typed[key]);
+          return (
+            <div key={key} className="settings-field">
+              <label htmlFor={id}>{key === "five" ? "5-hour window (%)" : "Any weekly window (%)"}</label>
+              <input id={id} type="number" min={1} max={100} step="any" value={typed[key]} aria-invalid={bad}
+                aria-describedby={bad ? `${id}-error` : undefined} onChange={(e) => onType({ ...typed, [key]: e.target.value })} />
+              {bad && <span id={`${id}-error`} className="settings-problem" role="alert">Enter a number from 1 to 100.</span>}
+            </div>
+          );
+        })}
       </div>
       <h3 className="settings-usage-sub">Your usage now</h3>
       {usage.windows.length > 0 && (
         <ul className="settings-usage-windows">
           {usage.windows.map((w) => (
             <li key={`${w.provider}/${w.label}`}>
-              <strong>{one === null ? `${PROVIDER_LABEL[w.provider]}, ${w.label}` : w.label}</strong>: {Math.round(w.percent * 10) / 10}% used, {resetText(w.resetsAt)}
+              <strong>{one === null ? `${PROVIDER_LABEL[w.provider]}, ${w.label}` : asStart(w.label)}</strong>: {Math.round(w.percent * 10) / 10}% used, {resetText(w.resetsAt)}
             </li>
           ))}
         </ul>
@@ -131,9 +143,10 @@ export function UsageView({ usage, typed, onType, onReadNow }: UsageViewProps) {
           The app has not read your {PROVIDER_LABEL[p]} usage yet.
         </p>
       ))}
-      <button type="button" className="settings-default" onClick={onReadNow}>
-        Read it again now
-      </button>
+      <WorkButton className="quiet settings-refresh" working={reading} failed={!!readError || usage.problems.length > 0} workingLabel="Checking…" doneLabel="Checked" onClick={onReadNow}>
+        Check usage
+      </WorkButton>
+      {readError && <WorkError>{readError}</WorkError>}
       {usage.costs.length > 0 && (
         <>
           <h3 className="settings-usage-sub">
@@ -161,7 +174,9 @@ export function UsageView({ usage, typed, onType, onReadNow }: UsageViewProps) {
 }
 
 function UsageSection() {
-  const [usage, setUsage] = useState<UsageState | null>(null);
+  // Keep the previous reading in place while refreshing it so a return to the last fields
+  // can restore the full scroll distance before the new readings arrive.
+  const [usage, setUsage] = useLasting<UsageState | null>("settings/usage", null);
   const savedTyped: UsageTyped = { five: String(usage?.limits.fiveHour ?? ""), weekly: String(usage?.limits.weekly ?? "") };
   const [typed, setTyped] = useDraft<UsageTyped>("llm/usage", savedTyped, {
     name: "Usage stop",
@@ -177,11 +192,12 @@ function UsageSection() {
   // Which providers the jobs run on decides whose usage is shown, so it is read again when a job moves to another provider.
   const settings = useModelSettings();
   const inUse = settings === null ? "" : providersInUse(settings).join(",");
-  useEffect(() => {
-    void window.otto.getUsage().then(setUsage);
-  }, [inUse]);
+  const read = useCallback(() => void window.otto.getUsage().then(setUsage), [setUsage]);
+  const refresh = useActions("settings/usage-check", read);
+  useEffect(read, [read, inUse]);
   if (usage === null) return null;
-  return <UsageView usage={usage} typed={typed} onType={setTyped} onReadNow={() => void window.otto.readUsageNow().then(setUsage)} />;
+  return <UsageView usage={usage} typed={typed} onType={setTyped} reading={refresh.busy} readError={refresh.problem}
+    onReadNow={() => void refresh.run(() => window.otto.readUsageNow(), setUsage)} />;
 }
 
 /** The tabs of Settings, in the row's order. */
@@ -207,7 +223,13 @@ export function tabAfterKey(current: SettingsTab, key: string): SettingsTab | nu
 
 /** The row of tabs. Only the open tab is in the Tab order; the arrow keys move along the row and open the tab they reach
     (the app's arrow-nav leaves a tablist to itself). */
-export function SettingsTabRow({ tab, onPick }: { tab: SettingsTab; onPick: (tab: SettingsTab) => void }) {
+export function SettingsTabRow({ tab, onPick, busy = {} }: { tab: SettingsTab; onPick: (tab: SettingsTab) => void; busy?: Partial<Record<SettingsTab, boolean>> }) {
+  const scope = useApplyScope();
+  const invalid: Partial<Record<SettingsTab, boolean>> = {
+    about: !!scope?.draft("about")?.invalid,
+    llm: !!scope?.draft("llm/usage")?.invalid,
+    advanced: !!(scope?.draft("advanced/ahead")?.invalid || scope?.draft("advanced/class-ahead")?.invalid),
+  };
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>): void {
     const to = tabAfterKey(tab, e.key);
     if (to === null) return;
@@ -216,7 +238,7 @@ export function SettingsTabRow({ tab, onPick }: { tab: SettingsTab; onPick: (tab
     document.getElementById(`settings-tab-${to}`)?.focus();
   }
   return (
-    <div className="settings-tabs" role="tablist" aria-label="Settings sections" onKeyDown={onKeyDown}>
+    <div className="settings-tabs top-bar" role="tablist" aria-label="Settings sections" onKeyDown={onKeyDown}>
       {SETTINGS_TABS.map((t) => (
         <button
           key={t.id}
@@ -230,6 +252,11 @@ export function SettingsTabRow({ tab, onPick }: { tab: SettingsTab; onPick: (tab
           onClick={() => onPick(t.id)}
         >
           {t.label}
+          {invalid[t.id] ? (
+            <TriangleAlert size={14} role="img" aria-label="Check this setting" />
+          ) : (
+            busy[t.id] && tab !== t.id && <span className="work-spinner" role="img" aria-label="In progress" />
+          )}
         </button>
       ))}
     </div>
@@ -261,7 +288,25 @@ function useAskBeforeLeaving(): void {
   }, [holds, leave]);
 }
 
+/** Use the running operations themselves so a tab switch never starts a second check. */
+function useBusyTabs(): Partial<Record<SettingsTab, boolean>> {
+  const checking = useCheckingBusy();
+  const signIn = useSignIn();
+  const updates = useUpdates();
+  const providers = useWork("providers/check");
+  const usage = useWork("settings/usage-check");
+  const check = useWork("settings/update-check");
+  const record = useWork("settings/record");
+  return {
+    checking,
+    record: record.working,
+    llm: providers.working || usage.working || signIn?.run === "waiting" || signIn?.run === "finishing",
+    installation: check.working || updates?.phase === "checking" || updates?.phase === "downloading" || updates?.phase === "installing",
+  };
+}
+
 function SettingsPage() {
+  const busy = useBusyTabs();
   const [tab, setTab] = useState<SettingsTab>(() => {
     const target = destinationOf("settings")?.kind;
     return target === "checking" ? "checking" : target === "models" ? "llm" : lastTab;
@@ -276,15 +321,15 @@ function SettingsPage() {
   return (
     <main className="screen settings">
       {/* Each tab keeps its own place (KeptScroll). */}
-      <KeptScroll place={`settings/${tab}`} className="panel panel-pad glass" data-design-rules="">
+      <KeptScroll place={`settings/${tab}`} keep className="panel panel-pad glass" data-design-rules="">
         <PageTitle mode="settings">Settings</PageTitle>
-        <SettingsTabRow tab={tab} onPick={pick} />
+        <SettingsTabRow tab={tab} onPick={pick} busy={busy} />
         {/* Only the open tab is drawn; each section reads what it shows when it opens. */}
         <div className="settings-tabpanel" role="tabpanel" id="settings-tabpanel" aria-labelledby={`settings-tab-${tab}`}>
           {tab === "about" && <AboutYouSection />}
           {tab === "llm" && (
             <>
-              <ProviderPart headingClass="settings-heading first" />
+              <ProviderPart headingClass="settings-heading first" onShowJobs={(tool) => pointAt("settings", "models", tool)} />
               <ModelsByJob />
               <BylineSwitch />
               <UsageSection />

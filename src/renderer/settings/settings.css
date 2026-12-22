@@ -1,5 +1,10 @@
 /* Settings: one row for each job, with its model and effort. Tokens come from styles.css. */
 
+/* At Large, the smallest window is narrower than 1000 CSS pixels. Both forms can fit it. */
+body:has(.screen.settings, .screen.theme-screen) {
+  min-width: 0;
+}
+
 /* ---- The row of tabs under the title: plain words on one hairline, the open tab in ink over an accent underline ---- */
 
 .settings-tabs {
@@ -32,20 +37,28 @@
 }
 
 /* A tab's content starts right under the row, which already leaves the space a heading would take. */
-.panel .settings-tabpanel > :first-child {
+.panel .settings-tabpanel > :first-child,
+.settings-tabpanel > :first-child > .settings-codex:first-child {
   margin-top: 0;
 }
 
 .settings-lead {
-  margin: -8px 0 16px;
-  color: var(--ink-2);
+  margin: 0 0 var(--s3);
   text-wrap: pretty;
 }
 
-/* The line that says what the last change did; it keeps its height so the rows below do not move. */
-.settings-status {
+/* Goals reserves its status line so the editor stays in place. */
+.goals-status {
   min-height: 1.5em;
   margin-bottom: 10px;
+}
+
+.settings .settings-status {
+  overflow-wrap: anywhere;
+}
+
+.settings .settings-status:not(:empty) {
+  margin-top: var(--s2);
 }
 
 /* Over the models' table the line stands at the heading's right, where it takes no room of its own. */
@@ -57,8 +70,7 @@
   gap: 0 var(--s4);
 }
 
-.settings-head-row .settings-status {
-  min-height: 0;
+.settings .settings-head-row .settings-status:not(:empty) {
   margin: 0;
 }
 
@@ -93,6 +105,11 @@
   font-weight: 600;
 }
 
+.settings .settings-status p:not(.settings-problem) {
+  color: var(--ink);
+  font-weight: 400;
+}
+
 .settings-status .settings-problem {
   color: var(--bad);
 }
@@ -106,11 +123,10 @@
 }
 
 
-/* The models' table (the shared table of courses/plan-yes.css): a box with one row for each job under its group's name. Its
-   head stays at the top of the page while the rows scroll. Nothing stays in view above it, so it goes up into the room the
-   page keeps over its title. */
+/* Job, Model and Effort stay under the tabs while the page scrolls, one pixel under their edge (plan-yes.css), so no row shows
+   between the two at any size. */
 .settings-models {
-  --plan-bar-h: calc(-1 * var(--s6));
+  --plan-bar-h: var(--settings-tabs-h);
   border: 1px solid var(--edge);
   border-radius: var(--r-bar);
   background: var(--pop);
@@ -121,6 +137,7 @@
    .window-scroll), so the head stays at the very top of the box's own frame. */
 .settings-window-body .settings-models {
   --plan-bar-h: 1px;
+  scroll-padding-top: 88px;
 }
 
 .settings-models tbody:last-child tr:last-child > * {
@@ -193,18 +210,31 @@
 
 .settings-job {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s2);
+  gap: var(--s1) var(--s2);
+}
+
+.settings-job .name {
+  overflow-wrap: normal;
+  text-wrap: pretty;
 }
 
 .settings-job .settings-default {
   margin-left: auto;
 }
 
-/* The two columns of menus are as wide as what they hold; the jobs' names take the rest. */
-.settings-models :is(.settings-model, .settings-effort) {
-  width: 1%;
-  white-space: nowrap;
+/* Reserve room for job names even when a retired model has a long identifier. */
+.settings-models .plan-table {
+  table-layout: fixed;
+}
+
+.settings-models th[scope="col"]:nth-child(2) {
+  width: 214px;
+}
+
+.settings-models th[scope="col"]:last-child {
+  width: 130px;
 }
 
 .settings-models select {
@@ -215,14 +245,6 @@
   cursor: pointer;
 }
 
-.settings-model select {
-  min-width: 190px;
-}
-
-.settings-effort select {
-  min-width: 110px;
-}
-
 /* A field with its small label over it: the usage stop's two percents, the microphone's key, a subject's priority on Goals. */
 .settings-field {
   display: flex;
@@ -230,10 +252,21 @@
   gap: 3px;
 }
 
+.settings .settings-field {
+  gap: var(--s2);
+}
+
 .settings-field label {
   padding-left: 2px;
   color: var(--ink-2);
   font-size: var(--fs-1);
+}
+
+.settings .settings-field label {
+  padding: 0;
+  color: var(--ink);
+  font: var(--label-weight) var(--label-size) / 1.3 var(--label-family);
+  letter-spacing: var(--label-tracking);
 }
 
 .settings-field select {
@@ -276,20 +309,29 @@
 .settings-usage-fields {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 14px 24px;
+  align-items: flex-start;
+  gap: var(--s4) var(--s6);
 }
 
 .settings-usage-fields input[type="number"] {
   width: 110px;
-  padding: 7px 12px;
+  min-height: var(--control-h);
+  padding: var(--s1) var(--s3);
   font-size: var(--fs-2);
   font-weight: 600;
 }
 
 .settings-usage-sub {
-  margin: 18px 0 6px;
+  margin: var(--s6) 0 var(--s3);
   font: var(--sub-heading);
+}
+
+.settings-heading + .settings-usage-sub {
+  margin-top: var(--s4);
+}
+
+.settings-refresh {
+  margin-top: var(--s2);
 }
 
 .settings-usage-windows,
@@ -298,9 +340,13 @@
   padding-left: 20px;
 }
 
-/* ---- LLM: the byline switch under the models' tray ---- */
+/* An on-or-off setting (SettingSwitch.tsx): a group of its own on the tab. */
+.settings-toggle {
+  margin-top: var(--s6);
+}
 
-.settings-byline {
+/* Under the models' table the switch belongs to the table, so it stands nearer. */
+.settings-models + .settings-toggle {
   margin-top: var(--s5);
 }
 
@@ -334,24 +380,15 @@
   resize: none;
 }
 
-/* ---- Advanced: switches, each a checkbox with its name; a count that cannot be saved says so in red ---- */
+/* ---- Advanced: a count that cannot be saved says so in red ---- */
 
-.settings-about .settings-problem,
-.settings-ahead .settings-problem {
+.settings-field .settings-problem {
   color: var(--bad);
   font-size: var(--fs-2);
 }
 
-.settings-switch {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  cursor: pointer;
-}
-
-.settings-switch input {
-  margin-top: 4px;
-  flex: none;
+.settings-field [aria-invalid="true"] {
+  border-color: var(--bad);
 }
 
 .settings-switch-detail {
@@ -361,31 +398,23 @@
   font-size: var(--fs-2);
 }
 
-.settings-targets,
-.settings-auto-ladders {
-  margin-top: 18px;
-}
-
-.settings-ahead {
-  margin-top: 18px;
-}
-
-.settings-ahead input {
-  width: 110px;
-  padding: 7px 12px;
-  font-size: var(--fs-2);
-  font-weight: 600;
-}
-
 /* Settings > Microphone: the Replace and Remove buttons for a saved key, and the box to paste one into. */
 .settings-key-buttons {
   display: flex;
-  gap: 10px;
-  margin-top: 12px;
+  gap: var(--s2);
+  margin-top: var(--s3);
 }
 
 .settings-key-form {
-  margin-top: 14px;
+  margin-top: var(--s5);
+}
+
+.settings-key-status {
+  overflow-wrap: anywhere;
+}
+
+.settings-key-remove {
+  margin-top: var(--s3);
 }
 
 .settings-key-row {
@@ -407,28 +436,38 @@
 }
 
 /* Settings > Checking code: the list of containers. */
-.settings-containers {
-  margin-top: 18px;
-}
-
-.settings-containers-title {
-  margin: 0 0 8px;
-  font-size: var(--fs-2);
-}
-
-.settings-containers ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.settings-container-note {
+  margin: 0 0 var(--s3);
 }
 
 .settings-container {
-  padding: 10px 0;
-  border-top: 1px solid var(--blue-edge);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s1) var(--s4);
+  padding: var(--s3) var(--s4);
+}
+
+.settings-container > button {
+  grid-column: 2;
+  grid-row: 1 / 4;
+  align-self: center;
+}
+
+.settings-container > .work-error,
+.settings-container > .remove-ask {
+  grid-column: 1 / -1;
+  margin-top: var(--s2);
+}
+
+.settings-container-name code {
+  margin-left: var(--s2);
+  color: var(--ink-2);
+  font: 400 var(--fs-1) / var(--lh-ui) var(--mono);
 }
 
 .settings-container p {
-  margin: 0 0 4px;
+  grid-column: 1;
+  margin: 0;
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
@@ -436,7 +475,6 @@
 /* The Study record tab: what the record is, then the folder it lives in, set apart as a path. */
 .settings-record-lead {
   margin: 0 0 var(--s2);
-  color: var(--ink-2);
   text-wrap: pretty;
 }
 
@@ -470,8 +508,21 @@
   color: var(--bad);
 }
 
-.record-reset .record-reset-kept {
-  color: var(--ink-2);
+.record-confirm {
+  margin-top: var(--s3);
+  padding: var(--s4);
+  border: 1px solid var(--bad-edge);
+  border-radius: var(--r-control);
+  background: var(--bad-wash);
+  overflow-wrap: anywhere;
+}
+
+.record-confirm p {
+  margin-top: 0;
+}
+
+.record-confirm .settings-key-buttons {
+  justify-content: flex-end;
 }
 
 .record-reset-label {
@@ -487,15 +538,11 @@
   padding: 0 var(--s3);
 }
 
-.record-reset .settings-status {
-  margin: var(--s2) 0 0;
-}
-
 .record-reset-buttons {
   display: flex;
   justify-content: flex-end;
   gap: var(--s2);
-  margin-top: var(--s2);
+  margin-top: var(--s5);
 }
 
 /* Settings > Checking code: Install or Start Docker Desktop, the page's one button when Docker Desktop is missing or stopped; what an
@@ -508,7 +555,12 @@
    are named, so the general rule for a hint (learn.css), which comes later in the built file, does not take the space away. */
 .hint.settings-docker-how {
   margin: var(--s3) 0 0;
-  max-width: var(--read-measure);
+  font-size: var(--fs-2);
+  text-wrap: pretty;
+}
+
+.settings-docker-own {
+  margin: var(--s3) 0 0;
 }
 
 /* The line that says there are no containers yet stands apart from Docker's own lines, as the list does. */
@@ -524,7 +576,7 @@
 
 .settings-install-status p {
   margin: 0 0 var(--s1);
-  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 
 .settings-install-buttons {
@@ -540,12 +592,98 @@
    short tab the bar stands at the panel's bottom, as a window's buttons do, and on a long one it stays in view while the tab
    scrolls under it. No fade over the rows above it: a faded field reads as one that cannot be used. */
 .screen.settings > .panel {
+  --settings-tabs-h: 40px;
+  --panel-pad-b: 0px;
+  padding-top: 0;
+  scroll-padding-top: calc(var(--settings-tabs-h) + 88px);
+  /* KeptScroll owns restoration, including when a sign-in banner arrives above the jobs. */
+  overflow-anchor: none;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
 }
 
+.screen.settings .mode-title {
+  margin-top: var(--s6);
+}
+
+.screen.settings .settings-tabs {
+  flex: none;
+  height: var(--settings-tabs-h);
+  flex-wrap: nowrap;
+  column-gap: var(--s5);
+  container-type: scroll-state;
+}
+
+/* While a tab scrolls under them, the bars cover one pixel more than their own box: past the panel's edge, where a row would show a
+   cut line of its letters, and past each end, where the table's side line would. On a tab that does not scroll there is nothing to
+   cover, and the wider cover would show as a seam. */
+.screen.settings :is(.settings-tabs, .apply-bar)::after {
+  position: absolute;
+  z-index: -1;
+  inset: 0 -1px;
+  background: var(--bar-bg);
+  background-attachment: fixed;
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+}
+
+.screen.settings .settings-tabs::after {
+  top: -1px;
+}
+
+@container scroll-state(stuck: top) {
+  .screen.settings .settings-tabs::after {
+    opacity: 1;
+  }
+}
+
+@container scroll-state(stuck: bottom) {
+  .screen.settings .apply-bar::after {
+    opacity: 1;
+  }
+}
+
+.screen.settings .apply-bar {
+  bottom: -1px;
+}
+
+.screen.settings .settings-tab {
+  position: relative;
+  font-size: var(--fs-2);
+  white-space: nowrap;
+}
+
+.screen.settings .settings-tab > :is(svg, .work-spinner) {
+  position: absolute;
+  left: calc(100% + 2px);
+  top: 10px;
+}
+
+.screen.settings .settings-tab:has(> svg) {
+  color: var(--bad);
+}
+
+@container (width < 720px) {
+  .screen.settings .settings-tabs {
+    column-gap: var(--s3);
+  }
+
+  .screen.settings .settings-tab:has(svg, .work-spinner) {
+    margin-right: var(--s3);
+  }
+}
+
+@container (width < 640px) {
+  .screen.settings .settings-tabs {
+    column-gap: var(--s2);
+  }
+}
+
 .screen.settings .settings-tabpanel {
   flex: 1 0 auto;
+  min-width: 0;
 }
 
 .screen.settings .apply-bar {

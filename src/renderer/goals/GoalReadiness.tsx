@@ -4,6 +4,9 @@ import { percentOf } from "../../shared/review.ts";
 import type { GoalProgress } from "../../shared/review-session.ts";
 import "./goals.css";
 
+/** Answering a date on Home can put the goal back in the list without a visit to Goals. */
+export const GOAL_DATE_CHANGED = "otto-goal-date-changed";
+
 /** Home and Goals use the same figures. Recheck after a scope, date or level change,
  * without recalculating the whole Library as the user types a description. */
 export function useGoalProgress(goals?: readonly GoalView[]): GoalProgress[] {
@@ -15,7 +18,9 @@ export function useGoalProgress(goals?: readonly GoalView[]): GoalProgress[] {
     const stopReview = window.otto.onReviewChanged(load);
     const stopPractice = window.otto.onPracticeChanged(load);
     const stopSchedules = window.otto.onPracticeSchedulesChanged(load);
+    window.addEventListener(GOAL_DATE_CHANGED, load);
     return () => {
+      window.removeEventListener(GOAL_DATE_CHANGED, load);
       stopReview();
       stopPractice();
       stopSchedules();

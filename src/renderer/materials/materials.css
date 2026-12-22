@@ -7,10 +7,15 @@
   width: min(100% - 2 * var(--s6), 1040px);
 }
 
-/* ---- What waits for the user, over the tabs ---- */
+/* The notices belong to the scrolling tab, clear of the tab's outline. */
 
-.materials-asks {
-  margin-bottom: var(--s3);
+.plan-panel > :is(.materials-asks, .timetable-asks) {
+  margin: var(--s3);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel .goal-banner .help-tip-button {
+  flex: none;
 }
 
 /* A count after a banner's question, as after a tab's name. */
@@ -22,7 +27,7 @@
 .materials-pair {
   display: grid;
   flex: 1 0 100%;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s4);
   padding: var(--s2) var(--s2) var(--s2) 0;
 }
@@ -32,6 +37,10 @@
   color: var(--ink-2);
 }
 
+.materials-pair > :only-child {
+  grid-column: 1 / -1;
+}
+
 /* Words copied from a file, kept as the file has them. */
 .materials-quote {
   margin: 0;
@@ -39,14 +48,32 @@
   overflow-wrap: anywhere;
 }
 
-/* Nothing here: plain words on the box's own surface. */
-.materials-none {
-  margin: 0;
-  padding: var(--s4) var(--s3);
-  color: var(--ink-2);
+/* No file yet: the page's message stands on the page itself, under the place to give files, with no box around it. */
+.materials .plan-box:has(> .plan-panel:not([hidden]) > .page-message) {
+  border-color: transparent;
+  background: none;
 }
 
 /* ---- The table ---- */
+
+.materials-table:not(.grouped) :is(.plan-col-name, .plan-name) {
+  padding-left: var(--s3);
+}
+
+.plan-table.grouped.materials-table thead .plan-col-name:not(:has(.plan-all-chev)) {
+  padding-left: var(--name-start);
+}
+
+.materials-table.is-links :is(a, .plan-words-cell),
+.materials-table .work-error {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.materials-table .work-error {
+  width: 12rem;
+  text-align: left;
+}
 
 /* The names get the most room, then the two columns of words; a column of numbers or buttons is as wide as what it holds. */
 .materials-table .plan-col-name {
@@ -80,6 +107,10 @@
   overflow-wrap: anywhere;
 }
 
+.hover-note-name:has(> .mat-kind-words) {
+  display: block;
+}
+
 .mat-kind-under {
   color: var(--ink-2);
   font-size: var(--fs-1);
@@ -107,13 +138,19 @@
 }
 
 .materials-table :is(.mat-col-count, .mat-count) {
-  text-align: center;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .materials-table .mat-menu {
   padding-right: var(--s2);
   padding-left: var(--s2);
   text-align: right;
+}
+
+/* The dots end their row, under the last button of the rows that have more. */
+.materials-table .mat-menu > .lib-dots {
+  margin-left: auto;
 }
 
 /* The uses' cell holds a button that fills it, so the cell keeps only a little room of its own. */
@@ -123,6 +160,11 @@
 
 .materials-table .mat-kind {
   overflow-wrap: anywhere;
+}
+
+/* The box's own edge ends the table. */
+.materials-table tbody:last-child tr:last-child > * {
+  border-bottom: 0;
 }
 
 /* Small words about a row: where its reading stands, what took its place. */
@@ -141,11 +183,15 @@
   padding: 0 var(--s2);
 }
 
-/* Words with a turning mark or a button beside them, on one line. */
+/* Words with a turning mark beside them, on the line of the row's name. */
 .mat-state {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--s2);
+}
+
+.mat-count > .mat-state {
+  justify-content: flex-end;
 }
 
 /* Why a file could not be read, or was left out: the row's own words, across the cells it has no values for. */
@@ -157,6 +203,12 @@
   display: inline-flex;
   align-items: center;
   gap: var(--s1);
+  vertical-align: middle;
+}
+
+.mat-row-buttons:has(.work-error) {
+  flex-wrap: wrap;
+  max-width: 12rem;
 }
 
 /* The row that expands onto the files a zip or folder left out: set inside its group, with its own chevron. */
@@ -255,13 +307,24 @@
 /* The menu of a file's uses: a tick box for each use, with the one line that says what the use does. */
 .uses-menu {
   /* Wide enough that most of the lines under the names stay on one line, which keeps the menu short. */
-  width: min(460px, 100vw - 12px);
+  width: min(510px, 100vw - 12px);
   padding: var(--s2) var(--s2) var(--s3);
+  display: flex;
+  flex-direction: column;
+}
+
+.uses-file {
+  margin: 0 var(--s2) var(--s1);
+  padding: var(--s1) 0 var(--s2);
+  border-bottom: 1px solid var(--hair);
+  font: var(--card-name);
+  overflow-wrap: anywhere;
 }
 
 .uses-list {
   margin: 0;
   padding: 0;
+  overflow-y: auto;
   list-style: none;
 }
 
@@ -275,7 +338,7 @@
   cursor: pointer;
 }
 
-.uses-list label:hover {
+.uses-list label:is(:hover, :focus-within) {
   background: var(--hover);
 }
 

@@ -48,7 +48,6 @@ test("a course whose Practice is not set up shows the settings as a form with Se
   const rig = await practiceRig();
   try {
     const offer = html(rig);
-    assert.match(offer, /<h4>Practice<\/h4>/);
     assert.match(offer, />Set up Practice</);
     assert.match(offer, />No thanks</);
     // The form the plan is made from: the ways, the user's words, the links and the files.
@@ -107,7 +106,14 @@ test("the yes page is tabs over one box: every skill with its menu by section, t
     assert.match(page, />Sign-in</);
     assert.match(page, /This course has no capstones\. Binary search and two pointers are small tools/);
     assert.match(page, />Ask for capstones</);
+    const busy = r.html(createElement(PracticeCard, { practice: { ...view(rig), refining: true } }));
+    assert.match(busy, /<select disabled="" aria-label="How Binary search is practised"/);
+    assert.match(busy, /aria-label="Use [^"]+"[^>]*disabled=""/);
+    assert.match(busy, /disabled=""[^>]*>Yes, set up Practice</);
     assert.match(page, />Yes, set up Practice</);
+    // A plan or a refine that failed is a red banner over the tabs, as every failure of a course is.
+    assert.doesNotMatch(page, /is-trouble/);
+    assert.match(r.html(createElement(PracticeCard, { practice: { ...view(rig), note: "The planner took too long." } })), /<section class="goal-banner is-trouble" role="alert">.*The planner took too long\./);
     assert.match(page, /What should change\?/);
     assert.match(page, /Nothing is made until you confirm/);
     // The settings the plan was made from are on the page, without the files, which have a tab of their own.
@@ -129,6 +135,25 @@ test("the yes page is tabs over one box: every skill with its menu by section, t
     assert.ok(!page.includes("This course has no capstones"));
   } finally {
     caps.dispose();
+  }
+});
+
+test("a link in progress belongs to one course and is kept across visits to its form", async () => {
+  const { setLasting, forgetLasting } = await r.load<typeof import("../src/renderer/lasting.ts")>("src/renderer/lasting.ts");
+  const rig = await practiceRig();
+  const key = "practice/new-link/cd";
+  try {
+    const draft = { url: "https://example.org/sets", line: "Free sets only" };
+    setLasting(key, draft, { url: "", line: "" });
+    const other = r.html(createElement(PracticeCard, { practice: { ...view(rig), subject: "xy" } }));
+    assert.doesNotMatch(other, /Free sets only/);
+    assert.match(html(rig), /aria-label="A link to add"[^>]*value="https:\/\/example.org\/sets"/);
+    assert.match(html(rig), /value="Free sets only"/);
+    forgetLasting(key);
+    assert.doesNotMatch(html(rig), /Free sets only/);
+  } finally {
+    forgetLasting(key);
+    rig.dispose();
   }
 });
 
@@ -175,6 +200,16 @@ test("after the yes the settings hold the links, the switches, the words and the
     assert.match(page, />Plan this section again</);
     assert.match(page, />Plan it now</);
     assert.match(page, /Written by the app: The same idea on a list of names/);
+    // A section whose planning failed is named as on the lists, with the same button; a way the app proposed says whose it is.
+    const practice = view(ok);
+    const troubled = { ...practice, sections: practice.sections.map((s) => (s.entries.some((e) => e.rungs === null) ? { ...s, status: "failed" as const, note: "The planner stopped.", entries: s.entries.map((e) => ({ ...e, recipeProposed: true })) } : s)) };
+    setFolds(FOLDS, true);
+    const ladders = r.html(createElement(PracticeCard, { practice: troubled }));
+    setFolds(FOLDS, false);
+    assert.match(ladders, /Planning failed/);
+    assert.match(ladders, />Try again</);
+    assert.doesNotMatch(ladders, />Plan it now</);
+    assert.match(ladders, /You added this concept after the plan, so the app proposed this way to practise it\./);
   } finally {
     ok.dispose();
   }
@@ -192,7 +227,6 @@ test("in the Practice settings window the part is two cards with no heading of i
     rig.planner.approve("cd");
     const page = inWindow(rig);
     // The window's title names the part, so it carries no "Practice" heading; the settings and the ladders are a card each.
-    assert.ok(!page.includes("<h4>Practice</h4>"));
     assert.equal(page.split('class="settings-window-section"').length - 1, 1);
     assert.match(page, /class="practice-ladders settings-window-section" aria-label="The ladders"><h3>The ladders<\/h3>/);
     assert.match(page, /Ways to practise/);

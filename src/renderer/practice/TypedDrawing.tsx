@@ -18,6 +18,13 @@ interface Props {
 /** A picture drawn for one text, or why it could not be; the picture is shown only while the text is the one it was drawn from. */
 type Drawn = { text: string; picture: string } | { text: string; reason: string };
 
+/** A failed drawing can be requested again without changing the answer. */
+export function pictureAction(current: Drawn | null, drawing: boolean): { label: string; disabled: boolean } {
+  if (drawing) return { label: "Drawing…", disabled: true };
+  if (current !== null && "reason" in current) return { label: "Try again", disabled: false };
+  return { label: "Show picture", disabled: current !== null };
+}
+
 /** How much larger than its own size the app draws a typed notation's picture (PICTURE_SCALE in core/notations/draw.ts). */
 const DRAWN_SCALE = 1.5;
 
@@ -34,6 +41,8 @@ export function TypedDrawing({ itemId, notation, text, disabled, onText, onDraw 
   const [drawing, setDrawing] = useState(false);
   const [shownWidth, setShownWidth] = useState<number | null>(null);
   const current = drawn !== null && drawn.text === text.trim() ? drawn : null;
+
+  const action = pictureAction(current, drawing);
 
   async function draw(): Promise<void> {
     const asked = text.trim();
@@ -70,8 +79,8 @@ export function TypedDrawing({ itemId, notation, text, disabled, onText, onDraw 
       />
       <div className="item-typed-foot">
         {pictured ? (
-          <button type="button" className="ink-tool" disabled={disabled || drawing || text.trim() === "" || current !== null} onClick={() => void draw()}>
-            <ImageIcon size={16} aria-hidden="true" /> {drawing ? "Drawing…" : "Show picture"}
+          <button type="button" className="ink-tool" disabled={disabled || action.disabled || text.trim() === ""} onClick={() => void draw()}>
+            <ImageIcon size={16} aria-hidden="true" /> {action.label}
           </button>
         ) : (
           <span />

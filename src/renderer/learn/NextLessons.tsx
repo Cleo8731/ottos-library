@@ -28,10 +28,7 @@ export function NextLessons({ list, outline, handlers, onOutline }: Props): Reac
   if (unfinished.length === 0 && next.length === 0) {
     return (
       <PageMessage title="No new lesson is ready yet.">
-        <p>
-          A note is ready to learn once the Librarian has checked its claims.
-          {list.startedCount > 0 ? ` You have started ${list.startedCount} ${list.startedCount === 1 ? "concept" : "concepts"} so far.` : ""}
-        </p>
+        {list.startedCount > 0 && <p>You have started {list.startedCount} {list.startedCount === 1 ? "concept" : "concepts"} so far.</p>}
       </PageMessage>
     );
   }

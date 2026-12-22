@@ -15,6 +15,7 @@ import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useApplyScope, useDraft, useDrafts } from "../applying.tsx";
 import { FloatTip } from "../HoverNote.tsx";
+import { useLasting } from "../lasting.ts";
 import { ICON } from "../icons.tsx";
 import { useCourseLink } from "../courses/course-links.ts";
 import { FileName, KindWords } from "../materials/MaterialsPage.tsx";
@@ -68,7 +69,7 @@ export function PracticeSetup({ subject, settings, files = true, courseName }: P
             </li>
           ))}
         </ul>
-        {settings.codeBoxProblem !== null && <p className="setup-note">{settings.codeBoxProblem}</p>}
+        {ways.value("codeBox") && settings.codeBoxProblem !== null && <p className="setup-note">{settings.codeBoxProblem}</p>}
       </section>
       <section className="setup-part">{scope === null ? <Words subject={subject} saved={settings.words} /> : <DraftWords subject={subject} saved={settings.words} of={of} />}</section>
       <section className="setup-part" aria-labelledby={`setup-links-${subject}`}>
@@ -149,12 +150,8 @@ function WordsBox({ subject, text, onChange, onBlur, problem }: { subject: strin
           How do you want to practise this course?
         </label>
       </p>
-      <textarea id={id} rows={2} maxLength={REFINE_MAX} value={text} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} placeholder="For example: prefer my textbook's problems where they fit; vocabulary can be short exercises in the app" />
-      {problem !== null && (
-        <p className="problem" role="alert">
-          {problem}
-        </p>
-      )}
+      <textarea id={id} rows={2} maxLength={REFINE_MAX} value={text} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} placeholder="For example, use problems from my textbook when possible." />
+      {problem !== null && <p className="problem" role="alert">{problem}</p>}
     </div>
   );
 }
@@ -197,19 +194,14 @@ function DraftLinks({ subject, links, of }: { subject: string; links: readonly L
     same: (a) => noLinkChange(a, links),
     save: (w) => saveLinks(subject, w),
   });
-  const [url, setUrl] = useState("");
-  const [line, setLine] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
   const kept = links.filter((l) => !wanted.removed.includes(l.id));
   const listed = [...kept.map((l) => l.url), ...wanted.added.map((a) => a.url)];
 
-  function add(): void {
+  function add(url: string, line: string): string | null {
     const refused = linkProblem(url, listed);
-    setProblem(refused);
-    if (refused !== null) return;
+    if (refused !== null) return refused;
     setWanted({ ...wanted, added: [...wanted.added, { url: url.trim(), line }] });
-    setUrl("");
-    setLine("");
+    return null;
   }
 
   return (
@@ -238,15 +230,10 @@ function DraftLinks({ subject, links, of }: { subject: string; links: readonly L
                 onRemove={() => setWanted({ ...wanted, added: wanted.added.filter((_, j) => j !== i) })}
               />
             ))}
-            <AddRow url={url} line={line} onUrl={setUrl} onLine={setLine} onAdd={add} />
+            <AddRow subject={subject} onAdd={add} />
           </tbody>
         </table>
       </div>
-      {problem !== null && (
-        <p className="problem" role="alert">
-          {problem}
-        </p>
-      )}
     </>
   );
 }
@@ -270,22 +257,64 @@ function LinksHead() {
   );
 }
 
-/** The table's last row, which adds a link. */
-function AddRow({ url, line, onUrl, onLine, onAdd }: { url: string; line: string; onUrl: (url: string) => void; onLine: (line: string) => void; onAdd: () => void }) {
+/** The two fields stay together when changing course or leaving a plan before Add. */
+function AddRow({ subject, onAdd }: { subject: string; onAdd: (url: string, line: string) => string | null | Promise<string | null> }) {
+  const [draft, setDraft] = useLasting(`practice/new-link/${subject}`, { url: "", line: "" });
+  const [problem, setProblem] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const error = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (problem) error.current?.scrollIntoView({ block: "nearest" });
+  }, [problem]);
+
+  const disabled = adding || !draft.url.trim();
+  async function add(): Promise<void> {
+    if (disabled) return;
+    setAdding(true);
+    try {
+      const refused = await onAdd(draft.url, draft.line);
+      setProblem(refused);
+      if (refused === null) setDraft((current) => current === draft ? { url: "", line: "" } : current);
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAdding(false);
+    }
+  }
   return (
-    <tr className="setup-add-row">
-      <td className="plan-name">
-        <input type="url" aria-label="A link to add" value={url} placeholder="https://" onChange={(e) => onUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && url.trim() !== "" && onAdd()} />
-      </td>
-      <td>
-        <input type="text" aria-label="A line about the link to add" value={line} maxLength={REFINE_MAX} onChange={(e) => onLine(e.target.value)} onKeyDown={(e) => e.key === "Enter" && url.trim() !== "" && onAdd()} />
-      </td>
-      <td className="plan-tick">
-        <button type="button" className="quiet small" disabled={url.trim() === ""} onClick={onAdd}>
-          Add
-        </button>
-      </td>
-    </tr>
+    <>
+      <tr className="setup-add-row" onKeyDown={(e) => {
+        if (e.key === "Enter" && e.target instanceof HTMLInputElement && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          void add();
+        }
+      }}>
+        <td className="plan-name">
+          <input
+            type="url"
+            aria-label="A link to add"
+            value={draft.url}
+            placeholder="https://"
+            aria-invalid={problem !== null}
+            onChange={(e) => {
+              setProblem(null);
+              setDraft({ ...draft, url: e.target.value });
+            }}
+          />
+        </td>
+        <td>
+          <input type="text" aria-label="A line about the link to add" value={draft.line} maxLength={REFINE_MAX} onChange={(e) => setDraft({ ...draft, line: e.target.value })} />
+        </td>
+        <td className="plan-tick">
+          <button type="button" className="quiet small" disabled={disabled} onClick={() => void add()}>Add</button>
+        </td>
+      </tr>
+      {problem !== null && (
+        <tr ref={error}>
+          <td colSpan={3}><span className="problem" role="alert">{problem}</span></td>
+        </tr>
+      )}
+    </>
   );
 }
 
@@ -315,17 +344,9 @@ function LinkRowView({ link, line, added = false, onLine, onBlur, onRemove, prob
 
 /** The links the user wants used, each with an optional line to the planner; the table's last row adds one. */
 function Links({ subject, links }: { subject: string; links: readonly LinkView[] }) {
-  const [url, setUrl] = useState("");
-  const [line, setLine] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-
-  async function add(): Promise<void> {
+  async function add(url: string, line: string): Promise<string | null> {
     const result = await window.otto.addPracticeLink(subject, url, line);
-    if (result.ok) {
-      setUrl("");
-      setLine("");
-      setProblem(null);
-    } else setProblem(result.reason);
+    return result.ok ? null : result.reason;
   }
 
   return (
@@ -338,15 +359,10 @@ function Links({ subject, links }: { subject: string; links: readonly LinkView[]
             {links.map((l) => (
               <LinkRow key={l.id} subject={subject} link={l} />
             ))}
-            <AddRow url={url} line={line} onUrl={setUrl} onLine={setLine} onAdd={() => void add()} />
+            <AddRow subject={subject} onAdd={add} />
           </tbody>
         </table>
       </div>
-      {problem !== null && (
-        <p className="problem" role="alert">
-          {problem}
-        </p>
-      )}
     </>
   );
 }

@@ -41,7 +41,7 @@ export const reportOutcomeHelp = (outcome: ReportOutcome, codeAnswer: boolean): 
     case "not_solved":
       return "This counts as not yet.";
     case "done":
-      return "A model reads your work if you give it; with none, nothing counts and the next item follows.";
+      return "A model reads your work if you give it; with none, nothing counts and the next problem follows.";
   }
 };
 

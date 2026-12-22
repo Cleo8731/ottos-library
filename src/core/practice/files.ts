@@ -25,7 +25,7 @@ import { copyKey } from "../../shared/locate-quote.ts";
 import { mayRead } from "../../shared/materials.ts";
 import type { PracticeResult } from "../../shared/practice.ts";
 import { partsOf, problemsOf, runFileRead, type ReadProblem } from "./file-reader.ts";
-import { failureText } from "./failure.ts";
+import { failureText, programErrorText } from "../calls/failure.ts";
 import {
   askSolution,
   attachSolution,
@@ -77,7 +77,7 @@ export class PracticeFiles {
 
   /** At the app's start: a file that was being read when the app closed is shown as stopped, with its button (a call can take long, so it is not started again by itself). */
   start(): void {
-    for (const f of unfinishedFiles(this.o.db)) setFileStatus(this.o.db, f.id, { status: "failed", note: "The app was closed while this file was being read, so it stopped. Press Read again." }, this.clock);
+    for (const f of unfinishedFiles(this.o.db)) setFileStatus(this.o.db, f.id, { status: "failed", note: "The app was closed while this file was being read, so it stopped." }, this.clock);
     this.changed();
   }
 
@@ -219,7 +219,7 @@ export class PracticeFiles {
         );
         if (!result.ok) {
           const keptSoFar = long && i > 0 ? ` Parts 1 to ${i} of ${parts.length} are read and kept; Read again carries on from part ${i + 1}.` : "";
-          setFileStatus(db, rowId, { status: "failed", note: failureText(result, "Reading this file", "Read again") + keptSoFar, callId: result.callId }, this.clock);
+          setFileStatus(db, rowId, { status: "failed", note: failureText(result, "Reading this file") + keptSoFar, callId: result.callId }, this.clock);
           logEvent(db, "practice_file_failed", { subject, file: row.fileName, outcome: result.outcome, reason: result.reason, callId: result.callId, part: i + 1, parts: parts.length }, this.clock);
           return;
         }
@@ -261,7 +261,7 @@ export class PracticeFiles {
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       try {
-        setFileStatus(db, rowId, { status: "failed", note: `Reading this file stopped by a program error: ${reason}. Press Read again.` }, this.clock);
+        setFileStatus(db, rowId, { status: "failed", note: programErrorText(e, "Reading this file") }, this.clock);
         logEvent(db, "practice_file_failed", { subject, outcome: "program_error", reason }, this.clock);
       } catch (inner) {
         // The app is closing and the database may already be shut; the row is repaired at the next start.

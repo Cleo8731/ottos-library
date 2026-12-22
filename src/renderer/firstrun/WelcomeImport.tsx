@@ -3,13 +3,18 @@
 // Settings: the zip is unpacked and checked first, nothing changes until the user says yes, and the app then restarts on the record,
 // which has its first run done, so the welcome screen does not come back.
 import { FolderOpen } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ICON } from "../icons.tsx";
 import { welcomeImportText } from "../../shared/study-record.ts";
 import type { ImportState } from "../settings/StudyRecordSection.tsx";
 
-export function WelcomeImport() {
+export function WelcomeImport({ onPending }: { onPending: (pending: boolean) => void }) {
   const [state, setState] = useState<ImportState>({ kind: "idle" });
+  const opener = useRef<HTMLButtonElement>(null);
+  const opening = state.kind === "replacing" || state.kind === "restarting" || (state.kind === "failed" && state.restarting);
+  const pending = state.kind === "choosing" || state.kind === "confirm" || opening;
+  useEffect(() => onPending(pending), [onPending, pending]);
+
   // A file chosen and never confirmed is dropped if the welcome screen goes away.
   useEffect(() => () => void window.otto.cancelStudyRecordImport(), []);
 
@@ -27,36 +32,34 @@ export function WelcomeImport() {
     setState(result.state === "restarting" ? { kind: "restarting" } : { kind: "failed", reason: result.reason, restarting: result.restarting });
   }
 
-  const busy = state.kind === "choosing" || state.kind === "replacing" || state.kind === "restarting" || (state.kind === "failed" && state.restarting);
+  function cancel(): void {
+    void window.otto.cancelStudyRecordImport();
+    setState({ kind: "idle" });
+    requestAnimationFrame(() => opener.current?.focus());
+  }
+
   return (
     <section className="welcome-import" aria-label="Open a saved study record">
-      <div className="welcome-import-row">
-        <p>
-          <strong>Already studying with Otto&apos;s Library on another computer?</strong> Open the study record you saved there as a zip, and skip this page.
-        </p>
-        {state.kind !== "confirm" && (
-          <button type="button" className="quiet" disabled={busy} onClick={() => void choose()}>
+      {!opening && state.kind !== "confirm" && (
+        <div className="welcome-import-row">
+          <p>Have you used Otto&apos;s Library before? You can go on with a study record you saved as a zip.</p>
+          <button ref={opener} type="button" className="quiet" disabled={pending} onClick={() => void choose()}>
             <FolderOpen {...ICON} size={16} aria-hidden="true" />
             {state.kind === "choosing" ? "Checking…" : "Open a saved record…"}
           </button>
-        )}
-      </div>
+        </div>
+      )}
       {state.kind === "confirm" && (
-        <div className="welcome-import-confirm" role="alertdialog" aria-labelledby="welcome-import-text">
+        <div className="welcome-import-confirm" role="group" aria-labelledby="welcome-import-text" onKeyDown={(e) => {
+          if (e.key === "Escape") cancel();
+        }}>
           <p id="welcome-import-text">{welcomeImportText(state.offer)}</p>
-          <div className="welcome-import-buttons">
+          <div className="action-row">
+            <button type="button" className="quiet" autoFocus onClick={cancel}>
+              Cancel
+            </button>
             <button type="button" className="primary" onClick={() => void use()}>
               Use this record
-            </button>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                void window.otto.cancelStudyRecordImport();
-                setState({ kind: "idle" });
-              }}
-            >
-              Cancel
             </button>
           </div>
         </div>
@@ -68,7 +71,7 @@ export function WelcomeImport() {
           </p>
         )}
         {state.kind === "replacing" && <p className="welcome-import-note">Opening the record. Do not close the app.</p>}
-        {state.kind === "restarting" && <p className="welcome-import-note">The record is in place. The app is restarting on it…</p>}
+        {state.kind === "restarting" && <p className="welcome-import-note">The app is restarting with your study record…</p>}
         {state.kind === "failed" && <p className="welcome-import-problem">{state.reason}</p>}
       </div>
     </section>

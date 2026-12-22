@@ -63,14 +63,18 @@ function UpdateProgress({ view }: { view: UpdateView }) {
         <span className="update-meter" aria-hidden="true">
           <span style={{ width: `${percent}%` }} />
         </span>
-        <p>Downloading version {view.version}: {percent}%</p>
+        <p>Downloading… {percent}%</p>
       </div>
     );
   }
   if (view.phase === "installing") {
     return (
       <div className="update-progress" role="status">
-        <p>Taking a backup of your study record, then the app closes and the update installs…</p>
+        {/* The window has no button now, so the turning mark is what shows that the work goes on. */}
+        <p className="update-working">
+          <span className="work-spinner" aria-hidden="true" />
+          Backing up your study record. The app will close to install the update, then reopen.
+        </p>
       </div>
     );
   }
@@ -90,32 +94,33 @@ function UpdateNotes({ notes }: { notes: string | null }) {
 
 /** The window the Update button opens: the version, what is new, what happens on Update now, and the choice. */
 export function UpdateWindow({ view, onClose }: { view: UpdateView; onClose: () => void }) {
-  const busy = view.phase === "installing" || (view.phase === "downloading" && view.problem === null);
-  const pressed = view.phase === "installing";
-  const downloaded = view.phase === "ready" || view.phase === "installing";
+  const installing = view.phase === "installing";
+  const downloading = view.phase === "downloading";
+  const ready = view.phase === "ready";
   return (
-    <SettingsWindow title={`Update to version ${view.version}`} size="small" onClose={pressed ? () => undefined : onClose}>
+    <SettingsWindow title={`${installing || downloading ? "Updating" : "Update"} to version ${view.version}`} size="small" onClose={installing ? null : onClose}>
       <div className="update-window">
-        <p className="update-lead">
-          You have version {view.current}. {downloaded ? `Version ${view.version} is downloaded and ready to install.` : `Version ${view.version} is out.`}
-        </p>
-        <UpdateNotes notes={view.notes} />
-        <p className="update-how">
-          {downloaded ? "Update now" : "Update now downloads it, then"} takes a backup of your study record and closes the app. Windows shows the installer&apos;s progress, and the app
-          opens again by itself when it is done.
-        </p>
-        {view.auto && (view.phase === "ready" || view.phase === "available") && <p className="update-later">If you wait, the update installs the next time you open the app.</p>}
+        <p className="update-lead">You have version {view.current}.{ready && !view.problem && " The update is ready to install."}</p>
+        {view.problem && <p className="update-problem" role="alert">{view.problem}</p>}
         <UpdateProgress view={view} />
-        {view.problem !== null && <p className="update-problem">{view.problem}</p>}
-        <div className="update-buttons">
-          <button type="button" className="quiet" disabled={pressed} onClick={onClose}>
-            Not now
-          </button>
-          {/* Updating closes the app, so a settings change not applied is asked about first. */}
-          <button type="button" className="primary" disabled={busy} onClick={() => beforeClosingTheApp(() => void window.otto.installUpdate())}>
-            {view.phase === "downloading" ? "Downloading…" : view.phase === "installing" ? "Installing…" : "Update now"}
-          </button>
-        </div>
+        {!installing && (
+          <p>{ready ? "After a backup of your study record" : "After the download and a backup of your study record"}, the app will close to install the update, then reopen.</p>
+        )}
+        {view.auto && !installing && !downloading && !view.problem && <p>If you wait, the update installs the next time you open the app.</p>}
+        <UpdateNotes notes={view.notes} />
+        {!installing && (
+          <div className="update-buttons">
+            <button type="button" className="quiet" onClick={onClose}>
+              {downloading ? "Hide progress" : "Not now"}
+            </button>
+            {/* Once requested, hiding progress does not interrupt the installation. */}
+            {!downloading && (
+              <button type="button" className="primary" onClick={() => beforeClosingTheApp(() => void window.otto.installUpdate())}>
+                {view.problem ? "Try again" : "Update now"}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </SettingsWindow>
   );
@@ -136,21 +141,16 @@ export function UpdateStartScreen({ view }: { view: UpdateView }) {
   return (
     <main className="first-run update-start">
       <section className="first-run-card glass" aria-labelledby="update-start-title">
-        <h1 id="update-start-title">Updating to version {view.version}</h1>
-        <p className="lead">
-          A newer version of Otto&apos;s Library is out, and automatic updates are on. The app installs it now, after a backup of your study record, and then opens again by itself.
-        </p>
+        <h1 id="update-start-title">{failed ? "Could not update" : "Updating"} to version {view.version}</h1>
+        {!failed && view.phase !== "installing" && (
+          <p>Automatic updates are on. After a backup of your study record, Otto’s Library will install the update and reopen.</p>
+        )}
         <UpdateProgress view={view} />
-        {failed && <p className="update-problem">{view.problem}</p>}
+        {failed && <p className="update-problem" role="alert">{view.problem}</p>}
         <UpdateNotes notes={view.notes} />
         {opening && <p role="status">Opening the app…</p>}
         {view.phase !== "installing" && !opening && (
           <div className="button-row">
-            {failed && (
-              <button type="button" className="primary" onClick={() => void window.otto.installUpdate()}>
-                Try again
-              </button>
-            )}
             <button
               type="button"
               className="quiet"
@@ -161,6 +161,11 @@ export function UpdateStartScreen({ view }: { view: UpdateView }) {
             >
               Open without updating
             </button>
+            {failed && (
+              <button type="button" className="primary" onClick={() => void window.otto.installUpdate()}>
+                Try again
+              </button>
+            )}
           </div>
         )}
       </section>

@@ -33,7 +33,9 @@ export function ReviewScreen({ onOpenGoals }: Props) {
 
 function Opening({ failed, retry }: { failed: boolean; retry: () => void }) {
   return failed ? <PageMessage title="Today's reviews couldn't be opened.">
-    <button type="button" className="quiet" onClick={retry}>Try again</button>
+    <p className="button-row">
+      <button type="button" className="quiet" onClick={retry}>Try again</button>
+    </p>
   </PageMessage> : <p className="muted">Opening Review…</p>;
 }
 
@@ -158,13 +160,14 @@ function Sitting({ id, finished }: { id: number; finished: boolean }) {
         return null;
       case "writing":
         return (
-          <PageMessage title="Getting your questions ready">
-            <p className="learn-spinner writing-line">
+          <PageMessage title={`Writing question ${Math.min(view.done + 1, view.total)} of ${view.total}`}>
+            <p className="learn-spinner">
               <span className="spinner" aria-hidden="true" />
-              Writing question {Math.min(view.done + 1, view.total)} of {view.total}
+              A question usually takes about a minute.
             </p>
-            <p>A question usually takes about a minute.</p>
-            <button type="button" className="quiet" disabled={busy} onClick={() => void run(() => window.otto.finishQuizForNow(id))}>Finish for now</button>
+            <p className="button-row">
+              <button type="button" className="quiet" disabled={busy} onClick={() => void run(() => window.otto.finishQuizForNow(id))}>Finish for now</button>
+            </p>
           </PageMessage>
         );
       case "quiz":

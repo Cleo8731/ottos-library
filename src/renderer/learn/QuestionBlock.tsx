@@ -27,6 +27,8 @@ interface Props {
   response: SavedAnswer | undefined;
   onAnswer: (answer: SavedAnswer) => void;
   index: CiteIndex;
+  /** Whether the line that says how the answer went is shown. Review's answers have it in the heading over them. */
+  showVerdict?: boolean;
   /** This question's place among the lesson's questions, for its label ("Question 2 of 3"). */
   number?: number;
   total?: number;
@@ -37,7 +39,7 @@ interface Props {
   name?: string | undefined;
 }
 
-export function QuestionBlockView({ question, response, onAnswer, index, number, total, name }: Props) {
+export function QuestionBlockView({ question, response, onAnswer, index, number, total, name, showVerdict = true }: Props) {
   const tries = response === undefined ? [] : triesOf(response);
   const open = !isSettled(question, response);
   const last = tries.at(-1);
@@ -65,10 +67,10 @@ export function QuestionBlockView({ question, response, onAnswer, index, number,
       {body.format === "match" && <MatchAnswer body={body} response={last} />}
       {graded !== undefined && last !== undefined && (
         <div className="question-after">
-          <Verdict correct={graded.correct} idk={graded.idk} onTry={tries.length} />
+          {showVerdict && <Verdict correct={graded.correct} idk={graded.idk} onTry={tries.length} />}
           {body.format === "pick" && graded.correct && <PickFeedback body={body} />}
           {body.format === "order" && <OrderFeedback body={body} correct={graded.correct} idk={graded.idk} />}
-          {body.format === "match" && !graded.idk && <LessonMarkdown text={graded.correct ? withoutVerdict(body.feedback.right) : body.feedback.wrong} />}
+          {body.format === "match" && !graded.idk && (graded.correct ? <RightFeedback text={body.feedback.right} /> : <LessonMarkdown text={body.feedback.wrong} />)}
           {explained && (
             <div className="explanation">
               <LessonMarkdown text={question.explanation} />
@@ -98,7 +100,7 @@ function Verdict({ correct, idk, onTry }: { correct: boolean; idk: boolean; onTr
   const right = onTry > 1 ? `Right, on your ${TRY_WORDS[onTry - 1] ?? `${onTry}th`} try.` : "Right.";
   return (
     <p className="verdict" role="status">
-      {correct ? right : idk ? "No problem. Here is the answer." : "Not quite."}
+      {correct ? right : idk ? "Here is the answer." : "Not quite."}
     </p>
   );
 }
@@ -213,7 +215,12 @@ function PickForm({ question, body, tries, seen, several, open, onTry, name }: F
 /** Under a right pick: the key's feedback, what decides it. A miss shows the explanation instead, and the key is marked in place. */
 function PickFeedback({ body }: { body: Body<"pick"> }) {
   const key = body.options.find((o) => o.right);
-  return key === undefined ? null : <LessonMarkdown text={withoutVerdict(key.feedback)} />;
+  return key === undefined ? null : <RightFeedback text={key.feedback} />;
+}
+
+/** Some saved answers have just the same verdict as the line above them. */
+function RightFeedback({ text }: { text: string }) {
+  return /^right[.!]?$/i.test(text.trim()) ? null : <LessonMarkdown text={withoutVerdict(text)} />;
 }
 
 // ---- Choose all that apply ---------------------------------------------------------------
@@ -317,7 +324,7 @@ function OrderFeedback({ body, correct, idk }: { body: Body<"order">; correct: b
   const text = (id: string): string => body.pieces.find((p) => p.id === id)?.text ?? id;
   return (
     <>
-      {!idk && <LessonMarkdown text={correct ? withoutVerdict(body.feedback.right) : body.feedback.wrong} />}
+      {!idk && (correct ? <RightFeedback text={body.feedback.right} /> : <LessonMarkdown text={body.feedback.wrong} />)}
       {!correct && (
         <div className="right-order">
           <p className="the-answer">The right order:</p>

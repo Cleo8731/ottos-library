@@ -47,7 +47,7 @@ function CourseReviewCard({ course: c, day, button, extras }: { course: Course; 
     {/* What the course is in sits under its name; the time and the button sit at the card's foot, so a row's buttons line up. */}
     {(c.writing > 0 || c.failure || state || allowance) && <div className="review-course-state">
       <Writing choice={c} />
-      {c.failure && <span className="review-failed"><TriangleAlert size={15} aria-hidden="true" /> Couldn't be written<Count n={c.failure.ids.length} /></span>}
+      {c.failure && <span className="review-failed"><TriangleAlert size={15} aria-hidden="true" />Couldn't be written<Count n={c.failure.ids.length} /></span>}
       {state && <span>{state}</span>}
       {allowance && <span>Starting this review will use some of your remaining allowance.</span>}
     </div>}

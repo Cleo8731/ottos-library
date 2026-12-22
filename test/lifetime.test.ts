@@ -348,11 +348,14 @@ test("the page draws each section as a heading over its tray, the cards one numb
     call(db, "teacher", "claude-opus-5-5", "2026-12-12", 125, { input: 1_500_000, output: 4000 });
     db.prepare("INSERT INTO note_search (id, subject, title, terms, body) VALUES ('n1', 'a', 'One', '', 'words'), ('n2', 'a', 'Two', '', 'words')").run();
     const view = lifetimeView(db, () => new Date("2026-12-14T15:00:00.000Z"));
-    const mod = await r.load<{ Stats: ComponentType<{ view: LifetimeView }>; count(n: number): string; duration(s: number): string }>("src/renderer/lifetime/LifetimeScreen.tsx");
+    const mod = await r.load<{ LifetimeScreen: ComponentType; Stats: ComponentType<{ view: LifetimeView }>; count(n: number): string; duration(s: number): string }>("src/renderer/lifetime/LifetimeScreen.tsx");
+    assert.match(r.html(createElement(mod.LifetimeScreen)), /role="status">Opening Stats/);
     assert.deepEqual([mod.count(1284), mod.count(3_400_000), mod.duration(0), mod.duration(20), mod.duration(2700), mod.duration(12_000), mod.duration(190_800)], ["1,284", "3.4 million", "0 min", "Under 1 min", "45 min", "3 h 20 min", "2 days 5 h"]);
     const html = r.html(createElement(mod.Stats, { view }));
     for (const title of ["Study activity", "Learn", "Review", "Practice", "Library", "App use", "Models"]) assert.match(html, new RegExp(`<h2 class="tray-head">${title}`));
     assert.match(html, /<button type="button" aria-pressed="true">All activity<\/button>/, "the day's lesson time gives the calendar a day, so it is drawn with its views");
+    assert.match(html, /All activity.*All activity, all time.*Time studying/s);
+    assert.doesNotMatch(r.html(createElement(mod.Stats, { view: { ...view, calendar: [] } })), /All activity, all time/);
     assert.match(html, /<button type="button" aria-pressed="false">Library<\/button>/, "reading notes has a view of its own");
     assert.match(html, /<span class="stat-figure">0 min<\/span><span class="stat-label">Reading notes<\/span>/);
     const key = [...html.matchAll(/<span class="cal-key-item"><i [^>]*><\/i>([^<]*)<\/span>/g)].map((m) => m[1]);

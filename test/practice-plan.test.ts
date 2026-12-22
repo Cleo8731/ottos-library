@@ -88,8 +88,8 @@ test("migration 22 makes the Practice tables on a new database and on a migratio
   }
 });
 
-test("Practice planning is a Settings row in a new Practice group: Fable 5.2 at high effort, with the course planner's two hours", () => {
-  assert.deepEqual({ model: JOBS.practice_planner.model, effort: JOBS.practice_planner.effort, timeoutMs: JOBS.practice_planner.timeoutMs }, { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 });
+test("Practice planning is a Settings row in a new Practice group: Opus at high effort, with the course planner's two hours", () => {
+  assert.deepEqual({ model: JOBS.practice_planner.model, effort: JOBS.practice_planner.effort, timeoutMs: JOBS.practice_planner.timeoutMs }, { model: "claude-opus-5-5", effort: "high", timeoutMs: 7_200_000 });
   assert.equal(JOBS.practice_planner.timeoutMs, JOBS.course_planner.timeoutMs);
   assert.ok((SETTINGS_JOBS as readonly string[]).includes("practice_planner"));
   assert.equal(groupOfJob("practice_planner"), "practice");
@@ -98,7 +98,7 @@ test("Practice planning is a Settings row in a new Practice group: Fable 5.2 at 
   const study = tempStudy();
   try {
     const row = settingsView(study.db).find((j) => j.job === "practice_planner");
-    assert.deepEqual([row?.group, row?.model, row?.effort], ["practice", "claude-fable-5-2", "high"]);
+    assert.deepEqual([row?.group, row?.model, row?.effort], ["practice", "claude-opus-5-5", "high"]);
   } finally {
     study.dispose();
   }
@@ -211,7 +211,7 @@ test("a bad answer goes back to the planner once, inside the same call; one refu
     const plan = getPlan(bad.f.study.db, "cd");
     assert.equal(plan?.status, "failed");
     assert.match(plan?.note ?? "", /did not pass the app's checks, even after a rewrite/);
-    assert.match(plan?.note ?? "", /Press Try again/);
+    assert.match(plan?.note ?? "", /^The Practice plan did not work out\./);
     assert.equal(subjectView(bad).stage, "failed");
     assert.equal(bad.calls.length, 1, "it is not started again by itself");
     assert.equal(count(bad, "practice_entries"), 0);
@@ -492,14 +492,14 @@ test("the code box is allowed only for a subject with a checking container, or o
   }
 });
 
-test("a plan or a section that was running when the app closed is shown as stopped, with its button", async () => {
+test("a plan or a section that was running when the app closed is shown as stopped", async () => {
   const r = await practiceRig();
   try {
     r.f.study.db.prepare("INSERT INTO practice_plans (subject_code, status, started_at) VALUES ('cd', 'planning', '2026-11-24T20:00:00Z')").run();
     r.f.study.db.prepare("INSERT INTO practice_sections (subject_code, section, status, updated_at) VALUES ('cd', 'Basics', 'planning', '2026-11-24T20:00:00Z')").run();
     r.planner.start();
     await r.planner.idle();
-    assert.match(getPlan(r.f.study.db, "cd")?.note ?? "", /app was closed.*Try again/);
+    assert.match(getPlan(r.f.study.db, "cd")?.note ?? "", /app was closed.*so it stopped\.$/);
     assert.equal(getPlan(r.f.study.db, "cd")?.status, "failed");
     assert.equal(sectionRun(r.f.study.db, "cd", "Basics")?.status, "failed");
     assert.equal(r.calls.length, 0, "nothing is started again by itself");
@@ -719,7 +719,7 @@ test("a section's call that fails or is refused twice loses only that section, w
     startConcept(r, "cd-03");
     await approved(r);
     assert.equal(sectionRun(r.f.study.db, "cd", "Basics")?.status, "failed");
-    assert.match(sectionRun(r.f.study.db, "cd", "Basics")?.note ?? "", /Plan it now/);
+    assert.match(sectionRun(r.f.study.db, "cd", "Basics")?.note ?? "", /^Planning these ladders did not work out/);
     assert.equal(sectionRun(r.f.study.db, "cd", "Patterns")?.status, "planned");
     const view = subjectView(r);
     assert.deepEqual(view.sections.map((s) => [s.section, s.status, s.entries[0]?.rungs === null]), [["Basics", "failed", true], ["Patterns", "planned", false]]);
@@ -831,7 +831,7 @@ test("ladder planning is a model setting of its own: the section calls run on it
   }
 });
 
-test("a replan that fails names the button that was pressed", async () => {
+test("a replan that fails keeps the ladders the section has", async () => {
   let fail = false;
   const r = await practiceRig({ step2: (_s, _n, prompt) => (fail ? "error" : goodStep2([...prompt.matchAll(/^- ([a-z0-9-]+): .* \(a skill\)$/gm)].map((m) => m[1] as string))) });
   try {
@@ -841,9 +841,8 @@ test("a replan that fails names the button that was pressed", async () => {
     fail = true;
     r.planner.planSection("cd", "Basics", "all");
     await r.planner.idle();
-    const note = sectionRun(r.f.study.db, "cd", "Basics")?.note ?? "";
-    assert.match(note, /Plan this section again/);
-    assert.ok(!/Plan it now/.test(note), "the section has every ladder, so Plan it now is not there to press");
+    assert.match(sectionRun(r.f.study.db, "cd", "Basics")?.note ?? "", /^Planning these ladders did not work out/);
+    assert.ok(subjectView(r).sections.find((s) => s.section === "Basics")?.entries.every((e) => (e.rungs?.length ?? 0) > 0));
   } finally {
     r.dispose();
   }

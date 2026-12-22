@@ -14,6 +14,7 @@
 // draws it after the note is saved (figures/figures.ts). Code checks that the marks and the
 // requests match one to one.
 import * as z from "zod/v4";
+import type { AppTool } from "../calls/app-tools.ts";
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import { defineShape, prose } from "../calls/output-shape.ts";
 import type { AuthorTag } from "../calls/author.ts";
@@ -357,9 +358,10 @@ export interface WriterInput {
   depthReason: string;
   /** Other courses holding this note when writing begins, without their passages or source choices. */
   otherCourses?: readonly CourseRequirement[];
-  /** Notes to study first, with a summary of each so the writer builds on them. */
-  prerequisites: { id: string; title: string; summary: string }[];
-  kindOf: { id: string; title: string } | null;
+  /** Notes to study first, each with its whole text: what the learner has read, down to its example, letters and code. */
+  prerequisites: { id: string; title: string; text: string }[];
+  /** The more general note this one is a kind of, with its whole text. */
+  kindOf: { id: string; title: string; text: string } | null;
   /** The planned passages, shown with the text around them. */
   passages: { source: string; short: string; about: string; text: string }[];
   /** What this note must deliberately set up for a later concept (M28.3). */
@@ -409,6 +411,8 @@ A source can be loose or wrong, a file of the user's too, or speak only of its o
 
 Stands on its own. The reader knows the prerequisites listed in the request and nothing else of the course: explain any other term or symbol in a few plain words where it first comes, even when you link it. Give one letter or name one meaning. Never write "the slides", "the handout", "the textbook" or "the course" in the note: state the point, and the anchor shows where it comes from. When the request says what the note must take up from an earlier note or set up for a later one, do that in the note's own words, and never copy the line. Code runs as it is written, and what the note says about the code is what the code shown does.
 
+Builds on earlier notes. The learner has read the prerequisites, and the request gives each in full, as the learner has it. Keep to their words, letters and conventions (what a letter stands for, whether a count starts at 0 or 1, whether a height counts nodes or edges), or say in a few words where this note differs. Do not teach them again: recall what this note needs in a line, with a link. Spend the example on what is new here: work a case that none of them works, above all one they leave open. Carry on one of their examples only when it shows the new step more plainly, and then say so and start where it ended. What you take from another note is restated in a sentence before the example uses it (how a split places the elements and where equal values go, which vectors were found and by what method), so that the learner can follow every step on this page. Open any other note you link to or take something from with read_note.
+
 Figures. Figures are optional. Ask for a figure where it comes naturally in explaining the idea or its example, especially where someone learning the idea would expect to see one. Leave it out if it would only dress up the page. You do not draw a figure: a figure writer draws it afterwards, from your request and your note. Where a figure goes, write a line of its own, with a blank line before and after it: ![what the figure shows](figure:f1). The words between the square brackets say in a few words what the figure shows, with the names, values and notation that help a reader see what it shows: square brackets in pairs may stand in them, as in ![The array [2, 3, 6] with its middle value marked](figure:f1); write a square bracket that has no partner as \\[ or \\]. Number the figures f1, f2 in order. For each figure's line, give one entry in figures: what the learner should notice in the figure (notice), which claims of the note it shows (claims) or which part of the example (say so in notice), and the note's own names and values that it must use exactly (details). The note must read whole without its figures: say in words everything the learner needs, and do not point to a figure in the sentences around it. A figure's line has no anchor.
 
 Explaining beyond the sources. A good note teaches: it may explain, connect ideas and give examples that go beyond what the sources say, in your own words, as a good teacher does. Add only what helps the learner understand or use this one idea; leave out asides and side topics. It must not be misleading or wrong in a way that would hurt the learner's understanding. A sentence with no anchor is your own addition, and it needs no mark.
@@ -439,7 +443,12 @@ function judgesFiles(input: WriterInput): boolean {
   return input.ownPages.length > 0 || input.leftOut.length > 0 || input.chosen.length > 0;
 }
 
+/** A note's text inside the request, set apart from the request's own words. */
+const quoted = (text: string): string => text.trim().replace(/^/gm, "  > ");
+
 function entryLines(input: WriterInput): string[] {
+  /** Whether a note's text stands among the prerequisites already, so the request gives it once. */
+  const textGiven = (id: string): boolean => input.prerequisites.some((p) => p.id === id);
   // A note other courses already hold is no one course's: naming one course here pulls the note towards its language and examples.
   const holders = [input.subjectName, ...(input.otherCourses ?? []).map((c) => c.subjectName)];
   const opening = holders.length > 1 ? `Write the note ${input.noteId}, "${input.title}", which the courses ${holders.join(" and ")} hold.` : `Write the note ${input.noteId}, "${input.title}", in the ${input.subjectName} course.`;
@@ -460,10 +469,13 @@ function entryLines(input: WriterInput): string[] {
   if (input.splitFrom !== undefined && input.splitFrom !== null) lines.push(...splitLines(input.splitFrom));
   if (input.prerequisites.length === 0) lines.push("Prerequisites: none.");
   else {
-    lines.push("Prerequisites (give their ids in prerequisites, and build on them without repeating them):");
-    for (const p of input.prerequisites) lines.push(`- ${p.id} ${p.title}: ${p.summary}`);
+    lines.push("Prerequisites, each with its whole text (give their ids in prerequisites, and build on them without repeating them):");
+    for (const p of input.prerequisites) lines.push(`- ${p.id} "${p.title}":`, quoted(p.text));
   }
-  if (input.kindOf !== null) lines.push(`This is a kind of: ${input.kindOf.id} ${input.kindOf.title} (give it as kindOf).`);
+  if (input.kindOf !== null) {
+    lines.push(`This is a kind of: ${input.kindOf.id} "${input.kindOf.title}" (give it as kindOf).`);
+    if (!textGiven(input.kindOf.id)) lines.push("  That note's text:", quoted(input.kindOf.text));
+  }
   lines.push("");
   if (input.passages.length > 0) {
     lines.push("Passages the plan says to write from (read them; they are saved text you may quote):");
@@ -482,7 +494,10 @@ function entryLines(input: WriterInput): string[] {
   }
   if (input.buildsOn.length > 0) {
     lines.push("This note builds on a detail an earlier note set up. Refer back to it in the same terms:");
-    for (const b of input.buildsOn) lines.push(`- from ${b.earlierId} "${b.earlierTitle}": ${b.detail}`, "  That note's text:", b.text.replace(/^/gm, "  > "));
+    for (const b of input.buildsOn) {
+      lines.push(`- from ${b.earlierId} "${b.earlierTitle}": ${b.detail}`);
+      if (!textGiven(b.earlierId) && b.earlierId !== input.kindOf?.id) lines.push("  That note's text:", quoted(b.text));
+    }
     lines.push("");
   }
   const { course, gap } = splitByRole(input.ownPages);
@@ -524,7 +539,7 @@ function splitLines(from: NonNullable<WriterInput["splitFrom"]>): string[] {
     `This general note is split out of the note ${from.id} "${from.title}", which was written for the ${from.course} course and mixes the general idea with that course's specifics. Write the general idea only: what it is, a general example (not one from ${from.course}) and its traps in general. Leave out what is only about ${from.course}. Do not list ${from.id} as a prerequisite or link to it as the idea's source: the app trims ${from.id} afterwards and makes it build on this note.`,
     "Write from the older note below and the quotes its claims rest on (their sources are saved: you may quote them again, copied character for character). Use the web for what they leave out.",
     `The older note's text (${from.id}):`,
-    from.text.replace(/^/gm, "  > "),
+    quoted(from.text),
   ];
   if (from.quotes.length > 0) lines.push("Quotes its claims rest on:", ...from.quotes.map((q) => `- ${q.source} "${q.short}": ${q.quote}`));
   lines.push("");
@@ -539,6 +554,8 @@ export interface WriterDeps {
   call: CallDeps;
   sources: SourceStore;
   page?: PageDeps;
+  /** The read-only tool that returns a Library note in full (library-index.ts). */
+  readNote?: AppTool;
 }
 
 /** Runs the writer for one note. The check context fixes what code verifies; a result is a note that passed every code check. */
@@ -549,7 +566,10 @@ export async function runWriter(deps: WriterDeps, input: WriterInput, ctx: Write
     prompt: writerPrompt(input),
     shape: writerShape(ctx),
     webSearch: true,
-    tools: sourceTools({ store: deps.sources, subject: ctx.subjectCode ?? ctx.noteId.slice(0, ctx.noteId.indexOf("-")), db: deps.call.db, reader: "writer", ...(deps.page === undefined ? {} : { page: deps.page }) }),
+    tools: [
+      ...sourceTools({ store: deps.sources, subject: ctx.subjectCode ?? ctx.noteId.slice(0, ctx.noteId.indexOf("-")), db: deps.call.db, reader: "writer", ...(deps.page === undefined ? {} : { page: deps.page }) }),
+      ...(deps.readNote === undefined ? [] : [deps.readNote]),
+    ],
   });
   return result as CallResult<WrittenNote>;
 }

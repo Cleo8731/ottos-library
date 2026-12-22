@@ -96,9 +96,26 @@ test("after the yes, notes are written in teaching order and committed with thei
     assert.ok(prompt);
     assert.match(prompt, /builds on a detail an earlier note set up/);
     assert.match(prompt, /the halving of a sorted range, written as lo and hi/);
-    assert.match(prompt, /cd-01 Binary search/);
+    assert.match(prompt, /- cd-01 "Binary search":/);
+    // It has the first note as the learner has it, its example and traps too, and only once though the plan names it twice.
+    const read = (f.notes.read("cd-01")?.body ?? "").replace(/⟦c\d+⟧/g, "").trim().split("\n").filter((l) => l !== "");
+    for (const line of read) assert.ok(prompt.includes(`  > ${line}`), `the writer reads "${line.slice(0, 60)}"`);
+    assert.equal(prompt.split(`  > ${read.at(-1)}`).length, 2);
     const first = f.model.seen.map((s) => s.prompt).find((p) => p.includes("Write the note cd-01"));
     assert.match(first ?? "", /deliberately set up details/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("the note writer can open another note of the Library while it writes", async () => {
+  const f = await fixture({ writerReads: (noteId) => (noteId === "cd-02" ? ["cd-01"] : []) });
+  try {
+    await planned(f);
+    f.librarian.approve("cd");
+    await f.librarian.idle();
+    assert.match(f.noteReads[0] ?? "", /^cd-01: /);
+    assert.match(f.noteReads[0] ?? "", /\*\*Traps\.\*\*/);
   } finally {
     f.dispose();
   }
@@ -325,7 +342,7 @@ test("work that was in flight when the app closed goes back in the queue and is 
   }
 });
 
-test("a plan that was being made when the app closed is shown as stopped, with the button to press, and is not started again by itself", async () => {
+test("a plan that was being made when the app closed is shown as stopped, and is not started again by itself", async () => {
   const f = await fixture();
   try {
     await planned(f);
@@ -341,11 +358,11 @@ test("a plan that was being made when the app closed is shown as stopped, with t
     await reopened.idle();
     assert.deepEqual(f.calls, [], "nothing was started again by itself");
     assert.equal(subject(f, "sd").stage, "failed");
-    assert.match(subject(f, "sd").note ?? "", /app was closed.*Press Plan again/);
+    assert.match(subject(f, "sd").note ?? "", /app was closed.*so it stopped\.$/);
     assert.equal(moreRows(f.study.db)[0]?.status, "failed");
-    assert.match(moreRows(f.study.db)[0]?.note ?? "", /app was closed.*Press Plan again/);
+    assert.match(moreRows(f.study.db)[0]?.note ?? "", /app was closed.*so it stopped\.$/);
     assert.equal(refineRows(f.study.db)[0]?.status, "failed");
-    assert.match(refineRows(f.study.db)[0]?.note ?? "", /app was closed.*Press Try again/);
+    assert.match(refineRows(f.study.db)[0]?.note ?? "", /app was closed.*so it stopped\.$/);
     // The user presses Plan again, and the plan is made.
     reopened.planAgain("sd");
     await reopened.idle();
@@ -363,7 +380,7 @@ test("a plan that meets a usage limit is shown as failed with the reset time and
     const sd = subject(f, "sd");
     assert.equal(sd.stage, "failed");
     assert.match(sd.note ?? "", /usage limit/);
-    assert.match(sd.note ?? "", /Press Plan again after the reset time/);
+    assert.match(sd.note ?? "", /usage limit\. It resets at .*\.$/);
     assert.equal(getPause(f.study.db)?.why, "usage_limit");
     // After the reset the Librarian wakes, but the plan stays as it was until the user presses Plan again.
     after(f, "2026-11-25T01:05:00.000Z");

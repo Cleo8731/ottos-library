@@ -1,7 +1,7 @@
-/* ---- What a citation opens (EvidencePanel.tsx) ----
+/* ---- What a citation opens, in a lesson (EvidencePanel.tsx) and in a note (library/ClaimPanel.tsx) ----
    A pop-up in the top layer, placed by the script against its mark. Its head (the source's name and Close) stays put and its body
    scrolls in a lane of its own (styles.css). The source's words are study text in the reading face, set in a box that parts them
-   from the panel's own words; the quoted ones are marked as the Library's claim panel marks them. */
+   from the panel's own words, and the quoted ones are marked. */
 
 .evidence-panel {
   position: fixed;
@@ -185,8 +185,8 @@
   font-style: normal;
 }
 
-/* The panel's own size wherever the passage stands, the claim panel's larger text too (the link rule at the end of this file
-   would otherwise give it the size around it). */
+/* The panel's own size wherever the passage stands (the link rule at the end of this file would otherwise give it the size around
+   it). */
 .source-passage > .passage-more.link-button {
   font-size: var(--fs-2);
 }
@@ -245,7 +245,7 @@
 }
 
 /* A name that opens something, and More context: words in the link look (styles.css), with no button box around them. */
-:is(.evidence-panel, .lesson-sources, .claim-panel) .link-button {
+:is(.evidence-panel, .lesson-sources) .link-button {
   padding: 0;
   border: 0;
   background: none;

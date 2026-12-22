@@ -1,7 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
-import type { SignInView } from "../src/shared/sign-in.ts";
+import { SIGN_IN_CANCELLED, type SignInView } from "../src/shared/sign-in.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
 // What the user sees on the git setup screen, in Home's sign-in card and in Settings, for each state.
@@ -32,9 +32,21 @@ const none = (): void => undefined;
 const view = (change: Partial<SignInView> = {}): SignInView => ({ status: "signed_out", reason: "Claude isn't signed in.", run: "idle", url: null, notice: null, ...change });
 const controls = (v: SignInView) => createElement(SignInControls, { view: v, onStart: none, onSendCode: none, onCancel: none });
 
+test("Welcome protects an unfinished goal, a course typed and not added and an open import, and requires no goal", async () => {
+  const { firstRunGate } = await r.load<typeof import("../src/renderer/firstrun/FirstRun.tsx")>("src/renderer/firstrun/FirstRun.tsx");
+  const ready = { importPending: false, tooLong: null, unnamed: -1, count: 1, courseTyped: false };
+  assert.equal(firstRunGate(ready), null);
+  assert.match(firstRunGate({ ...ready, count: 0 })!, /at least one course/);
+  assert.match(firstRunGate({ ...ready, courseTyped: true })!, /course you typed/);
+  assert.match(firstRunGate({ ...ready, count: 0, courseTyped: true })!, /course you typed/, "the typed name comes before the count");
+  assert.match(firstRunGate({ ...ready, unnamed: 1 })!, /Goal 2 needs a name/);
+  assert.match(firstRunGate({ ...ready, importPending: true })!, /study record/);
+  assert.equal(firstRunGate({ ...ready, tooLong: "Too long." }), "Too long.");
+});
+
 test("the git screen says what git is for, offers Install Git, warns that Windows may ask, links to the manual install, and has no Check again", () => {
   const html = r.html(createElement(GitSetupView, { installing: false, problem: null, restarting: false, onInstall: none }));
-  for (const text of ["Git", "undo a change", "Install Git", "Windows may ask for your permission", "https://gitforwindows.org/", "The app notices when Git is installed and goes on by itself"]) assert.ok(html.includes(text), text);
+  for (const text of ["Git", "undo a change", "Install Git", "Windows may ask for your permission", "https://gitforwindows.org/", "restarts automatically once Git is installed"]) assert.ok(html.includes(text), text);
   assert.ok(!html.includes("Check again"), "the screen looks for git by itself");
   assert.ok(!html.includes("role=\"alert\""));
 });
@@ -51,6 +63,7 @@ test("while the install runs its button says so and is off; a failure shows unde
 test("when git was found the screen says the app is restarting", () => {
   const html = r.html(createElement(GitSetupView, { installing: false, problem: null, restarting: true, onInstall: none }));
   assert.ok(html.includes("Restarting the app"));
+  assert.doesNotMatch(html, /Install Git|needs Git/);
 });
 
 test("signed out: Home's card says why it matters and has the Sign in to Claude button", () => {
@@ -80,9 +93,40 @@ test("while the program waits: the card stays, with the waiting line, the page's
   assert.ok(!r.html(controls(view({ run: "waiting" }))).includes("https://claude.ai"));
 });
 
-test("a sign-in that ended badly shows what happened under the button", () => {
-  const html = r.html(controls(view({ notice: { ok: false, text: "Sign-in cancelled." } })));
-  assert.ok(html.includes("Sign-in cancelled."));
+test("a code follows the sign-in between pages and is forgotten even if the browser finishes off the page", async () => {
+  const { setSignInCode } = await r.load<{ setSignInCode(code: string): void }>("src/renderer/signin/SignInControls.tsx");
+  let changed: ((next: SignInView) => void) | undefined;
+  const onSignInChanged = (notify: (next: SignInView) => void) => {
+    changed = notify;
+    return () => { changed = undefined; };
+  };
+  const before = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { otto: { onSignInChanged } } });
+  try {
+    const form = () => r.html(controls(view({ run: "waiting" })));
+    setSignInCode("sample");
+    assert.match(form(), /value="sample"/);
+    changed?.(view({ run: "waiting" }));
+    assert.match(form(), /value="sample"/);
+    changed?.(view({ run: "finishing" }));
+    assert.doesNotMatch(form(), /sample/);
+    assert.equal(changed, undefined);
+    setSignInCode("another");
+    setSignInCode("");
+    assert.doesNotMatch(form(), /another/);
+    assert.equal(changed, undefined);
+  } finally {
+    setSignInCode("");
+    if (before) Object.defineProperty(globalThis, "window", before);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("cancelling a sign-in is neutral, while a failed sign-in is a problem", () => {
+  const html = r.html(controls(view({ notice: { ok: false, text: SIGN_IN_CANCELLED } })));
+  assert.ok(html.includes(SIGN_IN_CANCELLED));
+  assert.doesNotMatch(html, /sign-in-notice problem/);
+  assert.match(r.html(controls(view({ notice: { ok: false, text: "Could not sign in." } }))), /sign-in-notice problem/);
   assert.ok(html.includes("Sign in to Claude"));
 });
 
@@ -100,6 +144,8 @@ test("the provider is three named choices; one that cannot run says so in a tag,
   assert.match(html, /<b>ChatGPT<\/b><span class="tag row-state" data-tone="bad">Not signed in<\/span>/);
   assert.match(html, /<b>Gemini<\/b><span class="tag row-state" data-tone="wait">Not installed<\/span>/);
   assert.ok(!/<b>Claude<\/b><span/.test(html), "a provider that can run has no tag");
+  const checking = r.html(createElement(ProviderChoiceView, { value: "codex", states: { ...states, codex: "checking" }, inUse: ["codex"], onPick: none }));
+  assert.match(checking, /<b>ChatGPT<\/b><span class="tag row-state" data-tone="wait">Checking…/);
 });
 
 test("what a tool needs is asked only for a provider a job is set to: a sign-in, an install, or another model", () => {
@@ -108,14 +154,18 @@ test("what a tool needs is asked only for a provider a job is set to: a sign-in,
   assert.equal(asks({ codex: info("signed_out"), gemini: info("not_installed") }, ["claude"]), "", "nothing is asked for a provider no job uses");
   assert.equal(asks({ codex: null, gemini: null }, ["codex", "gemini"]), "", "nothing is asked before a tool has answered");
   const out = asks({ codex: info("signed_out"), gemini: info("not_installed") }, ["codex", "gemini"]);
-  assert.match(out, /Please sign in to Codex: open a terminal and run <code>codex login<\/code>\./);
-  assert.match(out, /through (<!-- -->)?Antigravity(<!-- -->)?, which isn&#x27;t installed on this computer\. Please install it and sign in\./);
+  assert.match(out, /ChatGPT(<!-- -->)?&#x27;s models run through (<!-- -->)?Codex(<!-- -->)?\. Please sign in to it: open a terminal and run <code>codex login<\/code>\./);
+  assert.match(out, /through (<!-- -->)?Antigravity(<!-- -->)?, which isn&#x27;t installed on this computer\. Please install it, then open a terminal and run <code>agy login<\/code>\./);
   assert.equal([...out.matchAll(/>Look again</g)].length, 2);
   // A plan that leaves a model out: the jobs set to it cannot run, which is trouble and not an ask.
   const lacking = asks({ codex: info("ready"), gemini: info("ready", ["Gemini 4 Neon"]) }, ["gemini"]);
   assert.match(lacking, /goal-banner is-trouble/);
   assert.match(lacking, /Your (<!-- -->)?Gemini(<!-- -->)? sign-in doesn&#x27;t offer (<!-- -->)?Gemini 4 Neon/);
   assert.match(lacking, /Please choose another model for it in Models by job\./);
+  // Where the page can lead to those jobs, the banner has a button to them; Settings names it for a table on the same page.
+  assert.ok(!/<button/.test(lacking));
+  const leading = r.html(createElement(ToolAsksView, { tools: { codex: info("ready"), gemini: info("ready", ["Gemini 4 Neon"]) }, inUse: ["gemini"], onLookAgain: none, onOpenModels: none, modelsButton: "Show" }));
+  assert.match(leading, /<button type="button" class="quiet">Show<\/button>/);
 });
 
 test("every page asks for the same sign-ins, and only for a provider a job is set to: Claude's card too", () => {
@@ -127,7 +177,7 @@ test("every page asks for the same sign-ins, and only for a provider a job is se
   const chatgpt = asks(["codex"]);
   assert.ok(!chatgpt.includes("Sign in to Claude"), "no Claude card when no job is set to a Claude model");
   assert.ok(!chatgpt.includes("Claude isn"));
-  assert.match(chatgpt, /Please sign in to Codex: open a terminal and run <code>codex login<\/code>\./);
+  assert.match(chatgpt, /ChatGPT(<!-- -->)?&#x27;s models run through (<!-- -->)?Codex(<!-- -->)?\. Please sign in to it: open a terminal and run <code>codex login<\/code>\./);
   assert.ok(!chatgpt.includes("agy login"), "nor is Gemini's tool, which no job uses");
 
   // Every job on Claude: the card, and neither tool.
@@ -155,4 +205,15 @@ test("Home's first banners are the asks of the providers in use, not a card for 
   assert.ok(attention.includes("<HomeProviderAsks />") && attention.indexOf("<HomeProviderAsks") < attention.indexOf("<GoalDateCards"));
   const home = readFileSync("src/renderer/home/ProviderAsks.tsx", "utf8");
   assert.match(home, /<ProviderAsksView [^>]*inUse=\{providersInUse\(state\)\}/);
+});
+
+test("a backup that failed is Home's last banner, over the boxes, with the last good time only when there was one", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { BackupFailedView } = await r.load<typeof import("../src/renderer/BackupNotice.tsx")>("src/renderer/BackupNotice.tsx");
+  const html = r.html(createElement(BackupFailedView, { lastGoodAt: "2026-12-01T09:00:00.000Z" }));
+  assert.match(html, /The last backup did not work\.<\/b> Your study data is still safe on this computer\. The next backup will try again\./);
+  assert.match(html, /The last good backup was /);
+  assert.doesNotMatch(r.html(createElement(BackupFailedView, { lastGoodAt: null })), /last good backup/);
+  const attention = readFileSync("src/renderer/home/HomeAttention.tsx", "utf8");
+  assert.ok(attention.indexOf("<CourseBanners onOpen") < attention.indexOf("<BackupFailed />"), "after what the user can answer");
 });

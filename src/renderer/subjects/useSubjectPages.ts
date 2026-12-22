@@ -66,8 +66,9 @@ export function pagesGate(subjects: readonly NewSubject[], saved: Record<string,
   const reading = new Set(items.filter((i) => isUnfinished(i.state)).map((i) => i.subject));
   const missing = subjects.filter((s) => s.mode === "course" && (saved[s.code]?.length ?? 0) === 0 && !reading.has(s.code));
   if (missing.length > 0) {
+    if (subjects.length === 1) return "At least one page is required.";
     const names = joinNames(missing.map((s) => s.name));
-    return `${names} ${missing.length === 1 ? "is made" : "are made"} from your pages, so give ${missing.length === 1 ? "it" : "each"} at least one page first.`;
+    return `${names} ${missing.length === 1 ? "needs at least one page" : "need at least one page each"}.`;
   }
   if (subjects.some((s) => reading.has(s.code))) return "Your files are still being read.";
   const unanswered = subjects.flatMap((s) => booksToAsk(s, saved[s.code] ?? []).filter((p) => p.role === null));

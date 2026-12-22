@@ -1,23 +1,23 @@
 // "Instructions for figures" in a course's settings: the learner's own words for every figure of the course's notes, such as
 // a field's way of drawing a thing. The figure writer reads them with each request (src/core/figures/draw.ts). A change waits for
 // Apply in the settings window (applying.tsx), which asks before the window closes with one not applied.
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, type ReactElement } from "react";
 import { useDraft } from "../applying.tsx";
-import { HelpTip } from "../HelpTip.tsx";
+import { FloatTip } from "../HoverNote.tsx";
+import { useLasting } from "../lasting.ts";
 
 const TIP = "The app follows these words when it draws a figure for this course's notes. A figure that is already drawn stays as it is until you have it drawn again.";
 
 export function FigureWords({ course, courseName }: { course: string; courseName: string }): ReactElement {
-  // The kept words, read for each course; null until they are.
-  const [kept, setKept] = useState<string | null>(null);
+  // Apply can be called by an earlier visit to this course. Both visits read the same saved value.
+  const [kept, setKept] = useLasting<string | null>(`course/${course}/figure-words`, null);
   useEffect(() => {
     let current = true;
-    setKept(null);
     void window.otto.getFigureWords(course).then((words) => current && setKept(words));
     return () => {
       current = false;
     };
-  }, [course]);
+  }, [course, setKept]);
   const [words, setWords] = useDraft(`course/${course}/figure-words`, kept ?? "", {
     name: `Instructions for figures (${courseName})`,
     save: async (next) => {
@@ -30,7 +30,7 @@ export function FigureWords({ course, courseName }: { course: string; courseName
     <section className="settings-window-section" aria-labelledby="figure-words-title">
       <header className="settings-window-section-head figure-words-head">
         <h3 id="figure-words-title">Instructions for figures</h3>
-        <HelpTip label="About: Instructions for figures" tip={TIP} />
+        <FloatTip label="About: Instructions for figures" tip={TIP} />
       </header>
       <textarea
         className="figure-words"

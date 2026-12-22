@@ -10,15 +10,11 @@ import { carriedEdits, currentPlanJson, mergedPlan, refineMarks } from "../src/c
 import { clearRefineFiles, conceptRows, markGapFiles, moreRows, noEdits, planRow, refineFiles, refineRows } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import type { CoursePlan, PlanEdits } from "../src/shared/courses.ts";
-import { fixture, firstRun, goodNote, planFor, type Fixture } from "./helpers/librarian-fixture.ts";
+import { fixture, firstRun, notesFrom, planFor, type Fixture } from "./helpers/librarian-fixture.ts";
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const course = (f: Fixture, code: string) => coursesView(f.study.db, f.sources).subjects.find((s) => s.code === code)!;
 const writes = (f: Fixture): string[] => f.calls.filter((c) => c.startsWith("write:"));
-const notesFrom = (id: string, _n: number, prompt: string) => {
-  const section = /Prerequisites \(give[^\n]*\n((?:- [^\n]*\n?)+)/.exec(prompt)?.[1] ?? "";
-  return goodNote({ prerequisites: [...section.matchAll(/^- (\w+-\d+) /gm)].map((m) => m[1] as string), title: id });
-};
 
 const HEAPS = "# Heaps\n\nA heap keeps its smallest item on top, so reading the minimum takes one step.\n\nWelcome to my course: join thousands of happy students today.";
 const TRIES = "# Tries\n\nA trie stores words letter by letter so that words with the same start share their path.";
@@ -233,7 +229,7 @@ test("a refine that meets a usage limit is shown as failed with Try again, and i
     assert.deepEqual(f.librarian.refine("cd", "course", "Add heaps"), { ok: true });
     await f.librarian.idle();
     assert.equal(course(f, "cd").refine.stage, "failed");
-    assert.match(course(f, "cd").refine.note ?? "", /usage limit.*Press Try again after the reset time/);
+    assert.match(course(f, "cd").refine.note ?? "", /usage limit\. It resets at .*The plan is as it was/);
     // The pause ends; the refine is not started again by itself.
     f.now.value = new Date("2026-11-25T01:05:00.000Z");
     f.librarian.kick();

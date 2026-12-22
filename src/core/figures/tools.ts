@@ -109,7 +109,7 @@ export async function getFigureTools(docker: DockerCli, onProgress?: (p: Progres
     onLine: (line) => onProgress?.({ line, layersTotal: 0, layersDone: 0 }),
   });
   if (result.startError !== null) return { ok: false, reason: `Docker could not be started: ${result.startError}` };
-  if (result.timedOut) return { ok: false, reason: "The download stopped moving, so the app stopped it. Docker keeps what it fetched; press Download to carry on." };
+  if (result.timedOut) return { ok: false, reason: "The download stopped moving, so the app stopped it. Docker keeps what it fetched." };
   if (result.exitCode !== 0) return { ok: false, reason: lastLine(result.stderr) || "Docker could not put the drawing tools together." };
   return (await figureToolsPresent(docker)) ? { ok: true, alreadyThere: false } : { ok: false, reason: "Docker finished, but the drawing tools are not in its store." };
 }

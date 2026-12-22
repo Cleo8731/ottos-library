@@ -171,7 +171,7 @@ test("until a new file is sorted nobody reads it; a sorting that fails says why,
     const key = idOf(r, "key.md");
     assert.deepEqual([materialRow(r.f.study.db, "cd", key)?.uses, materialRow(r.f.study.db, "cd", key)?.sortedBy], [[], null]);
     assert.ok(!readableBy(r.f.study.db, "cd", "writer")({ id: key, kind: "yours" }), "an answer key is never read as course material while it waits to be sorted");
-    assert.match(r.materials.sortProblem("cd") ?? "", /Sorting these files did not work out.*Press Sort them/);
+    assert.match(r.materials.sortProblem("cd") ?? "", /Sorting these files did not work out/);
     assert.deepEqual(r.sent, []);
     assert.equal(removalProblem(r.f.study.db, r.f.sources, "cd", key), null, "a file nobody has read can still be taken out");
     assert.equal(view(r).files.every((x) => x.sortedBy === null && x.removable), true);

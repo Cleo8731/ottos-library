@@ -2,13 +2,16 @@
 // and reports each change through `GoalsActions`; the screen that holds it (GoalsScreen.tsx) saves each change at once
 // and brings the page back. The daily review time is not here: it is set in Review's settings (DailyReviewTime.tsx).
 import { GripVertical, Plus, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { GOAL_MAX } from "../../shared/input-caps.ts";
+import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { PRIORITIES, priorityLabel, type Priority } from "../../shared/review.ts";
 import type { GoalProgress } from "../../shared/review-session.ts";
 import { ALL_OF_IT, type SubjectScope } from "../../shared/goal-scope.ts";
-import { GOAL_TICK_ABOUT, KIND_PRESETS, type GoalChange, type GoalFields, type GoalKind, type GoalView, type GoalsPage, type NewGoalInput, type PastGoalView, type SubjectView } from "../../shared/goals.ts";
+import { GOAL_TICK_ABOUT, KIND_PRESETS, type GoalChange, type GoalFields, type GoalKind, type GoalView, type GoalsPage, type GoalsResult, type NewGoalInput, type PastGoalView, type SubjectView } from "../../shared/goals.ts";
 import { useDestination } from "../banner-target.ts";
 import { HelpTip } from "../HelpTip.tsx";
+import { RemoveAsk, useRemoveAsk } from "../RemoveAsk.tsx";
 import { Fold, FoldButton, openOnly, setFolds, useGroupedFold } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { forgetLastingUnder, useLasting } from "../lasting.ts";
@@ -25,7 +28,7 @@ import "./goals.css";
 
 /** What the page can change. Each call is one saved change. */
 export interface GoalsActions {
-  addGoal(goal: NewGoalInput): void;
+  addGoal(goal: NewGoalInput): Promise<GoalsResult>;
   updateGoal(id: number, change: GoalChange): void;
   removeGoal(id: number): void;
   reorderGoals(ids: number[]): void;
@@ -76,7 +79,11 @@ function GoalsSection({ page, progress, showTargets, actions }: Props) {
   // A goal being added is the user's until it is added or cancelled: the app keeps the open form and what is in it (lasting.ts).
   const [adding, setAdding] = useLasting(`${NEW_GOAL}/open`, false);
   // Added or cancelled: the form closes and nothing of it is kept.
-  const closeNew = (): void => forgetLastingUnder(NEW_GOAL);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const closeNew = (): void => {
+    forgetLastingUnder(NEW_GOAL);
+    requestAnimationFrame(() => addButton.current?.focus());
+  };
   const order = useReorder(
     page.goals.map((g) => g.id),
     actions.reorderGoals,
@@ -100,15 +107,16 @@ function GoalsSection({ page, progress, showTargets, actions }: Props) {
         <NewGoalForm
           page={page}
           showTargets={showTargets}
-          onAdd={(goal) => {
-            actions.addGoal(goal);
-            closeNew();
+          onAdd={async (goal) => {
+            const result = await actions.addGoal(goal);
+            if (result.ok) closeNew();
+            return result;
           }}
           onCancel={closeNew}
           describe={actions.describe}
         />
       ) : (
-        <button type="button" className="quiet add-goal-button" onClick={() => setAdding(true)}>
+        <button ref={addButton} type="button" className="quiet add-goal-button" onClick={() => setAdding(true)}>
           <Plus {...ICON} size={16} aria-hidden="true" />
           Add a goal
         </button>
@@ -120,7 +128,7 @@ function GoalsSection({ page, progress, showTargets, actions }: Props) {
 
 /** The ticks for the subjects a goal serves. */
 function Serves({ idBase, subjects, ticked, onChange, dated }: { idBase: string; subjects: readonly SubjectView[]; ticked: readonly string[]; onChange: (codes: string[]) => void; dated: boolean }) {
-  if (subjects.length === 0) return <p className="muted goal-hint">Create a course first, then tick it here.</p>;
+  if (subjects.length === 0) return <p className="muted goal-hint">No courses yet.</p>;
   return (
     <fieldset className="goal-serves">
       <legend>
@@ -137,7 +145,7 @@ function Serves({ idBase, subjects, ticked, onChange, dated }: { idBase: string;
           </label>
         ))}
       </div>
-      {dated && ticked.length === 0 && <p className="muted goal-hint">No course is ticked, so this goal lifts no reviews.</p>}
+      {dated && ticked.length === 0 && <p className="muted goal-hint">Without a course, this goal won’t affect reviews.</p>}
     </fieldset>
   );
 }
@@ -159,17 +167,23 @@ function Covers({ idBase, page, subjects, scopes, asked, onChange, describe }: {
 const GOALS_GROUP = "goals";
 
 /** What stands at the right of a goal's header: its kind, and its date when it has one. */
-function goalMeta(goal: GoalView): string {
-  const kind = KIND_PRESETS[goal.kind].label;
-  return goal.dueDate === null ? kind : `${kind} · ${formatDay(goal.dueDate)}`;
+function GoalMeta({ goal }: { goal: GoalView }) {
+  return (
+    <span className="goal-meta">
+      {KIND_PRESETS[goal.kind].label}
+      {goal.dueDate !== null && " · "}
+      {goal.dueDate !== null && (goal.passed ? <span className="goal-expired">{`Expired ${formatDay(goal.dueDate)}`}</span> : formatDay(goal.dueDate))}
+    </span>
+  );
 }
 
 /** One goal: a section that opens and closes, its name the title. The body holds the description and the goal's settings. */
 function GoalRow({ goal, line, page, showTargets, actions, reorder }: { goal: GoalView; line: GoalProgress | undefined; page: GoalsPage; showTargets: boolean; actions: GoalsActions; reorder: Reorder<number> }) {
   const foldId = `goal/${goal.id}`;
   const { open, press, ref } = useGroupedFold<HTMLLIElement>(foldId, GOALS_GROUP);
-  const [description, setDescription] = useState(goal.description);
-  const [confirming, setConfirming] = useState(false);
+  const [description, setDescription] = useLasting(`${foldId}/description`, goal.description);
+  const removal = useRemoveAsk();
+  const tooLong = description.trim().length > GOAL_MAX;
   const mark = reorder.mark?.id === goal.id ? (reorder.mark.after ? "drop-after" : "drop-before") : "";
   const idBase = `goal-${goal.id}`;
   const bodyId = `${idBase}-body`;
@@ -179,7 +193,7 @@ function GoalRow({ goal, line, page, showTargets, actions, reorder }: { goal: Go
         <button type="button" className="grip" aria-label={`Move this goal. Drag it, or press the up and down arrow keys.`} title="Drag to reorder" disabled={page.goals.length < 2} {...reorder.handle(goal.id)}>
           <GripVertical {...ICON} size={18} />
         </button>
-        <FoldButton open={open} onToggle={press} controls={bodyId} className="goal-chevron" label={open ? `Collapse ${goal.name}` : `Expand ${goal.name}`} />
+        <FoldButton open={open} onToggle={() => { removal.close(); press(); }} controls={bodyId} className="goal-chevron" label={open ? `Collapse ${goal.name}` : `Expand ${goal.name}`} />
         <h3 className="goal-heading">
           <GoalTitle
             idBase={idBase}
@@ -191,7 +205,7 @@ function GoalRow({ goal, line, page, showTargets, actions, reorder }: { goal: Go
             onRename={(name) => actions.updateGoal(goal.id, { name })}
           />
         </h3>
-        <span className="goal-meta">{goalMeta(goal)}</span>
+        <GoalMeta goal={goal} />
       </div>
       {/* Kept on the page while closed, so a description being typed or a Describe it in hand is not lost. */}
       <div id={bodyId} className="goal-body" hidden={!open}>
@@ -204,12 +218,14 @@ function GoalRow({ goal, line, page, showTargets, actions, reorder }: { goal: Go
           className="goal-description"
           rows={2}
           value={description}
+          aria-invalid={tooLong}
           placeholder="What it is for, or what it covers (optional)"
           onChange={(e) => {
             setDescription(e.target.value);
-            actions.updateGoal(goal.id, { description: e.target.value });
+            if (e.target.value.trim().length <= GOAL_MAX) actions.updateGoal(goal.id, { description: e.target.value });
           }}
         />
+        {tooLong && <p className="goal-problem" role="alert">Description not saved. The limit is {GOAL_MAX} characters.</p>}
         <GoalKindPicker idBase={idBase} kind={goal.kind} onChange={(kind) => actions.updateGoal(goal.id, presetChange(kind))} />
         <Serves idBase={idBase} subjects={page.subjects} ticked={goal.subjects} dated={goal.dueDate !== null} onChange={(subjects) => actions.updateGoal(goal.id, { subjects })} />
         <Covers
@@ -223,32 +239,26 @@ function GoalRow({ goal, line, page, showTargets, actions, reorder }: { goal: Go
         />
         <GoalDating
           idBase={idBase}
+          keepAs={`${foldId}/date`}
           dueDate={goal.dueDate}
           level={goal.level}
           putFirst={goal.putFirst}
           today={page.today}
           showTargets={showTargets}
           dateAsked={KIND_PRESETS[goal.kind].dateAsked}
+          note={!goal.passed ? undefined : goal.subjects.length === 0 ? "This date has passed." : "This date has passed, so the goal's extra reviews have stopped."}
           onChange={(change) => actions.updateGoal(goal.id, change)}
         />
-        {goal.passed && goal.dueDate !== null && <p className="goal-passed">Its date, {formatDay(goal.dueDate)}, has passed, so it lifts nothing now. Home asks what to do with it.</p>}
         <div className="goal-actions">
-          {(goal.dueDate === null || goal.passed) && (
+          {!removal.asking && (goal.dueDate === null || goal.passed) && (
             <button type="button" className="quiet" onClick={() => actions.finishGoal(goal.id)} title="Moves the goal to Past goals">
-              Done
+              Retire goal
             </button>
           )}
-          {confirming ? (
-            <span className="goal-confirm" role="group" aria-label="Remove this goal for good?">
-              <button type="button" className="quiet" onClick={() => actions.removeGoal(goal.id)}>
-                Remove for good
-              </button>
-              <button type="button" className="quiet" onClick={() => setConfirming(false)}>
-                Keep
-              </button>
-            </span>
+          {removal.asking ? (
+            <RemoveAsk question="Remove this goal for good? Any Practice schedule for it will also be removed." action="Remove for good" onKeep={removal.keep} onRemove={() => actions.removeGoal(goal.id)} />
           ) : (
-            <button type="button" className="quiet" onClick={() => setConfirming(true)} aria-label="Remove this goal">
+            <button ref={removal.opener} type="button" className="quiet" onClick={removal.ask} aria-label="Remove this goal">
               <X {...ICON} size={14} aria-hidden="true" />
               Remove
             </button>
@@ -267,11 +277,12 @@ function presetChange(kind: GoalKind): { kind: GoalKind; level: GoalFields["leve
 }
 
 /** A goal being added: nothing is saved until the user presses Add this goal. */
-function NewGoalForm({ page, showTargets, onAdd, onCancel, describe }: { page: GoalsPage; showTargets: boolean; onAdd: (goal: NewGoalInput) => void; onCancel: () => void; describe: DescribeScope }) {
+function NewGoalForm({ page, showTargets, onAdd, onCancel, describe }: { page: GoalsPage; showTargets: boolean; onAdd: GoalsActions["addGoal"]; onCancel: () => void; describe: DescribeScope }) {
   const [goal, setGoal] = useLasting<GoalFields>(`${NEW_GOAL}/fields`, BLANK_GOAL);
   const [subjects, setSubjects] = useLasting<string[]>(`${NEW_GOAL}/subjects`, NO_SUBJECTS);
   const [scopes, setScopes] = useLasting<Record<string, SubjectScope>>(`${NEW_GOAL}/scopes`, NO_SCOPES);
   const kind = goal.kind ?? "other";
+  const work = useWork(`${NEW_GOAL}/add`);
   const ready = goal.name.trim() !== "";
   return (
     <div className="goal-new" role="group" aria-label="Add a goal">
@@ -288,6 +299,7 @@ function NewGoalForm({ page, showTargets, onAdd, onCancel, describe }: { page: G
       <Covers idBase="goal-new" page={page} subjects={subjects} scopes={scopes} asked={KIND_PRESETS[kind].asksScope} onChange={(code, scope) => setScopes({ ...scopes, [code]: scope })} describe={describe} />
       <GoalDating
         idBase="goal-new"
+        keepAs={`${NEW_GOAL}/date`}
         dueDate={goal.dueDate}
         level={goal.level}
         putFirst={goal.putFirst}
@@ -296,13 +308,21 @@ function NewGoalForm({ page, showTargets, onAdd, onCancel, describe }: { page: G
         dateAsked={KIND_PRESETS[kind].dateAsked}
         onChange={(change) => setGoal({ ...goal, ...change })}
       />
-      <div className="goal-new-actions button-row">
-        <button type="button" className="primary" disabled={!ready} onClick={() => onAdd({ ...goal, subjects, scopes: Object.fromEntries(Object.entries(scopes).filter(([code]) => subjects.includes(code))) })}>
-          Add this goal
-        </button>
-        <button type="button" className="quiet" onClick={onCancel}>
+      <div className="goal-new-actions action-row">
+        <button type="button" className="quiet row-start" disabled={work.working} onClick={onCancel}>
           Cancel
         </button>
+        {work.error && <WorkError>{work.error}</WorkError>}
+        <WorkButton
+          className="primary"
+          working={work.working}
+          workingLabel="Adding…"
+          tick={false}
+          disabled={!ready}
+          onClick={() => void work.run(() => onAdd({ ...goal, subjects, scopes: Object.fromEntries(Object.entries(scopes).filter(([code]) => subjects.includes(code))) }))}
+        >
+          Add this goal
+        </WorkButton>
       </div>
     </div>
   );
@@ -311,7 +331,7 @@ function NewGoalForm({ page, showTargets, onAdd, onCancel, describe }: { page: G
 function PastGoals({ goals, subjects, onBringBack }: { goals: readonly PastGoalView[]; subjects: readonly SubjectView[]; onBringBack: (id: number) => void }) {
   const names = new Map(subjects.map((s) => [s.code, s.name] as const));
   return (
-    <Fold id="goals-past" title="Past goals" meta={goals.length === 1 ? "1 goal" : `${goals.length} goals`} heading="h3" className="past-goals">
+    <Fold id="goals-past" title={`Past goals (${goals.length})`} heading="h3" className="past-goals">
       <ul className="past-list tray">
         {goals.map((g) => (
           <li key={g.id} className="past-item tray-card tray-row">
@@ -342,7 +362,7 @@ function SubjectsSection({ page, showTargets, actions }: Props) {
         <HelpTip label="About: the order of your courses" tip="A course in a higher group is kept better, and on a day too full for every review it gets a bigger share of the minutes." />
       </h2>
       {page.subjects.length === 0 ? (
-        <p className="muted goals-none">No course yet.</p>
+        <p className="muted goals-none">No courses yet.</p>
       ) : (
         // One tray for the ranked list: each priority group a title with its subjects under it as cards, as Practice's columns hold their groups.
         <div className="tray subject-tray">

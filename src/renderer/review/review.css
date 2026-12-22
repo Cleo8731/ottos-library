@@ -24,6 +24,10 @@
   margin-bottom: 20px;
 }
 
+.review-empty {
+  margin-inline: auto;
+}
+
 /* Daily review time, on the page and in the Review settings window: its label with a question mark, and the minutes box
    with "min" (and Start, while no minutes are set). */
 .daily-review-time-name {
@@ -87,6 +91,10 @@
   font-size: var(--fs-4);
 }
 
+.review-panel .page-message .learn-spinner {
+  justify-content: center;
+}
+
 .ticked-list {
   margin: 0 0 12px;
   padding-left: 20px;
@@ -94,14 +102,16 @@
 
 .review-notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin: 16px 0 8px;
-  padding: 12px 18px;
-  border: 1px solid var(--warn-edge);
+  gap: var(--s3);
+  margin: var(--s4) 0 var(--s2);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--bad-edge);
   border-radius: var(--r-bar);
-  background: var(--warn-wash);
+  background: var(--bad-wash);
+  overflow-wrap: anywhere;
 }
 
 .review-notice p {
@@ -120,9 +130,18 @@
 }
 
 /* The line over a question (its course and its place in the sitting) is a study box's label, in the quieter ink. */
-.quiz .question-block .role-label,
-.row-body .question-block .role-label {
+.quiz .question-block .role-label {
   color: var(--ink-2);
+}
+
+/* The "?" of a pairing question is taller than the label's words. It adds no height, so the label stands where every question's does. */
+.quiz .role-label .help-tip-button {
+  margin-block: -4px;
+}
+
+/* On the page of answers the row names the concept, so the label "Question" over each question would say nothing. */
+.row-body .question-block > .role-label {
+  display: none;
 }
 
 /* The question itself, in the type of every problem to answer (styles.css, "Problem text"), with room around it. */
@@ -235,9 +254,10 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0;
+  margin: 12px 0 0;
   padding: 0;
   list-style: none;
+  font-size: var(--answer-size);
 }
 
 .match-pair {
@@ -257,14 +277,22 @@
 }
 
 /* The partner that was right, under a pair answered wrongly, takes its own line under the pick. */
-.match-pair.wrong .match-key {
+.choice.match-pair.wrong .match-key {
   display: block;
-  margin-top: 4px;
+  margin-top: var(--s1);
+  color: var(--right);
+  font-family: var(--sans);
   white-space: normal;
+}
+
+.match-pair .match-key .lesson-prose {
+  color: var(--ink);
+  font: 400 calc(var(--answer-size) * var(--task-scale)) / 1.45 var(--task-font);
 }
 
 .match-arrow {
   color: var(--ink-2);
+  font-family: var(--sans);
 }
 
 /* ---- A match question while answering: two columns and a line for each pair made (MatchBoard.tsx) ----
@@ -428,6 +456,26 @@
   border-color: var(--hair-strong);
 }
 
+/* As in Practice, the count beside a section heading stays in the interface face. */
+.review-section > .tray-head .count {
+  font: 400 var(--fs-3) / 1 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Keep the concept in sight through a long answer, including earlier attempts. */
+.review-screen .review-section .review-row[open] {
+  overflow: clip;
+}
+
+.review-row[open] > .review-summary {
+  position: sticky;
+  /* One pixel past the panel's edge, so a line that rounds to part of a pixel leaves nothing of the answer above the name. */
+  top: calc(-1 * var(--s6) - 1px);
+  z-index: 1;
+  background: var(--pop);
+  box-shadow: 0 1px var(--hair);
+}
+
 /* The row's heading fills the row, and in Reading Room the row clips what is outside it: the outline is drawn inside. */
 .review-row > summary:focus-visible {
   outline-offset: -2px;
@@ -442,6 +490,7 @@
 }
 
 .review-row .row-title {
+  overflow-wrap: anywhere;
   font-weight: 700;
 }
 
@@ -467,23 +516,43 @@
   color: var(--right);
 }
 
-.grade-tag.miss,
-.grade-tag.idk {
+.grade-tag.miss {
   border-color: var(--bad-edge);
   background: var(--bad-wash);
   color: var(--miss);
 }
 
-/* A folded row's stem and the user's answer: one quiet line each. An open row shows both in full in its body, so it hides them here. */
+/* A folded row previews the same question and answer as the open row. */
 .row-stem,
 .row-given {
   flex: 1 1 100%;
   padding-left: 24px;
   color: var(--ink-2);
   font-size: var(--fs-2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.review-row .row-stem,
+.review-row .row-given .lesson-prose {
+  color: var(--ink);
+  font: 400 calc(var(--answer-size) * var(--task-scale)) / 1.4 var(--task-font);
+}
+
+.review-row .row-stem {
+  font-size: calc(var(--question-size) * var(--task-scale));
+}
+
+.review-row .choice-hint {
+  font: 400 calc(var(--answer-size) * var(--task-scale)) / 1.45 var(--task-font);
+}
+
+.review-row .key-wrong-confirm,
+.review-row .row-unclear {
+  scroll-margin-block: var(--s8) 6rem;
 }
 
 .review-row[open] .row-stem,
@@ -492,7 +561,7 @@
 }
 
 .row-body {
-  padding: 4px 14px 16px;
+  padding: var(--s3) 14px 16px;
 }
 
 .review-answer + .review-answer {
@@ -511,6 +580,17 @@
 
 .row-body .question-block {
   margin: 0;
+}
+
+/* A row is white already, so a lesson's white box around the explanation would only show as an indent. */
+.row-body .explanation {
+  padding: 0;
+  background: transparent;
+}
+
+/* The current answer has its grade in the row's heading, so its feedback starts right under the line. */
+.row-body .question-after > :first-child {
+  margin-top: 0;
 }
 
 .key-wrong-line,
@@ -667,6 +747,11 @@
   gap: var(--s3);
 }
 
+/* The page scrolls to a new turn or a stopped reply. It stops with room around it, not with its edge on the panel's edge. */
+.conversation-page :is(.turn.open, .turn.writing, .review-notice) {
+  scroll-margin-block: var(--s6);
+}
+
 /* Who is speaking: the label a lesson's boxes use for their kind (.role-label), in the quiet ink. */
 .turn-who {
   margin-bottom: var(--s1);
@@ -744,9 +829,10 @@
   margin-top: var(--s4);
 }
 
-/* The boxes the user writes in: their own words, in the interface face. The answer is the reading size; the optional thinking is smaller. */
+/* The boxes the user writes in: their own words, in the interface face at the reading size. */
 .turn-written,
 .turn-thinking-box textarea {
+  display: block;
   box-sizing: border-box;
   width: 100%;
   padding: 10px 12px;
@@ -765,10 +851,6 @@
 }
 
 /* The "Other…" row of a choice: a row like its siblings, with the box inline and no box edge of its own, so the row reads as one option. */
-.choice-other-row:not(.chosen) {
-  border-style: dashed;
-}
-
 .choice-other-row .choice-text {
   display: flex;
 }
@@ -805,10 +887,6 @@
   line-height: var(--lh-ui);
 }
 
-.turn-thinking-box textarea {
-  font-size: var(--fs-2);
-}
-
 .turn.writing .learn-spinner {
   margin: var(--s2) 0 0;
 }
@@ -821,10 +899,6 @@
 
 .review-notice .review-actions {
   margin: 0;
-}
-
-.review-notice {
-  flex-wrap: wrap;
 }
 
 .notice-aside {

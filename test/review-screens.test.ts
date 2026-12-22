@@ -209,6 +209,29 @@ function screenHtml(screen: ReviewScreen): string {
   return r.html(createElement(ReviewScreenView, { screen, busy: false, today: "2026-12-15", onTick: none, onKeyWrong: none, onContinue: none }));
 }
 
+test("removing the last answer keeps Finish sitting and clears the controls for marking rows", () => {
+  const html = screenHtml({ sessionId: 24, carried: [], rows: [] });
+  assert.match(html, /class="page-message".*No answers left to review\..*class="button-row".*Finish sitting/s);
+  assert.doesNotMatch(html, /marked unclear|go on to a conversation|review-continue/);
+});
+
+test("returning to a disputed answer restores its open row and reason in that sitting alone", async () => {
+  const store = await r.load<{ setLasting: (key: string, next: unknown, initial: unknown) => void; forgetLastingUnder: (key: string) => void }>("src/renderer/lasting.ts");
+  const place = "review/12/row/cd-01";
+  const rows = [row("cd-01", "Array", answered("cd-01", "pass", { id: 42 }))];
+  try {
+    store.setLasting(`${place}/expanded`, true, false);
+    store.setLasting(`${place}/confirm`, 42, null);
+    store.setLasting(`${place}/reason/42`, "Both options fit.", "");
+    const html = screenHtml({ sessionId: 12, rows, carried: [] });
+    assert.match(html, /class="review-row pass" open=""/);
+    assert.match(html, /class="key-wrong-confirm".*value="Both options fit\.".*Take it out.*Cancel/s);
+    assert.doesNotMatch(screenHtml({ sessionId: 13, rows, carried: [] }), /key-wrong-confirm|Both options fit/);
+  } finally {
+    store.forgetLastingUnder(place);
+  }
+});
+
 test("the review screen opens the misses and folds the passes to their stem and answer", () => {
   const html = screenHtml({
     sessionId: 1,
@@ -220,7 +243,8 @@ test("the review screen opens the misses and folds the passes to their stem and 
   assert.ok(miss, "a miss is open");
   assert.ok(pass, "a pass is folded");
   assert.match(html, /Your answer: <div class="lesson-prose inline"><p>The right one<\/p>/, "the folded pass shows what the user gave");
-  assert.match(html, /Not quite\./, "the open miss shows its grade and feedback");
+  assert.match(html, /class="grade-tag miss">Not quite</, "the open miss shows its grade");
+  assert.doesNotMatch(html, /class="verdict"/, "the row heading already has the current grade");
   assert.match(html, />Finish sitting(<kbd[^>]*>[^<]*<\/kbd>)?(<\/span>)?<\/button>/, "with nothing ticked the button says the sitting ends");
   assert.doesNotMatch(html, /key-hint/);
   assert.match(html, /aria-keyshortcuts="Enter"[^>]*>(<span class="work-face">)?Finish sitting<kbd/, "the button says its key to screen readers");
@@ -238,7 +262,7 @@ test("the bar at the bottom of the review screen counts the ticked rows, and its
   const none = screenHtml({ sessionId: 1, carried: [], rows: [row("cd-05", "Binary search", answered("cd-05", "miss"))] });
   assert.match(none, /class="review-continue bottom-bar action-row"/, "the row is the page's bottom bar");
   assert.match(none, /<p class="review-count" role="status">Nothing marked unclear<\/p>/);
-  assert.match(none, /Rows you leave unticked are closed\. Ticked rows go on to a conversation\./, "the note about the ticks is in the bar");
+  assert.match(none, /Unclear answers go on to a conversation\. The rest are done\./, "the bar says what the ticks lead to");
   const some = screenHtml({
     sessionId: 1,
     carried: [row("cd-02", "Hash map", null, { earlier: [answered("cd-02", "miss")], ticked: true, preTick: "carried" })],
@@ -282,7 +306,9 @@ test("a row can come ticked, with the line that says why and the user's note", (
   assert.match(carried, /You ticked this before and did not finish it\./);
   assert.match(carried, /value="I mix it up with a set"/);
   assert.match(carried, /From before/);
-  assert.match(carried, /Earlier miss, December 10, 2026|Earlier miss, 10 December 2026/);
+  assert.match(carried, /class="grade-tag miss">Not quite</, "a row from before says how its answer went, as every row does");
+  assert.match(carried, /<p class="review-answer-heading">Answered December 10, 2026<\/p>/);
+  assert.doesNotMatch(carried, /Carried|Earlier miss|class="verdict"/, "the section's name and the grade are said once");
   const plain = screenHtml({ sessionId: 1, carried: [], rows: [row("cd-05", "Binary search", answered("cd-05", "miss"))] });
   assert.doesNotMatch(plain, /ticked for you|ticked this before/);
 });
@@ -291,12 +317,16 @@ test("a concept missed again sits in one row with its earlier miss shown inside"
   const html = screenHtml({ sessionId: 1, carried: [], rows: [row("cd-05", "Binary search", answered("cd-05", "miss", { id: 5 }), { earlier: [answered("cd-05", "miss", { id: 2, day: "2026-12-12" })] })] });
   assert.equal((html.match(/<details/g) ?? []).length, 1, "one row");
   assert.equal((html.match(/review-answer"/g) ?? []).length, 2, "both answers are inside it");
-  assert.match(html, /Earlier miss, /);
+  assert.match(html, /<p class="review-answer-heading">Earlier miss, December 12, 2026<\/p>/, "the earlier one says how it went and when");
+  assert.doesNotMatch(html, /class="verdict"/);
+  const unknown = screenHtml({ sessionId: 1, carried: [], rows: [row("cd-05", "Binary search", answered("cd-05", "miss", { id: 5 }), { earlier: [answered("cd-05", "idk", { id: 2, day: "2026-12-12" })] })] });
+  assert.match(unknown, /<p class="review-answer-heading">Earlier “I don&#x27;t know”, December 12, 2026<\/p>/);
 });
 
 test("a screen with nothing answered says the rows are still open from before", () => {
   const html = screenHtml({ sessionId: 1, carried: [row("cd-02", "Hash map", null, { earlier: [answered("cd-02", "miss")] })], rows: [] });
-  assert.match(html, /Nothing was answered in this sitting\. These are still open from before\./);
+  assert.match(html, /From before\s<span class="count">\(1\)<\/span>/);
+  assert.doesNotMatch(html, /Nothing was answered|class="review-lead"/);
 });
 
 test("an answered match question draws its pairs and the right partner where they differ", () => {

@@ -1,9 +1,9 @@
 // The sign-in to Claude, as Home's card and Settings both show it: the Sign in to Claude button; while the program waits for the browser,
 // a line saying so, the sign-in page's address (for a browser that did not open), a box for the code the page may show, and Cancel; and
 // what the last try ended with. The container below holds the view from the main process (src/core/calls/sign-in-service.ts).
-import { readForWork } from "../lasting.ts";
+import { forgetLasting, readForWork, setLasting, useLasting } from "../lasting.ts";
 import { useEffect, useState, type FormEvent, type ReactElement } from "react";
-import type { SignInView } from "../../shared/sign-in.ts";
+import { SIGN_IN_CANCELLED, type SignInView } from "../../shared/sign-in.ts";
 import { useWork, WorkButton } from "../WorkButton.tsx";
 import "./sign-in.css";
 
@@ -27,6 +27,24 @@ export function useSignIn(): SignInView | null {
   return view;
 }
 
+// The browser can finish while neither Home nor Settings is on screen. Keep the draft only in memory,
+// and listen until it is sent, cancelled or the sign-in stops waiting, even if the form unmounts.
+const CODE = "sign-in/code";
+let stopWatching: (() => void) | undefined;
+
+export function setSignInCode(code: string): void {
+  if (!code) {
+    stopWatching?.();
+    stopWatching = undefined;
+    forgetLasting(CODE);
+    return;
+  }
+  stopWatching ??= window.otto.onSignInChanged((next) => {
+    if (next.run !== "waiting") setSignInCode("");
+  });
+  setLasting(CODE, code, "");
+}
+
 interface Props {
   view: SignInView;
   onStart: () => void;
@@ -37,18 +55,18 @@ interface Props {
 
 /** The buttons and lines of one sign-in, in whichever step it is at. */
 export function SignInControls({ view, starting = false, onStart, onSendCode, onCancel }: Props): ReactElement {
-  const [code, setCode] = useState("");
+  const [code] = useLasting(CODE, "");
   if (view.run === "waiting") {
     const send = (event: FormEvent): void => {
       event.preventDefault();
       if (code.trim() === "") return;
       onSendCode(code);
-      setCode("");
+      setSignInCode("");
     };
     return (
       <div className="sign-in sign-in-waiting">
         <p role="status" className="sign-in-status">
-          Sign in on claude.ai in your browser. This updates by itself when you're done.
+          Sign in on claude.ai in your browser.
           {view.url !== null && (
             <>
               {" "}
@@ -60,11 +78,14 @@ export function SignInControls({ view, starting = false, onStart, onSendCode, on
         </p>
         <form className="sign-in-code" onSubmit={send}>
           <label htmlFor="sign-in-code">Shown a code?</label>
-          <input id="sign-in-code" type="text" value={code} placeholder="Paste it here" autoComplete="off" spellCheck={false} onChange={(e) => setCode(e.target.value)} />
+          <input id="sign-in-code" type="text" value={code} placeholder="Paste it here" autoComplete="off" spellCheck={false} onChange={(e) => setSignInCode(e.target.value)} />
           <button type="submit" className="quiet" disabled={code.trim() === ""}>
             Send code
           </button>
-          <button type="button" className="quiet sign-in-cancel" onClick={onCancel}>
+          <button type="button" className="quiet sign-in-cancel" onClick={() => {
+            setSignInCode("");
+            onCancel();
+          }}>
             Cancel
           </button>
         </form>
@@ -77,7 +98,7 @@ export function SignInControls({ view, starting = false, onStart, onSendCode, on
         Sign in to Claude
       </WorkButton>
       {view.notice !== null && (
-        <p className={view.notice.ok ? "sign-in-notice" : "sign-in-notice problem"} role="status">
+        <p className={view.notice.ok || view.notice.text === SIGN_IN_CANCELLED ? "sign-in-notice" : "sign-in-notice problem"} role="status">
           {view.notice.text}
         </p>
       )}

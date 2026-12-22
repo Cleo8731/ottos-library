@@ -201,8 +201,8 @@ test("a read that fails says why, is not started again by itself, and Read again
     r.timetables.sync("cd");
     await r.timetables.idle();
     assert.equal(timetableOf(r.f.study.db, "cd")?.state, "failed");
-    assert.match(r.view().failure ?? "", /Read again/);
-    assert.match(needs(r).failure ?? "", /Read again/);
+    assert.match(r.view().failure ?? "", /^Reading the timetable did not work out/);
+    assert.match(needs(r).failure ?? "", /^Reading the timetable did not work out/);
     const calls = r.reader.seen.length;
     r.timetables.sync("cd");
     await r.timetables.idle();

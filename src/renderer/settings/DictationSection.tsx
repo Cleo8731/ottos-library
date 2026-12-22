@@ -1,10 +1,11 @@
 // Settings > Microphone (M20.3): the Deepgram key that the microphone in Practice's boxes and in the conversation needs. The key is
 // pasted into a box here and waits for Apply, as every setting does (applying.tsx); Apply checks it with Deepgram and keeps it locked
 // on this computer. It is never shown again; the section only says that one is saved, and offers to replace or remove it. Remove
-// is done at once, as a button's work is.
+// asks first, because a removed key cannot be read back; the yes is done at once, as a button's work is.
 import { useEffect, useState } from "react";
 import { dictationStatusMessage, type DictationStatus } from "../../shared/dictation.ts";
 import { useApplyScope, useDraft } from "../applying.tsx";
+import { RemoveAsk, useRemoveAsk } from "../RemoveAsk.tsx";
 
 interface ViewProps {
   /** Null while it is being read. */
@@ -25,24 +26,36 @@ interface ViewProps {
 
 /** The section's content for a given state. */
 export function DictationView({ status, draft = "", onDraft, checking = false, problem = null, replacing = false, onReplace, onCancelReplace, onRemove }: ViewProps) {
+  const removal = useRemoveAsk();
   if (status === null) return <p className="settings-codex">Looking for the Deepgram key…</p>;
-  const message = dictationStatusMessage(status);
   const saved = status.keySet && status.source === "settings";
   // A key pasted and not applied keeps the box open, also after a visit to another tab.
   const showBox = !saved || replacing || draft !== "";
   return (
     <>
-      <div role="status">
-        <p className={message.problem ? "settings-codex problem" : "settings-codex"}>{message.text}</p>
+      <div role="status" className="settings-key-status">
+        <p className="settings-codex">{dictationStatusMessage(status)}</p>
       </div>
-      {saved && (
+      {saved && !removal.asking && (
         <div className="settings-key-buttons">
           <button type="button" className="quiet" disabled={checking || showBox} onClick={onReplace}>
             Replace
           </button>
-          <button type="button" className="quiet" disabled={checking} onClick={onRemove}>
+          <button ref={removal.opener} type="button" className="quiet danger-quiet" disabled={checking} onClick={removal.ask}>
             Remove
           </button>
+        </div>
+      )}
+      {saved && removal.asking && (
+        <div className="settings-key-remove">
+          <RemoveAsk
+            question="Remove the key? The microphone stops working until you paste a key again, and the app cannot show you this one."
+            onKeep={removal.keep}
+            onRemove={() => {
+              removal.close();
+              onRemove?.();
+            }}
+          />
         </div>
       )}
       {showBox && (
@@ -50,7 +63,7 @@ export function DictationView({ status, draft = "", onDraft, checking = false, p
           <div className="settings-field">
             <label htmlFor="deepgram-key">Deepgram key</label>
             <div className="settings-key-row">
-              <input id="deepgram-key" type="password" autoComplete="off" spellCheck={false} value={draft} disabled={checking} onChange={(e) => onDraft?.(e.target.value)} aria-describedby="deepgram-key-help" />
+              <input id="deepgram-key" type="password" autoComplete="off" spellCheck={false} value={draft} disabled={checking} autoFocus={replacing} onChange={(e) => onDraft?.(e.target.value)} aria-describedby="deepgram-key-help" />
               {saved && (
                 <button type="button" className="quiet" disabled={checking} onClick={onCancelReplace}>
                   Cancel

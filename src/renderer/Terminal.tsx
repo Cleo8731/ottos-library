@@ -6,6 +6,7 @@
 // come, unless the user has scrolled up to read.
 import { useLayoutEffect, useRef, type ReactElement, type ReactNode } from "react";
 import type { TermLine } from "../shared/terminal.ts";
+import { forgetLasting, lasting, setLasting } from "./lasting.ts";
 import "./terminal.css";
 
 /** Within this many pixels of the bottom, the box counts as following the newest line. */
@@ -20,14 +21,22 @@ interface BoxProps {
   grows: unknown;
   /** Where the box opens: at its newest line (a terminal), or at its top. */
   opensAt?: "bottom" | "top";
+  /** A log revisited across tabs can keep an older line in view until the reader returns to the bottom. */
+  place?: string;
   className?: string;
   children: ReactNode;
 }
 
 /** The box with its scrolling, which a terminal of lines and Settings > Log share. */
-export function TermBox({ label, running = false, grows, opensAt = "bottom", className, children }: BoxProps): ReactElement {
+export function TermBox({ label, running = false, grows, opensAt = "bottom", place, className, children }: BoxProps): ReactElement {
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(opensAt === "bottom");
+  useLayoutEffect(() => {
+    if (!place || !box.current) return;
+    const top = lasting<number | null>(place, null);
+    following.current = top === null;
+    if (top !== null) box.current.scrollTop = top;
+  }, [place]);
   // Each new line is followed when the box was at its bottom before it came.
   useLayoutEffect(() => {
     const b = box.current;
@@ -44,6 +53,10 @@ export function TermBox({ label, running = false, grows, opensAt = "bottom", cla
       onScroll={(e) => {
         const b = e.currentTarget;
         following.current = b.scrollHeight - b.scrollTop - b.clientHeight <= FOLLOW_SLACK;
+        if (place) {
+          if (following.current) forgetLasting(place);
+          else setLasting(place, b.scrollTop, 0);
+        }
       }}
     >
       {children}

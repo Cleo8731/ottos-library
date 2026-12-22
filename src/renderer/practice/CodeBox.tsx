@@ -15,6 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import type { ToolsView } from "../../shared/finder.ts";
 import type { CodeBoxStatus, ItemScreen, TestsView } from "../../shared/practice-item.ts";
 import { ToolsCard } from "../courses/ToolsCard.tsx";
+import { CheckFailure } from "./CheckFailure.tsx";
 import { InBottomBar } from "../BottomBar.tsx";
 import { useDockerStart, useOwnDockerLine } from "../DockerStart.tsx";
 import { readForWork, WorkView, useLasting, useUntilSeen } from "../lasting.ts";
@@ -209,9 +210,9 @@ export function CodeBox({ item, onFinished }: Props): ReactElement {
   const working = busy !== null;
   const runFailure = problem?.how === "run" ? problem.reason : null;
   const submitFailure = problem?.how === "submit" ? problem.reason : null;
-  // The line under the editor tells what the last Run did. While a Run is under way the old result is hidden, so it is never read as the new one.
+  const blocked = working || unavailable === true || code.trim() === "" || hinting !== null;
+  // Run shows progress. The line under the editor is for a finished run.
   const summary = tests ? summarizeRun({ running: busy === "run", run, failure: runFailure }) : null;
-  const showResult = busy !== "run";
 
   return (
     <section className="item-answer codebox" aria-label="Your code">
@@ -223,9 +224,9 @@ export function CodeBox({ item, onFinished }: Props): ReactElement {
         </label>
         {working && tests && <span className="muted codebox-hint">The first run after a while can take a few seconds.</span>}
         {tests && (
-          <button type="button" className="quiet small codebox-run" disabled={working || unavailable === true || code.trim() === ""} onClick={() => void runExamples()}>
-            {busy === "run" ? "Running…" : "Run"}
-          </button>
+          <WorkButton className="quiet small codebox-run" working={busy === "run"} workingLabel="Running…" tick={false} disabled={working || unavailable === true || code.trim() === ""} onClick={() => void runExamples()}>
+            Run
+          </WorkButton>
         )}
       </div>
       {/* Tab indents inside the box, so a keyboard user is told how to leave it; the words are read out, not shown. */}
@@ -251,42 +252,39 @@ export function CodeBox({ item, onFinished }: Props): ReactElement {
 
       {/* Submit, at the right end of the bar at the bottom of the screen. */}
       <InBottomBar>
-        <WorkButton className="primary" working={busy === "submit"} workingLabel="Checking…" tick={false} disabled={working || unavailable === true || code.trim() === "" || hinting !== null} title={hinting !== null ? "A hint is being written." : undefined} onClick={() => void submit("submit")}>
+        <WorkButton className="primary" working={busy === "submit"} workingLabel="Checking…" tick={false} disabled={blocked} title={hinting !== null ? "A hint is being written." : undefined} onClick={() => void submit("submit")}>
           Submit
         </WorkButton>
         {/* A failed Submit's words sit in the bar, on a line under the Submit button, so they are in view where the button is. */}
-        {submitFailure !== null && <WorkError onRetry={() => void submit("submit")}>{submitFailure}</WorkError>}
+        {submitFailure !== null && <WorkError onRetry={blocked ? undefined : () => void submit("submit")}>{submitFailure}</WorkError>}
+        {stuckJudge !== null && (
+          <CheckFailure
+            busy={working || hinting !== null}
+            retryDisabled={blocked}
+            retrying={busy === "again"}
+            leaving={busy === "nothing"}
+            onRetry={() => void submit("again")}
+            onLeave={() => void submit("nothing")}
+          >
+            {tests ? "Every test passed, but the approach check failed." : "Your code is saved, but the check failed."} {stuckJudge}
+          </CheckFailure>
+        )}
       </InBottomBar>
-      {summary !== null && (
+      {summary !== null && summary.tone !== "running" && (
         <div ref={outcome} className="codebox-outcome">
           <p className={`codebox-status ${summary.tone}`} role="status">
             <strong>{summary.text}</strong>
             {summary.took !== null && <span className="muted"> · {summary.took}</span>}
           </p>
-          {showResult && run !== null && runFailure === null && <TestResults run={run} title="Example tests: the result of Run" headingRef={outcomeHeading} countLine={false} />}
-          {showResult && runFailure !== null && (
-            <section className="codebox-results" aria-label="Example tests: the result of Run">
+          {run !== null && runFailure === null && <TestResults run={run} title="Example tests" headingRef={outcomeHeading} countLine={false} />}
+          {runFailure !== null && (
+            <section className="codebox-results" aria-label="Example tests">
               <h3 ref={outcomeHeading} tabIndex={-1}>
-                Example tests: the result of Run
+                Example tests
               </h3>
               <p className="codebox-problem">{runFailure}</p>
             </section>
           )}
-        </div>
-      )}
-      {stuckJudge !== null && (
-        <div className="practice-problem" role="alert">
-          <p>
-            {tests ? "Every test passed, and your code is saved, but the judge could not read its approach" : "Your answer is saved, but the judge could not read it"}: {stuckJudge}
-          </p>
-          <div className="button-row">
-            <WorkButton className="primary" working={busy === "again"} workingLabel="Reading…" tick={false} disabled={working} onClick={() => void submit("again")}>
-              Try again
-            </WorkButton>
-            <WorkButton className="quiet" working={busy === "nothing"} workingLabel="Moving on…" tick={false} disabled={working} onClick={() => void submit("nothing")}>
-              Count nothing and move on
-            </WorkButton>
-          </div>
         </div>
       )}
       {tests && dockerStarting && (status === null || !status.ready) && (

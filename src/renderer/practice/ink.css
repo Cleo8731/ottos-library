@@ -5,8 +5,11 @@
 /* ---- The three tabs of a written item: Text box, Handwrite and Upload ---- */
 
 .item-work-tabs {
+  --tab-gap: var(--s5);
   display: flex;
-  gap: 0 var(--s5);
+  flex: none;
+  gap: var(--tab-gap);
+  padding-right: 40px;
   margin: 0 0 var(--s3);
   border-bottom: 1px solid var(--edge);
 }
@@ -23,6 +26,7 @@
   background: none;
   color: var(--ink-2);
   font: 600 var(--fs-2) / 1.2 var(--sans);
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -185,7 +189,7 @@
   position: absolute;
   top: 9px;
   bottom: 11px;
-  left: calc(var(--s5) / -2);
+  left: calc(var(--tab-gap) / -2);
   border-left: 1px solid var(--hair-strong);
 }
 
@@ -198,9 +202,61 @@
 
 /* ---- The tabs' panels: each fills the height the workspace has left, so the text box and the pad reach the pane's bottom ---- */
 
-.item-work > .item-written.on-paper {
+.item-work > .item-answer.item-written {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
+  margin-right: 0;
+  padding-right: 0;
+  overflow: visible;
+}
+
+/* Keep the names on one line beside the pop-out. In a narrow pane the counts sit under the names. */
+@container (max-width: 36rem) {
+  .item-work-tabs {
+    --tab-gap: var(--s4);
+  }
+
+  .item-work-tab {
+    gap: var(--s1);
+  }
+}
+
+@container (max-width: 31rem) {
+  .item-work-tabs {
+    --tab-gap: var(--s3);
+    padding-right: var(--s6);
+  }
+
+  /* A first stroke adds a count or clears Empty. Keep the pad in the same place while writing. */
+  .item-work-tab {
+    display: inline-grid;
+    grid-template-rows: auto 22px;
+    align-content: start;
+    justify-items: center;
+    align-items: center;
+    padding-bottom: var(--s2);
+  }
+
+  .item-final-tab {
+    grid-template-columns: auto auto;
+  }
+
+  .item-final-tab > .tag {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+}
+
+/* A failure must fit alongside all three counts and an empty final answer. */
+.item-work-tab:has(.plan-tab-failed) {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  row-gap: 0;
+}
+
+.item-work-tab .plan-tab-failed {
+  grid-column: 1 / -1;
 }
 
 .item-tab-panel {
@@ -208,6 +264,12 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
+  /* Only this tab scrolls. Keep the focus ring inside the clip and the scroll bar at the panel edge. It reaches through the pane's bottom
+     room, so a long list is cut at the bar and not above it. */
+  margin: calc(-1 * var(--s1)) calc(-1 * var(--panel-pad-x)) calc(-1 * var(--s5)) calc(-1 * var(--s1));
+  padding: var(--s1) calc(var(--panel-pad-x) - 12px) var(--s5) var(--s1);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .item-tab-panel[hidden] {
@@ -228,7 +290,7 @@
 }
 
 .item-tab-upload .item-photos {
-  margin: var(--s1) 0 0;
+  margin: 0;
 }
 
 /* ---- The pad: a tool bar, the window onto the page, and the pages under it ---- */
@@ -243,6 +305,24 @@
 
 .ink-pad:focus {
   outline: none;
+}
+
+/* Both tips belong to the pad, even when the toolbar wraps or zoom moves to a second row. */
+.ink-pad :is(.ink-tools, .ink-foot) {
+  position: relative;
+  anchor-scope: --pad-help;
+}
+
+.ink-pad .help-tip {
+  position: static;
+  anchor-name: --pad-help;
+}
+
+.ink-pad .help-tip .help-tip-text {
+  position-anchor: --pad-help;
+  width: min(21em, 100%);
+  left: clamp(0px, anchor(center) - 10.5em, 100% - 21em);
+  right: auto;
 }
 
 /* The tools in one bar: Select, Pen, Eraser and Text, the shapes, the line width, Undo and Redo, then the "?"; hairlines part the groups.
@@ -438,7 +518,7 @@
 .ink-stage {
   position: relative;
   flex: 1 1 auto;
-  min-height: 260px;
+  min-height: 10rem;
 }
 
 .ink-view {
@@ -558,14 +638,16 @@
   background: var(--hover);
 }
 
-/* Under the window: the pages (turn, which one of how many, Add a page) at the left, the zoom, then Clear page and Remove page at the right. */
+/* Under the window: the pages (turn, which one of how many, Add page) at the left, the zoom, then Clear page and Remove page at the right.
+   With a second page all of it still fits the pane of a 1280-pixel window on one line, so the sheet does not get shorter when Remove page
+   comes. */
 .ink-foot {
   display: flex;
   flex: none;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s1) var(--s3);
+  gap: var(--s1) var(--s2);
   color: var(--ink-2);
   font-size: var(--fs-1);
 }
@@ -774,7 +856,7 @@
 /* The work typed on Text box, to read while answering: folded, unless the problem marks the method, and in a quiet well that scrolls
    inside past a few lines, with its scroll bar in a lane of its own. */
 .item-final-work {
-  flex: 0 1 auto;
+  flex: none;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -782,7 +864,7 @@
 }
 
 .item-final-work > .lesson-prose {
-  min-height: 0;
+  max-height: 16rem;
   margin: var(--s2) 0 0;
   padding: var(--s3) var(--s4);
   border: 1px solid var(--edge);
@@ -804,15 +886,25 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Use as final answer moves the answer out of the box rather than writing in it, so it stands apart at the row's right end. */
-.writing-tools > .item-take-final {
-  margin-left: auto;
+/* Use as final answer moves the answer out of the work rather than writing in it, so it stands apart from the tools: under the box, at the
+   right end, as it does under the pad's page. */
+.item-text-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--s2);
+  font-size: var(--fs-1);
 }
 
-/* What Use as final answer took when it did not fit the answer box, under the work's tools and over the box. */
+.ink-take-final {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* What Use as final answer took when it did not fit the answer box, under the button that was pressed. */
 .item-tab-text > .item-unfit {
   flex: none;
-  margin: 0 0 6px;
+  margin: 6px 0 0;
   padding: 8px 12px;
 }
 
@@ -854,6 +946,7 @@
 /* Its columns (a place's name, the box, Take out) are only those the list has: AnswerBox sets them. */
 .answer-values > ol {
   display: grid;
+  max-width: 100%;
   align-items: center;
   gap: var(--s2) var(--s2);
   margin: 0;
@@ -867,10 +960,13 @@
 
 .answer-values .answer-value {
   width: 16rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .answer-label,
 .answer-place {
+  overflow-wrap: anywhere;
   justify-self: end;
   color: var(--ink-2);
   font-size: var(--fs-2);
@@ -1026,8 +1122,8 @@
   font: var(--fs-2) / 1.35 var(--sans);
 }
 
-.answer-table-lane .table-head-row .answer-given-cell {
-  font-weight: 600;
+.answer-table-lane .table-head-row td.given .answer-given-cell {
+  font-weight: 700;
 }
 
 /* The symbol picker: a search that stays at the top over the groups, each a row of symbols that wraps; the groups scroll under it,
@@ -1045,6 +1141,7 @@
   box-sizing: border-box;
   width: calc(100% - 2 * var(--s2));
   margin: var(--s2);
+  padding: 6px 10px;
 }
 
 .symbol-groups {
@@ -1282,7 +1379,7 @@ dialog.settings-window:has(.table-editor) {
 }
 
 .table-grid.headed .table-head-row .table-cell {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 /* A cell: one line, as wide as its words, from a short number's width up to a sentence's; past that it scrolls in its own line. */

@@ -81,7 +81,7 @@ export function PracticeConversationScreen({ onNext, onDone, onChanged, initial 
             mode="practice"
             activity={view.label}
             title={view.title}
-            footer={<LeaveLine busy={busy} onLeave={() => void run(() => window.otto.leavePracticeConversation(view.sessionId), take)} />}
+            footer={view.conversation.now.state === "stopped" ? undefined : <LeaveLine busy={busy} onLeave={() => void run(() => window.otto.leavePracticeConversation(view.sessionId), take)} />}
             conversation={view.conversation}
             busy={busy}
             onReply={(turnNumber, reply, thinking) => void run(() => window.otto.replyPracticeConversation(view.sessionId, turnNumber, reply, thinking), take)}
@@ -133,7 +133,7 @@ function LeaveLine({ busy, onLeave }: { busy: boolean; onLeave: () => void }): R
       <button type="button" className="lesson-button quiet" disabled={busy} onClick={onLeave}>
         Leave it for now
       </button>
-      <span className="muted">The conversation ends here, and your next problem is written without the rest of it.</span>
+      <span className="muted">This ends the conversation. You won’t be able to resume it.</span>
     </p>
   );
 }
@@ -156,12 +156,8 @@ export function EndCard({ end, onNext, onDone, onTaken }: { end: ConversationEnd
   }
 
   return (
-    <section className="review-note label-block practice-end" aria-label="The end of the conversation">
-      <h2 className="label">{end.how === "left" ? "You left the conversation" : "That is the end of it"}</h2>
-      <p>
-        <strong>{end.title}</strong>
-        {end.how === "left" ? ": the conversation ended here." : ": your re-teach is finished."}
-      </p>
+    <PageMessage className="practice-end" label="The end of the conversation" title={end.title}>
+      <p>{end.how === "left" ? "Conversation ended." : "Re-teach finished."}</p>
       {end.stepLine !== null && <p className="practice-end-step">{end.stepLine}</p>}
       {end.weak.length > 0 && (
         <ul className="practice-end-weak">
@@ -193,14 +189,14 @@ export function EndCard({ end, onNext, onDone, onTaken }: { end: ConversationEnd
           {problem}
         </p>
       )}
-      <p className="review-actions button-row">
-        <button type="button" className="primary" onClick={onNext}>
-          Next item
-        </button>
+      <div className="button-row">
         <button type="button" className="quiet" onClick={onDone}>
           Done
         </button>
-      </p>
-    </section>
+        <button type="button" className="primary" onClick={onNext}>
+          Next item
+        </button>
+      </div>
+    </PageMessage>
   );
 }

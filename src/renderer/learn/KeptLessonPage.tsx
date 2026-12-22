@@ -11,6 +11,7 @@ import { FiguresOf } from "../figures/FiguresOf.tsx";
 import { pointAt } from "../banner-target.ts";
 import { showLibraryPage } from "../library/library-state.ts";
 import { openView } from "../nav.ts";
+import { TaskBar } from "../TaskHead.tsx";
 import { LessonMarkdown } from "./LessonMarkdown.tsx";
 import { LessonFrame } from "./LessonPage.tsx";
 
@@ -77,6 +78,7 @@ export function KeptLessonPage({ view, name }: { view: KeptLessonView; name: str
   // A re-teach unit may have been finished with a practice question unanswered: the page lets the user answer it to read on,
   // and keeps nothing.
   const [answers, setAnswers] = useState<Answers>(view.answers);
+  const reteach = view.lessonId === null;
   const page = (
     <LessonFrame
       name={name}
@@ -85,11 +87,16 @@ export function KeptLessonPage({ view, name }: { view: KeptLessonView; name: str
       depth={view.depth}
       answers={answers}
       onAnswer={(questionId: string, given: SavedAnswer) => setAnswers((now) => ({ ...now, [questionId]: given }))}
-      where={<ChangedLine view={view} />}
+      where={
+        <>
+          {reteach && <TaskBar mode="learn" activity="Re-teach" />}
+          <ChangedLine view={view} />
+        </>
+      }
       endName="Finished"
       end={
         <div className="lesson-finish">
-          <p>{view.finishedAt === "" ? "You finished this lesson." : `You finished this on ${longDate(view.finishedAt)}.`}</p>
+          <p>{view.finishedAt === "" ? `You finished this ${reteach ? "re-teach" : "lesson"}.` : `You finished this on ${longDate(view.finishedAt)}.`}</p>
         </div>
       }
     />

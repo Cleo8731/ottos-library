@@ -4,7 +4,7 @@
 // A small window (size "small") is the same window sized to a short choice, such as a Practice item's Skip and Report; a wide
 // one (size "wide") is as wide as a page's settings and as tall as the one thing it shows.
 import { X } from "lucide-react";
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import { useHostWindow } from "./host-window.ts";
 import { ICON } from "./icons.tsx";
 import { WindowButtons } from "./WindowButtons.tsx";
@@ -13,7 +13,8 @@ import "./settings-window.css";
 interface Props {
   /** The window's title, such as "Practice settings". */
   title: string;
-  onClose: () => void;
+  /** Null while an operation that needs this window is finishing. */
+  onClose: (() => void) | null;
   children: ReactNode;
   /** "small": as wide as a short form and as tall as its content, on the window's plain surface. "wide": a settings window's width, as tall as its content. */
   size?: "small" | "wide";
@@ -25,6 +26,7 @@ interface Props {
 
 export function SettingsWindow({ title, onClose, children, size, startAt, foot }: Props) {
   const box = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   // A window opened from a popped-out side stands in the pop-out, which has a title bar of its own.
   const poppedOut = useHostWindow() !== globalThis;
   useEffect(() => {
@@ -41,16 +43,25 @@ export function SettingsWindow({ title, onClose, children, size, startAt, foot }
       ref={box}
       className={size === undefined ? "settings-window" : `settings-window ${size}`}
       tabIndex={-1}
-      aria-labelledby="settings-window-title"
-      // Escape closes the window through React, so the page's state says it is closed.
+      aria-labelledby={titleId}
+      // The browser can close two stacked dialogs on one Escape. Only the focused dialog
+      // should pass the request to its close handler, which may need to ask about changes.
+      closedby="none"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing) return;
+        if ((e.target as Element).closest("dialog") !== e.currentTarget) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) onClose?.();
+      }}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        onClose?.();
       }}
     >
       <header className="settings-window-head">
-        <h2 id="settings-window-title">{title}</h2>
-        <button type="button" className="settings-window-close" aria-label={`Close ${title.toLowerCase()}`} onClick={onClose}>
+        <h2 id={titleId}>{title}</h2>
+        <button type="button" className="settings-window-close" aria-label={`Close ${title.toLowerCase()}`} disabled={onClose === null} onClick={onClose ?? undefined}>
           <X {...ICON} size={18} />
         </button>
       </header>

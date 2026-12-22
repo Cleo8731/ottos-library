@@ -5,12 +5,13 @@
 // the app would, or all of them, for a day with usage to spare.
 // The card says what the user can act on. The app's own order of work (which notes wait their turn, and
 // for what) is not said here (the user, 2026-12-13).
-import { useState } from "react";
 import { writingCounts, writingMinutes, writingStatus, type LibrarianPause, type QueueItemView, type SubjectCourse } from "../../shared/courses.ts";
 import { useDestination } from "../banner-target.ts";
 import { notesText } from "./course-needs.ts";
+import { useDropIdea } from "./drop-idea.tsx";
 import { CourseFailure } from "./RetryBanner.tsx";
-import { HelpTip } from "../HelpTip.tsx";
+import { FloatTip } from "../HoverNote.tsx";
+import { useLasting } from "../lasting.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 
 /**
@@ -47,7 +48,7 @@ export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pau
       {notWritten > 0 && course.keepAhead !== null && (
         <p className="muted written-ahead with-tip">
           {course.writtenUnstarted} of the written notes {course.writtenUnstarted === 1 ? "is for a concept" : "are for concepts"} you have not started yet.
-          <HelpTip label="About: which notes are written" tip={`The app keeps notes written for the next ${course.keepAhead} concepts you have not started, and writes one more each time you start a concept. Every concept is in the Library already.`} />
+          <FloatTip label="About: which notes are written" tip={`The app keeps notes written for the next ${course.keepAhead} concepts you have not started, and writes one more each time you start a concept. Every concept is in the Library already.`} />
         </p>
       )}
 
@@ -80,6 +81,7 @@ export function Progress({ course, pause, atOnce }: { course: SubjectCourse; pau
 
 function FailedNote({ subject, item }: { subject: string; item: QueueItemView }) {
   const retry = useWork(`write-now/${item.noteId}`);
+  const drop = useDropIdea({ course: subject, key: item.key, noteId: item.noteId, title: item.title, courseName: "this course" });
   return (
     <div className="failed" data-destination="notes" data-destination-id={item.key} role="group" aria-label={`${item.title} is not ready`}>
       <p className="failed-title">
@@ -87,15 +89,17 @@ function FailedNote({ subject, item }: { subject: string; item: QueueItemView })
       </p>
       {item.problem !== null && <p>{item.problem}</p>}
       {item.sharedFailure && <p className="muted">Your other courses keep this note.</p>}
-      <div className="button-row">
-        <WorkButton className="quiet" working={retry.working} workingLabel="Writing this note again…" failed={retry.error !== null} doneLabel="Started" onClick={() => void retry.run(() => window.otto.retryNote(subject, item.key))}>
-          Try again
-        </WorkButton>
-        <button type="button" className="quiet" disabled={retry.working} onClick={() => void window.otto.dropNote(subject, item.key)}>
-          Drop from this course
-        </button>
-      </div>
-      {retry.error !== null && <WorkError>{retry.error}</WorkError>}
+      {drop.question ?? (
+        <div className="button-row">
+          <WorkButton className="quiet" working={retry.working} workingLabel="Writing this note again…" failed={retry.error !== null} doneLabel="Started" onClick={() => void retry.run(() => window.otto.retryNote(subject, item.key))}>
+            Try again
+          </WorkButton>
+          <button type="button" className="quiet" ref={drop.opener} disabled={retry.working} onClick={drop.ask}>
+            Drop from this course
+          </button>
+        </div>
+      )}
+      {retry.error !== null && drop.question === null && <WorkError>{retry.error}</WorkError>}
     </div>
   );
 }
@@ -105,6 +109,15 @@ const inMinutes = (n: number): string => `${n} ${n === 1 ? "minute" : "minutes"}
 
 /** The number the "at a time" box shows each time it is drawn (the user, 2026-12-12). */
 const AT_A_TIME_SHOWN = 4;
+
+/** The Library window keeps unfinished quantities across tabs and discards them when it closes. */
+export const WRITE_FIELDS = "library/settings/write-more/";
+
+/** A count must agree with the field. Never start a different number of notes by rounding or truncating it. */
+export function noteCount(text: string, available?: number): number | null {
+  const n = Number(text);
+  return Number.isSafeInteger(n) && n >= 1 && (available === undefined || n <= available) ? n : null;
+}
 
 /**
  * Why notes that should be written are not: Claude's own limit (or a sign-in problem) holds every note; the
@@ -132,18 +145,20 @@ function HeldLine({ pause, waiting }: { pause: LibrarianPause | null; waiting: r
 function WriteMore({ subject, canAsk, asked, atOnceNow, pastStop }: { subject: string; canAsk: readonly QueueItemView[]; asked: readonly QueueItemView[]; atOnceNow: number; pastStop: boolean }) {
   const askable = canAsk.length;
   const askedWaiting = asked.length;
-  const [text, setText] = useState(String(Math.min(10, Math.max(1, askable))));
-  const [atOnceText, setAtOnceText] = useState(String(AT_A_TIME_SHOWN));
-  const typed = Number.parseInt(text, 10);
-  const count = Number.isInteger(typed) && typed >= 1 ? Math.min(typed, askable) : null;
-  const typedAtOnce = Number(atOnceText);
-  const atOnce = Number.isSafeInteger(typedAtOnce) && typedAtOnce >= 1 ? typedAtOnce : null;
+  const [requested, setRequested] = useLasting<string | null>(`${WRITE_FIELDS}${subject}/count`, null);
+  const text = requested ?? String(Math.min(10, askable));
+  const [atOnceText, setAtOnceText] = useLasting(`${WRITE_FIELDS}${subject}/at-once`, String(AT_A_TIME_SHOWN));
+  const count = noteCount(text, askable);
+  const atOnce = noteCount(atOnceText);
   const minutes = (n: number): number => writingMinutes(canAsk.slice(0, n), atOnce ?? AT_A_TIME_SHOWN);
   const askedMinutes = writingMinutes(asked, atOnceNow);
   const writeSome = useWork(`write-some/${subject}`);
   const writeAll = useWork(`write-all/${subject}`);
   const writeFailure = writeSome.error ?? writeAll.error;
   const more = askedWaiting > 0 ? " more" : "";
+  const error = atOnce === null && atOnceText !== "" ? "Notes at a time must be a positive whole number."
+    : count === null && text !== "" ? (askable === 1 ? "Only one note remains." : `The number of notes must be a whole number from 1 to ${askable}.`)
+    : null;
 
   return (
     <div className="write-more" role="group" aria-label="Write more notes now">
@@ -165,13 +180,13 @@ function WriteMore({ subject, canAsk, asked, atOnceNow, pastStop }: { subject: s
           <div className="write-more-row">
             <label>
               Write the next{" "}
-              <input type="number" min={1} max={askable} value={text} onChange={(e) => setText(e.target.value)} aria-label="How many more notes to write now" />
+              <input type="number" min={1} max={askable} value={text} onChange={(e) => setRequested(e.target.value)} aria-invalid={count === null} aria-label="How many more notes to write now" />
               {more} {count === 1 ? "note" : "notes"},
             </label>
             <label>
-              <input type="number" min={1} value={atOnceText} onChange={(e) => setAtOnceText(e.target.value)} aria-label="How many notes to write at the same time" /> at a time
+              <input type="number" min={1} value={atOnceText} onChange={(e) => setAtOnceText(e.target.value)} aria-invalid={atOnce === null} aria-label="How many notes to write at the same time" /> at a time
             </label>
-            <HelpTip label="About: notes at a time" tip="Each note that is being written takes about 140 MB of this computer's memory. If your plan's usage runs out while notes are being written, those notes start again later." />
+            <FloatTip label="About: notes at a time" tip="Each note being written uses about 140 MB of memory. If your plan’s usage runs out, unfinished notes start again later." />
             <WorkButton className="quiet" working={writeSome.working} workingLabel="Starting the notes…" failed={writeSome.error !== null} doneLabel="Started" disabled={count === null || atOnce === null || writeAll.working} onClick={() => count !== null && atOnce !== null && void writeSome.run(() => window.otto.writeMore(subject, count, atOnce))}>
               Write {count ?? ""}
               {more}
@@ -185,10 +200,14 @@ function WriteMore({ subject, canAsk, asked, atOnceNow, pastStop }: { subject: s
             )}
           </div>
           {writeFailure !== null && <WorkError>{writeFailure}</WorkError>}
-          <p className="muted">
-            About {inMinutes(minutes(count ?? askable))}
-            {count !== null && count < askable && minutes(askable) !== minutes(count) ? `, or about ${inMinutes(minutes(askable))} for all ${askable}` : ""}.{pastStop ? " They start even though the usage stop is on." : ""}
-          </p>
+          {error !== null && <p className="settings-problem" role="status">{error}</p>}
+          {atOnce !== null && count !== null && (
+            <p className="muted">
+              About {inMinutes(minutes(count))}
+              {count < askable && minutes(askable) !== minutes(count) ? `, or about ${inMinutes(minutes(askable))} for all ${askable}` : ""}.
+            </p>
+          )}
+          {pastStop && <p className="muted">These notes start even though the usage stop is on.</p>}
         </>
       )}
     </div>

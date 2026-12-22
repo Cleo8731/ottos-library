@@ -11,7 +11,7 @@ export function StartTopic({ subject, topicId }: { subject: string; topicId: num
   const start = useWork(`timetable-start/${subject}/${topicId}`);
   return (
     <>
-      <WorkButton className="quiet small" working={start.working} workingLabel="Starting…" tick={false} onClick={() => void start.run(() => window.otto.startTimetableTopic(subject, topicId))}>
+      <WorkButton className="quiet small" data-arrow-item="" working={start.working} workingLabel="Starting…" tick={false} onClick={() => void start.run(() => window.otto.startTimetableTopic(subject, topicId))}>
         Start the topic now
       </WorkButton>
       {start.error !== null && <WorkError>{start.error}</WorkError>}

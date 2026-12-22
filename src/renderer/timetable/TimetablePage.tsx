@@ -3,29 +3,30 @@
 // topics, and the exams. Each is a table, one line a row; a row's three dots change it or take it away, and the table's last row
 // adds one. The lines of the file a row was read from show while the pointer rests on its name.
 //
-// What waits for the user is asked in banners over the tabs, where it is answered: whether the files are their own class's
-// timetable for this term (no date of a file is used before that), which day week 1 starts when the files only number their
-// weeks, and for each exam whether it is a goal. An exam's ask shows the file's lines beside what the goal would cover, since the
-// answer turns on both.
+// Questions about the whole timetable stand above the tabs. They ask whether the dates are for this term and when
+// week 1 starts if there are only week numbers. Questions about goals scroll with the exams. The file's lines stand
+// beside what the goal would cover, since the answer turns on both.
 //
 // In a course learned in class whose timetable has days, a topic's notes start once the class has covered the topic. The topics
 // are then two groups, covered and not covered yet, and the line between them is the class's "Covered through" mark: it follows the
 // days, and "Covered through here" in a row's three dots moves it. A topic not covered yet has "Start now", so the timetable never
 // holds a topic back.
 //
-// Everything shown is the main process's (timetable-bridge.ts). The page keeps the tab shown and the row being typed, both under
-// the app's own stores, so coming back shows the same thing.
-import { Ellipsis, TriangleAlert } from "lucide-react";
+// The timetable comes from the main process (timetable-bridge.ts). The page keeps its chosen tab and unfinished edits
+// in the app's own stores so they survive a change of page.
+import { ChevronRight, Ellipsis, TriangleAlert } from "lucide-react";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { GOAL_MAX } from "../../shared/input-caps.ts";
+import { daysBetween } from "../../shared/timetable.ts";
 import type { ExamAnswer, LinkableGoal, TimetableExam, TimetableKind, TimetableRow, TimetableTopic, TimetableView } from "../../shared/timetable.ts";
 import { useDestination } from "../banner-target.ts";
-import { useFold } from "../Fold.tsx";
+import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
 import { formatDay, formatDays } from "../goals/format-day.ts";
 import { FloatTip, HoverNote } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
-import { WorkView, useLasting } from "../lasting.ts";
+import { forgetLasting, WorkView, useLasting } from "../lasting.ts";
 import { useCourseLink } from "../courses/course-links.ts";
+import { KindWords as ClippedWords } from "../materials/MaterialsPage.tsx";
 import { Popover } from "../materials/Popover.tsx";
 import { PageMessage } from "../PageMessage.tsx";
 import { ColumnName, RowButton, RowState } from "../TableParts.tsx";
@@ -46,8 +47,6 @@ interface Draft {
   date: string;
 }
 
-const NO_DRAFT: Draft | null = null;
-
 /** "A", "A and B" or "A, B and C". */
 function joined(names: readonly string[]): string {
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -62,14 +61,17 @@ function whenOf(row: TimetableRow): { words: string; quiet: boolean } {
 
 export function TimetablePage({ subject }: { subject: string }) {
   const view = useTimetable(subject);
+  if (view === undefined) return <p className="working">Loading the timetable…</p>;
+  return view === null ? null : <TimetableContent subject={subject} view={view} />;
+}
+
+export function TimetableContent({ subject, view }: { subject: string; view: TimetableView }) {
   const [chosen, setChosen] = useLasting<TabId>(`timetable/${subject}/tab`, "topics");
   const root = useDestination<HTMLDivElement>(`timetable/${subject}`, ({ kind }) => {
     if (kind === "exam" || kind === "date") setChosen("exams");
   });
   const open = useCourseLink(subject);
 
-  if (view === undefined) return <p className="working">Loading the timetable…</p>;
-  if (view === null) return null;
   const rows = view.topics.length + view.exams.length;
   if (rows === 0 && view.stage === "none") {
     return (
@@ -94,12 +96,31 @@ export function TimetablePage({ subject }: { subject: string }) {
       </PageMessage>
     );
   }
-  if (rows === 0 && view.reading) return <p className="working">The app is reading the timetable from {joined(view.files.map((f) => `“${f.name}”`))}.</p>;
+  if (rows === 0 && view.reading) {
+    return (
+      <PageMessage title="Reading the timetable…" className="timetable-reading">
+        <p role="status">
+          <span className="spinner" aria-hidden="true" />
+          {joined(view.files.map((f) => f.name))}
+        </p>
+      </PageMessage>
+    );
+  }
 
-  const mark = view.reading ? <span className="spinner" role="img" aria-label="at work" /> : undefined;
+  const mark = view.reading ? <span className="spinner" role="img" aria-label="Reading the timetable" /> : undefined;
+  const examAsk = view.exams.some((e) => e.fileDate !== null || (!view.askOwn && !view.askWeekOne && e.state === "ask"));
   const tabs: TabSpec<TabId>[] = [
     { id: "topics", label: "Topics", count: view.topics.length, mark, body: <RowTable subject={subject} kind="topic" rows={view.topics} paced={view.paced} /> },
-    { id: "exams", label: "Exams", count: view.exams.length, body: <RowTable subject={subject} kind="exam" rows={view.exams} paced={false} /> },
+    {
+      id: "exams", label: "Exams", count: view.exams.length,
+      mark: <>{mark}{chosen !== "exams" && examAsk && <span className="plan-tab-note">to confirm</span>}</>,
+      body: (
+        <>
+          {examAsk && <ExamAsks subject={subject} view={view} />}
+          <RowTable subject={subject} kind="exam" rows={view.exams} paced={false} />
+        </>
+      ),
+    },
   ];
   return (
     <WorkView value={view}>
@@ -119,10 +140,7 @@ export function TimetablePage({ subject }: { subject: string }) {
  * once the timetable itself is confirmed, since its day is one of the files' dates.
  */
 function Asks({ subject, view }: { subject: string; view: TimetableView }) {
-  const waiting = view.askOwn || view.askWeekOne ? [] : view.exams.filter((e) => e.state === "ask");
-  const dates = view.exams.filter((e) => e.fileDate !== null && e.goal !== null);
-  if (view.failure === null && !view.askOwn && !view.askWeekOne && waiting.length === 0 && dates.length === 0) return null;
-  const first = waiting[0];
+  if ((view.failure === null || view.reading) && !view.askOwn && !view.askWeekOne) return null;
   return (
     <div className="goal-banners timetable-asks" data-design-rules>
       {view.failure !== null && !view.reading && (
@@ -138,6 +156,17 @@ function Asks({ subject, view }: { subject: string; view: TimetableView }) {
       )}
       {view.askOwn && <OwnAsk subject={subject} files={view.files.map((f) => f.name)} inClass={view.inClass} />}
       {view.askWeekOne && <WeekOneAsk subject={subject} />}
+    </div>
+  );
+}
+
+/** A long passage or several changed dates scroll with the exams they belong to. */
+function ExamAsks({ subject, view }: { subject: string; view: TimetableView }) {
+  const waiting = view.askOwn || view.askWeekOne ? [] : view.exams.filter((e) => e.state === "ask");
+  const dates = view.exams.filter((e) => e.fileDate !== null && e.goal !== null);
+  const first = waiting[0];
+  return (
+    <div className="goal-banners timetable-asks">
       {first !== undefined && <ExamAsk key={first.id} subject={subject} exam={first} waiting={waiting.length} goals={view.goals} />}
       {dates.map((exam) => (
         <DateAsk key={exam.id} subject={subject} exam={exam} />
@@ -150,12 +179,12 @@ function Asks({ subject, view }: { subject: string; view: TimetableView }) {
 function OwnAsk({ subject, files, inClass }: { subject: string; files: readonly string[]; inClass: boolean }) {
   const answer = useWork(`timetable-own/${subject}`);
   const say = (own: boolean): void => void answer.run(() => window.otto.answerTimetableOwn(subject, own));
-  const yes = inClass ? "Yes: the app uses the dates in it, and a topic’s notes start once your class has covered it." : "Yes: the app uses the dates in it.";
+  const yes = inClass ? "With these dates, a topic’s notes start once your class has covered it." : "If you confirm, the timetable uses the dates in the files.";
   return (
     <section className="goal-banner" data-destination="timetable" aria-label="Whose timetable this is">
       <p className="goal-banner-question with-tip">
-        {files.length === 1 ? `Is “${files[0]}” your own class’s timetable for this term?` : "Are these files your own class’s timetable for this term?"}
-        <FloatTip label="About: your own class's timetable" tip={`${yes} No: the topics and exams stay listed, none of its dates is used, and you can type your own.`} />
+        {files.length === 1 ? `Is “${files[0]}” your class’s timetable for this term?` : "Are these dates for your class this term?"}
+        <FloatTip label="About: your own class's timetable" tip={`${yes} Otherwise the topics and exams stay listed without dates. You can add your own dates.`} />
       </p>
       <div className="goal-banner-actions">
         <button type="button" className="quiet" disabled={answer.working} onClick={() => say(false)}>
@@ -206,7 +235,7 @@ function ExamAsk({ subject, exam, waiting, goals }: { subject: string; exam: Tim
         Make a goal for “{exam.title}”{exam.date === null ? "" : ` on ${formatDay(exam.date)}`}?{waiting > 1 && <span className="plan-count">({waiting} to answer)</span>}
         <FloatTip
           label="About: an exam as a goal"
-          tip="A goal: Review and Practice get what it covers ready for its day. Link: the exam is a goal you already have, and no second one is made. You can change what a goal covers on Goals."
+          tip="A goal lets Review and Practice plan for the exam. Linking uses an existing goal and its date. You can change what it covers on Goals."
         />
       </p>
       <div className="goal-banner-actions">
@@ -299,40 +328,58 @@ function examTag(exam: TimetableExam): ReactNode {
 /** A topic's part of a table whose course follows the class's pace: whether the class has covered it. */
 const paceOf = (row: TimetableRow | TimetableExam | TimetableTopic): TimetableTopic | null => ("covered" in row ? row : null);
 
-/**
- * The topics or the exams as a table, one line a row. One row at a time is typed in: a row being changed, or the last row, which
- * adds. With `paced`, the topics are two groups, covered and not covered yet, and each says how many notes it starts.
- */
-function RowTable({ subject, kind, rows, paced }: { subject: string; kind: TimetableKind; rows: readonly TimetableTopic[] | readonly TimetableExam[]; paced: boolean }) {
-  const [draft, setDraft] = useLasting<Draft | null>(`timetable/${subject}/draft/${kind}`, NO_DRAFT);
-  const save = useWork(`timetable-save/${subject}/${kind}`);
-  const exam = kind === "exam";
-  const adding: Draft = draft !== null && draft.id === null ? draft : { id: null, kind, title: "", date: "" };
-
-  async function send(row: Draft): Promise<void> {
-    await save.run(async () => {
-      const result = await window.otto.saveTimetableRow(subject, { id: row.id, kind, title: row.title, date: row.date === "" ? null : row.date });
-      if (result.ok) setDraft(null);
-      return result;
-    });
+/** Each edit, including the Add row, keeps its own draft through a tab change or a collapsed group. */
+function EditableRow({ subject, kind, row, paced }: { subject: string; kind: TimetableKind; row: TimetableTopic | TimetableExam | null; paced: boolean }) {
+  const key = `timetable/${subject}/draft/${kind}/${row?.id ?? "add"}`;
+  const [draft, setDraft] = useLasting<Draft | null>(key, null);
+  const save = useWork(`${key}/save`);
+  const [focus, setFocus] = useState(false);
+  if (row && !draft) {
+    const change = () => {
+      setFocus(true);
+      setDraft({ id: row.id, kind, title: row.title, date: row.date ?? "" });
+    };
+    return <ShownRow subject={subject} kind={kind} row={row} paced={paced} onChange={change} />;
   }
+  const current = draft ?? { id: null, kind, title: "", date: "" };
+  const cancel = () => {
+    forgetLasting(`${key}/save`);
+    setDraft(null);
+  };
+  const send = () => void save.run(async () => {
+    const result = await window.otto.saveTimetableRow(subject, { ...current, date: current.date || null });
+    if (result.ok) setDraft(null);
+    return result;
+  });
+  return (
+    <EditRow draft={current} row={row} exam={kind === "exam"} paced={paced} focus={focus} busy={save.working}
+      error={save.error} onChange={setDraft} onSave={send} onCancel={cancel} />
+  );
+}
 
-  const shown = (list: readonly (TimetableTopic | TimetableExam)[]): ReactNode =>
-    list.map((row) =>
-      draft !== null && draft.id === row.id ? (
-        <EditRow key={row.id} draft={draft} row={row} exam={exam} paced={paced} busy={save.working} onChange={setDraft} onSave={() => void send(draft)} onCancel={() => setDraft(null)} />
-      ) : (
-        <ShownRow key={row.id} subject={subject} kind={kind} row={row} paced={paced} onChange={() => setDraft({ id: row.id, kind, title: row.title, date: row.date ?? "" })} />
-      ),
-    );
+const groupKey = (subject: string, id: string) => `timetable/${subject}/collapsed/${id}`;
+
+/** Paced topics are grouped by what the class has covered. The last row always adds an item. */
+function RowTable({ subject, kind, rows, paced }: { subject: string; kind: TimetableKind; rows: readonly TimetableTopic[] | readonly TimetableExam[]; paced: boolean }) {
+  const exam = kind === "exam";
+  const shown = (list: readonly (TimetableTopic | TimetableExam)[]) =>
+    list.map((row) => <EditableRow key={row.id} subject={subject} kind={kind} row={row} paced={paced} />);
+  const add = <EditableRow subject={subject} kind={kind} row={null} paced={paced} />;
   const covered = rows.filter((r) => paceOf(r)?.covered !== false);
   const waiting = rows.filter((r) => paceOf(r)?.covered === false);
+  const groups = [groupKey(subject, "covered"), groupKey(subject, "waiting")];
+  const expanded = useOpenCount(groups) < groups.length;
   return (
     <>
       <table className={`plan-table timetable-table${exam ? " is-exams" : ""}${paced ? " grouped" : ""}`}>
         <thead>
           <tr>
             <th scope="col" className="plan-col-name">
+              {paced && covered.length > 0 && waiting.length > 0 && (
+                <button type="button" className="plan-all-chev" aria-expanded={expanded} aria-label={expanded ? "Collapse all topic groups" : "Expand all topic groups"} title={expanded ? "Collapse all" : "Expand all"} onClick={() => setFolds(groups, expanded)}>
+                  <ChevronRight {...ICON} size={16} className="chev" />
+                </button>
+              )}
               {exam ? "Exam" : "Topic"}
             </th>
             <th scope="col" className="tt-col-when">
@@ -342,7 +389,7 @@ function RowTable({ subject, kind, rows, paced }: { subject: string; kind: Timet
             {exam && <th scope="col">Goal</th>}
             {paced && (
               <th scope="col" className="tt-col-notes">
-                <ColumnName name="Notes" tip="How many notes of the course a topic teaches. They start once your class has covered the topic, or when you press Start now." />
+                <ColumnName name="Notes" tip="Notes for this topic start once your class has covered it. Start now lets you study them earlier." />
               </th>
             )}
             <th scope="col" className="tt-col-menu">
@@ -358,18 +405,15 @@ function RowTable({ subject, kind, rows, paced }: { subject: string; kind: Timet
             <TopicGroup subject={subject} id="waiting" name="Not covered yet" count={waiting.length}>
               {shown(waiting)}
             </TopicGroup>
-            <tbody>
-              <EditRow draft={adding} row={null} exam={exam} paced={paced} busy={save.working} onChange={setDraft} onSave={() => void send(adding)} onCancel={null} />
-            </tbody>
+            <tbody>{add}</tbody>
           </>
         ) : (
           <tbody>
             {shown(rows)}
-            <EditRow draft={adding} row={null} exam={exam} paced={paced} busy={save.working} onChange={setDraft} onSave={() => void send(adding)} onCancel={null} />
+            {add}
           </tbody>
         )}
       </table>
-      {save.error !== null && <WorkError>{save.error}</WorkError>}
     </>
   );
 }
@@ -379,7 +423,8 @@ function RowTable({ subject, kind, rows, paced }: { subject: string; kind: Timet
  * place where the first group ends and the second begins is the class's "Covered through" mark.
  */
 function TopicGroup({ subject, id, name, count, children }: { subject: string; id: "covered" | "waiting"; name: string; count: number; children: ReactNode }) {
-  const [collapsed, toggle] = useFold(`timetable/${subject}/collapsed/${id}`);
+  const [collapsed, toggle] = useFold(groupKey(subject, id));
+  if (count === 0) return null;
   return (
     <tbody>
       <tr className="plan-section-row">
@@ -417,11 +462,7 @@ function ShownRow({ subject, kind, row, paced, onChange }: { subject: string; ki
         {exam !== null && examTag(exam)}
       </th>
       <td className={when.quiet ? "tt-when tt-quiet" : "tt-when"}>{when.words}</td>
-      {exam !== null && (
-        <td className="tt-covers" title={exam.covers === "" ? undefined : exam.covers}>
-          <span className="tt-two-lines">{exam.covers}</span>
-        </td>
-      )}
+      {exam !== null && <td className="tt-covers"><ClippedWords kind={exam.covers} /></td>}
       {exam !== null && <td className={exam.goal === null ? "tt-goal tt-quiet" : "tt-goal"}>{exam.goal !== null ? exam.goal.name : exam.state === "none" ? "None" : ""}</td>}
       {topic !== null && <td className="tt-notes">{topic.notes}</td>}
       <td className="tt-menu">
@@ -440,13 +481,27 @@ function ShownRow({ subject, kind, row, paced, onChange }: { subject: string; ki
   );
 }
 
-/** A row being typed: its name and its day. Enter saves it. For a row that exists, the other cells stay as they are. */
-function EditRow({ draft, row, exam, paced, busy, onChange, onSave, onCancel }: { draft: Draft; row: TimetableTopic | TimetableExam | null; exam: boolean; paced: boolean; busy: boolean; onChange: (next: Draft) => void; onSave: () => void; onCancel: (() => void) | null }) {
+/**
+ * A row being typed: its name and its day. Enter saves it. For a row that exists, the other cells stay as they are. While a save
+ * runs the fields are read-only, not disabled, so the keyboard stays in them and the next topic can be typed at once.
+ */
+function EditRow({ draft, row, exam, paced, focus, busy, error, onChange, onSave, onCancel }: {
+  draft: Draft;
+  row: TimetableTopic | TimetableExam | null;
+  exam: boolean;
+  paced: boolean;
+  focus: boolean;
+  busy: boolean;
+  error: string | null;
+  onChange: (next: Draft) => void;
+  onSave: () => void;
+  onCancel: () => void;
+}) {
   const what = exam ? "exam" : "topic";
   const ready = draft.title.trim() !== "" && !busy;
   const onKey = (e: { key: string }): void => {
     if (e.key === "Enter" && ready) onSave();
-    if (e.key === "Escape") onCancel?.();
+    if (e.key === "Escape" && !busy) onCancel();
   };
   const shown = row !== null && "state" in row ? row : null;
   const topic = paced && row !== null ? paceOf(row) : null;
@@ -456,25 +511,30 @@ function EditRow({ draft, row, exam, paced, busy, onChange, onSave, onCancel }: 
         <input
           type="text"
           aria-label={row === null ? `The name of ${exam ? "an exam" : "a topic"} to add` : `The name of the ${what}`}
+          placeholder={row === null ? (exam ? "Add an exam" : "Add a topic") : undefined}
           value={draft.title}
           maxLength={GOAL_MAX}
-          autoFocus={row !== null}
+          autoFocus={focus}
+          readOnly={busy}
           onChange={(e) => onChange({ ...draft, title: e.target.value })}
           onKeyDown={onKey}
         />
+        {error !== null && <WorkError>{error}</WorkError>}
       </td>
       <td className="tt-when">
-        <input type="date" aria-label={row === null ? `The day of the ${what} to add` : `The day of the ${what}`} value={draft.date} onChange={(e) => onChange({ ...draft, date: e.target.value })} onKeyDown={onKey} />
+        <input type="date" readOnly={busy} aria-label={row === null ? `The day of the ${what} to add` : `The day of the ${what}`} value={draft.date} onChange={(e) => onChange({ ...draft, date: e.target.value })} onKeyDown={onKey} />
+        {row?.date && row.dateEnd && draft.date && <span className="tt-effect">First of {daysBetween(row.date, row.dateEnd) + 1} days</span>}
       </td>
+      {exam && <td className="tt-covers">{shown && <ClippedWords kind={shown.covers} />}</td>}
       {exam && (
-        <td className="tt-covers">
-          <span className="tt-two-lines">{shown?.covers ?? ""}</span>
+        <td className="tt-goal">
+          {shown?.goal?.name}
+          {shown?.goal && <span className="tt-effect">Changing the date also moves this goal.</span>}
         </td>
       )}
-      {exam && <td className="tt-goal">{shown?.goal?.name ?? ""}</td>}
       {paced && <td className="tt-notes">{topic?.notes ?? ""}</td>}
       <td className="tt-menu tt-buttons">
-        {onCancel !== null && (
+        {row !== null && (
           <button type="button" className="quiet small" disabled={busy} onClick={onCancel}>
             Cancel
           </button>
@@ -508,7 +568,7 @@ function RowMenu({ subject, kind, row, paced, onChange }: { subject: string; kin
         <Ellipsis {...ICON} size={18} />
       </button>
       {open && (
-        <Popover anchor={button} align="end" onClose={close} className="pop-menu" label={`More for ${row.title}`} role="menu">
+        <Popover rowControls anchor={button} align="end" onClose={close} className="pop-menu" label={`More for ${row.title}`} role="menu">
           {paced && kind === "topic" && (
             <button type="button" role="menuitem" onClick={() => void run(() => window.otto.setCoveredThrough(subject, row.id))}>
               Covered through here
@@ -590,7 +650,7 @@ function Foot({ subject, view }: { subject: string; view: TimetableView }) {
             {view.own ? "Stop using the files’ dates" : "Use the files’ dates"}
           </button>
         )}
-        {view.files.length > 0 && <ReadAgain subject={subject} reading={view.reading} className="quiet small" />}
+        {view.files.length > 0 && (view.failure === null || view.reading) && <ReadAgain subject={subject} reading={view.reading} className="quiet small" />}
       </div>
       {(own.error ?? week.error ?? follow.error) !== null && <WorkError>{own.error ?? week.error ?? follow.error}</WorkError>}
     </div>

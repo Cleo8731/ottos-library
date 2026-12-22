@@ -1,13 +1,14 @@
 // The drop list of the forms that make a course (M40): the place to drop files (DropArea.tsx), and below it the files dropped so
 // far, each with its state. Give it the code of the subject the files are for, and the files dropped and the pages saved as one
-// read (useSavedPages, useSubjectPages.ts), so its count adds up. The files dropped are folded into one line
-// ("3 files", with any still being read or failed) and open on a click. A taken file has a
+// read (useSavedPages, useSubjectPages.ts), so its count adds up. The files stand in a fold of
+// their own, whose line has their number and any being read or failed, unless the form folds the whole list. A saved file has a
 // Remove button while nothing has used it yet. A dropped zip or folder is a row of its own, with its files under it; when it is done, its row
 // lists what was left out and why. A file taken from a zip or folder shows the folders it sat in.
 import { useState, type ReactNode } from "react";
-import { Check, ChevronRight, X } from "lucide-react";
+import { Check, ChevronRight, TriangleAlert, X } from "lucide-react";
 import type { SavedPage } from "../../shared/first-run.ts";
-import { countFiles, describeInboxState, isUnfinished, type InboxItem, type SkippedFile } from "../../shared/inbox.ts";
+import { describeInboxState, isUnfinished, type InboxItem, type SkippedFile } from "../../shared/inbox.ts";
+import { useLasting } from "../lasting.ts";
 import { ICON } from "../icons.tsx";
 import { DropArea } from "./DropArea.tsx";
 import "./inbox.css";
@@ -30,57 +31,85 @@ interface Props {
   saved?: readonly SavedPage[];
   /** A smaller area, for a screen that holds more than the list. */
   compact?: boolean;
+  /** The screen already folds the whole list away (a course's optional files), so the files are listed at once, with no fold of their own. */
+  inFold?: boolean;
 }
 
-export function DropList({ subject, items: dropped, subjectNames, dragging = false, scoped = false, saved, compact = false }: Props) {
-  const items = dropped.filter((i) => (!scoped || i.subject === subject) && !(saved !== undefined && i.state.kind === "taken"));
-  const kept = saved ?? [];
-  const clearFinished = (): void => void window.otto.clearInboxFinished();
-  const mixed = new Set(items.map((i) => i.subject)).size > 1;
-  const finished = items.some((i) => i.state.kind === "taken" || i.state.kind === "refused" || i.state.kind === "unpacked");
+/** A form's own dropped files: those of its subject, less the taken ones, which are listed as saved pages. */
+function listed(dropped: readonly InboxItem[], subject: string, scoped: boolean, saved: readonly SavedPage[] | undefined): InboxItem[] {
+  return dropped.filter((i) => (!scoped || i.subject === subject) && !(saved !== undefined && i.state.kind === "taken"));
+}
+
+/** How many files were dropped, then what a closed fold must still say of them: zips, files being read, failures and copies. */
+export function DropCounts({ subject, items: dropped, scoped = false, saved }: Pick<Props, "subject" | "items" | "scoped" | "saved">) {
+  const items = listed(dropped, subject, scoped, saved);
   // A zip or folder row is not a file: its files are the rows under it. While it is still being opened it counts as one thing being read.
   const bundles = items.filter((i) => i.state.kind === "unpacking" || i.state.kind === "unpacked").length;
   const unfinished = items.filter((i) => isUnfinished(i.state) && (i.state.kind !== "unpacking" || i.state.found === null)).length;
   const failed = items.filter((i) => i.state.kind === "refused").length;
+  const files = items.length + (saved?.length ?? 0) - bundles;
+  const matches = copiesOf(dropped, subject).size;
+  if (files === 0 && bundles === 0) return null;
+  return (
+    <>
+      {(files > 0 || unfinished === 0) && <span className="plan-count"> ({files})</span>}
+      {bundles > 0 && <span className="drop-note">Zips and folders ({bundles})</span>}
+      {unfinished > 0 && <span className="drop-note">{unfinished} being read</span>}
+      {failed > 0 && <span className="drop-note bad">{failed} failed</span>}
+      {matches > 0 && <span className="drop-note">{matches} already saved</span>}
+    </>
+  );
+}
+
+/** The saved pages a dropped file was a copy of. */
+function copiesOf(dropped: readonly InboxItem[], subject: string): Set<string> {
+  return new Set(dropped.flatMap((i) => (i.subject === subject && i.state.kind === "taken" && i.state.duplicate ? [i.state.sourceId] : [])));
+}
+
+export function DropList({ subject, items: dropped, subjectNames, dragging = false, scoped = false, saved, compact = false, inFold = false }: Props) {
+  const [open, setOpen] = useLasting(`drop/list/${subject}`, false);
+  const items = listed(dropped, subject, scoped, saved);
+  const kept = saved ?? [];
+  const matches = copiesOf(dropped, subject);
+  const clearFinished = (): void => void window.otto.clearInboxFinished();
+  const mixed = new Set(items.map((i) => i.subject)).size > 1;
+  const finished = items.some((i) => i.state.kind === "taken" || i.state.kind === "refused" || i.state.kind === "unpacked");
   const total = items.length + kept.length;
-  const files = total - bundles;
   const leading = saved === undefined ? [] : items.filter((i) => i.state.kind === "unpacked");
+  const results = (
+    <>
+      <ul className="tray" aria-live="polite">
+        {leading.map((item) => (
+          <DropRow key={item.id} item={item} subjectName={mixed ? subjectNames?.[item.subject] : undefined} />
+        ))}
+        {kept.map((page) => (
+          <SavedRow key={page.id} subject={subject} page={page} matched={matches.has(page.id)} />
+        ))}
+        {items.filter((i) => !leading.includes(i)).map((item) => (
+          <DropRow key={item.id} item={item} subjectName={mixed ? subjectNames?.[item.subject] : undefined} />
+        ))}
+      </ul>
+      {finished && (
+        <button type="button" className="quiet small clear-finished" onClick={clearFinished}>
+          {dropped.some((i) => i.subject !== subject && !isUnfinished(i.state)) ? "Clear finished for all courses" : "Clear finished"}
+        </button>
+      )}
+    </>
+  );
   return (
     <div className={`drop-list${compact ? " compact" : ""}`}>
       <DropArea subject={subject} dragging={dragging} />
 
-      {total > 0 && (
-        <details className={`drop-files${compact ? " label-block" : ""}`}>
+      {total > 0 && (inFold ? <div className="drop-files">{results}</div> : (
+        <details className="drop-files" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
           <summary className="fold-summary">
             <ChevronRight {...ICON} size={16} className="fold-chevron" />
             <span className="label">Dropped files</span>
-            <span className="drop-count">{countFiles(files)}</span>
-            {bundles > 0 && <span className="drop-note">from {bundles === 1 ? "a zip or folder" : `${bundles} zips or folders`}</span>}
-            {unfinished > 0 && <span className="drop-note">{unfinished} being read</span>}
-            {failed > 0 && <span className="drop-note bad">{failed} failed</span>}
+            <DropCounts subject={subject} items={dropped} scoped={scoped} {...(saved === undefined ? {} : { saved })} />
           </summary>
-          {/* The files are cards in one tray. In a course's own list the saved pages come before what is being taken, so a done zip or
-              folder goes first: what it left out then heads the files it gave, which are among the saved pages. */}
-          <ul className="tray" aria-live="polite">
-            {leading.map((item) => (
-                <DropRow key={item.id} item={item} subjectName={mixed ? subjectNames?.[item.subject] : undefined} />
-              ))}
-            {kept.map((page) => (
-              <SavedRow key={page.id} subject={subject} page={page} />
-            ))}
-            {items
-              .filter((i) => !leading.includes(i))
-              .map((item) => (
-                <DropRow key={item.id} item={item} subjectName={mixed ? subjectNames?.[item.subject] : undefined} />
-              ))}
-          </ul>
-          {finished && (
-            <button type="button" className="quiet small clear-finished" onClick={clearFinished}>
-              Clear finished
-            </button>
-          )}
+          {results}
         </details>
-      )}
+      ))}
     </div>
   );
 }
@@ -121,14 +150,16 @@ function FileRow({
       <span className="drop-mark" aria-hidden="true">
         {mark}
       </span>
-      <span className="drop-name" title={path ?? name}>
-        {name}
-      </span>
-      {path !== undefined && path !== null && path.includes("/") && (
-        <span className="drop-path muted" title={path}>
-          in {path.slice(0, path.lastIndexOf("/"))}
+      <span className="drop-title">
+        <span className="drop-name" title={path ?? name}>
+          {name}
         </span>
-      )}
+        {path !== undefined && path !== null && path.includes("/") && (
+          <span className="drop-path muted" title={path}>
+            in {path.slice(0, path.lastIndexOf("/"))}
+          </span>
+        )}
+      </span>
       {(chip !== undefined || forGaps) && (
         <span className="drop-chips">
           {chip !== undefined && <span className="chip">{chip}</span>}
@@ -158,13 +189,14 @@ function FileRow({
 
 function DropRow({ item, subjectName }: { item: InboxItem; subjectName: string | undefined }) {
   const { state } = item;
+  const failed = state.kind === "refused" || (state.kind === "unpacked" && (state.refused > 0 || state.notes.length > 0));
   const progress = state.kind === "reading" && state.page !== null ? Math.round((state.page.at / state.page.of) * 100) : null;
   // Only a taken file can be removed: one that is waiting or being read is not saved yet.
   const remove = state.kind === "taken" && item.removable === true ? { subject: item.subject, sourceId: state.sourceId } : undefined;
   return (
     <FileRow
       className={`drop-${state.kind}`}
-      mark={state.kind === "reading" || state.kind === "unpacking" ? <span className="spinner" /> : state.kind === "taken" || state.kind === "unpacked" ? <Check {...ICON} size={16} /> : null}
+      mark={failed ? <TriangleAlert {...ICON} size={16} className="drop-warning" /> : isUnfinished(state) ? <span className="spinner" /> : <Check {...ICON} size={16} />}
       name={item.name}
       path={item.path}
       chip={subjectName}
@@ -206,7 +238,7 @@ function LeftOut({ notes, skipped }: { notes: readonly string[]; skipped: readon
 }
 
 /** A page already saved for the subject (it stays when the app is closed and opened again). */
-function SavedRow({ subject, page }: { subject: string; page: SavedPage }) {
+function SavedRow({ subject, page, matched }: { subject: string; page: SavedPage; matched: boolean }) {
   return (
     <FileRow
       className="drop-taken"
@@ -214,7 +246,7 @@ function SavedRow({ subject, page }: { subject: string; page: SavedPage }) {
       name={page.fileName === "" ? page.short : page.fileName}
       path={page.path}
       forGaps={page.forGaps}
-      state={`Taken as "${page.short}"`}
+      state={matched ? `Already saved as “${page.short}”` : `Saved as “${page.short}”`}
       remove={page.removable ? { subject, sourceId: page.id } : undefined}
     />
   );

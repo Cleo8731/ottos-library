@@ -103,7 +103,12 @@ dialog.settings-window .settings-window-head h2 {
   cursor: pointer;
 }
 
-.settings-window-close:hover {
+.settings-window-close:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.settings-window-close:hover:not(:disabled) {
   background: var(--hover);
   color: var(--ink);
 }
@@ -290,4 +295,19 @@ dialog.settings-window .settings-window-head h2 {
 
 .leave-question li + li {
   margin-top: var(--s1);
+}
+
+/* Why Apply is off stands with the changes it is about, not with the buttons. */
+.leave-question ul:has(+ .settings-problem) {
+  margin-bottom: var(--s2);
+}
+
+.leave-question .settings-problem {
+  margin-bottom: var(--s5);
+  color: var(--bad);
+}
+
+/* The buttons stand as far under a question of one sentence as under a list of names. */
+.leave-question .action-row {
+  margin-top: var(--s5);
 }

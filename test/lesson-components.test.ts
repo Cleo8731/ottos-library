@@ -57,6 +57,14 @@ after(async () => {
 const render = (component: ComponentType<Record<string, unknown>>, props: Record<string, unknown>): string => r.html(createElement(component, props));
 const noop = (): void => undefined;
 
+test("empty Next lessons keeps the learner's count when there is one", async () => {
+  const { NextLessons } = await r.load<{ NextLessons: typeof Question }>("src/renderer/learn/NextLessons.tsx");
+  const empty = (startedCount: number) => render(NextLessons, { list: { entries: [], startedCount }, outline: { courses: [] } });
+  assert.match(empty(0), /No new lesson is ready yet/);
+  assert.doesNotMatch(empty(0), /Librarian|0 concepts/);
+  assert.match(empty(1), /1 concept so far/);
+});
+
 test("the prerequisite, its course, the lesson that needs it and the note action share one Next lessons row", async () => {
   const { NextLessons } = await r.load<{ NextLessons: ComponentType<Record<string, unknown>> }>("src/renderer/learn/NextLessons.tsx");
   const goal: LearnEntry = {
@@ -82,6 +90,36 @@ test("the prerequisite, its course, the lesson that needs it and the note action
 const block = <K extends LessonBlock["kind"]>(kind: K): Extract<LessonBlock, { kind: K }> => lesson.blocks.find((b) => b.kind === kind) as Extract<LessonBlock, { kind: K }>;
 
 const optionId = (right: boolean): string => (pickQ.body as Extract<Question["body"], { format: "pick" }>).options.find((o) => o.right === right)?.id as string;
+
+test("a kept answer whose only feedback is Right shows the verdict once", () => {
+  const body = pickQ.body as Extract<Question["body"], { format: "pick" }>;
+  const question = { ...pickQ, body: { ...body, options: body.options.map((o) => ({ ...o, feedback: "Right." })) } };
+  const html = render(Question, { question, response: { kind: "pick", choice: optionId(true) }, onAnswer: noop, index });
+  assert.equal(html.match(/Right\./g)?.length, 1);
+});
+
+test("optional lesson tags explain their meaning to keyboard users", async () => {
+  const { LessonTags } = await r.load<{ LessonTags: typeof Question }>("src/renderer/learn/LessonActions.tsx");
+  const html = render(LessonTags, { startedBy: "studied", waitsForClass: null, buildsOn: ["Sorting"] });
+  assert.match(html, /class="hover-note-name" tabindex="0" aria-describedby=/);
+  assert.match(html, /refresher/);
+  assert.match(html, /It builds on Sorting/);
+});
+
+test("History shows every course when the previous filter is gone and distinguishes a search with no matches", async () => {
+  const { LessonHistory } = await r.load<{ LessonHistory: typeof Question }>("src/renderer/learn/LessonHistory.tsx");
+  const store = await r.load<{ setLasting: (key: string, value: string, initial: string | null) => void; forgetLastingUnder: (prefix: string) => void }>("src/renderer/lasting.ts");
+  const item = { kind: "reteach", id: 1, unit: 0, day: "2026-01-01", at: "2026-01-01T12:00:00Z", title: "Binary search", course: null, chapter: null, courseCode: null };
+  const props = { history: [item], courses: [], onOpen: noop };
+  try {
+    store.setLasting("learn/history/course", "gone", null);
+    assert.match(render(LessonHistory, props), /Course: All.*Binary search.*Re-teach/s);
+    store.setLasting("learn/history/words", "unrelated", "");
+    assert.match(render(LessonHistory, props), /No lessons or re-teaches match/);
+  } finally {
+    store.forgetLastingUnder("learn/history/");
+  }
+});
 
 test("text carries maths and code, drawn the way a note's text is", () => {
   const html = render(Markdown, { text: "Take $n = 8$ items.\n\n```python\nlo, hi = 0, 7\n```" });
@@ -218,7 +256,7 @@ test("a last wrong pick shows its feedback beside it, the answer marked in place
   assert.doesNotMatch(html, /The answer: /, "the key is marked in place, not copied below");
   const idk = render(Question, { question: pickQ, response: { kind: "idk" }, onAnswer: noop, index });
   assert.match(idk, /role-question revealed/);
-  assert.match(idk, /No problem\. Here is the answer\./);
+  assert.match(idk, /Here is the answer\./);
   assert.match(idk, /The array must be sorted, because the middle item/);
   assert.doesNotMatch(idk, /choice-hint/, "no option was chosen, so none shows its feedback");
 });
@@ -379,6 +417,9 @@ test("a lesson and its finished page show both shapes, restarting step titles in
     assert.match(html, /<p><strong>Step 1: Keep the right half\.<\/strong> Only 6 is /);
     assert.doesNotMatch(html, /<h4/);
   }
+  // A page with no lesson of its own behind it is a unit of a re-teach, and says so above its title.
+  assert.match(render(KeptLessonPage, { name: "kept", view }), /task-activity">Re-teach<.*You finished this re-teach\./);
+  assert.doesNotMatch(render(KeptLessonPage, { name: "kept", view: { ...view, lessonId: 7 } }), /Re-teach/);
 });
 
 test("a step's label in a case runs into its line, except before a line that opens with a block", async () => {

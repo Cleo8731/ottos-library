@@ -87,11 +87,11 @@ test("a job's default is the newest model of its family that the sign-in offers,
   try {
     // Until Claude has said, the defaults are the job table's.
     assert.equal(resolveSetting(study.db, "teacher").model, "claude-opus-5-5");
-    assert.deepEqual(defaultSetting("teacher", "claude", parseClaudeModels(SDK_ROWS)), { model: "claude-opus-5-5", effort: "high" });
+    assert.deepEqual(defaultSetting("teacher", "claude", parseClaudeModels(SDK_ROWS)), { model: "claude-opus-5-5", effort: "high", timeoutMs: 1_800_000 });
 
     saveSetting(study.db, "note_writer", "claude-sonnet-5-5", "low");
     keepOffered(study.db, "claude", [claude("claude-opus-5-6", "Opus 5.6"), ...CLAUDE_MODELS_KNOWN]);
-    assert.deepEqual(resolveSetting(study.db, "teacher"), { model: "claude-opus-5-6", effort: "high", provider: "claude" });
+    assert.deepEqual(resolveSetting(study.db, "teacher"), { model: "claude-opus-5-6", effort: "high", provider: "claude", timeoutMs: 1_800_000 });
     assert.equal(resolveSetting(study.db, "note_writer").model, "claude-sonnet-5-5", "the user's own choice stays");
     const teacher = settingsView(study.db).find((j) => j.job === "teacher");
     assert.equal(teacher?.defaultModel, "claude-opus-5-6", "Settings shows the new default as the default");
@@ -100,7 +100,7 @@ test("a job's default is the newest model of its family that the sign-in offers,
     assert.equal(study.db.prepare("SELECT COUNT(*) AS n FROM model_settings WHERE job = 'probe'").get()?.["n"], 0);
     // A newer model at fewer levels: the job's level where it is offered, else the highest one below it.
     keepOffered(study.db, "claude", [claude("claude-fable-5-3", "Fable 5.3", ["low", "medium", "high"]), ...CLAUDE_MODELS_KNOWN]);
-    assert.deepEqual(defaultSetting("course_planner", "claude", offeredModels(study.db, "claude").models), { model: "claude-fable-5-3", effort: "high", timeoutMs: 7_200_000 });
+    assert.deepEqual(defaultSetting("file_sorter", "claude", offeredModels(study.db, "claude").models), { model: "claude-fable-5-3", effort: "high", timeoutMs: 7_200_000 });
     // A sign-in that offers no model of the family leaves the job on its own default.
     keepOffered(study.db, "claude", [claude("claude-haiku-5-5", "Haiku 5.5")]);
     assert.equal(resolveSetting(study.db, "teacher").model, "claude-opus-5-5");
@@ -108,7 +108,7 @@ test("a job's default is the newest model of its family that the sign-in offers,
     // On another default provider the stand-in follows that provider's list the same way.
     keepOffered(study.db, "codex", [{ id: "gpt-6.3-sol", label: "GPT-6.3-Sol", provider: "codex", efforts: ["low", "medium", "high"] }, ...CODEX_MODELS_KNOWN]);
     setDefaultProvider(study.db, "codex");
-    assert.deepEqual(resolveSetting(study.db, "teacher"), { model: "gpt-6.3-sol", effort: "high", provider: "codex" });
+    assert.deepEqual(resolveSetting(study.db, "teacher"), { model: "gpt-6.3-sol", effort: "high", provider: "codex", timeoutMs: 1_800_000 });
     assert.equal(resolveSetting(study.db, "pdf_reader").model, "gpt-6.1-terra");
   } finally {
     study.dispose();

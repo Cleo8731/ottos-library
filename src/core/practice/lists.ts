@@ -2,6 +2,7 @@
 // In progress, Due for upkeep), two tiers in each (the entries in the scope of a goal with a date still ahead, under the goal, nearer
 // date first; then the rest), four sorts inside each tier of In progress and Due for upkeep, and All mastered skills. Every entry is
 // shown: no list has a cap. The page is a function of the study day, so it is worked out again each morning and after each change.
+import { whenText } from "../calls/usage-windows.ts";
 import { systemClock, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { classCourses, learnerContext } from "../learner.ts";
@@ -49,7 +50,7 @@ export interface ListsDeps {
   db: StudyDb;
   clock?: Clock;
   /** The item writer, for "Being written", "Paused" and the usage stop's sentence. */
-  writer?: { isBusy(entryId: number): boolean; isWriting(entryId: number): boolean; status(): { held: { text: string } | null; waiting: number; writing: number } };
+  writer?: { isBusy(entryId: number): boolean; isWriting(entryId: number): boolean; status(): { held: { until?: string; known?: boolean; text: string } | null; waiting: number; writing: number } };
 }
 
 interface Prepared {
@@ -105,11 +106,17 @@ const sectionHeld = (run: Pick<SectionRun, "status" | "holdUntil">, now: number)
  * subject); null when it holds nothing.
  */
 function heldSummary(deps: ListsDeps, items: readonly Prepared[], shown: Shown): PracticeHeld | null {
-  const now = (deps.clock ?? systemClock)().getTime();
-  const writerText = deps.writer?.status().held?.text ?? null;
-  const sections = sectionRuns(deps.db).filter((r) => sectionHeld(r, now) && shown(r.subject, r.section));
-  if (writerText === null && sections.length === 0) return null;
-  return { items: items.filter((p) => p.row.state === "paused").length, sections: sections.length, text: writerText ?? sections[0]?.note ?? "" };
+  const now = (deps.clock ?? systemClock)();
+  const writer = deps.writer?.status().held ?? null;
+  const sections = sectionRuns(deps.db).filter((r) => sectionHeld(r, now.getTime()) && shown(r.subject, r.section));
+  if (writer === null && sections.length === 0) return null;
+  return {
+    items: items.filter((p) => p.row.state === "paused").length,
+    sections: sections.length,
+    text: writer?.text ?? sections[0]?.note ?? "",
+    // A time is given only where it is the window's own reset; otherwise the sentence says when the app looks again.
+    ...(writer?.known === true && writer.until !== undefined ? { until: whenText(new Date(writer.until), now) } : {}),
+  };
 }
 
 /** Says whether the filter shows what belongs to a subject and one of its sections. */

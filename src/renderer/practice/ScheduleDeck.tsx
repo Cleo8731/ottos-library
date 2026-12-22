@@ -188,9 +188,9 @@ function ScheduleFace({ schedule: s, dir, onOpen }: { schedule: PracticeSchedule
   const again = useWork(`schedule-again/${s.goalId}`);
   const failed = s.state === "failed";
   return (
-    <div className="sched-card sched-card-plan" data-sched={s.color} data-dir={dir ?? undefined} role="group" aria-roledescription="slide" aria-label={s.goalName}>
+    <div className={`sched-card sched-card-plan${failed ? " is-failed" : ""}`} data-sched={s.color} data-dir={dir ?? undefined} role="group" aria-roledescription="slide" aria-label={s.goalName}>
       <span className="sched-card-top">
-        <button type="button" className="sched-card-name sched-card-open" title="Open the schedule" onClick={() => {
+        <button type="button" className="sched-card-name sched-card-open" title={s.goalName} onClick={() => {
           const target = failed ? "schedule-failure" : today.kind === "bar" ? "today" : today.warn ? "wont-fit" : "schedule";
           pointAt(`schedule/${s.goalId}`, target);
           onOpen();
@@ -213,12 +213,12 @@ function ScheduleFace({ schedule: s, dir, onOpen }: { schedule: PracticeSchedule
           {today.busy && <LoaderCircle {...ICON} size={15} className="spin" />}
           {today.warn && <TriangleAlert {...ICON} size={15} />}
           <span>{again.error ?? today.text}</span>
-          {failed && (
-            <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.planScheduleAgain(s.goalId))}>
-              Plan again
-            </WorkButton>
-          )}
         </span>
+      )}
+      {failed && (
+        <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.planScheduleAgain(s.goalId))}>
+          Plan again
+        </WorkButton>
       )}
     </div>
   );

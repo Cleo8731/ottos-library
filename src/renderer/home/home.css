@@ -15,6 +15,11 @@
   display: none;
 }
 
+.home-attention .goal-banner {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .home-attention .goal-banners {
   margin: 0;
 }
@@ -280,6 +285,11 @@
   margin: 0 0 10px;
 }
 
+/* The banner of questions that failed stands apart from the day's numbers under it. */
+.why-plan > .goal-banner {
+  margin-bottom: var(--s3);
+}
+
 /* Each cell draws its own lines (separate, not collapsed), so the head's line moves with the head while rows slide under it. */
 .why-plan table {
   width: 100%;
@@ -358,17 +368,19 @@
   list-style: none;
 }
 
-/* One goal's tile. Pressing it opens the Goals page; hovering it (or focusing it with the keyboard) shows its counts in a
-   tooltip under it, which floats over the page instead of pushing the tiles below it down. */
-.progress-item {
-  position: relative;
-}
-
-.progress-line {
+.progress-details {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--s2) var(--s3);
   align-items: baseline;
+}
+
+.progress-line {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: var(--s2);
   box-sizing: border-box;
   width: 100%;
   height: 100%;
@@ -395,6 +407,7 @@
 }
 
 .progress-goal {
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 
@@ -411,7 +424,6 @@
 
 /* How ready the goal is today, as a bar across the tile's foot. */
 .progress-bar {
-  grid-column: 1 / -1;
   height: 4px;
   overflow: hidden;
   border-radius: 2px;
@@ -423,36 +435,6 @@
   height: 100%;
   border-radius: 2px;
   background: var(--blue);
-}
-
-.progress-tip {
-  position: absolute;
-  top: calc(100% + var(--s1));
-  left: 0;
-  z-index: 20;
-  max-width: min(32em, 90%);
-  padding: var(--s2) var(--s3);
-  border: 1px solid var(--edge);
-  border-radius: var(--r-control);
-  background: var(--pop);
-  box-shadow: var(--pop-shadow);
-  font-size: var(--fs-1);
-  line-height: 1.45;
-  pointer-events: none;
-  animation: progress-tip-in var(--dur) var(--ease);
-}
-
-@keyframes progress-tip-in {
-  from {
-    opacity: 0;
-    transform: translateY(-2px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .progress-tip {
-    animation: none;
-  }
 }
 
 /* Home's Practice box: the three lists' counts, each in a card of its own, the number large over its words. */
@@ -475,4 +457,14 @@
   color: var(--ink);
   font-size: var(--fs-5);
   line-height: 1.2;
+}
+
+/* Low tiles, with the count and its word on one line, for the box that has two notices to hold as well. */
+.home-practice-counts.is-low .home-tile {
+  padding-block: var(--s1);
+}
+
+.home-practice-counts.is-low strong {
+  display: inline;
+  font-size: var(--fs-4);
 }

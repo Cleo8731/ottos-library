@@ -117,20 +117,25 @@ interface HintBoxProps {
  */
 function HintBox({ stuck, onStuck, busy, locked, failure, onAsk }: HintBoxProps): ReactElement {
   const area = useRef<HTMLTextAreaElement>(null);
-  const mic = useMicrophone(area, onStuck, { disabled: busy !== null });
+  const mic = useMicrophone(area, onStuck, { disabled: busy !== null || locked });
+  const blocked = busy !== null || locked || mic.busy || stuck.trim() === "";
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (failure !== null) box.current?.scrollIntoView({ block: "nearest" });
+  }, [failure]);
   return (
-    <div className="item-hint-box">
+    <div ref={box} className="item-hint-box">
       <label htmlFor="item-stuck" className="field-label">
         Where are you stuck?
       </label>
       <textarea id="item-stuck" ref={area} rows={3} value={stuck} placeholder="Say what you have tried and where it stops." onChange={(e) => onStuck(e.target.value)} />
-      {mic.control}
       <div className="button-row">
-        <WorkButton className="primary" working={busy === "hint"} workingLabel="Writing a hint…" failed={failure !== null} disabled={busy !== null || locked || mic.busy || stuck.trim() === ""} onClick={onAsk}>
+        {mic.control}
+        <WorkButton className="quiet" working={busy === "hint"} workingLabel="Writing a hint…" failed={failure !== null} disabled={blocked} onClick={onAsk}>
           Ask
         </WorkButton>
       </div>
-      {failure !== null && <WorkError onRetry={onAsk}>{failure}</WorkError>}
+      {failure !== null && <WorkError onRetry={blocked ? undefined : onAsk}>{failure}</WorkError>}
     </div>
   );
 }
@@ -148,7 +153,23 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
     setStuckText(text);
     keepStuck(item.itemId, text);
   };
-  const [helpOpen, setHelpOpen] = useState(() => loadStuck(item.itemId) !== "");
+  const [helpOpen, setHelpOpen] = useLasting(`practice-item/${item.itemId}/ask-open`, stuck !== "");
+  const help = useRef<HTMLElement>(null);
+  const seenHints = useRef(hints.length);
+  useEffect(() => {
+    if (seenHints.current < hints.length) help.current?.querySelector(".item-hints > li:last-child")?.scrollIntoView({ block: "nearest" });
+    seenHints.current = hints.length;
+  }, [hints.length]);
+
+  function toggleHelp(): void {
+    setHelpOpen(!helpOpen);
+    if (helpOpen) return;
+    requestAnimationFrame(() => {
+      const box = help.current?.querySelector(".item-hint-box");
+      box?.scrollIntoView({ block: "nearest" });
+      box?.querySelector("textarea")?.focus({ preventScroll: true });
+    });
+  }
   const [busy, setBusy] = useLasting<null | "hint" | "nudge">(`practice-item/${item.itemId}/help`, null);
   const [problem, setProblem] = useState<string | null>(null);
   /** Why the last hint or first nudge could not be written, shown under the link or button that asked. */
@@ -196,7 +217,7 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
   const climbing = item.phase !== "mastered";
 
   // A pasted statement is saved as soon as it changes (a short wait lets a paste land first); no call is made.
-  const saved = useRef(statement ?? "");
+  const saved = useRef<string | null>(statement ?? "");
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const keepStatement = useCallback(
@@ -204,8 +225,13 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
       if (text === saved.current) return;
       saved.current = text;
       const result = await window.otto.savePracticeStatement(item.itemId, text);
+      if (text !== draftRef.current) return;
       if (result.ok) setStatement(text.trim() === "" ? null : text);
-      else setProblem(result.reason);
+      else {
+        saved.current = null;
+        setPasting(true);
+        setProblem(result.reason);
+      }
     },
     [item.itemId],
   );
@@ -336,7 +362,6 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
                 </p>
               )}
               {item.source != null && <p className="item-source muted">This problem is {item.source}.</p>}
-              {item.hasFigure === true && <Figure itemId={item.itemId} />}
               {statement !== null && !pasting && (
                 <div className="practice-statement">
                   <FiguresOf owner={itemFigures(item.itemId)}>
@@ -350,15 +375,21 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
                   <LessonMarkdown text={item.handIn} />
                 </section>
               )}
+              {/* Under the words, because the page's picture can fill the pane: the question and how to answer it are in view when the problem opens. */}
+              {item.hasFigure === true && <Figure itemId={item.itemId} />}
               {outside && (pasting || statement === null) && (
                 <div className="item-paste">
                   <label htmlFor="item-statement" className="field-label">
                     {statement === null ? "Paste the problem's statement" : "The problem's statement"}
                   </label>
-                  <p className="muted">The app cannot read this site, so paste the statement from it. It is saved as you paste.</p>
-                  <textarea id="item-statement" rows={8} value={draft} placeholder="Copy the statement from the site and paste it here." onChange={(e) => setDraft(e.target.value)} />
-                  {statement !== null && (
-                    <button type="button" className="quiet small" onClick={() => setPasting(false)}>
+                  {statement === null && <p className="muted">The app cannot read this site.</p>}
+                  <textarea id="item-statement" rows={8} value={draft} onChange={(e) => setDraft(e.target.value)} />
+                  {draft.trim() !== "" && (
+                    <button type="button" className="quiet small" onClick={() => {
+                      void keepStatement(draft);
+                      setStatement(draft);
+                      setPasting(false);
+                    }}>
                       Use this statement
                     </button>
                   )}
@@ -400,7 +431,7 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
             )}
 
             {reveal === null && (
-              <section className="item-helps" aria-label="Help">
+              <section ref={help} className="item-helps" aria-label="Help">
                 <p className="item-stuck-lead">Stuck or not sure where to start? Try:</p>
                 <ul className="item-stuck-list">
                   {item.studyNotes.length > 0 && (
@@ -419,12 +450,14 @@ export function ItemView({ item, onFinished, onBroken, onTooEasy, onKnow }: Prop
                     </li>
                   )}
                   <li>
-                    <button type="button" className="item-stuck-link" aria-expanded={helpOpen} onClick={() => setHelpOpen((o) => !o)}>
+                    <button type="button" className="item-stuck-link" aria-expanded={helpOpen} onClick={toggleHelp}>
                       Ask for help
                     </button>
+                    {!helpOpen && busy === "hint" && <span className="muted" role="status"> Writing a hint…</span>}
                   </li>
                 </ul>
-                {helpProblem?.for === "nudge" && <WorkError onRetry={() => void nudge()}>{helpProblem.reason}</WorkError>}
+                {!helpOpen && helpProblem?.for === "hint" && <WorkError>{helpProblem.reason}</WorkError>}
+                {helpProblem?.for === "nudge" && <WorkError onRetry={busy !== null || checking ? undefined : () => void nudge()}>{helpProblem.reason}</WorkError>}
                 {helpOpen && <HintBox stuck={stuck} onStuck={setStuck} busy={busy} locked={checking} failure={helpProblem?.for === "hint" ? helpProblem.reason : null} onAsk={() => void ask()} />}
                 {hints.length > 0 && (
                   <ol className="item-hints" aria-label="Your hints so far">

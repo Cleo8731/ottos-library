@@ -69,6 +69,8 @@ export interface Camera {
   k: number;
   x: number;
   y: number;
+  /** The size of the view this camera was set in, in pixels, for a camera that is kept: the next view may have another size. */
+  view?: { width: number; height: number };
 }
 
 export interface Pt {
@@ -124,6 +126,8 @@ const GLIDE_MS = 520;
 const OPENING_ZOOM_CAP = 2.8;
 /** Space left round the notes when the view is fitted, in pixels; titles hang below the dots, so this is generous. */
 const FIT_PADDING_PX = 72;
+/** The same at the top, where the course filter and the zoom buttons take the first 50 px: a title of two lines over the highest dot clears them. */
+const FIT_TOP_PX = 96;
 const ZOOM_EXTENT: [number, number] = [0.05, 40];
 /**
  * How much of the view the graph keeps when it is panned or zoomed toward an edge (keepInView): this share of the view's width and of its
@@ -215,18 +219,29 @@ export function keepInView(camera: Camera, dots: readonly { x?: number | undefin
 
 const clamp01 = (v: number): number => Math.min(Math.max(v, 0), 1);
 
-/** The camera that frames a box in a width by height view, with padding and a cap on the zoom. */
+/**
+ * A kept camera for a view of another size: what stood in the middle of the old view stands in the middle of the new one. The graph's
+ * room changes between visits with the window and with the cards over the page, which come in a moment after the graph.
+ */
+export function atSize(camera: Camera, width: number, height: number): Camera {
+  const from = camera.view;
+  if (from === undefined || from.width <= 0 || from.height <= 0 || width <= 0 || height <= 0) return camera;
+  return { k: camera.k, x: camera.x + (width - from.width) / 2, y: camera.y + (height - from.height) / 2 };
+}
+
+/** The camera that frames a box in a width by height view, with padding, a cap on the zoom, and more room at the top where it is asked for. */
 export function fitTransform(
   box: { minX: number; maxX: number; minY: number; maxY: number },
   width: number,
   height: number,
   padding: number,
   maxZoom = MAX_FIT_ZOOM,
+  top = padding,
 ): Camera {
   const bw = Math.max(box.maxX - box.minX, 1e-6);
   const bh = Math.max(box.maxY - box.minY, 1e-6);
-  const k = Math.min((width - 2 * padding) / bw, (height - 2 * padding) / bh, maxZoom);
-  return { x: width / 2 - ((box.minX + box.maxX) / 2) * k, y: height / 2 - ((box.minY + box.maxY) / 2) * k, k };
+  const k = Math.min((width - 2 * padding) / bw, (height - top - padding) / bh, maxZoom);
+  return { x: width / 2 - ((box.minX + box.maxX) / 2) * k, y: (height + top - padding) / 2 - ((box.minY + box.maxY) / 2) * k, k };
 }
 
 /** One arrow from a to b: where the line starts and ends clear of both discs, and the head's three corners. */
@@ -366,7 +381,7 @@ export class GraphCanvasRenderer {
       .on("zoom", ({ transform }: { transform: ZoomTransform }) => {
         this.transform = transform;
         this.markDirty();
-        this.callbacks.onCameraMove({ k: transform.k, x: transform.x, y: transform.y });
+        this.callbacks.onCameraMove({ k: transform.k, x: transform.x, y: transform.y, view: { width: this.viewW, height: this.viewH } });
       });
     select(canvas)
       .call(this.zoomBehavior)
@@ -382,7 +397,9 @@ export class GraphCanvasRenderer {
 
     if (initialCamera && [initialCamera.k, initialCamera.x, initialCamera.y].every(Number.isFinite) && initialCamera.k > 0) {
       this.hasFit = true;
-      select(canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(initialCamera.x, initialCamera.y).scale(initialCamera.k));
+      this.syncSize();
+      const camera = atSize(initialCamera, this.viewW, this.viewH);
+      select(canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(camera.x, camera.y).scale(camera.k));
     }
 
     this.resizeObserver = new ResizeObserver(() => {
@@ -505,7 +522,7 @@ export class GraphCanvasRenderer {
     // The box is read from where the dots are now, so a graph that has moved since it opened is framed as it is.
     const box = this.boxOfDots();
     if (box === null) return;
-    const camera = fitTransform(box, w, h, FIT_PADDING_PX, OPENING_ZOOM_CAP);
+    const camera = fitTransform(box, w, h, FIT_PADDING_PX, OPENING_ZOOM_CAP, FIT_TOP_PX);
     this.hasFit = true;
     if (glide) this.glideTo(camera);
     else select(this.canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(camera.x, camera.y).scale(camera.k));
@@ -564,7 +581,7 @@ export class GraphCanvasRenderer {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     if (w < 10 || h < 10) return;
-    this.glideTo(fitTransform(box, w, h, FIT_PADDING_PX, REGION_ZOOM_CAP));
+    this.glideTo(fitTransform(box, w, h, FIT_PADDING_PX, REGION_ZOOM_CAP, FIT_TOP_PX));
   }
 
   /** Moves the camera back inside the boundary round the graph (keepInView), if it is outside. */

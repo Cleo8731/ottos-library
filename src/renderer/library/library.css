@@ -149,6 +149,7 @@
 }
 
 .search-results {
+  overscroll-behavior: contain;
   position: absolute;
   z-index: 10;
   top: calc(100% + 10px);
@@ -157,6 +158,8 @@
   max-height: min(520px, 70vh);
   margin: 0;
   padding: 6px;
+  /* A result the arrow keys bring into view keeps the box's own space from its edge. */
+  scroll-padding: 6px;
   overflow: auto;
   border: 1px solid var(--hair-strong);
   border-radius: var(--r-bar);
@@ -168,6 +171,11 @@
 .search-empty {
   padding: 12px;
   color: var(--ink-2);
+}
+
+.search-group {
+  padding: var(--s2) var(--s3);
+  font: var(--card-name);
 }
 
 /* One result: its words are a button that shows where the note sits (and, pressed again, opens it); the two small buttons
@@ -191,8 +199,10 @@
 .search-hit {
   display: grid;
   flex: 1;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
   padding: 9px 4px 9px 12px;
   border: 0;
   border-radius: var(--r-control);
@@ -219,12 +229,14 @@
   font-size: var(--fs-1);
 }
 
+/* Two lines at most: on one, the word that was searched for could be the part that is cut off. */
 .hit-snippet {
+  display: -webkit-box;
   overflow: hidden;
   color: var(--ink-2);
   font-size: var(--fs-1);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .hit-snippet mark {
@@ -261,20 +273,29 @@
   position: absolute;
   top: var(--s4);
   right: var(--s4);
+  left: var(--s4);
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--s3);
+  pointer-events: none;
+}
+
+.graph-controls > * {
+  pointer-events: auto;
 }
 
 /* Which courses the graph shows: all, or the one the courses' side has open. It stands at the top left, across from the zoom. */
-.graph-view {
-  position: absolute;
-  top: var(--s4);
-  left: var(--s4);
-  max-width: calc(100% - 260px);
+.lib-sides.graph-view {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
-.graph-view button {
+.graph-view button:first-child {
+  flex: none;
+  white-space: nowrap;
+}
+
+.graph-view button:last-child {
   min-width: 0;
 }
 
@@ -286,6 +307,8 @@
 
 .graph-zoom {
   display: flex;
+  flex: none;
+  margin-left: auto;
   overflow: hidden;
   border: 1px solid var(--hair-strong);
   border-radius: var(--r-control);
@@ -363,45 +386,63 @@
   transform: translateX(12px);
 }
 
-/* The graph's settings, in the Library settings window: two small headings, then a slider or a switch on each row. */
-.graph-settings h4 {
-  margin: var(--s4) 0 var(--s1);
-  color: var(--ink-2);
-  font-family: var(--label-family);
-  font-size: var(--fs-1);
-  font-weight: var(--label-weight);
-  letter-spacing: var(--label-tracking);
-}
-
-/* One slider: its name on the left, its value on the right, the track under both. */
+/* A slider's row. The value has room for the longest one, so moving a slider never changes its width. */
 .gs-row {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 2px 12px;
-  padding: 7px 0;
+  grid-template-columns: 11rem minmax(0, 1fr) 6rem;
+  align-items: center;
+  gap: var(--s3);
+  padding-block: var(--s2);
   font-size: var(--fs-2);
 }
 
 .gs-value {
-  color: var(--ink-2);
-  font-size: var(--fs-1);
+  font-size: var(--fs-2);
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .gs-row input {
-  grid-column: 1 / -1;
   width: 100%;
+  min-width: 0;
   margin: 0;
   accent-color: var(--blue);
 }
 
-.gs-switch {
-  margin: 6px 0 2px;
+/* A slider whose switch is off acts on nothing, so its words are quieter, as its track is. */
+.gs-row[data-off] :is(label, .gs-value) {
+  color: var(--ink-2);
+}
+
+.gs-switch-row {
+  margin-block: var(--s2);
+}
+
+/* It acts on both cards, so it stands under them. */
+.gs-reset {
+  margin-top: var(--s3);
+}
+
+/* Anchor a tip inside the modal but outside the clipping edges of its scrolling tray. */
+.graph-settings .help-tip {
+  anchor-scope: --graph-hint;
+  anchor-name: --graph-hint;
+}
+
+.graph-settings .help-tip .help-tip-text {
+  position: fixed;
+  inset: auto;
+  position-anchor: --graph-hint;
+  position-area: bottom span-right;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
 }
 
 .graph-notice {
   position: absolute;
-  top: var(--s4);
+  top: calc(var(--s4) + 44px);
+  max-height: 25%;
+  overflow: auto;
+  overflow-wrap: anywhere;
   left: var(--s4);
   max-width: 50%;
   margin: 0;
@@ -477,8 +518,10 @@
   transform: rotate(180deg);
 }
 
+/* Two columns: the lines and the shaded areas, then the dots. Each fills from the top, whichever of the marks this graph has. */
 .graph-key ul {
   display: grid;
+  grid-auto-flow: dense;
   grid-template-columns: repeat(2, max-content);
   gap: 6px var(--s5);
   margin: 0;
@@ -494,9 +537,22 @@
   cursor: help;
 }
 
+.graph-key li {
+  grid-column: 1;
+}
+
+.graph-key li[data-dot] {
+  grid-column: 2;
+}
+
 .graph-key li svg {
   flex: none;
   width: 28px;
+}
+
+/* A dot stands in the middle of the room a line's drawing takes, so every name starts on one line. */
+.graph-key .swatch:not(.ramp, .regions) {
+  margin-inline: 8px;
 }
 
 /* The marked note's name, with its two buttons, while the courses' side is closed and no row can hold them. */
@@ -631,8 +687,18 @@
   max-width: 15.5rem;
 }
 
-/* The title's last word and the window button after it never part across lines. */
+.note-step-title {
+  overflow-wrap: anywhere;
+}
+
+/* Keep the last word with the window button unless the word itself exceeds the reading column. */
 .reader-title-end {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.reader-title-tail {
   white-space: nowrap;
 }
 
@@ -661,6 +727,8 @@
 
 .reader-head {
   grid-area: head;
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding-bottom: var(--s4);
   border-bottom: 1px solid var(--edge);
 }
@@ -806,7 +874,8 @@ select.reader-course-choice {
 
 .links {
   display: grid;
-  grid-template-columns: 150px 1fr;
+  grid-template-columns: 150px minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: var(--s3) var(--s5);
   margin: 0;
 }
@@ -858,13 +927,16 @@ select.reader-course-choice {
 }
 
 .shell-status.failed {
-  padding: 14px 18px;
-  border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent);
-  border-radius: var(--r-bar);
+  padding: var(--s4);
+  border: 1px solid var(--bad-edge);
+  border-radius: var(--r-control);
   background: var(--bad-wash);
+  overflow-wrap: anywhere;
 }
 
+/* The mark stands in a line of text, and only a box of its own there keeps its size and turns. */
 .shell-status .spinner {
+  display: inline-block;
   margin-right: 8px;
   vertical-align: -2px;
 }
@@ -903,6 +975,8 @@ select.reader-course-choice {
 /* The right margin: the Sources card, then the Metadata, kept in view while the note scrolls. */
 .reader-side {
   display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
   flex-direction: column;
   gap: var(--s5);
   grid-area: side;
@@ -923,6 +997,11 @@ select.reader-course-choice {
 .sources-card {
   grid-area: side;
   font-family: var(--sans);
+}
+
+/* The tip explains one mark a line, so a line that starts with a mark is not read as the end of the one before. */
+.sources-card .help-tip-text {
+  white-space: pre-line;
 }
 
 :is(.reader-side, .reader-outline) .label {
@@ -1199,6 +1278,10 @@ select.reader-course-choice {
   font: 400 var(--fs-2) / var(--lh-ui) var(--sans);
 }
 
+.note-figure-line.is-failure {
+  color: var(--bad);
+}
+
 /* A new drawing that failed is said over the figure it was asked for, close to it. */
 .note-figure-line.is-over {
   margin: 1.1em 0 calc(var(--s2) - 1.1em);
@@ -1212,7 +1295,7 @@ select.reader-course-choice {
   font-style: italic;
 }
 
-:is(.prose, .note-inline, .claim-panel) code {
+:is(.prose, .note-inline) code {
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--code-bg);
@@ -1306,108 +1389,8 @@ select.reader-course-choice {
   color: var(--bad);
 }
 
-/* What a click on a number shows: the sentence, its basis, and the quoted passage. */
-.claim-panel {
-  position: sticky;
-  bottom: 0;
-  margin: 18px 0 0;
-  padding: 16px 20px 18px;
-  border: 1px solid var(--blue-edge);
-  border-radius: var(--r-bar);
-  background: var(--pop);
-  box-shadow: var(--pop-shadow);
-  font-family: var(--sans);
-  font-size: var(--fs-3);
-}
-
-.claim-panel header {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-/* The sentence is the panel's name: a sub-heading, in the interface font in both looks. */
-.claim-sentence {
-  margin: 0;
-  font: 600 var(--fs-4) / 1.35 var(--sans);
-}
-
-/* A sentence of the note inside the panel wraps as ordinary text, even in the quote box, whose source text keeps its own line breaks. */
-.claim-panel .note-inline {
-  white-space: normal;
-}
-
-/* The full stop kept with a formula (math-ties.ts) takes the font of the text around it, which is the interface font in the panel. */
-:is(.claim-sentence, .claim-quote) .math-tail {
-  font-family: var(--sans);
-}
-
-.claim-panel .quiet {
-  align-self: flex-start;
-  padding: 4px 14px;
-  font-size: var(--fs-2);
-}
-
-.claim-status {
-  margin: 10px 0;
-}
-
-.claim-quote {
-  max-height: 230px;
-  margin: 8px 0;
-  padding: 10px 14px;
-  overflow: auto;
-  border: 1px solid var(--edge);
-  border-radius: var(--r-control);
-  background: var(--well);
-  font-size: var(--fs-2);
-  white-space: pre-wrap;
-}
-
-/* The claims a reasoned claim follows from: one row each, led by its id, with no blank room around the list. */
-.claim-quote ul {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* An id or a piece of code in the box is small text, a size of the set in both looks. */
-.claim-quote code {
-  font-size: var(--fs-1);
-}
-
-.claim-quote mark {
-  padding: 1px 2px;
-  background: var(--blue-wash);
-  box-shadow: inset 0 -2px 0 var(--blue-edge);
-  color: var(--ink);
-}
-
-.claim-status a {
-  color: var(--link);
-}
-
-/* The source's reference under its name: what kind it is, where it was published, who wrote it, when. */
-.claim-reference {
-  display: block;
-  color: var(--ink-2);
-  font-size: var(--fs-1);
-}
-
-.claim-panel .evidence-section {
-  margin: 0 0 4px;
-}
-
-/* The source's words in the panel: the box keeps the panel short and scrolls inside, opened on the quoted words. */
-.claim-panel .claim-passage {
-  max-height: 230px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
 .note-lenses ul {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: var(--s2);
@@ -1434,9 +1417,14 @@ select.reader-course-choice {
   background: var(--blue-wash);
 }
 
-.formula-card.is-stopped {
+.formula-card.is-held {
   border-color: var(--warn-edge);
   background: var(--warn-wash);
+}
+
+.formula-card.is-stopped {
+  border-color: var(--bad-edge);
+  background: var(--bad-wash);
 }
 
 .formula-card.is-done {
@@ -1469,8 +1457,8 @@ select.reader-course-choice {
 }
 
 .formula-detail {
-  color: var(--ink-2);
-  font-size: var(--fs-1);
+  font-size: var(--fs-2);
+  overflow-wrap: anywhere;
 }
 
 .formula-actions {
@@ -1482,6 +1470,11 @@ select.reader-course-choice {
   gap: var(--s2);
 }
 
+/* The bar runs the card's whole width: an empty one that ended partway would read as work half done. */
+.formula-text:has(> .formula-progress) {
+  max-width: none;
+}
+
 /* A thin bar in the theme's blue, instead of the system's grey one. */
 .formula-progress {
   width: 100%;
@@ -1489,7 +1482,7 @@ select.reader-course-choice {
   margin-top: var(--s1);
   border: 0;
   border-radius: 3px;
-  background: var(--hair);
+  background: none;
   appearance: none;
   overflow: hidden;
 }
@@ -1522,7 +1515,7 @@ select.reader-course-choice {
   height: 6px;
   border: 0;
   border-radius: 3px;
-  background: var(--hair);
+  background: none;
   appearance: none;
   overflow: hidden;
 }
@@ -1549,6 +1542,9 @@ select.reader-course-choice {
 .formula-kept ul {
   margin: var(--s1) 0 0;
   padding-left: var(--s4);
+  max-height: 20vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 /* ---- The bar: the page's title, then which sides are shown and the search ---- */
@@ -2266,9 +2262,9 @@ select.reader-course-choice {
   max-height: none;
 }
 
-/* A column does not fold the heading's space under it into the next part's space above, as the card's own flow does; the next
+/* A column does not fold the title's space under it into the first part's space above, as the card's own flow does; the first
    part's is dropped, so the card's parts stand where they stood before the terminal came. */
-.lib-page-column.course-page > .tools:has(> .term) > h4 + * {
+.lib-page-column.course-page > .tools:has(> .term) > :first-child {
   margin-top: 0;
 }
 

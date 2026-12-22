@@ -33,9 +33,15 @@ interface Owner {
   onKeyDown: (e: { key: string }) => void;
 }
 
+/** A modal is above every layer of the page. Its tips must be inside it, clear of the body that scrolls. */
+interface Place {
+  dialog: HTMLDialogElement | null;
+  style: CSSProperties;
+}
+
 /** Where the words are drawn, once they show, and the handlers for their owner. `rest` is how long the pointer rests before they show. */
-function useFloat(rest: number): { place: CSSProperties | null; owner: Owner; hide: () => void } {
-  const [place, setPlace] = useState<CSSProperties | null>(null);
+function useFloat(rest: number): { place: Place | null; owner: Owner; hide: () => void } {
+  const [place, setPlace] = useState<Place | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
   const hide = (): void => {
@@ -47,7 +53,8 @@ function useFloat(rest: number): { place: CSSProperties | null; owner: Owner; hi
     timer.current = window.setTimeout(() => {
       const r = owner.getBoundingClientRect();
       const left = Math.max(GAP, Math.min(r.left, window.innerWidth - WIDTH - GAP));
-      setPlace(window.innerHeight - r.bottom < ROOM_BELOW ? { left, bottom: window.innerHeight - r.top + GAP } : { left, top: r.bottom + GAP });
+      const style = window.innerHeight - r.bottom < ROOM_BELOW ? { left, bottom: window.innerHeight - r.top + GAP } : { left, top: r.bottom + GAP };
+      setPlace({ dialog: owner.closest("dialog"), style });
     }, wait);
   };
 
@@ -55,15 +62,17 @@ function useFloat(rest: number): { place: CSSProperties | null; owner: Owner; hi
     if (place === null) return undefined;
     const away = (): void => setPlace(null);
     const escape = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setPlace(null);
+      if (e.key !== "Escape") return;
+      if (e.target instanceof Node && place.dialog?.contains(e.target)) e.preventDefault();
+      setPlace(null);
     };
     window.addEventListener("scroll", away, true);
     window.addEventListener("resize", away);
-    window.addEventListener("keydown", escape);
+    window.addEventListener("keydown", escape, true);
     return () => {
       window.removeEventListener("scroll", away, true);
       window.removeEventListener("resize", away);
-      window.removeEventListener("keydown", escape);
+      window.removeEventListener("keydown", escape, true);
     };
   }, [place]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -84,7 +93,7 @@ function useFloat(rest: number): { place: CSSProperties | null; owner: Owner; hi
 }
 
 /** The words themselves: always in the page, unseen, so a screen reader reads them as their owner's description; drawn against the window while they show. */
-function Words({ id, place, children }: { id: string; place: CSSProperties | null; children: ReactNode }): ReactElement {
+function Words({ id, place, children }: { id: string; place: Place | null; children: ReactNode }): ReactElement {
   return (
     <>
       <span id={id} hidden>
@@ -92,10 +101,10 @@ function Words({ id, place, children }: { id: string; place: CSSProperties | nul
       </span>
       {place !== null &&
         createPortal(
-          <span role="tooltip" className="hover-note" style={place}>
+          <span role="tooltip" className="hover-note" style={place.style}>
             {children}
           </span>,
-          document.body,
+          place.dialog ?? document.body,
         )}
     </>
   );

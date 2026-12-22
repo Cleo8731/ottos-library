@@ -479,20 +479,23 @@ test("a box with the microphone shows a Speak button beside its text, and Settin
   assert.match(saved, /A Deepgram key is saved on this computer/);
   assert.match(saved, />Replace</);
   assert.match(saved, />Remove</);
+  assert.ok(!saved.includes("remove-ask"), "Remove asks before the key goes, and the question shows only after the press");
   assert.ok(!saved.includes("problem"));
   assert.ok(!saved.includes("<input"), "a saved key shows no box until Replace");
   const unset = rendering.html(createElement(DictationView, { status: { keySet: false } }));
-  assert.match(unset, /settings-codex problem/);
+  assert.ok(!unset.includes("problem"), "a key not given yet is no fault: the microphone is optional");
+  assert.match(unset, /needs a Deepgram key, and none is saved yet/);
   assert.match(unset, /<input id="deepgram-key" type="password"/);
   assert.ok(!/>Save</.test(unset), "the key waits for the page's Apply, not a Save of its own");
   assert.match(unset, /Member permission/);
+  assert.match(unset, /Deepgram charges per minute/);
   assert.match(unset, /kept locked on this computer and never shown again/);
   assert.ok(!/>Replace</.test(unset));
   const fromFile = rendering.html(createElement(DictationView, { status: { keySet: true, source: "env-file", envFile: "C:\\app\\.env" } }));
   assert.match(fromFile, /C:\\app\\\.env/);
   assert.ok(!fromFile.includes("problem"));
   assert.match(rendering.html(createElement(DictationView, { status: null })), /Looking for the Deepgram key/);
-  assert.ok(dictationStatusMessage({ keySet: true, source: "settings" }).text.length > 0);
+  assert.ok(dictationStatusMessage({ keySet: true, source: "settings" }).length > 0);
 });
 
 test("Settings > Microphone holds the box still while a key is checked, says why a key was refused, and shows the box again after Replace", async () => {
@@ -506,6 +509,7 @@ test("Settings > Microphone holds the box still while a key is checked, says why
   const replacing = rendering.html(createElement(DictationView, { status: { keySet: true, source: "settings" }, replacing: true }));
   assert.match(replacing, /<input id="deepgram-key" type="password"/);
   assert.match(replacing, />Cancel</);
+  assert.match(replacing, /id="deepgram-key"[^>]*autofocus/);
 });
 
 test("the meter maps quiet to flat and speech to the middle", async () => {

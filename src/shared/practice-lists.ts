@@ -11,10 +11,11 @@ import type { Check, Workspace } from "./practice.ts";
 export const BASES = ["source_solution", "code_run", "tests_passed", "outside_site", "writer_answer", "key_points", "none"] as const;
 export type Basis = (typeof BASES)[number];
 
+/** Each one finishes the result's line "The key rests on: ...". */
 export const BASIS_LABEL: Record<Basis, string> = {
   source_solution: "the source's own solution",
-  code_run: "checked by running code",
-  tests_passed: "the reference solution passed every test",
+  code_run: "an answer checked by running code",
+  tests_passed: "a reference solution that passed every test",
   outside_site: "the outside site's own check",
   writer_answer: "the writer's answer, not checked",
   key_points: "the key points of a good answer",
@@ -246,14 +247,22 @@ export interface PracticeHeld {
   sections: number;
   /** The usage stop's sentence: how high the usage is, and when the work goes on by itself. */
   text: string;
+  /** When the writing goes on ("5:10 AM"), for a line too short for the sentence; absent when the reset time is not known. */
+  until?: string;
 }
 
-/** "Practice is paused: 2 problems wait to be written, and the ladders of 1 section wait to be planned.": what waits, before the stop's sentence. */
+/** "Writing is paused: 2 problems wait to be written, and the ladders of 1 section wait to be planned.": what waits, before the stop's sentence. */
 export function heldLine(held: PracticeHeld): string {
   const parts: string[] = [];
   if (held.items > 0) parts.push(`${held.items} ${held.items === 1 ? "problem waits" : "problems wait"} to be written`);
   if (held.sections > 0) parts.push(`the ladders of ${held.sections} ${held.sections === 1 ? "section wait" : "sections wait"} to be planned`);
-  return parts.length === 0 ? "Practice's writing is paused." : `Practice is paused: ${parts.join(", and ")}.`;
+  return parts.length === 0 ? "Practice's writing is paused." : `Writing is paused: ${parts.join(", and ")}.`;
+}
+
+/** Home's line for the same stop: "Writing problems is paused until 5:10 AM." What is written already can still be practised. */
+export function heldShort(held: PracticeHeld): string {
+  const what = held.items === 0 && held.sections > 0 ? "Planning ladders" : "Writing problems";
+  return `${what} is paused${held.until === undefined ? "" : ` until ${held.until}`}.`;
 }
 
 export interface PracticeRow {

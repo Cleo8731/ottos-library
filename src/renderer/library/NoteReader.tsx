@@ -2,17 +2,18 @@
 // small "why" detail that names who wrote it.
 import { readForWork, WorkView } from "../lasting.ts";
 import { SquareArrowOutUpRight } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactElement } from "react";
-import type { ClaimDetail, NoteClaimsView, NoteLensView, ShellView } from "../../shared/courses.ts";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import type { ClaimDetail, ClaimMark, NoteClaimsView, NoteLensView, ShellView } from "../../shared/courses.ts";
 import type { FigureView } from "../../shared/figures.ts";
 import { modelName, noteByline } from "../../shared/byline.ts";
 import { EFFORT_LABEL, type EffortLevel } from "../../shared/settings.ts";
-import { incomingLinks, type GraphArgument, type Note, type NoteAuthor, type NoteGraph } from "../../shared/notes.ts";
+import { incomingLinks, textWriter, type GraphArgument, type Note, type NoteAuthor, type NoteGraph } from "../../shared/notes.ts";
 import { Byline } from "../Byline.tsx";
 import { SkipLine } from "../goals/SkipLine.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { ICON } from "../icons.tsx";
 import { useActivity } from "../lifetime/time-count.ts";
+import { askSourceFacts } from "../evidence/source-facts.ts";
 import { ClaimPanel } from "./ClaimPanel.tsx";
 import { NOTE_COURSES_ANCHOR, NoteLenses } from "./NoteLenses.tsx";
 import { NoteMarkdown } from "./NoteMarkdown.tsx";
@@ -48,7 +49,28 @@ const CONNECTIONS_ANCHOR = "note-section-connections";
 
 export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, onCourse, onOpenWindow }: Props) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [claim, setClaim] = useState<ClaimDetail | null>(null);
+  const mark = useRef<HTMLButtonElement>(null);
+  const text = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<string | null>(null);
+  const [claim, setClaim] = useState<{ id: string; detail?: ClaimDetail | null } | null>(null);
+  // Changing the highlight redraws the Markdown, including the button that opened the panel.
+  useLayoutEffect(() => {
+    if (returnTo.current === null) return;
+    text.current?.querySelector<HTMLButtonElement>(`[data-claim-id="${CSS.escape(returnTo.current)}"]`)?.focus({ preventScroll: true });
+    returnTo.current = null;
+  }, [claim]);
+  function closeClaim(restoreFocus: boolean): void {
+    if (restoreFocus && claim) returnTo.current = claim.id;
+    setClaim(null);
+  }
+  function openClaim(claimId: string): void {
+    if (claim?.id === claimId) return closeClaim(true);
+    const request = { id: claimId };
+    setClaim(request);
+    // A lookup can finish after Escape or after another mark has taken its place.
+    const show = (detail: ClaimDetail | null) => setClaim((current) => current === request ? { ...request, detail } : current);
+    void window.otto.getClaimDetail(id, claimId).then(show, () => show(null));
+  }
   /** Counts the reloads of a shell: its writing moves on (queued, writing, written) while it is open. */
   const [reloads, setReloads] = useState(0);
   const isShell = loaded?.id === id && loaded.shell !== null;
@@ -101,6 +123,10 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
     };
   }, [id]);
 
+  // Each source's reference is asked for now, so it is there when a number's panel opens, as in a lesson (Cites.tsx).
+  const noteSources = loaded?.note?.sources;
+  useEffect(() => noteSources?.forEach((s) => askSourceFacts(s.id)), [noteSources]);
+
   const known = useMemo(() => new Set(graph.notes.map((n) => n.id)), [graph]);
   const titles = useMemo(() => new Map(graph.notes.map((n) => [n.id, n.title] as const)), [graph]);
   // A written note on show is being read, which Stats counts as study time; a note not written yet is not.
@@ -131,9 +157,7 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
         {titles.get(target) ?? target}
       </a>
     ) : (
-      <span className="note-link missing" title="This note is not in your library yet">
-        {target}
-      </span>
+      <MissingNote />
     );
   const list = (ids: readonly string[]): ReactElement => (
     <ul>
@@ -164,7 +188,13 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
   // The saved sources are numbered in the note's own order; a claim's superscript carries its source's number.
   const sourceNumbers = new Map(note.sources.map((s, i) => [s.id, i + 1] as const));
   const sourceNames = new Map((loaded.claims?.sources ?? []).map((s) => [s.id, s] as const));
-  const hasClaims = (loaded.claims?.marks.length ?? 0) > 0;
+  const tones = new Set((loaded.claims?.marks ?? []).map((m) => m.tone));
+  /** Opens a source's row in Materials; undefined for a source with no row there and in a window that cannot show that page. */
+  const openerOf = (sourceId: string): (() => void) | undefined => {
+    const info = sourceNames.get(sourceId);
+    if (onOpenSource === undefined || info === undefined || (info.kind !== "yours" && info.kind !== "web") || info.courses.length === 0) return undefined;
+    return () => onOpenSource(id, sourceId, info.courses);
+  };
   const parts = noteParts(note.body);
   // The outline names the text's parts, then the sections under the text (the user, 2026-12-16). A text that does not split into
   // parts has no outline: the sections alone are short enough to find.
@@ -187,11 +217,11 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
         <ReaderTitle title={note.title} onOpenWindow={onOpenWindow} />
         <PlaceLine run={run} onCourse={onCourse} />
         {run !== null && <StudiedLine run={run} />}
-        <Byline byline={noteByline(note.author)} />
+        <Byline byline={noteByline(textWriter(note))} />
         <Terms terms={note.terms} title={note.title} />
       </header>
 
-      <div className="reader-main">
+      <div className="reader-main" ref={text} data-evidence-column>
         {fold}
         <SkipLine noteId={note.id} />
         <NoteMarkdown
@@ -202,14 +232,24 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
           marks={loaded.claims?.marks ?? []}
           sourceNumbers={sourceNumbers}
           activeClaim={claim?.id ?? null}
+          activeMark={mark}
           figures={loaded.figures}
           noteId={note.id}
-          onClaim={(claimId) => {
-            if (claim?.id === claimId) setClaim(null);
-            else void window.otto.getClaimDetail(note.id, claimId).then(setClaim);
-          }}
+          onClaim={openClaim}
         />
-        {claim !== null && <ClaimPanel detail={claim} onClose={() => setClaim(null)} known={known} onOpenNote={onOpenNote} />}
+        {/* Choose the side of the mark again when the full passage replaces the short waiting line. */}
+        {claim !== null && (
+          <ClaimPanel
+            key={claim.detail === undefined ? "pending" : claim.id}
+            mark={mark}
+            detail={claim.detail}
+            onClose={closeClaim}
+            numberOf={(sourceId) => sourceNumbers.get(sourceId)}
+            openerOf={openerOf}
+            known={known}
+            onOpenNote={onOpenNote}
+          />
+        )}
 
         {run !== null && <StudiedEnd run={run} />}
 
@@ -288,19 +328,19 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
         <aside className="sources-card label-block" aria-label="Sources">
           <h2 className="label with-tip">
             Sources
-            {hasClaims && <HelpTip place="below-end" label="About: the numbers in the note" tip="A number after a sentence names the saved source that backs it. A sentence with no number is the note writer's own words." />}
+            {tones.size > 0 && <HelpTip place="below-end" label="About: the marks in the note" tip={marksTip(tones)} />}
           </h2>
           <ol>
             {note.sources.map((s, i) => {
               const info = sourceNames.get(s.id);
               const name = info?.name ?? `${SOURCE_KIND_LABEL[s.kind]} ${s.id}`;
               // A file or a saved page has a row in a course's Materials, which its line opens.
-              const opens = onOpenSource !== undefined && info !== undefined && (info.kind === "yours" || info.kind === "web") && info.courses.length > 0;
+              const open = openerOf(s.id);
               return (
                 <li key={s.id} title={info?.title === "" ? undefined : info?.title}>
                   <span className="source-number">{i + 1}</span>
-                  {opens ? (
-                    <button type="button" className="source-open" onClick={() => onOpenSource(id, s.id, info.courses)}>
+                  {open !== undefined ? (
+                    <button type="button" className="source-open" onClick={open}>
                       {name}
                     </button>
                   ) : (
@@ -312,12 +352,23 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
           </ol>
         </aside>
         )}
-        <NoteFacts author={note.author} />
+        <NoteFacts author={textWriter(note)} />
       </div>
         </>
       )}
     </ReaderFrame>
   );
+}
+
+/** What the marks after a note's sentences mean, a line each: the number always, and each other mark only in a note that has it. */
+function marksTip(tones: ReadonlySet<ClaimMark["tone"]>): string {
+  return [
+    "A number after a sentence names the saved source that backs it.",
+    ...(tones.has("computed") ? ["= marks a result worked out in the note."] : []),
+    ...(tones.has("reasoned") ? ["∴ marks a statement that follows from others in the note."] : []),
+    ...(tones.has("doubt") ? ["? marks a statement that trustworthy sources disagree about."] : []),
+    "A sentence with no mark is the note writer's own words.",
+  ].join("\n");
 }
 
 const SOURCE_KIND_LABEL = { yours: "Your file", web: "Web page", extract: "Extract" } as const;
@@ -333,7 +384,7 @@ function time(iso: string): string {
 }
 
 /**
- * "Metadata" under the Sources (the user, 2026-12-16): when the note was first written, and by which model at which effort, one fact
+ * "Metadata" under the Sources (the user, 2026-12-16): when the note's text was written, and by which model at which effort, one fact
  * a line. The time is left out where the note's file has a day and no time. In one column it stands at the page's end.
  */
 function NoteFacts({ author }: { author: NoteAuthor }): ReactElement {
@@ -399,17 +450,27 @@ export function PlaceLine({ run, unwritten = false, onCourse }: { run: NoteRunVi
 export function ReaderTitle({ title, onOpenWindow }: { title: string; onOpenWindow?: (() => void) | undefined }): ReactElement {
   if (onOpenWindow === undefined) return <h1 tabIndex={-1}>{title}</h1>;
   const cut = title.trimEnd().lastIndexOf(" ") + 1;
+  // Even if the word is longer than a full line, its ending stays beside the button.
+  const word = Array.from(title.slice(cut).trimEnd());
   return (
     <h1 tabIndex={-1} aria-label={title}>
       {title.slice(0, cut)}
       <span className="reader-title-end">
-        {title.slice(cut).trimEnd()}
-        <button type="button" className="reader-open" title="Open in its own window" aria-label="Open in its own window" onClick={onOpenWindow}>
-          <SquareArrowOutUpRight {...ICON} size={20} />
-        </button>
+        {word.slice(0, -4).join("")}
+        <span className="reader-title-tail">
+          {word.slice(-4).join("")}
+          <button type="button" className="reader-open" title="Open in its own window" aria-label="Open in its own window" onClick={onOpenWindow}>
+            <SquareArrowOutUpRight {...ICON} size={20} />
+          </button>
+        </span>
       </span>
     </h1>
   );
+}
+
+/** Stands where a link would lead to a note the library does not hold. All the app has of such a note is its id, which says nothing to a reader. */
+export function MissingNote() {
+  return <span className="muted">(not in your library)</span>;
 }
 
 /** The note's other names: its terms, less the ones that only repeat its title, all in one style, since the title above already names the note. */

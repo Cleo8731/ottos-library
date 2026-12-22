@@ -5,7 +5,7 @@
 import { BookOpen, Bookmark, Check, Pencil, Play, type LucideIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
 import type { LearnEntry, PendingNote, WriteLessonResult } from "../../shared/learn.ts";
-import { HelpTip } from "../HelpTip.tsx";
+import { FloatTip, HoverNote } from "../HoverNote.tsx";
 import { RowState } from "../TableParts.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 
@@ -50,27 +50,20 @@ export function FinishedTick(): ReactElement {
 const STUDIED_ABOUT = "You marked this concept Studied before. You can take the lesson as a refresher.";
 const CLASS_ABOUT = "Your class has covered this concept. The lesson is optional.";
 
+/** The explanation must clear the edge of the scrolling outline. */
+function LessonTag({ about, children }: { about: string; children: string }) {
+  return <HoverNote note={about}><RowState tone="wait">{children}</RowState></HoverNote>;
+}
+
 /** The tags after a lesson's name: how its concept is started already, or that its lesson is optional; and what it builds on. */
 export function LessonTags({ startedBy, waitsForClass, buildsOn }: { startedBy: LearnEntry["startedBy"] | "split"; waitsForClass: string | null; buildsOn: readonly string[] }): ReactElement {
   return (
     <>
-      {startedBy === "studied" && (
-        <RowState tone="wait" about={STUDIED_ABOUT}>
-          Studied before
-        </RowState>
-      )}
-      {startedBy === "class" && (
-        <RowState tone="wait" about={CLASS_ABOUT}>
-          Covered in class
-        </RowState>
-      )}
-      {waitsForClass !== null && (
-        <RowState tone="wait" about={`Your class has not covered “${waitsForClass}” yet.`}>
-          Optional
-        </RowState>
-      )}
+      {startedBy === "studied" && <LessonTag about={STUDIED_ABOUT}>Studied before</LessonTag>}
+      {startedBy === "class" && <LessonTag about={CLASS_ABOUT}>Covered in class</LessonTag>}
+      {waitsForClass !== null && <LessonTag about={`Your class has not covered “${waitsForClass}” yet.`}>Optional</LessonTag>}
       {/* Prerequisites are pointed out, never enforced (R2). */}
-      {buildsOn.length > 0 && <HelpTip label="About: what this lesson builds on" tip={`It builds on ${buildsOn.join(", ")}, which you have not started.`} />}
+      {buildsOn.length > 0 && <FloatTip label="About: what this lesson builds on" tip={`It builds on ${buildsOn.join(", ")}, which you have not started.`} />}
     </>
   );
 }
@@ -81,9 +74,9 @@ export function DeeperTag({ entry }: { entry: LearnEntry }): ReactElement | null
   if (deeper === null) return null;
   const before = `You know this at ${deeper.from}${deeper.fromCourse === null ? "" : ` from ${deeper.fromCourse}`}.`;
   return (
-    <RowState tone="wait" about={`${before} This lesson takes it to ${deeper.to}.`}>
+    <LessonTag about={`${before} This lesson takes it to ${deeper.to}.`}>
       Deeper
-    </RowState>
+    </LessonTag>
   );
 }
 
@@ -109,7 +102,7 @@ export function WriteNote({ id, note, plain = false }: { id: string; note: Pendi
         {!plain && <ActIcon kind="write" />}
         <span className={plain ? undefined : "learn-act-words"}>{retry ? "Try again" : "Write note"}</span>
       </WorkButton>
-      {work.error !== null && <WorkError onRetry={write}>{work.error}</WorkError>}
+      {work.error !== null && <WorkError>{work.error}</WorkError>}
     </span>
   );
 }
@@ -147,7 +140,7 @@ export function EntryAction({ entry, handlers, main = false }: { entry: LearnEnt
   return (
     <span className="learn-act-cell">
       {button}
-      {failed !== null && failed !== "" && <WorkError onRetry={() => (entry.status === "none" ? write() : onOpen(entry.id, entry.title, entry.courseCode))}>{failed}</WorkError>}
+      {failed && <WorkError>{failed}</WorkError>}
     </span>
   );
 }

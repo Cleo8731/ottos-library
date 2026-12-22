@@ -41,7 +41,7 @@ import {
   type ScheduleWait,
 } from "../../shared/practice-schedule.ts";
 import { GOAL_LEVELS, type GoalLevel } from "../../shared/review.ts";
-import { failureText } from "./failure.ts";
+import { failureText, programErrorText } from "../calls/failure.ts";
 import { fileSourcesOf } from "./files-store.ts";
 import { entryConceptKeys } from "./goal-scope.ts";
 import { attemptsOf } from "./items.ts";
@@ -51,6 +51,9 @@ import { whereText, siteNames } from "./lists.ts";
 import { fakeScheduleAnswer, runScheduleCall, type ScheduleAnswer, type SchedulerEntry, type SchedulerInput } from "./schedule-call.ts";
 import { fewestMinutes, fitDays, minutesDone, studyDaysBefore, unitsOf, wontFitLines, type FitEntry } from "./schedule-fit.ts";
 import { allEntries, courseNames, reached, rungsOf, sectionRun, workByKey, type EntryRow, type PracticeWork } from "./store.ts";
+
+/** The work of a schedule, as its failures name it. */
+const PLANNING = "Planning this schedule";
 
 /**
  * The minutes a lesson is counted at when the plan has no estimate for it (a concept that needed no lesson when the plan was made, such
@@ -408,7 +411,7 @@ export class PracticeSchedules {
       .catch((e: unknown) => {
         // A program error is shown on the schedule with a way to try again; the app goes on.
         const reason = e instanceof Error ? e.message : String(e);
-        if (this.row(goalId) !== null) this.patch(goalId, { state: "failed", failure: `The practice scheduler stopped by a program error: ${reason}. Press Plan again.` });
+        if (this.row(goalId) !== null) this.patch(goalId, { state: "failed", failure: programErrorText(e, PLANNING) });
         logEvent(this.o.db, "schedule_failed", { goalId, error: reason }, this.clock);
       })
       .finally(() => {
@@ -494,7 +497,7 @@ export class PracticeSchedules {
     const entries = this.entriesOf(goal);
     const input = this.input(goal, entries);
     if (input.entries.length === 0) {
-      this.patch(goalId, { state: "failed", failure: `None of the skills "${goal.name}" covers has a Practice ladder yet, so there is nothing to schedule. Plan their ladders on the course's Practice card, then press Plan again.` });
+      this.patch(goalId, { state: "failed", failure: `None of the skills "${goal.name}" covers has a Practice ladder yet, so there is nothing to schedule. Plan their ladders on the course's Practice page first.` });
       return;
     }
     const callDeps: CallDeps = { ...this.o.call, db, clock: this.clock, ...(this.o.usage === undefined ? {} : { usage: this.o.usage }) };
@@ -507,7 +510,7 @@ export class PracticeSchedules {
       const result = await runScheduleCall({ call: callDeps }, input);
       if (this.row(goalId) === null) return;
       if (!result.ok) {
-        this.patch(goalId, { state: "failed", failure: failureText(result, "The practice scheduler", "Plan again"), call_id: result.callId });
+        this.patch(goalId, { state: "failed", failure: failureText(result, PLANNING), call_id: result.callId });
         logEvent(db, "schedule_failed", { goalId, outcome: result.outcome, callId: result.callId }, this.clock);
         return;
       }
@@ -726,7 +729,7 @@ export class PracticeSchedules {
   start(): void {
     for (const r of this.rows()) {
       if (r.state === "planning" || r.state === "ladders")
-        this.patch(r.goalId, { state: "failed", failure: "The app was closed while this schedule was being planned, so it stopped. Press Plan again." });
+        this.patch(r.goalId, { state: "failed", failure: "The app was closed while this schedule was being planned, so it stopped." });
     }
   }
 

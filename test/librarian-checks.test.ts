@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { checkWorking, evaluate } from "../src/core/librarian/arithmetic.ts";
 import { PLAN_TEXT_GUARD, REFERENCES_GUARD, TERMS_GUARD, importedPlanSchema, planProblems, planRunawayProblems, planSchema, planShape, prerequisiteLoop, taughtMoreSchema, withoutLostPassages, type PlanCheckContext } from "../src/core/librarian/plan.ts";
 import { refinedImportedSchema, refinedTaughtSchema } from "../src/core/librarian/refine.ts";
-import { NOTE_BODY_GUARD, NOTE_TERMS_GUARD, NOTE_TEXT_GUARD, buildClaims, noteRunawayProblems, writerProblems, writerShape, writtenNoteSchema, type WriterCheckContext, type WrittenNote } from "../src/core/librarian/writer.ts";
+import { NOTE_BODY_GUARD, NOTE_TERMS_GUARD, NOTE_TEXT_GUARD, buildClaims, noteRunawayProblems, writerProblems, writerPrompt, writerShape, writtenNoteSchema, type WriterCheckContext, type WriterInput, type WrittenNote } from "../src/core/librarian/writer.ts";
 import { sentenceOf } from "../src/core/librarian/claim-view.ts";
 import { checkOutput } from "../src/core/calls/output-shape.ts";
 import { NoteStore, USER_WRITER } from "../src/core/notes/store.ts";
@@ -373,4 +373,29 @@ test("the note's size guards are code's alone: far above real notes, and a runaw
   const quoted = note.claims.find((c) => c.basis.kind === "quote")!;
   const runawayQuote = { ...quoted, basis: { ...quoted.basis, quote: "q".repeat(NOTE_TEXT_GUARD + 1) } };
   assert.match(noteRunawayProblems(written({ claims: note.claims.map((c) => (c === quoted ? runawayQuote : c)) })).join("\n"), new RegExp(`claim ${quoted.id}'s quote runs to 6001 characters`));
+});
+
+test("the note writer reads each earlier note in full, and once", () => {
+  const input = (over: Partial<WriterInput>): WriterInput => ({
+    learner: { subjects: [], aboutMe: "" } as unknown as WriterInput["learner"],
+    goals: [], subjectName: "Coding", noteId: "cd-09", title: "Insertion sort", idea: "It grows a sorted part.", terms: ["insertion sort"], kind: "idea", keyInsight: null, depth: "Apply", depthReason: "It is used.",
+    prerequisites: [], kindOf: null, passages: [], setsUp: [], buildsOn: [], linkable: [], origin: "plan", ownPages: [], leftOut: [], chosen: [], ...over,
+  });
+  const long = `First paragraph. ${"word ".repeat(200)}\n\n**Example.** Sort [3, 1, 2].\n\n**Traps.**\n- Starting at 1. Correction: start at 0.`;
+  const times = (prompt: string): number => prompt.split("Correction: start at 0.").length - 1;
+  const array = { id: "cd-01", title: "Array", text: long };
+
+  const asPrerequisite = writerPrompt(input({ prerequisites: [array] }));
+  assert.match(asPrerequisite, /- cd-01 "Array":\n  > First paragraph\./);
+  assert.match(asPrerequisite, /  > \*\*Example\.\*\* Sort \[3, 1, 2\]\./);
+  assert.equal(times(asPrerequisite), 1);
+
+  // The general idea a note is a kind of is read too; a note named in two places is given once.
+  assert.equal(times(writerPrompt(input({ kindOf: array }))), 1);
+  const link = { earlierId: "cd-01", earlierTitle: "Array", detail: "indexes from 0", text: long };
+  assert.equal(times(writerPrompt(input({ buildsOn: [link] }))), 1);
+  const everywhere = writerPrompt(input({ prerequisites: [array], kindOf: array, buildsOn: [link] }));
+  assert.equal(times(everywhere), 1);
+  assert.match(everywhere, /This is a kind of: cd-01 "Array"/);
+  assert.match(everywhere, /from cd-01 "Array": indexes from 0/);
 });

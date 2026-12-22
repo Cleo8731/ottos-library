@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { htmlToText } from "../src/core/sources/html-to-text.ts";
+import { htmlToText, UNREAD_DRAWING, unreadDrawings } from "../src/core/sources/html-to-text.ts";
 import { locateQuote } from "../src/core/sources/quote.ts";
 import { SourceStore } from "../src/core/sources/store.ts";
 import { ownPagesOf } from "../src/core/sources/own-pages.ts";
@@ -43,6 +43,49 @@ test("a link that only marks its own place on the page (a chain, a pilcrow, a ha
   assert.match(text, /^### Activity 1\.3\.4$/m);
   assert.match(text, /Row operations keep the solutions\. See the next section\./);
   for (const gone of ["🔗", "¶", "link See"]) assert.ok(!text.includes(gone), `${gone} is dropped`);
+});
+
+test("a formula keeps its fractions, powers and tables, from its LaTeX where the page has it and from its markup where not", () => {
+  const read = (body: string) => htmlToText(`<html><body><main><p>${body}</p></main></body></html>`).text;
+  const row = (...cells: string[]) => `<mtr>${cells.map((c) => `<mtd><mn>${c}</mn></mtd>`).join("")}</mtr>`;
+  assert.equal(
+    read(`So <math class="mwe-math-element" data-mw='{"name":"math","body":{"extsrc":"T(n) = a \\\\; T\\\\left(\\\\frac{n}{b}\\\\right)"}}'><mi>T</mi></math> holds.`),
+    "So $T(n) = a \\; T\\left(\\frac{n}{b}\\right)$ holds.",
+  );
+  assert.equal(read(`<math alttext="x^{2}"><msup><mi>x</mi><mn>2</mn></msup></math>`), "$x^{2}$");
+  const markup: [string, string][] = [
+    ["<mi>a</mi><mi>T</mi><mo>(</mo><mfrac><mi>n</mi><mi>b</mi></mfrac><mo>)</mo>", "$aT(\\frac{n}{b})$"],
+    ["<mi>O</mi><mo>(</mo><msup><mi>n</mi><mi>c</mi></msup><mi>log</mi><mo>\u2061</mo><mi>n</mi><mo>)</mo>", "$O(n^{c}\\log n)$"],
+    ["<msup><mrow><mo>(</mo><mi>a</mi><mo>)</mo></mrow><mn>2</mn></msup><mo>≤</mo><msqrt><msub><mi>x</mi><mn>1</mn></msub></msqrt>", "${(a)}^{2}≤\\sqrt{x_{1}}$"],
+    ["<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><mover><mi>v</mi><mo>→</mo></mover>", "$∑_{i=1}^{n}\\vec{v}$"],
+    [`<mo>[</mo><mtable>${row("1", "2")}${row("3", "4")}</mtable><mo>]</mo>`, "$[\\begin{matrix} 1 & 2 \\\\ 3 & 4 \\end{matrix}]$"],
+  ];
+  for (const [math, tex] of markup) assert.equal(read(`<math><mrow>${math}</mrow></math>`), tex);
+  assert.equal(read(`Check that <img class="ql-img-inline-formula" src="a.svg" alt="currentNode"> is smaller.`), "Check that $currentNode$ is smaller.");
+});
+
+/** A formula as some books draw it: a picture that places each letter. */
+const DRAWN = `<span class="pretex-inline"><svg class="pretex"><text><tspan>R</tspan></text><text><tspan>n</tspan></text></svg></span>`;
+
+test("a formula drawn letter by letter leaves a mark, an icon leaves none, and a picture that carries its LaTeX gives it", () => {
+  const page = `<html><body><main><h2>Labels <svg><path d="M0 0"/></svg></h2><p>Use ${DRAWN} to label points.</p><div class="pretex-display">${DRAWN}</div>
+<p>Here <img src="img1.png" alt="$ x^2 + 1$"> is positive <img src="cat.png" alt="A cat for $5">always.</p></main></body></html>`;
+  const { text } = htmlToText(page);
+  assert.equal(text, `## Labels\n\nUse ${UNREAD_DRAWING} to label points.\n\n${UNREAD_DRAWING}\n\nHere $x^2 + 1$ is positive always.`);
+  assert.equal(unreadDrawings(text), 2);
+});
+
+test("saving a page whose formulas are pictures tells the model how many the app cannot read", async () => {
+  const study = tempStudy();
+  try {
+    const page = (formulas: string) => `<html><body><main><h1>Vectors</h1><p>${"A vector has a length and a direction. ".repeat(20)}${formulas}</p></main></body></html>`;
+    const fetchImpl = fakeFetch({ "https://drawn.example/": () => htmlResponse(page(DRAWN.repeat(3))), "https://plain.example/": () => htmlResponse(page("")) });
+    const [save] = sourceTools({ store: new SourceStore(study.dir), subject: "la", db: study.db, reader: "planner", page: { fetch: fetchImpl } });
+    assert.match((await save!.run({ url: "https://drawn.example/" })).text, /cannot read 3 of its formulas or drawings/);
+    assert.doesNotMatch((await save!.run({ url: "https://plain.example/" })).text, /cannot read/);
+  } finally {
+    study.dispose();
+  }
 });
 
 test("a quote can span lines and still distinguishes different words and capital letters", () => {

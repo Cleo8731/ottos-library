@@ -20,6 +20,7 @@
 import type { NotationPicture } from "../notations/draw.ts";
 import type { NotationName } from "../../shared/notations.ts";
 import type { CallDeps } from "../calls/call.ts";
+import { programErrorText } from "../calls/failure.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
@@ -264,7 +265,7 @@ export class Figures implements TextFigures {
     try {
       const docker = await this.deps.docker.start(true);
       if (docker.cli === null) {
-        this.toolsProblem = docker.kind === "missing" ? "Docker Desktop is not installed." : "Docker Desktop did not start. Open it from the Start menu, then press Download.";
+        this.toolsProblem = docker.kind === "missing" ? "Docker Desktop is not installed." : "Docker Desktop did not start. Open it from the Start menu, then try again.";
       } else {
         const result = await this.deps.getTools(docker.cli, (p) => {
           const now = toolsProgress(this.getting ?? TOOLS_STARTING, p.line);
@@ -637,7 +638,7 @@ export class Figures implements TextFigures {
         } catch (e) {
           // A bug or a full disk: the figure is kept as failed with the reason, and drawing goes on.
           const reason = e instanceof Error ? e.message : String(e);
-          this.setWork(job.owner, job.figure.id, this.work(job.owner, job.figure.id)?.starts ?? 1, `Drawing stopped by a program error: ${reason}`);
+          this.setWork(job.owner, job.figure.id, this.work(job.owner, job.figure.id)?.starts ?? 1, programErrorText(e, "Drawing it"));
           logEvent(this.deps.db, "figure_error", { ...named(job.owner), figure: job.figure.id, reason }, this.clock);
         } finally {
           if (this.retries.has(key) && (this.work(job.owner, job.figure.id)?.problem || this.svgOf(job.owner, job.figure.id) !== null)) this.retries.delete(key);

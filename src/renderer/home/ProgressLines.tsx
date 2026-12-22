@@ -3,9 +3,10 @@
 // a tooltip with three counts for a dated goal ("For 14 January: 18 ready, 42 need reviews before then, 142 not started") or
 // two for an undated one (the user, 2026-12-04: a tooltip, not a line that opens, and no Why). Pressing it opens the Goals page.
 // Never a count of overdue reviews and no "on track" verdict. With "Show retention targets" on, "18 ready" reads "18 already at 90%".
-import { useEffect, useId, useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { percentOf } from "../../shared/review.ts";
 import type { GoalProgress } from "../../shared/review-session.ts";
+import { useHoverTip } from "../HoverNote.tsx";
 import { pointAt } from "../banner-target.ts";
 import { GoalReadiness, useGoalProgress } from "../goals/GoalReadiness.tsx";
 import { useShowTargets } from "../retention-targets.ts";
@@ -31,40 +32,36 @@ export function countsOf(line: GoalProgress, today: string, showTargets: boolean
 }
 
 function ProgressLine({ line, today, showTargets, onOpenGoals }: { line: GoalProgress; today: string; showTargets: boolean; onOpenGoals: () => void }): ReactElement {
-  const [hover, setHover] = useState(false);
-  const [focus, setFocus] = useState(false);
-  const tipId = useId();
-  const open = hover || focus;
   const counts = countsOf(line, today, showTargets);
+  const tip = useHoverTip(counts);
   return (
     <li className="progress-item">
       <button
         type="button"
         className="progress-line"
-        aria-describedby={open ? tipId : undefined}
-        onMouseEnter={() => setHover(true)}
-        onMouseLeave={() => setHover(false)}
-        onFocus={() => setFocus(true)}
-        onBlur={() => setFocus(false)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") setFocus(false);
+        aria-describedby={counts ? tip.id : undefined}
+        {...tip.owner}
+        onFocus={(e) => {
+          // Tab can scroll a goal into view. Let that scroll finish before placing its counts.
+          const currentTarget = e.currentTarget;
+          requestAnimationFrame(() => {
+            if (document.activeElement === currentTarget) tip.owner.onFocus({ currentTarget });
+          });
         }}
         onClick={() => {
           pointAt("goals", "goal", String(line.goalId));
           onOpenGoals();
         }}
       >
-        <span className="progress-goal">{line.name}</span>
-        <GoalReadiness line={line} />
+        <span className="progress-details">
+          <span className="progress-goal">{line.name}</span>
+          <GoalReadiness line={line} />
+        </span>
         <span className="progress-bar" aria-hidden="true">
           <span style={{ width: percentOf(line.readyToday) }} />
         </span>
       </button>
-      {open && counts !== "" && (
-        <span id={tipId} role="tooltip" className="progress-tip">
-          {counts}
-        </span>
-      )}
+      {counts && tip.words}
     </li>
   );
 }

@@ -6,7 +6,7 @@
 // title row: the card in view picks the schedule shown on the lists, which lifts its next skill to the top of its list with a soft glow in
 // the schedule's colour (Schedules.tsx). The lists keep one order, the best next first (the Sort menu is set aside for now, the user
 // 2026-12-07).
-import { readForWork, WorkView } from "../lasting.ts";
+import { readForWork, useLasting, WorkView } from "../lasting.ts";
 import { ChevronDown, ChevronRight, CirclePause, Hourglass, ListFilter, LoaderCircle, MessageCircle, TriangleAlert } from "lucide-react";
 import { chapterRuns } from "../../shared/courses.ts";
 import { ICON } from "../icons.tsx";
@@ -14,6 +14,7 @@ import { PageTitle } from "../ModeMark.tsx";
 import { placeIsOver, usePlace } from "../nav.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { FloatTip } from "../HoverNote.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { classWaitText, StartTopic } from "./ClassWait.tsx";
@@ -36,6 +37,8 @@ import "./practice-page.css";
 
 const SUBJECTS_KEY = "otto.practice.subjects";
 const SECTIONS_KEY = "otto.practice.sections";
+const ALL_COURSES: PracticeFilter = { subjects: [], sections: [] };
+const isFiltered = (f: PracticeFilter): boolean => f.subjects.length > 0 || f.sections.length > 0;
 
 /** The filter as it was left: the courses ticked whole, and the sections ticked on their own. */
 function loadFilter(): PracticeFilter {
@@ -101,12 +104,15 @@ interface KnowNotice {
 }
 
 export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElement {
-  const [view, setView] = useState<PracticePageView | null>(null);
+  const [loaded, setLoaded] = useState<{ view: PracticePageView; filter: PracticeFilter } | null>(null);
   const [filter, setFilter] = useState<PracticeFilter>(loadFilter);
   /** What the page shows under its head: the three lists, All mastered skills, those waiting to join New, the schedules or their archive. */
   const [page, setPage] = useState<Page>("lists");
   /** How the schedules page was opened: on the card pressed, or with the form for a new one. */
-  const [schedulesOpen, setSchedulesOpen] = useState<{ goalId: number | null; making: boolean }>({ goalId: null, making: false });
+  const [schedulesOpen, setSchedulesOpen] = useLasting<{ goalId: number | null; making: boolean }>("practice/schedules", { goalId: null, making: false });
+  // A schedule may include a skill hidden by the columns' filter. Its Start needs that skill's actual state.
+  const query = page === "schedules" && isFiltered(filter) ? ALL_COURSES : filter;
+  const view = loaded?.view ?? null;
   const schedules = useSchedules();
   const [opened, setOpened] = useState<ItemScreen | null>(null);
   const [result, setResult] = useState<ResultView | null>(null);
@@ -118,8 +124,8 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
   /** A line after "This problem is broken": the problem is set aside and another is being written. */
   const [broken, setBroken] = useState<string | null>(null);
   // The latest choices, for a load that was started before they changed.
-  const latest = useRef({ filter });
-  latest.current = { filter };
+  const latest = useRef(query);
+  latest.current = query;
   // The entry whose result screen is open: leaving the screen any other way (the sidebar) still asks for the entry's next item (PD-17).
   const resultEntry = useRef<number | null>(null);
   resultEntry.current = result === null ? null : result.entryId;
@@ -132,10 +138,10 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
 
   const load = useCallback((): void => {
     if (!hasPage()) return;
-    const { filter: f } = latest.current;
+    const f = latest.current;
     void readForWork(window.otto.getPracticePage(pageQuery(f))).then((v) => {
       // A load for choices that have changed since is not shown.
-      if (latest.current.filter === f) setView(v);
+      if (latest.current === f) setLoaded({ view: v, filter: f });
     });
   }, []);
 
@@ -152,7 +158,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
       window.removeEventListener("focus", again);
       clearInterval(timer);
     };
-  }, [load, filter]);
+  }, [load, query]);
 
   // Every row's state, for a press that names an entry (the schedule's Start, Home's card): a row that does not open is not opened.
   const states = useRef(new Map<number, RowState>());
@@ -286,7 +292,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
       // A side bar press that comes back to an item asks before the rows are read: they are read first, so a row whose item is not
       // written is not opened (opening it would ask for one to be written).
       return (async () => {
-        const state = view === null ? rowStates(await window.otto.getPracticePage(pageQuery(latest.current.filter))).get(entryId) : states.current.get(entryId);
+        const state = view === null ? rowStates(await window.otto.getPracticePage(pageQuery(latest.current))).get(entryId) : states.current.get(entryId);
         return state !== undefined && rowOpens(state) && openRow(entryId);
       })();
     }
@@ -388,25 +394,30 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
   const lesson = (noteId: string, title: string, courseCode?: string): void => onStartLesson?.(noteId, title, courseCode);
   // Why a schedule's Start is off for an entry: its problem is being written, or the usage stop holds it.
   const blocked = (entryId: number): string | null => {
+    if (loaded?.filter !== query) return "Checking availability…";
+    if (opening === entryId) return "Opening the problem…";
     const state = states.current.get(entryId);
     return state === undefined ? null : notOpenReason(state);
   };
+  const schedulePlace = schedulesOpen.making ? "make" : schedulesOpen.goalId ?? schedules.view?.schedules[0]?.goalId;
+  const place = page === "schedules" ? `practice/schedules/${schedulePlace}` : `practice/${page}`;
+  const loading = (page === "schedules" || page === "archive") && schedules.view === null;
   return (
     <main className="screen practice-page" data-sched={shown?.color}>
-      <KeptScroll place={`practice/${page}`} className="panel panel-pad glass" data-design-rules="">
+      <KeptScroll place={loading || !view ? null : place} keep={page === "schedules" && !schedulesOpen.making} className="panel panel-pad glass" data-design-rules="">
         {/* The title at the left, the filter at the right, and on the lists the schedule cards between them (the user, 2026-12-08). */}
         <header className="practice-head">
           <PageTitle mode="practice">Practice</PageTitle>
           {view !== null && page === "lists" && schedules.view !== null && (schedules.view.schedules.length > 0 || schedules.view.goalsWithout.length > 0 || schedules.view.archived.length > 0) && (
             <ScheduleDeck view={schedules.view} onOpen={(goalId) => openSchedules(goalId, false)} onCreate={() => openSchedules(null, true)} onArchive={() => goPage("archive")} />
           )}
-          {view !== null && (
+          {view !== null && page !== "schedules" && page !== "archive" && (
             <div className="practice-head-tools">
               <PageFilter view={view} filter={filter} onChange={changeFilter} />
             </div>
           )}
         </header>
-        {view === null ? (
+        {view === null || loading ? (
           <p className="muted">Loading…</p>
         ) : (
           <WorkView value={view}>
@@ -452,6 +463,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
                   view={schedules.view}
                   openOn={schedulesOpen.goalId}
                   startMaking={schedulesOpen.making}
+                  onSelect={openSchedules}
                   onPractise={(id) => void openRow(id)}
                   blocked={blocked}
                   onLesson={lesson}
@@ -460,11 +472,11 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
             ) : page === "archive" && schedules.view !== null ? (
               <ScheduleArchive view={schedules.view} />
             ) : page === "mastered" ? (
-              <MasteredList view={view} actions={rowActions} />
+              <MasteredList view={view} filtered={isFiltered(filter)} actions={rowActions} />
             ) : page === "waiting" ? (
-              <WaitingList view={view} onLesson={lesson} />
+              <WaitingList view={view} filtered={isFiltered(filter)} onLesson={lesson} />
             ) : (
-              <PracticeColumns view={view} actions={rowActions} next={nextUp} onMastered={() => goPage("mastered")} onWaiting={() => goPage("waiting")} />
+              <PracticeColumns view={view} filtered={isFiltered(filter)} actions={rowActions} next={nextUp} onMastered={() => goPage("mastered")} onWaiting={() => goPage("waiting")} />
             )}
           </WorkView>
         )}
@@ -487,34 +499,40 @@ function PageFilter({ view, filter, onChange }: { view: PracticePageView; filter
   // A course whose sections are ticked only in part starts expanded, so the ticks can be seen.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(view.subjects.filter((s) => filterState(filter, s) === "some").map((s) => s.code)));
   const box = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent): void => {
       if (!box.current?.contains(e.target as Node)) setOpen(false);
     };
+    const escape = (e: KeyboardEvent): void => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      trigger.current?.focus();
+    };
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", escape);
+    };
   }, [open]);
   const choices = view.subjects.filter((s) => s.hasPractice);
   // With one course of one section there is nothing to choose between.
   if (choices.length === 0 || (choices.length === 1 && (choices[0]?.sections.length ?? 0) <= 1)) return null;
-  const narrowed = filter.subjects.length > 0 || filter.sections.length > 0;
+  const narrowed = isFiltered(filter);
   const toggle = (code: string): void => setExpanded((e) => new Set(e.has(code) ? [...e].filter((c) => c !== code) : [...e, code]));
   return (
-    <div className="practice-filter" ref={box}>
-      <button type="button" className="quiet practice-filter-button" aria-expanded={open} aria-controls="practice-filter-panel" data-changed={narrowed} onClick={() => setOpen((o) => !o)}>
+    <div className="practice-filter" ref={box} onBlur={(e) => {
+      if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+    }}>
+      <button ref={trigger} type="button" className="quiet practice-filter-button" aria-expanded={open} aria-controls="practice-filter-panel" data-changed={narrowed} onClick={() => setOpen((o) => !o)}>
         <ListFilter {...ICON} size={16} />
         Filter
         {narrowed && <span className="practice-filter-dot" aria-label="(only part is shown)" />}
       </button>
       {open && (
-        <fieldset
-          id="practice-filter-panel"
-          className="practice-filter-panel"
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setOpen(false);
-          }}
-        >
+        <fieldset id="practice-filter-panel" className="practice-filter-panel" data-arrow-nav="vertical">
           <legend>Courses</legend>
           {choices.map((course) => {
             const all = course.sections.map((s) => s.title);
@@ -570,7 +588,7 @@ function FilterBox({ kind, name, state, onChange }: { kind: "course" | "chapter"
   }, [state]);
   return (
     <label className={`practice-filter-choice practice-filter-${kind}-name`}>
-      <input ref={ref} type="checkbox" checked={state === "all"} aria-checked={state === "some" ? "mixed" : state === "all"} onChange={(e) => onChange(e.target.checked)} />
+      <input ref={ref} data-arrow-item="" type="checkbox" checked={state === "all"} aria-checked={state === "some" ? "mixed" : state === "all"} onChange={(e) => onChange(e.target.checked)} />
       {name}
     </label>
   );
@@ -599,15 +617,18 @@ interface RowActions {
  * The three lists at once, side by side (they stack on a narrow window: practice-page.css). Each has its own heading with its count, which is
  * amber while anything is due. Each list is its own group for the arrow keys; Tab moves from one to the next.
  */
-function PracticeColumns({ view, actions, next, onMastered, onWaiting }: { view: PracticePageView; actions: RowActions; next: NextUp | null; onMastered: () => void; onWaiting: () => void }) {
+function PracticeColumns({ view, filtered, actions, next, onMastered, onWaiting }: { filtered: boolean; view: PracticePageView; actions: RowActions; next: NextUp | null; onMastered: () => void; onWaiting: () => void }) {
   const lists = { progress: view.inProgress, due: view.due, new: view.fresh };
   const waiting = waitingCount(view);
   // With no skill anywhere (none in a list, none mastered, none waiting), three empty lists would say "nothing" three times:
   // the page says it once, the way every page does.
   if (view.inProgress.count === 0 && view.due.count === 0 && view.fresh.count === 0 && view.mastered.length === 0 && waiting === 0) {
+    if (filtered) return <PageMessage title="No skills match this filter." />;
     return (
       <PageMessage title="Nothing to practise yet.">
-        <p>A skill joins Practice once you have finished its lesson. In a course learned in class, it joins once its note is written, or once your class has covered its topic when the course has a timetable.</p>
+        <p>{view.subjects.some((course) => course.hasPractice)
+          ? "Each skill comes here after its lesson, or once your class covers it."
+          : "Skills come here from a course's Practice plan, once you finish their lessons."}</p>
       </PageMessage>
     );
   }
@@ -770,22 +791,17 @@ function rowStates(view: PracticePageView | null): Map<number, RowState> {
   return out;
 }
 
-/** Why a row's next item is not written, for its tag's tooltip. */
-function writeFailedText(row: PracticeRow): string {
-  return `It could not be written${row.note === null ? "." : `: ${row.note}`}`;
-}
-
 /**
  * A row: line one is the title with its small tags, across the whole width so it rarely wraps. Line two is the subject, small and grey, and at
  * its right the rung bar and the time estimate (an estimate, not a timer). A mastered skill in upkeep has every rung passed, so it shows only
- * its time. The whole row is one button; "I know this" is only inside the opened item, not on the list. A row that cannot start is not a
- * button: its line two holds a warning tag and "Plan it now" (the reason is the tag's tooltip).
+ * its time. The whole row is one button; "I know this" is only inside the opened item, not on the list. A row that cannot start keeps its course and explains the wait beside the action.
  */
-function Row({ row, actions, aim }: { row: PracticeRow; actions: RowActions; /** Set on the shown schedule's next skill: the rung to climb to. */ aim?: number }) {
+export function Row({ row, actions, aim, upkeep }: { row: PracticeRow; upkeep?: string; actions: RowActions; /** Set on the shown schedule's next skill: the rung to climb to. */ aim?: number }) {
   const noLadder = hasNoLadder(row.state);
   const mastered = row.phase === "mastered";
   const plan = useWork(`plan-ladder/${row.entryId}`);
   const planIt = (): void => void plan.run(() => window.otto.planPracticeSection(row.subject, row.section, "missing"));
+  const planLabel = plan.error === null && !row.ladderFailed ? "Plan it now" : "Try again";
   // The shown schedule's next skill glows; its goal's heading already marks the schedule's other rows.
   const rowClass = `practice-row${row.kind === "capstone" ? " capstone" : ""}${aim !== undefined ? " is-next" : ""}`;
   const title = (
@@ -822,25 +838,21 @@ function Row({ row, actions, aim }: { row: PracticeRow; actions: RowActions; /**
             {actions.talkTag}
           </span>
         )}
-        {row.state === "write_failed" && (
-          <span className="tag" data-tone="bad" title={writeFailedText(row)}>
-            <TriangleAlert {...ICON} size={13} />
-            Not written
-          </span>
-        )}
-        {actions.opening === row.entryId && (
+        {actions.opening === row.entryId && row.state !== "write_failed" && (
           <span className="practice-row-opening" role="status">
             <span className="work-spinner" aria-hidden="true" />
-            Opening the item…
+            Opening the problem…
           </span>
         )}
       </span>
     </span>
   );
   const shownRungs = row.target != null && row.target < row.rungCount ? row.target : row.rungCount;
-  const meta = (
+  const meta = upkeep !== undefined ? (
+    <span className="practice-row-meta">{row.subjectName} · {upkeep}</span>
+  ) : (
     <span className="practice-row-meta">
-      <span className="practice-row-subject">{row.subjectName}</span>
+      <span className="practice-row-subject" title={row.subjectName}>{row.subjectName}</span>
       <span className="practice-row-gauge">
         {/* The ladder the shown courses need: a skill another course needs higher has rungs above, which this view leaves out. */}
         {row.rungCount > 0 && !mastered && <Ladder rung={Math.min(row.rung, shownRungs)} of={shownRungs} mastered={false} aim={aim === undefined ? undefined : Math.min(aim, shownRungs)} />}
@@ -856,11 +868,10 @@ function Row({ row, actions, aim }: { row: PracticeRow; actions: RowActions; /**
           <div className="practice-row-body">
             <span className="practice-row-text">
               {title}
+              <span className="practice-row-meta">{row.subjectName}{upkeep && ` · ${upkeep}`}</span>
               <span className="practice-row-meta practice-row-fix">
                 {plan.error !== null ? (
-                  <span title={plan.error}>
-                    <WorkError>Could not plan</WorkError>
-                  </span>
+                  <WorkError>{plan.error}</WorkError>
                 ) : row.state === "ladder_planning" ? (
                   <span className="tag" data-tone="wait" title={notOpenReason("ladder_planning") ?? undefined}>
                     <LoaderCircle {...ICON} size={13} className="spin" />
@@ -872,28 +883,31 @@ function Row({ row, actions, aim }: { row: PracticeRow; actions: RowActions; /**
                     Ladder paused
                   </span>
                 ) : (
-                  <span className="tag" data-tone="bad" title={row.note ?? notOpenReason("no_ladder") ?? undefined}>
-                    <TriangleAlert {...ICON} size={13} />
-                    Ladder not planned yet
+                  <span className="tag" data-tone={row.ladderFailed ? "bad" : "wait"}>
+                    {row.ladderFailed && <TriangleAlert {...ICON} size={13} />}
+                    {row.ladderFailed ? "Ladder planning failed" : "Ladder not planned yet"}
                   </span>
                 )}
                 {row.state !== "ladder_planning" && (
                   <span className="practice-row-fix-act">
-                    <WorkButton className="quiet small" working={plan.working} workingLabel="Planning the ladder…" failed={plan.error !== null} doneLabel="Started" onClick={planIt}>
-                      {plan.error === null ? "Plan it now" : "Try again"}
+                    <WorkButton className="quiet small" data-arrow-item="" working={plan.working} workingLabel="Planning the ladder…" tick={false} onClick={planIt}>
+                      {planLabel}
                     </WorkButton>
-                    <HelpTip label="About: Plan it now" tip={PLAN_IT_NOW_ABOUT} />
+                    <FloatTip label={`About: ${planLabel}`} tip={PLAN_IT_NOW_ABOUT} />
                   </span>
                 )}
               </span>
+              {plan.error === null && row.ladderFailed && row.note && <WorkError>{row.note}</WorkError>}
             </span>
           </div>
         </div>
       </li>
     );
   }
-  // A row whose problem is being written, or paused, is not a button: pressing it would only wait (the user, 2026-12-07).
-  if (!rowOpens(row.state)) {
+  // A row whose problem is being written, or paused, is not a button: pressing it would only wait (the user, 2026-12-07). A row whose
+  // problem could not be written says so in the shape of a ladder that failed: the state, the button that writes it, then the reason.
+  const failed = row.state === "write_failed";
+  if (failed || !rowOpens(row.state)) {
     return (
       <li className={rowClass}>
         <div className="practice-row-line">
@@ -901,6 +915,19 @@ function Row({ row, actions, aim }: { row: PracticeRow; actions: RowActions; /**
             <span className="practice-row-text">
               {title}
               {meta}
+              {row.state === "waiting_for_skill" && row.note && <span className="practice-row-meta">{row.note}</span>}
+              {failed && (
+                <span className="practice-row-meta practice-row-fix">
+                  <span className="tag" data-tone="bad">
+                    <TriangleAlert {...ICON} size={13} />
+                    Problem not written
+                  </span>
+                  <WorkButton className="quiet small" data-arrow-item="" working={actions.opening === row.entryId} workingLabel="Writing the problem…" tick={false} onClick={() => actions.onOpen(row)}>
+                    Try again
+                  </WorkButton>
+                </span>
+              )}
+              {failed && <WorkError>{row.note ?? "The problem could not be written."}</WorkError>}
             </span>
             {/* The chevron's place is kept, so the bars of a column end at one line. */}
             <ChevronRight {...ICON} size={16} className="practice-row-chevron" aria-hidden="true" />
@@ -926,7 +953,8 @@ function Row({ row, actions, aim }: { row: PracticeRow; actions: RowActions; /**
 
 // ---- All mastered skills ----------------------------------------------------------------------------------------------
 
-function MasteredList({ view, actions }: { view: PracticePageView; actions: RowActions }) {
+function MasteredList({ view, filtered, actions }: { filtered: boolean; view: PracticePageView; actions: RowActions }) {
+  if (filtered && !view.mastered.length) return <PageMessage title="No mastered skills match this filter." />;
   return (
     <section className="practice-list" aria-label="All mastered skills">
       <h2 className="practice-list-title">
@@ -939,29 +967,12 @@ function MasteredList({ view, actions }: { view: PracticePageView; actions: RowA
       ) : (
         <ul className="practice-rows practice-well" data-arrow-nav="vertical">
           {view.mastered.map((r) => (
-            <li key={r.entryId} className={`practice-row${r.kind === "capstone" ? " capstone" : ""}`}>
-              <div className="practice-row-line">
-                <button type="button" className="practice-row-open" data-arrow-item="" disabled={!rowOpens(r.state) || actions.opening === r.entryId} title={notOpenReason(r.state) ?? undefined} onClick={() => actions.onOpen(r)}>
-                  <span className="practice-row-text">
-                    <span className="practice-row-title">
-                      <span className="practice-row-name">{r.title}</span>
-                      {r.kind === "capstone" && (
-                        <span className="chip" title={CAPSTONE_MEANING}>
-                          capstone
-                        </span>
-                      )}
-                    </span>
-                    <span className="practice-row-meta">
-                      {r.subjectName} · {r.inProgressFor !== undefined ? `in progress for ${r.inProgressFor}` : r.dueOn === null ? "no upkeep is scheduled" : r.dueOn <= view.today ? "due now" : `next upkeep ${shortDay(r.dueOn)}`}
-                    </span>
-                  </span>
-                  {rowOpens(r.state) && <ChevronRight {...ICON} size={16} className="practice-row-chevron" />}
-                </button>
-              </div>
-              {r.state === "write_failed" && <p className="practice-row-note problem">{r.note ?? "Not written"}</p>}
-              {r.state === "being_written" && <p className="practice-row-note muted">Being written</p>}
-              {r.state === "paused" && <p className="practice-row-note muted">Paused by the usage stop</p>}
-            </li>
+            <Row
+              key={r.entryId}
+              row={r}
+              actions={actions}
+              upkeep={r.inProgressFor !== undefined ? `in progress for ${r.inProgressFor}` : r.dueOn === null ? "no upkeep is scheduled" : r.dueOn <= view.today ? "due now" : `next upkeep ${shortDay(r.dueOn)}`}
+            />
           ))}
         </ul>
       )}
@@ -982,14 +993,15 @@ function waitingCount(view: PracticePageView): number {
  * topic, which the row can start now; a capstone names the skills it still waits for. The page says how a section studied before skips
  * its lessons.
  */
-function WaitingList({ view, onLesson }: { view: PracticePageView; onLesson: (noteId: string, title: string) => void }) {
+function WaitingList({ view, filtered, onLesson }: { filtered: boolean; view: PracticePageView; onLesson: (noteId: string, title: string) => void }) {
   const count = waitingCount(view);
+  if (filtered && !count) return <PageMessage title="No skills are waiting to join New under this filter." />;
   return (
     <section className="practice-list" aria-label="Waiting to join New">
       <h2 className="practice-list-title">
         Waiting to join New <span className="count practice-count">({count})</span>
         {/* Each row says what it waits for; the tip holds only what no row says. */}
-        <HelpTip label="About: Waiting to join New" tip="A section ticked Studied before in its course's settings skips its lessons: its skills join New on their middle rung." />
+        <HelpTip label="About: Waiting to join New" tip="Skills marked Studied before skip their lessons and appear under In progress." />
       </h2>
       {count === 0 ? (
         <PageMessage title="No skill is waiting." label="Nothing is waiting to join New">
@@ -998,11 +1010,11 @@ function WaitingList({ view, onLesson }: { view: PracticePageView; onLesson: (no
       ) : (
         view.waiting.map((g) => (
           <div key={`${g.subject}\u0000${g.section}\u0000${g.subjectName}`} className="practice-tier">
-            <h3 className="practice-goal">
+            <h3 className="practice-goal top-bar">
               <span className="practice-goal-name">{g.section === "" ? "Other skills" : g.section}</span>
               <span className="practice-waiting-subject">{g.subjectName}</span>
             </h3>
-            <ul className="practice-rows practice-well">
+            <ul className="practice-rows practice-well" data-arrow-nav="vertical">
               {g.rows.map((r) => (
                 <li key={r.entryId} className={`practice-row practice-waiting-row${r.kind === "capstone" ? " capstone" : ""}`}>
                   <div className="practice-row-line">
@@ -1016,20 +1028,22 @@ function WaitingList({ view, onLesson }: { view: PracticePageView; onLesson: (no
                             </span>
                           )}
                         </span>
-                        <span className="practice-row-meta">
-                          {r.waitsFor === "lesson"
-                            ? "Joins New after its lesson"
-                            : r.waitsFor === "note"
-                              ? "Joins New once its note is written"
-                              : r.waitsFor === "class" && r.topic !== null
-                                ? classWaitText(r.topic)
-                                : r.needs.length === 0
-                                ? "Joins New once its skills are mastered"
-                                : `Joins New once these are mastered: ${r.needs.join(", ")}`}
-                        </span>
+                        {(r.waitsFor !== "lesson" || r.noteId === null) && (
+                          <span className="practice-row-meta">
+                            {r.waitsFor === "lesson"
+                              ? "Waiting for its lesson"
+                              : r.waitsFor === "note"
+                                ? "Waiting for its note"
+                                : r.waitsFor === "class" && r.topic !== null
+                                  ? classWaitText(r.topic)
+                                  : r.needs.length === 0
+                                    ? "Waiting for mastery of its skills"
+                                    : `Skills to master: ${r.needs.join(", ")}`}
+                          </span>
+                        )}
                       </span>
                       {r.waitsFor === "lesson" && r.noteId !== null && (
-                        <button type="button" className="quiet small" onClick={() => onLesson(r.noteId as string, r.title)}>
+                        <button type="button" className="quiet small" data-arrow-item="" onClick={() => onLesson(r.noteId as string, r.title)}>
                           Take the lesson
                         </button>
                       )}

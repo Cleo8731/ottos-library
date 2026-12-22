@@ -30,6 +30,7 @@ function JobRow({ job, models, notOffered, onChange, onReset }: { job: JobSettin
   const efforts = (known ?? lacking)?.efforts ?? (["low", "medium", "high", "xhigh", "max"] as EffortLevel[]);
   const levels = efforts.includes(job.effort) ? efforts : [...efforts, job.effort];
   const isDefault = job.model === job.defaultModel && job.effort === job.defaultEffort;
+  const resetLabel = `Reset ${job.label} to ${labelOfModel(models, job.defaultModel)}, ${EFFORT_LABEL[job.defaultEffort]} effort`;
   const inputId = `model-${job.job}`;
   const effortId = `effort-${job.job}`;
   return (
@@ -38,25 +39,26 @@ function JobRow({ job, models, notOffered, onChange, onReset }: { job: JobSettin
           job does is wanted now and then, so it shows under the pointer. */}
       <th scope="row" className="plan-name">
         <span className="settings-job">
-          <HoverNote note={job.blurb} className="name">
+          <HoverNote note={job.limit ? `${job.blurb} ${job.limit.about}` : job.blurb} className="name">
             {job.label}
           </HoverNote>
-          {known === undefined && <RowState tone="bad">Not offered</RowState>}
-          {job.limit !== null && (
+          {known === undefined ? <RowState tone="bad">Not offered</RowState> : job.limit !== null ? (
             <RowState tone="wait" about={job.limit.about}>
               {job.limit.tag}
             </RowState>
-          )}
-          {!isDefault && <RowState tone="changed">Changed</RowState>}
+          ) : !isDefault && <RowState tone="changed">Changed</RowState>}
           {!isDefault && (
-            <button type="button" className="settings-default" onClick={() => onReset(job)} title={`Back to ${labelOfModel(models, job.defaultModel)}, ${EFFORT_LABEL[job.defaultEffort]}`}>
+            <button type="button" className="settings-default" aria-label={resetLabel} title={resetLabel} onClick={() => {
+              document.getElementById(inputId)?.focus({ preventScroll: true });
+              onReset(job);
+            }}>
               Default
             </button>
           )}
         </span>
       </th>
       <td className="settings-model">
-        <select id={inputId} aria-label={`${job.label}: model`} value={job.model} onChange={(e) => onChange(job, e.target.value, effortAfterModelChange(job.effort, models.find((m) => m.id === e.target.value)?.efforts ?? levels))}>
+        <select id={inputId} aria-label={`${job.label}: model`} title={known?.label ?? lacking?.label ?? job.model} value={job.model} onChange={(e) => onChange(job, e.target.value, effortAfterModelChange(job.effort, models.find((m) => m.id === e.target.value)?.efforts ?? levels))}>
           {known === undefined && <option value={job.model}>{lacking?.label ?? job.model}</option>}
           {PROVIDERS.map((provider) => (
             <optgroup key={provider} label={PROVIDER_LABEL[provider]}>

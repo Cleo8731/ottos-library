@@ -3,11 +3,12 @@
 // computer keeps its own. Import asks first, in this tab, and the app restarts when the record is replaced.
 // Reset (the user, 2026-12-06) empties the record after a backup, so the app starts again at its welcome screen. Its window asks the
 // user to type "Otto's Library" first, so one stray click can never delete a record.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatFileSize, importConfirmText, isResetConfirmation, RESET_CONFIRMATION_PHRASE, type ImportOffer } from "../../shared/study-record.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { forgetLasting, lasting, useLasting, useUntilSeen, whenLeft } from "../lasting.ts";
 import { SettingsWindow } from "../SettingsWindow.tsx";
+import { useWork } from "../WorkButton.tsx";
 
 export type ExportState =
   | { kind: "idle" }
@@ -56,7 +57,7 @@ function ResetWindow({ state, onClose, onReset }: { state: ResetState; onClose: 
   const working = state.kind === "resetting" || state.kind === "restarting" || (state.kind === "failed" && state.restarting);
   const matches = isResetConfirmation(typed);
   return (
-    <SettingsWindow title="Reset the study record" size="small" onClose={working ? () => undefined : onClose}>
+    <SettingsWindow title="Reset the study record" size="small" onClose={working ? null : onClose}>
       <div className="record-reset">
         <p className="record-reset-warning">
           <strong>This deletes your whole study record:</strong> every course and its plan, every note and source, every lesson and goal, and all your Review and Practice history. The app
@@ -102,21 +103,27 @@ function ResetWindow({ state, onClose, onReset }: { state: ResetState; onClose: 
 
 /** The tab's content for a given state; the section below holds the state and calls the bridge. */
 export function StudyRecordView({ folder, exporting, importing, onExport, onShowExport, onChooseImport, onReplace, onCancelImport, resetting, onOpenReset, onCloseReset, onReset }: ViewProps) {
+  const chooser = useRef<HTMLButtonElement>(null);
+  const cancelImport = (): void => {
+    onCancelImport();
+    requestAnimationFrame(() => chooser.current?.focus());
+  };
   const resetBusy = resetting.kind !== "idle";
-  const importBusy = importing.kind === "choosing" || importing.kind === "confirm" || importing.kind === "replacing" || importing.kind === "restarting" || resetBusy;
+  const importBusy = importing.kind === "choosing" || importing.kind === "confirm" || importing.kind === "replacing" ||
+    importing.kind === "restarting" || (importing.kind === "failed" && importing.restarting) || resetBusy;
   return (
     <>
       <p className="settings-record-folder">
         <span>Kept in</span> <code>{folder ?? "Looking for the folder…"}</code>
       </p>
 
-      <h3 className="settings-usage-sub">
+      <h2 className="settings-heading">
         Save the study record
         <HelpTip
           label="About: the study record's zip"
           tip="The zip holds your answers and reviews, the notes with their history, and the saved sources. It does not hold your keys, the look you chose or the backups. To move to another computer, replace the record there with it."
         />
-      </h3>
+      </h2>
       <div className="settings-key-buttons">
         <button type="button" className="primary" disabled={exporting.kind === "working" || importBusy} onClick={onExport}>
           {exporting.kind === "working" ? "Saving…" : "Save as zip…"}
@@ -135,26 +142,28 @@ export function StudyRecordView({ folder, exporting, importing, onExport, onShow
         )}
       </div>
 
-      <h3 className="settings-usage-sub">
+      <h2 className="settings-heading">
         Replace the study record from a zip
         <HelpTip label="About: replacing the study record" tip="It takes a zip that Save as zip made. Nothing changes until you press Replace." />
-      </h3>
+      </h2>
       <div className="settings-key-buttons">
-        <button type="button" className="quiet" disabled={exporting.kind === "working" || importBusy} onClick={onChooseImport}>
+        <button ref={chooser} type="button" className="quiet" disabled={exporting.kind === "working" || importBusy} onClick={onChooseImport}>
           {importing.kind === "choosing" ? "Checking…" : "Choose a zip…"}
         </button>
       </div>
       {importing.kind === "confirm" && (
-        <div role="alertdialog" aria-labelledby="import-confirm-text">
+        <div className="record-confirm" role="alertdialog" aria-labelledby="import-confirm-text" onKeyDown={(e) => {
+          if (e.key === "Escape") cancelImport();
+        }}>
           <p id="import-confirm-text" className="settings-codex">
             {importConfirmText(importing.offer)}
           </p>
           <div className="settings-key-buttons">
-            <button type="button" className="primary" onClick={onReplace}>
-              Replace
-            </button>
-            <button type="button" className="quiet" onClick={onCancelImport}>
+            <button type="button" className="quiet" autoFocus onClick={cancelImport}>
               Cancel
+            </button>
+            <button type="button" className="danger" onClick={onReplace}>
+              Replace
             </button>
           </div>
         </div>
@@ -170,7 +179,7 @@ export function StudyRecordView({ folder, exporting, importing, onExport, onShow
         {importing.kind === "failed" && <p className="settings-problem">{importing.reason}</p>}
       </div>
 
-      <h3 className="settings-usage-sub">Reset the study record</h3>
+      <h2 className="settings-heading">Reset the study record</h2>
       <p className="settings-lead">Delete the whole record and start again from the welcome screen. A backup is taken first.</p>
       <div className="settings-key-buttons">
         <button type="button" className="quiet danger-quiet" disabled={exporting.kind === "working" || importBusy} onClick={onOpenReset}>
@@ -190,6 +199,7 @@ const IDLE = { kind: "idle" } as const;
 
 export function StudyRecordSection() {
   const [folder, setFolder] = useState<string | null>(null);
+  const work = useWork("settings/record");
   // Saving, opening and resetting go on when Settings is closed, so the app keeps how each stands (lasting.ts). What a save ended with
   // is kept until this tab has shown it; the reset's question ends with the tab.
   const [exporting, setExporting] = useUntilSeen<ExportState>(EXPORT, IDLE, (s) => s.kind === "working");
@@ -241,10 +251,10 @@ export function StudyRecordSection() {
       folder={folder}
       exporting={exporting}
       importing={importing}
-      onExport={() => void save()}
+      onExport={() => void work.run(save)}
       onShowExport={() => void window.otto.showExportedStudyRecord()}
-      onChooseImport={() => void choose()}
-      onReplace={() => void replace()}
+      onChooseImport={() => void work.run(choose)}
+      onReplace={() => void work.run(replace)}
       onCancelImport={() => {
         void window.otto.cancelStudyRecordImport();
         setImporting({ kind: "idle" });

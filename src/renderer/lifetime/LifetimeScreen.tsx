@@ -8,10 +8,10 @@
 // The numbers are worked out by the main process when the page opens (core/lifetime.ts); the page reads them again every minute
 // while it is open, so a count it shows does not go stale.
 import { useEffect, useState, type ReactNode } from "react";
-import { HelpTip } from "../HelpTip.tsx";
 import { FloatTip } from "../HoverNote.tsx";
 import { PageTitle } from "../ModeMark.tsx";
 import { PageMessage } from "../PageMessage.tsx";
+import { WorkError } from "../WorkButton.tsx";
 import { formatDay } from "../goals/format-day.ts";
 import { VIEW_INFO } from "../views.ts";
 import { ACTIVITIES, IDLE_AFTER_SECONDS, MATURE_DAYS, type LifetimeView, type RetentionRow } from "../../shared/lifetime.ts";
@@ -36,17 +36,15 @@ const WEEKDAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "
 
 const PERIOD_NAME: Record<RetentionRow["period"], string> = { today: "Today", week: "Last 7 days", month: "Last 30 days", all: "All time" };
 
-const STUDY_TIP = [
-  "Time counts only while the study window is in front.",
-  `It pauses after ${IDLE_AFTER_SECONDS / 60} minutes without using the app.`,
-  "Review counts only while a question is on screen.",
-  "Practice counts only while you work on a problem.",
-  "Conversations and re-teaches count on their own, in Review and in Practice.",
-  "Older Review and Practice time also holds their conversations, re-teaches and the screens after answering.",
-  "A day with any study time counts as studied.",
-  "Each study day begins at 4 a.m.",
-  "The calendar shades each day by how its time compares with your average in that view.",
-].join("\n");
+const STUDY_TIP = (
+  <>
+    <span className="tip-line">A day starts at 4 a.m. Any study time counts as a day studied.</span>
+    <span className="tip-line">Time counts while the window is in front and pauses after {IDLE_AFTER_SECONDS / 60} minutes of inactivity.</span>
+    <span className="tip-line">Review counts time on questions and Practice counts time on problems. Conversations and re-teaches count separately.</span>
+    <span className="tip-line">Older Review and Practice totals include conversations, re-teaches and time spent reading results.</span>
+    <span className="tip-line">Each shade compares that day’s time with your average for the selected activity.</span>
+  </>
+);
 
 // ---- The parts ----
 
@@ -71,7 +69,7 @@ function Stat({ figure, label, detail }: StatProps) {
 
 interface SectionProps {
   title: string;
-  tip?: string;
+  tip?: ReactNode;
   /** What stands in the tray before its cards: a calendar, a table, pies. */
   lead?: ReactNode;
   /** The cards; none leaves the grid out. */
@@ -85,7 +83,7 @@ function Section({ title, tip, lead, children, extra }: SectionProps) {
     <section className="tray-section lifetime-section" aria-label={title}>
       <h2 className="tray-head">
         {title}
-        {tip !== undefined && <HelpTip tip={tip} label={`About ${title.toLowerCase()}`} />}
+        {tip !== undefined && <FloatTip tip={tip} label={`About ${title.toLowerCase()}`} />}
       </h2>
       <div className="tray">
         {lead}
@@ -100,21 +98,45 @@ function Section({ title, tip, lead, children, extra }: SectionProps) {
 
 export function LifetimeScreen() {
   const [view, setView] = useState<LifetimeView | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => {
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  };
   useEffect(() => {
-    let live = true;
-    const read = (): void => void window.otto.getLifetime().then((v) => live && setView(v));
+    // Keep the last good figures during a refresh. A late read must not replace a newer one.
+    let latest = 0;
+    const read = () => {
+      const request = ++latest;
+      void window.otto.getLifetime().then((next) => {
+        if (request !== latest) return;
+        setView(next);
+        setFailed(false);
+      }, () => {
+        if (request === latest) setFailed(true);
+      });
+    };
     read();
     const timer = setInterval(read, REFRESH_MS);
     return () => {
-      live = false;
+      latest++;
       clearInterval(timer);
     };
-  }, []);
+  }, [attempt]);
 
   return (
     <main className="screen lifetime-screen">
-      <KeptScroll place="stats" className="panel panel-pad glass" data-design-rules="">
+      <KeptScroll place={view ? "stats" : null} keep className="panel panel-pad glass" data-design-rules="">
         <PageTitle mode="lifetime">Stats</PageTitle>
+        {view === null && (failed ? (
+          <PageMessage title="Stats couldn't be opened.">
+            <p className="button-row">
+              <button type="button" className="quiet" onClick={retry}>Try again</button>
+            </p>
+          </PageMessage>
+        ) : <p className="muted" role="status">Opening Stats…</p>)}
+        {view !== null && failed && <WorkError onRetry={retry}>Stats couldn't be updated. These are the last figures available.</WorkError>}
         {view !== null && view.since === null && <PageMessage title="Nothing is counted yet." />}
         {view !== null && view.since !== null && <Stats view={view} />}
       </KeptScroll>
@@ -134,7 +156,12 @@ export function Stats({ view }: { view: LifetimeView }) {
       <Section
         title="Study activity"
         tip={STUDY_TIP}
-        lead={view.calendar.length === 0 ? <p className="lifetime-none">No study activity yet.</p> : <ActivityCalendar days={view.calendar} today={view.today} since={since} />}
+        lead={view.calendar.length === 0 ? <p className="lifetime-none">No study activity yet.</p> : (
+          <>
+            <ActivityCalendar days={view.calendar} today={view.today} since={since} />
+            <h3 className="tray-group-title">All activity, all time</h3>
+          </>
+        )}
       >
         <Stat figure={duration(time.studying)} label="Time studying" />
         <Stat figure={duration(days.studied === 0 ? 0 : time.studying / days.studied)} label="Average study day" />
@@ -164,7 +191,7 @@ export function Stats({ view }: { view: LifetimeView }) {
               <Stat
                 figure={count(review.answers)}
                 label={review.answers === 1 ? "Question answered" : "Questions answered"}
-                detail={answered === 0 ? null : `${count(review.right)} right (${share(review.right, answered, 1)}), ${count(review.wrong)} wrong, ${count(review.dontKnow)} “I don't know”`}
+                detail={answered === 0 ? null : `${count(review.right)} right (${share(review.right, answered, 1)}), ${count(review.wrong)} wrong, ${count(review.dontKnow)} “I\u00a0don't\u00a0know”`}
               />
               <Stat figure={count(review.longestRun)} label="Most right answers in a row" />
               <Stat figure={count(review.quizzes)} label={review.quizzes === 1 ? "Quiz started" : "Quizzes started"} />
@@ -224,7 +251,7 @@ function RecallTable({ rows }: { rows: RetentionRow[] }) {
   const heading = (
     <h3 className="tray-group-title lifetime-subhead">
       Recall on later days
-      <HelpTip tip="Your first answer to each note on a study day after the one it was started. A second answer that day is not counted, and “I don't know” counts as wrong." label="About recall on later days" />
+      <FloatTip tip="Only your first answer each day counts, starting the day after you began the note. “I don't know” counts as wrong." label="About recall on later days" />
     </h3>
   );
   if (rows.every((r) => r.total === 0)) {

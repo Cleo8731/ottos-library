@@ -17,31 +17,38 @@ export interface JobSetting {
   timeoutMs?: number;
 }
 
+/** A job's own default: its Claude model, and the Claude family other providers' stand-ins are taken from when it is not that model's. */
+interface JobDefault extends JobSetting {
+  elsewhere?: string;
+}
+
 // A time limit is a guard against a call that never ends, not a limit on what the user gets. Each
 // sits above the largest real case, written beside it. When one is hit, the call fails with
 // outcome "timeout" and its last answer stays in the model_calls table; the app shows the failure
 // and never starts a plan again by itself (the Librarian, librarian.ts).
 export const JOBS = {
-  // The course planner draws plan usage fastest; the user chose it for planning taught courses.
+  // Course planning. Opus 5.6 made the better plan than Fable 5.2 for each of three courses, both at extra-high effort
+  // (docs/reviews/model-comparison, 2026-12-21); `defaultSetting` takes the newest Opus the sign-in offers. Other providers were not in
+  // that test: there the job keeps the largest family.
   // Two hours (the user's no-size-range rule of 2026-11-27 lets a plan run longer than before): the
   // largest real plan, 202 concepts from 42 pages, took 1,465 seconds (2026-11-26), and a refine
   // rewrites the whole plan.
-  course_planner: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
+  course_planner: { model: "claude-opus-5-5", effort: "high", timeoutMs: 7_200_000, elsewhere: "fable" },
   // Sorting a course's files (materials/sort.ts): says what each file is and what the app may use it for. It ran on the course
-  // planner's setting before it had its own, so it keeps that model, effort and time limit; no sorting call has been timed with a
-  // real model yet.
+  // planner's setting before it had its own, so it keeps the model, effort and time limit it ran on then; no sorting call has been
+  // timed with a real model yet.
   file_sorter: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
   // Reading a course's timetable (timetable/read.ts): its topics and exams, from its files of course facts. As the file sorter, it
   // keeps the course planner's model, effort and time limit, which it ran on before; no read has been timed with a real model yet.
   timetable_reader: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
   // Practice planning (PD-32): the Practice planner's step 1 (a course's sites, problem bank, recipes and capstones), its refines,
   // and the first choice of a course's ways to practise (suggest.ts), on the course planner's model because it is the same kind of
-  // work (R12). Two hours, the course planner's guard: the largest course plan, 202 concepts from 42 pages, took 1,465 seconds on
-  // 2026-11-26, and the two step 1 runs measured so far took 655 and 727 seconds at extra-high effort (2026-12-14 and 2026-12-16).
-  practice_planner: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
+  // work (R12); Opus 5.6 made the better Practice plan than Fable 5.2 too (2026-12-21). Two hours, the course planner's guard: the
+  // longest of seven step 1 runs took 14 minutes at extra-high effort (2026-12-21).
+  practice_planner: { model: "claude-opus-5-5", effort: "high", timeoutMs: 7_200_000, elsewhere: "fable" },
   // Ladder planning (PD-44): step 2, one section's ladders. A kind of task of its own (the user, 2026-12-16): it decides how each
-  // skill grows harder, rung by rung, where step 1 decides how a course is practised. It keeps step 1's model, effort and two-hour
-  // guard, which it ran on before it had its own; no ladder has been planned by a real model yet.
+  // skill grows harder, rung by rung, where step 1 decides how a course is practised. Its two-hour guard is step 1's; one section's
+  // ladders took about 6 minutes (2026-12-21). Opus and Fable were not compared for it, so it keeps the model it began with.
   practice_ladder_planner: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
   // Reading a file's problems into the problem bank (PD-13, PD-14; practice/file-reader.ts), one call for each file or part of a
   // long file. It ran on the Practice planner's setting before it had its own, so it keeps that model, effort and time limit; no
@@ -67,20 +74,20 @@ export const JOBS = {
   // high effort (the user, 2026-12-06). The call layer's default time limit: no schedule has been made by a real
   // model yet.
   practice_scheduler: { model: "claude-opus-5-5", effort: "high" },
-  // The teacher uses the call layer's default time limit (call-types.ts).
-  teacher: { model: "claude-opus-5-5", effort: "high" },
-  // 12 minutes: a note takes 35 to 58 seconds (measured 2026-11-24), so a note with a lot of
-  // research still has room.
-  note_writer: { model: "claude-opus-5-5", effort: "high", timeoutMs: 720_000 },
+  // Lesson writing. Half an hour: the longest of 101 lessons took 11.5 minutes at extra-high effort (2026-12-21).
+  teacher: { model: "claude-opus-5-5", effort: "high", timeoutMs: 1_800_000 },
+  // Note writing. Half an hour: the longest of 334 notes took 7.2 minutes at extra-high effort (2026-12-21).
+  note_writer: { model: "claude-opus-5-5", effort: "high", timeoutMs: 1_800_000 },
   // The formula pass (librarian/formula-pass.ts): rewrites the maths of a note written before notes had formulas, one call for
-  // each note. It ran on the note writer's setting before it had its own, so it keeps that model, effort and time limit.
+  // each note. Twelve minutes: it ran on the note writer's setting before it had its own, and the longest of four took under a minute
+  // (2026-12-21).
   formula_writer: { model: "claude-opus-5-5", effort: "high", timeoutMs: 720_000 },
   // Figure drawing (figures/draw.ts): draws one figure in TikZ for a note that asks for it, then looks at its own picture once
   // and may mend it. Opus 5.5 at high effort (the user, 2026-12-13). Four models each drew ten kinds of figure (2026-12-12): Opus
   // 5.5 and Fable 5.2 each drew three of the best, and Opus's one figure that could mislead a learner (labels beside the wrong
-  // marks) became a line of the figure writer's instructions. Twenty minutes for one call: the slowest drawing of that test
-  // took about 270 seconds, and an answer that does not compile is written once more inside the call.
-  figure_writer: { model: "claude-opus-5-5", effort: "high", timeoutMs: 1_200_000 },
+  // marks) became a line of the figure writer's instructions. An hour for one call: the longest of 635 drawings took 18 minutes at
+  // extra-high effort (2026-12-21), and an answer that does not compile is written once more inside the call.
+  figure_writer: { model: "claude-opus-5-5", effort: "high", timeoutMs: 3_600_000 },
   // Research helpers of the course planner (R12). No call runs them yet, because the planner
   // searches the web itself, so Settings does not list them.
   research_subagent: { model: "claude-sonnet-5-5", effort: "high" },
@@ -104,7 +111,7 @@ export const JOBS = {
   goal_scope: { model: "claude-haiku-5-5", effort: "high" },
   // Only the opt-in smoke script (npm run smoke:claude) uses this one: a tiny, cheap call.
   smoke_test: { model: "claude-haiku-5-5", effort: "low" },
-} as const satisfies Record<string, JobSetting>;
+} as const satisfies Record<string, JobDefault>;
 
 export type JobName = keyof typeof JOBS;
 
@@ -209,8 +216,8 @@ const FAMILY_ON: Record<ProviderName, Record<string, string>> = {
  * leaves the job on its own default.
  */
 export function defaultSetting(job: JobName, provider: ProviderName = "claude", offered: readonly ModelChoice[] = KNOWN_BY_PROVIDER[provider]): JobSetting {
-  const own: JobSetting = JOBS[job];
-  const family = claudeFamilyOf(own.model);
+  const { elsewhere, ...own }: JobDefault = JOBS[job];
+  const family = provider === "claude" ? claudeFamilyOf(own.model) : (elsewhere ?? claudeFamilyOf(own.model));
   const word = family === undefined ? undefined : FAMILY_ON[provider][family];
   const model = word === undefined ? undefined : latestModel(offered, word);
   if (model === undefined) return own;

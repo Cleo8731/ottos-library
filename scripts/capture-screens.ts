@@ -74,7 +74,7 @@ const DEFAULT_TOUR: Step[] = [
   { name: "lesson-page-scrolled", js: `document.querySelector(".lesson-page")?.scrollTo(0, 650)`, wait: 1000 },
   // Settings, whose LLM tab has the switch for the line that names the model that wrote a text.
   { name: "settings", js: `clickText("Settings")`, wait: 1200 },
-  { name: "settings-reading", js: `document.querySelector(".settings-byline")?.scrollIntoView({ block: "start" })`, wait: 800 },
+  { name: "settings-reading", js: `document.querySelector(".settings-toggle")?.scrollIntoView({ block: "start" })`, wait: 800 },
 ];
 
 // Clicks the first button or link whose text is exactly the given text, else the first that

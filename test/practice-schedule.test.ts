@@ -383,7 +383,7 @@ test("a failed call says why on the schedule, and Plan again plans it", async ()
     await planned(s);
     const failed = mine(s);
     assert.equal(failed.state, "failed");
-    assert.match(failed.failure ?? "", /Plan again/);
+    assert.match(failed.failure ?? "", /did not work out \(something odd\)/);
     assert.equal(failed.days.length, 0);
     fail = false;
     assert.deepEqual(s.schedules.planAgain(s.goalId), { ok: true });

@@ -13,13 +13,13 @@
 //    yes card, and `addRequest` rebuilds the language's checking container with the library added.
 //
 // A failed call shows on the card with Try again; nothing here starts again by itself.
-import { noAnswerWords, type CallDeps } from "../calls/call.ts";
-import { describeOutage } from "../calls/outage.ts";
+import type { CallDeps } from "../calls/call.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { conceptRows, planRow } from "../librarian/state.ts";
+import { failureText, programErrorText } from "../calls/failure.ts";
 import type { SubjectMode } from "../../shared/first-run.ts";
 import { spawnRunner, type CommandRunner } from "./command-runner.ts";
 import { dockerCliOf, findDocker, type DockerCli, type DockerState } from "./docker.ts";
@@ -76,16 +76,9 @@ function checkLibraryIn(network: RegistryNetwork, language: Language, name: stri
   return checkLibrary(network, name, undefined, pythonOfBase(base));
 }
 
-/** What a call that did not work comes to, in plain words for the card. */
-function failureText(result: { outcome: string; reason: string; outage?: Parameters<typeof describeOutage>[0] }): string {
-  if (result.outage !== undefined) return `${describeOutage(result.outage)} Press Try again when that is fixed.`;
-  if (result.outcome === "declined") return result.reason;
-  if (result.outcome === "timeout") return "The tool finder took too long and was stopped. Press Try again.";
-  const none = noAnswerWords(result);
-  if (none !== null) return `${none} Press Try again.`;
-  if (result.outcome === "refused_shape") return `The tool finder's answer did not pass the app's checks, even after a rewrite (${result.reason.replace(/^the output was refused twice: /, "")}). Press Try again.`;
-  return `The tool finder's call failed (${result.reason}). Press Try again.`;
-}
+/** The finder's work, as its failures name it. */
+const FINDING = "Looking for the checking tools";
+const DOCKER_NOT_STARTED = "Docker Desktop did not start. Open it from the Start menu, then try again.";
 
 export class ToolFinder {
   private readonly o: FinderOptions;
@@ -120,9 +113,9 @@ export class ToolFinder {
   start(): void {
     for (const row of allFinds(this.o.db)) {
       if (row.status === "finding") {
-        saveFind(this.o.db, row.subject, { status: "failed", note: "The app was closed while the tools were being looked for, so it stopped. Press Try again." });
+        saveFind(this.o.db, row.subject, { status: "failed", note: "The app was closed while the tools were being looked for, so it stopped." });
       } else if (row.status === "downloading") {
-        saveFind(this.o.db, row.subject, { status: "picked", note: "The app was closed during the download, so it stopped. Press Try again; Docker keeps the pieces it already fetched." });
+        saveFind(this.o.db, row.subject, { status: "picked", note: "The app was closed during the download, so it stopped. Docker keeps the pieces it already fetched." });
       }
     }
     this.changed();
@@ -184,7 +177,7 @@ export class ToolFinder {
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       try {
-        saveFind(this.o.db, subject, { status: "failed", note: `The tool finder stopped by a program error: ${reason}. Press Try again.` });
+        saveFind(this.o.db, subject, { status: "failed", note: programErrorText(e, FINDING) });
         logEvent(this.o.db, "tool_finder_failed", { subject, outcome: "program_error", reason }, this.clock);
       } catch (inner) {
         // The app is closing and the database may already be shut; the row is repaired at the next start.
@@ -204,7 +197,7 @@ export class ToolFinder {
     const call: CallDeps = { ...this.o.call, db, clock: this.clock, ...(this.o.usage === undefined ? {} : { usage: this.o.usage }) };
     const result = await runFinder(call, { subjectName: info.name, mode: info.mode, concepts });
     if (!result.ok) {
-      saveFind(db, subject, { status: "failed", note: failureText(result), callId: result.callId });
+      saveFind(db, subject, { status: "failed", note: failureText(result, FINDING), callId: result.callId });
       logEvent(db, "tool_finder_failed", { subject, outcome: result.outcome, reason: result.reason, callId: result.callId }, this.clock);
       return;
     }
@@ -216,7 +209,7 @@ export class ToolFinder {
     }
     const checked = await this.checkNames(answer);
     if (!checked.ok) {
-      saveFind(db, subject, { status: "failed", note: `${checked.reason} Press Try again when you are online.`, callId: result.callId });
+      saveFind(db, subject, { status: "failed", note: `${checked.reason.replace(/\.$/, "")}. Check your internet connection.`, callId: result.callId });
       logEvent(db, "tool_finder_failed", { subject, outcome: "registry", reason: checked.reason, callId: result.callId }, this.clock);
       return;
     }
@@ -324,7 +317,7 @@ export class ToolFinder {
     if (!row.pick.languages.some((l) => l.ticked)) return { ok: false, reason: "No language is ticked, so there is nothing to download." };
     if (this.downloading.has(subject) || this.finding.has(subject)) return { ok: false, reason: "The app is already at work on this course's tools." };
     const docker = dockerCliOf(this.runner, await this.ensureDocker());
-    if (docker === null) return { ok: false, reason: "Docker Desktop did not start. Open it from the Start menu, then press Download." };
+    if (docker === null) return { ok: false, reason: DOCKER_NOT_STARTED };
     this.downloading.add(subject);
     saveFind(this.o.db, subject, { status: "downloading", note: null });
     this.logs.start(subject);
@@ -343,7 +336,7 @@ export class ToolFinder {
     // The reason a download stopped is shown with the language it stopped on; the languages done before it stay built and recorded.
     let stoppedOn = "";
     const fail = (stage: string, reason: string): void => {
-      saveFind(db, subject, { status: "picked", note: `${stoppedOn}${reason} Press Try again.` });
+      saveFind(db, subject, { status: "picked", note: `${stoppedOn}${reason}` });
       this.logs.add(subject, `Stopped: ${stoppedOn}${reason}`, "fail");
       logEvent(db, "tool_download_failed", { subject, stage, reason }, this.clock);
     };
@@ -374,7 +367,7 @@ export class ToolFinder {
       }
       saveFind(db, subject, { status: "ready", note: null });
     } catch (e) {
-      fail("program", `The download stopped by a program error: ${e instanceof Error ? e.message : String(e)}.`);
+      fail("program", programErrorText(e, "The download"));
     }
   }
 
@@ -435,7 +428,7 @@ export class ToolFinder {
     const recipe = currentRecipe(this.o.db, request.subject, request.language);
     if (recipe === null) return { ok: false, reason: `This course has no ${languageById(request.language)?.name ?? request.language} checking container to add it to.` };
     const docker = dockerCliOf(this.runner, await this.ensureDocker());
-    if (docker === null) return { ok: false, reason: "Docker Desktop did not start. Open it from the Start menu, then press Add." };
+    if (docker === null) return { ok: false, reason: DOCKER_NOT_STARTED };
     this.adding.add(id);
     this.logs.start(request.subject);
     updateRequest(this.o.db, id, { note: null });
@@ -470,7 +463,7 @@ export class ToolFinder {
       );
       if (!built.ok) {
         this.logs.add(subject, `Stopped: ${built.reason}`, "fail");
-        updateRequest(db, id, { note: `${built.reason} Press Add to try again.` });
+        updateRequest(db, id, { note: built.reason });
         logEvent(db, "library_add_failed", { subject, name: extra.name, reason: built.reason }, this.clock);
         return;
       }
@@ -480,8 +473,8 @@ export class ToolFinder {
       updateRequest(db, id, { status: "added", note: null });
       logEvent(db, "library_added", { subject, language: language.id, name: extra.name, version: extra.version, reference: built.reference, sizeBytes: built.sizeBytes }, this.clock);
     } catch (e) {
-      this.logs.add(subject, `Stopped by a program error: ${e instanceof Error ? e.message : String(e)}`, "fail");
-      updateRequest(db, id, { note: `The build stopped by a program error: ${e instanceof Error ? e.message : String(e)}. Press Add to try again.` });
+      this.logs.add(subject, programErrorText(e, "Adding the library"), "fail");
+      updateRequest(db, id, { note: programErrorText(e, "Adding the library") });
     }
   }
 

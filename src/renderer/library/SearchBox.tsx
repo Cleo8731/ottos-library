@@ -3,9 +3,11 @@
 // the box chooses which of them are shown (written notes only, at first).
 // Choosing a result shows where its note sits, in the courses and in the graph; choosing it again opens the note. Each result
 // also has two small buttons that open the note at once, across the page or in a window of its own.
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { DEFAULT_SEARCH_SHOWS, SNIPPET_CLOSE, SNIPPET_OPEN, filterHits, type SearchHit, type SearchShows } from "../../shared/notes.ts";
+import { useLasting } from "../lasting.ts";
 import { NoteButtons } from "./Outline.tsx";
+import { snippetWords } from "./snippet-words.ts";
 
 interface Props {
   /** Shows where a note sits, on both sides of the Library. Absent while a note or a course's page fills the Library: choosing a result then opens its note at once. */
@@ -23,9 +25,9 @@ const SHOWS: readonly { value: SearchShows; label: string }[] = [
   { value: "both", label: "Both" },
 ];
 
-/** A snippet as text with the matched words marked. */
+/** A snippet as text with the matched words marked, and a formula in it as plain characters. */
 function Snippet({ text }: { text: string }) {
-  const parts = text.split(SNIPPET_OPEN).flatMap((piece, i) => {
+  const parts = snippetWords(text).split(SNIPPET_OPEN).flatMap((piece, i) => {
     if (i === 0) return [{ text: piece, match: false }];
     const [match = "", rest = ""] = piece.split(SNIPPET_CLOSE);
     return [{ text: match, match: true }, { text: rest, match: false }];
@@ -39,56 +41,62 @@ function Snippet({ text }: { text: string }) {
   );
 }
 
-/** The line that says the filter hid some matches, for example "3 concepts not written yet also match." */
+/** The other matches are a separate count, even when the current filter shows none. */
 function hiddenText(hidden: number, shows: SearchShows): string {
-  if (shows === "written") return `${hidden} ${hidden === 1 ? "concept" : "concepts"} not written yet also ${hidden === 1 ? "matches" : "match"}.`;
-  return `${hidden} written ${hidden === 1 ? "note" : "notes"} also ${hidden === 1 ? "matches" : "match"}.`;
+  return `${hidden} ${hidden === 1 ? "match" : "matches"} in ${shows === "written" ? "unwritten" : "written"} notes.`;
 }
 
+const EMPTY = { both: "No notes match.", written: "No written notes match.", notWritten: "No unwritten notes match." };
+
 export function SearchBox({ onShow, onOpenNote, onOpenWindow, placeOf }: Props) {
-  const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [query, setQuery] = useLasting("library/search", "");
+  const [result, setResult] = useState<{ query: string; hits: SearchHit[] | null } | null>(null);
+  const [retry, setRetry] = useState(0);
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
-  const [shows, setShows] = useState<SearchShows>(DEFAULT_SEARCH_SHOWS);
+  const [shows, setShows] = useLasting<SearchShows>("library/search-filter", DEFAULT_SEARCH_SHOWS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   /** The result whose place is on show: choosing it again opens its note. */
   const [shownId, setShownId] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const filters = useRef<HTMLDivElement>(null);
-  /** Answers can come back out of order; only the newest question's answer is shown. */
-  const latest = useRef(0);
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const results = useRef<HTMLUListElement>(null);
+  const movingByKey = useRef(false);
+  const listId = useId();
 
   useEffect(() => {
-    const ask = ++latest.current;
     if (query.trim() === "") {
-      setHits([]);
+      setResult(null);
       return;
     }
-    void window.otto.searchNotes(query).then((found) => {
-      if (ask !== latest.current) return;
-      setHits(found);
-      setActive(0);
-      setShownId(null);
-    });
-  }, [query]);
-
-  // The filter panel closes on a click anywhere outside it, as a menu does.
-  useEffect(() => {
-    if (!filtersOpen) return;
-    const onDown = (e: MouseEvent): void => {
-      if (!filters.current?.contains(e.target as Node)) setFiltersOpen(false);
+    let current = true;
+    void window.otto.searchNotes(query).then(
+      (hits) => {
+        if (current) setResult({ query, hits });
+      },
+      () => {
+        if (current) setResult({ query, hits: null });
+      },
+    );
+    return () => {
+      current = false;
     };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [filtersOpen]);
+  }, [query, retry]);
 
-  const { shown, hidden } = filterHits(hits, shows);
+  // While a new word is being looked up, Enter must never act on the previous word's results.
+  const hits = result?.query === query ? result.hits : undefined;
+  const { shown, hidden } = filterHits(hits ?? [], shows);
+
+  function changeQuery(value: string): void {
+    setQuery(value);
+    setActive(0);
+    setShownId(null);
+  }
 
   /** Closes the list and empties the box: a note was opened. */
   function done(): void {
     setOpen(false);
-    setQuery("");
+    changeQuery("");
     input.current?.blur();
   }
 
@@ -107,29 +115,50 @@ export function SearchBox({ onShow, onOpenNote, onOpenWindow, placeOf }: Props) 
     setShows(value);
     setActive(0);
     setFiltersOpen(false);
+    setOpen(true);
     input.current?.focus();
   }
 
   function onKeyDown(e: React.KeyboardEvent): void {
-    if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (shown.length === 0) return;
       e.preventDefault();
-      setActive((a) => Math.min(a + 1, shown.length - 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActive((a) => Math.max(a - 1, 0));
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      movingByKey.current = true;
+      setActive((index) => Math.max(0, Math.min(index + step, shown.length - 1)));
     } else if (e.key === "Enter") {
       const hit = shown[active];
       if (hit !== undefined) choose(hit);
-    } else if (e.key === "Escape") {
-      if (query === "") input.current?.blur();
-      setQuery("");
     }
   }
 
   const changed = shows !== DEFAULT_SEARCH_SHOWS;
-  const showPanel = open && query.trim() !== "";
+  const showPanel = open && !filtersOpen && query.trim() !== "";
+  // Follow the final selection after a burst of keystrokes. Hovering must not pull a row under the pointer.
+  useLayoutEffect(() => {
+    if (showPanel && movingByKey.current) results.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [active, showPanel]);
   return (
-    <div className="search" role="search">
+    <div
+      className="search"
+      role="search"
+      onBlur={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget)) return;
+        setFiltersOpen(false);
+        setOpen(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        if (filtersOpen) {
+          setFiltersOpen(false);
+          filterButton.current?.focus();
+        } else if (query !== "") {
+          changeQuery("");
+          input.current?.focus();
+        } else input.current?.blur();
+      }}
+    >
       <div className="search-row">
         <input
           ref={input}
@@ -140,19 +169,27 @@ export function SearchBox({ onShow, onOpenNote, onOpenWindow, placeOf }: Props) 
           autoComplete="off"
           spellCheck={false}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
+          aria-controls={showPanel ? listId : undefined}
+          aria-activedescendant={showPanel && shown[active] ? `${listId}-${active}` : undefined}
+          onChange={(e) => changeQuery(e.target.value)}
+          onFocus={() => {
+            setOpen(true);
+            setFiltersOpen(false);
+          }}
           onKeyDown={onKeyDown}
         />
-        <div className="search-filters" ref={filters}>
+        <div className="search-filters">
           <button
             type="button"
+            ref={filterButton}
             className="quiet search-filter-button"
             aria-expanded={filtersOpen}
             aria-controls="search-filter-panel"
             data-changed={changed}
-            onClick={() => setFiltersOpen((o) => !o)}
+            onClick={() => {
+              setOpen(true);
+              setFiltersOpen((o) => !o);
+            }}
           >
             Filters
             <span className="search-filter-dot" data-shown={changed} {...(changed ? { "aria-label": "(changed)" } : { "aria-hidden": true })} />
@@ -162,14 +199,32 @@ export function SearchBox({ onShow, onOpenNote, onOpenWindow, placeOf }: Props) 
               id="search-filter-panel"
               className="search-filter-panel"
               onKeyDown={(e) => {
-                if (e.key === "Escape") setFiltersOpen(false);
+                if (e.key === "Enter") pick(shows);
+                // Moving between radio buttons must keep the group open until the choice is confirmed.
+                if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+                e.preventDefault();
+                const step = e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 1;
+                const next = (SHOWS.findIndex((s) => s.value === shows) + step + SHOWS.length) % SHOWS.length;
+                const choice = SHOWS[next];
+                if (choice) {
+                  setShows(choice.value);
+                  setActive(0);
+                  e.currentTarget.querySelectorAll("input")[next]?.focus();
+                }
               }}
             >
               <fieldset>
                 <legend>Show</legend>
                 {SHOWS.map((s) => (
                   <label key={s.value} className="search-filter-choice">
-                    <input type="radio" name="search-shows" value={s.value} checked={shows === s.value} onChange={() => pick(s.value)} />
+                    <input
+                      type="radio"
+                      name="search-shows"
+                      value={s.value}
+                      checked={shows === s.value}
+                      readOnly
+                      onClick={() => pick(s.value)}
+                    />
                     {s.label}
                   </label>
                 ))}
@@ -179,16 +234,45 @@ export function SearchBox({ onShow, onOpenNote, onOpenWindow, placeOf }: Props) 
         </div>
       </div>
       {showPanel && (
-        // A new filter starts the list again from its top.
-        <ul key={shows} className="search-results" role="listbox">
-          {shown.length === 0 && <li className="search-empty">{shows === "notWritten" ? "No concepts not written yet match." : shows === "written" ? "No written notes match." : "No notes match."}</li>}
+        // Each new search or filter starts with its first match in view.
+        <ul key={`${query}/${shows}`} ref={results} id={listId} className="search-results" role="listbox" aria-label="Search results">
+          {shown.length === 0 && (
+            <li className="search-empty" role="status">
+              {hits === undefined ? "Searching…" : hits === null ? (
+                <>
+                  Could not search your notes.{" "}
+                  <button type="button" className="quiet small" onClick={() => {
+                    input.current?.focus();
+                    setResult(null);
+                    setRetry((n) => n + 1);
+                  }}>Try again</button>
+                </>
+              ) : EMPTY[shows]}
+            </li>
+          )}
+          {shows === "notWritten" && shown.length > 1 && <li className="search-group">Not written yet ({shown.length})</li>}
           {shown.map((hit, i) => {
             const place = placeOf(hit.id);
             return (
-              <li key={hit.id} role="option" aria-selected={i === active} className="search-hit-row" data-note={hit.id} data-active={i === active} data-shown={hit.id === shownId} onMouseEnter={() => setActive(i)}>
+              <li
+                key={hit.id}
+                id={`${listId}-${i}`}
+                role="option"
+                aria-selected={i === active}
+                className="search-hit-row"
+                data-note={hit.id}
+                data-active={i === active}
+                data-shown={hit.id === shownId}
+                onMouseMove={() => {
+                  movingByKey.current = false;
+                  setActive(i);
+                }}
+                onFocus={() => setActive(i)}
+              >
                 <button
                   type="button"
                   className="search-hit"
+                  tabIndex={-1}
                   title={hit.id === shownId ? "Open the note" : undefined}
                   // Choosing before the input loses focus, so the click is not swallowed.
                   onMouseDown={(e) => e.preventDefault()}
@@ -196,9 +280,9 @@ export function SearchBox({ onShow, onOpenNote, onOpenWindow, placeOf }: Props) 
                 >
                   <span className="hit-title">
                     {hit.title}
-                    {hit.notWritten === true && <span className="tag">Not written yet</span>}
+                    {hit.notWritten && (shows === "both" || shown.length === 1) && <span className="tag">Not written yet</span>}
                   </span>
-                  <span className="hit-meta">{hit.matchedName !== undefined && `${hit.matchedName} · `}{place === "" ? hit.subject : place}</span>
+                  <span className="hit-meta">{hit.matchedName !== undefined && `Also called ${hit.matchedName} · `}{place === "" ? hit.subject : place}</span>
                   {hit.snippet !== "" && (
                     <span className="hit-snippet">
                       <Snippet text={hit.snippet} />
@@ -208,6 +292,7 @@ export function SearchBox({ onShow, onOpenNote, onOpenWindow, placeOf }: Props) 
                 <span className="search-hit-buttons">
                   <NoteButtons
                     title={hit.title}
+                    tabIndex={active === i ? 0 : -1}
                     onOpen={() => {
                       done();
                       onOpenNote(hit.id);
@@ -225,7 +310,7 @@ export function SearchBox({ onShow, onOpenNote, onOpenWindow, placeOf }: Props) 
             <li className="search-hidden">
               {hiddenText(hidden, shows)}{" "}
               <button type="button" className="link-button" onMouseDown={(e) => e.preventDefault()} onClick={() => pick("both")}>
-                Show them too
+                {shown.length === 0 ? "Show matches" : "Show all matches"}
               </button>
             </li>
           )}

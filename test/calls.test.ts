@@ -111,7 +111,7 @@ test("the call runs in the app's own clean setup, on its job's model and effort"
 
     const options = fake.seen[0]?.options;
     assert.ok(options);
-    assert.equal(options.model, "claude-fable-5-2");
+    assert.equal(options.model, "claude-opus-5-5");
     assert.equal(options.effort, "high");
     assert.deepEqual(options.settingSources, []);
     assert.deepEqual(options.tools, []);
@@ -127,8 +127,7 @@ test("the call runs in the app's own clean setup, on its job's model and effort"
 });
 
 test("the job table gives each job its model and effort", () => {
-  assert.deepEqual([JOBS.course_planner.model, JOBS.course_planner.effort], ["claude-fable-5-2", "high"]);
-  for (const job of ["teacher", "note_writer"] as const) assert.deepEqual([JOBS[job].model, JOBS[job].effort], ["claude-opus-5-5", "high"]);
+  for (const job of ["course_planner", "teacher", "note_writer"] as const) assert.deepEqual([JOBS[job].model, JOBS[job].effort], ["claude-opus-5-5", "high"]);
   assert.deepEqual(JOBS.research_subagent, { model: "claude-sonnet-5-5", effort: "high" });
   assert.equal(authorTag(JOBS.research_subagent, () => NOW).model, "claude-sonnet-5-5");
 });

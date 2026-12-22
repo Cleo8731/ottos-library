@@ -90,7 +90,8 @@ export function QuizView({ question, number, total, corner, showTargets, busy, o
   // A new question takes the focus (its first option), so the arrow keys work at once and the next answer needs no mouse.
   const block = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (block.current !== null) moveFocusInto(block.current, 'input:not(:disabled), [tabindex="0"]');
+    const root = block.current;
+    if (root) moveFocusInto(root, root.querySelector("input:checked") ? "input:checked:enabled" : 'input:enabled, [tabindex="0"]');
   }, []);
   return (
     <div className="quiz">

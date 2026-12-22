@@ -203,6 +203,7 @@
   --on-blue: #ffffff;
   --blue-wash: rgb(43 75 160 / 0.09);
   --blue-edge: rgb(43 75 160 / 0.34);
+  --selection: var(--blue-edge); /* behind selected text */
   --link: #25449a;
   --focus: #2b4ba0;
   --link-line: none;
@@ -578,6 +579,7 @@
   --cite-ink: #38567f; /* slate blue: a source number */
   --note-link: #38567f; /* the same slate blue: a link from one note to another */
   --mark: color-mix(in srgb, #38567f 14%, var(--paper));
+  --selection: color-mix(in srgb, #38567f 28%, var(--paper)); /* 9.9 to 1 under the ink */
   --tok-kw: #211c17;
   --tok-num: #211c17;
 
@@ -702,6 +704,7 @@
   --cite-ink: #93b2db;
   --note-link: #93b2db;
   --mark: color-mix(in srgb, #93b2db 18%, var(--paper));
+  --selection: color-mix(in srgb, #93b2db 28%, var(--paper)); /* 7.8 to 1 under the ink */
   --tok-kw: #ebe4d6;
   --tok-num: #ebe4d6;
 
@@ -781,7 +784,7 @@ body::before {
 }
 
 ::selection {
-  background: var(--blue-edge);
+  background: var(--selection);
   color: inherit;
 }
 
@@ -1861,7 +1864,8 @@ details[open] > .fold-summary > .fold-chevron,
 
 .bottom-bar {
   position: sticky;
-  bottom: calc(-1 * var(--panel-pad-b, 0px));
+  /* One pixel past the panel's edge, so a place that rounds to part of a pixel leaves no line of the content under the bar. */
+  bottom: calc(-1 * var(--panel-pad-b, 0px) - 1px);
   z-index: 3;
   container-type: scroll-state;
   box-sizing: border-box;

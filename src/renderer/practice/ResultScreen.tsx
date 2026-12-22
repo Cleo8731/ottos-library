@@ -11,6 +11,7 @@ import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNod
 import { flushSync } from "react-dom";
 import type { PracticeConversationView } from "../../shared/practice-conversation.ts";
 import type { ImageView, ResultView } from "../../shared/practice-item.ts";
+import { InBottomBar } from "../BottomBar.tsx";
 import { Byline } from "../Byline.tsx";
 import { useMicrophone } from "../dictation/useMicrophone.tsx";
 import { lasting, useLasting, useUntilSeen } from "../lasting.ts";
@@ -50,13 +51,19 @@ const percent = (score: number): string => `${Math.round(score * 100)}%`;
 function ContestForm({ argument, onArgument, asking, failure, onSend, onCancel }: { argument: string; onArgument: (text: string) => void; asking: boolean; failure: ReactNode; onSend: () => void; onCancel: () => void }): ReactElement {
   const area = useRef<HTMLTextAreaElement>(null);
   const mic = useMicrophone(area, onArgument, { disabled: asking });
+  const form = useRef<HTMLDivElement>(null);
+  // A failure makes the form taller: it is brought clear of the bar at the page's bottom, once, so a later edit does not move the page.
+  const failed = failure !== null;
+  useEffect(() => {
+    if (failed) form.current?.scrollIntoView({ block: "nearest" });
+  }, [failed]);
   return (
-    <div className="item-contest-form">
+    <div ref={form} className="item-contest-form">
       <label>
-        <textarea ref={area} rows={4} value={argument} disabled={asking} aria-label="Why the verdict is wrong" placeholder="Why is the verdict wrong?" onChange={(e) => onArgument(e.target.value)} />
+        <textarea autoFocus ref={area} rows={4} value={argument} disabled={asking} aria-label="Why the verdict is wrong" placeholder="Why is the verdict wrong?" onChange={(e) => onArgument(e.target.value)} />
       </label>
-      {mic.control}
       <div className="button-row">
+        {mic.control}
         <WorkButton className="quiet" working={asking} workingLabel="The judge is reading it…" tick={false} disabled={mic.busy || argument.trim() === ""} onClick={onSend}>
           Send
         </WorkButton>
@@ -71,18 +78,10 @@ function ContestForm({ argument, onArgument, asking, failure, onSend, onCancel }
 
 /** One handwritten page as the judge saw it, loaded from the item's saved pictures. */
 function PagePicture({ itemId, image, number }: { itemId: number; image: ImageView; number: number }): ReactElement {
-  const [src, setSrc] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    void window.otto.getPracticeImage(itemId, image.id).then((s) => current && setSrc(s));
-    return () => {
-      current = false;
-    };
-  }, [itemId, image.id]);
   return (
     <li>
       <figure>
-        {src === null ? <span className="muted">Loading…</span> : <img src={src} alt={`Your handwritten page ${number}`} />}
+        <AnswerPicture itemId={itemId} imageId={image.id} alt={`Your handwritten page ${number}`} className="result-page-picture" />
         <figcaption>Page {number}</figcaption>
       </figure>
     </li>
@@ -160,7 +159,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
   const [argument, setArgument] = useLasting(`${kept}/argument`, "");
   const [asking, setAsking] = useLasting(`${kept}/asking`, false);
   /** What the last contest came to, in words. */
-  const [contested, setContested] = useUntilSeen<string | null>(`${kept}/contested`, null);
+  const contestButton = useRef<HTMLButtonElement>(null);
   /** Hands a changed result to the page while this result is on it; one the user has left is read fresh when it is next opened. */
   const change = (next: ResultView): void => {
     if (shown.current) flushSync(() => onChange(next));
@@ -215,7 +214,6 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
 
   async function contest(): Promise<void> {
     setProblem(null);
-    setContested(null);
     mine.current = true;
     setAsking(true);
     const answered = await window.otto.contestPracticeVerdict(result.attemptId, argument);
@@ -224,7 +222,6 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
       setProblem({ at: "contest", reason: answered.reason });
       return;
     }
-    setContested(answered.outcome === "changed" ? "The judge changed the verdict." : "The judge kept the verdict.");
     setArgument("");
     setContesting(false);
     // The judge answered after the user left this result: the Practice page opens it again, so the answer is seen.
@@ -264,7 +261,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
     change(next.result);
     const written = await window.otto.writePracticeReference(result.attemptId);
     if (written.ok) change(written.result);
-    else setProblem({ at: "paste", reason: written.reason });
+    else setProblem({ at: "reference", reason: written.reason });
     setWriting(false);
   }
 
@@ -297,6 +294,11 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
   }
 
   const tone = result.outcome === "pass" ? "good" : result.outcome === "nothing" ? "plain" : "bad";
+  // The reference can list different points from the judge. Omit it only when the whole list is already on the page.
+  const listed = result.ticks ?? (result.score !== null ? result.points : []);
+  const samePoints = result.keyPoints.length === listed.length && result.keyPoints.every((point, i) => point === listed[i]?.text);
+  const failedTests = result.outcome === "miss" && result.tests?.allPassed === false && result.originalVerdict === null;
+  const compareCosts = result.costs !== null && (result.costs.yours !== null || result.costs.slower);
   const covered = result.points.filter((p) => p.covered).length;
   const rungLine =
     result.phase === "mastered" && !result.mastered
@@ -324,14 +326,17 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
   const teacherModel = (drop: "down" | "up"): ReactElement => (
     <ModelMenu job="probe" lead="Teacher:" drop={drop} note="A conversation started here uses this model. It is the same setting as Probing conversation in Settings." />
   );
-  const weakOffers = result.weak.some((w) => w.canFind && w.found !== "ended" && w.findingId !== null);
+  /** What a weak skill offers: a conversation about it, unless that has ended, and the way back to its rung while it is mastered. */
+  const canFind = (w: ResultView["weak"][number]): boolean => w.canFind && w.found !== "ended" && w.findingId !== null;
+  const canGoBack = (w: ResultView["weak"][number]): boolean => w.listed && w.phase === "mastered" && !w.wentBack && w.canGoBack && w.findingId !== null;
+  const weakOffers = result.weak.some(canFind);
 
   return (
     <div className="item-result">
       {/* The head every study task's page has (TaskHead.tsx); the verdict is the page's first heading under it. */}
       <TaskHead mode="practice" activity="Your result" title={result.title} />
       <h2 className={`item-verdict ${tone}`}>{result.headline}</h2>
-      {result.detail !== null && <p className="item-detail">{result.detail}</p>}
+      {result.detail !== null && result.ticks === null && !failedTests && <p className="item-detail">{result.detail}</p>}
       {result.originalVerdict !== null && <p className="item-detail muted">The first verdict was: {result.originalVerdict}.</p>}
 
       {/* An item with an answer key: the final answer the user gave beside the key, with the judge's reason when the judge decided it,
@@ -440,7 +445,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
             <strong>
               {result.ticks.filter((p) => p.covered).length} of {result.ticks.length} key points ticked
             </strong>{" "}
-            <span className="muted">(your own ticks: no score and no verdict)</span>
+            <span className="muted">(they choose your next problem, and do not count as a pass or a miss)</span>
           </p>
           <ul className="item-points">
             {result.ticks.map((p, i) => (
@@ -462,7 +467,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
         </section>
       )}
 
-      {result.costs !== null && (result.costs.yours !== null || result.costs.slower) && (
+      {compareCosts && result.costs !== null && (
         <section className="item-costs" aria-label="Costs">
           <h3>Cost</h3>
           <dl>
@@ -486,10 +491,14 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
         </section>
       )}
 
+      {/* The tests are what the verdict rests on, so they stand before the skills it names and the button that contests it. */}
+      {result.tests !== null && <TestResults run={result.tests} title="The tests" />}
+      {result.codeRead && <p className="item-facts muted">Your code was read by the judge, not run: this problem has no tests.</p>}
+
       {result.weak.length > 0 && (
-        <section className="item-weak" aria-label="Skills used badly">
+        <section className="item-weak" aria-label="Skills to revisit">
           <div className="item-weak-head">
-            <h3>Skills this work used badly</h3>
+            <h3>Skills to revisit</h3>
             {conversationButton === null && weakOffers && teacherModel("down")}
           </div>
           <ul>
@@ -499,11 +508,18 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
                   <strong>{w.title}</strong>
                   <span className="muted"> (rung {w.rung})</span>: {w.why}
                 </p>
-                {!w.listed && <p className="muted">This skill is not started yet, so nothing is brought forward for it.</p>}
-                {w.listed && w.phase === "mastered" && !w.wentBack && (
+                {!w.listed && <p className="muted">You haven’t started this skill yet.</p>}
+                {w.listed && w.phase === "mastered" && !w.wentBack && <p className="muted">It is due for upkeep on the next study day.</p>}
+                {w.wentBack && <p className="muted">You sent it back to rung {w.rung}. It is in progress again.</p>}
+                {w.listed && w.phase !== "mastered" && !w.wentBack && <p className="muted">The next problem for this skill will focus on this difficulty.</p>}
+                {(canFind(w) || canGoBack(w)) && (
                   <div className="button-row">
-                    <span className="muted">It is due for upkeep on the next study day.</span>
-                    {w.canGoBack && w.findingId !== null && (
+                    {canFind(w) && (
+                      <WorkButton className="quiet" working={starting === w.findingId} workingLabel="Opening the conversation…" tick={false} disabled={starting !== null || asking} title={waitForContest} onClick={() => void startConversation(w.findingId)}>
+                        {w.found === "open" ? "Continue the conversation" : "Find what went wrong"}
+                      </WorkButton>
+                    )}
+                    {canGoBack(w) && (
                       <WorkButton className="quiet" working={going === w.findingId} workingLabel="Sending it back…" failed={problem?.at === `back-${w.findingId}`} disabled={going !== null} onClick={() => void goBack(w.findingId as number)}>
                         {`Back to rung ${w.rung}`}
                       </WorkButton>
@@ -511,16 +527,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
                   </div>
                 )}
                 {w.findingId !== null && failure(`back-${w.findingId}`, () => void goBack(w.findingId as number))}
-                {w.wentBack && <p className="muted">You sent it back to rung {w.rung}. It is in progress again.</p>}
-                {w.listed && w.phase !== "mastered" && !w.wentBack && <p className="muted">It counts in this skill's recent trouble, and its next item aims at this.</p>}
-                {w.canFind && w.found !== "ended" && w.findingId !== null && (
-                  <div className="button-row">
-                    <WorkButton className="quiet" working={starting === w.findingId} workingLabel="Opening the conversation…" tick={false} disabled={starting !== null || asking} title={waitForContest} onClick={() => void startConversation(w.findingId)}>
-                      {w.found === "open" ? "Continue the conversation" : "Find what went wrong"}
-                    </WorkButton>
-                  </div>
-                )}
-                {w.canFind && w.found !== "ended" && w.findingId !== null && failure(`find-${w.findingId}`, () => void startConversation(w.findingId))}
+                {canFind(w) && failure(`find-${w.findingId}`, () => void startConversation(w.findingId))}
               </li>
             ))}
           </ul>
@@ -532,7 +539,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
           {/* The heading stands over an argument made or being written. Over the button alone it would say the button's words twice. */}
           {(result.contests.length > 0 || contesting) && <h3>Contest the verdict</h3>}
           {result.contests.map((c, i) => (
-            <div key={i} className="item-contest-turn">
+            <div key={i} className="item-contest-turn" role="status">
               <p>
                 <span className="label">You argued</span> {c.argument}
               </p>
@@ -541,24 +548,20 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
               </p>
             </div>
           ))}
-          {contested !== null && (
-            <p className="muted" role="status">
-              {contested}
-            </p>
-          )}
           {result.canContest && !contesting && (
-            <button type="button" className="quiet" onClick={() => setContesting(true)}>
+            <button type="button" ref={contestButton} className="quiet" onClick={() => setContesting(true)}>
               {result.contests.length === 0 ? "Contest this verdict" : "Contest it again"}
             </button>
           )}
           {result.canContest && contesting && (
-            <ContestForm argument={argument} onArgument={setArgument} asking={asking} failure={failure("contest", () => void contest())} onSend={() => void contest()} onCancel={() => setContesting(false)} />
+            <ContestForm argument={argument} onArgument={setArgument} asking={asking} failure={failure("contest", argument.trim() === "" ? undefined : () => void contest())} onSend={() => void contest()} onCancel={() => {
+              setContesting(false);
+              if (problem?.at === "contest") setProblem(null);
+              requestAnimationFrame(() => contestButton.current?.focus());
+            }} />
           )}
         </section>
       )}
-
-      {result.tests !== null && <TestResults run={result.tests} title="The tests" />}
-      {result.codeRead && <p className="item-facts muted">Your code was read by the judge, not run: this item has no tests.</p>}
 
       <p className="item-facts muted">
         {[
@@ -576,25 +579,9 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
         </p>
       )}
 
-      {result.needsChoice && (
-        <section className="item-choice" aria-label="What next">
-          <p>
-            <strong>You passed after a hint.</strong> What next?
-          </p>
-          <div className="button-row">
-            <button type="button" className="quiet" disabled={choosing} onClick={() => void choose("same")}>
-              Another item on this rung
-            </button>
-            <button type="button" className="quiet" disabled={choosing} onClick={() => void choose("up")}>
-              Move me up
-            </button>
-          </div>
-          {failure("choose")}
-        </section>
-      )}
       {result.choice !== null && (
         <p className="muted" role="status">
-          {result.choice === "up" ? "You chose to move up." : "You chose another item on this rung."}
+          {result.choice === "up" ? "You chose to move up." : "You chose another problem on this rung."}
         </p>
       )}
 
@@ -619,25 +606,32 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
               </FiguresOf>
               {/* An item with a final answer shows its key beside the answer, at the top; this line is for a key the answer was not set beside. */}
               {result.answerKey !== null && result.answerKey.length > 0 && result.finalAnswer === null && (
-                <p className="item-cost-line">
+                <div className="item-cost-line">
                   The answer key:{" "}
-                  <strong>
-                    {result.answerKey.map((k, i) => (
-                      <Fragment key={i}>
-                        {i > 0 && ", "}
-                        <FormulaText text={k} inline />
-                      </Fragment>
-                    ))}
-                  </strong>
-                  {result.keyMatched === null ? "" : result.keyMatched ? ". Your answer matched it." : ". Your answer did not match it."}
-                </p>
+                  {standsAsBlock(result.answerKey.join(", ")) ? (
+                    // A key of several lines, or one drawn as a table, stands under its name, so its lines start in one place.
+                    <div className="item-final-text lesson-prose">
+                      <FormulaText text={result.answerKey.join(", ")} />
+                    </div>
+                  ) : (
+                    <strong>
+                      {result.answerKey.map((k, i) => (
+                        <Fragment key={i}>
+                          {i > 0 && ", "}
+                          <FormulaText text={k} inline />
+                        </Fragment>
+                      ))}
+                    </strong>
+                  )}
+                  {result.keyMatched === null ? "" : `${standsAsBlock(result.answerKey.join(", ")) ? "" : ". "}${result.keyMatched ? "Your answer matched it." : "Your answer did not match it."}`}
+                </div>
               )}
-              {result.costs?.reference != null && (
+              {!compareCosts && result.costs?.reference != null && (
                 <p className="item-cost-line">
                   Its cost: time {result.costs.reference.time}, space {result.costs.reference.space}.
                 </p>
               )}
-              {result.keyPoints.length > 0 && (
+              {!samePoints && result.keyPoints.length > 0 && (
                 <>
                   <h4 className="label">Its key points</h4>
                   <ul className="item-keypoints">
@@ -659,12 +653,12 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
           )}
           {result.referenceState === "needs_statement" && (
             <div className="item-paste">
-              <p className="muted">No statement was pasted for this problem, so there is nothing to write a reference from. Paste it to have the reference written.</p>
-              <textarea rows={6} value={pasted} aria-label="The problem's statement" onChange={(e) => setPasted(e.target.value)} />
+              <p className="muted">The reference solution needs the problem’s statement.</p>
+              <textarea rows={6} value={pasted} aria-label="The problem's statement" disabled={writing} onChange={(e) => setPasted(e.target.value)} />
               <WorkButton className="quiet" working={writing} workingLabel="Writing the reference solution…" failed={problem?.at === "paste"} disabled={pasted.trim() === ""} onClick={() => void savePasted()}>
                 Save it and write the reference
               </WorkButton>
-              {failure("paste", () => void savePasted())}
+              {failure("paste", pasted.trim() === "" ? undefined : () => void savePasted())}
             </div>
           )}
           <p className="item-basis muted">
@@ -676,9 +670,21 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
         </section>
       </div>
 
-      {result.needsChoice && <p className="muted item-next-note">Choose first: the next item depends on it.</p>}
-      {/* Done, which closes the result for the lists, at the left end; the filled forward button at the right end, with the other one beside it. */}
-      <div className="action-row item-next">
+      <InBottomBar>
+        {result.needsChoice && (
+          <section className="item-choice" aria-label="What next">
+            <div className="button-row">
+              <strong>What next?</strong>
+              <button type="button" className="quiet" disabled={choosing} onClick={() => void choose("same")}>
+                Another problem on this rung
+              </button>
+              <button type="button" className="quiet" disabled={choosing} onClick={() => void choose("up")}>
+                Move me up
+              </button>
+            </div>
+            {failure("choose")}
+          </section>
+        )}
         {!nextIsUpkeep && (
           <button type="button" className="quiet row-start" onClick={onDone}>
             Done
@@ -687,7 +693,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
         {!conversationFirst && conversationButton !== null && teacherModel("up")}
         {!conversationFirst && conversationButton}
         {nextIsUpkeep ? (
-          <button type="button" className={conversationFirst && conversationButton !== null ? "quiet" : "primary"} onClick={onDone}>
+          <button type="button" className={conversationFirst && conversationButton !== null ? "quiet row-start" : "primary"} onClick={onDone}>
             Done
           </button>
         ) : (
@@ -697,8 +703,8 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
         )}
         {conversationFirst && conversationButton !== null && teacherModel("up")}
         {conversationFirst && conversationButton}
-      </div>
-      {failure("own", () => void startConversation(null))}
+        {failure("own", () => void startConversation(null))}
+      </InBottomBar>
     </div>
   );
 }

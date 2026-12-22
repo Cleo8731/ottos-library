@@ -2,6 +2,7 @@
 // "New goal" with the same fields as the Goals page, saved only when the subject is. At the first run only
 // the goals typed above are offered, and there is no "New goal": the goal box is right there.
 import { Plus, X } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 import { GOAL_TICK_ABOUT, type GoalFields } from "../../shared/goals.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { GoalDating } from "../goals/GoalDating.tsx";
@@ -35,6 +36,12 @@ const BLANK: GoalFields = { name: "", description: "", dueDate: null, level: "st
 export function SubjectGoalPicker({ code, picker }: { code: string; picker: GoalPicker }) {
   const ticked = picker.ticked[code] ?? [];
   const drafts = picker.newGoals?.drafts[code] ?? [];
+  const lastName = useRef<HTMLInputElement>(null);
+  const previousCount = useRef(drafts.length);
+  useLayoutEffect(() => {
+    if (drafts.length > previousCount.current) lastName.current?.focus();
+    previousCount.current = drafts.length;
+  }, [drafts.length]);
   const setDrafts = (next: GoalFields[]): void => picker.newGoals?.onChange(code, next);
   const changeDraft = (index: number, change: Partial<GoalFields>): void => setDrafts(drafts.map((d, i) => (i === index ? { ...d, ...change } : d)));
   return (
@@ -59,7 +66,7 @@ export function SubjectGoalPicker({ code, picker }: { code: string; picker: Goal
           <label className="visually-hidden" htmlFor={`new-goal-${code}-${i}`}>
             The new goal's name
           </label>
-          <input type="text" id={`new-goal-${code}-${i}`} value={d.name} placeholder="Name this goal" onChange={(e) => changeDraft(i, { name: e.target.value })} />
+          <input ref={i === drafts.length - 1 ? lastName : null} type="text" id={`new-goal-${code}-${i}`} value={d.name} placeholder="Name this goal" onChange={(e) => changeDraft(i, { name: e.target.value })} />
           <GoalDating
             idBase={`new-goal-${code}-${i}`}
             dueDate={d.dueDate}

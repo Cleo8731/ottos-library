@@ -1,0 +1,14 @@
+/* The question before something is removed (RemoveAsk.tsx): its words on a line of their own, the two answers under them. */
+.remove-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.remove-ask > p,
+.remove-ask > .work-error {
+  flex-basis: 100%;
+  margin: 0;
+  text-wrap: pretty;
+}

@@ -6,13 +6,13 @@
 // words on what should change, and the figure is drawn again with them. The figure stays as it is until the new drawing is
 // there. The drawing goes on in the main process, and the words typed and not sent are kept above the page (lasting.ts), so
 // leaving the page and coming back shows the same thing.
-import { RefreshCw, X } from "lucide-react";
+import { RefreshCw, TriangleAlert, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { FIGURE_LOOK_COLOURS, inLookColours, type FigureView } from "../../shared/figures.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { RetryBanner } from "../courses/RetryBanner.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
-import { forgetLasting, useLasting } from "../lasting.ts";
+import { forgetLasting, lasting, useLasting } from "../lasting.ts";
 import { Popover } from "../materials/Popover.tsx";
 import "../materials/materials.css";
 
@@ -94,13 +94,17 @@ function AskBox({ anchor, words, onWords, onSend, onClose }: { anchor: React.Ref
 export function NoteFigure({ owner, figure, figures = [] }: Props): ReactElement {
   const colours = useFigureColours();
   const askKey = `figure-ask/${owner}/${figure.id}`;
+  const draw = useWork(`figure-draw/${owner}/${figure.id}`, null);
   const [words, setWords] = useLasting(askKey, "");
   const [asking, setAsking] = useState(false);
   const askButton = useRef<HTMLButtonElement>(null);
   const send = (): void => {
     setAsking(false);
-    forgetLasting(askKey);
-    void window.otto.redrawFigure(owner, figure.id, words);
+    void draw.run(async () => {
+      await window.otto.redrawFigure(owner, figure.id, words);
+      // Keep the draft if the request failed or the learner edited it in another window.
+      if (lasting(askKey, "") === words) forgetLasting(askKey);
+    });
   };
   const picture = useMemo(() => {
     if (figure.svg === undefined) return null;
@@ -112,8 +116,10 @@ export function NoteFigure({ owner, figure, figures = [] }: Props): ReactElement
     const { again } = figure;
     return (
       <>
-        {again?.state === "failed" && (
-          <p className="note-figure-line is-over" role="status">
+        {draw.error !== null && <WorkError>{draw.error}</WorkError>}
+        {again?.state === "failed" && !draw.working && (
+          <p className="note-figure-line is-over is-failure" role="status">
+            <TriangleAlert size={15} aria-hidden="true" />
             This figure could not be drawn again.
             <HelpTip tip={again.problem} label="Why this figure could not be drawn again" place="above-start" />
             <button
@@ -134,7 +140,7 @@ export function NoteFigure({ owner, figure, figures = [] }: Props): ReactElement
         )}
         <figure className={`note-figure${asking ? " is-asking" : ""}`}>
           <img src={picture.src} alt={figure.shows} style={picture.width === null ? undefined : { width: `${(picture.width / TEX_TEXT_PT).toFixed(2)}em` }} />
-          {again?.state === "drawing" ? (
+          {again?.state === "drawing" || draw.working ? (
             <span className="note-figure-again" role="status">
               <span className="spinner" aria-hidden="true" />
               Drawing again…
@@ -154,13 +160,15 @@ export function NoteFigure({ owner, figure, figures = [] }: Props): ReactElement
     return (
       <>
         {failed.length > 1 && failed[0]?.id === figure.id && <FailedFigures owner={owner} count={failed.length} />}
-        <p className="note-figure-line" role="status">
+        <p className="note-figure-line is-failure" role="status">
+          <TriangleAlert size={15} aria-hidden="true" />
           This figure could not be drawn.
           <HelpTip tip={figure.problem ?? "No reason was given."} label="Why this figure could not be drawn" place="above-start" />
-          <button type="button" className="quiet" onClick={() => void window.otto.drawFigureAgain(owner, figure.id)}>
+          <WorkButton className="quiet" working={draw.working} workingLabel="Starting…" tick={false} onClick={() => void draw.run(() => window.otto.drawFigureAgain(owner, figure.id))}>
             Draw again
-          </button>
+          </WorkButton>
         </p>
+        {draw.error !== null && <WorkError>{draw.error}</WorkError>}
       </>
     );
   }

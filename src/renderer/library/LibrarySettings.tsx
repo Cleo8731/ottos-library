@@ -2,7 +2,11 @@
 // the graph's layout and display. The side bar's three dots beside Library open it, as do a course's three dots (Course
 // settings). The tab and the course are kept by the app (library-state.ts), so the window opens where it was left, or where the
 // press that opened it pointed.
+import { useEffect } from "react";
 import { CourseSettings } from "../courses/CourseSettings.tsx";
+import { WRITE_FIELDS } from "../courses/Progress.tsx";
+import { KeptScroll } from "../KeptScroll.tsx";
+import { forgetLastingUnder } from "../lasting.ts";
 import { GraphSettingsTab } from "./GraphSettingsPanel.tsx";
 import { useSettingsAt, type SettingsAt } from "./library-state.ts";
 import "../settings/settings.css";
@@ -15,6 +19,7 @@ const TABS: readonly { id: SettingsAt["tab"]; label: string }[] = [
 
 export function LibrarySettings() {
   const [at, setAt] = useSettingsAt();
+  useEffect(() => () => forgetLastingUnder(WRITE_FIELDS), []);
   const pick = (tab: SettingsAt["tab"]): void => setAt((now) => ({ ...now, tab }));
   // The arrow keys move between the tabs, as in a row of tabs anywhere.
   function onKeyDown(e: React.KeyboardEvent): void {
@@ -47,7 +52,9 @@ export function LibrarySettings() {
         {at.tab === "courses" ? (
           <CourseSettings course={at.course} onPick={(code) => setAt((now) => ({ ...now, course: code }))} />
         ) : (
-          <GraphSettingsTab />
+          <KeptScroll className="library-settings-scroll" place="library/settings/graph" keep>
+            <GraphSettingsTab />
+          </KeptScroll>
         )}
       </div>
     </>

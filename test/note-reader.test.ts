@@ -1,6 +1,8 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import type { ClaimMark } from "../src/shared/courses.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
@@ -27,7 +29,7 @@ test("a sentence a source backs is set apart from the writer's own, and its supe
   });
   assert.match(html, /<span class="own">Intro by the writer\. <\/span><span class="claim" data-claim="c1">A <span class="cite-keep">fact\.<sup/);
   assert.match(html, /<span class="own"> More of the writer&#x27;s words\. <\/span>/);
-  assert.match(html, /<sup class="claim-ref tone-source"><button[^>]*title="\(web: Docs\)"[^>]*>2<\/button><\/sup>/);
+  assert.match(html, /<sup class="claim-ref tone-source"><button[^>]*title="Docs"[^>]*>2<\/button><\/sup>/);
   assert.match(html, /<span class="claim" data-claim="c2">Another <span class="cite-keep">fact\.<sup[^>]*><button[^>]*>1<\/button><\/sup><\/span><\/span>/);
   assert.doesNotMatch(html, /\uE000|\uE001|\uE002/, "no fence is left in the text");
 });
@@ -96,62 +98,124 @@ test("a note with no claims is plain ink, with no runs", () => {
   assert.doesNotMatch(html, /class="own"|class="claim/);
 });
 
-test("the claim panel draws the claim's sentence as the note does: maths with money, bold and links, inline; the quote stays the source's words", async () => {
-  const { ClaimPanel } = await r.load<{ ClaimPanel: ComponentType<Record<string, unknown>> }>("src/renderer/library/ClaimPanel.tsx");
-  const panel = (detail: Record<string, unknown>): string =>
-    r.html(createElement(ClaimPanel, { detail: { id: "c1", mark: "(pdf: Ch. 5)", basisMark: "(pdf: Ch. 5)", disputed: false, ...detail }, onClose: () => undefined, known: new Set(["bf-02"]), onOpenNote: () => undefined }));
-  const sentence = "The **present value** of [the bond](bf-02) is $PV = \\$1{,}000/1.05^{3} = \\$863.84$.";
-  const quoted = panel({ sentence, basis: { kind: "quote", sourceName: "Ch. 5", title: "", url: "", before: "a coupon of ", quote: "$50 a year", after: " until $1,000 is repaid", page: 12 } });
-  const head = quoted.slice(quoted.indexOf('class="claim-sentence"'), quoted.indexOf("</header>"));
-  // One formula, drawn whole with its dollar signs: no KaTeX error, no stray $ or backslash in the words around it.
-  assert.doesNotMatch(head, /katex-error/);
-  assert.equal(head.match(/class="katex"/g)?.length, 1);
-  const shown = head.replace(/<span class="katex-mathml">[\s\S]*?<\/math><\/span>/, "").replace(/<[^>]+>/g, "");
-  assert.match(shown, /\$863\.84/);
-  assert.doesNotMatch(shown, /\*\*|\|\$PV/);
-  // Bold is bold, the note id is a link, and the sentence is inline: no paragraph of its own.
-  assert.match(head, /<strong>present value<\/strong>/);
-  assert.match(head, /class="note-link"/);
-  assert.doesNotMatch(head, /<p[ >]/);
-  // The source's own words stay as they are, dollar signs included.
-  assert.match(quoted, /<mark>\$50 a year<\/mark>/);
-  // A reasoned claim's earlier sentences are drawn the same way.
-  const reasoned = panel({ sentence: "So it is worth less.", basis: { kind: "reasoned", from: [{ id: "c2", sentence: "Here $r = 5\\%$." }] } });
-  assert.doesNotMatch(reasoned, /katex-error|\$r/);
-  assert.equal(reasoned.match(/class="katex"/g)?.length, 1);
+test("the active source mark identifies a dialog, and the dialog has a way out even when no evidence was returned", async () => {
+  const html = render({ body: "A fact.⟦c1⟧", marks: [mark("c1", "(web: Primer)", "source", "web-01")], activeClaim: "c1" });
+  assert.match(html, /data-claim-id="c1"[^>]*aria-pressed="true"[^>]*aria-haspopup="dialog"/);
+  const { ClaimPanel } = await r.load<typeof import("../src/renderer/library/ClaimPanel.tsx")>("src/renderer/library/ClaimPanel.tsx");
+  const missing = r.html(createElement(ClaimPanel, { detail: null, mark: { current: null }, onClose() {}, numberOf: () => undefined, openerOf: () => undefined, known: new Set<string>(), onOpenNote() {} }));
+  assert.match(missing, /popover="manual".*role="dialog".*>Close<.*could not be opened/);
 });
 
-test("the claim panel says what a claim rests on once: the sum and the source's link stand on the mark's line", async () => {
+test("figure failures have warning marks and both single and group retry actions", (t) => {
+  const page = globalThis as Record<string, unknown>;
+  page["document"] = { documentElement: {} };
+  page["getComputedStyle"] = () => ({ getPropertyValue: () => "" });
+  t.after(() => {
+    delete page["document"];
+    delete page["getComputedStyle"];
+  });
+  const figures = ["f1", "f2"].map((id) => ({ id, shows: "A chart", state: "failed", problem: "Missing chart" }));
+  const html = render({ body: "![A](figure:f1)\n\n![B](figure:f2)", figures, noteId: "ab-01" });
+  assert.equal(html.match(/note-figure-line is-failure/g)?.length, 2);
+  assert.equal(html.match(/>Draw again</g)?.length, 2);
+  assert.equal(html.match(/>Draw all again</g)?.length, 1);
+});
+
+const openPanel = async (detail: Record<string, unknown>, more: Record<string, unknown> = {}): Promise<{ html: string; head: string; body: string }> => {
   const { ClaimPanel } = await r.load<{ ClaimPanel: ComponentType<Record<string, unknown>> }>("src/renderer/library/ClaimPanel.tsx");
-  const panel = (basisMark: string, basis: Record<string, unknown>, doubt: { mark?: string; disputed?: boolean } = {}): string =>
-    r.html(createElement(ClaimPanel, { detail: { id: "c1", mark: doubt.mark ?? basisMark, basisMark, disputed: doubt.disputed ?? false, sentence: "A fact.", basis }, onClose: () => undefined, known: new Set<string>(), onOpenNote: () => undefined }));
-  const statusOf = (html: string): string => /<p class="claim-status">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
+  const html = r.html(
+    createElement(ClaimPanel, {
+      detail: { id: "c1", mark: "(a mark)", basisMark: "(a mark)", disputed: false, sentence: "The pressed sentence.", ...detail },
+      mark: { current: null },
+      onClose: () => undefined,
+      numberOf: () => 2,
+      openerOf: () => undefined,
+      known: new Set(["bf-02"]),
+      onOpenNote: () => undefined,
+      ...more,
+    }),
+  );
+  const cut = html.indexOf("</header>");
+  return { html, head: html.slice(0, cut), body: html.slice(cut) };
+};
+const QUOTE = { kind: "quote", sourceId: "web-01", sourceName: "Primer", title: "The primer's page", url: "https://example.com/primer", before: "before ", quote: "the words", after: " after", cutBefore: false, cutAfter: false, found: true, page: null };
 
-  // A sum the app worked out follows its mark, with no box and no second saying of "worked out".
-  const computed = panel("(computed)", { kind: "computed", detail: "1 + 50 = 51" });
-  assert.match(statusOf(computed), /<b>\(computed\)<\/b> <code>1 \+ 50 = 51<\/code>/);
-  assert.doesNotMatch(computed, /Worked out|claim-quote/);
+test("a number in a note opens the window a lesson's number opens: the source by number and name, then its words", async () => {
+  const web = await openPanel({ basis: QUOTE });
+  assert.match(web.head, /class="evidence-number">2 <\/span><a class="link-button" href="https:\/\/example\.com\/primer"[^>]*>The primer&#x27;s page<\/a>/);
+  assert.match(web.body, /<mark>the words<\/mark>/);
+  // The sentence is marked in the text beside the window, and the mark's own spelling is for the note's file: neither is said here.
+  assert.doesNotMatch(web.html, /pressed sentence|\(a mark\)/);
+  // A file opens its row in Materials where that page can be shown, and is plain words elsewhere; with no title its short name stands.
+  const file = { ...QUOTE, title: "", url: "", page: 12 };
+  assert.match((await openPanel({ basis: file }, { openerOf: () => () => undefined })).head, /<button type="button" class="link-button">Primer<\/button><span class="evidence-where"> · page 12</);
+  assert.match((await openPanel({ basis: file })).head, /<\/span>Primer<span class="evidence-where">/);
+  // The source's own words stay as they are, dollar signs included.
+  assert.match((await openPanel({ basis: { ...QUOTE, before: "a coupon of ", quote: "$50 a year", after: " until $1,000 is repaid" } })).body, /<mark>\$50 a year<\/mark>/);
+  assert.match((await openPanel({ basis: { ...QUOTE, found: false } })).body, /does not hold these words/);
+});
 
-  // A source is named by its mark alone; the page's title is the link to it.
-  const quote = { kind: "quote", sourceName: "Primer", before: "before ", quote: "the words", after: " after", page: null };
-  const web = panel("(web: Primer)", { ...quote, title: "The primer's page", url: "https://example.com/primer" });
-  assert.match(statusOf(web), /<b>\(web: Primer\)<\/b> <a href="https:\/\/example\.com\/primer"[^>]*>The primer&#x27;s page<\/a>/);
-  assert.equal(web.match(/Primer/g)?.length, 1, "the source's name is said once");
-  assert.match(statusOf(panel("(web: Primer)", { ...quote, title: "", url: "https://example.com/primer" })), />Open the page<\/a>/);
-  // A file has no page to open: its title is plain words, and with no title the mark stands alone.
-  assert.match(statusOf(panel("(pdf: Ch. 5, p. 12)", { ...quote, title: "Bonds", url: "" })), /<\/b><span class="muted"> Bonds<\/span>$/);
-  assert.equal(statusOf(panel("(pdf: Ch. 5, p. 12)", { ...quote, title: "", url: "" })), "<b>(pdf: Ch. 5, p. 12)</b>");
+test("a sentence with no source says in words what it rests on, and shows the working or the statements it follows from", async () => {
+  const computed = await openPanel({ basis: { kind: "computed", detail: "$1 + 50 = 51$" } });
+  assert.match(computed.head, /Worked out in this note/);
+  assert.doesNotMatch(computed.head, /evidence-number/);
+  assert.match(computed.body, /class="evidence-working".*class="katex"/);
 
-  // A reasoned claim's mark says it follows from other claims; the box lists them and says nothing more.
-  const reasoned = panel("(beyond the source, from c2)", { kind: "reasoned", from: [{ id: "c2", sentence: "An earlier fact." }] });
-  assert.doesNotMatch(reasoned, /Follows from/);
-  assert.match(reasoned, /<code>c2<\/code>/);
-  assert.equal(reasoned.match(/class="claim-status"/g)?.length, 1);
+  // Each statement is drawn as the note draws it: maths with money, bold and links, inline.
+  const sentence = "The **present value** of [the bond](bf-02) is $PV = \\$1{,}000/1.05^{3} = \\$863.84$.";
+  const reasoned = await openPanel({ basis: { kind: "reasoned", from: [{ id: "c2", sentence }, { id: "c3", sentence: "" }] } });
+  assert.match(reasoned.head, /Follows from other statements in this note/);
+  assert.doesNotMatch(reasoned.body, /katex-error|c2|c3/);
+  assert.equal(reasoned.body.match(/class="katex"/g)?.length, 1);
+  const shown = reasoned.body.replace(/<span class="katex-mathml">[\s\S]*?<\/math><\/span>/, "").replace(/<[^>]+>/g, "");
+  assert.match(shown, /\$863\.84/);
+  assert.doesNotMatch(shown, /\*\*|\|\$PV/);
+  assert.match(reasoned.body, /<li class="evidence-note-text"><span class="note-inline">The <strong>present value<\/strong> of <a class="note-link"/);
+});
 
-  // A claim in doubt is marked "(disputed)" in the note; the panel says that, and then what the claim rests on.
-  const doubted = panel("(beyond the source, from c2)", { kind: "reasoned", from: [{ id: "c2", sentence: "An earlier fact." }] }, { mark: "(disputed)", disputed: true });
-  const lines = [...doubted.matchAll(/<p class="claim-status">([\s\S]*?)<\/p>/g)].map((m) => m[1] ?? "");
-  assert.equal(lines.length, 2);
-  assert.match(lines[0] ?? "", /^<b>\(disputed\)<\/b><span class="muted"> Trustworthy sources disagree/);
-  assert.equal(lines[1], "<b>(beyond the source, from c2)</b>");
+test("a sentence in doubt says so first, and tells its own dispute from one it rests on", async () => {
+  const basis = { kind: "reasoned", from: [{ id: "c2", sentence: "An earlier fact." }] };
+  const own = await openPanel({ mark: "(disputed)", disputed: true, basis });
+  assert.match(own.body, /<b>Disputed\.<\/b> Trustworthy sources disagree about this, so the app does not teach or test it\..*An earlier fact/);
+  const rests = await openPanel({ mark: "(disputed)", disputed: false, basis });
+  assert.match(rests.body, /<b>Disputed\.<\/b> This rests on a statement that trustworthy sources disagree about/);
+  assert.doesNotMatch((await openPanel({ basis })).body, /Disputed/);
+});
+
+test("a redraw of the page keeps every link and number of the note, so the keyboard keeps its place", async (t) => {
+  // Only what React needs to put a text on a page, with a count of the elements it makes.
+  let made = 0;
+  const noop = (): void => {};
+  const doc = {
+    addEventListener: noop,
+    createTextNode: () => ({}),
+    createElement: (tagName: string): object => {
+      made++;
+      return { nodeType: 1, tagName, ownerDocument: doc, namespaceURI: "http://www.w3.org/1999/xhtml", addEventListener: noop, appendChild: noop, removeChild: noop, insertBefore: noop, removeAttribute: noop, setAttribute: noop };
+    },
+  };
+  Object.assign(globalThis, { window: { HTMLIFrameElement: class {} } });
+  t.after(() => void Reflect.deleteProperty(globalThis, "window"));
+  const root = createRoot(doc.createElement("div") as Element);
+  // A page draws its note with new functions each time, as when the scroll reaches another part.
+  const draw = (): void =>
+    flushSync(() =>
+      root.render(
+        createElement(NoteMarkdown, {
+          body: "A link to [another note](cd-02) and a fact.⟦c1⟧",
+          known: new Set(["cd-02"]),
+          onOpenNote: () => undefined,
+          onClaim: () => undefined,
+          marks: [mark("c1", "(web: Docs)", "source", "web-01")],
+          sourceNumbers: new Map([["web-01", 1]]),
+        }),
+      ),
+    );
+  draw();
+  const first = made;
+  assert.ok(first > 4, "the note is on the page");
+  draw();
+  assert.equal(made, first, "nothing is made again");
+  root.unmount();
+  await new Promise<void>((resolve) => setImmediate(resolve));
 });

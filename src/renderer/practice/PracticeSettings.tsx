@@ -31,20 +31,23 @@ export function PracticeSettings() {
     };
   }, []);
 
-  if (loaded === null) return null;
+  if (loaded === null) return <p role="status">Loading Practice settings…</p>;
   // The courses in the Library's order, each with its Practice; a course from before its plan's yes has none to set.
   const withPractice = loaded.courses.subjects.flatMap((course) => {
     const practice = loaded.practice?.subjects.find((p) => p.subject === course.code);
     return practice === undefined || practice.stage === "idle" ? [] : [{ course, practice }];
   });
   const shown = withPractice.find((c) => c.course.code === picked) ?? withPractice[0];
-  if (shown === undefined) return <p className="muted">No course has Practice settings yet. A course's Practice settings are here once you have confirmed its plan.</p>;
+  if (shown === undefined) return <p className="muted">Practice settings appear once you confirm a course plan.</p>;
   return (
     <div className="practice-settings">
       {withPractice.length > 1 ? (
         <label className="course-pick">
           <span>Course</span>
-          <select value={shown.course.code} onChange={(e) => setPicked(e.target.value)}>
+          <select value={shown.course.code} title={shown.course.name} onChange={(e) => {
+            setPicked(e.target.value);
+            e.currentTarget.closest(".settings-window-body")?.scrollTo(0, 0);
+          }}>
             {withPractice.map(({ course }) => (
               <option key={course.code} value={course.code}>
                 {course.name}

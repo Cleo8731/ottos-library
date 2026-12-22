@@ -19,26 +19,34 @@ interface ViewProps {
 
 /** The screen for a given state; the screen below holds the state. */
 export function GitSetupView({ installing, problem, restarting, onInstall }: ViewProps) {
-  const busy = installing || restarting;
+  if (restarting) {
+    return (
+      <main className="first-run git-setup">
+        <section className="first-run-card glass" role="status">
+          <h1>Git is installed</h1>
+          <p className="lead">Restarting the app…</p>
+        </section>
+      </main>
+    );
+  }
   return (
     <main className="first-run git-setup">
       <section className="first-run-card glass" aria-labelledby="git-setup-title">
         <h1 id="git-setup-title">Otto's Library needs Git</h1>
-        <p className="lead">Git is a free program that keeps every version of your notes, so you can look back and undo a change. It isn't on this computer yet.</p>
+        <p className="lead">Git keeps every version of your notes so you can look back and undo a change. Git is free.</p>
         <div className="button-row">
-          <WorkButton className="primary" working={installing} workingLabel="Installing Git…" tick={false} disabled={busy} onClick={onInstall}>
+          <WorkButton className="primary" working={installing} workingLabel="Installing Git…" tick={false} onClick={onInstall}>
             Install Git
           </WorkButton>
         </div>
-        <p className="hint git-setup-how">Install Git uses Windows' own installer. Windows may ask for your permission. It takes a minute or two, then the app restarts by itself.</p>
-        {restarting && <p role="status">Git is in. Restarting the app…</p>}
-        {problem !== null && !restarting && <WorkError>{problem}</WorkError>}
+        {problem !== null && <WorkError>{problem}</WorkError>}
+        <p className="hint git-setup-how">Windows may ask for your permission. Installation takes a minute or two. The app restarts automatically once Git is installed.</p>
         <p className="git-setup-own">
           Or install it yourself from{" "}
           <a href={GIT_DOWNLOAD_URL} target="_blank" rel="noreferrer">
             gitforwindows.org
           </a>
-          . The app notices when Git is installed and goes on by itself.
+          .
         </p>
       </section>
     </main>

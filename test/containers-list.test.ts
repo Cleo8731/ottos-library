@@ -322,7 +322,7 @@ test("Settings lists each container, marks a replaced one, and gives every row a
     assert.match(html, /Used by Calculus\./);
     assert.match(html, /No longer used: replaced by a newer one\./);
     assert.equal((html.match(/>Remove</g) ?? []).length, 4);
-    assert.ok(!html.includes("Yes, remove"), "the question shows only after Remove is pressed");
+    assert.ok(!html.includes("remove-ask"), "the question shows only after Remove is pressed");
   } finally {
     study.dispose();
   }
@@ -333,9 +333,9 @@ test("with Docker stopped the list says the size is the noted one, and Remove st
   try {
     seed(study.db);
     const html = r.html(createElement(CheckingView, { state: { ...state, docker: "stopped", engineVersion: null }, containers: await containerList(study.db, null, "stopped"), onRemove: async () => null }));
-    assert.match(html, /Docker is not running, so this is the noted size/);
+    assert.equal(html.match(/Sizes are from the last download or build/g)?.length, 1);
     assert.ok(!/<button[^>]*disabled=""[^>]*>Remove<\/button>/.test(html), "Remove can be pressed");
-    assert.match(html, /Remove starts Docker Desktop first/);
+    assert.equal(html.match(/Remove starts Docker Desktop first/g)?.length, 1);
   } finally {
     study.dispose();
   }

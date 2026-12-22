@@ -19,6 +19,7 @@
 // board sits on the board's nearest place and moves with the board.
 // The pages are kept as marks, and turned into pictures for the judge only when the work is handed in (renderInkPages, ink-draw.ts).
 import { ChevronDown, ChevronLeft, ChevronRight, Circle, Eraser, FlipHorizontal2, Goal, Image as ImageIcon, Keyboard, Minus, MousePointer2, MoveUpRight, PenLine, Plus, Redo, RotateCw, Shapes, Slash, Square, Type, Undo } from "lucide-react";
+import { useLastingIfNamed } from "../lasting.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { Popover } from "../materials/Popover.tsx";
 import {
@@ -1083,6 +1084,8 @@ export interface PadFigure {
 
 interface Props {
   initial: InkDoc;
+  /** The work pad keeps its open sheet when the learner returns to this problem. */
+  pageKey?: string;
   disabled: boolean;
   /** Every change, as the whole document. */
   onChange: (doc: InkDoc) => void;
@@ -1147,7 +1150,7 @@ export function useUnderFigures(figures: readonly PadFigure[]): ReadonlyMap<stri
 const figureName = (f: PadFigure, i: number): string => `Figure ${i + 1}${f.shows.trim() === "" ? "" : `: ${f.shows.trim().length > 60 ? `${f.shows.trim().slice(0, 57)}…` : f.shows.trim()}`}`;
 
 /** The pad: the tool bar (tools, shapes, line width, Undo and Redo), then the window onto the page, then the pages. */
-export function InkPad({ initial, disabled, onChange, figures = [], single = false, onUseAsFinal, partSet = null, ground = null, pictures = noPartPictures, typeIn }: Props): ReactElement {
+export function InkPad({ initial, pageKey, disabled, onChange, figures = [], single = false, onUseAsFinal, partSet = null, ground = null, pictures = noPartPictures, typeIn }: Props): ReactElement {
   // The ground lies centred near the top of the first page, as a printed exercise puts its empty board or staff.
   const groundMarks = (): InkMark[] => (ground === null || partSet === null ? [] : [placedPart(ground, partSet.id, INK_PAGE.width / 2, GROUND_TOP + ground.height / 2, GROUND_ID)]);
   const history = useHistory(withGround(initial.pages.length === 0 ? emptyInk() : initial, groundMarks()), onChange);
@@ -1164,7 +1167,7 @@ export function InkPad({ initial, disabled, onChange, figures = [], single = fal
   const [partMenu, setPartMenu] = useState(false);
   const partButton = useRef<HTMLButtonElement>(null);
   const [penSeen, setPenSeen] = useState(false);
-  const [shown, setShown] = useState(0);
+  const [shown, setShown] = useLastingIfNamed(pageKey, 0);
   const [chosen, setChosen] = useState<number[]>([]);
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef<((factor: number | null) => void) | null>(null);
@@ -1416,7 +1419,7 @@ export function InkPad({ initial, disabled, onChange, figures = [], single = fal
             <ChevronRight size={18} aria-hidden="true" />
           </button>
           <button type="button" className="ink-tool" disabled={disabled} onClick={() => addPage(null)}>
-            <Plus size={16} aria-hidden="true" /> Add a page
+            <Plus size={16} aria-hidden="true" /> Add page
           </button>
           {figures.length > 0 && (
             <>

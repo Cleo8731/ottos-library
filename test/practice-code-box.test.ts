@@ -153,6 +153,29 @@ test("the code box screen shows the language, the example tests and the data fil
 
 // ---- Run ---------------------------------------------------------------------------------------------------------------------
 
+test("the code box shows one running indicator and keeps a failed approach check beside Submit", async () => {
+  const m = await made(["tests", "judge"]);
+  const { CodeBox } = await rendering.load<typeof import("../src/renderer/practice/CodeBox.tsx")>("src/renderer/practice/CodeBox.tsx");
+  const store = await rendering.load<typeof import("../src/renderer/lasting.ts")>("src/renderer/lasting.ts");
+  const key = `practice-box/${m.itemId}/busy`;
+  try {
+    const screen = m.d.screenOf(m.itemId);
+    assert.ok(screen.ok);
+    const item = screen.item;
+    const draw = () => rendering.html(createElement(CodeBox, { item, onFinished: () => undefined }));
+    store.setLasting(key, "run", null);
+    const running = draw();
+    assert.equal(running.split("Running…").length, 2);
+    assert.match(running, /codebox-run[^>]*data-state="working"/);
+    store.forgetLasting(key);
+    item.work.judgeFailure = "The check stopped.";
+    assert.match(draw(), /bottom-bar action-row[\s\S]*>Submit<[\s\S]*The check stopped\.[\s\S]*>Try again</);
+  } finally {
+    store.forgetLasting(key);
+    m.r.dispose();
+  }
+});
+
 test("Run runs only the example tests in one container start, in the subject's checking container, shows each result and the user's own output apart, and counts for nothing", async () => {
   const m = await made();
   try {
@@ -286,7 +309,7 @@ test("with every test passed and the tests alone as the check, Submit is a pass 
     const attempt = attemptsOf(db(alone.r), entry(alone.r, "two-pointers").id)[0]!;
     assert.deepEqual([attempt.countedAs, attempt.verdict, attempt.score, entry(alone.r, "two-pointers").rung], ["pass", "Passed: all 4 tests", null, 2]);
     const view = resultView(db(alone.r), attempt.id)!;
-    assert.deepEqual([view.headline, view.tests?.allPassed, view.tests?.passedCount, view.codeRead, view.basis], ["Passed", true, 4, false, "the reference solution passed every test"]);
+    assert.deepEqual([view.headline, view.tests?.allPassed, view.tests?.passedCount, view.codeRead, view.basis], ["Passed", true, 4, false, "a reference solution that passed every test"]);
   } finally {
     alone.r.dispose();
   }
@@ -440,6 +463,8 @@ test("the test results show every example test with what was expected and what c
     assert.match(screen, /Try again/);
     assert.match(screen, /Find what went wrong/);
     assert.match(screen, /Contest this verdict/);
+    assert.ok(screen.indexOf("The tests") < screen.indexOf("Contest this verdict"), "what the verdict rests on stands before the button that contests it");
+    assert.equal(screen.split("3 of 4 tests passed").length, 2, "the result gives the count once");
     assert.doesNotMatch(screen, /read, not run/);
   } finally {
     m.r.dispose();

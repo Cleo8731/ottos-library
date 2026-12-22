@@ -7,8 +7,8 @@ import { isSchemeChoice, SCHEME_CHOICES, type SchemeChoice } from "../shared/sch
 export type { SchemeChoice };
 
 export const THEMES = {
-  workbench: { label: "Glass Workbench", blurb: "Cool and tidy: one glass panel over a soft field, plain sans-serif headings and one blue accent." },
-  "reading-room": { label: "Reading Room", blurb: "Warm paper for long reading: Newsreader titles, thin lines, one green accent, and a colour for each of the five modes." },
+  workbench: { label: "Glass Workbench", blurb: "Cool glass, sans-serif headings and blue accents." },
+  "reading-room": { label: "Reading Room", blurb: "Warm paper, serif headings and a colour for each study mode." },
 } as const;
 export type ThemeId = keyof typeof THEMES;
 /** The order the Theme page offers them in: the default first. */

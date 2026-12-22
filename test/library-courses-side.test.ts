@@ -146,7 +146,7 @@ test("the notes no course holds have a page of their own, and a course that is g
 test("the window that renames a course holds its name in a field; Rename can be pressed once the name is a new one", async () => {
   const { RenameCourseView } = await r.load<{ RenameCourseView: ComponentType<Record<string, unknown>> }>("src/renderer/courses/RenameCourse.tsx");
   const same = r.html(createElement(RenameCourseView, { current: "Coding", name: "Coding " }));
-  assert.match(same, /<h2 id="settings-window-title">Rename this course<\/h2>/);
+  assert.match(same, /aria-labelledby="([^"]+)"[^>]*>.*<h2 id="\1">Rename this course<\/h2>/);
   assert.match(same, /<input type="text" aria-label="Course name"[^>]*value="Coding "/);
   assert.match(same, /<button type="submit" class="work-button primary"[^>]*disabled=""[^>]*>Rename<\/button>/);
   assert.doesNotMatch(same, /role="alert"/);

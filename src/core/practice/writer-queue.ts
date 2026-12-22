@@ -49,8 +49,8 @@ export interface WriterStatus {
   waiting: number;
   /** Entries being written now. */
   writing: number;
-  /** When the usage stop holds the writing: until when, and the sentence for the screen. */
-  held: { until: string; text: string } | null;
+  /** When the usage stop holds the writing: until when, whether that is the window's own reset time, and the sentence for the screen. */
+  held: { until: string; known: boolean; text: string } | null;
 }
 
 const defaultSchedule: NonNullable<WriterQueueOptions["schedule"]> = (run, ms) => {
@@ -81,7 +81,7 @@ export class PracticeWriter {
   /** Entries handed to a press that has not started yet: the background pump leaves them alone. */
   private readonly claimed = new Set<number>();
   private pumping: Promise<void> | null = null;
-  private held: { until: string; text: string } | null = null;
+  private held: { until: string; known: boolean; text: string } | null = null;
   private wake: { cancel(): void } | null = null;
   private stopped = false;
   private lastScanDay: string | null = null;
@@ -304,7 +304,7 @@ export class PracticeWriter {
   }
 
   private hold(stopped: { stop: UsageStop; text: string }): void {
-    this.held = { until: stopped.stop.until, text: stopped.text };
+    this.held = { until: stopped.stop.until, known: stopped.stop.known, text: stopped.text };
     this.o.onChange?.();
     this.wake?.cancel();
     const wait = Math.max(1000, Date.parse(stopped.stop.until) - this.clock().getTime());

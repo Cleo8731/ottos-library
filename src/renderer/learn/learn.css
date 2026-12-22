@@ -171,11 +171,17 @@
 
 .learn-tree-label {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* A little more room after the open course's chapters than between two courses. */
 .learn-tree-gap {
   height: var(--s3);
+}
+
+/* The last course needs none: nothing follows it. */
+.learn-tree-gap:last-child {
+  display: none;
 }
 
 /* ---- Cards with a band: a chapter's sections, History's days ----
@@ -235,6 +241,7 @@
 .learn-row-name {
   display: flex;
   flex: 1;
+  margin: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s1) var(--s2);
@@ -243,6 +250,7 @@
 
 .learn-row-title {
   margin: 0;
+  overflow-wrap: anywhere;
   color: var(--ink);
   font: var(--card-name);
 }
@@ -252,9 +260,16 @@
   color: var(--ink-2);
 }
 
+/* When a press fails, its reason stands under the button. The name stays level with the button. */
+.learn-row:has(.work-error) > .learn-row-name {
+  align-self: flex-start;
+  min-height: var(--control-h);
+}
+
 /* The finished tick, 8 px after the name; it keeps to the name's last word when a long name wraps. */
 .learn-keep {
-  white-space: nowrap;
+  display: inline-block;
+  max-width: 100%;
 }
 
 .learn-tick {
@@ -366,7 +381,7 @@
   gap: var(--s2);
 }
 
-/* A failure under its button: the reason wraps within a short measure, right-aligned like the button, with Try again under it. */
+/* A failure under its button wraps within a short measure, aligned with the button. */
 .learn-act-cell .work-error {
   flex-direction: column;
   align-items: flex-end;
@@ -562,6 +577,8 @@
 }
 
 .learn-search .search-input {
+  flex: 1 0 14rem;
+  min-width: 0;
   box-sizing: border-box;
   height: var(--control-h);
   min-height: 0;
@@ -597,9 +614,30 @@
   border-color: var(--edge);
 }
 
+/* Keep both dates and the search in reach. The menu gives the full course name. */
+.learn-search .lib-menu-box {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.learn-search .lib-menu-box .learn-filter {
+  max-width: 100%;
+}
+
+.learn-filter-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .learn-filter-menu {
+  width: max-content;
+  max-width: 24rem;
   max-height: 60vh;
   overflow: auto;
+}
+
+.learn-filter-menu button {
+  overflow-wrap: anywhere;
 }
 
 .learn-filter-menu button[aria-checked="true"] {
@@ -705,6 +743,12 @@
   gap: var(--s1);
   padding-top: var(--s3);
   border-top: 1px solid var(--hair);
+  overflow-wrap: anywhere;
+}
+
+/* The passages compared here are excerpts from the note. */
+.lesson-kept-changes .lesson-prose {
+  font: var(--read-size) / var(--lh-read) var(--read-font);
 }
 
 .lesson-kept-from {
@@ -720,7 +764,8 @@
 
 .learn-writing h1,
 .learn-done h1 {
-  margin-bottom: 14px;
+  margin-bottom: var(--s3);
+  overflow-wrap: anywhere;
 }
 
 .learn-done h1 {
@@ -729,9 +774,8 @@
   gap: 12px;
 }
 
-.learn-writing .label {
-  margin-bottom: 12px;
-  color: var(--ink-2);
+.learn-done .done-mark {
+  flex: none;
 }
 
 .learn-spinner {
@@ -761,10 +805,6 @@
   .spinner {
     animation-duration: 3s;
   }
-}
-
-.learn-done-actions {
-  margin-top: 18px;
 }
 
 /* The page after a lesson: its next lesson and its ladders stand as Learn's sections do, the first as far below the words as the
@@ -978,6 +1018,7 @@
 }
 
 .lesson-head {
+  overflow-wrap: anywhere;
   padding-bottom: var(--s4);
   border-bottom: 1px solid var(--edge);
 }
@@ -1323,6 +1364,11 @@
   margin-top: 0.2em;
 }
 
+/* The button stands as far under its question as a question's options do. */
+.reveal-block > .lesson-button {
+  margin-top: 12px;
+}
+
 .reveal-answer {
   margin-top: 10px;
   padding-top: 10px;
@@ -1405,6 +1451,12 @@
   flex: 1;
 }
 
+/* What the answer turned out to be, at the end of its row, on the line of the answer's first words. */
+.choice-text,
+.choice-text + .choice-flag {
+  align-self: baseline;
+}
+
 /* The key chip sits at the end of the row, level with the first line of the option. */
 .choice .key-chip {
   margin-top: 2px;
@@ -1444,22 +1496,28 @@
   cursor: default;
 }
 
+/* Once an answer is marked, its edge says right or wrong. The learner's own keeps the thicker edge, in that colour. */
 .choice.key {
-  border-color: var(--good-edge);
+  --mark: var(--good-edge);
+  border-color: var(--mark);
   background: var(--good-wash);
 }
 
 .choice.wrong {
-  border-color: var(--bad-edge);
+  --mark: var(--bad-edge);
+  border-color: var(--mark);
   background: var(--bad-wash);
 }
 
-/* Under an option a wrong try crossed out: why it is wrong, without the answer, while the user tries again. */
+.choice.chosen:is(.key, .wrong) {
+  box-shadow: inset 0 0 0 1px var(--mark);
+}
+
+/* Feedback beside an option is part of the answer. */
 .choice-hint {
   display: block;
   margin-top: var(--s1);
-  color: var(--ink-2);
-  font-size: var(--fs-2);
+  color: var(--ink);
 }
 
 /* After a wrong try that leaves the question open: "Not quite", what the try showed, and the tries left. */

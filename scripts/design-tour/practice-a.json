@@ -201,7 +201,7 @@
  },
  {
   "name": "practice-item-paper-handwrite",
-  "about": "The Handwrite tab: the tool bar (Pen, Eraser, three pen widths, Undo and Redo, Page 1 of 1 with arrows, Add a page), the window onto a squared page fitted to its width, the zoom in its corner, and the line on how to zoom and move",
+  "about": "The Handwrite tab: the tool bar (Pen, Eraser, three pen widths, Undo and Redo, Page 1 of 1 with arrows, Add page), the window onto a squared page fitted to its width, the zoom in its corner, and the line on how to zoom and move",
   "js": "fill('#item-answer', ''); await sleep(300); await press('Handwrite', 500)",
   "wait": 700
  },
@@ -302,8 +302,8 @@
  },
  {
   "name": "practice-item-paper-ink-two-pages",
-  "about": "Add a page: the window turns to page 2 of 2, empty, at the same zoom; the arrows go back to page 1",
-  "js": "await press('Add a page', 500)",
+  "about": "Add page: the window turns to page 2 of 2, empty, at the same zoom; the arrows go back to page 1",
+  "js": "await press('Add page', 500)",
   "wait": 900
  },
  {

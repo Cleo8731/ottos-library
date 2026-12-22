@@ -4,21 +4,17 @@
 
 /* ---- The course's Practice part ---- */
 
-.practice {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--edge);
+.practice-settings .course-pick-one,
+.practice-ladders {
+  overflow-wrap: anywhere;
 }
 
-.practice > h4 {
-  margin: 0 0 4px;
-  font: var(--label-weight) var(--label-size) / 1.3 var(--label-family);
-  font-variant: var(--label-variant);
-  letter-spacing: var(--label-tracking);
+.practice {
+  margin-top: var(--s5);
 }
 
 .practice p {
-  margin: 6px 0 0;
+  margin: var(--s2) 0 0;
 }
 
 .practice .problem {
@@ -29,8 +25,6 @@
    it, and its first line starts the card. */
 .settings-window-section > .practice {
   margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
 }
 
 .settings-window-section > .practice > :first-child {
@@ -46,6 +40,7 @@
   margin-top: var(--s2);
 }
 
+.practice .goal-banner p,
 .practice .practice-state p {
   margin: 0;
 }
@@ -101,7 +96,7 @@
 .setup-ways li {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--s1);
 }
 
 .setup-way {
@@ -132,7 +127,7 @@
 .setup-words textarea {
   display: block;
   width: 100%;
-  padding: 10px 14px;
+  padding: var(--s2) var(--s3);
   resize: vertical;
 }
 
@@ -159,6 +154,11 @@
 
 .setup-links .plan-col-name {
   width: 44%;
+}
+
+.setup-links .problem {
+  color: var(--bad);
+  overflow-wrap: anywhere;
 }
 
 .setup-links input {
@@ -201,12 +201,8 @@
 /* ---- The Practice plan's yes page ---- */
 
 /* A note about the whole plan, above the tabs. */
-.practice-yes > :is(.practice-yes-note, .problem) {
+.practice-yes > :is(.practice-yes-note, .goal-banner) {
   margin: 0 0 var(--s3);
-}
-
-.practice-yes > .problem {
-  color: var(--bad);
 }
 
 /* A skill's way is a menu as wide as its column, so the ways line up down the table. */
@@ -216,6 +212,10 @@
 
 .practice-skills .practice-way select {
   width: 100%;
+}
+
+.practice-yes .plan-table.grouped thead .plan-col-name:not(:has(.plan-all-chev)) {
+  padding-left: var(--name-start);
 }
 
 /* A short fact about a site: as wide as its head. A site's name keeps the room of a short name on one line. */
@@ -243,14 +243,26 @@
 /* A file that holds no problem to expand has no chevron; its name starts where the others' do. */
 .practice-file-name {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s2);
+  gap: var(--s1) var(--s2);
   padding-left: calc(16px + var(--s2));
 }
 
-/* Where a file's read stands, with the button that reads it again. */
-.practice-file-state > * + * {
-  margin-left: var(--s3);
+/* Where a file's read stands, then the button that reads it again: at the reason's right while there is room, else under its start. */
+.practice-file-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+}
+
+.practice-file-failure .work-error {
+  margin: 0;
+}
+
+.practice-files .practice-file-name .row-state {
+  margin: 0;
 }
 
 /* What the bar's buttons wait for, at the bar's left end. */
@@ -375,7 +387,16 @@
   color: var(--ink-2);
 }
 
-.ladder-start .link-button {
+.ladder-entry .refined :is(.depth, select) {
+  max-width: 100%;
+}
+
+/* What the proposal is stands on a line of its own over the menu that changes it. */
+.ladder-entry .refined > p {
+  flex: 1 1 100%;
+}
+
+.ladder-entry .link-button {
   padding: 2px 4px;
   border: 0;
   background: transparent;

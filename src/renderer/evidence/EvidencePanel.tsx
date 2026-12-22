@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { plainClaimSentence } from "../../shared/claim-sentence.ts";
 import type { Citation } from "../../shared/lesson.ts";
 import { mathForScreens } from "../../shared/markdown-dollars.ts";
+import { useHostWindow } from "../host-window.ts";
 import { FoldSummary } from "../Fold.tsx";
 import { pointAt } from "../banner-target.ts";
 import { showLibraryPage } from "../library/library-state.ts";
@@ -102,7 +103,7 @@ export function SourcePassage({ passage, className = "passage" }: { passage: Pas
   const box = useRef<HTMLDivElement>(null);
   const text = more && views.full !== null ? views.full : views.short;
   useLayoutEffect(() => {
-    if (box.current !== null) showQuote(box.current, box.current.closest<HTMLElement>(".evidence-panel, .claim-panel"));
+    if (box.current !== null) showQuote(box.current, box.current.closest<HTMLElement>(".evidence-panel"));
   }, [more, passage]);
   return (
     <div className="source-passage" ref={box}>
@@ -250,24 +251,50 @@ export function SourceReference({ link, pages = [], className, fallback = null }
   );
 }
 
-/** The panel's head: the mark's number and what it names, a link where it leads somewhere, and the pages its quotes are on; under it, a saved source's reference. */
-function PanelHead({ cite, headId, onClose }: { cite: Cite; headId: string; onClose: () => void }): ReactElement {
-  const pages = [...new Set(cite.parts.flatMap((p) => (p.kind === "quote" && p.citation.quote?.page !== undefined ? [p.citation.quote.page] : [])))].sort((a, b) => a - b);
-  const numbered = /^\d+$/.test(cite.label);
+interface HeadProps {
+  headId: string;
+  /** The number as the mark prints it ("[2]" in a lesson, "2" in a note); left out for a mark that is no number. */
+  number?: string | undefined;
+  /** What the mark names: the source's name, a link where it opens, or in words what the line rests on. */
+  name: ReactNode;
+  /** The pages of the source its quotes are on. */
+  pages?: readonly number[];
+  /** The saved source whose reference stands under the name. */
+  source?: SourceLink | undefined;
+  onClose: () => void;
+}
+
+/** The head of what a citation opens, the same in a lesson and in a note: the number and the name, the pages, and the source's reference. */
+export function EvidenceHead({ headId, number, name, pages = [], source, onClose }: HeadProps): ReactElement {
   return (
     <header className="evidence-head">
       <div className="evidence-heading">
         <p className="evidence-title" id={headId}>
-          {numbered && <span className="evidence-number">[{cite.label}] </span>}
-          {cite.source === undefined ? cite.title : <SourceTitle source={cite.source} />}
+          {number !== undefined && <span className="evidence-number">{number} </span>}
+          {name}
           {pages.length > 0 && <span className="evidence-where"> · {pagesText(pages)}</span>}
         </p>
-        {cite.source?.link.kind === "source" && <SourceReference link={cite.source.link} className="evidence-reference" />}
+        {source !== undefined && <SourceReference link={source} className="evidence-reference" />}
       </div>
       <button type="button" className="quiet small" onClick={onClose}>
         Close
       </button>
     </header>
+  );
+}
+
+/** A lesson's mark's head. */
+function PanelHead({ cite, headId, onClose }: { cite: Cite; headId: string; onClose: () => void }): ReactElement {
+  const pages = [...new Set(cite.parts.flatMap((p) => (p.kind === "quote" && p.citation.quote?.page !== undefined ? [p.citation.quote.page] : [])))].sort((a, b) => a - b);
+  return (
+    <EvidenceHead
+      headId={headId}
+      number={/^\d+$/.test(cite.label) ? `[${cite.label}]` : undefined}
+      name={cite.source === undefined ? cite.title : <SourceTitle source={cite.source} />}
+      pages={pages}
+      source={cite.source?.link.kind === "source" ? cite.source.link : undefined}
+      onClose={onClose}
+    />
   );
 }
 
@@ -320,9 +347,15 @@ function scrollBoxOf(el: HTMLElement): HTMLElement | null {
 /** Which side of its mark the panel took when it opened; it keeps that side while its content grows (a fold, More context). */
 type Side = "above" | "below" | null;
 
-/** Sets the panel's width, place and greatest height against its mark, keeping where its body is scrolled to. */
-function place(panel: HTMLElement, body: HTMLElement, mark: HTMLElement, side: { current: Side }): void {
+/**
+ * Sets the panel's width, place and greatest height against its mark, keeping where its body is scrolled to. While the panel is
+ * still `filling` (the source's reference and section come a moment after it opens), a side that has become too low is chosen again.
+ */
+function place(panel: HTMLElement, body: HTMLElement, mark: HTMLElement, side: { current: Side }, filling: boolean): void {
   const scrolled = body.scrollTop;
+  const document = mark.ownerDocument;
+  const window = document.defaultView;
+  if (!window) return;
   const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const scroller = scrollBoxOf(mark);
   const area = (scroller ?? document.documentElement).getBoundingClientRect();
@@ -345,6 +378,7 @@ function place(panel: HTMLElement, body: HTMLElement, mark: HTMLElement, side: {
   const above = at.top - top - GAP - EDGE;
   const below = bottom - at.bottom - GAP - EDGE;
   const want = Math.min(natural, cap);
+  if (filling && want > (side.current === "above" ? above : below)) side.current = null;
   side.current ??= want <= above ? "above" : want <= below ? "below" : above >= below ? "above" : "below";
   const height = Math.max(0, Math.min(want, side.current === "above" ? above : below));
   panel.style.maxHeight = `${height}px`;
@@ -353,7 +387,10 @@ function place(panel: HTMLElement, body: HTMLElement, mark: HTMLElement, side: {
   body.scrollTop = scrolled;
 }
 
-/** How long after opening a scroll of the page only moves the panel: the scroll that brings a mark the keyboard reached into view. */
+/**
+ * How long after opening the panel is still settling: the scroll that brings a mark the keyboard reached into view only moves it, and
+ * it may change sides as its last lines come in.
+ */
 const SETTLE_MS = 250;
 
 interface PanelProps {
@@ -368,10 +405,11 @@ interface PanelProps {
   onPointerLeave: () => void;
 }
 
-export function EvidencePanel({ cite, panelId, mark, takeFocus, onClose, onPointerEnter, onPointerLeave }: PanelProps): ReactElement | null {
+/** A number in a lesson and a mark in a note open against the same line, including in a separate reading window. */
+export function useEvidencePopover(mark: PanelProps["mark"], takeFocus: boolean, onClose: PanelProps["onClose"]) {
+  const host = useHostWindow();
   const panel = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const headId = useId();
   const latest = useRef(onClose);
   latest.current = onClose;
 
@@ -383,17 +421,20 @@ export function EvidencePanel({ cite, panelId, mark, takeFocus, onClose, onPoint
     el.showPopover();
     const side = { current: null as Side };
     const opened = performance.now();
-    place(el, scroller, anchor, side);
+    const filling = (): boolean => performance.now() - opened < SETTLE_MS;
+    place(el, scroller, anchor, side, true);
     showQuote(scroller, el);
-    const content = new ResizeObserver(() => place(el, scroller, anchor, side));
+    const reposition = (): void => {
+      if (mark.current) place(el, scroller, mark.current, side, filling());
+    };
+    const content = new host.ResizeObserver(reposition);
     if (scroller.firstElementChild !== null) content.observe(scroller.firstElementChild);
-    const inside = (target: EventTarget | null): boolean => target instanceof Node && (el.contains(target) || anchor.contains(target));
+    const inside = (target: EventTarget | null): boolean => target instanceof host.Node && (el.contains(target) || mark.current?.contains(target) === true);
     const onScroll = (e: Event): void => {
-      if (e.target instanceof Node && el.contains(e.target)) return;
-      if (performance.now() - opened < SETTLE_MS) place(el, scroller, anchor, side);
+      if (e.target instanceof host.Node && el.contains(e.target)) return;
+      if (filling()) reposition();
       else latest.current(false);
     };
-    const onResize = (): void => place(el, scroller, anchor, side);
     const onPress = (e: PointerEvent): void => {
       if (!inside(e.target)) latest.current(false);
     };
@@ -402,18 +443,19 @@ export function EvidencePanel({ cite, panelId, mark, takeFocus, onClose, onPoint
       e.preventDefault();
       latest.current(inside(document.activeElement));
     };
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onResize);
+    const document = el.ownerDocument;
+    host.addEventListener("scroll", onScroll, true);
+    host.addEventListener("resize", reposition);
     document.addEventListener("pointerdown", onPress, true);
     document.addEventListener("keydown", onKey);
     return () => {
       content.disconnect();
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onResize);
+      host.removeEventListener("scroll", onScroll, true);
+      host.removeEventListener("resize", reposition);
       document.removeEventListener("pointerdown", onPress, true);
       document.removeEventListener("keydown", onKey);
     };
-  }, [mark]);
+  }, [host, mark]);
 
   // Opened with Enter or Space, or pressed so while the pointer or the focus already showed it: the keyboard goes into the panel.
   // This comes after the effect above, which shows the panel: a panel not yet shown cannot take the focus.
@@ -421,6 +463,13 @@ export function EvidencePanel({ cite, panelId, mark, takeFocus, onClose, onPoint
     if (takeFocus) panel.current?.focus({ preventScroll: true });
   }, [takeFocus]);
 
+  return { panel, body };
+}
+
+export function EvidencePanel({ cite, panelId, mark, takeFocus, onClose, onPointerEnter, onPointerLeave }: PanelProps): ReactElement | null {
+  const headId = useId();
+  const host = useHostWindow();
+  const { panel, body } = useEvidencePopover(mark, takeFocus, onClose);
   return createPortal(
     <div
       ref={panel}
@@ -439,7 +488,7 @@ export function EvidencePanel({ cite, panelId, mark, takeFocus, onClose, onPoint
         <EvidenceContent cite={cite} />
       </div>
     </div>,
-    document.body,
+    host.document.body,
   );
 }
 

@@ -2,18 +2,20 @@
 // has had its yes.
 //
 // A Practice plan that waits for the user's yes is the whole of the course's Practice page (PracticeYes.tsx). In every other
-// state the part is one heading, a line that says how Practice stands with the button that answers it (a plan that stopped has
-// Try again), the settings the plan is made from (PracticeSetup.tsx) and, once the plan has had its yes, the ladders.
+// state the part is a line that says how Practice stands with the button that answers it (a plan that stopped has
+// Try again), the settings the plan is made from (PracticeSetup.tsx) and, once the plan has had its yes, the ladders. The page's
+// title names it.
 //
 // A course whose Practice is not set up (it is from before Practice, or the user switched Practice off on the course plan's yes
 // page) shows the settings as a form to fill in, which "Set up Practice" ends: this is the way back in.
 //
 // In the Practice settings window the part is that window's cards: how Practice stands and the settings in the first, the ladders
-// in the second. The window's title names it, so it has no heading of its own there. There the settings wait for Apply
-// (applying.tsx), and a button that plans from them (Set up Practice, Try again, Plan Practice again) applies them first.
+// in the second. There the settings wait for Apply (applying.tsx), and a button that plans from them (Set up Practice, Try again,
+// Plan Practice again) applies them first.
 import type { SubjectPracticeView } from "../../shared/practice.ts";
 import { useApplyFirst } from "../applying.tsx";
-import { HelpTip } from "../HelpTip.tsx";
+import { FloatTip } from "../HoverNote.tsx";
+import { RetryBanner } from "../courses/RetryBanner.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { PracticeLadders } from "./PracticeLadders.tsx";
 import { useCourseLink } from "../courses/course-links.ts";
@@ -36,11 +38,11 @@ export function PracticeCard({ practice, inWindow = false, courseName }: { pract
   // How Practice stands, then the settings the plan is made from.
   const standing = (
     <>
-      {stage === "waiting" && <p className="working">Practice is planned once the app has looked for checking tools and read this course's files for problems.</p>}
+      {stage === "waiting" && <p className="working learn-spinner" role="status"><span className="spinner" aria-hidden="true" />Preparing the Practice plan. This can take a few minutes.</p>}
       {stage === "planning" && (
         <p className="working learn-spinner" role="status">
           <span className="spinner" aria-hidden="true" />
-          The app is planning how this course is practised. This takes a few minutes.
+          Planning practice for this course. This takes a few minutes.
         </p>
       )}
       {stage === "none" && <p>This course has no concept at Apply depth, so it has no Practice.</p>}
@@ -55,21 +57,20 @@ export function PracticeCard({ practice, inWindow = false, courseName }: { pract
       )}
       {stage === "approved" && <Counts practice={practice} />}
       {stage === "failed" && (
-        <div className="practice-state" data-destination="practice" role="group" aria-label="The Practice plan did not work out">
-          <p className="problem">{practice.note ?? "The Practice plan did not work out."}</p>
-          <WorkButton className="quiet small" working={setUp.working} workingLabel="Planning Practice…" failed={setUp.failed} doneLabel="Started" onClick={start}>
+        <RetryBanner target="practice" text={practice.note ?? "The Practice plan did not work out."}>
+          <WorkButton className="quiet small" working={setUp.working} workingLabel="Planning Practice…" tick={false} onClick={start}>
             Try again
           </WorkButton>
-          {setUp.error !== null && <WorkError onRetry={start}>{setUp.error}</WorkError>}
-        </div>
+          {setUp.error !== null && <WorkError>{setUp.error}</WorkError>}
+        </RetryBanner>
       )}
       {changed && (
         <div className="practice-state" role="status">
           <p>The plan was made before these settings changed.</p>
-          <WorkButton className="quiet small" working={setUp.working} workingLabel="Planning Practice…" failed={setUp.failed} doneLabel="Started" onClick={start}>
+          <WorkButton className="quiet small" working={setUp.working} workingLabel="Planning Practice…" tick={false} onClick={start}>
             Plan Practice again
           </WorkButton>
-          {setUp.error !== null && <WorkError onRetry={start}>{setUp.error}</WorkError>}
+          {setUp.error !== null && <WorkError>{setUp.error}</WorkError>}
         </div>
       )}
       {(form || stage === "failed" || stage === "ready" || stage === "approved") && <PracticeSetup subject={subject} settings={settings} {...(courseName === undefined ? {} : { courseName })} />}
@@ -82,16 +83,15 @@ export function PracticeCard({ practice, inWindow = false, courseName }: { pract
                 No thanks
               </button>
             )}
-            <WorkButton className="primary" working={setUp.working} workingLabel="Planning Practice…" failed={setUp.failed} doneLabel="Started" onClick={start}>
+            <WorkButton className="primary" working={setUp.working} workingLabel="Planning Practice…" tick={false} onClick={start}>
               Set up Practice
             </WorkButton>
-            <HelpTip
-              place="above-end"
+            <FloatTip
               label="What Set up Practice does"
-              tip="The app reads this course's files for problems, looks at your links, searches the web for practice sites and plans a way to practise each skill. Nothing is made until you confirm that plan."
+              tip="The plan proposes how to practise each skill using your files, links and other practice sites. You confirm it before practice starts."
             />
           </div>
-          {setUp.error !== null && <WorkError onRetry={start}>{setUp.error}</WorkError>}
+          {setUp.error !== null && <WorkError>{setUp.error}</WorkError>}
         </>
       )}
     </>
@@ -102,13 +102,12 @@ export function PracticeCard({ practice, inWindow = false, courseName }: { pract
         <section className="settings-window-section" aria-label="How this course is practised">
           <div className={`practice practice-${stage}`}>{standing}</div>
         </section>
-        {stage === "approved" && <PracticeLadders practice={practice} inWindow />}
+        {stage === "approved" && <PracticeLadders practice={practice} courseName={courseName} inWindow />}
       </>
     );
   }
   return (
     <div className={`practice practice-${stage}`}>
-      <h4>Practice</h4>
       {standing}
       {stage === "approved" && <PracticeLadders practice={practice} />}
     </div>

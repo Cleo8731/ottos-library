@@ -346,6 +346,28 @@ test("in a course's own graph a note it shares has that course's colour alone, t
   }
 });
 
+test("a long course name fits the narrow graph and every line belongs to the same click target", () => {
+  const courseName = "A long course name with a second part and a third part";
+  const drawn: { text: string; x: number; y: number }[] = [];
+  const ctx = {
+    save() {}, restore() {}, strokeText() {},
+    measureText: (text: string) => ({ width: text.length * 9 }),
+    fillText: (text: string, x: number, y: number) => drawn.push({ text, x, y }),
+  } as unknown as CanvasRenderingContext2D;
+  const layer = new RegionLayer();
+  const model = buildRegions([{ id: "a-1", subject: "x" }], { "a-1": [{ ...place("a", "Alpha"), courseName }] });
+  layer.setRegions(model, ["#4f7fd8"]);
+  layer.setDisplay(DEFAULT_SETTINGS, 40);
+  layer.drawNames(ctx, { x: 0, y: 0, k: 1 }, { width: 360, height: 500 }, "sans-serif", "#ffffff", new Map([["a-1", { x: 90, y: 250 }]]));
+  assert.ok(drawn.length > 1);
+  assert.equal(drawn.map((line) => line.text).join(" "), courseName.toUpperCase());
+  for (const { text, x, y } of drawn) {
+    const half = ctx.measureText(text).width / 2;
+    assert.ok(x >= half && x + half <= 360);
+    assert.equal(layer.nameAt(x, y)?.key, "a");
+  }
+});
+
 test("the names are found where they were drawn, a click on one gives its region's box, and they follow the settings", () => {
   const drawn: string[] = [];
   // A drawing surface that records the text it is asked to write; every number it is asked for is a width of seven pixels a letter.

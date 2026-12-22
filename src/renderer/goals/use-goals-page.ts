@@ -1,56 +1,67 @@
 // Loads the Goals page (the goals and the subjects' priorities) and saves each change at once. The Goals
-// screen uses it once for the whole page; it shows the saved line and the reason a change was refused.
-import { useCallback, useEffect, useRef, useState } from "react";
+// screen shows a refused edit, while a new goal keeps its own error with its draft.
+import { useEffect, useState } from "react";
 import type { GoalsPage, GoalsResult } from "../../shared/goals.ts";
+import { setFolds } from "../Fold.tsx";
+import { forgetLastingUnder } from "../lasting.ts";
 import type { GoalsActions } from "./GoalsView.tsx";
+
+/** A later addition can reuse the number of a permanently removed goal. */
+export function forgetRemovedGoal(id: number): void {
+  setFolds([`goal/${id}`], false);
+  forgetLastingUnder(`goal/${id}/`);
+  forgetLastingUnder(`goal-${id}/`);
+  forgetLastingUnder(`goal-${id}-`);
+  forgetLastingUnder(`expired/${id}/`);
+}
 
 export interface GoalsPageState {
   /** The page as saved; null until it has loaded. */
   page: GoalsPage | null;
   /** Why the last change was refused; null when it was not. */
   problem: string | null;
-  /** True for a moment after a change was saved. */
-  saved: boolean;
+  reload(): void;
   actions: GoalsActions;
 }
 
 export function useGoalsPage(): GoalsPageState {
   const [page, setPage] = useState<GoalsPage | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const fade = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  function reload(): void {
+    setProblem(null);
+    void window.otto.getGoalsPage().then(setPage, () => setProblem("Your goals and courses could not be loaded."));
+  }
+  useEffect(reload, []);
 
-  useEffect(() => {
-    void window.otto.getGoalsPage().then(setPage);
-    return () => clearTimeout(fade.current);
-  }, []);
-
-  /** Takes the answer to a change: the new page, or the reason the change was refused. */
-  const finish = useCallback((result: GoalsResult): void => {
+  async function change(request: Promise<GoalsResult>, onSuccess?: () => void): Promise<void> {
+    const result = await request.catch(() => ({ ok: false as const, reason: "The change could not be saved. Please try again." }));
     if (!result.ok) {
       setProblem(result.reason);
-      setSaved(false);
-      // The page as it stands, so a field that was refused shows what is saved.
-      void window.otto.getGoalsPage().then(setPage);
       return;
     }
     setProblem(null);
     setPage(result.page);
-    setSaved(true);
-    clearTimeout(fade.current);
-    fade.current = setTimeout(() => setSaved(false), 2500);
-  }, []);
+    onSuccess?.();
+  }
 
   const actions: GoalsActions = {
-    addGoal: (goal) => void window.otto.addGoal(goal).then(finish),
-    updateGoal: (id, change) => void window.otto.updateGoal(id, change).then(finish),
-    removeGoal: (id) => void window.otto.removeGoal(id).then(finish),
-    reorderGoals: (ids) => void window.otto.reorderGoals(ids).then(finish),
-    finishGoal: (id) => void window.otto.finishGoal(id).then(finish),
-    bringBackGoal: (id) => void window.otto.bringBackGoal(id).then(finish),
-    setPriority: (code, priority) => void window.otto.setSubjectPriority(code, priority).then(finish),
-    reorderSubjects: (priority, codes) => void window.otto.reorderSubjects(priority, codes).then(finish),
+    addGoal: async (goal) => {
+      const result = await window.otto.addGoal(goal);
+      if (result.ok) {
+        setProblem(null);
+        setPage(result.page);
+      }
+      return result;
+    },
+    updateGoal: (id, fields) => change(window.otto.updateGoal(id, fields)),
+    removeGoal: (id) => change(window.otto.removeGoal(id), () => forgetRemovedGoal(id)),
+    reorderGoals: (ids) => change(window.otto.reorderGoals(ids)),
+    finishGoal: (id) => change(window.otto.finishGoal(id)),
+    // A goal retired on Home can still have its old editor open in the fold group.
+    bringBackGoal: (id) => change(window.otto.bringBackGoal(id), () => setFolds([`goal/${id}`], false)),
+    setPriority: (code, priority) => change(window.otto.setSubjectPriority(code, priority)),
+    reorderSubjects: (priority, codes) => change(window.otto.reorderSubjects(priority, codes)),
     describe: (request) => window.otto.describeGoalScope(request),
   };
-  return { page, problem, saved, actions };
+  return { page, problem, reload, actions };
 }

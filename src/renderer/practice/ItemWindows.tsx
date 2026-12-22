@@ -72,7 +72,7 @@ export function ReportWindow({ onSend, onClose }: ReportProps): ReactElement {
           </label>
         ))}
       </fieldset>
-      <label htmlFor="item-report-details" className="field-label">
+      <label htmlFor="item-report-details" className="label">
         Anything to add? (optional)
       </label>
       <textarea id="item-report-details" className="item-window-details" rows={3} value={details} disabled={sending} onChange={(e) => setDetails(e.target.value)} />

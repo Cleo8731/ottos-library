@@ -9,6 +9,7 @@ import { readForWork, WorkView } from "../lasting.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CoursesView } from "../../shared/courses.ts";
 import type { ToolsView } from "../../shared/finder.ts";
+import { KeptScroll } from "../KeptScroll.tsx";
 import { WRITING_STAGES } from "./course-needs.ts";
 import { CourseKind } from "./CourseKind.tsx";
 import { FigureWords } from "./FigureWords.tsx";
@@ -56,7 +57,7 @@ export function CourseSettings({ course: picked, onPick }: Props) {
       {withSettings.length > 1 && (
         <label className="course-pick">
           <span>Course</span>
-          <select value={course.code} onChange={(e) => onPick(e.target.value)}>
+          <select value={course.code} title={course.name} onChange={(e) => onPick(e.target.value)}>
             {withSettings.map((c) => (
               <option key={c.code} value={c.code}>
                 {c.name}
@@ -66,20 +67,23 @@ export function CourseSettings({ course: picked, onPick }: Props) {
         </label>
       )}
       {withSettings.length === 1 && <p className="course-pick-one">{course.name}</p>}
-      <CourseKind course={course} reload={reload} />
-      <StudiedSections course={course} reload={reload} />
-      <WorkView value={loaded.courses}>
-        <section className="settings-window-section" aria-labelledby="writing-title">
-          <h3 id="writing-title">Writing notes</h3>
-          <Progress course={course} pause={loaded.courses.pause} atOnce={course.atOnce} />
-        </section>
-        <FigureWords course={course.code} courseName={course.name} />
-        {tools !== null && (
-          <section className="settings-window-section" aria-label="Checking code answers">
-            <ToolsCard tools={tools} docker={loaded.tools?.docker ?? null} />
+      {/* Apply can run after a switch. Its callbacks and local fields must belong to the original course. */}
+      <KeptScroll key={course.code} className="library-settings-scroll" place={`library/settings/course/${course.code}`} keep>
+        <CourseKind course={course} reload={reload} />
+        <StudiedSections course={course} reload={reload} />
+        <WorkView value={loaded.courses}>
+          <section className="settings-window-section" aria-labelledby="writing-title">
+            <h3 id="writing-title">Writing notes</h3>
+            <Progress course={course} pause={loaded.courses.pause} atOnce={course.atOnce} />
           </section>
-        )}
-      </WorkView>
+          <FigureWords course={course.code} courseName={course.name} />
+          {tools !== null && (
+            <section className="settings-window-section" aria-label="Checking code answers">
+              <ToolsCard tools={tools} docker={loaded.tools?.docker ?? null} />
+            </section>
+          )}
+        </WorkView>
+      </KeptScroll>
     </div>
   );
 }

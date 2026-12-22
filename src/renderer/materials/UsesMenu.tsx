@@ -21,9 +21,9 @@ const count = (n: number, one: string, many: string): string => `${n} ${n === 1 
 /** What saving would touch, one sentence each. */
 function touchLines(touch: UsesTouch): string[] {
   const lines: string[] = [];
-  if (touch.notes > 0) lines.push(`${count(touch.notes, "note cites", "notes cite")} this file. ${touch.notes === 1 ? "It stays" : "They stay"} as written; no new note is written from the file.`);
-  if (touch.problems > 0) lines.push(`${count(touch.problems, "problem was", "problems were")} read from this file. ${touch.problems === 1 ? "It stays" : "They stay"} in Practice with your attempts; no new practice picks ${touch.problems === 1 ? "it" : "them"}.`);
-  if (touch.refine) lines.push("The file comes off the list for the next refine.");
+  if (touch.notes > 0) lines.push(`${count(touch.notes, "note cites", "notes cite")} this file. Only new notes will leave it out.`);
+  if (touch.problems > 0) lines.push(`Practice will stop offering ${count(touch.problems, "problem", "problems")} from this file. Your attempts stay with ${touch.problems === 1 ? "it" : "them"}.`);
+  if (touch.refine) lines.push("This file won’t be used the next time you refine the plan.");
   return lines;
 }
 
@@ -38,8 +38,11 @@ export function UsesMenu({ subject, file }: { subject: string; file: MaterialFil
         <ChevronDown {...ICON} size={14} className="uses-chev" />
       </button>
       {open && (
-        <Popover anchor={button} onClose={close} className="uses-menu" label={`What ${file.name} is used for`}>
-          <UsesForm subject={subject} file={file} onDone={close} />
+        <Popover rowControls anchor={button} onClose={close} className="uses-menu" label={`What ${file.name} is used for`}>
+          <UsesForm subject={subject} file={file} onDone={() => {
+            close();
+            button.current?.focus({ preventScroll: true });
+          }} />
         </Popover>
       )}
     </>
@@ -58,7 +61,10 @@ function UsesForm({ subject, file, onDone }: { subject: string; file: MaterialFi
   // What the change would touch is asked for each time the boxes change.
   useEffect(() => {
     let current = true;
-    void window.otto.usesTouch(subject, file.id, [...uses]).then((t) => current && setTouch(t));
+    void window.otto.usesTouch(subject, file.id, [...uses]).then(
+      (t) => current && setTouch(t),
+      () => current && setProblem("Couldn’t check which notes and problems this would affect. Reopen the menu to try again."),
+    );
     return () => {
       current = false;
     };
@@ -66,6 +72,7 @@ function UsesForm({ subject, file, onDone }: { subject: string; file: MaterialFi
 
   function tick(use: MaterialUse, on: boolean): void {
     setProblem(null);
+    setTouch(null);
     // A file is taught from, or it only fills gaps: ticking one unticks the other.
     const other: MaterialUse | null = use === "teach" ? "gaps" : use === "gaps" ? "teach" : null;
     const next = uses.filter((u) => u !== use && !(on && u === other));
@@ -74,20 +81,26 @@ function UsesForm({ subject, file, onDone }: { subject: string; file: MaterialFi
 
   async function save(): Promise<void> {
     setSaving(true);
-    const result = await window.otto.setMaterialUses(subject, file.id, [...uses]);
-    setSaving(false);
-    if (result.ok) onDone();
-    else setProblem(result.reason);
+    try {
+      const result = await window.otto.setMaterialUses(subject, file.id, [...uses]);
+      if (result.ok) onDone();
+      else setProblem(result.reason);
+    } catch {
+      setProblem("Couldn’t save these uses. Please try again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   const lines = touch === null ? [] : touchLines(touch);
   return (
     <>
+      <p className="uses-file">{file.name}</p>
       <ul className="uses-list">
         {MATERIAL_USES.map((use) => (
           <li key={use}>
             <label>
-              <input className="tick-box" type="checkbox" checked={uses.includes(use)} aria-describedby={`${id}-${use}`} onChange={(e) => tick(use, e.target.checked)} />
+              <input className="tick-box" type="checkbox" disabled={saving} checked={uses.includes(use)} aria-label={USE_WORDS[use].name} aria-describedby={`${id}-${use}`} onChange={(e) => tick(use, e.target.checked)} />
               <span className="uses-name">{USE_WORDS[use].name}</span>
               <span className="uses-line" id={`${id}-${use}`}>
                 {USE_WORDS[use].tip}
@@ -109,11 +122,11 @@ function UsesForm({ subject, file, onDone }: { subject: string; file: MaterialFi
         </p>
       )}
       <div className="uses-buttons">
-        <button type="button" className="quiet small" onClick={onDone}>
+        <button type="button" className="quiet small" disabled={saving} onClick={onDone}>
           Cancel
         </button>
-        <button type="button" className="primary small" disabled={!changed || saving} onClick={() => void save()}>
-          {uses.length === 0 ? "Save as not used" : "Save"}
+        <button type="button" className="primary small" disabled={!changed || saving || touch === null} onClick={() => void save()}>
+          {saving ? "Saving…" : uses.length === 0 ? "Save as not used" : "Save"}
         </button>
       </div>
     </>

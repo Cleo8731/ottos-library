@@ -1,9 +1,7 @@
 /* The item screen and the result screen (PD-24, PD-25, PD-28). Tokens come from styles.css; the page's own rules are in practice-page.css. */
 
 /* The item screen fills the panel with two panes side by side, as a coding site lays out a problem: the problem on the left, scrolling on
-   its own when it is long, and the workspace on the right. Across the top of both runs one bar, always in view, so the line under the bar
-   and the line between the panes make a T. The panel itself does not scroll; each pane does. The bar reaches the panel's top edge, so the
-   panel has no padding above it; the selector outweighs each theme's own panel padding. */
+   its own when it is long, and the workspace on the right. The bar stays at the bottom across both panes. */
 .practice-page .panel.panel-pad.item-panel {
   display: flex;
   flex-direction: column;
@@ -31,7 +29,8 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--s6) var(--s5) var(--s6) 0;
+  padding: var(--s6) var(--s7) var(--s6) 0;
+  overflow-wrap: anywhere;
   overscroll-behavior: contain;
 }
 
@@ -169,7 +168,13 @@
   margin-top: 10px;
 }
 
-.item-hint-box .primary {
+/* In a row of buttons the microphone's button is one of them. */
+.item-hint-box .button-row > .mic-row,
+.item-contest-form .button-row > .mic-row {
+  margin: 0;
+}
+
+.item-hint-box .work-button {
   flex: none;
   white-space: nowrap;
 }
@@ -188,6 +193,11 @@
   background: var(--well);
 }
 
+.item-hints > li,
+.item-hint-box {
+  scroll-margin-block: var(--s3);
+}
+
 .item-hint-asked {
   margin: 2px 0 6px;
   font-size: var(--fs-2);
@@ -201,12 +211,13 @@
    when a failed Submit's words make the bar taller. */
 .item-layout > .item-bar {
   display: flex;
+  flex-wrap: wrap;
   /* Always the last row, also with both sides in windows of their own, when nothing stands between the top and the bar. */
   grid-row: -2 / -1;
   grid-column: 1 / -1;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--s4);
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2) var(--s3);
   container-type: inline-size;
   min-height: 60px;
   box-sizing: border-box;
@@ -217,28 +228,42 @@
 }
 
 .item-bar-start {
+  order: -2;
+  margin-right: auto;
   display: flex;
   flex: none;
   align-items: center;
   gap: var(--s3);
 }
 
-/* The right end: Skip, then what the workspace puts there, far enough from it that "Skip" and "Final answer" read as two things. */
-.item-bar-end {
-  display: flex;
-  align-items: baseline;
-  justify-content: flex-end;
-  gap: var(--s5);
-  min-width: 0;
+/* The work slot can hold a second row for a failure. Let it span the bar without moving Skip away from Submit. */
+.item-bar-end,
+.item-bar-work {
+  display: contents;
 }
 
-/* The workspace's own buttons (BottomBar.tsx puts them here): the final answer box, then Submit or Finish. */
-.item-bar-work {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--s2) 10px;
+.item-skip-link {
+  margin-right: var(--s3);
+}
+
+/* With the work in a window of its own Skip is the last thing in the bar, so its words end where the page's right edge is. */
+.item-bar-end:has(.item-bar-work:empty) > .item-skip-link {
+  margin-right: -4px;
+}
+
+/* The reason stays with Submit. A long message leaves room to edit the work. */
+.item-bar-work > .item-check-failure {
+  min-width: 0;
+  flex-basis: 100%;
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  max-height: 30vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.item-check-failure p {
+  margin: 0 0 var(--s2);
 }
 
 /* A failed Submit's words take the line under the buttons, ending at the right, under the button that was pressed, as in every
@@ -250,7 +275,7 @@
 }
 
 /* The final answer given, while another tab than Final answer is open (an item with an answer key): its name, then the answer in short,
-   in a field's frame, since pressing it opens the answer to change it. In a narrow window the name hides. */
+   in a field's frame, since pressing it opens the answer to change it. Where the bar is too narrow for both, the name hides. */
 .item-final-chip {
   display: inline-flex;
   align-items: baseline;
@@ -284,7 +309,9 @@
   white-space: nowrap;
 }
 
-@container (max-width: 820px) {
+/* Room for Report, Skip, the longest answer shown and Submit while it says Checking: the app's smallest window has it, a narrow window of the
+   work's own may not. */
+@container (max-width: 620px) {
   .item-final-name {
     position: absolute;
     width: 1px;
@@ -306,10 +333,16 @@
   cursor: pointer;
 }
 
-.item-bar-link:hover {
+.item-bar-link:hover:not(:disabled) {
   color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+/* Off while the work is being checked, and seen to be. */
+.item-bar-link:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* ---- The small windows: Skip and Report (ItemWindows.tsx) ---- */
@@ -401,7 +434,7 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  margin: 0;
+  margin-top: 0;
 }
 
 .codebox-head {
@@ -455,9 +488,10 @@
 
 .item-problem h3,
 .codebox h3,
-.codebox-results h3 {
-  margin: 14px 0 6px;
-  font: var(--w-title) var(--fs-4) / 1.25 var(--serif);
+.codebox-results h3,
+.item-reveal > h3 {
+  margin: 0 0 var(--s3);
+  font: var(--sub-heading);
 }
 
 .item-problem .codebox-examples,
@@ -491,7 +525,10 @@
   cursor: pointer;
 }
 
+/* An opened file's lines start under its name, not under the triangle before it. */
 .codebox-data pre {
+  margin: 6px 0 0 var(--s5);
+  overflow-x: auto;
   font-family: var(--mono);
 }
 
@@ -507,8 +544,7 @@
   background: var(--well);
   font-size: var(--fs-2);
   line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
 }
 
 .codebox-setup {
@@ -524,6 +560,12 @@
 .codebox-setup.codebox-starting {
   border-color: var(--hair-strong);
   background: var(--well);
+}
+
+.codebox-starting .codebox-setup-line {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
 }
 
 .codebox-setup-line {
@@ -606,6 +648,13 @@
 
 .codebox-tests li p {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.codebox-tests li > div,
+.codebox-diff > div {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .codebox-tests .hit .item-mark {
@@ -666,6 +715,15 @@
 
 .item-report {
   margin: 18px 0 0;
+}
+
+/* These two scroll as a whole, with no tabs above them, so they reach through the pane's top and bottom room: what scrolls is cut at the
+   panel's edge and at the bar, as the problem beside it is, and never in the middle of the pane. */
+.item-work > .item-report,
+.item-work > .item-reveal {
+  margin-block: calc(-1 * var(--s6)) calc(-1 * var(--s5));
+  padding-block: var(--s6) var(--s5);
+  padding-right: var(--panel-pad-x);
 }
 
 .item-report h3 {
@@ -754,6 +812,22 @@
   object-fit: contain;
 }
 
+/* A picture that cannot be shown keeps its place in the row, with the words on the tile. */
+.item-thumb .picture-missing {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 150px;
+  height: 100px;
+  padding: var(--s2);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-small);
+  background: var(--well);
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  text-align: center;
+}
+
 /* A file that is not a picture: its kind's icon and extension on a tile the size of a thumbnail, so the row stays even. */
 .item-thumb-file {
   display: flex;
@@ -777,14 +851,28 @@
 
 .item-thumb-name {
   max-width: 100%;
-  overflow: hidden;
   color: var(--ink-2);
   font-size: var(--fs-1);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* ---- The result screen ---- */
+
+/* Keep explanations and the reference at the reading measure. Code inside them scales with the reading text. */
+.item-result .lesson-prose,
+.item-reveal-design .lesson-prose {
+  max-width: var(--read-measure);
+  font-family: var(--read-font);
+  font-size: var(--read-size);
+  line-height: var(--lh-read);
+}
+
+.item-result .work-typed,
+.item-result .item-final-text {
+  font-family: var(--sans);
+  font-size: var(--read-size);
+  line-height: 1.5;
+}
 
 /* The verdict is a section heading in the verdict's colour: the page's title, above it, names the problem. */
 .item-result .task-head {
@@ -874,6 +962,10 @@
 .item-result h3 {
   margin: var(--s6) 0 var(--s2);
   font: 600 var(--fs-4) / 1.3 var(--sans);
+}
+
+.item-result .codebox-results > h3 {
+  margin-top: 0;
 }
 
 .item-result h4 {
@@ -974,15 +1066,11 @@
 }
 
 .item-choice {
-  margin: 16px 0 0;
-  padding: 12px 18px;
+  flex-basis: 100%;
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--blue-edge);
   border-radius: var(--r-bar);
   background: var(--blue-wash);
-}
-
-.item-choice p {
-  margin: 0 0 8px;
 }
 
 .item-keypoints {
@@ -999,17 +1087,12 @@
   font-size: var(--fs-2);
 }
 
-.item-next-note {
-  margin: 26px 0 0;
-  text-align: right;
-}
-
-.item-next {
-  margin-top: 26px;
-}
-
-.item-next-note + .item-next {
-  margin-top: 8px;
+/* The bar is a pixel larger than the page's column and reaches a pixel past the panel's bottom, so the outline of a box that scrolls under
+   it never shows along its edges. */
+.item-result > .bottom-bar {
+  bottom: calc(-1 * var(--panel-pad-b) - 1px);
+  margin: var(--s6) -1px 0;
+  padding: var(--s3) 1px;
 }
 
 /* ---- Written work: the text box, paper with photos, and the reveal (PD-27) ---- */
@@ -1017,8 +1100,6 @@
 /* A typed answer in the workspace: its Text box tab's box takes the pane's height, as the code editor does (on paper it starts a few
    lines tall and grows: ink.css). */
 .item-work > .item-written.typed {
-  display: flex;
-  flex-direction: column;
   padding-bottom: var(--s3);
 }
 
@@ -1035,13 +1116,14 @@
   line-height: 1.55;
 }
 
-/* The one line that tells a design problem's two ways to finish (Submit with work, Finish without); it stays in view above the box. */
+/* Keep the self-check consequence beside Finish so its disappearance cannot move the pad under the pen. */
 .item-sketch-line {
-  margin: 2px 0 8px;
-  padding: 8px 14px;
-  border: 1px solid var(--keep-edge);
-  border-radius: var(--r-control);
-  background: var(--keep-wash);
+  order: -1;
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--fs-1);
+  color: var(--ink);
+  text-align: right;
 }
 
 /* Under a final answer: whether the work shown is marked, or optional and read only to find where a wrong answer went wrong. */
@@ -1054,8 +1136,8 @@
   margin: 14px 0 0;
 }
 
-/* The box that takes the files stands under the list's name. */
-.item-photos .file-drop {
+/* The box that takes the files stands under the list's name, where it has one. */
+.item-photos > .field-label + .file-drop {
   margin-top: var(--s2);
 }
 
@@ -1071,19 +1153,23 @@
   margin: 20px 0 0;
 }
 
-.item-reveal h3 {
-  margin: 0 0 8px;
-}
-
-.item-reveal h3:not(:first-child) {
-  margin-top: 22px;
+.item-reveal > h3:not(:first-child) {
+  margin-top: var(--s6);
 }
 
 .item-reveal-design {
-  padding: 4px 16px 4px;
+  padding: var(--s3) var(--s4);
   border: 1px solid var(--edge);
   border-radius: var(--r-control);
   background: var(--well);
+}
+
+.item-reveal-design > .lesson-prose > :first-child {
+  margin-top: 0;
+}
+
+.item-reveal-design > .lesson-prose > :last-child {
+  margin-bottom: 0;
 }
 
 .item-ticks {
@@ -1124,8 +1210,8 @@
 
 /* The skills a capstone's work used badly: an amber box. */
 .item-weak {
-  margin: 18px 0 0;
-  padding: 4px 18px 10px;
+  margin: var(--s5) 0 0;
+  padding: var(--s4);
   border: 1px solid var(--keep-edge);
   border-radius: var(--r-control);
   background: var(--keep-wash);
@@ -1133,24 +1219,36 @@
 
 /* The section's heading, with the model its conversations run on at the right end. */
 .item-weak-head {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--s3);
 }
 
-.item-weak ul {
+.item-weak-head h3 {
   margin: 0;
+}
+
+.item-weak ul {
+  margin: var(--s3) 0 0;
   padding: 0;
   list-style: none;
 }
 
 .item-weak li {
-  margin: 0 0 12px;
+  display: grid;
+  gap: var(--s2);
+}
+
+.item-weak li + li {
+  margin-top: var(--s4);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--hair);
 }
 
 .item-weak li p {
-  margin: 0 0 4px;
+  margin: 0;
 }
 
 /* ---- Contests, and the probing conversation's frame (PD-28, PD-30) ---- */
@@ -1160,9 +1258,11 @@
 }
 
 .item-contest-turn {
-  margin: 0 0 12px;
-  padding-left: 12px;
-  border-left: 3px solid var(--keep-ink);
+  margin: 0 0 var(--s3);
+  padding: var(--s3) var(--s4);
+  border-radius: var(--r-control);
+  background: var(--well);
+  overflow-wrap: anywhere;
 }
 
 .item-contest-turn p {
@@ -1170,8 +1270,10 @@
 }
 
 .item-contest-form textarea {
+  box-sizing: border-box;
   width: 100%;
-  margin: 6px 0 10px;
+  margin: 0 0 var(--s2);
+  padding: 10px 12px;
 }
 
 /* Practice's way out of a conversation, after the turns: the button, and beside it what pressing it does. */
@@ -1191,11 +1293,14 @@
   flex: none;
 }
 
-.practice-end-step {
-  margin: 10px 0;
+.practice-end .practice-end-step,
+.practice-end .practice-end-back p,
+.practice-end .practice-problem {
+  color: var(--ink);
 }
 
 .practice-end-weak {
+  text-align: left;
   margin: 0 0 12px;
   padding-left: 18px;
 }
@@ -1219,7 +1324,7 @@
 }
 
 .item-figure {
-  margin: 0 0 14px;
+  margin: 14px 0;
 }
 
 .item-figure img {
@@ -1262,13 +1367,13 @@
   flex: 1;
 }
 
-/* A small square icon button, quiet until the pointer is on it. On the problem it sits inside the pane's right padding; on the work it
-   lines up with the panel's right edge, as the workspace does. */
+/* A small square icon button, quiet until the pointer is on it. On the problem it sits inside the pane's right padding, level with the
+   middle of the title's first line; on the work it lines up with the panel's right edge, as the workspace does, level with the tabs' names. */
 .item-pane-pop {
   position: absolute;
   z-index: 2;
-  top: calc(var(--s6) - 2px);
-  right: var(--s5);
+  top: calc(var(--s6) + var(--fs-6) * 0.575 - 15px);
+  right: var(--s4);
   display: grid;
   place-items: center;
   width: 30px;
@@ -1282,6 +1387,7 @@
 }
 
 .item-pane-work > .item-pane-pop {
+  top: calc(var(--s6) + 2px);
   right: 0;
 }
 
@@ -1291,10 +1397,15 @@
   color: var(--ink);
 }
 
-/* Room for the button at the end of each side's first row. */
-.item-pane-problem .item-title,
-.item-pane-work .codebox-head,
-.item-pane-work .item-reveal > :first-child {
+/* A scrolling form has no fixed tab row. Its pop-out sits in the margin beside the fields, level with the form's first line. */
+.item-pane-work:has(.item-report, .item-reveal) > .item-pane-pop {
+  top: calc(var(--s6) - 6px);
+  right: calc(-1 * var(--s5));
+}
+
+/* The code box's head stands where the tabs' names do, level with the pop-out button. */
+.item-pane-work .codebox-head {
+  min-height: 34px;
   padding-right: 40px;
 }
 
@@ -1338,16 +1449,18 @@
   border-left: 0;
 }
 
-:is(.one-pane, .pop-out-layout) .item-side {
-  padding-right: 0;
-}
-
-:is(.one-pane, .pop-out-layout) .item-pane-problem > .item-pane-pop {
-  right: 0;
-}
-
 .one-pane .item-side > * {
   max-width: var(--read-measure);
+}
+
+/* Alone on the page the problem reaches through the panel's right margin, so its scroll bar stands at the panel's edge, as a page's does,
+   and the pop-out button at the page's right edge, where it is on the work. */
+:is(.one-pane, .pop-out-layout) > .item-pane-problem {
+  margin-right: calc(-1 * var(--panel-pad-x));
+}
+
+:is(.one-pane, .pop-out-layout) > .item-pane-problem > .item-pane-pop {
+  right: var(--panel-pad-x);
 }
 
 /* The pop-out's page: the panel fills the window, edge to edge, under Windows' own title bar. The app's window is at least 1000 pixels

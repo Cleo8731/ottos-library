@@ -811,7 +811,7 @@ ${c.insight ?? "A sample note for screenshots."}` });
 
 // The sections whose ladders are planned, and one whose planning did not work out.
 for (const [subject, section] of [["cd", "Searching"], ["cd", "Windows and hashing"], ["sd", "Scaling out"]] as const) saveSectionRun(db, subject, section, { status: "planned" });
-saveSectionRun(db, "cd", "Trees", { status: "failed", note: "The ladder planner did not work out (calls are switched off here). Press Plan it now." });
+saveSectionRun(db, "cd", "Trees", { status: "failed", note: "The ladder planner did not work out (calls are switched off here)." });
 db.prepare("UPDATE practice_settings SET updated_at = updated_at").run();
 console.log(`Seeded Practice in ${studyDirPath()} for study day ${today}.`);
 db.close();

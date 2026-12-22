@@ -26,7 +26,7 @@ import { withdrawUnstarted } from "./items.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { syncTargets } from "./rules.ts";
 import { relatedSkills } from "./overlap.ts";
-import { failureText } from "./failure.ts";
+import { failureText, programErrorText } from "../calls/failure.ts";
 import { fileIndexOf, fileSourcesOf, setFileTicked, usableBank } from "./files-store.ts";
 import { presetRecipes, PLANNED } from "./presets.ts";
 import { recipeProblems, sourceUrlSet } from "./shapes.ts";
@@ -172,6 +172,9 @@ export function carriedEdits(previous: PracticeEdits, answer: PracticePlanAnswer
   };
 }
 
+/** The two kinds of work, as their failures name them. */
+const PLAN = "The Practice plan";
+const LADDERS = "Planning these ladders";
 const FILES_BUSY = "The course's files that hold problems are still being read. Plan again when they are done, so the plan sees their problems.";
 const sectionKey = (subject: string, section: string): string => `${subject}\u0000${section}`;
 const ASK_FOR_CAPSTONES = "Please propose capstones for this subject: whole problems that use several skills at once, and say which skills each needs.";
@@ -205,10 +208,10 @@ export class PracticePlanner {
     const db = this.o.db;
     forgetUnfinishedSuggestions(db);
     for (const plan of allPlans(db)) {
-      if (plan.status === "planning") updatePlan(db, plan.subject, { status: "failed", note: "The app was closed while this plan was being made, so it stopped. Press Try again." });
+      if (plan.status === "planning") updatePlan(db, plan.subject, { status: "failed", note: "The app was closed while this plan was being made, so it stopped." });
     }
     for (const run of sectionRuns(db)) {
-      if (run.status === "planning") saveSectionRun(db, run.subject, run.section, { status: "failed", note: "The app was closed while these ladders were being planned, so it stopped. Press Plan it now." }, this.clock);
+      if (run.status === "planning") saveSectionRun(db, run.subject, run.section, { status: "failed", note: "The app was closed while these ladders were being planned, so it stopped." }, this.clock);
     }
     // A course learned in class needs no lessons, so each of its sections lacking ladders is queued, a course switched to that kind included.
     const inClass = classCourses(db);
@@ -373,7 +376,7 @@ export class PracticePlanner {
         },
       );
       if (!result.ok) {
-        updatePlan(db, subject, { status: "failed", note: failureText(result, "The practice planner", "Try again"), callId: result.callId });
+        updatePlan(db, subject, { status: "failed", note: failureText(result, PLAN), callId: result.callId });
         logEvent(db, "practice_plan_failed", { subject, outcome: result.outcome, reason: result.reason, callId: result.callId }, this.clock);
         return;
       }
@@ -383,7 +386,7 @@ export class PracticePlanner {
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       try {
-        updatePlan(db, subject, { status: "failed", note: `The practice planner stopped by a program error: ${reason}. Press Try again.` });
+        updatePlan(db, subject, { status: "failed", note: programErrorText(e, PLAN) });
         logEvent(db, "practice_plan_failed", { subject, outcome: "program_error", reason }, this.clock);
       } catch (inner) {
         // The app is closing and the database may already be shut; the row is repaired at the next start.
@@ -431,15 +434,14 @@ export class PracticePlanner {
       );
       if (!result.ok) {
         // The plan the user is looking at stays; the line says why the refine did not work out.
-        updatePlan(db, subject, { note: failureText(result, "The refine", "Refine").replace(/ Press Refine\.$/, " The plan is as it was."), callId: result.callId });
+        updatePlan(db, subject, { note: `${failureText(result, "The refine")} The plan is as it was.`, callId: result.callId });
         logEvent(db, "practice_refine_failed", { subject, outcome: result.outcome, reason: result.reason, callId: result.callId }, this.clock);
         return;
       }
       const edits = carriedEdits(getPlan(db, subject)?.edits ?? { recipes: {}, unticked: [], capstonesDropped: [] }, result.value, allowed);
       updatePlan(db, subject, { plan: result.value, edits, note: null, callId: result.callId, plannedAt: this.clock() });
     } catch (e) {
-      const reason = e instanceof Error ? e.message : String(e);
-      updatePlan(db, subject, { note: `The refine stopped by a program error: ${reason}. The plan is as it was.` });
+      updatePlan(db, subject, { note: `${programErrorText(e, "The refine")} The plan is as it was.` });
     }
   }
 
@@ -798,8 +800,6 @@ export class PracticePlanner {
     const db = this.o.db;
     const key = sectionKey(subject, section);
     if (this.sectionsRunning.has(key)) return;
-    // A failure names the button that tries the same again.
-    const button = scope === "all" ? "Plan this section again" : "Plan it now";
     this.sectionsRunning.add(key);
     saveSectionRun(db, subject, section, { status: "planning" }, this.clock);
     this.changed();
@@ -841,10 +841,10 @@ export class PracticePlanner {
         },
       );
       if (!result.ok) {
-        saveSectionRun(db, subject, section, { status: "failed", note: failureText(result, "The ladder planner", button), callId: result.callId }, this.clock);
+        saveSectionRun(db, subject, section, { status: "failed", note: failureText(result, LADDERS), callId: result.callId }, this.clock);
         logEvent(db, "practice_section_failed", { subject, section, outcome: result.outcome, reason: result.reason, callId: result.callId }, this.clock);
         // An outage stops the background sections that wait for the same call, and says why (RD-48); Plan it now tries one.
-        if (result.outage !== undefined) this.failWaiting(failureText(result, "The ladder planner", "Plan it now"));
+        if (result.outage !== undefined) this.failWaiting(failureText(result, LADDERS));
         return;
       }
       const laid = this.saveLadders(subject, entries, result.value, result.callId, extend, starts);
@@ -854,7 +854,7 @@ export class PracticePlanner {
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       try {
-        saveSectionRun(db, subject, section, { status: "failed", note: `The ladder planner stopped by a program error: ${reason}. Press ${button}.` }, this.clock);
+        saveSectionRun(db, subject, section, { status: "failed", note: programErrorText(e, LADDERS) }, this.clock);
       } catch (inner) {
         void inner;
       }

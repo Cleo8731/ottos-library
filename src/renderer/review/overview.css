@@ -163,6 +163,11 @@
   font-size: var(--fs-2);
 }
 
+.review-overview strong.home-review-line,
+.home-review-work strong.home-review-line {
+  font-weight: 600;
+}
+
 .review-actions-row,
 .review-line button {
   margin-left: auto;
@@ -190,12 +195,27 @@
   margin: 0;
 }
 
+/* A banner on the page after a sitting keeps its own ink; the lines of the message around it are quieter. */
+.review-end .goal-banner p {
+  color: inherit;
+}
+
 .review-failed {
   color: var(--bad);
 }
 
+/* The mark stands on the middle of its words. */
+.review-failed svg {
+  margin-right: var(--s1);
+  vertical-align: -2px;
+}
+
+.goal-banner-actions:has(.review-reason) {
+  flex-basis: 100%;
+}
+
 .review-reason {
-  flex: 1 0 100%;
+  flex: 1 1 14rem;
   text-align: left;
   overflow-wrap: anywhere;
 }

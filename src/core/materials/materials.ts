@@ -23,7 +23,7 @@ import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { learnerContext } from "../learner.ts";
 import { planRow, refineFiles } from "../librarian/state.ts";
-import { failureText } from "../practice/failure.ts";
+import { failureText } from "../calls/failure.ts";
 import { attachSolution, bankOfFile, fileSourceByFileId, keptSolution, setKeptState } from "../practice/files-store.ts";
 import type { EntryOutcome } from "../sources/inbox.ts";
 import { removeOwnSource } from "../sources/remove.ts";
@@ -204,7 +204,7 @@ export class Materials {
         const sections = (planRow(this.o.db, subject)?.plan?.sections ?? []).map((s) => s.title);
         const result = await runSort({ call: this.callDeps(), sources: this.o.sources }, { subject: info, sections, files, sorted });
         if (!result.ok) {
-          this.problems.set(subject, failureText(result, "Sorting these files", "Sort them"));
+          this.problems.set(subject, failureText(result, "Sorting these files"));
           logEvent(this.o.db, "materials_sort_failed", { subject, files: files.length, outcome: result.outcome, reason: result.reason, callId: result.callId }, this.clock);
           return;
         }

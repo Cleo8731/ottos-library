@@ -24,7 +24,7 @@ import { learnerContext } from "../learner.ts";
 import { classPace, keepClassPace } from "../librarian/in-class.ts";
 import { courseSections } from "../librarian/sections.ts";
 import { conceptRows } from "../librarian/state.ts";
-import { failureText } from "../practice/failure.ts";
+import { failureText, programErrorText } from "../calls/failure.ts";
 import { filePathsOfConcepts } from "../review/describe-scope.ts";
 import { addGoal, GoalsRefused, updateGoal } from "../review/goals.ts";
 import { readGoals } from "../review/inputs.ts";
@@ -173,7 +173,7 @@ export class Timetables {
    */
   start(): void {
     for (const subject of timetableSubjects(this.o.db)) {
-      if (timetableOf(this.o.db, subject)?.state === "reading") setTimetable(this.o.db, subject, { state: "failed", failure: "The app was closed while it was reading the timetable. Press Read again." });
+      if (timetableOf(this.o.db, subject)?.state === "reading") setTimetable(this.o.db, subject, { state: "failed", failure: "The app was closed while it was reading the timetable, so it stopped." });
     }
     const subjects = (this.o.db.prepare("SELECT code FROM subjects ORDER BY position").all() as { code: string }[]).map((r) => r.code);
     for (const subject of subjects) this.sync(subject);
@@ -224,7 +224,7 @@ export class Timetables {
       .catch((e: unknown) => {
         // A program error is shown on the timetable with the way to try again; the app goes on.
         const reason = e instanceof Error ? e.message : String(e);
-        setTimetable(this.o.db, subject, { state: "failed", failure: `Reading the timetable stopped by a program error: ${reason}. Press Read again.` });
+        setTimetable(this.o.db, subject, { state: "failed", failure: programErrorText(e, "Reading the timetable") });
         logEvent(this.o.db, "timetable_failed", { subject, error: reason }, this.clock);
       })
       .finally(() => {
@@ -257,7 +257,7 @@ export class Timetables {
       },
     );
     if (!result.ok) {
-      setTimetable(db, subject, { state: "failed", failure: failureText(result, "Reading the timetable", "Read again") });
+      setTimetable(db, subject, { state: "failed", failure: failureText(result, "Reading the timetable") });
       logEvent(db, "timetable_failed", { subject, outcome: result.outcome, callId: result.callId }, this.clock);
       return;
     }

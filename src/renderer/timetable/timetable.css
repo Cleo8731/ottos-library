@@ -4,8 +4,19 @@
 
 /* ---- What waits for the user, over the tabs ---- */
 
+.timetable-reading {
+  overflow-wrap: anywhere;
+}
+
+.timetable-reading .spinner {
+  display: inline-block;
+  margin-right: var(--s2);
+  vertical-align: middle;
+}
+
 .timetable-asks {
   margin-bottom: var(--s3);
+  overflow-wrap: anywhere;
 }
 
 /* A count after a banner's question, as after a tab's name. */
@@ -17,6 +28,16 @@
   min-height: 28px;
   padding: 0 var(--s2);
   font-size: var(--fs-1);
+}
+
+.timetable-asks :is(.goal-banner-actions, select, .quiet) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.timetable-asks .quiet {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* ---- The tables ---- */
@@ -44,6 +65,7 @@
 /* A row with no day shows the file's own words, which may be long. */
 .timetable-table .tt-when.tt-quiet {
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .timetable-table :is(.tt-col-menu, .tt-menu) {
@@ -69,17 +91,31 @@
   color: var(--ink-2);
 }
 
-/* What an exam covers takes two lines at most; the whole of it is the cell's tooltip. */
-.tt-two-lines {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+/* A long description must leave room for the rest of the row in a short window.
+   Its full text is available on hover and keyboard focus, also while editing. */
+.tt-covers .mat-kind-words {
+  -webkit-line-clamp: 4;
+}
+
+.timetable-table.is-exams:not(:has(.tt-goal:not(:empty, .tt-quiet))) .tt-goal {
+  width: 1%;
+}
+
+.timetable-table .work-error {
+  white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.tt-effect {
+  display: block;
+  margin-top: var(--s1);
+  font-size: var(--fs-1);
+  white-space: normal;
 }
 
 /* A row being typed, and the last row, which adds: a field fills its cell. */
 .timetable-table :is(.tt-edit-row, .tt-add-row) input[type="text"] {
+  min-width: 0;
   width: 100%;
   padding: 3px var(--s2);
   border-radius: var(--r-small);
@@ -102,7 +138,7 @@
   vertical-align: middle;
 }
 
-.timetable-table tbody tr:last-child > * {
+.timetable-table tbody:last-child tr:last-child > * {
   border-bottom: 0;
 }
 
@@ -113,7 +149,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s2) var(--s4);
-  padding: var(--s3) 0 var(--s6);
+  padding: var(--s3) 0 0;
   color: var(--ink-2);
   font-size: var(--fs-1);
 }

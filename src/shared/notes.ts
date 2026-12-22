@@ -77,6 +77,15 @@ export interface Note extends NoteDraft {
   revised: NoteRevision[];
 }
 
+/**
+ * Who wrote the text a note has now, and when: the model that last wrote it anew, or else the note's first author. A change that keeps
+ * the meaning (plain maths made into formulas) and a small edit by the user leave the writer as it was.
+ */
+export function textWriter(note: Pick<Note, "author" | "revised">): NoteAuthor {
+  const anew = note.revised.findLast((r) => r.meaningChanged && r.by !== "the user");
+  return anew === undefined ? note.author : { by: anew.by, at: anew.at, ...(anew.effort === undefined ? {} : { effort: anew.effort }) };
+}
+
 // ---- The graph ----------------------------------------------------------------------
 
 export interface GraphNote {

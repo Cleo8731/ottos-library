@@ -248,6 +248,17 @@ test("a class topic reached on the goal date cannot fit even with more minutes, 
   const page = () => renderer.html(createElement(SchedulesPage, { view: schedules.view(), openOn: id, startMaking: false }));
   const card = () => renderer.html(createElement(ScheduleDeck, { view: schedules.view() }));
   const html = page();
+  const failed = renderer.html(createElement(SchedulesPage, {
+    view: { ...schedules.view(), schedules: [{ ...view(), state: "failed", failure: "Planning stopped.", stale: true }] },
+    openOn: id,
+    startMaking: false,
+    blocked: () => null,
+  }));
+  assert.equal(failed.match(/>Plan again</g)?.length, 1);
+  assert.match(failed, /goal-banner is-trouble/);
+  assert.match(renderer.html(createElement(ScheduleDeck, { view: { ...schedules.view(), shownGoalId: id, schedules: [{ ...view(), state: "failed" }] } })), /sched-card-plan is-failed/);
+  const { ScheduleArchive } = await renderer.load<typeof import("../src/renderer/practice/Schedules.tsx")>("src/renderer/practice/Schedules.tsx");
+  assert.match(renderer.html(createElement(ScheduleArchive, { view: schedules.view() })), /page-message-title">No schedule has ended yet/);
   assert.match(html, /Joins New on .*once your class has covered “Contour lines”/);
   assert.match(html, /Start the topic now/);
   assert.match(html, /does not fit before/i);
@@ -313,4 +324,18 @@ test("10 and 15 placements sharing 5 ideas give 20 lessons and Review records, a
   assert.equal(ready + needReviews + notStarted, 20);
   assert.equal(view().todayProgress?.minutesDone, 20 * 15);
   assert.deepEqual(new Set(schedulesOf(loadScheduleContext(db, today, clock)).keys()), notes);
+});
+
+test("days with nothing planned that follow one another share one row; today and the day before the goal keep their own", async (t) => {
+  const renderer = await startRenderer();
+  t.after(() => renderer.close());
+  const { dayRuns } = await renderer.load<typeof import("../src/renderer/practice/Schedules.tsx")>("src/renderer/practice/Schedules.tsx");
+  // "x" is a day with work, "-" a day with nothing planned; the first day is today.
+  const runs = (days: string) => dayRuns([...days].map((d, i) => ({ day: addDays(today, i), topics: d === "x" ? [{} as never] : [] })), today);
+  assert.deepEqual(runs("xx----x"), [[0, 0], [1, 1], [2, 5], [6, 6]]);
+  assert.deepEqual(runs("x---"), [[0, 0], [1, 2], [3, 3]]);
+  assert.deepEqual(runs("----"), [[0, 0], [1, 2], [3, 3]]);
+  assert.deepEqual(runs("x-x-x"), [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]]);
+  assert.deepEqual(runs("-"), [[0, 0]]);
+  assert.deepEqual(runs(""), []);
 });

@@ -4,16 +4,15 @@
 //
 // The files are a table, one line a file: what it is (words a model wrote), what the app may use it for (corrected in a menu of
 // tick boxes), and what it gave (how many notes cite it, how many problems were read from it). A zip or a folder is a group's row
-// with its files under it; its row says what was already here, left out or failed. A row's state is the colour of the whole row,
-// with a key at the end of the tabs' row: blue for a changed copy that waits for the user's word, red for something that failed,
-// grey for what is not used. What waits for the user is asked in banners over the tabs, where it is answered.
+// with its files under it. A tag after a name marks a changed copy or a failure. Questions and group retries scroll with
+// the files so the tabs and the drop area stay within reach even when several decisions are waiting.
 //
 // Everything shown is the main process's (materials-bridge.ts): this page keeps only the tab shown and which groups are collapsed,
 // both under the app's own stores, so coming back shows the same thing.
 import { ChevronRight, Ellipsis, TriangleAlert, X } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import type { MaterialFile, MaterialIntake, MaterialPage, MaterialSite, MaterialTaking, MaterialsView, SolutionAsk } from "../../shared/materials.ts";
-import { intakeFailures, USE_WORDS, MATERIAL_USES } from "../../shared/materials.ts";
+import type { MaterialFile, MaterialIntake, MaterialPage, MaterialSite, MaterialTaking, MaterialsView, MaterialUse, SolutionAsk } from "../../shared/materials.ts";
+import { intakeFailures, MATERIAL_USES, USE_WORDS } from "../../shared/materials.ts";
 import { useDestination } from "../banner-target.ts";
 import { intakeText, readText } from "../courses/course-needs.ts";
 import { CourseFailure } from "../courses/RetryBanner.tsx";
@@ -23,6 +22,7 @@ import { ICON } from "../icons.tsx";
 import { DropArea } from "../inbox/DropArea.tsx";
 import { WorkView, useLasting } from "../lasting.ts";
 import { usePageNarrowerThan } from "../page-room.ts";
+import { PageMessage } from "../PageMessage.tsx";
 import { ColumnName, RowButton, RowState, type RowTone } from "../TableParts.tsx";
 import { TabsBox, type TabSpec } from "../TabsBox.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
@@ -39,6 +39,8 @@ const pageKey = (subject: string, kind: "tab" | "collapsed" | "left-out", key = 
 /** "1 file" or "2 files". */
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
+const needsSorting = (file: MaterialFile) => file.sortedBy === null && file.copyOf === null && !file.sorting;
+
 function day(iso: string): string {
   const at = new Date(iso);
   return Number.isNaN(at.getTime()) ? iso : at.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -46,18 +48,20 @@ function day(iso: string): string {
 
 // ---- A row's state, said in a tag after its name ----------------------------------------------------
 
-type State = "copy" | "failed";
+type State = "copy" | "failed" | "unread";
 
 /** Each state's words, and what it asks of the user (the colour of its tag). */
 const STATES: Record<State, { label: string; tone: RowTone }> = {
   copy: { label: "Changed copy", tone: "changed" },
   failed: { label: "Failed", tone: "bad" },
+  unread: { label: "No readable text", tone: "wait" },
 };
 
 /** A file's state: a copy that waits for the user's word first, then a read that failed. */
 function stateOf(file: MaterialFile): State | null {
   if (file.copyOf !== null) return "copy";
-  return file.read?.state === "failed" ? "failed" : null;
+  if (file.read?.state === "failed") return "failed";
+  return file.unread ? "unread" : null;
 }
 
 /**
@@ -68,10 +72,11 @@ function notUsed(file: MaterialFile): boolean {
   return file.replacedBy !== null || (file.uses.length === 0 && file.sortedBy !== null);
 }
 
-/**
- * A group's state. What went wrong with the zip or folder itself always shows. What is true of only some of its files shows
- * while they are out of view: expanded, each of those files has its own row and tag.
- */
+function hasRows(intake: MaterialIntake, files: readonly MaterialFile[]): boolean {
+  return files.length > 0 || intake.failed.length > 0 || intake.leftOut.length > 0;
+}
+
+/** A group shows its own failure or, when collapsed, a decision or failure hidden inside it. */
 function groupState(intake: MaterialIntake, files: readonly MaterialFile[], collapsed: boolean): State | null {
   if (intake.notes.length > 0) return "failed";
   if (!collapsed) return null;
@@ -126,12 +131,21 @@ export function MaterialsContent({ subject, view }: { subject: string; view: Mat
   });
 
   const entries = entriesOf(view);
+  const reading = view.files.some((f) => f.read?.state === "reading");
+  const failed = (view.sortProblem !== null && view.files.some(needsSorting)) || view.files.some((f) => f.read?.state === "failed") || view.intakes.some((i) => intakeFailures(i.failed, i.notes) > 0);
+  const pending = view.solutionAsks.length > 0 || view.files.some((f) => f.copyOf !== null);
   const tabs: TabSpec<TabId>[] = [
     {
       id: "files",
       label: "Files",
       count: view.files.length,
-      mark: view.sorting || view.taking.length > 0 ? <span className="spinner" role="img" aria-label="at work" /> : undefined,
+      mark: (
+        <>
+          {(view.sorting || view.taking.length > 0 || reading) && <span className="spinner" role="img" aria-label="at work" />}
+          {chosen !== "files" && failed && <TriangleAlert {...ICON} size={15} className="plan-tab-failed" aria-hidden={false} aria-label="File error" />}
+          {chosen !== "files" && pending && <span className="plan-tab-note">to confirm</span>}
+        </>
+      ),
       above: <div data-destination="files"><DropArea subject={subject} /></div>,
       body: <FilesTab subject={subject} view={view} entries={entries} />,
     },
@@ -143,14 +157,13 @@ export function MaterialsContent({ subject, view }: { subject: string; view: Mat
   return (
     <WorkView value={view}>
       <div className="materials" ref={root}>
-        <Asks subject={subject} view={view} />
         <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Kinds of material" place={`materials/${subject}`} />
       </div>
     </WorkView>
   );
 }
 
-// ---- What waits for the user, over the tabs ---------------------------------------------------------
+// ---- What waits for the user, at the top of Files ---------------------------------------------------
 
 /**
  * The questions about the course's files and what went wrong with them, each where it is answered: a changed copy (a new version,
@@ -160,21 +173,27 @@ export function MaterialsContent({ subject, view }: { subject: string; view: Mat
 function Asks({ subject, view }: { subject: string; view: MaterialsView }) {
   const sort = useWork(`materials-sort/${subject}`);
   const copies = view.files.filter((f) => f.copyOf !== null);
-  const unsorted = view.files.filter((f) => f.sortedBy === null && f.copyOf === null && !f.sorting).length;
+  const unsorted = view.files.filter(needsSorting).length;
   const sorting = view.sorting || sort.working;
+  const reads = view.files.filter((f) => f.read?.state === "failed").length;
+  const failed = view.intakes.reduce((n, i) => n + intakeFailures(i.failed, i.notes), 0);
+  const retryable = view.intakes.reduce((n, i) => n + (i.canRetry ? intakeFailures(i.failed, i.notes) : 0), 0);
   const sortButton = (
     <WorkButton className="quiet" working={sorting} workingLabel="Sorting…" tick={false} onClick={() => void sort.run(() => window.otto.sortMaterials(subject))}>
-      Sort them
+      {unsorted === 1 && view.sortProblem === null ? "Sort it" : "Sort them"}
     </WorkButton>
   );
-  const sortFailed = view.sortProblem ?? sort.error;
-  if (copies.length === 0 && view.solutionAsks.length === 0 && sortFailed === null && (unsorted === 0 || view.sorting)) return null;
+  // A manual choice can sort the last file without another automatic sort.
+  const sortFailed = unsorted === 0 ? null : view.sortProblem ?? sort.error;
+  if (copies.length === 0 && view.solutionAsks.length === 0 && sortFailed === null && (unsorted === 0 || view.sorting) && reads < 2 && (failed < 2 || !retryable)) return null;
   return (
     <div className="goal-banners materials-asks" data-design-rules>
       {copies.map((file) => (
         <CopyAsk key={file.id} subject={subject} file={file} />
       ))}
       {view.solutionAsks.length > 0 && <SolutionAsks subject={subject} asks={view.solutionAsks} />}
+      {failed > 1 && retryable > 0 && <CourseFailure subject={subject} retry={{ action: "intake", count: retryable, text: intakeText(failed) }} />}
+      {reads > 1 && <CourseFailure subject={subject} retry={{ action: "read", count: reads, text: readText(reads) }} />}
       {sortFailed !== null && (
         <section className="goal-banner is-trouble" data-destination="sort" aria-label="Sorting did not work out">
           <p className="goal-banner-question">
@@ -188,7 +207,7 @@ function Asks({ subject, view }: { subject: string; view: MaterialsView }) {
         <section className="goal-banner is-offer" data-destination="sort" aria-label="Files not sorted yet">
           <p className="goal-banner-question with-tip">
             {count(unsorted, "file is", "files are")} not sorted yet
-            <FloatTip label="About: sorting files" tip="Sorting says what each file is and what the app may use it for, in one call for all of them. You can correct any file afterwards. Until a file is sorted the app reads it as course material." />
+            <FloatTip label="About: sorting files" tip="Sorting identifies each file and suggests uses for it. You can change them afterwards. Until then, unsorted files count as course material." />
           </p>
           <div className="goal-banner-actions">{sortButton}</div>
         </section>
@@ -206,10 +225,10 @@ function CopyAsk({ subject, file }: { subject: string; file: MaterialFile }) {
   return (
     <section className="goal-banner" data-destination="copy" aria-label={`A changed copy of ${older.name}`}>
       <p className="goal-banner-question with-tip">
-        Is the new “{file.name}” a new version of the one you gave on {day(older.takenAt)}?
+        Does “{file.name}” replace the copy from {day(older.takenAt)}?
         <FloatTip
           label="About: a new version"
-          tip="A new version: the app uses the new file from now on, for what the older one was used for. Notes that cite the older file still open the older file. Keep both: they are two files, and the app sorts the new one."
+          tip="A file that replaces another keeps its uses. Notes that cite the older file still open it. If you keep both, the new file is sorted by itself."
         />
       </p>
       <div className="goal-banner-actions">
@@ -217,7 +236,7 @@ function CopyAsk({ subject, file }: { subject: string; file: MaterialFile }) {
           Keep both
         </button>
         <button type="button" className="quiet" disabled={answer.working} onClick={() => say("version")}>
-          A new version
+          Replace it
         </button>
       </div>
       {answer.error !== null && <WorkError>{answer.error}</WorkError>}
@@ -271,17 +290,21 @@ function SolutionAsks({ subject, asks }: { subject: string; asks: readonly Solut
 
 // ---- The files ------------------------------------------------------------------------------------
 
-/** The seven uses, for the "?" in the head of the column. */
-const USES_TIP = (
-  <>
-    <span className="tip-line">What the app may do with what is in a file. A file may have several uses.</span>
-    {MATERIAL_USES.map((use) => (
-      <span key={use} className="tip-line">
-        <b>{USE_WORDS[use].name}:</b> {USE_WORDS[use].tip}
-      </span>
-    ))}
-  </>
-);
+/** What each use means in a few words, for the "?" in the head of the column. The menu in a row says more beside each tick box. */
+const USES_IN_SHORT: Record<MaterialUse, string> = {
+  teach: "sets what the course covers",
+  gaps: "fills what the course leaves out",
+  problems: "go into Practice",
+  solutions: "the answers to problems",
+  needed: "data, starter code or a recording",
+  marking: "how answers are marked",
+  facts: "topics, dates and exams",
+};
+const USES_TIP = MATERIAL_USES.map((use) => (
+  <span key={use} className="tip-line">
+    <b>{USE_WORDS[use].name}:</b> {USES_IN_SHORT[use]}
+  </span>
+));
 
 /**
  * True while the page is too narrow for a column of kinds beside the names. The table then has no Kind column, and a file's
@@ -293,26 +316,22 @@ const useNarrow = (): boolean => usePageNarrowerThan(1000);
 const wordsSpan = (narrow: boolean): number => (narrow ? 3 : 4);
 
 function FilesTab({ subject, view, entries }: { subject: string; view: MaterialsView; entries: readonly Entry[] }) {
-  const groupIds = entries.flatMap((e) => (e.intake !== undefined && e.intake.what !== "file" ? [pageKey(subject, "collapsed", String(e.intake.id))] : []));
+  const groupIds = entries.flatMap((e) => (e.intake !== undefined && e.intake.what !== "file" && hasRows(e.intake, e.files) ? [pageKey(subject, "collapsed", String(e.intake.id))] : []));
   const expanded = useOpenCount(groupIds) < groupIds.length;
   const grouped = groupIds.length > 0;
   const narrow = useNarrow();
-  const reads = view.files.filter((f) => f.read?.state === "failed").length;
-  const failed = view.intakes.reduce((n, i) => n + intakeFailures(i.failed, i.notes), 0);
-  const retryable = view.intakes.reduce((n, i) => n + (i.canRetry ? intakeFailures(i.failed, i.notes) : 0), 0);
   const nothing = entries.length === 0 && view.taking.length === 0;
   return (
     <>
-      {failed > 1 && retryable > 0 && <CourseFailure subject={subject} retry={{ action: "intake", count: retryable, text: intakeText(failed) }} />}
-      {reads > 1 && <CourseFailure subject={subject} retry={{ action: "read", count: reads, text: readText(reads) }} />}
+      <Asks subject={subject} view={view} />
       {nothing ? (
-        <p className="materials-none">This course has no files of yours.</p>
+        <PageMessage title="This course has no files yet." />
       ) : (
         <table className={`plan-table materials-table${grouped ? " grouped" : ""}${narrow ? " is-narrow" : ""}`}>
           <thead>
             <tr>
               <th scope="col" className="plan-col-name">
-                {grouped && (
+                {groupIds.length > 1 && (
                   <button type="button" className="plan-all-chev" aria-expanded={expanded} aria-label={expanded ? "Collapse all zips and folders" : "Expand all zips and folders"} title={expanded ? "Collapse all" : "Expand all"} onClick={() => setFolds(groupIds, expanded)}>
                     <ChevronRight {...ICON} size={16} className="chev" />
                   </button>
@@ -331,7 +350,7 @@ function FilesTab({ subject, view, entries }: { subject: string; view: Materials
                 <ColumnName name="Notes" tip="How many of the course's notes cite the file." />
               </th>
               <th scope="col" className="mat-col-count">
-                <ColumnName name="Problems" tip="How many problems of Practice were read from the file." />
+                <ColumnName name="Problems" tip="How many problems Practice found in the file." />
               </th>
               <th scope="col" className="mat-col-menu">
                 <span className="visually-hidden">More</span>
@@ -372,9 +391,11 @@ function TakingRow({ taking }: { taking: MaterialTaking }) {
       <th scope="row" className="plan-name">
         <span className="name">{taking.name}</span>
       </th>
-      <td colSpan={wordsSpan(narrow)} className="plan-words-cell mat-state">
-        <span className="spinner" aria-hidden="true" />
-        {taking.state}
+      <td colSpan={wordsSpan(narrow)} className="plan-words-cell">
+        <span className="mat-state">
+          <span className="spinner" aria-hidden="true" />
+          {taking.state}
+        </span>
       </td>
       <td />
     </tr>
@@ -406,8 +427,15 @@ export function KindWords({ kind, className }: { kind: string; className?: strin
   const [cut, setCut] = useState(false);
   useLayoutEffect(() => {
     const el = words.current;
-    if (el !== null) setCut(el.scrollHeight > el.clientHeight + 1);
-  }, [kind]);
+    if (el === null) return;
+    const measure = () => {
+      if (el.clientWidth) setCut(el.scrollHeight > el.clientHeight + 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [kind, cut]);
   const shown = (
     <span ref={words} className={`mat-kind-words${className === undefined ? "" : ` ${className}`}`}>
       {kind}
@@ -446,27 +474,31 @@ function FileRow({ subject, file, inGroup = false }: { subject: string; file: Ma
       </td>
       <td className="mat-count">{file.notes > 0 ? file.notes : null}</td>
       <td className="mat-count">
-        <ProblemsCell file={file} />
+        {file.read?.state === "failed" ? <ReadAgain subject={subject} file={file} reason={file.read.reason} /> : <ProblemsCell file={file} />}
       </td>
       <td className="mat-menu">
-        <span className="mat-row-buttons">
-          <ReadAgain subject={subject} file={file} />
-          <FileMenu subject={subject} file={file} />
-        </span>
+        <FileMenu subject={subject} file={file} />
       </td>
     </tr>
   );
 }
 
-/** For a file whose read for problems stopped: the button that carries on with it, at the end of its row. */
-function ReadAgain({ subject, file }: { subject: string; file: MaterialFile }) {
+/** A stopped read belongs to Problems, distinct from taking a file into the course. */
+function ReadAgain({ subject, file, reason }: { subject: string; file: MaterialFile; reason: string }) {
   const row = file.practiceRow;
   const again = useWork(`read-again/${subject}/${row ?? file.id}`);
-  if (file.read?.state !== "failed" || row === null) return null;
   return (
-    <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.readPracticeFileAgain(subject, row))}>
-      Read again
-    </WorkButton>
+    <>
+      <span className="mat-row-buttons">
+        {row === null ? "Reading stopped" : (
+          <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.readPracticeFileAgain(subject, row))}>
+            Read again
+          </WorkButton>
+        )}
+        <FloatTip label={`Why reading ${file.name} stopped`} tip={reason} />
+      </span>
+      {again.error !== null && <WorkError>{again.error}</WorkError>}
+    </>
   );
 }
 
@@ -499,7 +531,7 @@ function ProblemsCell({ file }: { file: MaterialFile }) {
       </span>
     );
   }
-  return <HoverNote note={read.reason}>Reading stopped</HoverNote>;
+  return null;
 }
 
 /** A file's three dots: show it where it is kept, or take it out of the course while nothing has used it. */
@@ -520,7 +552,7 @@ function FileMenu({ subject, file }: { subject: string; file: MaterialFile }) {
         <Ellipsis {...ICON} size={18} />
       </button>
       {open && (
-        <Popover anchor={button} align="end" onClose={close} className="pop-menu" label={`More for ${file.name}`} role="menu">
+        <Popover rowControls anchor={button} align="end" onClose={close} className="pop-menu" label={`More for ${file.name}`} role="menu">
           <button
             type="button"
             role="menuitem"
@@ -557,6 +589,7 @@ function IntakeButtons({ subject, intake, retry, dismiss }: { subject: string; i
           Try again
         </WorkButton>
       )}
+      {again.error !== null && <WorkError>{again.error}</WorkError>}
       {dismiss && (
         <button type="button" className="lib-dots" aria-label={`Take ${intake.name} off the list`} title="Take off the list" onClick={() => void window.otto.dismissIntake(subject, intake.id)}>
           <X {...ICON} size={16} />
@@ -609,11 +642,18 @@ function GroupRows({ subject, intake, files }: { subject: string; intake: Materi
     <tbody>
       <tr className="plan-section-row" data-destination={intake.notes.length > 0 ? "intake" : undefined}>
         <th scope="rowgroup" className="plan-name">
-          <RowButton open={!collapsed} onToggle={toggle}>
-            <span className="name">{intake.name}</span>
-            <span className="plan-count">({files.length})</span>
-            <StateTag state={state} />
-          </RowButton>
+          {hasRows(intake, files) ? (
+            <RowButton open={!collapsed} onToggle={toggle}>
+              <span className="name">{intake.name}</span>
+              <span className="plan-count">({files.length})</span>
+              <StateTag state={state} />
+            </RowButton>
+          ) : (
+            <>
+              <span className="name">{intake.name}</span>
+              <StateTag state={state} />
+            </>
+          )}
         </th>
         <td colSpan={span} className="plan-words-cell mat-quiet">
           {groupWords(intake)}
@@ -721,7 +761,7 @@ function SiteTable({ sites }: { sites: readonly MaterialSite[] }) {
           </th>
           <th scope="col">Found by</th>
           <th scope="col" className="mat-col-count">
-            <ColumnName name="Problems" tip="How many problems of Practice came from the site." />
+            <ColumnName name="Problems" tip="How many problems Practice found on the site." />
           </th>
         </tr>
       </thead>

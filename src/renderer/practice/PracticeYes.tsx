@@ -9,15 +9,16 @@
 // each section and, inside it, a row for each skill with the menu that changes its way), Sites and Files (each with a box that
 // leaves a source out), Capstones, the Settings the plan was made from, and Refine. A tab that would hold no row is not drawn,
 // but for Capstones, which then holds the button that asks for some.
-import { ChevronRight } from "lucide-react";
-import { useLayoutEffect, useState } from "react";
+import { ChevronRight, TriangleAlert } from "lucide-react";
+import { createContext, useContext, useLayoutEffect, useState } from "react";
 import { destinationOf, pointAt } from "../banner-target.ts";
 import { readText } from "../courses/course-needs.ts";
+import { PlanAgainQuestion } from "../courses/PlanAgainQuestion.tsx";
 import { CourseFailure } from "../courses/RetryBanner.tsx";
 import { RefineArea } from "../courses/RefineArea.tsx";
 import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
 import { HelpTip } from "../HelpTip.tsx";
-import { HoverNote } from "../HoverNote.tsx";
+import { FloatTip, HoverNote } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
 import { useLasting } from "../lasting.ts";
 import { ColumnName, RowButton, RowState } from "../TableParts.tsx";
@@ -45,12 +46,22 @@ export function filesBusy(practice: Pick<SubjectPracticeView, "files">): boolean
   return practice.files.some((f) => f.status === "waiting" || f.status === "reading");
 }
 
+// The planner only accepts edits to a ready plan. Keep the tables readable during a refine.
+const Refining = createContext(false);
+
 type TabId = "skills" | "sites" | "files" | "capstones" | "settings" | "refine";
 
 export function PracticeYes({ subject, practice, yes }: Props) {
+  const [source, setSource] = useLasting<"capstones" | "refine">(`practice-yes/${subject}/request`, "refine");
+  const ask = useWork(`capstones-ask/${subject}`);
+  const asking = ask.working || (practice.refining && source === "capstones");
   const approval = useWork(`practice-approve/${subject}`);
   const planAgain = useWork(`practice-yes-again/${subject}`);
-  const again = (): void => void planAgain.run(() => window.otto.setUpPractice(subject));
+  const [askingAgain, setAskingAgain] = useState(false);
+  const again = (): void => {
+    setAskingAgain(false);
+    void planAgain.run(() => window.otto.setUpPractice(subject));
+  };
   const waitingOnFiles = filesBusy(practice);
   const failedReads = practice.files.filter((f) => f.status === "failed").length;
   const kept = yes.capstones.filter((c) => !c.dropped).length;
@@ -76,7 +87,13 @@ export function PracticeYes({ subject, practice, yes }: Props) {
           },
         ]
       : []),
-    { id: "capstones", label: "Capstones", count: kept, body: <Capstones subject={subject} practice={practice} yes={yes} /> },
+    {
+      id: "capstones",
+      label: "Capstones",
+      count: kept,
+      mark: asking ? <span className="spinner" role="img" aria-label="Asking for capstones" /> : ask.error !== null || (source === "capstones" && practice.note !== null) ? <span className="plan-tab-failed">failed</span> : undefined,
+      body: <Capstones subject={subject} practice={practice} yes={yes} ask={ask} onAsk={() => setSource("capstones")} asking={asking} />,
+    },
     {
       id: "settings",
       label: "Settings",
@@ -96,7 +113,7 @@ export function PracticeYes({ subject, practice, yes }: Props) {
     {
       id: "refine",
       label: "Refine",
-      mark: practice.refining ? <span className="spinner" role="img" aria-label="at work" /> : undefined,
+      mark: source === "refine" && practice.refining ? <span className="spinner" role="img" aria-label="at work" /> : source === "refine" && practice.note !== null ? <span className="plan-tab-failed">failed</span> : undefined,
       body: (
         <RefineArea
           subject={subject}
@@ -104,7 +121,10 @@ export function PracticeYes({ subject, practice, yes }: Props) {
           tab
           refine={{ stage: practice.refining ? "refining" : "idle", note: null, blocked: waitingOnFiles ? "The course's files that hold problems are still being read." : null, files: [], addsOnly: false }}
           practice={{
-            send: (text) => window.otto.refinePractice(subject, text),
+            send: (text) => {
+              setSource("refine");
+              return window.otto.refinePractice(subject, text);
+            },
             help: "The app reworks this plan with your words and keeps the changes you made where they still apply. Nothing is made until you confirm.",
             placeholder: "For example: use only free sites, or practise everything in the app",
           }}
@@ -128,12 +148,18 @@ export function PracticeYes({ subject, practice, yes }: Props) {
   return (
     <div className="plan practice-yes">
       {practice.note !== null && !practice.refining && (
-        <p className="problem" role="alert">
-          {practice.note}
-        </p>
+        // The banner has no button of its own: Plan again stands under the tabs, and Refine and Ask for capstones on theirs.
+        <section className="goal-banner is-trouble" role="alert">
+          <p className="goal-banner-question">
+            <TriangleAlert {...ICON} size={15} className="banner-mark" />
+            {practice.note}
+          </p>
+        </section>
       )}
       {yes.toolsNote !== null && <p className="practice-yes-note">{yes.toolsNote}</p>}
-      <TabsBox tabs={tabs} shown={shown} onShow={show} label="Parts of the Practice plan" place={`practice-yes/${subject}`} />
+      <Refining value={practice.refining}>
+        <TabsBox tabs={tabs} shown={shown} onShow={show} label="Parts of the Practice plan" place={`practice-yes/${subject}`} />
+      </Refining>
       <div className="plan-end bottom-bar" data-design-rules>
         <footer className="plan-foot action-row">
           {waitingOnFiles && (
@@ -141,17 +167,22 @@ export function PracticeYes({ subject, practice, yes }: Props) {
               The course's files that hold problems are still being read.
             </p>
           )}
-          <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} disabled={practice.refining || waitingOnFiles} onClick={again}>
+          <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} disabled={practice.refining || waitingOnFiles} onClick={() => setAskingAgain(true)}>
             Plan again
           </WorkButton>
-          <WorkButton className="primary" working={approval.working || practice.refining} workingLabel={practice.refining ? "Refining…" : "Setting up Practice…"} tick={false} onClick={approve}>
+          <WorkButton className="primary" working={approval.working} workingLabel="Setting up Practice…" disabled={practice.refining || asking} tick={false} onClick={approve}>
             Yes, set up Practice
           </WorkButton>
           <HelpTip place="above-end" label="What happens after you confirm" tip="A skill opens for Practice when you have learned it. Matching skills can share their progress and upkeep." />
         </footer>
-        {planAgain.error !== null && <WorkError onRetry={again}>{planAgain.error}</WorkError>}
-        {approval.error !== null && <WorkError onRetry={approve}>{approval.error}</WorkError>}
+        {planAgain.error !== null && <WorkError>{planAgain.error}</WorkError>}
+        {approval.error !== null && <WorkError>{approval.error}</WorkError>}
       </div>
+      {askingAgain && (
+        <PlanAgainQuestion title="Plan Practice again?" onCancel={() => setAskingAgain(false)} onPlanAgain={again}>
+          This plan is lost. The changes you made stay where they still fit.
+        </PlanAgainQuestion>
+      )}
     </div>
   );
 }
@@ -168,9 +199,11 @@ function SkillTable({ subject, yes }: { subject: string; yes: PracticeYesView })
       <thead>
         <tr>
           <th scope="col" className="plan-col-name">
-            <button type="button" className="plan-all-chev" aria-expanded={expanded} aria-label={expanded ? "Collapse all sections" : "Expand all sections"} title={expanded ? "Collapse all" : "Expand all"} onClick={() => setFolds(collapsedIds, expanded)}>
-              <ChevronRight {...ICON} size={16} className="chev" />
-            </button>
+            {sections.length > 1 && (
+              <button type="button" className="plan-all-chev" aria-expanded={expanded} aria-label={expanded ? "Collapse all sections" : "Expand all sections"} title={expanded ? "Collapse all" : "Expand all"} onClick={() => setFolds(collapsedIds, expanded)}>
+                <ChevronRight {...ICON} size={16} className="chev" />
+              </button>
+            )}
             Section / Skill
           </th>
           <th scope="col" className="practice-col-way">
@@ -186,6 +219,7 @@ function SkillTable({ subject, yes }: { subject: string; yes: PracticeYesView })
 }
 
 function SkillSection({ subject, section, skills, presets }: { subject: string; section: string; skills: readonly SkillYesView[]; presets: PracticeYesView["presets"] }) {
+  const refining = useContext(Refining);
   const [collapsed, toggle] = useFold(pageKey(subject, "collapsed", section));
   return (
     <tbody>
@@ -210,7 +244,7 @@ function SkillSection({ subject, section, skills, presets }: { subject: string; 
               {s.edited && <RowState tone="changed">Changed</RowState>}
             </th>
             <td className="practice-way">
-              <select aria-label={`How ${s.title} is practised`} title={s.recipeText} value={s.presetId} onChange={(e) => void window.otto.setPracticeRecipe(subject, s.key, e.target.value)}>
+              <select disabled={refining} aria-label={`How ${s.title} is practised`} title={s.recipeText} value={s.presetId} onChange={(e) => void window.otto.setPracticeRecipe(subject, s.key, e.target.value)}>
                 <option value="planned">{s.planned}</option>
                 {s.presetId === "custom" && <option value="custom">Your choice</option>}
                 {presets.map((p) => (
@@ -233,6 +267,7 @@ const READ_WORDS: Record<SourceView["canRead"], string> = { yes: "Yes", no: "No"
 
 /** The practice sites and problem lists of the plan, the user's links among them: what each offers, and the box that leaves it out. */
 function SiteTable({ subject, sites }: { subject: string; sites: readonly SourceView[] }) {
+  const refining = useContext(Refining);
   return (
     <table className="plan-table practice-sites">
       <thead>
@@ -269,7 +304,7 @@ function SiteTable({ subject, sites }: { subject: string; sites: readonly Source
             <td className="practice-fact">{ACCOUNT_WORDS[s.account]}</td>
             <td className="practice-fact">{READ_WORDS[s.canRead]}</td>
             <td className="plan-tick">
-              <TickBox checked={s.ticked} label={`Use ${s.title}`} onChange={(checked) => void window.otto.setPracticeSourceTicked(subject, s.url, checked)} />
+              <TickBox disabled={refining} checked={s.ticked} label={`Use ${s.title}`} onChange={(checked) => void window.otto.setPracticeSourceTicked(subject, s.url, checked)} />
             </td>
           </tr>
         ))}
@@ -319,6 +354,7 @@ function FileTable({ subject, files }: { subject: string; files: readonly Practi
 }
 
 function FileRows({ subject, file }: { subject: string; file: PracticeFileView }) {
+  const refining = useContext(Refining);
   const [open, toggle] = useFold(pageKey(subject, "file", String(file.id)));
   // The read is handed to the main process and goes on in the background; the press and its failure are kept by the file (lasting.ts).
   const read = useWork(`read-again/${subject}/${file.id}`);
@@ -352,17 +388,17 @@ function FileRows({ subject, file }: { subject: string; file: PracticeFileView }
             </span>
           )}
           {file.status === "failed" && (
-            <>
+            <div className="practice-file-failure">
               <span>{file.note ?? "Reading this file did not work out."}</span>
               <WorkButton className="quiet small" working={read.working} workingLabel="Starting…" tick={false} onClick={again}>
                 Read again
               </WorkButton>
-              {read.error !== null && <WorkError onRetry={again}>{read.error}</WorkError>}
-            </>
+              {read.error !== null && <WorkError>{read.error}</WorkError>}
+            </div>
           )}
           {file.status === "read" && file.note !== null && <span>{file.note}</span>}
         </td>
-        <td className="plan-tick">{file.status === "read" && count > 0 && <TickBox checked={file.ticked} label={`Use the problems of ${file.name}`} onChange={(checked) => void window.otto.setPracticeFileTicked(subject, file.id, checked)} />}</td>
+        <td className="plan-tick">{file.status === "read" && count > 0 && <TickBox disabled={refining} checked={file.ticked} label={`Use the problems of ${file.name}`} onChange={(checked) => void window.otto.setPracticeFileTicked(subject, file.id, checked)} />}</td>
       </tr>
       {open &&
         file.problems.map((p) => (
@@ -384,21 +420,22 @@ function FileRows({ subject, file }: { subject: string; file: PracticeFileView }
 // ---- The capstones ------------------------------------------------------------------------------------
 
 /** The capstones the plan proposes, each with the box that keeps it; or, when the plan has none, the planner's reason and the button that asks for some. */
-function Capstones({ subject, practice, yes }: { subject: string; practice: SubjectPracticeView; yes: PracticeYesView }) {
-  // Ask for capstones is a call that goes on when the user leaves the page: the app keeps it, and why it failed, by the course (lasting.ts).
-  const ask = useWork(`capstones-ask/${subject}`);
-  const askForCapstones = (): void => void ask.run(() => window.otto.askForCapstones(subject));
+function Capstones({ subject, practice, yes, ask, onAsk, asking }: Props & { ask: ReturnType<typeof useWork>; onAsk: () => void; asking: boolean }) {
+  const askForCapstones = (): void => {
+    onAsk();
+    void ask.run(() => window.otto.askForCapstones(subject));
+  };
   if (yes.capstones.length === 0) {
     return (
       <div className="plan-form">
         <p className="setup-none">This course has no capstones. {yes.noCapstones}</p>
         <div className="button-row">
-          <WorkButton className="quiet" working={ask.working} workingLabel="Asking for capstones…" failed={ask.error !== null} disabled={practice.refining} onClick={askForCapstones}>
+          <WorkButton className="quiet" working={asking} workingLabel="Asking for capstones…" tick={false} disabled={practice.refining || filesBusy(practice)} onClick={askForCapstones}>
             Ask for capstones
           </WorkButton>
-          <HelpTip label="About: capstones" tip="A capstone is a whole problem that uses several skills at once. It opens once you have mastered every skill it needs." />
+          <FloatTip label="About: capstones" tip="A capstone is a whole problem that uses several skills at once. It opens once you have mastered every skill it needs." />
         </div>
-        {ask.error !== null && <WorkError onRetry={askForCapstones}>{ask.error}</WorkError>}
+        {ask.error !== null && <WorkError>{ask.error}</WorkError>}
       </div>
     );
   }
@@ -426,6 +463,7 @@ function Capstones({ subject, practice, yes }: { subject: string; practice: Subj
 }
 
 function CapstoneRow({ subject, capstone: c }: { subject: string; capstone: CapstoneYesView }) {
+  const refining = useContext(Refining);
   return (
     <tr className={`plan-pick-row${c.dropped ? " is-dropped" : ""}`}>
       <th scope="row" className="plan-name">
@@ -437,7 +475,7 @@ function CapstoneRow({ subject, capstone: c }: { subject: string; capstone: Caps
       <td className="plan-words-cell">{c.needs.join(", ")}</td>
       <td className="plan-words-cell">{c.way}</td>
       <td className="plan-tick">
-        <TickBox checked={!c.dropped} label={`Keep ${c.title}`} onChange={(checked) => void window.otto.setCapstoneDropped(subject, c.key, !checked)} />
+        <TickBox disabled={refining} checked={!c.dropped} label={`Keep ${c.title}`} onChange={(checked) => void window.otto.setCapstoneDropped(subject, c.key, !checked)} />
       </td>
     </tr>
   );

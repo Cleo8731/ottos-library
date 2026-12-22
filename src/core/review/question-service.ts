@@ -38,7 +38,7 @@ export async function writeAndKeepQuestion(
 ): Promise<WriteAndKeepResult> {
   const clock = deps.clock ?? systemClock;
   const input = gatherWriterInput(deps, noteId, extras);
-  if (input === null) return { ok: false, message: "The note could not be read, or it has no claims file yet." };
+  if (input === null) return { ok: false, message: "The note could not be read, or it is not ready to study yet." };
   const versions = noteVersions(deps.studyDir, [noteId, ...input.prerequisites.map((n) => n.id), ...input.linkedFull.map((n) => n.id)]);
   const result = await writeReviewQuestion({ ...deps.call, db: deps.db, clock }, input, sourceAccessFor(deps.studyDir, input), deps.figures);
   if (!result.ok) {

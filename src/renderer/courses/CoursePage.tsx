@@ -9,10 +9,12 @@ import type { SubjectToolsView } from "../../shared/finder.ts";
 import type { SubjectPracticeView } from "../../shared/practice.ts";
 import { useDestination } from "../banner-target.ts";
 import { MaterialsPage } from "../materials/MaterialsPage.tsx";
+import { PageMessage } from "../PageMessage.tsx";
 import { PracticeCard } from "../practice/PracticeCard.tsx";
 import { TimetablePage } from "../timetable/TimetablePage.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { WRITING_STAGES, type CoursePageKind } from "./course-needs.ts";
+import { FailedBox } from "./FailedBox.tsx";
 import { PlanYes } from "./PlanYes.tsx";
 import { RefineArea } from "./RefineArea.tsx";
 import { ToolsCard } from "./ToolsCard.tsx";
@@ -47,12 +49,15 @@ export function CoursePage({ course, what, tools, docker, practice, onDone }: Pr
     if (!shows) onDone();
   }, [shows, onDone]);
   if (!shows) return null;
+  const kind = pageKind(what, practice);
   return (
     <article ref={what === "materials" || what === "timetable" ? undefined : root} className={`lib-page-column course-page${keepsTabsInView(course, what, practice) ? " plan-page" : ""}${what === "materials" ? " materials-page" : ""}`} data-drop-course={course.code}>
-      <h1>{pageTitle(course, what, practice)}</h1>
+      <h1>
+        {kind}: <span className="title-of">{course.name}</span>
+      </h1>
       {what === "plan" && <PlanPage course={course} />}
       {what === "more" && course.more !== null && <MorePages course={course} more={course.more} />}
-      {what === "tools" && tools !== null && <ToolsCard tools={tools} docker={docker} />}
+      {what === "tools" && tools !== null && <ToolsCard tools={tools} docker={docker} page />}
       {what === "practice" && practice !== null && <PracticeCard practice={practice} />}
       {what === "refine" && <RefineArea subject={course.code} part="course" refine={course.refine} page />}
       {what === "materials" && <MaterialsPage subject={course.code} />}
@@ -71,18 +76,30 @@ function keepsTabsInView(course: SubjectCourse, what: CoursePageKind, practice: 
   return what === "materials" || what === "timetable" || waitsForYes(course, what, practice);
 }
 
-/**
- * The page's one title. A plan that waits for the user's yes, a course's Materials and its Timetable are named as what they are, with
- * the course's name in a lighter ink; every other page is named by its course.
- */
-function pageTitle(course: SubjectCourse, what: CoursePageKind, practice: SubjectPracticeView | null): ReactNode {
-  const kind = what === "materials" ? "Materials: " : what === "timetable" ? "Timetable: " : !waitsForYes(course, what, practice) ? null : what === "plan" ? "New course plan: " : what === "more" ? "New concepts: " : "New Practice plan: ";
-  if (kind === null) return course.name;
+/** What each page of a course is, at the front of its title; the course's name follows it in a lighter ink. */
+const PAGE_KINDS: Record<CoursePageKind, string> = {
+  plan: "New course plan",
+  more: "New concepts",
+  tools: "Checking code answers",
+  refine: "Refine the plan",
+  materials: "Materials",
+  timetable: "Timetable",
+  practice: "Practice",
+  writing: "Notes",
+};
+
+/** A page keeps its name while its work runs, waits or fails. Only a Practice plan that waits for the yes is called new. */
+function pageKind(what: CoursePageKind, practice: SubjectPracticeView | null): string {
+  return what === "practice" && practice?.stage === "ready" ? "New Practice plan" : PAGE_KINDS[what];
+}
+
+/** A line about work that runs, with the turning mark, as every page says it. */
+function Working({ children }: { children: ReactNode }) {
   return (
-    <>
-      {kind}
-      <span className="title-of">{course.name}</span>
-    </>
+    <p className="working learn-spinner" role="status">
+      <span className="spinner" aria-hidden="true" />
+      {children}
+    </p>
   );
 }
 
@@ -100,28 +117,27 @@ function PlanPage({ course }: { course: SubjectCourse }) {
   if (course.stage === "failed") {
     return (
       <>
-        <h2 className="course-page-what">Planning stopped</h2>
-        <p className="problem" data-destination="plan-failure">{course.note ?? "The plan did not work out."}</p>
-        <div className="button-row">
+        <FailedBox target="plan-failure" title="Planning stopped" reason={course.note}>
           <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} onClick={() => void planAgain.run(() => window.otto.planAgain(course.code))}>
             Plan again
           </WorkButton>
-        </div>
+        </FailedBox>
         {planAgain.error !== null && <WorkError>{planAgain.error}</WorkError>}
       </>
     );
   }
   return (
     <>
-      <h2 className="course-page-what">{course.stage === "queued" ? "Waiting to plan" : "Planning"}</h2>
-      <p className="working">
-        {course.stage === "queued" && course.note !== null
-          ? course.note
-          : course.mode === "course"
+      {course.stage === "queued" ? (
+        <p className="working">{course.note ?? "Waiting to be planned."}</p>
+      ) : (
+        <Working>
+          {course.mode === "course"
             ? "The app is reading your pages for the concepts they teach. This takes a few minutes."
             : "The app is planning this course. This takes a few minutes."}
-      </p>
-      {course.more !== null && <MorePages course={course} more={course.more} />}
+        </Working>
+      )}
+      {course.more !== null && <MorePages course={course} more={course.more} underPlan />}
     </>
   );
 }
@@ -129,63 +145,66 @@ function PlanPage({ course }: { course: SubjectCourse }) {
 /**
  * The pages the user added to an imported course later: planning them, their plan waiting
  * for a yes (shown like the course's own plan), or one plain line when they bring nothing new.
+ * On a page of its own the page's title names it. Under the course's plan (`underPlan`) it has a heading.
  */
 function MorePages({ course, more, underPlan = false }: { course: SubjectCourse; more: MoreCourse; underPlan?: boolean }) {
   const planAgain = useWork(`plan-more-again/${course.code}`);
-  const names = joinNames(more.pages);
-  const pages = more.pages.length === 0 ? "your new pages" : joinNames(more.pages.map((p) => `"${p}"`));
+  // A few pages are named. More than that would be a paragraph of names, and the course's Materials lists them all.
+  const pages = more.pages.length === 0 ? "your new pages" : more.pages.length > 3 ? `your ${more.pages.length} new pages` : joinNames(more.pages.map((p) => `"${p}"`));
   const waitsForYes = course.stage === "queued" || course.stage === "planning" || course.stage === "ready";
   // A plan for later concepts that a refine made (the user's words) is told apart from pages added by themselves.
   const refined = more.text !== "";
   if (more.stage === "nothing") {
+    const answer = refined ? "This course already covers the concepts you requested." : `This course already covers the concepts in ${pages}.`;
+    const sources = more.pages.length > 0 ? "Your files remain available as sources." : null;
+    const done = <button type="button" className="quiet" onClick={() => void window.otto.dismissMore(course.code)}>Got it</button>;
+    if (!waitsForYes) {
+      return (
+        <PageMessage title={answer}>
+          {sources && <p>{sources}</p>}
+          <p className="button-row">{done}</p>
+        </PageMessage>
+      );
+    }
     return (
-      <div className="more more-nothing" role="status">
-        <p>
-          {refined
-            ? `Your refine brings nothing new to ${course.name}: the course already has what it asks for. ${more.pages.length === 0 ? "" : "Your files stay as sources that notes read."}`
-            : `${pages} bring nothing new to ${course.name}: the course already has what they teach. They stay as sources that notes read.`}
-        </p>
-        <button type="button" className="quiet small" onClick={() => void window.otto.dismissMore(course.code)}>
-          Got it
-        </button>
+      <div className="more more-nothing" role="status" data-destination="proposal">
+        <p>{answer} {sources}</p>
+        {done}
       </div>
     );
   }
   if (more.stage === "ready") {
+    // On its own page the plan must be the direct child that fits the available height under the title.
+    const proposal = <PlanYes subject={course.code} plan={more} part="more" keepAhead={course.keepAhead} />;
+    if (!underPlan) return proposal;
     return (
       <div className="more more-ready">
-        {/* On its own page the title names it; under the course's plan it needs a heading of its own. */}
-        {underPlan && <h2 className="course-page-what">New concepts</h2>}
-        <PlanYes subject={course.code} plan={more} part="more" keepAhead={course.keepAhead} />
+        <h2 className="course-page-what">New concepts</h2>
+        {proposal}
       </div>
     );
   }
   return (
     <div className="more">
-      <h2 className="course-page-what">{refined ? "Your refine" : `New pages: ${names === "" ? "waiting" : names}`}</h2>
+      {underPlan && <h2 className="course-page-what">New concepts</h2>}
       {more.stage === "failed" ? (
         <>
-          <p className="problem" data-destination="plan-failure">{more.note ?? (refined ? "The refine could not be planned." : "The new pages could not be planned.")}</p>
-          <div className="button-row">
-            <WorkButton className="quiet small" working={planAgain.working} workingLabel="Planning again…" tick={false} onClick={() => void planAgain.run(() => window.otto.planAgain(course.code, "more"))}>
+          <FailedBox target="plan-failure" title={refined ? "New concepts could not be planned" : `${pages.charAt(0).toUpperCase()}${pages.slice(1)} could not be planned`} reason={more.note}>
+            <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} onClick={() => void planAgain.run(() => window.otto.planAgain(course.code, "more"))}>
               Plan again
             </WorkButton>
-            <button type="button" className="quiet small" disabled={planAgain.working} onClick={() => void window.otto.dismissMore(course.code)}>
+            <button type="button" className="quiet" disabled={planAgain.working} onClick={() => void window.otto.dismissMore(course.code)}>
               {refined ? "Dismiss" : "Leave them as sources"}
             </button>
-          </div>
+          </FailedBox>
           {planAgain.error !== null && <WorkError>{planAgain.error}</WorkError>}
         </>
+      ) : waitsForYes ? (
+        <p className="working">The app looks for new concepts in {pages} once you confirm the course plan.</p>
+      ) : more.stage === "queued" ? (
+        <p className="working">{more.note ?? "Waiting to be planned."}</p>
       ) : (
-        <p className="working">
-          {waitsForYes
-            ? "These pages are kept as sources. The app looks for their new concepts once you confirm the course plan."
-            : more.stage === "queued" && more.note !== null
-              ? more.note
-              : refined
-                ? "The app is planning the new concepts your words and files call for. Notes already written stay as they are. The new concepts appear here for you to confirm."
-                : "The app is reading these pages for concepts the course does not have yet. They appear here for you to confirm."}
-        </p>
+        <Working>{refined ? "The app is planning the new concepts." : `The app is reading ${pages} for concepts the course does not have yet.`} This takes a few minutes.</Working>
       )}
     </div>
   );

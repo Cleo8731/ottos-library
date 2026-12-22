@@ -26,6 +26,7 @@ import { keepText, type NewKeptFigure } from "../src/core/figures/kept.ts";
 import { exampleLines, type Lesson } from "../src/shared/lesson.ts";
 import { NoteStore } from "../src/core/notes/store.ts";
 import { lessonContextFor, readyNotes } from "../src/core/review/note-context.ts";
+import type { TimeFactors } from "../src/core/review/timing.ts";
 import { noteHash } from "../src/core/teach/claims-io.ts";
 import { buildLesson, type TeacherLesson } from "../src/core/teach/lesson-shape.ts";
 import type { Note } from "../src/shared/notes.ts";
@@ -450,7 +451,7 @@ function learnDeeper(): void {
   db.close();
 }
 
-/** Removes the written questions of the Review day, so the app has to write them (Getting your questions ready) when Review opens. */
+/** Removes the written questions of the Review day, so the app has to write them when Review opens. */
 function reviewUnwritten(): void {
   const db = openDummy();
   db.exec("DELETE FROM review_questions WHERE state = 'ready'");
@@ -1060,7 +1061,7 @@ function statsHistory(): void {
     if (random() < 0.4) addTime.run(day, "reading", Math.round(scale * 400 + random() * 800));
   }
   const answer = db.prepare(
-    "INSERT INTO review_answers (note_id, study_day, shown_at, submitted_at, planned_minutes, time_factors, outcome, predicted_recall) VALUES (?, ?, ?, ?, 1, '{}', ?, ?)",
+    "INSERT INTO review_answers (note_id, study_day, shown_at, submitted_at, planned_minutes, time_factors, outcome, predicted_recall) VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
   );
   const started = (db.prepare("SELECT note_id FROM concept_starts ORDER BY note_id LIMIT 4").all() as { note_id: string }[]).map((r) => r.note_id);
   const histories: { start: number; answers: [number, "pass" | "miss"][] }[] = [
@@ -1073,7 +1074,9 @@ function statsHistory(): void {
     const h = histories[i];
     if (h === undefined) return;
     db.prepare("UPDATE concept_starts SET study_day = ?, started_at = ? WHERE note_id = ?").run(addDays(today, -h.start), at(h.start), noteId);
-    for (const [ago, outcome] of h.answers) answer.run(noteId, addDays(today, -ago), at(ago), at(ago), outcome, 0.7 + random() * 0.25);
+    // What each question's time depends on, as the app keeps it with every answer. Later plans read it.
+    const factors: TimeFactors = { words: 40, format: "pick", subject: noteId.replace(/-\d+$/, ""), level: "Understand" };
+    for (const [ago, outcome] of h.answers) answer.run(noteId, addDays(today, -ago), at(ago), at(ago), JSON.stringify(factors), outcome, 0.7 + random() * 0.25);
   });
   // The app keeps the recall it predicted with every answer; the earlier seeds' answers have none, so Expected would show nothing.
   for (const { id } of db.prepare("SELECT id FROM review_answers WHERE predicted_recall IS NULL AND outcome IN ('pass', 'miss', 'idk')").all() as { id: number }[]) {

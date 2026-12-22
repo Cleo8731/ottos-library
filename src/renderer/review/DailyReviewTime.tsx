@@ -61,13 +61,15 @@ export function oneNumber(days: readonly number[] | null): number | null {
 
 /** True for what the box takes: a whole number of minutes, up to four digits. */
 const validMinutes = (t: string): boolean => /^\d{1,4}$/.test(t.trim());
+export const reviewMinutesProblem = (text: string): string | null =>
+  validMinutes(text) && Number(text) <= 1440 ? null : "Minutes are a whole number from 0 to 1,440.";
 
 /** The number box with "min" after it. `onValid` is told each whole number typed, and null for anything else. The caller draws its label, for the given id. */
 export function MinutesInput({ id, saved, onValid, autoFocus = false, firstReview = false, children }: {
   id: string; saved: number | null; onValid: (minutes: number | null) => void; autoFocus?: boolean; firstReview?: boolean; children?: ReactNode;
 }) {
   const [text, setText] = useState(saved === null ? "" : String(saved));
-  const valid = (value: string) => validMinutes(value) && (!firstReview || Number(value) <= 1440);
+  const valid = (value: string) => firstReview ? reviewMinutesProblem(value) === null : validMinutes(value);
   const bad = text !== "" && !valid(text);
   // A save that comes back while the box is not being typed in shows the saved number.
   useEffect(() => {
@@ -99,7 +101,7 @@ export function MinutesInput({ id, saved, onValid, autoFocus = false, firstRevie
       />
       <span className="muted">min</span>
       {children}
-      {firstReview && bad && <p className="problem" role="alert">Minutes are a whole number from 0 to 1,440.</p>}
+      {firstReview && bad && <p className="problem" role="alert">{reviewMinutesProblem(text)}</p>}
     </div>
   );
 }
@@ -114,7 +116,7 @@ export function ReviewSettings() {
   const [text, setText] = useDraft("review/minutes", savedText, {
     name: "Daily review time",
     same: (a, b) => a.trim() === b.trim() || (validMinutes(a) && validMinutes(b) && Number(a) === Number(b)),
-    invalid: (t) => (validMinutes(t) ? null : "Enter a whole number of minutes."),
+    invalid: reviewMinutesProblem,
     save: async (t) => {
       const refused = await daily.save(Number(t));
       if (refused === null) window.dispatchEvent(new Event(REVIEW_MINUTES_SAVED));
@@ -123,7 +125,7 @@ export function ReviewSettings() {
   });
   if (!daily.loaded) return null;
   // An empty box is a problem only once the user has typed in it; before any minutes are set it is how the box starts.
-  const bad = text !== savedText && !validMinutes(text);
+  const problem = text === savedText ? null : reviewMinutesProblem(text);
   return (
     <section className="settings-window-section" aria-label="Daily review time">
       <div className="daily-review-time">
@@ -134,12 +136,12 @@ export function ReviewSettings() {
           <HelpTip label="About: Daily review time" tip={DAILY_REVIEW_ABOUT} />
         </span>
         <div className="minutes-input">
-          <input id="review-minutes" type="number" min={0} step={1} inputMode="numeric" value={text} placeholder="Minutes" aria-invalid={bad} onChange={(e) => setText(e.target.value)} />
+          <input id="review-minutes" type="number" min={0} step={1} inputMode="numeric" value={text} placeholder="Minutes" aria-invalid={problem !== null} onChange={(e) => setText(e.target.value)} />
           <span className="muted">min</span>
         </div>
-        {bad && (
+        {problem !== null && (
           <p className="problem" role="alert">
-            Enter a whole number of minutes.
+            {problem}
           </p>
         )}
       </div>

@@ -5,17 +5,18 @@
 // header says so, so that is seen without opening it. Before the yes the planner may change anything in
 // the plan; after the course's yes it can only add new concepts, which come back for a yes of their
 // own. The same area serves the course's plan and the plan for later concepts (`part`), and, in words only, a subject's practice plan.
-// On a page of its own (Refine the plan, from a course's three dots) it is what the user came for, so it is drawn open under a heading.
+// On a page of its own (Refine the plan, from a course's three dots) it is what the user came for: the page's title names it, so it is drawn open with no heading.
 // On a plan's yes page it is one of the page's tabs, which names it, so it is drawn open with no heading.
 import type { PlanPart, RefineFile, RefineView } from "../../shared/courses.ts";
 import type { RefinePlanResult } from "../../shared/librarian-api.ts";
 import { isUnfinished } from "../../shared/inbox.ts";
 import { REFINE_MAX } from "../../shared/input-caps.ts";
 import { Fold, setFolds } from "../Fold.tsx";
-import { HelpTip } from "../HelpTip.tsx";
+import { FloatTip } from "../HoverNote.tsx";
 import { useInbox } from "../inbox/useInbox.ts";
 import { useLasting } from "../lasting.ts";
 import { useCourseLink } from "./course-links.ts";
+import { FailedBox } from "./FailedBox.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 
 interface Props {
@@ -24,7 +25,7 @@ interface Props {
   refine: RefineView;
   /** The practice plan's refine: words only, no files, sent through this function. */
   practice?: { send: (text: string) => Promise<RefinePlanResult>; help: string; placeholder: string };
-  /** The area is a page's own part: open, under a heading, with nothing to fold. */
+  /** The area is the whole of a page: open, with no heading, since the page's title names it. */
   page?: boolean;
   /** The area is a tab of the plan's yes page: open, with no heading, since the tab names it. */
   tab?: boolean;
@@ -49,7 +50,7 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
     practice !== undefined
       ? practice.help
       : refine.addsOnly
-        ? "Notes already written stay as they are. A refine can only add new concepts, which come back for you to confirm."
+        ? "The course keeps its existing concepts and notes. You’ll see the new concepts for confirmation."
         : "The app reworks the plan with your words and the files you tick, keeps the changes you made, and marks what it changed. Nothing is written until you confirm.";
   const refining = sending.working || refine.stage === "refining";
 
@@ -57,7 +58,7 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
     void sending.run(async () => {
       const result = practice === undefined ? await window.otto.refinePlan(subject, part, text) : await practice.send(text);
       if (result.ok) {
-        setText("");
+        setText((current) => current === text ? "" : current);
         setFolds([foldId], false);
       }
       return result;
@@ -68,29 +69,27 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
     refine.stage === "refining" ? (
       <p className="refine-status" role="status">
         {refine.note !== null && `${refine.note} `}
-        {page ? "The new concepts come back for you to confirm." : tab ? "The proposal stays as it was until the refine is done." : "The plan above is the one from before."}
+        {page ? "You’ll see the new concepts for confirmation." : "The current plan stays in place while the changes are prepared."}
       </p>
     ) : refine.stage === "failed" ? (
-      <p className="refine-status refine-status-failed" data-destination="refine">
-        <WorkError>{refine.note ?? "The refine did not work out."}</WorkError>
-        <span className="refine-status-actions">
-          <WorkButton className="quiet small" working={retry.working} workingLabel="Refining again…" tick={false} onClick={() => void retry.run(() => window.otto.retryRefine(subject, part))}>
-            Try again
-          </WorkButton>
-          <button type="button" className="quiet small" onClick={() => void window.otto.dismissRefine(subject, part)}>
-            Dismiss
-          </button>
-        </span>
-      </p>
+      <FailedBox target="refine" title="Refine failed" reason={refine.note}>
+        <WorkButton className="quiet" working={retry.working} workingLabel="Refining again…" tick={false} onClick={() => void retry.run(() => window.otto.retryRefine(subject, part))}>
+          Try again
+        </WorkButton>
+        <button type="button" className="quiet" disabled={retry.working} onClick={() => void window.otto.dismissRefine(subject, part)}>
+          Dismiss
+        </button>
+        {retry.error !== null && <WorkError>{retry.error}</WorkError>}
+      </FailedBox>
     ) : null;
 
   const body = (
     <div className="refine-body">
-      <p className="refine-ask" data-destination="refine">
+      <p className="refine-ask">
         <label className="field-label" htmlFor={`refine-text-${subject}-${part}`}>
-          What should change?
+          {refine.addsOnly ? "Which concepts should be added?" : "What should change?"}
         </label>
-        <HelpTip label="About: Refine the plan" tip={tip} />
+        <FloatTip label="About: Refine the plan" tip={tip} />
       </p>
       <textarea
         id={`refine-text-${subject}-${part}`}
@@ -98,16 +97,15 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
         maxLength={REFINE_MAX}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder={practice === undefined ? "For example: go deeper on consistency, or use these pages to fill gaps" : practice.placeholder}
+        placeholder={practice?.placeholder ?? (refine.addsOnly ? "For example: add a section on probability" : "For example: go deeper on consistency, or use these pages to fill gaps")}
       />
       {practice === undefined && <RefineFiles subject={subject} files={refine.files} />}
-      <div className="refine-foot button-row">
-        <WorkButton className="primary" working={refining} workingLabel="Refining the plan…" failed={problem !== null || refine.stage === "failed"} disabled={nothing || why !== null} onClick={send}>
+      <div className={page ? "refine-foot action-row" : "refine-foot button-row"}>
+        {page && !refining && why && <p className="gate row-start" role="status">{why}</p>}
+        <WorkButton className={tab ? "quiet" : "primary"} working={refining} workingLabel="Refining the plan…" failed={problem !== null || refine.stage === "failed"} disabled={nothing || why !== null} onClick={send}>
           Refine
         </WorkButton>
-        <p className="gate" role="status">
-          {refining ? "" : (why ?? "")}
-        </p>
+        {!page && !refining && why && <p className="gate" role="status">{why}</p>}
       </div>
       {problem !== null && <WorkError onRetry={send}>{problem}</WorkError>}
     </div>
@@ -125,7 +123,6 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
   if (page) {
     return (
       <section className="refine-area">
-        <h2 className="course-page-what">Refine the plan</h2>
         {status}
         {body}
       </section>
@@ -161,7 +158,7 @@ function RefineFiles({ subject, files }: { subject: string; files: readonly Refi
     <div className="refine-files">
       <p className="refine-ask">
         <span className="field-label">Files to read</span>
-        <HelpTip label="About: Files to read" tip="The files of this course that no plan has read yet. This refine reads the ones you tick. A file marked Extra reading never decides what the course contains." />
+        <FloatTip label="About: Files to read" tip="These files haven’t been used in a plan yet. Extra reading can fill gaps without changing which concepts the course covers." />
         <button type="button" className="quiet small" onClick={() => open("materials", "files")}>
           Add files
         </button>

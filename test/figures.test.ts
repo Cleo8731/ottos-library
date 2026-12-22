@@ -459,7 +459,7 @@ test("a figure that misses a file gets the package that holds it, and is compile
 
 test("figure drawing is a job of its own, with its own row in Settings", () => {
   assert.equal(FIGURE_JOB, "figure_writer");
-  assert.deepEqual(JOBS.figure_writer, { model: "claude-opus-5-5", effort: "high", timeoutMs: 1_200_000 });
+  assert.deepEqual(JOBS.figure_writer, { model: "claude-opus-5-5", effort: "high", timeoutMs: 3_600_000 });
   assert.ok(SETTINGS_JOBS.includes("figure_writer"));
   assert.equal(JOB_INFO.figure_writer.label, "Figure drawing");
 });

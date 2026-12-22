@@ -79,7 +79,7 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
     if (requests.length > 0) {
       add(yes, "yes", "tools", "libraries", requests.length === 1 ? "Please confirm a library" : `Please confirm ${requests.length} libraries`, joined(requests.map((r) => r.name)));
     }
-    if (tools.stage === "failed") add(trouble, "trouble", "tools", "tools", "The tool finder did not work out.", tools.note ?? "", "tools");
+    if (tools.stage === "failed") add(trouble, "trouble", "tools", "tools", "Checking tools could not be found", tools.note ?? "", "tools");
   }
   if (writing && practice?.stage === "ready") add(yes, "yes", "practice", "skills", "Please confirm the Practice plan", "How each skill of this course is practised");
   // What the course's files wait for is answered on its Materials.
@@ -95,11 +95,12 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
   if (files.sortProblem !== null) add(trouble, "trouble", "materials", "sort", "Files could not be sorted", files.sortProblem, "sort");
   if (files.failedFiles > 0) add(trouble, "trouble", "materials", "intake", intakeText(files.failedFiles), "", "intake", files.retryableFiles);
   if (files.failedReads > 0) add(trouble, "trouble", "materials", "read", readText(files.failedReads), "", "read", files.failedReads);
-  if (course.more?.stage === "failed") add(trouble, "trouble", "more", "plan-failure", "New pages could not be planned", course.more.note ?? "", "more");
+  if (course.more?.stage === "failed") add(trouble, "trouble", "more", "plan-failure", course.more.text ? "New concepts could not be planned" : "New pages could not be planned", course.more.note ?? "", "more");
   if (course.refine?.stage === "failed") add(trouble, "trouble", writing ? "refine" : "plan", "refine", "Refine failed", course.refine.note ?? "", "refine");
   if (course.more?.refine?.stage === "failed") add(trouble, "trouble", "more", "refine", "Refine failed", course.more.refine.note ?? "", "refine-more");
   if (writing && practice?.stage === "failed") add(trouble, "trouble", "practice", "practice", "Practice plan did not work out", practice.note ?? "", "practice");
-  // An offer starts something, so it is named for what it starts.
+  // A completed request has a result to read and dismiss, without a new decision on Home.
+  if (writing && course.more?.stage === "nothing") add(offers, "offer", "more", "proposal", "No new concepts");
   if (writing && tools?.stage === "offer") add(offers, "offer", "tools", "tools", "Look for checking tools", "They check answers that are code");
   if (writing && practice?.stage === "offer") add(offers, "offer", "practice", "practice", "Set up Practice", "The app plans how this course is practised");
   if (files.sortProblem === null && files.unsorted > 0) add(offers, "offer", "materials", "sort", `Sort ${count(files.unsorted, "file", "files")}`, "The app says what each file is and what it may be used for");

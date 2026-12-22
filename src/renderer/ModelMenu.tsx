@@ -37,6 +37,7 @@ export function ModelMenu({ job, lead, note, align = "right", drop = "down" }: P
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
+  const setting = state?.jobs.find((j) => j.job === job);
 
   // The model the job is on is in view when the panel opens, wherever it stands in the list. Only the list scrolls, never the page.
   useEffect(() => {
@@ -44,12 +45,15 @@ export function ModelMenu({ job, lead, note, align = "right", drop = "down" }: P
     const row = scroller?.querySelector("input:checked")?.closest("label");
     if (!open || scroller == null || !(row instanceof HTMLElement)) return;
     const top = row.offsetTop - scroller.offsetTop;
-    if (top + row.offsetHeight > scroller.clientHeight) scroller.scrollTop = top - (scroller.clientHeight - row.offsetHeight) / 2;
-  }, [open]);
+    if (top < scroller.scrollTop || top + row.offsetHeight > scroller.scrollTop + scroller.clientHeight) {
+      scroller.scrollTop = top - (scroller.clientHeight - row.offsetHeight) / 2;
+    }
+  }, [open, setting?.model, state?.models]);
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent): void => {
+    // Scrolling the choices leaves the panel open. Scrolling the page moves its anchor away.
+    const outside = (e: Event): void => {
       if (!box.current?.contains(e.target as Node)) setOpen(false);
     };
     // Escape closes it wherever the focus is, and gives the focus back to the button.
@@ -58,7 +62,9 @@ export function ModelMenu({ job, lead, note, align = "right", drop = "down" }: P
       setOpen(false);
       button.current?.focus();
     };
-    document.addEventListener("mousedown", onDown);
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("scroll", outside, true);
     document.addEventListener("keydown", onKey);
     // Each provider says which models this sign-in offers only when asked, and asking starts its tool, so all three are asked when the
     // panel opens; the list is read again once each has answered.
@@ -75,12 +81,13 @@ export function ModelMenu({ job, lead, note, align = "right", drop = "down" }: P
     }
     return () => {
       current = false;
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("scroll", outside, true);
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
 
-  const setting = state?.jobs.find((j) => j.job === job);
   if (state === null || setting === undefined) return null;
   const models = state.models;
   const offered = models.some((m) => m.id === setting.model);

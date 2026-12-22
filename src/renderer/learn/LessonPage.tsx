@@ -281,7 +281,6 @@ export function LessonPage({ lessonId, lesson, byline, depth, initialAnswers, on
         onAnswer={answer}
         end={
           <div className="lesson-finish">
-            <p>That is the end of the lesson.</p>
             <div className="action-row">
               <button type="button" className="lesson-button primary" disabled={finishing} onClick={onFinish}>
                 {finishing ? "Finishing…" : "Finish the lesson"}

@@ -9,7 +9,7 @@
 //    "Paste code here if prompted >", and reads lines from its input: a line with the code the page shows ends the wait the same way;
 //  - with no terminal it does not give up when its input closes, so the input stays open here only to pass on a pasted code;
 //  - it prints "Login successful." and exits 0, or prints "Couldn't log in: ..." and exits 1.
-import type { SignInView } from "../../shared/sign-in.ts";
+import { SIGN_IN_CANCELLED, type SignInView } from "../../shared/sign-in.ts";
 import { lastOutputLine, quoteLine, stripEscapes, type ProcessStarter } from "../process.ts";
 import { cleanEnv } from "./env.ts";
 import { checkSignIn, claudeProgram, type SignInStatus } from "./sign-in.ts";
@@ -134,7 +134,7 @@ export class SignInService {
       const result = await this.look();
       let notice: { ok: boolean; text: string };
       if (result.signedIn) notice = { ok: true, text: "Signed in to Claude." };
-      else if (this.cancelled) notice = { ok: false, text: "Sign-in cancelled." };
+      else if (this.cancelled) notice = { ok: false, text: SIGN_IN_CANCELLED };
       else if (timedOut) notice = { ok: false, text: `The sign-in took longer than ${Math.round(this.timeoutMs / 60_000)} minutes, so the app stopped it.` };
       else if (exit.startError !== undefined) notice = { ok: false, text: "The app could not start Claude's sign-in." };
       else if (exit.code === 0) notice = { ok: false, text: result.reason };

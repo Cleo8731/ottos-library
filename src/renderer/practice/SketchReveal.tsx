@@ -3,6 +3,7 @@
 // verdict that counts is typed work or a photo, which this screen cannot give once the reference has been seen.
 import { useState, type ReactElement } from "react";
 import type { Reveal } from "../../shared/practice-item.ts";
+import { WorkError } from "../WorkButton.tsx";
 import { InBottomBar } from "../BottomBar.tsx";
 import { Byline } from "../Byline.tsx";
 import { LessonMarkdown } from "../learn/LessonMarkdown.tsx";
@@ -52,12 +53,12 @@ export function SketchReveal({ itemId, reveal, initial, onFinished }: Props): Re
         </FiguresOf>
       </div>
       <h3>Which points did your work have?</h3>
-      <p className="muted">Your ticks pick your next item and count for nothing.</p>
+      <p className="muted">Your ticks choose your next problem. They do not count as a pass or a miss.</p>
       <ul className="item-ticks">
         {reveal.keyPoints.map((point, i) => (
           <li key={i}>
             <label>
-              <input type="checkbox" checked={ticked.has(i)} onChange={() => toggle(i)} />
+              <input type="checkbox" disabled={busy} checked={ticked.has(i)} onChange={() => toggle(i)} />
               <span>{point}</span>
             </label>
           </li>
@@ -66,15 +67,11 @@ export function SketchReveal({ itemId, reveal, initial, onFinished }: Props): Re
       <p className="item-tick-count muted" role="status">
         {ticked.size} of {reveal.keyPoints.length} key points ticked
       </p>
-      {problem !== null && (
-        <p className="practice-problem" role="alert">
-          {problem}
-        </p>
-      )}
       <InBottomBar>
         <button type="button" className="primary" disabled={busy} onClick={() => void finish()}>
           {busy ? "Saving…" : "Finish"}
         </button>
+        {problem !== null && <WorkError>{problem}</WorkError>}
       </InBottomBar>
     </KeptScroll>
   );

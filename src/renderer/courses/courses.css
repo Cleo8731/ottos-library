@@ -2,6 +2,10 @@
    and the parts of its settings (the writing progress, the sections studied before). Tokens come from styles.css. */
 
 /* A page of one course: the words of work in hand, and of a plan that stopped. */
+.course-page > h1 {
+  overflow-wrap: anywhere;
+}
+
 .course-page .working {
   margin: 0;
   color: var(--ink-2);
@@ -43,23 +47,19 @@
   font-weight: 600;
 }
 
+/* The bar reaches a pixel past the page's edge: at a height that is no whole number of pixels, what scrolls under it would show below it. */
 .add-course-foot {
-  gap: 8px 12px;
-  margin-top: 20px;
+  --bar-fade: 0px;
+  bottom: -1px;
+  margin-top: var(--s5);
+  padding-block: var(--s3) calc(var(--s3) + 1px);
 }
 
 .add-course-foot .gate {
   flex: 1 1 240px;
   margin: 0;
-  color: var(--ink-2);
+  overflow-wrap: anywhere;
   font-size: var(--fs-2);
-}
-
-/* A passage the planner was unsure about: a source's own words, in the reading face. */
-.unsure-quote {
-  font-family: var(--read-font);
-  font-size: var(--read-size);
-  font-style: italic;
 }
 
 /* A recommended addition: a tick box in front of its title, quieter until it is ticked. */
@@ -170,34 +170,41 @@
   gap: 8px 14px;
 }
 
+.refine-file-list {
+  list-style: none;
+  margin: var(--s2) 0 0;
+  padding: 0;
+}
+
+.refine-file-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding-block: var(--s2);
+  overflow-wrap: anywhere;
+}
+
+.refine-file-list li + li {
+  border-top: 1px solid var(--hair);
+}
+
 .refine-foot .gate {
   flex: 1 1 220px;
   min-height: 1.45em;
   color: var(--ink-2);
 }
 
-/* The refine's working line, or its failure, stands under the Refine header: it is seen with the area closed and moves nothing above it. */
+/* The refine's working line stands under the Refine header: it is seen with the area closed and moves nothing above it. */
 .refine-status {
   margin: 4px 0 0;
   color: var(--ink-2);
   font-size: var(--fs-2);
 }
 
-.refine-status-failed {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) var(--s3);
-  color: var(--ink);
-}
-
-.refine-status-failed .work-error {
-  margin: 0;
-}
-
-.refine-status-actions {
-  display: inline-flex;
-  gap: var(--s2);
+/* A refine that failed: the box of every failure on a course's page, over the form. */
+.refine-area > .failed {
+  margin: 0 0 var(--s4);
 }
 
 /* After a refine of a Practice plan: a full, quiet frame, with the planner's one line. */
@@ -295,7 +302,7 @@
   margin: 0;
 }
 
-.write-more > .muted {
+.write-more > :is(.muted, .settings-problem) {
   margin-top: 8px;
   font-size: var(--fs-2);
 }
@@ -329,7 +336,7 @@
 
 /* Why the notes waiting are not being written: the same warning colour as the pause line above the courses. */
 .held {
-  margin: 6px 0 0;
+  margin: var(--s3) 0 0;
   padding: 8px 12px;
   border-radius: var(--r-small);
   background: color-mix(in srgb, var(--warn) 10%, transparent);
@@ -352,6 +359,11 @@
 
 .failed p {
   margin: 0 0 6px;
+}
+
+/* The buttons stand clear of the reason, as in the box of a note that could not be written, on the note's own page (library.css). */
+.failed > .button-row {
+  margin-top: 12px;
 }
 
 /* The banner that retries every failed note stands in the same column as the failed notes, with the same space above it. */
@@ -386,6 +398,25 @@
 .tools-what {
   max-width: var(--read-measure);
   color: var(--ink-2);
+}
+
+/* The ask that covers several library requests stands apart from the box above it, as each request does. */
+.tools > .goal-banner {
+  margin-top: 10px;
+}
+
+/* What holds a download up, with the way to Settings at the line's right end. */
+.tools-docker {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  margin-top: 6px;
+}
+
+.tools-docker > :is(p, .problem) {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
 }
 
 .tools-yes,
@@ -443,8 +474,8 @@
   margin-top: 12px;
 }
 
-.tools-again {
-  margin: 8px 0 0;
+.tools > .tools-again {
+  margin-top: var(--s3);
 }
 
 /* The heading with its "?" beside it. */
@@ -465,12 +496,63 @@
   font-size: var(--fs-2);
 }
 
-/* ---- Studied before (M27): the plan's yes page's table (plan-yes.css) in a course's settings, in a box of its own as Settings >
-   Models has. The window's body is what scrolls, so the table's head and the row of the section the user is in stay at its top
-   edge, going up into the body's margin, and no row scrolls through that margin above the head. ---- */
+/* Library settings keep the tabs and course picker above the one scrolling area. */
+.settings-window-body:has(> #library-settings-panel),
+#library-settings-panel,
+.course-settings {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.settings-window-body:has(> #library-settings-panel) {
+  padding: 0;
+  overflow: clip;
+}
+
+.settings-window-body:has(> #library-settings-panel) > .settings-tabs {
+  flex: none;
+  margin: var(--s2) var(--s4) 0;
+}
+
+/* Why a field's value cannot be used, or a change was refused: under the field, in the ink of every failure. */
+.course-settings .settings-problem {
+  color: var(--bad);
+  font-size: var(--fs-2);
+}
+
+#library-settings-panel > .muted,
+.course-settings > :is(.course-pick, .course-pick-one) {
+  flex: none;
+  margin: var(--s3) var(--s4);
+}
+
+.course-settings .course-pick-one {
+  overflow-wrap: anywhere;
+}
+
+.course-settings .course-pick > span {
+  flex: none;
+}
+
+.course-settings .course-pick select {
+  text-overflow: ellipsis;
+}
+
+.library-settings-scroll {
+  min-height: 0;
+  padding: 0 var(--s4) var(--s4);
+  overflow-y: auto;
+}
+
+#library-settings-panel > .library-settings-scroll > :first-child {
+  margin-top: var(--s4);
+}
+
+/* The Concepts table keeps the same column and section heads as the proposal. */
 
 .studied-box {
-  --plan-bar-h: calc(1px - var(--s4));
+  --plan-bar-h: 1px;
   margin-top: var(--s2);
   overflow: clip;
   border: 1px solid var(--edge);
@@ -478,10 +560,20 @@
   background: var(--pop);
 }
 
+/* Here the depth is text. Leave space for long section names instead of a menu. */
+.studied-box .plan-table .plan-col-depth {
+  min-width: 0;
+}
+
+.studied-box .plan-table :is(.plan-col-depth, .plan-col-tick, .plan-depth, .plan-tick) {
+  padding-inline: var(--s2);
+}
+
 /* The window comes to rest on whole rows of the table, by snapping to the marks whole-rows.ts places in it, and it ends on a whole
    row: the room after the last card grows by the pixels that take (--rows-end). */
-.settings-window-body:has(.studied-box) {
+.library-settings-scroll:has(.studied-box) {
   position: relative;
+  scroll-padding-top: 88px;
   padding-bottom: calc(var(--s4) + var(--rows-end, 0px));
   scroll-snap-type: y proximity;
 }

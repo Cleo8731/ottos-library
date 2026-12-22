@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { drawnGraphOf } from "../src/renderer/library/graph/derive.ts";
 import { junctionId, layOut, seedPlaces } from "../src/renderer/library/graph/layout.ts";
-import { arrowGeometry, fitTransform, keepInView, labelOf, pickNearest, wrapLabel } from "../src/renderer/library/graph/graph-canvas.ts";
+import { arrowGeometry, atSize, fitTransform, keepInView, labelOf, pickNearest, wrapLabel } from "../src/renderer/library/graph/graph-canvas.ts";
 import { dotColor, mixHex, type GraphPalette } from "../src/renderer/library/graph/colors.ts";
 import { labelsFor } from "../src/renderer/library/graph/graph-text.ts";
 import type { NoteGraph } from "../src/shared/notes.ts";
@@ -105,6 +105,22 @@ test("the canvas helpers: picking, arrows, framing, labels", () => {
   assert.deepEqual(labelOf(width, "Binary search takes logarithmic time", 14, 2).lines, ["Binary search", "takes…"]);
   assert.equal(labelOf(width, "Binary search", 14, 2).width, 13);
   assert.equal(fitTransform({ minX: 0, maxX: 100, minY: 0, maxY: 50 }, 600, 400, 50, 2.8).k, 2.8);
+
+  // More room at the top, for the buttons over the graph: a tall graph starts under it and still ends at the padding.
+  const tall = fitTransform({ minX: 0, maxX: 10, minY: 20, maxY: 120 }, 600, 400, 50, 5, 90);
+  assert.equal(20 * tall.k + tall.y, 90);
+  assert.equal(120 * tall.k + tall.y, 350);
+});
+
+test("a graph left under a card and shown again before the card is there keeps its middle in the middle", () => {
+  const left = { k: 2, x: 130, y: 40, view: { width: 540, height: 550 } };
+  // The view is 100 pixels taller until the card comes in, then as tall as before.
+  const taller = atSize(left, 540, 650);
+  assert.deepEqual(taller, { k: 2, x: 130, y: 90 });
+  assert.deepEqual(atSize({ ...taller, view: { width: 540, height: 650 } }, 540, 550), { k: 2, x: 130, y: 40 });
+  // A camera with no size, and a view that is not laid out yet, change nothing.
+  assert.deepEqual(atSize({ k: 1, x: 5, y: 6 }, 900, 700), { k: 1, x: 5, y: 6 });
+  assert.equal(atSize(left, 0, 0), left);
 });
 
 test("the graph cannot be panned or zoomed out of sight", () => {

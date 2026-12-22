@@ -489,6 +489,9 @@ test("while the usage stop holds the writing, an unwritten row says Paused (the 
     assert.equal(page(rig).inProgress.tier2.find((x) => x.title === "No ladder yet")!.state, "ladder_planning");
 
     // The stop lifted (the reset, or Resume now): the rows are Being written again, and there is no notice.
+    const known = { ...writer, status: () => ({ held: { text: stopText, known: true, until }, waiting: 2, writing: 1 }) };
+    const when = new Date(until).toLocaleString([], { hour: "numeric", minute: "2-digit" });
+    assert.ok(practicePage({ ...deps(rig), writer: known }, { sort: "best", subjects: null }).held?.until?.endsWith(when), "the reset time is given where it is known");
     held = null;
     const lifted = practicePage({ ...deps(rig), writer }, { sort: "best", subjects: null });
     assert.equal(lifted.inProgress.tier2.find((x) => x.title === "Held")!.state, "being_written");
@@ -552,14 +555,43 @@ test("the card draws the counts, the top entry (title, subject, ~time) and a way
   assert.match(html, /<button type="button" class="primary">Open it<\/button>/);
   // The usage stop's notice says what waits, and why. Items being written ahead are the app's own work: the card has no line on them.
   assert.doesNotMatch(r.html(createElement(PracticeCardView, { practice: { ...practice, held: null }, onOpenPractice: () => undefined })), /written ahead|to go/);
-  assert.match(html, /Practice is paused: 2 problems wait to be written, and the ladders of 1 section wait to be planned\. Your Claude usage is at 95%/);
+  assert.match(html, /Writing is paused: 2 problems wait to be written, and the ladders of 1 section wait to be planned\. Your Claude usage is at 95%/);
+  // The line in view says what is held and until when, as Review's does; what is written already can still be opened.
+  const line = (over: Partial<NonNullable<HomePractice["held"]>>): string => r.html(createElement(PracticeCardView, { practice: { ...practice, held: { ...practice.held!, ...over } }, onOpenPractice: () => undefined }));
+  assert.match(html, />Writing problems is paused\.</, "no time is given when the reset is not known");
+  assert.match(line({ until: "5:10 AM" }), />Writing problems is paused until 5:10 AM\.</);
+  assert.match(line({ items: 0, until: "5:10 AM" }), />Planning ladders is paused until 5:10 AM\.</);
   // A top entry whose problem is held (or still being written) cannot be opened: its button is off, with the reason as its tooltip.
   const held = r.html(createElement(PracticeCardView, { practice: { ...practice, top: { ...practice.top!, state: "paused" } }, onOpenPractice: () => undefined }));
   assert.match(held, /<button type="button" class="primary" disabled="" title="The usage stop has paused the writing of its problem\.[^"]*">Open it<\/button>/);
   const writing = r.html(createElement(PracticeCardView, { practice: { ...practice, top: { ...practice.top!, state: "being_written" } }, onOpenPractice: () => undefined }));
   assert.match(writing, /disabled="" title="Its problem is being written\./);
+  const failed = r.html(createElement(PracticeCardView, { practice: { ...practice, top: { ...practice.top!, state: "write_failed" } }, onOpenPractice: () => undefined }));
+  assert.match(failed, /Problem not written/);
+  assert.match(failed, />Try again</);
+  const waiting = r.html(createElement(PracticeCardView, {
+    practice: { ...practice, top: { ...practice.top!, state: "in_conversation" }, saved: { step: "conversation", title: practice.top!.title } },
+    onOpenPractice: () => undefined,
+  }));
+  assert.match(waiting, /Conversation waiting/);
+  assert.equal(waiting.match(/>Continue</g)?.length, 1);
+  assert.match(waiting, /About the usage stop/);
+  assert.match(waiting, /<strong>12<\/strong> new/, "the counts stay tiles beside two notices");
   const none = r.html(createElement(PracticeCardView, { practice: { ...practice, top: null, writing: 0, held: null }, onOpenPractice: () => undefined }));
   assert.match(none, /Nothing to practise yet\./);
+});
+
+test("a problem that could not be written says so in a tag, with the reason and a button that writes it", async () => {
+  const { Row } = await r.load<{ Row: ComponentType<{ row: PracticeRow; actions: { opening: number | null; onOpen: () => void; talkTag: string } }> }>("src/renderer/practice/PracticeScreen.tsx");
+  const row = { entryId: 4, subject: "cd", subjectName: "Coding", section: "Basics", key: "d", title: "Failed", phase: "climbing", kind: "skill", rung: 1, rungCount: 3, minutes: null, state: "write_failed", note: "It took too long and was stopped." } as unknown as PracticeRow;
+  const draw = (opening: number | null): string => r.html(createElement(Row, { row, actions: { opening, onOpen: () => undefined, talkTag: "" } }));
+  const html = draw(null);
+  assert.match(html, /data-tone="bad">.*Problem not written<\/span>/);
+  assert.match(html, /<button[^>]*>Try again<\/button>/);
+  assert.match(html, /role="alert"><span>It took too long and was stopped\.<\/span>/);
+  assert.doesNotMatch(html, /practice-row-open"/, "the row itself is not a button, so its one action is the one in view");
+  assert.match(draw(4), /Writing the problem…/);
+  assert.doesNotMatch(draw(4), /Opening the problem/);
 });
 
 test("the shown schedule's next skill pulses only its unfilled rungs up to the target; the filled ones stay filled", async () => {

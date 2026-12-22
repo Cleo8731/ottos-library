@@ -123,6 +123,15 @@ export function goodNote(opts: { prerequisites?: string[]; unsavedSource?: boole
   };
 }
 
+/** The ids of the prerequisites a note writer's request names: each note's line, with its quoted text, up to the next blank line. */
+const prerequisitesIn = (prompt: string): string[] => {
+  const section = /\nPrerequisites, each with its whole text[^\n]*\n([\s\S]*?)(?:\n\n|$)/.exec(prompt)?.[1] ?? "";
+  return [...section.matchAll(/^- (\w+-\d+) /gm)].map((m) => m[1] as string);
+};
+
+/** A good note, from a saved page, with the prerequisites its writer was told. */
+export const notesFrom = (id: string, _n: number, prompt: string) => goodNote({ prerequisites: prerequisitesIn(prompt), title: id });
+
 export interface Behaviour {
   /** Hold a planner after it receives the index, until a test lets it answer. */
   beforePlan?: (subject: string) => Promise<void>;
@@ -144,6 +153,8 @@ export interface Behaviour {
   savesPage?: boolean;
   /** The course planner reads these Library notes with read_note before it answers; what the tool said comes back in `Fixture.noteReads`. */
   planReads?: (subject: string) => string[];
+  /** The notes the note writer opens with read_note while it writes. */
+  writerReads?: (noteId: string) => string[];
   /** The answer to the call that trims an older note after a split: the note id, how many times it was called, and the prompt. */
   trim?: (noteId: string, n: number, prompt: string) => Record<string, unknown> | "limit" | "error" | undefined;
   /** The Codex a job set to Codex runs on; none by default, so a test never reaches the real one. */
@@ -158,7 +169,7 @@ export interface Fixture {
   model: FakeQuery;
   /** Every call the fake model got, as "job:detail" in order. */
   calls: string[];
-  /** What read_note answered to each note the planner read (see `Behaviour.planReads`). */
+  /** What read_note answered to each note the planner or the note writer read (see `Behaviour.planReads` and `writerReads`). */
   noteReads: string[];
   /** The largest number of writer calls that were running together. */
   peak: () => number;
@@ -250,11 +261,9 @@ export async function fixture(behaviour: Behaviour = {}, options: Partial<Librar
       peak = Math.max(peak, running);
       try {
         await new Promise((r) => setTimeout(r, behaviour.hold === true ? 25 : 0));
-        // The prerequisites section of the prompt: its list lines up to the next blank line.
-        const section = /Prerequisites \(give[^\n]*\n((?:- [^\n]*\n?)+)/.exec(ctx.prompt)?.[1] ?? "";
-        const planned = [...section.matchAll(/^- (\w+-\d+) /gm)].map((m) => m[1] as string);
+        for (const id of behaviour.writerReads?.(noteId) ?? []) noteReads.push((await ctx.callAppTool("read_note", { id })).text);
         if (behaviour.savesPage === true) await ctx.callAppTool("save_page", { url: PAGE_URL, short_name: "Search docs" });
-        const answer = behaviour.note?.(noteId, bump(`note:${noteId}`), ctx.prompt) ?? goodNote({ prerequisites: planned, title: noteId });
+        const answer = behaviour.note?.(noteId, bump(`note:${noteId}`), ctx.prompt) ?? notesFrom(noteId, 0, ctx.prompt);
         if (answer === "limit") return limit();
         if (answer === "error") return [resultError("something odd")];
         if (answer === "declined") return (await ctx.callAppTool("decline", { why: "I will not write this note." }), [resultOk()]);

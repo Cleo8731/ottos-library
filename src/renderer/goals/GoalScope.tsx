@@ -8,7 +8,7 @@ import { chapterRuns } from "../../shared/courses.ts";
 import { ALL_OF_IT, NOTHING_TICKED, chapterState, coveredKeysOf, isCovered, sectionState, tickChapter, tickConcept, tickSection, type ScopeCourse, type ScopeSection, type SubjectScope } from "../../shared/goal-scope.ts";
 import type { DescribeScopeRequest, DescribeScopeResult, SubjectView } from "../../shared/goals.ts";
 import type { MaterialFile } from "../../shared/materials.ts";
-import { HelpTip } from "../HelpTip.tsx";
+import { FloatTip } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
 import { useLasting, useUntilSeen } from "../lasting.ts";
 import { WorkButton, WorkError } from "../WorkButton.tsx";
@@ -57,16 +57,18 @@ export function GoalScope({ idBase, subject, course, value, asked, onChange, des
           <span>Only part of it</span>
         </label>
       </div>
-      {course === undefined && <p className="muted goal-hint">{subject.name} has no approved course plan yet, so there is nothing to tick. The goal covers all of it until it has.</p>}
+      {course === undefined && <p className="muted goal-hint">Until you confirm the course plan, the goal covers the whole course.</p>}
       {shown.kind === "part" && course !== undefined && (
         <>
           {proposal === null && <MissingSections titles={value.missing ?? []} />}
           {proposal !== null && <ProposalNote proposal={proposal} onUse={() => (onChange(proposal.scope), setProposal(null))} onThrowAway={() => setProposal(null)} />}
-          <p className="muted goal-hint scope-count" role="status">
-            {total === 0 ? "The plan has no concepts yet." : covered === 0 ? "Nothing is ticked, so this goal covers none of it yet." : `${covered} of ${total} concepts covered.`}
-          </p>
-          <ScopeTree idBase={idBase} sections={sections} scope={shown} onChange={edit} />
-          <DescribeIt idBase={idBase} subject={subject} describe={describe} busyHold={proposal !== null} onProposal={setProposal} />
+          <div className="scope-tools">
+            <p className="muted goal-hint scope-count" role="status">
+              {total === 0 ? "The plan has no concepts yet." : `${covered} of ${total} concepts covered.`}
+            </p>
+            {proposal === null && <DescribeIt idBase={idBase} subject={subject} describe={describe} onProposal={setProposal} />}
+          </div>
+          {sections.length > 0 && <ScopeTree idBase={idBase} sections={sections} scope={shown} onChange={edit} />}
         </>
       )}
     </fieldset>
@@ -82,8 +84,7 @@ function MissingSections({ titles }: { titles: readonly string[] }) {
   const named = titles.map((t) => `"${t}"`).join(", ");
   return (
     <p className="scope-missing" role="status">
-      {titles.length === 1 ? `The course plan no longer has the section ${named}, which this goal had ticked whole.` : `The course plan no longer has the sections ${named}, which this goal had ticked whole.`} Their concepts that are still in the plan stay
-      ticked one by one below. Check the ticks: if a section was renamed, tick it whole under its new name, so concepts added to it later join this goal.
+      The plan no longer includes {named}. Concepts still in the plan stay ticked. If a section was renamed, tick it under its new name, so concepts added to it later are covered too.
     </p>
   );
 }
@@ -93,7 +94,7 @@ function ProposalNote({ proposal, onUse, onThrowAway }: { proposal: Proposal; on
   return (
     <div className="scope-proposal" role="group" aria-label="What Describe it ticked">
       <p>
-        <b>Describe it ticked the boxes below.</b> {proposal.summary}
+        <b>Please confirm the suggested concepts.</b> {proposal.summary}
       </p>
       {proposal.notInCourse.length > 0 && <p className="muted">Not in this course&apos;s plan: {proposal.notInCourse.join("; ")}.</p>}
       <div className="scope-proposal-actions button-row">
@@ -101,7 +102,7 @@ function ProposalNote({ proposal, onUse, onThrowAway }: { proposal: Proposal; on
           Use these ticks
         </button>
         <button type="button" className="quiet" onClick={onThrowAway}>
-          Throw them away
+          Discard
         </button>
       </div>
     </div>
@@ -114,7 +115,7 @@ function ProposalNote({ proposal, onUse, onThrowAway }: { proposal: Proposal; on
  */
 function ScopeTree({ idBase, sections, scope, onChange }: { idBase: string; sections: readonly ScopeSection[]; scope: SubjectScope; onChange: (scope: SubjectScope) => void }) {
   // A section with some of its concepts covered starts open, so the ticks can be seen; the user opens and closes the others.
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(sections.filter((s) => sectionState(scope, s) === "some").map((s) => s.title)));
+  const [open, setOpen] = useLasting<ReadonlySet<string>>(`${idBase}/expanded`, new Set(sections.filter((s) => sectionState(scope, s) === "some").map((s) => s.title)));
   const toggleOpen = (title: string): void => setOpen((o) => new Set(o.has(title) ? [...o].filter((t) => t !== title) : [...o, title]));
   const covered = (s: ScopeSection): number => s.concepts.filter((c) => isCovered(scope, s.title, c.key)).length;
   const withChapters = sections.map((s) => ({ ...s, chapter: s.chapter ?? null }));
@@ -149,7 +150,7 @@ function ScopeSectionRows({ idBase, index: i, sections, section: s, scope, open:
   return (
     <li className="scope-section">
       <div className="scope-section-row">
-        <button type="button" className="scope-open" aria-expanded={isOpen} aria-label={`${isOpen ? "Hide" : "Show"} the concepts of ${s.title}`} onClick={() => onOpen(s.title)}>
+        <button type="button" className="scope-open" aria-expanded={isOpen} aria-label={`${isOpen ? "Collapse" : "Expand"} ${s.title}`} title={isOpen ? "Collapse" : "Expand"} onClick={() => onOpen(s.title)}>
           {isOpen ? <ChevronDown {...ICON} size={16} /> : <ChevronRight {...ICON} size={16} />}
         </button>
         <SectionBox id={`${idBase}-s${i}`} title={s.title} state={state} onChange={(on) => onChange(tickSection(sections, scope, s.title, on))} />
@@ -209,7 +210,7 @@ function useSheets(subject: string, open: boolean): { id: string; name: string }
 }
 
 /** "Describe it": type what the test covers, or pick the topic sheet from the course's files, and one call ticks the plan for the user to check. */
-function DescribeIt({ idBase, subject, describe, busyHold, onProposal }: { idBase: string; subject: SubjectView; describe: DescribeScope; busyHold: boolean; onProposal: (p: Proposal) => void }) {
+function DescribeIt({ idBase, subject, describe, onProposal }: { idBase: string; subject: SubjectView; describe: DescribeScope; onProposal: (p: Proposal) => void }) {
   // The words and the file are the user's until they are sent, and the call goes on when the user leaves the page: the app keeps them,
   // by the goal and subject.
   const [open, setOpen] = useLasting(`${idBase}/describe/open`, false);
@@ -223,7 +224,7 @@ function DescribeIt({ idBase, subject, describe, busyHold, onProposal }: { idBas
 
   if (!open) {
     return (
-      <button type="button" className="quiet small scope-describe-open" onClick={() => setOpen(true)} disabled={busyHold}>
+      <button type="button" className="quiet small scope-describe-open" onClick={() => setOpen(true)}>
         Describe it
       </button>
     );
@@ -239,22 +240,33 @@ function DescribeIt({ idBase, subject, describe, busyHold, onProposal }: { idBas
       setOpen(false);
       setText("");
       setSheet("");
+    } catch {
+      setProblem("The course plan could not be checked. Please try again.");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="scope-describe" role="group" aria-label={`Describe what the test covers in ${subject.name}`}>
-      <label htmlFor={`${idBase}-describe`}>What does the test cover?</label>
-      <textarea id={`${idBase}-describe`} rows={3} value={text} disabled={busy} placeholder="For example: chapters 9 to 14, no irregular verbs" onChange={(e) => setText(e.target.value)} />
+    <div className="scope-describe" role="group" aria-label={`Describe the topics in ${subject.name}`}>
+      <span className="with-tip">
+        <label htmlFor={`${idBase}-describe`}>Which topics does the goal cover?</label>
+        <FloatTip label="About: suggested concepts" tip="You can check the suggested concepts before using them. Topic sheets come from this course’s Materials." />
+      </span>
+      <textarea id={`${idBase}-describe`} rows={3} value={text} disabled={busy} placeholder="For example: chapters 9 to 14, no irregular verbs" onChange={(e) => {
+        setText(e.target.value);
+        setProblem(null);
+      }} />
       {sheets.length > 0 && (
         <div className="scope-describe-file">
           <span className="with-tip">
             <label htmlFor={`${idBase}-sheet`}>Topic sheet</label>
-            <HelpTip label="About: the topic sheet" tip="The file your teacher handed out that says what the test covers. Pick it from this course's files; a new file is given in the course's Materials. One call reads your words and the file against the plan, and nothing is saved until you have checked the ticks." />
+            <FloatTip label="About: the topic sheet" tip="A file that lists the topics, such as an exam outline. You can use it with or without a description." />
           </span>
-          <select id={`${idBase}-sheet`} value={picked} disabled={busy} onChange={(e) => setSheet(e.target.value)}>
+          <select id={`${idBase}-sheet`} value={picked} disabled={busy} onChange={(e) => {
+            setSheet(e.target.value);
+            setProblem(null);
+          }}>
             <option value="">None</option>
             {sheets.map((s) => (
               <option key={s.id} value={s.id}>
@@ -265,14 +277,14 @@ function DescribeIt({ idBase, subject, describe, busyHold, onProposal }: { idBas
         </div>
       )}
       <div className="scope-describe-actions button-row">
-        <WorkButton className="primary" working={busy} workingLabel="Reading it against the plan…" tick={false} disabled={text.trim() === "" && picked === ""} onClick={() => void run()}>
-          Describe it
+        <WorkButton className="primary" working={busy} workingLabel="Checking the course plan…" tick={false} disabled={text.trim() === "" && picked === ""} onClick={() => void run()}>
+          {problem ? "Try again" : "Suggest concepts"}
         </WorkButton>
         <button type="button" className="quiet" disabled={busy} onClick={() => setOpen(false)}>
           Cancel
         </button>
       </div>
-      {problem !== null && <WorkError onRetry={() => void run()}>{problem}</WorkError>}
+      {problem !== null && <WorkError>{problem}</WorkError>}
     </div>
   );
 }

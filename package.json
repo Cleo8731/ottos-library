@@ -1,6 +1,6 @@
 {
   "name": "ottos-library",
-  "version": "0.47.0",
+  "version": "0.47.1",
   "private": true,
   "description": "Otto's Library: a personal study app",
   "type": "module",
@@ -47,7 +47,7 @@
     "vite": "8.3.8"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.354",
+    "@anthropic-ai/claude-agent-sdk": "0.3.355",
     "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.0",
     "@fontsource-variable/newsreader": "^5.3.0",
     "@fontsource-variable/source-sans-3": "5.3.1",

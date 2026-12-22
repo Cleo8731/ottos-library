@@ -30,7 +30,7 @@ export function registerCheckingBridge(db: StudyDb, docker: DockerSetup): void {
   ipcMain.handle(CH.removeContainer, async (_e, reference: unknown): Promise<RemoveContainerResult> => {
     if (typeof reference !== "string" || reference.length === 0 || reference.length > 300) return { ok: false, reason: "That container could not be read." };
     const cli = dockerCliOf(runner, await starter.ensure());
-    if (cli === null) return { ok: false, reason: "Docker Desktop did not start. Open it from the Start menu, then press Remove." };
+    if (cli === null) return { ok: false, reason: "Docker Desktop did not start. Open it from the Start menu, then try again." };
     const result = await removeListed(cli, db, reference);
     // The courses' cards show the tools, so they refresh with the courses.
     coursesChanged();

@@ -237,7 +237,11 @@ test("a stopped call tells why and that the conversation is saved, with Try agai
   assert.match(stopped, /Your conversation is saved\./);
   assert.match(stopped, />Try again<\/button>/);
   assert.match(stopped, />Leave it for now<\/button>/);
-  assert.match(stopped, /come back on your next review screen/);
+  const practice = { mode: "practice", footer: createElement("button", null, "Leave it for now") };
+  const stoppedPractice = screen(conversation({ now: { state: "stopped", notice: "The connection stopped." } }), false, practice);
+  assert.equal(stoppedPractice.match(/Leave it for now/g)?.length, 1);
+  assert.match(screen(conversation(), false, practice), /Leave it for now/);
+  assert.match(stopped, /the conversation ends here, and the answers you marked unclear come back at your next review/);
   assert.match(stopped, /<p class="turn-said">I don&#x27;t know<\/p>/);
   const paused = screen(conversation({ now: { state: "paused" }, turns: [turn({ reply: { kind: "choice", optionId: "o2" } })] }));
   assert.match(paused, /Your conversation is saved/);
@@ -295,6 +299,8 @@ test("Writing your re-teach, and Write my re-teach with the reason it stopped", 
   assert.match(write, /Claude could not be reached\./);
   assert.match(write, />Write my re-teach<\/button>/);
   assert.match(write, />Leave it for now<\/button>/);
+  assert.ok(write.indexOf(">Leave it for now<") < write.indexOf(">Write my re-teach<"));
+  assert.match(write, /answers you marked unclear come back at your next review/);
   assert.match(reteach({ state: "write", notice: null }), />Write my re-teach<\/button>/);
   assert.doesNotMatch(reteach({ state: "write", notice: null }), /Leave it for now/, "nothing has stopped, so there is nothing to leave");
 });

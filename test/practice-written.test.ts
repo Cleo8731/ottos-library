@@ -594,11 +594,69 @@ test("the plain final answer box shows a multiline example only as a placeholder
     const screen = itemScreen(db(r), skill, { ...item, content: { ...content, answerExample } });
     const empty = html(screen);
     assert.match(empty, /id="item-final"[^>]*placeholder="x = 3\ny = -2"[^>]*><\/textarea>/);
+    assert.match(empty, /id="item-tab-final"[^>]*aria-selected="true"[^>]*tabindex="0"/i);
+    assert.match(empty, /data-tone="wait"[^>]*>Empty</);
+    assert.equal((empty.match(/role="tab"[^>]*tabindex="-1"/gi) ?? []).length, 3);
     assert.equal(empty.split(answerExample).length, 2, "shown only once");
     assert.doesNotMatch(empty, /item-hand-in|x = 6/);
     const filled = html({ ...screen, work: { ...screen.work, finalAnswer: "x = 9" } });
     assert.match(filled, /id="item-final"[^>]*>x = 9<\/textarea>/);
+    assert.doesNotMatch(filled, />Empty</);
+    const marked = html({ ...screen, marksWork: true });
+    assert.match(marked, /id="item-tab-text"[^>]*aria-selected="true"[^>]*tabindex="0"/i);
+    assert.match(marked, />Empty</);
     assert.equal(itemScreen(db(r), skill, { ...item, content: { ...item.content, answerExample } }).answerExample, null, "no final answer tab");
+  } finally {
+    r.dispose();
+  }
+});
+
+test("the pad reopens on this problem’s sheet and stays within the remaining pages", async () => {
+  const { InkPad } = await rendering.load<typeof import("../src/renderer/practice/InkPad.tsx")>("src/renderer/practice/InkPad.tsx");
+  const store = await rendering.load<typeof import("../src/renderer/lasting.ts")>("src/renderer/lasting.ts");
+  const draw = (pageKey: string, count: number) => rendering.html(createElement(InkPad, {
+    initial: { version: 2, pages: Array.from({ length: count }, () => []) },
+    pageKey, onChange: () => undefined, disabled: false,
+  }));
+  store.setLasting("first-pad", 1, 0);
+  try {
+    assert.match(draw("first-pad", 2), /Page 2 of 2/);
+    assert.match(draw("second-pad", 2), /Page 1 of 2/);
+    assert.match(draw("first-pad", 1), /Page 1 of 1/);
+  } finally {
+    store.forgetLasting("first-pad");
+  }
+});
+
+test("a failed notation drawing can be retried without changing the text", async () => {
+  const { pictureAction } = await rendering.load<typeof import("../src/renderer/practice/TypedDrawing.tsx")>("src/renderer/practice/TypedDrawing.tsx");
+  const failed = { text: "graph {}", reason: "Unavailable" };
+  assert.deepEqual(pictureAction(failed, false), { label: "Try again", disabled: false });
+  assert.ok(pictureAction(failed, true).disabled);
+  assert.ok(pictureAction({ text: failed.text, picture: "drawn" }, false).disabled);
+  assert.equal(pictureAction(null, false).disabled, false);
+});
+
+test("a failed check stays with Submit, and clearing the work leaves Finish without offering a second check", async () => {
+  const { r } = await capstoneRig();
+  try {
+    const { WrittenBox, SKETCH_LINE } = await rendering.load<typeof import("../src/renderer/practice/WrittenBox.tsx")>("src/renderer/practice/WrittenBox.tsx");
+    const entryRow = entry(r, "whole-searches");
+    const screen = itemScreen(db(r), entryRow, waitingItem(db(r), entryRow.id)!);
+    const draw = (code: string) => rendering.html(createElement(WrittenBox, {
+      item: { ...screen, work: { ...screen.work, code, judgeFailure: "Check stopped" } },
+      onFinished: () => undefined,
+      onRevealed: () => undefined,
+    }));
+    const saved = draw("First step");
+    assert.ok(!saved.includes(SKETCH_LINE));
+    assert.match(saved, /bottom-bar action-row[\s\S]*>Submit<[\s\S]*role="alert"[\s\S]*Check stopped/);
+    assert.match(saved, />Try again</);
+    const cleared = draw("");
+    assert.ok(cleared.includes(SKETCH_LINE));
+    assert.match(cleared, />Finish</);
+    assert.match(cleared, /<button[^>]*disabled=""[^>]*>Try again</);
+    assert.match(cleared, />Count nothing and move on</);
   } finally {
     r.dispose();
   }
@@ -612,13 +670,25 @@ test("the result screen shows the ticks as the user's own, and the skills a caps
     const draw = (v: ResultView): string => rendering.html(createElement(ResultScreen, { result: v, onNext: () => undefined, onBack: () => undefined, onChange: () => undefined }));
     const attemptId = await submitCapstone(m);
     const page = draw(resultOf(m, attemptId));
-    assert.match(page, /Skills this work used badly/);
+    assert.match(page, /Skills to revisit/);
+    assert.match(page, /bottom-bar action-row[\s\S]*>Done<[\s\S]*>Next item</);
     assert.match(page, /Binary search/);
     assert.match(page, /Searched the whole list instead of halving it\./);
     assert.match(page, />Back to rung 2</);
     assert.match(page, />Back to rung 1</);
     assert.match(page, /due for upkeep on the next study day/);
+    // A skill's buttons stand in one row, under the line that says what happens to it.
+    assert.match(page, /due for upkeep on the next study day\.<\/p><div class="button-row"><button[^>]*>(<span class="work-face">)?Find what went wrong(<\/span>)?<\/button><button[^>]*>(<span class="work-face">)?Back to rung /);
     assert.match(page, /5 of 6 key points/);
+    // On an upkeep result Done stands at the left end beside the conversation's filled button, and is the filled button when it is alone.
+    const upkeep: ResultView = { ...resultOf(m, attemptId), phase: "mastered", mastered: false, weak: [] };
+    const asked = draw({ ...upkeep, conversation: { label: "Find what went wrong", first: true, started: "none" } });
+    assert.match(asked, /class="quiet row-start">Done<[\s\S]*class="work-button primary"[\s\S]*Find what went wrong/);
+    assert.doesNotMatch(asked, />Next item</);
+    assert.match(draw({ ...upkeep, conversation: { label: null, first: false, started: "none" } }), /class="primary">Done</);
+    // A key of several lines stands under its name, so its lines start in one place.
+    const keyed = draw({ ...upkeep, answerKey: ["A = 0.999\nB = 0.996"], finalAnswer: null, keyMatched: null });
+    assert.match(keyed, /The answer key: <div class="item-final-text lesson-prose">/);
     // A design the user ticked themselves.
     await leave(m, "whole-searches");
     const item = waitingItem(db(r), entry(r, "whole-searches").id)!;
@@ -628,7 +698,8 @@ test("the result screen shows the ticks as the user's own, and the skills a caps
     const ticked = draw(resultOf(m, (done as { attemptId: number }).attemptId));
     assert.match(ticked, /Checked by your own ticks/);
     assert.match(ticked, /2 of 6 key points ticked/);
-    assert.match(ticked, /your own ticks: no score and no verdict/);
+    assert.match(ticked, /they choose your next problem, and do not count as a pass or a miss/);
+    assert.doesNotMatch(ticked, /Its key points/);
     assert.doesNotMatch(ticked, /80% passes/);
   } finally {
     r.dispose();

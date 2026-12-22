@@ -47,6 +47,7 @@ export function materialNeeds(db: StudyDb, sources: Pick<SourceStore, "forSubjec
   const keys = new Set(asks.length === 0 ? [] : bankOf(db, subject).map((b) => b.key));
   const running = sorting?.sorting(subject) ?? false;
   const intakes = intakesOf(db, subject);
+  const unsorted = files.filter((r) => isUnsorted(rows.get(r.id) ?? null) && (rows.get(r.id)?.copyOf ?? null) === null).length;
   const readable = new Set(files.filter((f) => !f.unread && mayRead(usesInForce(rows.get(f.id) ?? null), "problems")).map((f) => f.id));
   return {
     copies: files.filter((r) => (rows.get(r.id)?.copyOf ?? null) !== null).length,
@@ -54,8 +55,9 @@ export function materialNeeds(db: StudyDb, sources: Pick<SourceStore, "forSubjec
     failedFiles: intakes.reduce((n, i) => n + intakeFailures(i.refused, i.notes), 0),
     retryableFiles: intakes.reduce((n, i) => n + (i.path === null ? 0 : intakeFailures(i.refused, i.notes)), 0),
     failedReads: fileSourcesOf(db, subject).filter((f) => f.status === "failed" && readable.has(f.fileId)).length,
-    unsorted: running ? 0 : files.filter((r) => isUnsorted(rows.get(r.id) ?? null) && (rows.get(r.id)?.copyOf ?? null) === null).length,
-    sortProblem: sorting?.sortProblem(subject) ?? null,
+    unsorted: running ? 0 : unsorted,
+    // Files sorted by hand after a sorting that failed leave nothing to try again.
+    sortProblem: unsorted === 0 ? null : (sorting?.sortProblem(subject) ?? null),
   };
 }
 

@@ -13,6 +13,7 @@
 import { noAnswerWords, type CallDeps, type CallResult } from "../calls/call.ts";
 import type { JobName } from "../calls/jobs.ts";
 import { providerOf } from "../calls/models.ts";
+import { programErrorText } from "../calls/failure.ts";
 import { describeOutage, type Outage } from "../calls/outage.ts";
 import type { PlanUsage, UsageStop } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
@@ -199,16 +200,16 @@ export class Librarian {
    */
   start(): void {
     const now = this.clock();
-    const stopped = (what: string, button: string): string => `The app was closed while ${what} was being made, so it stopped. Press ${button} to start it over.`;
+    const stopped = (what: string): string => `The app was closed while ${what} was being made, so it stopped.`;
     for (const plan of planRows(this.o.db)) {
-      if (plan.status === "planning") updatePlan(this.o.db, plan.subject, { status: "failed", note: stopped("this plan", "Plan again") });
+      if (plan.status === "planning") updatePlan(this.o.db, plan.subject, { status: "failed", note: stopped("this plan") });
     }
     for (const more of moreRows(this.o.db)) {
-      if (more.status === "planning") updateMore(this.o.db, more.id, { status: "failed", note: stopped("the plan for the new pages", "Plan again") });
+      if (more.status === "planning") updateMore(this.o.db, more.id, { status: "failed", note: stopped("the plan for the new pages") });
     }
     for (const refine of refineRows(this.o.db)) {
       if (refine.status !== "running") continue;
-      const note = refine.confirmOnSuccess ? "The app was closed while this plan was being confirmed, so it stopped. Please confirm the plan again." : stopped("this refine", "Try again");
+      const note = refine.confirmOnSuccess ? "The app was closed while this plan was being confirmed, so it stopped. Please confirm the plan again." : stopped("this refine");
       updateRefine(this.o.db, refine.id, { status: "failed", note, finishedAt: now });
     }
     for (const row of conceptRows(this.o.db)) {
@@ -1137,10 +1138,10 @@ export class Librarian {
       // After stop() the app is closing and the database may already be shut; the work is picked up at the next start.
       const reason = e instanceof Error ? e.message : String(e);
       try {
-        if (job.kind === "plan") updatePlan(this.o.db, job.subject, { status: "failed", note: `Planning stopped by a program error: ${reason}` });
-        else if (job.kind === "more") updateMore(this.o.db, job.id, { status: "failed", note: `Planning stopped by a program error: ${reason}` });
-        else if (job.kind === "refine") updateRefine(this.o.db, job.id, { status: "failed", note: `The refine stopped by a program error: ${reason}`, finishedAt: this.clock() });
-        else setConceptState(this.o.db, job.row.subject, job.row.key, { status: "failed", problem: `Writing stopped by a program error: ${reason}` }, this.clock());
+        if (job.kind === "plan") updatePlan(this.o.db, job.subject, { status: "failed", note: programErrorText(e, "Planning") });
+        else if (job.kind === "more") updateMore(this.o.db, job.id, { status: "failed", note: programErrorText(e, "Planning") });
+        else if (job.kind === "refine") updateRefine(this.o.db, job.id, { status: "failed", note: programErrorText(e, "The refine"), finishedAt: this.clock() });
+        else setConceptState(this.o.db, job.row.subject, job.row.key, { status: "failed", problem: programErrorText(e, "Writing this note") }, this.clock());
         logEvent(this.o.db, "librarian_error", { job: job.kind, reason }, this.clock);
       } catch (inner) {
         if (!this.stopped) throw inner;
@@ -1171,8 +1172,8 @@ export class Librarian {
     const known = outage.why !== "usage_limit" || (resetAt !== null && resetAt > now);
     const text =
       outage.why === "usage_limit"
-        ? `${describeOutage(outage)} Writing ${known ? "continues by itself after that" : `tries again at ${new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}.`
-        : `${describeOutage(outage)} The app will try again at ${new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`;
+        ? `${describeOutage(outage)} Writing ${known ? "continues by itself after that" : `tries again at ${new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}.`
+        : `${describeOutage(outage)} The app will try again at ${new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
     const existing = getPause(this.o.db);
     // Several calls in flight can hit the same limit; the latest reset time wins.
     // The app's own usage stop does not count here: an outage pauses every job, which the stop does not.
@@ -1196,9 +1197,9 @@ export class Librarian {
 
   /**
    * What a failed plan, plan for new pages or refine tells the user. It is never started again by
-   * itself, so an outage (which still pauses the notes) shows its plain text and when to press `button`.
+   * itself, so an outage (which still pauses the notes) shows its plain text beside the button that does.
    */
-  private longJobFailure(result: Extract<CallResult<unknown>, { ok: false }>, button?: string): string {
+  private longJobFailure(result: Extract<CallResult<unknown>, { ok: false }>): string {
     const { outage } = result;
     if (outage === undefined) {
       const reason = plainReason(result.outcome, result.reason);
@@ -1206,9 +1207,7 @@ export class Librarian {
       return result.outcome === "refused_shape" ? `${reason} The planner's answer is kept in your study record (model call number ${result.callId}).` : reason;
     }
     this.pauseFor(outage);
-    if (button === undefined) return describeOutage(outage);
-    const when = outage.why === "usage_limit" ? (outage.resetsAt === undefined ? "later" : "after the reset time above") : "once that is fixed";
-    return `${describeOutage(outage)} It was not started again by itself. Press ${button} ${when}.`;
+    return describeOutage(outage);
   }
 
   // ---- Planning ----------------------------------------------------------------------
@@ -1223,7 +1222,7 @@ export class Librarian {
     const imported = subjectInfo.mode === "course";
     // Gap files only fill gaps and a syllabus only lists topics, so an imported course needs course material of its own to be made from.
     if (imported && !own.some((p) => !p.forGaps && p.facts !== true)) {
-      updatePlan(this.o.db, subject, { status: "failed", note: "This course is made from your pages, and it has none to teach from yet. Give it files on its Materials, then press Plan again." });
+      updatePlan(this.o.db, subject, { status: "failed", note: "This course is made from your pages, and it has none to teach from yet. Give it files on its Materials first." });
       return;
     }
     const index = libraryIndex(this.o.db, this.o.notes);
@@ -1252,7 +1251,7 @@ export class Librarian {
       logEvent(this.o.db, "course_plan_ready", { subject, concepts: conceptsOf(plan).length, additions: (plan.additions ?? []).length, repaired: result.repairs?.problems.length ?? 0 }, this.clock);
       return;
     }
-    updatePlan(this.o.db, subject, { status: "failed", note: `The course plan did not work out. ${this.longJobFailure(result, "Plan again")}` });
+    updatePlan(this.o.db, subject, { status: "failed", note: `The course plan did not work out. ${this.longJobFailure(result)}` });
   }
 
   /** Plans the concepts that pages added to an imported course bring, given what the course already has. */
@@ -1305,7 +1304,7 @@ export class Librarian {
       return;
     }
     const plain = row.text.trim() === "";
-    updateMore(this.o.db, id, { status: "failed", note: `${plain ? "The new pages" : "Your refine"} could not be planned. ${this.longJobFailure(result, "Plan again")} ${plain ? "They stay as sources." : row.pages.length === 0 ? "Nothing was added to the course." : "Your files stay as sources."}` });
+    updateMore(this.o.db, id, { status: "failed", note: `${plain ? "The new pages" : "Your refine"} could not be planned. ${this.longJobFailure(result)} ${plain ? "They stay as sources." : row.pages.length === 0 ? "Nothing was added to the course." : "Your files stay as sources."}` });
   }
 
   /** The plan a refine works on, if it still waits for its yes: the course's own plan, or the open plan for later concepts. */
@@ -1392,7 +1391,7 @@ export class Librarian {
     }
     const note = refine.confirmOnSuccess
       ? `The plan could not be confirmed. ${this.longJobFailure(result)}`
-      : `The refine did not work out. ${this.longJobFailure(result, "Try again")} The plan is as it was, and your files stay as sources.`;
+      : `The refine did not work out. ${this.longJobFailure(result)} The plan is as it was, and your files stay as sources.`;
     updateRefine(this.o.db, id, { status: "failed", note, finishedAt: this.clock() });
   }
 
@@ -1435,7 +1434,7 @@ export class Librarian {
     const plan = batch.courses.get(row.subject)?.plan ?? planRow(db, row.subject)?.plan;
     if (plan === null || plan === undefined) throw new Error("the plan is missing");
     const { input, ctx } = this.gather(row, plan, batch);
-    const deps = { call: this.callDeps(), sources: this.o.sources, ...(this.o.page === undefined ? {} : { page: this.o.page }) };
+    const deps = { call: this.callDeps(), sources: this.o.sources, readNote: readNoteTool(db, this.o.notes, "writer"), ...(this.o.page === undefined ? {} : { page: this.o.page }) };
 
     // A general note made by a split (SN-8) may be written already: the trim of the older note failed, or the app closed
     // after the note was committed. Then only the trim is left.
@@ -1569,7 +1568,7 @@ export class Librarian {
 
     const prerequisites = entry.prerequisites.flatMap((ref) => {
       const n = noteFor(ref);
-      return n === null ? [] : [{ id: n.id, title: n.title, summary: firstParagraph(n.body) }];
+      return n === null ? [] : [{ id: n.id, title: n.title, text: n.body }];
     });
     const parent = entry.kindOf === null ? null : noteFor(entry.kindOf);
     const forward = courseForwardLinks(db, row.subject, plan);
@@ -1625,7 +1624,7 @@ export class Librarian {
         .filter((l) => l.subject !== row.subject)
         .map((l) => ({ ...l, idea: holders.find((h) => h.row.subject === l.subject)?.row.entry.idea })),
       prerequisites,
-      kindOf: parent === null ? null : { id: parent.id, title: parent.title },
+      kindOf: parent === null ? null : { id: parent.id, title: parent.title, text: parent.body },
       passages,
       // What builds on this note in every course that holds it, so the note leaves each later concept's material to that concept.
       builtOn: [row, ...holders.map((h) => h.row)].flatMap((holder) =>
@@ -1673,12 +1672,6 @@ export class Librarian {
 }
 
 const stripAnchors = (body: string): string => withoutFigures(body.replace(CLAIM_ANCHOR, ""));
-
-/** The first paragraph of a note's text (before any bold label), shortened. */
-function firstParagraph(body: string): string {
-  const para = body.split(/\n\s*\n/)[0] ?? "";
-  return para.replace(/\s+/g, " ").trim().slice(0, 400);
-}
 
 /** A failed call, in plain words for the progress view. */
 function plainReason(outcome: string, reason: string): string {

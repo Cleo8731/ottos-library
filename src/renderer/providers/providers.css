@@ -28,7 +28,18 @@
   font-weight: 600;
 }
 
-/* A command to type, inside a banner's sentence. */
+/* A sentence too long for one line wraps beside its button, as Claude's own sign-in banner does (sign-in.css). */
+.provider-asks .goal-banner-question {
+  flex: 1 1 0;
+  min-width: 50%;
+}
+
+.provider-asks .goal-banner-actions {
+  flex: none;
+}
+
+/* A command to type, inside a banner's sentence. It is never split over two lines, so it can be read as it is typed. */
 .goal-banner-question code {
   font: 400 var(--fs-1) / var(--lh-ui) var(--mono);
+  white-space: nowrap;
 }

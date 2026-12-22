@@ -27,7 +27,7 @@ export function PracticeChoice({ subject, practice, applies }: Props) {
         </button>
         <FloatTip
           label="About: Practise this course"
-          tip="Practice gives you problems that get harder, for each concept at Apply depth. The app plans it beside your first notes, and you confirm that plan before anything is made. Switched off, nothing is planned; the Practice settings can set it up later."
+          tip="Practice gives you increasingly difficult problems for concepts at Apply depth. You confirm a separate Practice plan. If you switch it off, you can set it up later in Practice settings."
         />
       </div>
       {on && !applies && <p className="setup-none">This plan has no concept at Apply depth, so it has nothing to practise.</p>}

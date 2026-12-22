@@ -43,6 +43,17 @@ test("a control outside a settings page shows its saved value, and inside one it
   assert.equal(r.html(createElement(mod.Applying, { name: "Settings" }, createElement(Box))), "<p>saved words</p>");
 });
 
+test("an open settings window and its leave question have distinct accessible names", async () => {
+  const { SettingsWindow } = await r.load<typeof import("../src/renderer/SettingsWindow.tsx")>("src/renderer/SettingsWindow.tsx");
+  const windowFor = (title: string) => createElement(SettingsWindow, { title, onClose: () => undefined, children: null });
+  const both = r.html(createElement("div", null, windowFor("Library settings"), windowFor("Apply your changes?")));
+  assert.equal(both.match(/closedby="none"/g)?.length, 2, "only the focused window handles Escape");
+  const ids = [...both.matchAll(/<dialog[^>]*aria-labelledby="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(new Set(ids).size, 2);
+  assert.ok(both.includes(`<h2 id="${ids[0]}">Library settings</h2>`));
+  assert.ok(both.includes(`<h2 id="${ids[1]}">Apply your changes?</h2>`));
+});
+
 test("a link is checked before it waits for Apply, in the words the main process would refuse it with", () => {
   assert.equal(linkProblem("example.com/problems", []), "That is not a web address. It must start with https://.");
   assert.equal(linkProblem("ftp://example.com", []), "That is not a web address. It must start with https://.");
@@ -68,6 +79,35 @@ const section = (title: string, ticks: boolean[]): StudiedSectionView => ({
   studied: ticks.every(Boolean),
   some: ticks.some(Boolean) && !ticks.every(Boolean),
   items: ticks.map((studied, i) => ({ key: `${title}-${i}`, title: `${title} ${i}`, idea: "", depth: "Understand" as const, studied })),
+});
+
+test("the Concepts chevron can collapse open sections without chapters and ignores sections hidden by a chapter", async () => {
+  const { StudiedSections } = await r.load<{ StudiedSections: ComponentType<Record<string, unknown>> }>("src/renderer/courses/StudiedSections.tsx");
+  const { setFolds } = await r.load<typeof import("../src/renderer/Fold.tsx")>("src/renderer/Fold.tsx");
+  const sections = [section("A", [false]), section("B", [true])];
+  const draw = () => r.html(createElement(StudiedSections, { course: { code: "ab", name: "Course", studiedSections: sections } }));
+  const openA = "studied-before/ab/open-section/A";
+  const closed = "studied-before/ab/collapsed-chapter/Part";
+  const openB = "studied-before/ab/open-section/B";
+  try {
+    assert.match(draw(), /aria-label="Expand all sections"/);
+    setFolds([openA], true);
+    assert.match(draw(), /aria-label="Collapse all sections"/);
+    sections[0] = { ...section("A", [false]), chapter: "Part" };
+    setFolds([closed], true);
+    assert.match(draw(), /aria-label="Expand all chapters and sections"/);
+    setFolds([openB], true);
+    assert.match(draw(), /aria-label="Collapse all chapters and sections"/);
+  } finally {
+    setFolds([openA, openB, closed], false);
+  }
+});
+
+test("Write more now only offers the exact whole number requested and leaves concurrency uncapped", async () => {
+  const { noteCount } = await r.load<{ noteCount: (text: string, available?: number) => number | null }>("src/renderer/courses/Progress.tsx");
+  for (const text of ["", "0", "-1", "1.5", "8", "3x"]) assert.equal(noteCount(text, 7), null);
+  assert.equal(noteCount("7", 7), 7);
+  assert.equal(noteCount("200"), 200);
 });
 
 test("Studied before shows the waiting ticks with each section's box, and Apply saves a whole section in one step where it can", async () => {

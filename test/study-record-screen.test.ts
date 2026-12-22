@@ -53,6 +53,7 @@ test("a chosen zip asks in the tab: what will happen, with Replace and Cancel", 
   assert.match(html, /A backup of the current record is made first, so you can go back to it\./);
   assert.match(html, />Replace<\/button>/);
   assert.match(html, />Cancel<\/button>/);
+  assert.match(html, /class="quiet" autofocus="">Cancel<\/button><button type="button" class="danger">Replace/);
   // A zip with no manifest has no date to give.
   assert.equal(importConfirmText({ fileName: "x.zip", exportedAt: null, appVersion: null }), "This replaces the study record on this computer with the one in x.zip. A backup of the current record is made first, so you can go back to it.");
 });
@@ -63,6 +64,9 @@ test("a refused zip says why and that nothing changed; a replace in progress and
   assert.ok(!refused.includes("alertdialog"));
   assert.match(screen({ importing: { kind: "replacing" } }), /Backing up the current record, then replacing it/);
   assert.match(screen({ importing: { kind: "restarting" } }), /app is restarting/);
+  const restart = screen({ importing: { kind: "failed", restarting: true, reason: "Restarting with the original record." } });
+  assert.match(restart, /disabled="">Choose a zip…/);
+  assert.match(restart, /disabled="">Reset the study record…/);
   assert.match(screen({ importing: { kind: "failed", reason: "The backup failed, so nothing was replaced.", restarting: false } }), /nothing was replaced/);
 });
 
@@ -83,6 +87,7 @@ test("while a reset runs, export and import are off and the window says what is 
   assert.match(busy, /<button type="button" class="primary" disabled="">Save as zip…/);
   assert.match(busy, /Backing up the record, then deleting it/);
   assert.match(busy, /Resetting…/);
+  assert.match(busy, /class="settings-window-close"[^>]*disabled=""/);
   assert.match(screen({ resetting: { kind: "restarting" } }), /The app is restarting…/);
   assert.match(screen({ resetting: { kind: "failed", reason: "The folder is in use.", restarting: false } }), /The folder is in use\./);
 });

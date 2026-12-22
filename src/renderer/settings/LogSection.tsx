@@ -22,7 +22,7 @@ export function LogView({ problems }: { problems: readonly Problem[] | null }): 
   if (problems.length === 0) return <p className="settings-log-none">Nothing has gone wrong.</p>;
   const oldestFirst = [...problems].reverse();
   return (
-    <TermBox label="What went wrong" grows={problems.length} className="settings-term">
+    <TermBox label="What went wrong" grows={problems.length} className="settings-term" place="scroll/settings/log/entries">
       {oldestFirst.map((p, i) => (
         <div key={i} className="log-entry">
           <p className="log-head">

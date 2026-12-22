@@ -53,16 +53,22 @@
   width: auto;
 }
 
-/* One of the three things the page asks (about you, your goals, your subjects): its name is a sub-heading, over the labels of
-   the fields in it, and a rule parts it from the part before. */
+/* Each part has a heading above its fields. */
 .first-run-card .first-part {
-  margin-top: var(--s5);
+  margin-top: var(--s6);
 }
 
-.first-run-card .first-part ~ .first-part {
-  margin-top: var(--s6);
-  padding-top: var(--s4);
-  border-top: 1px solid var(--edge);
+.first-run-card .subjects {
+  overflow-wrap: anywhere;
+}
+
+/* Let the status and Default wrap in the narrower Models by job window. */
+.first-run-card .settings-job {
+  flex-wrap: wrap;
+}
+
+.first-run-card .settings-job .name {
+  overflow-wrap: normal;
 }
 
 .first-run-card .first-part h2 {
@@ -80,7 +86,7 @@
   margin-top: 0;
 }
 
-.first-run-card .first-part p {
+.first-run-card .first-part p:not(.goal-problem, .goal-date-note, .problem) {
   margin: 0 0 8px;
 }
 
@@ -107,6 +113,7 @@
   color: var(--ink-2);
   font-size: var(--fs-2);
   text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 /* ---- The goals list ---- */
@@ -123,7 +130,7 @@
 .first-run-card .goal-row {
   display: grid;
   gap: 12px;
-  padding: 16px 18px 18px;
+  padding: var(--s4);
   border: 1px solid var(--edge);
   border-radius: var(--r-bar);
   background: var(--well);
@@ -184,10 +191,10 @@
   font-size: var(--fs-2);
 }
 
-/* Opening a saved study record instead of filling in the form: a quiet band under the opening words, so the form stays the main path. */
+/* The saved record is an alternative to filling out the form. */
 .welcome-import {
-  margin: 0 0 8px;
-  padding: 14px 16px;
+  overflow-wrap: anywhere;
+  padding: var(--s3) var(--s4);
   border: 1px solid var(--edge);
   border-radius: var(--r-control);
   background: color-mix(in srgb, var(--ink) 3%, transparent);
@@ -202,13 +209,6 @@
 .welcome-import-row p {
   flex: 1;
   margin: 0;
-  color: var(--ink-2);
-  font-size: var(--fs-2);
-}
-
-.welcome-import-row strong {
-  color: var(--ink);
-  font-weight: 600;
 }
 
 .welcome-import-row button {
@@ -218,25 +218,18 @@
   gap: 6px;
 }
 
-.welcome-import-confirm {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--edge);
-}
-
 .welcome-import-confirm p {
-  margin: 0 0 10px;
-}
-
-.welcome-import-buttons {
-  display: flex;
-  gap: 8px;
+  margin: 0 0 var(--s3);
 }
 
 .welcome-import-note,
 .welcome-import-problem {
-  margin: 10px 0 0;
+  margin: 0;
   font-size: var(--fs-2);
+}
+
+.welcome-import-row + [role="status"] .welcome-import-problem {
+  margin-top: var(--s2);
 }
 
 .welcome-import-problem {

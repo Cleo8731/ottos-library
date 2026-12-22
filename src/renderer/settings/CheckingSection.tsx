@@ -11,6 +11,7 @@ import { sizeText } from "../../shared/finder.ts";
 import { useDockerStart, useOwnDockerLine } from "../DockerStart.tsx";
 import { readForWork, useLasting, useUntilSeen } from "../lasting.ts";
 import { useLookAgain } from "../look-again.ts";
+import { RemoveAsk } from "../RemoveAsk.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { useDestination } from "../banner-target.ts";
 
@@ -47,7 +48,7 @@ export function CheckingView({ state, containers = null, onRemove, start = null,
   const outcome = install.kind === "done" ? installOutcome(install.result) : null;
   // An install that needs Windows to restart first leaves Docker Desktop unable to start until then, so Start is not offered.
   const restartFirst = install.kind === "done" && install.result.ok && install.result.restartNeeded;
-  const canInstall = state?.docker === "missing" && onInstall !== undefined;
+  const canInstall = state?.docker === "missing" && onInstall !== undefined && !restartFirst;
   const canStart = state?.docker === "stopped" && onStart !== undefined && !restartFirst;
   return (
     <>
@@ -60,16 +61,7 @@ export function CheckingView({ state, containers = null, onRemove, start = null,
         ) : (
           // Each state is said plainly, not as a fault: the buttons under it start or install Docker Desktop.
           <p className="settings-codex" data-destination="checking">
-            {message.text}
-            {message.showDownload && state !== null && (
-              <>
-                {" "}
-                <a href={state.downloadUrl} target="_blank" rel="noreferrer">
-                  Download Docker Desktop
-                </a>
-                .
-              </>
-            )}
+            {starting && state?.docker === "stopped" ? "Docker Desktop can take a minute to start." : message.text}
           </p>
         )}
       </div>
@@ -88,12 +80,7 @@ export function CheckingView({ state, containers = null, onRemove, start = null,
           </WorkButton>
         </div>
       )}
-      {canInstall && (
-        <p className="hint settings-docker-how">
-          Install Docker Desktop uses Windows&apos; own installer. Windows asks for your permission. The download is several hundred megabytes, so it
-          can take ten minutes or more; keep the app open until it ends. Windows may need to restart to finish.
-        </p>
-      )}
+      {/* How the press ended stands right under its button. */}
       {outcome !== null &&
         !restartFirst &&
         (outcome.good ? (
@@ -104,48 +91,65 @@ export function CheckingView({ state, containers = null, onRemove, start = null,
           <WorkError>{outcome.text}</WorkError>
         ))}
       {start?.state === "failed" && state?.docker !== "running" && <WorkError>{start.reason}</WorkError>}
+      {canInstall && (
+        <p className="hint settings-docker-how">
+          Windows asks for your permission and may need to restart. The download is several hundred megabytes and can take ten minutes or more. Keep the app open until it finishes.
+        </p>
+      )}
+      {/* The other way in stands under the button, as on the page that sets up Git; the installer's own failures name this link. */}
+      {message?.showDownload === true && state !== null && !restartFirst && (
+        <p className="settings-docker-own">
+          {canInstall && "Or "}
+          <a href={state.downloadUrl} target="_blank" rel="noreferrer">
+            Download Docker Desktop
+          </a>
+          {canInstall && " and install it yourself"}.
+        </p>
+      )}
       {containers === null ? <p className="settings-codex">Reading the containers from Docker…</p> : <ContainerList view={containers} onRemove={onRemove} />}
     </>
   );
 }
 
 /** The size line: from Docker when it is running, else the noted size, said plainly. */
-function sizeLine(row: ContainerRowView, docker: ContainersView["docker"]): string {
+function sizeLine(row: ContainerRowView): string {
   if (row.presence === "gone") return "Docker no longer has it";
-  if (row.sizeBytes === null) return docker === "running" ? "size not known" : "size not known (Docker is not running)";
-  return row.sizeFrom === "docker" ? `${sizeText(row.sizeBytes)} on disk` : `${sizeText(row.sizeBytes)} on disk when it was made (Docker is not running, so this is the noted size)`;
+  return row.sizeBytes === null ? "Size unknown" : `${sizeText(row.sizeBytes)} on disk`;
 }
 
 function ContainerList({ view, onRemove }: { view: ContainersView; onRemove: ViewProps["onRemove"] }) {
   const [asking, setAsking] = useState<string | null>(null);
+  /** The container last kept: its Remove button comes back with the keyboard. */
+  const [kept, setKept] = useState<string | null>(null);
   // A Remove may start Docker Desktop first, which takes a while: which one is being removed, and why one failed, are the app's to keep.
   const [working, setWorking] = useLasting<string | null>("container-remove/working", null);
-  const [problem, setProblem] = useUntilSeen<string | null>("container-remove/problem", null);
-  if (view.rows.length === 0) return <p className="settings-codex settings-containers-none">The app has not downloaded or built any containers yet. A course offers them once you have confirmed its plan.</p>;
+  const [problem, setProblem] = useUntilSeen<{ reference: string; reason: string } | null>("container-remove/problem", null);
+  if (view.rows.length === 0) return <p className="settings-codex settings-containers-none">The app has not downloaded or built any containers yet.</p>;
   const remove = (reference: string): void => {
     setWorking(reference);
     setProblem(null);
     void (onRemove?.(reference) ?? Promise.resolve(null)).then((reason) => {
       setWorking(null);
       setAsking(null);
-      setProblem(reason);
+      setProblem(reason ? { reference, reason } : null);
     });
   };
   return (
     <div className="settings-containers">
-      <h3 className="settings-containers-title">Containers the app downloaded or built</h3>
-      {problem !== null && (
-        <p className="settings-codex problem" role="alert">
-          {problem}
+      <h2 className="settings-heading">Containers and base images</h2>
+      {view.docker !== "running" && (
+        <p className="settings-container-note">
+          Sizes are from the last download or build. {view.docker === "stopped" ? "Remove starts Docker Desktop first." : "Docker Desktop is needed to remove containers."}
         </p>
       )}
-      <ul>
+      {problem && !view.rows.some((row) => row.reference === problem.reference) && <WorkError>{problem.reason}</WorkError>}
+      <ul className="tray">
         {view.rows.map((row) => (
-          <li key={row.reference} className="settings-container">
+          <li key={row.reference} className="tray-card settings-container">
             <p className="settings-container-name">
               <b>{row.kind === "image" ? `Base image ${row.reference}` : `${row.languageName} checking container`}</b>
               {row.kind === "image" && <span className="muted"> for {row.languageName}</span>}
-              {row.kind === "checking" && <span className="muted"> {row.reference}</span>}
+              {row.kind === "checking" && <code>{row.reference}</code>}
             </p>
             {row.kind === "checking" && (
               <p>
@@ -153,7 +157,7 @@ function ContainerList({ view, onRemove }: { view: ContainersView; onRemove: Vie
               </p>
             )}
             <p>
-              {sizeLine(row, view.docker)}.{" "}
+              {sizeLine(row)}.{" "}
               {row.unused
                 ? "No longer used: replaced by a newer one."
                 : row.courses.length === 0
@@ -164,22 +168,30 @@ function ContainerList({ view, onRemove }: { view: ContainersView; onRemove: Vie
               {row.kind === "image" && row.builtOn > 0 && ` ${row.builtOn} checking container${row.builtOn === 1 ? " is" : "s are"} built on it.`}
               {row.kept && " It was in Docker before the app asked for it."}
             </p>
-            {asking === row.reference ? (
-              <div role="group" aria-label={`Remove ${row.reference}?`}>
-                <p>{row.removeSentence}</p>
-                <button type="button" className="settings-default" disabled={working !== null} onClick={() => remove(row.reference)}>
-                  {working === row.reference ? "Removing…" : "Yes, remove"}
-                </button>{" "}
-                <button type="button" className="settings-default" disabled={working !== null} onClick={() => setAsking(null)}>
-                  Cancel
-                </button>
-              </div>
+            {problem?.reference === row.reference && <WorkError>{problem.reason}</WorkError>}
+            {working === row.reference ? (
+              <p role="status">Removing…</p>
+            ) : asking === row.reference ? (
+              <RemoveAsk
+                question={row.removeSentence}
+                onKeep={() => {
+                  setKept(row.reference);
+                  setAsking(null);
+                }}
+                onRemove={() => remove(row.reference)}
+              />
             ) : (
-              <button type="button" className="settings-default" disabled={view.docker === "missing" || working !== null} onClick={() => setAsking(row.reference)}>
+              <button
+                type="button"
+                className="quiet danger-quiet"
+                aria-label={`Remove ${row.reference}`}
+                disabled={view.docker === "missing" || working !== null}
+                autoFocus={kept === row.reference}
+                onClick={() => setAsking(row.reference)}
+              >
                 Remove
               </button>
             )}
-            {view.docker === "stopped" && asking !== row.reference && <span className="muted"> Remove starts Docker Desktop first.</span>}
           </li>
         ))}
       </ul>
@@ -192,6 +204,14 @@ const DOCKER_INSTALL = "docker-install";
 const NOT_ASKED: InstallState = { kind: "idle" };
 /** What is not forgotten when the page is left: a running install, and one that waits for Windows to restart (Start stays off until then). */
 const installStays = (install: InstallState): boolean => install.kind === "installing" || (install.kind === "done" && install.result.ok && install.result.restartNeeded);
+
+/** Work can outlive this tab. A start requested elsewhere has its own corner notice. */
+export function useCheckingBusy(): boolean {
+  const [install] = useUntilSeen<InstallState>(DOCKER_INSTALL, NOT_ASKED, installStays);
+  const [removing] = useLasting<string | null>("container-remove/working", null);
+  const start = useWork("docker-start");
+  return install.kind === "installing" || removing !== null || start.working;
+}
 
 export function CheckingSection() {
   const [state, setState] = useState<CheckingState | null>(null);

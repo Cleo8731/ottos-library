@@ -9,7 +9,7 @@ import { logEvent } from "../events.ts";
 import { courseSections } from "../librarian/sections.ts";
 import { conceptRows } from "../librarian/state.ts";
 import { learnerContext } from "../learner.ts";
-import { failureText } from "../practice/failure.ts";
+import { failureText } from "../calls/failure.ts";
 import type { SourceStore } from "../sources/store.ts";
 import type { DescribeScopeResult } from "../../shared/goals.ts";
 import { runScopeRead, scopeOfAnswer } from "./scope-reader.ts";
@@ -77,7 +77,7 @@ export async function describeScope(deps: DescribeDeps, request: DescribeRequest
   );
   if (!result.ok) {
     logEvent(db, "goal_scope_failed", { subject: subject.code, outcome: result.outcome, callId: result.callId }, clock);
-    return { ok: false, reason: failureText(result, "Describe it", "Describe it") };
+    return { ok: false, reason: failureText(result, "Checking the course plan") };
   }
   const scope = scopeOfAnswer(result.value, sections);
   // The words and the file are the user's own and are not logged: the log keeps what was done.

@@ -18,13 +18,32 @@ interface OpenerProps {
   children: ReactNode;
 }
 
+/**
+ * A row's name, on one line. While the row has no room for all of it, the whole name shows at the pointer. `tip` is what the row
+ * itself says at the pointer; it stands under the name then, so neither hides the other.
+ */
+export function RowName({ tip, children }: { tip?: string | undefined; children: ReactNode }) {
+  return (
+    <span
+      className="name"
+      onPointerEnter={(e) => {
+        const name = e.currentTarget;
+        if (name.scrollWidth <= name.clientWidth) name.removeAttribute("title");
+        else name.title = tip === undefined ? name.innerText : `${name.innerText}\n${tip}`;
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
 /** The part of a row that opens it: the chevron, then the row's name, which is the row's heading, and its count. */
 export function TreeOpener({ heading: Heading, open, onToggle, controls, count, children }: OpenerProps) {
   return (
     <Heading className="tree-row-head">
       <button type="button" className="tree-row-button" aria-expanded={open} aria-controls={controls} onClick={onToggle}>
         <ChevronRight {...ICON} size={16} className="chev" />
-        <span className="name">{children}</span>
+        <RowName>{children}</RowName>
         {count !== undefined && <span className="tree-count">{count}</span>}
       </button>
     </Heading>

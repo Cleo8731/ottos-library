@@ -27,22 +27,21 @@
   color: var(--ink-2);
 }
 
+.lifetime-screen .work-error + .lifetime-since {
+  margin-top: var(--s2);
+}
+
 /* A tray's width decides how its cards and charts are laid out, so the layout follows the page and not the window. */
 .lifetime-section > .tray {
   container: stats-tray / inline-size;
 }
 
-/* Give each fact in the Study activity tip its own line. */
-.lifetime-section > .tray-head .help-tip-text {
-  max-width: min(34em, 50vw);
-  white-space: pre-line;
-}
-
 /* A sub-heading with its "?" beside it. */
-.panel .lifetime-subhead {
+.panel .tray-group-title.lifetime-subhead {
   display: flex;
   align-items: center;
   gap: var(--s1);
+  margin-bottom: var(--s3);
 }
 
 /* A line that says there is nothing here yet: plain words on the tray. */
@@ -260,11 +259,11 @@
 }
 
 @container stats-tray (width >= 60rem) {
-  .review-pair {
+  .review-pair:has(.recall-table) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .review-pair .stat-grid {
+  .review-pair:has(.recall-table) .stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -275,8 +274,9 @@
 
 /* ---- The Library's pies ---- */
 
-/* Side by side in a tray wide enough for two cards of a pie beside its table (each about 31rem: the pie, and a table at least 19rem
-   wide); one over the other below that. */
+/* The two pies stand side by side, to be compared: each beside its table in a tray wide enough for that (a card of about 31rem: the
+   pie, and a table at least 19rem wide), over its table in a narrower one. In a tray too narrow for two tables, one card stands
+   under the other. */
 .pie-pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -284,9 +284,10 @@
   gap: var(--s2);
 }
 
-@container stats-tray (width >= 66rem) {
+@container stats-tray (width >= 46rem) {
   .pie-pair {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
   }
 }
 
@@ -302,6 +303,14 @@
   align-items: center;
   gap: var(--s4);
   padding: var(--s4);
+}
+
+@container stats-tray (46rem <= width < 66rem) {
+  .pie-card {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    justify-items: center;
+  }
 }
 
 .pie {

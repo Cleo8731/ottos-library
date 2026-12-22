@@ -65,12 +65,6 @@ function placeOf(page: Page, view: LearnView, at: OutlineAt | null): string {
   return JSON.stringify(view === "history" ? ({ v: "history" } satisfies Place) : ({ v: "outline", at } satisfies Place));
 }
 
-const STAGE_TEXT: Record<LearnStage, string> = {
-  reading: "Reading the note and the notes it builds on.",
-  writing: "Writing the lesson.",
-  rewriting: "A check found a problem, so the Teacher is fixing it and writing the lesson again.",
-};
-
 interface LearnProps {
   /** A lesson to open at once: Home's Start on a course's next lesson (RD-44). */
   start?: LessonStart | undefined;
@@ -300,10 +294,10 @@ export function LearnScreen({ start }: LearnProps = {}) {
           <div className="learn-done">
             <h1>
               <Check {...ICON} size={26} className="done-mark" />
-              {page.started ? `${page.title} is started` : `${page.title}: lesson done`}
+              Finished lesson: {page.title}
             </h1>
             {/* A concept its class or a Studied before mark started keeps that start: the lesson moves none of its reviews. */}
-            <p>{page.started ? "You have started this concept. Its reviews are planned from today." : "You had already started this concept. Your review dates stay the same."}</p>
+            <p>{page.started ? "Reviews for this concept are planned from today." : "You had already started this concept. Your review dates stay the same."}</p>
             {card !== undefined && outline !== null && (
               <section className="tray-section" aria-label="Next lesson">
                 <h2 className="tray-head">Next lesson</h2>
@@ -315,8 +309,8 @@ export function LearnScreen({ start }: LearnProps = {}) {
               </section>
             )}
             {page.ladders !== null && <LadderOffer place={page.ladders} />}
-            <div className="learn-done-actions button-row">
-              <button type="button" className="lesson-button" onClick={() => setPage({ kind: "views" })}>
+            <div className="action-row">
+              <button type="button" className="lesson-button primary" onClick={() => setPage({ kind: "views" })}>
                 Done
               </button>
             </div>
@@ -388,13 +382,12 @@ function Writing({ title, stage }: { title: string; stage: LearnStage | null }):
   return (
     <div className="learn-writing" role="status">
       <h1>{title}</h1>
-      <p className="label">Writing your lesson</p>
       <p className="learn-spinner">
         <span className="spinner" aria-hidden="true" />
-        {stage === null ? "Starting." : STAGE_TEXT[stage]}
+        {stage === null ? "Opening your lesson…" : "Writing your lesson…"}
       </p>
       <p className="learn-muted">
-        {seconds} {seconds === 1 ? "second" : "seconds"} so far. A lesson usually takes about a minute to write.
+        {seconds} {seconds === 1 ? "second" : "seconds"} so far. {stage !== null && "A lesson usually takes about a minute to write."}
       </p>
     </div>
   );

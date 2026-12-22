@@ -19,7 +19,7 @@ import { useFold } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { canResumeNow, ResumeNowButton } from "../ResumeNow.tsx";
 import { KeptScroll } from "../KeptScroll.tsx";
-import { TreeOpener } from "../Tree.tsx";
+import { RowName, TreeOpener } from "../Tree.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { REGION_COLOUR_COUNT } from "./graph/colors.ts";
 import type { Chosen, LeftAt } from "./library-state.ts";
@@ -183,7 +183,7 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
             <PauseNotice pause={courses.pause} />
           </WorkView>
         )}
-        {courses.subjects.length === 0 && <p className="lib-none">Create a course to start: the app plans it, and its notes appear here and in the graph.</p>}
+        {courses.subjects.length === 0 && <p className="lib-none">No courses yet.</p>}
         <ul className="lib-list">
           {courses.subjects.map((course) => {
             const count = WRITING_STAGES.has(course.stage) ? writingCounts(course).written : null;
@@ -197,7 +197,7 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
               <li key={course.code} style={colourOf(course)}>
                 <button type="button" className="lib-course-line" data-course={course.code} data-drop-course={course.code} data-waits={waits?.kind} title={waits?.text} onClick={() => onAt({ kind: "course", code: course.code })}>
                   <i className="lib-swatch" aria-hidden="true" />
-                  <span className="name">{course.name}</span>
+                  <RowName tip={waits?.text}>{course.name}</RowName>
                   {count !== null && <span className="lib-count">({count})</span>}
                   {waits !== null && <span className="visually-hidden">. {waits.text}</span>}
                   <span className="end">
@@ -420,12 +420,13 @@ function NoteRow({ note, course, chosen, dot, onNote, onOpenNote, onOpenWindow }
   // The dot says how a note stands, as it does in the graph, and the words show when the pointer rests on the row. Only
   // work that runs now, and a note that could not be written, are said in the row itself.
   const said = note.state === "writing" || note.state === "failed";
+  const tip = chosen ? "Open the note" : words === "" ? undefined : words;
   return (
     <li>
       <div className={`tree-row tree-leaf lib-note-row${chosen ? " chosen" : ""}${unwritten ? " unwritten" : ""}`} data-note={note.id} data-course={course ?? ""}>
-        <button type="button" className="tree-row-button" aria-pressed={chosen} title={chosen ? "Open the note" : words === "" ? undefined : words} onClick={() => onNote(note.id, course)}>
+        <button type="button" className="tree-row-button" aria-pressed={chosen} title={tip} onClick={() => onNote(note.id, course)}>
           {unwritten ? <i className="tree-mark ring" aria-hidden="true" /> : <i className="tree-mark" style={{ background: dot }} aria-hidden="true" />}
-          <span className="name">{note.title}</span>
+          <RowName tip={tip}>{note.title}</RowName>
         </button>
         <span className="end">
           {chosen ? (
@@ -445,14 +446,14 @@ function NoteRow({ note, course, chosen, dot, onNote, onOpenNote, onOpenWindow }
 }
 
 /** The two small buttons beside a marked note and beside each search result: open the note, and open it in a window of its own. */
-export function NoteButtons({ title, onOpen, onWindow }: { title: string; onOpen: () => void; onWindow: () => void }) {
+export function NoteButtons({ title, onOpen, onWindow, tabIndex }: { title: string; tabIndex?: number; onOpen: () => void; onWindow: () => void }) {
   return (
     <>
       {/* Pressing them keeps the focus where it is, so a search's list of results stays open under its box. */}
-      <button type="button" className="lib-mini" aria-label={`Open ${title}`} title="Open the note" onMouseDown={(e) => e.preventDefault()} onClick={onOpen}>
+      <button type="button" className="lib-mini" tabIndex={tabIndex} aria-label={`Open ${title}`} title="Open the note" onMouseDown={(e) => e.preventDefault()} onClick={onOpen}>
         <ArrowRight {...ICON} size={15} />
       </button>
-      <button type="button" className="lib-mini" aria-label={`Open ${title} in a window of its own`} title="Open it in a window of its own" onMouseDown={(e) => e.preventDefault()} onClick={onWindow}>
+      <button type="button" className="lib-mini" tabIndex={tabIndex} aria-label={`Open ${title} in a window of its own`} title="Open it in a window of its own" onMouseDown={(e) => e.preventDefault()} onClick={onWindow}>
         <SquareArrowOutUpRight {...ICON} size={15} />
       </button>
     </>
@@ -474,7 +475,10 @@ function CourseMenu({ course, onPage, onCourseSettings }: { course: SubjectCours
       if (!box.current?.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        box.current?.querySelector<HTMLButtonElement>(".lib-dots")?.focus();
+      }
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -491,7 +495,13 @@ function CourseMenu({ course, onPage, onCourseSettings }: { course: SubjectCours
   // Before the yes the plan's own page holds its Refine area; new concepts that wait for a yes hold theirs.
   const refineOn: CoursePageKind = course.stage === "ready" ? "plan" : course.more?.stage === "ready" ? "more" : "refine";
   return (
-    <span className="lib-menu-box" ref={box}>
+    <span
+      className="lib-menu-box"
+      ref={box}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+    >
       <button type="button" className="lib-dots" aria-label={`More for ${course.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Ellipsis {...ICON} size={18} />
       </button>

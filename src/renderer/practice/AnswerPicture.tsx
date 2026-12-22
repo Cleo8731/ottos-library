@@ -3,14 +3,20 @@
 // which still works once the item is finished.
 import { useEffect, useState, type ReactElement } from "react";
 
-export function AnswerPicture({ itemId, imageId, alt }: { itemId: number; imageId: number; alt: string }): ReactElement {
-  const [src, setSrc] = useState<string | null>(null);
+export function AnswerPicture({ itemId, imageId, alt, className = "answer-picture" }: { itemId: number; imageId: number; alt: string; className?: string }): ReactElement {
+  const [src, setSrc] = useState<string | null>();
   useEffect(() => {
     let current = true;
-    void window.otto.getPracticeImage(itemId, imageId).then((s) => current && setSrc(s));
+    setSrc(undefined);
+    const show = (value: string | null): void => {
+      if (current) setSrc(value);
+    };
+    void window.otto.getPracticeImage(itemId, imageId).then(show, () => show(null));
     return () => {
       current = false;
     };
   }, [itemId, imageId]);
-  return src === null ? <span className="muted">Loading…</span> : <img className="answer-picture" src={src} alt={alt} />;
+  if (src === undefined) return <span className="muted">Loading…</span>;
+  if (src === null) return <span className="picture-missing" role="alert">Picture unavailable</span>;
+  return <img className={className} src={src} alt={alt} onError={() => setSrc(null)} />;
 }

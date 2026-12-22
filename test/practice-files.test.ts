@@ -158,7 +158,7 @@ test("a statement that is not the file's own words is sent back once; a file who
     await stubborn.files.idle();
     const [file] = fileSourcesOf(db(stubborn), "cd");
     assert.equal(file?.status, "failed");
-    assert.match(file?.note ?? "", /did not pass the app's checks.*not word for word in the text you were given.*Press Read again/);
+    assert.match(file?.note ?? "", /did not pass the app's checks.*not word for word in the text you were given/);
     assert.equal(bankOf(db(stubborn), "cd").length, 0, "a refused read keeps no problem");
     assert.deepEqual(stubborn.files.readAgain("cd", file!.id), { ok: true });
     await stubborn.files.idle();
@@ -896,7 +896,7 @@ test("the file list keeps each file's problems in order and follows the concepts
   }
 });
 
-test("the app's start shows a read that was cut off as stopped, with its button", async () => {
+test("the app's start shows a read that was cut off as stopped", async () => {
   const r = await practiceRig({ file: () => goodExam() });
   try {
     await takeText(r, "Search exam 2024.txt", EXAM);
@@ -906,7 +906,7 @@ test("the app's start shows a read that was cut off as stopped, with its button"
     assert.equal(r.files.busy("cd"), true);
     r.files.start();
     const after = fileSourcesOf(db(r), "cd")[0]!;
-    assert.deepEqual([after.status, /Read again/.test(after.note ?? "")], ["failed", true]);
+    assert.deepEqual([after.status, after.note], ["failed", "The app was closed while this file was being read, so it stopped."]);
     assert.equal(r.files.busy("cd"), false);
   } finally {
     r.dispose();

@@ -54,9 +54,10 @@ export const SAVE_MESSAGE = {
 } as const;
 
 /** What Settings says about the key, in plain words. The key itself is never shown. */
-export function dictationStatusMessage(status: DictationStatus): { text: string; problem: boolean } {
-  if (!status.keySet) return { text: "No Deepgram key is saved, so the microphone cannot listen yet.", problem: true };
+export function dictationStatusMessage(status: DictationStatus): string {
+  // The microphone is optional, so a key not given yet is said plainly, not as a fault.
+  if (!status.keySet) return "The microphone turns your speech into words in Practice and in conversations. It needs a Deepgram key, and none is saved yet. Deepgram charges per minute, and only while you are recording.";
   return status.source === "settings"
-    ? { text: "A Deepgram key is saved on this computer. The microphone beside a box in Practice and in the conversation turns your speech into words. Deepgram charges per minute, and only while you are recording.", problem: false }
-    : { text: `The key is read from the file ${status.envFile} (the app is running from its project folder). The microphone beside a box in Practice and in the conversation turns your speech into words. Deepgram charges per minute, and only while you are recording.`, problem: false };
+    ? "A Deepgram key is saved on this computer. The microphone beside a box in Practice and in the conversation turns your speech into words. Deepgram charges per minute, and only while you are recording."
+    : `The key is read from the file ${status.envFile} (the app is running from its project folder). The microphone beside a box in Practice and in the conversation turns your speech into words. Deepgram charges per minute, and only while you are recording.`;
 }

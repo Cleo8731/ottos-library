@@ -253,6 +253,8 @@ test("a written lesson held back by an unfinished one in its course names that l
     assert.equal(entries.get("cd-09")?.waitsFor, "Binary search");
     assert.equal(entries.get("cd-09")?.waitsForId, "cd-05", "so its button can open the lesson it waits for");
     assert.equal(entries.get("cd-05")?.waitsForId, null);
+    // Array comes first in the chapter and is not started, but the lesson under way is the one to go on with.
+    assert.equal(learnOutline(db, s.store, s.service.list()).courses[0]?.chapters[0]?.next, "Binary search");
   } finally {
     s.study.dispose();
   }

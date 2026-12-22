@@ -288,8 +288,7 @@ test("a registry that cannot be reached fails the find with Try again; it never 
     await approve(r);
     const row = getFind(r.f.study.db, "cd");
     assert.equal(row?.status, "failed");
-    assert.match(row?.note ?? "", /PyPI could not be reached/);
-    assert.match(row?.note ?? "", /Try again/);
+    assert.match(row?.note ?? "", /PyPI could not be reached.*Check your internet connection\.$/);
     assert.equal(row?.pick, null);
     assert.equal(subjectTools(r.f.study.db, r.finder, "cd").stage, "failed");
   } finally {
@@ -302,7 +301,7 @@ test("a finder call that fails shows on the card with Try again, and pressing it
   try {
     await approve(r);
     assert.equal(getFind(r.f.study.db, "cd")?.status, "failed");
-    assert.match(getFind(r.f.study.db, "cd")?.note ?? "", /Press Try again/);
+    assert.match(getFind(r.f.study.db, "cd")?.note ?? "", /^Looking for the checking tools did not work out/);
     assert.equal(r.model.seen.length, 1, "no second call by itself");
     assert.equal(r.finder.find("cd"), true);
     await r.finder.idle();
@@ -424,7 +423,7 @@ test("when Docker is missing or not running, Download waits and says so; nothing
       await approve(r);
       const result = await r.finder.download("cd");
       assert.equal(result.ok, false);
-      assert.match(!result.ok ? result.reason : "", /Docker Desktop did not start\. Open it from the Start menu, then press Download\./);
+      assert.match(!result.ok ? result.reason : "", /Docker Desktop did not start\. Open it from the Start menu, then try again\./);
       assert.equal(getFind(r.f.study.db, "cd")?.status, "picked");
       assert.equal(listContainers(r.f.study.db).length, 0);
       const view = await toolsView(r.f.study.db, r.finder, async () => (docker.missing === true ? "missing" : "stopped"));
@@ -444,7 +443,6 @@ test("a failed download or build keeps the card, with the reason, and Try again 
     const row = getFind(r.f.study.db, "cd");
     assert.equal(row?.status, "picked", "the card stays");
     assert.match(row?.note ?? "", /no matching distribution/);
-    assert.match(row?.note ?? "", /Try again/);
     assert.deepEqual(row?.references, {});
     assert.deepEqual(listContainers(r.f.study.db).map((c) => c.kind), ["image"], "only the base is recorded; no checking container was built");
     // Try again: the fake reads its options when a command runs, so this build works.
@@ -770,13 +768,22 @@ test("when Docker is missing the card points to Settings, which installs it, and
   assert.ok(missing.includes("not installed"));
   assert.ok(missing.includes("Settings &gt; Checking code"));
   assert.match(missing, /<button type="button" class="primary" disabled="">Download<\/button>/);
+  assert.match(missing, /Checking code can install it\.<\/p><button type="button" class="quiet small">Open<\/button>/, "with the way there");
   const stopped = renderer.html(createElement(ToolsCard, { tools: baseView({ pick: pickOf() }), docker: "stopped" }));
   assert.ok(stopped.includes("The app starts it first"));
   assert.match(stopped, /<button type="button" class="primary">Download<\/button>/);
+  assert.doesNotMatch(stopped, />Open</, "a stopped Docker needs nothing from Settings");
+});
+
+test("in the Library's settings window the missing Docker is named with no button, which would close a window that holds changes", async () => {
+  const { CourseFromSettings } = await renderer.load<typeof import("../src/renderer/courses/course-links.ts")>("src/renderer/courses/course-links.ts");
+  const html = renderer.html(createElement(CourseFromSettings.Provider, { value: () => undefined }, createElement(ToolsCard, { tools: baseView({ pick: pickOf() }), docker: "missing" })));
+  assert.ok(html.includes("Checking code can install it."));
+  assert.doesNotMatch(html, />Open</);
 });
 
 test("a failed download keeps the card with its reason and a Try again; the other stages say what is going on", () => {
-  const failed = renderer.html(createElement(ToolsCard, { tools: baseView({ pick: pickOf(), note: "ERROR: no matching distribution. Press Try again." }), docker: "running" }));
+  const failed = renderer.html(createElement(ToolsCard, { tools: baseView({ pick: pickOf(), note: "ERROR: no matching distribution." }), docker: "running" }));
   assert.ok(failed.includes("no matching distribution"));
   assert.match(failed, /class="primary">Try again<\/button>/);
 
@@ -784,10 +791,11 @@ test("a failed download keeps the card with its reason and a Try again; the othe
   assert.ok(html({ stage: "offer" }).includes("Find checking tools"));
   assert.ok(html({ stage: "offer" }).includes("No thanks"));
   assert.ok(html({ stage: "finding" }).includes("looking for the tools"));
+  assert.doesNotMatch(html({ stage: "finding" }), /use the app meanwhile/);
   const terminal = html({ stage: "downloading", log: [{ at: "2026-12-14T10:00:00.000Z", text: "Downloading the Python base, python:3.13-slim", tone: "step" }, { at: "2026-12-14T10:00:01.000Z", text: "3f9c1a2b4d5e: Pull complete", tone: "out" }] });
   assert.match(terminal, /role="log"[^>]*aria-live="polite"/);
   assert.match(terminal, /<p class="term-line term-step">==&gt; Downloading the Python base, python:3\.13-slim<\/p><p class="term-line term-out">3f9c1a2b4d5e: Pull complete<span class="term-cursor"/);
-  assert.ok(html({ stage: "failed", note: "The tool finder's call failed. Press Try again." }).includes("Try again"));
+  assert.match(html({ stage: "failed", note: "The model could not be reached." }), /<b>Checking tools could not be found<\/b><\/p><p>The model could not be reached\.<\/p>.*Try again/);
   assert.ok(html({ stage: "ready", containers: [{ language: "python", languageName: "Python", base: DEFAULT_BASE, libraries: [{ name: "sympy", version: "1.14.0" }], sizeBytes: 190_000_000 }] }).includes("sympy 1.14.0"));
   assert.ok(html({ stage: "nothing", note: "Plain facts." }).includes("Nothing is downloaded"));
 });
@@ -806,6 +814,20 @@ test("Find tools again is offered only when the course has no tools, or the code
 test("a writer's request is a small yes card with the name, size, why and Add / Not now", () => {
   const html = renderer.html(createElement(ToolsCard, { tools: baseView({ stage: "ready", requests: [{ id: 3, languageName: "Python", name: "scipy", version: "1.16.0", downloadBytes: 35_000_000, why: "Checks the t-test.", adding: false, problem: null }] }), docker: "running" }));
   for (const text of ["scipy", "1.16.0", "35 MB", "Checks the t-test.", "Add to the checking container", "Not now"]) assert.ok(html.includes(text), text);
+});
+
+test("library requests share one Docker notice and show the library being added", () => {
+  const requests = ["charts", "statistics", "tables"].map((name, id) => ({
+    id, languageName: "Python", name, version: "1", downloadBytes: 1000, why: "For graphs.", adding: id === 2, problem: null,
+  }));
+  const tools = baseView({ stage: "ready", requests });
+  const html = renderer.html(createElement(ToolsCard, { tools, docker: "missing" }));
+  assert.equal(html.match(/Docker Desktop is not installed/g)?.length, 1);
+  const withPick = renderer.html(createElement(ToolsCard, { tools: baseView({ requests, pick: pickOf() }), docker: "missing" }));
+  assert.equal(withPick.match(/Docker Desktop is not installed/g)?.length, 1);
+  assert.match(html, /data-destination="libraries".*Please confirm 2 libraries.*Confirm all/);
+  assert.match(html, /Adding tables…/);
+  assert.doesNotMatch(html, /A writer asked/);
 });
 
 test("sizes are written in plain units", () => {
@@ -1015,7 +1037,7 @@ test("a course with more than one checking container shows each with its languag
     { language: "go", languageName: "Go", base: "golang:1.26", libraries: [], sizeBytes: 800_000_000 },
   ];
   const html = renderer.html(createElement(ToolsCard, { tools: baseView({ stage: "ready", containers }), docker: null }));
-  assert.ok(html.includes("Checking code answers"));
+  assert.ok(html.includes("<h4>Checking code answers</h4>"));
   assert.ok(html.includes("a box on this computer that has no internet and cannot see your files"), "the card says what the tools are for");
   assert.ok(html.includes("<b>Python</b>: ready. Your code can use sympy 1.14.0."));
   assert.ok(html.includes("<b>Go</b>: ready."));

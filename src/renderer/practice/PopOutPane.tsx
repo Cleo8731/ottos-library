@@ -130,7 +130,7 @@ export function PopOutPane({ side, className, popOut, title, what, withBar = fal
 
   // The container scrolls; its place is put back once it stands in the item's layout, after the effect above has moved it there.
   const box = useMemo(() => ({ current: container }), [container]);
-  useScrollPlace(box, dock === null ? null : (place ?? null));
+  useScrollPlace(box, dock === null ? null : (place ?? null), { keep: place === undefined ? undefined : `scroll/${place}` });
 
   const content = (
     <HostWindowProvider value={(popOut as Host | null) ?? window}>

@@ -66,16 +66,23 @@ function noteText(note: Note): string {
   return lines.join("\n");
 }
 
+/** What each reader opens a note for, said in the tool's description. */
+const READS_FOR = {
+  planner: "Use it before you pick a move for a concept the Library may already hold: see what the note says, and whether it is written for the learner's own course or for the idea in general.",
+  writer: "Use it for a note you link to or take something from, when the request does not give its text. A note is never a source to quote.",
+} as const;
+
 /**
- * The tool that lets a planner read a Library note in full before it picks a move (SN-6). It only reads. A
- * concept whose note is not written yet answers with its plan entry, since there is no text.
+ * The tool that reads a Library note in full: for a planner before it picks a move (SN-6), and for the note writer when it links
+ * to a note or takes something from it. It only reads. A concept whose note is not written yet answers with its plan entry, since
+ * there is no text.
  */
-export function readNoteTool(db: StudyDb, notes: NoteStore): AppTool {
+export function readNoteTool(db: StudyDb, notes: NoteStore, reader: keyof typeof READS_FOR = "planner"): AppTool {
   return defineAppTool({
     name: "read_note",
     description:
-      "Reads one note of the Library in full: its terms, links and text. Use it before you pick a move for a concept the Library may already hold: see what the note says, and whether it is written for the learner's own course or for the idea in general. A concept whose note is not written yet shows its plan entry.",
-    fields: { id: z.string().describe("The note's id from the Library's index, for example ab-07.") },
+      `Reads one note of the Library in full: its terms, links and text. ${READS_FOR[reader]} A concept whose note is not written yet shows its plan entry.`,
+    fields: { id: z.string().describe("The note's id from the list in the request, for example ab-07.") },
     run: async ({ id }) => {
       if (!isNoteId(id)) return { text: `"${id}" is not a note id.`, isError: true };
       const note = notes.read(id);

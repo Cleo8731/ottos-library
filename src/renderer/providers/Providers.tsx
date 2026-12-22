@@ -20,24 +20,25 @@ import { useDraft } from "../applying.tsx";
 import { PROVIDER_DRAFT, saveDefaultProvider, takeModelSettings, useModelSettings } from "../model-settings.ts";
 import { ConnectedSignInControls, useSignIn } from "../signin/SignInControls.tsx";
 import { RowState } from "../TableParts.tsx";
+import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import "../goals/goals.css";
 import "./providers.css";
 
 export const PROVIDER_ABOUT =
-  "Every job runs on this provider's model for it. Changing the provider moves every job, except a job you set to one of the new provider's models yourself. Models by job shows each job's model.";
+  "Each job runs on this provider's model for it. A change of provider moves every job, except one you already set to a model of the new provider. A job your new plan has no model for runs on Claude.";
 
 /** What each tool said about itself; null until it has answered. */
 export type ToolInfos = Record<ToolProvider, ToolInfo | null>;
 
 const TOOLS: readonly ToolProvider[] = ["codex", "gemini"];
 
-/** A provider's state as the choice shows it; "ready" and "checking" show nothing. */
+/** A provider's state while its sign-in is checked and once it answers. */
 export function stateOf(provider: ProviderName, signIn: SignInView | null, tools: ToolInfos): ToolState {
   if (provider === "claude") return signIn === null || signIn.status === "unknown" || signIn.status === "checking" ? "checking" : signIn.status === "signed_in" ? "ready" : "signed_out";
   return tools[provider]?.state ?? "checking";
 }
 
-const STATE_WORD: Partial<Record<ToolState, string>> = { signed_out: "Not signed in", not_installed: "Not installed" };
+const STATE_WORD: Partial<Record<ToolState, string>> = { checking: "Checking…", signed_out: "Not signed in", not_installed: "Not installed" };
 
 /** The providers that at least one job is set to, in the screens' order. */
 export function providersInUse(state: SettingsState): ProviderName[] {
@@ -64,7 +65,7 @@ export function ProviderChoiceView({ value, states, inUse, onPick }: ChoiceProps
             <input type="radio" name="default-provider" value={p} checked={value === p} onChange={() => onPick(p)} />
             <span className="provider-name">
               <b>{PROVIDER_LABEL[p]}</b>
-              {word !== undefined && <RowState tone={inUse.includes(p) ? "bad" : "wait"}>{word}</RowState>}
+              {word !== undefined && <RowState tone={states[p] !== "checking" && inUse.includes(p) ? "bad" : "wait"}>{word}</RowState>}
             </span>
           </label>
         );
@@ -77,17 +78,20 @@ interface AsksProps {
   tools: ToolInfos;
   inUse: readonly ProviderName[];
   /** Asks the tools again, after the user signed in or installed one. */
-  onLookAgain: () => void;
+  onLookAgain: () => Promise<void>;
   /** Where the user chooses a job's model, as the page that asks names the place: the part beside it, or a place in Settings. */
   modelsWhere?: string;
   onOpenModels?: (tool: ToolProvider) => void;
+  /** What the button to those jobs says: the page opens Settings, or the table is on the page already. */
+  modelsButton?: string;
 }
 
 /**
  * What the user has to do for ChatGPT and Gemini, for each of the two a job is set to: sign the tool in, install it, or choose
  * another model where the sign-in's plan leaves one out. Claude's ask is the sign-in card, which the part below adds.
  */
-export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models by job", onOpenModels }: AsksProps): ReactElement | null {
+export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models by job", onOpenModels, modelsButton = "Open" }: AsksProps): ReactElement | null {
+  const check = useWork("providers/check");
   const asks: ReactElement[] = [];
   for (const tool of TOOLS) {
     const info = tools[tool];
@@ -98,18 +102,18 @@ export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models 
           <p className="goal-banner-question">
             {info.state === "not_installed" ? (
               <>
-                {PROVIDER_LABEL[tool]}'s models run through {TOOL_LABEL[tool]}, which isn't installed on this computer. Please install it and sign in.
+                {PROVIDER_LABEL[tool]}'s models run through {TOOL_LABEL[tool]}, which isn't installed on this computer. Please install it, then open a terminal and run <code>{TOOL_SIGN_IN[tool]}</code>.
               </>
             ) : (
               <>
-                Please sign in to {TOOL_LABEL[tool]}: open a terminal and run <code>{TOOL_SIGN_IN[tool]}</code>.
+                {PROVIDER_LABEL[tool]}'s models run through {TOOL_LABEL[tool]}. Please sign in to it: open a terminal and run <code>{TOOL_SIGN_IN[tool]}</code>.
               </>
             )}
           </p>
           <div className="goal-banner-actions">
-            <button type="button" className="quiet" onClick={onLookAgain}>
+            <WorkButton className="quiet" working={check.working} workingLabel="Checking…" doneLabel="Checked" failed={check.failed} onClick={() => void check.run(onLookAgain)}>
               Look again
-            </button>
+            </WorkButton>
           </div>
         </section>,
       );
@@ -122,14 +126,19 @@ export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models 
           </p>
           {onOpenModels && (
             <div className="goal-banner-actions">
-              <button type="button" className="quiet" onClick={() => onOpenModels(tool)}>Open</button>
+              <button type="button" className="quiet" onClick={() => onOpenModels(tool)}>{modelsButton}</button>
             </div>
           )}
         </section>,
       );
     }
   }
-  return asks.length === 0 ? null : <div className="goal-banners provider-asks">{asks}</div>;
+  return asks.length === 0 ? null : (
+    <div className="goal-banners provider-asks">
+      {asks}
+      {check.error && <WorkError>{check.error}</WorkError>}
+    </div>
+  );
 }
 
 /** "A", "A and B", "A, B and C". */
@@ -206,13 +215,12 @@ function useLookWhenBack(tools: ToolInfos, which: readonly ToolProvider[]): void
  * Asks both tools what they can do, and Claude which models the sign-in offers. `again` asks them afresh; `recount` only has what they
  * lack for the jobs counted again.
  */
-export function useTools(): { tools: ToolInfos; again: () => void; recount: () => void } {
+export function useTools(): { tools: ToolInfos; again: () => Promise<void>; recount: () => void } {
   const [tools] = useLasting<ToolInfos>(TOOLS_KEY, NOT_ASKED);
-  const ask = useCallback((fresh: boolean) => {
-    void window.otto.readClaudeModels(fresh).then(takeModelSettings);
-    for (const tool of TOOLS) void askTool(tool, fresh);
+  const ask = useCallback(async (fresh: boolean) => {
+    await Promise.all([window.otto.readClaudeModels(fresh).then(takeModelSettings), ...TOOLS.map((tool) => askTool(tool, fresh))]);
   }, []);
-  useEffect(() => ask(false), [ask]);
+  useEffect(() => void ask(false), [ask]);
   useLookWhenBack(tools, TOOLS);
   return { tools, again: useCallback(() => ask(true), [ask]), recount: useCallback(() => ask(false), [ask]) };
 }
@@ -232,7 +240,7 @@ function modelsInUse(state: SettingsState | null, tool: ToolProvider): string {
  * a run of the app, not at every visit. A tool's answer says which of those models its sign-in lacks, so a changed set is asked about
  * again. After that Home shows the answer kept above the pages, which Settings, a return to the window and Look again renew.
  */
-export function useToolsInUse(state: SettingsState | null): { tools: ToolInfos; again: () => void } {
+export function useToolsInUse(state: SettingsState | null): { tools: ToolInfos; again: () => Promise<void> } {
   const [tools] = useLasting<ToolInfos>(TOOLS_KEY, NOT_ASKED);
   const codex = modelsInUse(state, "codex");
   const gemini = modelsInUse(state, "gemini");
@@ -245,9 +253,8 @@ export function useToolsInUse(state: SettingsState | null): { tools: ToolInfos; 
   }, [codex, gemini]);
   const used = TOOLS.filter((tool) => (tool === "codex" ? codex : gemini) !== "");
   useLookWhenBack(tools, used);
-  const again = useCallback(() => {
-    if (codex !== "") void askTool("codex", true);
-    if (gemini !== "") void askTool("gemini", true);
+  const again = useCallback(async () => {
+    await Promise.all([codex && askTool("codex", true), gemini && askTool("gemini", true)]);
   }, [codex, gemini]);
   return { tools, again };
 }
@@ -257,10 +264,12 @@ interface PartProps {
   waits?: string;
   /** Draws the heading as the page's other headings are drawn. */
   headingClass: string;
+  /** Goes to a tool's jobs in Models by job, where that table stands on the same page. */
+  onShowJobs?: (tool: ToolProvider) => void;
 }
 
 /** The part as both pages show it: the heading with its "?", the choice, and what the user has to do. */
-export function ProviderPart({ waits, headingClass }: PartProps): ReactElement | null {
+export function ProviderPart({ waits, headingClass, onShowJobs }: PartProps): ReactElement | null {
   const state = useModelSettings();
   const signIn = useSignIn();
   const { tools, again, recount } = useTools();
@@ -291,7 +300,8 @@ export function ProviderPart({ waits, headingClass }: PartProps): ReactElement |
           {problem}
         </p>
       )}
-      <ProviderAsksView signIn={signIn} tools={tools} inUse={inUse} onLookAgain={again} {...(waits === undefined ? {} : { waits })} />
+      <ProviderAsksView signIn={signIn} tools={tools} inUse={inUse} onLookAgain={again} {...(waits === undefined ? {} : { waits })}
+        {...(onShowJobs === undefined ? {} : { onOpenModels: onShowJobs, modelsButton: "Show" })} />
     </>
   );
 }

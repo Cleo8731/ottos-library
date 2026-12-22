@@ -621,7 +621,11 @@ test("Home's card says a Practice conversation is waiting and offers Continue; t
   assert.match(card, /Back to rung 2/);
   assert.match(card, /More than a slip\./);
   assert.match(card, /Binary search<\/strong>: Halving is shaky\./);
-  assert.match(card, />Next item</);
+  assert.match(card, /class="page-message-title">Two pointers</);
+  assert.match(card, />Done<[\s\S]*>Next item</);
+  const left = rendering.html(createElement(EndCard, { end: { ...end, how: "left", back: null, weak: [] }, onNext: () => undefined, onBack: () => undefined }));
+  assert.match(left, /Conversation ended\./);
+  assert.doesNotMatch(left, /Re-teach finished|Back to rung/);
 });
 
 test("a Practice conversation left open is not the day's Review: its session is not a sitting, and today's date does not matter", async () => {

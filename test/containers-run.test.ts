@@ -343,6 +343,15 @@ test("Settings suggests installing Docker Desktop with a link when it is missing
   const offered = r.html(createElement(CheckingView, { state: stateOf("missing"), onInstall: () => undefined }));
   assert.match(offered, /<button type="button" class="[^"]*\bprimary"[^>]*>Install Docker Desktop<\/button>/);
   assert.match(offered, /Windows asks for your permission/);
+  // The way to install it by hand comes after the button, so the page has one main way and says how the other differs.
+  const inOrder = (html: string, ...words: string[]): void => {
+    const places = words.map((w) => html.indexOf(w));
+    assert.ok(places.every((at, i) => at > (places[i - 1] ?? -1)), `in this order: ${words.join(" | ")} (${places.join(", ")})`);
+  };
+  inOrder(offered, ">Install Docker Desktop<", ">Download Docker Desktop</a> and install it yourself.");
+  // An install that failed says so right under its button, before what an install involves.
+  const failed = r.html(createElement(CheckingView, { state: stateOf("missing"), onInstall: () => undefined, install: { kind: "done", result: { ok: false, message: "The installer stopped." } } }));
+  inOrder(failed, ">Install Docker Desktop<", "The installer stopped.", "Windows asks for your permission");
 });
 
 test("Settings says plainly when Docker Desktop is installed but not running, and when it is ready", () => {
@@ -351,10 +360,11 @@ test("Settings says plainly when Docker Desktop is installed but not running, an
   assert.ok(!stopped.includes("<a "), "no download link once it is installed");
   const running = view(stateOf("running", "29.8.0"));
   assert.match(running, /Docker Desktop is running/);
-  assert.match(running, /version 29\.8\.0/);
+  assert.match(running, /a sealed container, a box on your computer that has no internet and cannot see your files/);
+  assert.ok(!running.includes("29.8.0"), "the engine's version changes nothing the user can do");
   assert.ok(!running.includes("problem"));
   assert.match(view(null), /Looking for Docker Desktop/);
-  assert.equal(checkingMessage(stateOf("running")).text.includes("version"), false);
+  assert.equal(checkingMessage(stateOf("running")).showDownload, false);
 });
 
 test("the bridge turns what was found into the window's state", async () => {

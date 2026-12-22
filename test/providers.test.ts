@@ -40,7 +40,9 @@ test("each of Claude's models has a stand-in on the other providers: the newest 
   for (const job of Object.keys(JOBS) as (keyof typeof JOBS)[]) assert.equal(providerOf(JOBS[job].model), "claude", job);
   // Fable -> Astra / Neon; Opus -> Sol / Neon; Sonnet -> Terra / Hydrogen; Haiku -> Terra / Hydrogen (the user, 2026-12-10).
   const on = (job: keyof typeof JOBS) => [defaultSetting(job).model, defaultSetting(job, "codex").model, defaultSetting(job, "gemini").model];
-  assert.deepEqual(on("course_planner"), ["claude-fable-5-2", "gpt-6.2-astra", "gemini-4-neon"]);
+  assert.deepEqual(on("file_sorter"), ["claude-fable-5-2", "gpt-6.2-astra", "gemini-4-neon"]);
+  // Course and Practice planning run on Opus with Claude, and elsewhere on the family that stands in for Fable.
+  for (const job of ["course_planner", "practice_planner"] as const) assert.deepEqual(on(job), ["claude-opus-5-5", "gpt-6.2-astra", "gemini-4-neon"]);
   assert.deepEqual(on("teacher"), ["claude-opus-5-5", "gpt-6.2-sol", "gemini-4-neon"]);
   assert.deepEqual(on("pdf_reader"), ["claude-sonnet-5-5", "gpt-6.1-terra", "gemini-4-hydrogen"]);
   assert.deepEqual(on("goal_scope"), ["claude-haiku-5-5", "gpt-6.1-terra", "gemini-4-hydrogen"]);

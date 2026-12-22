@@ -302,6 +302,8 @@ export function LibraryScreen({ onCourseSettings }: Props) {
   usePlace("library", libraryPlace(page, at), (to) => {
     const place = readLibraryPlace(to);
     setPage(place.page);
+    // The list shows every course, so the graph beside it does too, as when the list is opened by its own button (showAt).
+    if (place.left.kind === "list" && at.kind !== "list") graph.current?.showAll();
     setAt(place.left);
   });
 
@@ -386,7 +388,6 @@ export function LibraryScreen({ onCourseSettings }: Props) {
         ) : nothing ? (
           <div className="library-body">
             <PageMessage title="Your library has no notes yet.">
-              <p>Create a course to start: the app plans it, and its notes appear here as a list and as a graph.</p>
               <p className="button-row">
                 <button type="button" className="primary" onClick={() => setPage({ kind: "add" })}>
                   <Plus {...ICON} size={16} />

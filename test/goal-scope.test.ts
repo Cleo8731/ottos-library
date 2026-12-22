@@ -251,7 +251,8 @@ test("a refine that renames a section ticked whole keeps its concepts covered, t
     assert.deepEqual(scope, { kind: "part", sections: [], ticked: [key("cd", 1), key("cd", 3)], unticked: [], missing: ["One"] }, "its concepts are ticked one by one, and the gone title is named");
     const none = (): void => undefined;
     const html = r.html(createElement(GoalsView, { page: goalsPage(s.db, TODAY), showTargets: false, actions: { addGoal: none, updateGoal: none, removeGoal: none, reorderGoals: none, finishGoal: none, bringBackGoal: none, setPriority: none, reorderSubjects: none, describe: () => Promise.resolve({ ok: false, reason: "" }) } }));
-    assert.match(html, /The course plan no longer has the section &quot;One&quot;, which this goal had ticked whole\./);
+    assert.match(html, /The plan no longer includes &quot;One&quot;\. Concepts still in the plan stay ticked\./);
+    assert.ok(html.indexOf("Describe it") < html.indexOf('class="scope-tree"'));
     // The page sends back what it shows; it saves, and the note goes.
     const { missing: _gone, ...shown } = scope as SubjectScope;
     updateGoal(s.db, id, { scopes: { cd: shown } }, clock());
@@ -527,7 +528,7 @@ test("Describe it ticks only what the plan has: an unknown section or concept se
   try {
     const result = await describeScope({ db: never.s.db, clock: clock(), call: { query: never.model } }, { subject: "cd", text: "chapters 9 to 14", file: null });
     assert.equal(result.ok, false, "nothing is ticked from an answer the plan does not hold");
-    assert.match(result.ok ? "" : result.reason, /Describe it/);
+    assert.match(result.ok ? "" : result.reason, /^Checking the course plan did not work out\./);
   } finally {
     never.s.dispose();
   }
@@ -570,7 +571,7 @@ const answersOf = (html: string): string[] => [...html.matchAll(/<button type="b
 test("after the date every kind shows one line, 'Goal: Test 2 expired on 14 January 2027.', with Set new date, Retire goal and an X that keeps it with no date (the user, 2026-12-04)", () => {
   for (const kind of ["exam", "interview", "other"] as const) {
     const html = card(kind);
-    assert.match(html, /Goal: Test 2 expired on (14 January 2027|January 14, 2027)\./);
+    assert.match(html, /Goal: <b class="banner-name">Test 2<\/b> expired on (14 January 2027|January 14, 2027)\./);
     assert.deepEqual(answersOf(html), ["Set new date", "Retire goal"]);
     assert.match(html, /<button type="button" class="banner-close" aria-label="Keep it with no date" title="Keep it with no date">/);
   }
@@ -614,7 +615,7 @@ test("the Goals page shows each goal's kind, what it covers in each subject, and
     const html = r.html(createElement(GoalsView, { page: goalsPage(s.db, TODAY), showTargets: false, actions: { addGoal: none, updateGoal: none, removeGoal: none, reorderGoals: none, finishGoal: none, bringBackGoal: none, setPriority: none, reorderSubjects: none, describe: () => Promise.resolve({ ok: false, reason: "" }) } }));
     assert.match(html, /What kind of goal is this\?/);
     assert.match(html, /<input type="radio" name="goal-\d+-kind" checked="" value="exam"\/>/, "Exam is chosen");
-    assert.match(html, /Home offers Set new date or Retire goal\./, "the after-the-date line says what Home offers");
+    assert.match(html, /Home asks whether to set a new date or retire the goal\./, "the tip at the date says what Home asks after it");
     assert.match(html, /CD: all of it, or only part\?/, "an Exam asks the question up front");
     assert.match(html, /<input type="radio" name="goal-\d+-cd-scope" checked="" disabled=""\/>|<input type="radio" name="goal-\d+-cd-scope" checked=""/, "Only part of it is chosen");
     assert.match(html, /1 of 3 concepts covered\./);

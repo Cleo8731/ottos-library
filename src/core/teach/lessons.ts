@@ -598,7 +598,7 @@ export class LessonService {
 
     emit({ kind: "stage", noteId, stage: "reading" });
     const read = this.contextFor(noteId);
-    if (read === null) return fail("The note could not be read, or it has no claims file yet.");
+    if (read === null) return fail("The note could not be read, or it is not ready to study yet.");
     const versions = noteVersions(studyDir, read.notes.keys());
     // Which figures the lesson may use is looked at once, before the call: a new one only while one can be drawn.
     const figures = this.deps.figures;

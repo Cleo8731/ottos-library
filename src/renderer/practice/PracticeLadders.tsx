@@ -5,24 +5,24 @@
 import { useApplyFirst, useDraft } from "../applying.tsx";
 import { Fold } from "../Fold.tsx";
 import { RetryBanner } from "../courses/RetryBanner.tsx";
-import { HelpTip } from "../HelpTip.tsx";
+import { FloatTip } from "../HoverNote.tsx";
 import { RowState, type RowTone } from "../TableParts.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { RUNG_KIND_LABEL, type EntryLadderView, type EntryStartView, type RungView, type SectionLaddersView, type SubjectPracticeView } from "../../shared/practice.ts";
 
 /** What Plan it now does, said behind its "?" wherever it stands: a section's ladders, a skill's row, the page after a skill's lesson. */
-export const PLAN_IT_NOW_ABOUT = "Plans the ladders this section's skills do not have yet, the skills you have not started included. It is one long call to the model.";
+export const PLAN_IT_NOW_ABOUT = "Plans any missing ladders in this section, including skills you haven’t started. This can take a few minutes.";
 
 /** A section's state, said in a tag after its name. A section whose ladders are planned has none: that is the usual state. */
 const STATE: Partial<Record<SectionLaddersView["status"], { text: string; tone: RowTone }>> = {
   not_planned: { text: "Not planned yet", tone: "wait" },
   waiting: { text: "Waiting", tone: "wait" },
   planning: { text: "Planning", tone: "changed" },
-  failed: { text: "Did not work out", tone: "bad" },
+  failed: { text: "Planning failed", tone: "bad" },
 };
 
 /** `inWindow`: the ladders are a card of the Practice settings window, with a card's heading. */
-export function PracticeLadders({ practice, inWindow = false }: { practice: SubjectPracticeView; inWindow?: boolean }) {
+export function PracticeLadders({ practice, inWindow = false, courseName }: { practice: SubjectPracticeView; inWindow?: boolean; courseName?: string | undefined }) {
   if (practice.sections.length === 0) return null;
   return (
     <section className={inWindow ? "practice-ladders settings-window-section" : "practice-ladders"} aria-label="The ladders">
@@ -36,7 +36,7 @@ export function PracticeLadders({ practice, inWindow = false }: { practice: Subj
       <FailedSections sections={practice.sections.filter((s) => s.status === "failed").map((s) => ({ subject: practice.subject, section: s.section }))} />
       <div className="ladder-list">
         {practice.sections.map((s) => (
-          <SectionLadders key={s.section} practice={practice} section={s} />
+          <SectionLadders key={s.section} practice={practice} section={s} courseName={courseName} />
         ))}
       </div>
     </section>
@@ -60,7 +60,7 @@ export function FailedSections({ sections }: { sections: { subject: string; sect
   );
 }
 
-function SectionLadders({ practice, section }: { practice: SubjectPracticeView; section: SectionLaddersView }) {
+function SectionLadders({ practice, section, courseName }: { practice: SubjectPracticeView; section: SectionLaddersView; courseName: string | undefined }) {
   const { subject } = practice;
   const busy = section.status === "planning";
   const missing = section.entries.some((e) => e.rungs === null || e.rungs.length < (e.target ?? 1));
@@ -69,6 +69,7 @@ function SectionLadders({ practice, section }: { practice: SubjectPracticeView; 
   const applyFirst = useApplyFirst();
   const planFailure = planMissing.error ?? planAll.error;
   const state = STATE[section.status];
+  const planLabel = section.status === "failed" ? "Try again" : "Plan it now";
   return (
     <Fold
       id={`practice/${subject}/ladders/${section.section}`}
@@ -86,15 +87,16 @@ function SectionLadders({ practice, section }: { practice: SubjectPracticeView; 
       {section.note !== null && <p className={section.status === "failed" ? "problem" : "muted"}>{section.note}</p>}
       {section.status === "waiting" && section.note === null && <p className="muted">These ladders are planned when you start this section.</p>}
       <div className="button-row">
-        {/* Plan it now plans only the entries that have no ladder; Plan this section again plans every entry of the section again. */}
+        {/* Plan it now (Try again, once it failed) plans only the entries that have no ladder; Plan this section again plans every entry
+            of the section again. */}
         {missing && (
-          <WorkButton className="quiet small" working={busy || planMissing.working} workingLabel="Planning…" failed={planMissing.failed} doneLabel="Started" disabled={planAll.working} onClick={() => void planMissing.run(() => window.otto.planPracticeSection(subject, section.section, "missing"), applyFirst)}>
-            Plan it now
+          <WorkButton className="quiet small" working={busy || planMissing.working} workingLabel="Planning…" tick={false} disabled={planAll.working} onClick={() => void planMissing.run(() => window.otto.planPracticeSection(subject, section.section, "missing"), applyFirst)}>
+            {planLabel}
           </WorkButton>
         )}
-        {missing && <HelpTip label="About: Plan it now" tip={PLAN_IT_NOW_ABOUT} />}
+        {missing && <FloatTip label={`About: ${planLabel}`} tip={PLAN_IT_NOW_ABOUT} />}
         {(!missing || section.entries.some((e) => e.rungs !== null)) && (
-          <WorkButton className="quiet small" working={(busy && !missing) || planAll.working} workingLabel="Planning…" failed={planAll.failed} doneLabel="Started" disabled={busy || planMissing.working} onClick={() => void planAll.run(() => window.otto.planPracticeSection(subject, section.section, "all"), applyFirst)}>
+          <WorkButton className="quiet small" working={(busy && !missing) || planAll.working} workingLabel="Planning…" tick={false} disabled={busy || planMissing.working} onClick={() => void planAll.run(() => window.otto.planPracticeSection(subject, section.section, "all"), applyFirst)}>
             Plan this section again
           </WorkButton>
         )}
@@ -102,15 +104,20 @@ function SectionLadders({ practice, section }: { practice: SubjectPracticeView; 
       {planFailure !== null && <WorkError>{planFailure}</WorkError>}
       <ul>
         {section.entries.map((e) => (
-          <EntryLadder key={e.key} practice={practice} entry={e} />
+          <EntryLadder key={e.key} practice={practice} entry={e} courseName={courseName} />
         ))}
       </ul>
     </Fold>
   );
 }
 
-function EntryLadder({ practice, entry: full }: { practice: SubjectPracticeView; entry: EntryLadderView }) {
+function EntryLadder({ practice, entry: full, courseName }: { practice: SubjectPracticeView; entry: EntryLadderView; courseName: string | undefined }) {
   const { subject } = practice;
+  const name = courseName ? `${full.title} (${courseName})` : full.title;
+  const [recipe, changeRecipe, problem] = useDraft(`practice/${subject}/method/${full.key}`, "", {
+    name: `How to practise ${name}`,
+    save: (preset) => window.otto.setEntryRecipe(subject, full.key, preset),
+  });
   // This course's ladder: a skill another course needs higher keeps its rungs above this course's target, which this page leaves out.
   const entry = full.rungs !== null && full.target !== null && full.target < full.rungs.length ? { ...full, rungs: full.rungs.slice(0, full.target) } : full;
   return (
@@ -122,11 +129,11 @@ function EntryLadder({ practice, entry: full }: { practice: SubjectPracticeView;
       </p>
       <p className="ladder-recipe muted">{entry.recipeText}</p>
       {entry.recipeProposed && (
-        <div className="refined" role="status">
-          <p>You added this concept after the plan, so the app proposed how to practise it.</p>
+        <div className="refined button-row" role="status">
+          <p>You added this concept after the plan, so the app proposed this way to practise it.</p>
           <label className="depth">
             <span className="visually-hidden">How {entry.title} is practised</span>
-            <select value="" onChange={(e) => void window.otto.setEntryRecipe(subject, entry.key, e.target.value)}>
+            <select value={recipe} onChange={(e) => changeRecipe(e.target.value)}>
               <option value="" disabled>
                 Change how it is practised…
               </option>
@@ -137,12 +144,17 @@ function EntryLadder({ practice, entry: full }: { practice: SubjectPracticeView;
               ))}
             </select>
           </label>
-          <button type="button" className="quiet small" onClick={() => void window.otto.dismissRecipeNotice(subject, entry.key)}>
-            Keep it
-          </button>
+          {recipe === "" ? (
+            <button type="button" className="quiet small" onClick={() => void window.otto.dismissRecipeNotice(subject, entry.key)}>
+              Keep it
+            </button>
+          ) : (
+            <button type="button" className="link-button" onClick={() => changeRecipe("")}>Default</button>
+          )}
+          {problem !== null && <WorkError>{problem}</WorkError>}
         </div>
       )}
-      {entry.start !== null && entry.rungs !== null && <EntryStart subject={subject} entry={entry} start={entry.start} rungs={entry.rungs} />}
+      {entry.start !== null && entry.rungs !== null && <EntryStart name={name} subject={subject} entry={entry} start={entry.start} rungs={entry.rungs} />}
       {/* A rung is one line of a small table: its number, its kind, then what it asks. */}
       {entry.rungs !== null && (
         <ol className="ladder-rungs">
@@ -170,26 +182,26 @@ function EntryLadder({ practice, entry: full }: { practice: SubjectPracticeView;
  * The rung an entry starts on, as a menu of its rungs. The app's reason for a start above rung 1 is behind the "?". A start the user
  * changed has the tag and the way back to the app's suggestion, as a changed model has in Settings.
  */
-function EntryStart({ subject, entry, start, rungs }: { subject: string; entry: EntryLadderView; start: EntryStartView; rungs: readonly RungView[] }) {
+function EntryStart({ subject, entry, start, rungs, name }: { name: string; subject: string; entry: EntryLadderView; start: EntryStartView; rungs: readonly RungView[] }) {
   const id = `start-${subject}-${entry.key}`;
   // In the Practice settings window the start waits for Apply (applying.tsx); on the course's page it is saved at once. The app's
   // suggestion is saved as no choice of the user's.
   const [rung, setRung] = useDraft(`practice/${subject}/start/${entry.key}`, start.rung, {
-    name: `Starts on: ${entry.title}`,
+    name: `Starting rung for ${name}`,
     save: (n) => window.otto.setEntryStart(subject, entry.key, n === start.suggested ? null : n),
   });
   const changed = rung !== start.suggested;
   return (
     <p className="ladder-start">
       <label htmlFor={id}>Starts on</label>
-      <select id={id} value={rung} onChange={(e) => setRung(Number(e.target.value))}>
+      <select id={id} aria-label={`Starting rung for ${name}`} value={rung} onChange={(e) => setRung(Number(e.target.value))}>
         {rungs.map((r) => (
           <option key={r.number} value={r.number}>
             Rung {r.number}, {RUNG_KIND_LABEL[r.kind]}
           </option>
         ))}
       </select>
-      {start.reason !== "" && <HelpTip label={`Why ${entry.title} starts on rung ${start.suggested}`} tip={start.reason} />}
+      {start.reason !== "" && <FloatTip label={`Why ${entry.title} starts on rung ${start.suggested}`} tip={start.reason} />}
       {changed && <RowState tone="changed">Changed</RowState>}
       {changed && (
         <button type="button" className="link-button" title={`Back to rung ${start.suggested}`} onClick={() => setRung(start.suggested)}>

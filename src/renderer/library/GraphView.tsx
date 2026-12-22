@@ -9,6 +9,7 @@
 import { ChevronUp } from "lucide-react";
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import type { LibraryGraph } from "../../shared/notes.ts";
+import { useHoverTip } from "../HoverNote.tsx";
 import { PageMessage } from "../PageMessage.tsx";
 import { dotColor, readPalette, readRegionPalette, type GraphPalette } from "./graph/colors.ts";
 import { drawnGraphOf, graphOfNotes } from "./graph/derive.ts";
@@ -249,17 +250,17 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, w
       <div className="graph-stage" aria-busy={waiting}>
         <canvas key={viewKey} ref={canvasRef} className="graph-canvas" aria-label="Graph of your notes. The courses' side lists every note for the keyboard." style={{ visibility: waiting ? "hidden" : "visible" }} />
         {waiting && <span className="work-spinner" role="img" aria-label="at work" style={{ position: "absolute", inset: 0, margin: "auto" }} />}
-        {course !== null && courseNotes !== null && (
-          <div className="lib-sides graph-view" role="group" aria-label="Courses the graph shows">
-            <button type="button" aria-pressed={whole} onClick={() => onWhole(true)}>
-              All courses
-            </button>
-            <button type="button" aria-pressed={!whole} title={course.name} onClick={() => onWhole(false)}>
-              <span className="graph-view-name">{course.name}</span>
-            </button>
-          </div>
-        )}
         <div className="graph-controls">
+          {course !== null && courseNotes !== null && (
+            <div className="lib-sides graph-view" role="group" aria-label="Courses the graph shows">
+              <button type="button" aria-pressed={whole} onClick={() => onWhole(true)}>
+                All courses
+              </button>
+              <button type="button" aria-pressed={!whole} title={course.name} onClick={() => onWhole(false)}>
+                <span className="graph-view-name">{course.name}</span>
+              </button>
+            </div>
+          )}
           <div className="graph-zoom">
             <button type="button" className="tool" aria-label="Zoom out" disabled={waiting} onClick={() => rendererRef.current?.zoomBy(1 / 1.4)}>
               −
@@ -279,11 +280,22 @@ function GraphPane({ library, chosen, onPress, onRegion, handle, foot, course, w
           </p>
         )}
         <div className="graph-foot">
-          <Key shells={drawn.dots.filter((d) => d.shell === true).length} regions={regions.sections.length} shared={drawn.dots.some((d) => d.shared === true)} />
+          <Key shells={drawn.dots.filter((d) => d.shell === true).length} regions={settings.shading ? regions.sections.length : 0} shared={drawn.dots.some((d) => d.shared === true)} />
           {foot}
         </div>
       </div>
     </div>
+  );
+}
+
+/** One mark of the key and its name; its sentence shows at the pointer and at the keyboard. `dot` puts it with the dots, not the lines. */
+function KeyItem({ tip, dot = false, children }: { tip: string; dot?: boolean; children: ReactNode }) {
+  const { id, owner, words } = useHoverTip(tip);
+  return (
+    <li tabIndex={0} data-dot={dot ? "" : undefined} aria-describedby={id} {...owner}>
+      {children}
+      {words}
+    </li>
   );
 }
 
@@ -322,18 +334,14 @@ function Key({ shells, regions, shared }: { shells: number; regions: number; sha
       </button>
       {open && (
         <ul id="graph-key-list">
-          <li title="Study the first note before the second">
+          <KeyItem tip="Study the first note before the second">
             <svg viewBox="0 0 28 12" aria-hidden="true">
               <line x1="1" y1="6" x2="20" y2="6" stroke="var(--graph-prerequisite)" strokeWidth="1.2" strokeLinecap="round" />
               <path d="M27 6 L19.5 2.8 L19.5 9.2 Z" fill="var(--graph-prerequisite)" />
             </svg>
             Prerequisite
-          </li>
-          <li title="A note you have not studied yet">
-            <i className="swatch" style={{ background: "var(--graph-never)" }} aria-hidden="true" />
-            Never studied
-          </li>
-          <li title="The notes meeting at the dot, taken together, lead to the note at the arrow">
+          </KeyItem>
+          <KeyItem tip="The notes meeting at the dot, taken together, lead to the note at the arrow">
             <svg viewBox="0 0 28 12" aria-hidden="true">
               <g stroke="var(--graph-argument)" strokeWidth="1.4" strokeLinecap="round">
                 <line x1="1" y1="1.5" x2="11" y2="6" />
@@ -344,42 +352,46 @@ function Key({ shells, regions, shared }: { shells: number; regions: number; sha
               <path d="M27 6 L19.5 2.8 L19.5 9.2 Z" fill="var(--graph-argument)" />
             </svg>
             Follows from
-          </li>
-          <li title="A review of this note is waiting">
-            <i className="swatch" style={{ background: "var(--graph-due)" }} aria-hidden="true" />
-            Due
-          </li>
-          <li title="A note is a kind of the idea it points to">
+          </KeyItem>
+          <KeyItem tip="A note is a kind of the idea it points to">
             <svg viewBox="0 0 28 12" aria-hidden="true">
               <line x1="1" y1="6" x2="27" y2="6" stroke="var(--graph-kind-of)" strokeWidth="1.4" strokeDasharray="4 3" strokeLinecap="round" />
             </svg>
             Kind of
-          </li>
-          <li title="The chance that you recall the note today, from low to high">
-            <i className="swatch ramp" aria-hidden="true" />
-            Recall today
-          </li>
+          </KeyItem>
           {regions > 0 && (
-            <li title="A shaded area holds the notes of one section of a course, which is named over it. A course's sections share a colour. Click a name to zoom to it.">
+            <KeyItem tip="Each shaded area is a section. Sections in the same course share a colour.">
               <i className="swatch regions" aria-hidden="true" />
               Section
-            </li>
+            </KeyItem>
           )}
+          <KeyItem dot tip="A note you have not studied yet">
+            <i className="swatch" style={{ background: "var(--graph-never)" }} aria-hidden="true" />
+            Never studied
+          </KeyItem>
+          <KeyItem dot tip="A review of this note is waiting">
+            <i className="swatch" style={{ background: "var(--graph-due)" }} aria-hidden="true" />
+            Due
+          </KeyItem>
+          <KeyItem dot tip="The chance that you recall the note today, from low to high">
+            <i className="swatch ramp" aria-hidden="true" />
+            Recall today
+          </KeyItem>
           {shared && (
-            <li title="A note more than one course holds. It is one note, with one memory, in each of its courses.">
+            <KeyItem dot tip="A note more than one course holds. It is one note, with one memory, in each of its courses.">
               {/* A dot as large as the key's other dots, with the graph's two arcs at its upper left and lower right. */}
               <svg viewBox="0 -1 28 18" aria-hidden="true">
                 <circle cx="14" cy="8" r="5.5" fill="var(--graph-never)" />
                 <path d="M6.35 5.66 A8 8 0 0 1 11.66 0.35 M21.65 10.34 A8 8 0 0 1 16.34 15.65" fill="none" stroke="var(--graph-label)" strokeOpacity="0.6" strokeWidth="1.4" strokeLinecap="round" />
               </svg>
               Shared
-            </li>
+            </KeyItem>
           )}
           {shells > 0 && (
-            <li title={`A pale ring is a note that is not written yet (${shells} now). Each is written when you are close to it in Learn, or when you press Write now on it.`}>
+            <KeyItem dot tip={`A pale ring is a note that has not been written yet. This graph has ${shells} ${shells === 1 ? "such note" : "such notes"}.`}>
               <i className="swatch shell" aria-hidden="true" />
               Not written
-            </li>
+            </KeyItem>
           )}
         </ul>
       )}

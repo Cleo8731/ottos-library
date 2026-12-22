@@ -11,6 +11,7 @@
 // "Teach me"): the task's head (TaskHead.tsx) with the model menu for the Teacher's turns, then the turns. Only the Teacher's own words
 // are reading text; the user's words and everything else are interface text.
 import { useEffect, useMemo, useRef, type ReactElement, type ReactNode } from "react";
+import { TriangleAlert } from "lucide-react";
 import type { Mode } from "../../shared/api.ts";
 import type { ConversationView, ProbeReply, ProbeTurnView, TickedConcept } from "../../shared/probe.ts";
 import { moveFocusInto, MOST_NUMBERED, shortcutOf, useAnswerKeys } from "../answer-keys.ts";
@@ -136,10 +137,14 @@ function OpenTurn({ name, turn, busy, onReply, onTeachMeNow }: FormProps): React
     ...(q === null ? {} : { idk: sayIdk }),
     main: send,
   });
-  // A new turn takes the focus: its first option, its answer box, or "Go on".
+  // Return to the answer being edited. A new turn starts on its first control.
   const turnBox = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    if (turnBox.current !== null) moveFocusInto(turnBox.current, ".question-block input:not(:disabled), .question-block textarea:not(:disabled), .turn-actions .primary:not(:disabled)");
+    const box = turnBox.current;
+    if (!box) return;
+    if (box.querySelector(".choice-other-row.chosen")) moveFocusInto(box, ".choice-other:enabled");
+    else if (box.querySelector("input:checked")) moveFocusInto(box, "input:checked:enabled");
+    else moveFocusInto(box, ".question-block input:enabled, .question-block textarea:enabled, .turn-actions .primary:enabled");
   }, []);
   // In a written answer Enter types a line, so only Ctrl+Enter sends.
   const sendKey = q !== null && q.type !== "choice" ? "Ctrl+Enter" : "Enter";
@@ -188,19 +193,19 @@ function OpenTurn({ name, turn, busy, onReply, onTeachMeNow }: FormProps): React
                     {q.options.length < MOST_NUMBERED && <KeyChip keys={String(q.options.length + 1)} />}
                   </label>
                 </div>
-                {otherMic.control}
+                <div role="group" aria-label="Dictate your own answer">{otherMic.control}</div>
               </>
             ) : (
               <>
                 <textarea ref={writtenBox} className="turn-written" rows={4} aria-label="Your answer" placeholder="Your answer, in your own words" value={written} disabled={busy} onChange={(e) => setWritten(e.target.value)} />
-                {writtenMic.control}
+                <div role="group" aria-label="Dictate your answer">{writtenMic.control}</div>
               </>
             )}
             <label className="turn-thinking-box">
               <span className="muted">Your thinking (optional): what made you answer this way?</span>
               <textarea ref={thinkingBox} rows={2} value={thinking} disabled={busy} onChange={(e) => setThinking(e.target.value)} />
             </label>
-            {thinkingMic.control}
+            <div role="group" aria-label="Dictate your thinking">{thinkingMic.control}</div>
           </section>
         )}
       </div>
@@ -276,6 +281,15 @@ export function ConversationScreen({ name, mode, activity, title, footer, conver
   const last = turns.at(-1);
   const waiting = now.state === "reply" && last !== undefined && last.reply === null;
   const past = waiting ? turns.slice(0, -1) : turns;
+  // A new turn can land below the panel. Returning to an existing turn keeps the reader's place.
+  const thread = useRef<HTMLElement>(null);
+  const step = `${now.state}/${last?.number}`;
+  const previous = useRef(step);
+  useEffect(() => {
+    if (previous.current === step) return;
+    previous.current = step;
+    thread.current?.querySelector(".turn.open, .turn.writing, .review-notice")?.scrollIntoView({ block: "nearest" });
+  }, [step]);
   return (
     <div className="task-page conversation-page" data-design-rules>
       <TaskHead
@@ -285,7 +299,7 @@ export function ConversationScreen({ name, mode, activity, title, footer, conver
         lead={conversation.intro ?? <MarkedUnclear ticked={conversation.ticked} />}
         tools={<ModelMenu job="probe" lead="Teacher:" note="A change applies from the Teacher's next turn. It is the same setting as Probing conversation in Settings." />}
       />
-      <section className="conversation" aria-label="The conversation" data-evidence-column>
+      <section ref={thread} className="conversation" aria-label="The conversation" data-evidence-column>
         <ol className="turns">
           {past.map((t) => (
             <PastTurn key={t.number} turn={t} />
@@ -321,7 +335,7 @@ export function ConversationScreen({ name, mode, activity, title, footer, conver
         </ol>
         {now.state === "stopped" && (
           <div className="review-notice" role="alert">
-            <p>{now.notice}</p>
+            <p><TriangleAlert size={15} className="banner-mark" aria-hidden="true" /> {now.notice}</p>
             <span className="review-actions button-row">
               <WorkButton
                 className="lesson-button"
@@ -353,13 +367,12 @@ export function ConversationScreen({ name, mode, activity, title, footer, conver
                 Leave it for now
               </button>
             </span>
-            <p className="notice-aside">{conversation.leaveNote ?? "If you leave it, the rows you ticked come back on your next review screen, and the conversation starts again then."}</p>
+            <p className="notice-aside">{conversation.leaveNote ?? "If you leave it, the conversation ends here, and the answers you marked unclear come back at your next review."}</p>
           </div>
         )}
         {now.state === "paused" && (
           <div className="review-note conversation-saved">
             <h2 className="label">Your conversation is saved</h2>
-            <p>{turns.length === 0 ? "The Teacher has not said anything yet." : "Everything you said is kept."}</p>
             <p className="review-actions button-row">
               <WorkButton
                 className="primary"
@@ -391,7 +404,8 @@ export function ConversationScreen({ name, mode, activity, title, footer, conver
           </div>
         )}
       </section>
-      {footer}
+      {/* The stop notice already offers the same way out as the Practice footer. */}
+      {now.state !== "stopped" && footer}
     </div>
   );
 }

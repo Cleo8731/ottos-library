@@ -11,15 +11,11 @@ import { MIGRATIONS } from "../src/core/migrations.ts";
 import { conceptRows, gapFileIds, markGapFiles, planRow, refineFiles } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import { join } from "node:path";
-import { fixture, firstRun, goodNote, planFor, type Fixture } from "./helpers/librarian-fixture.ts";
+import { fixture, firstRun, notesFrom, planFor, type Fixture } from "./helpers/librarian-fixture.ts";
 import { tempStudyDir } from "./helpers/temp.ts";
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const course = (f: Fixture, code: string) => coursesView(f.study.db, f.sources).subjects.find((s) => s.code === code)!;
-const notesFrom = (id: string, _n: number, prompt: string) => {
-  const section = /Prerequisites \(give[^\n]*\n((?:- [^\n]*\n?)+)/.exec(prompt)?.[1] ?? "";
-  return goodNote({ prerequisites: [...section.matchAll(/^- (\w+-\d+) /gm)].map((m) => m[1] as string), title: id });
-};
 
 const NOTES = "# Search notes\n\nBinary search halves a sorted range at each step, so it needs the list to be sorted.";
 const HEAPS = "# Heaps\n\nA heap keeps its smallest item on top, so reading the minimum takes one step.";

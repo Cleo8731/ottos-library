@@ -39,5 +39,8 @@ export const SIGN_IN_CHANNELS = {
   signInChanged: "otto:sign-in-changed",
 } as const;
 
+/** What a sign-in the user stopped ends with: the screens say it plainly, since nothing failed. */
+export const SIGN_IN_CANCELLED = "Sign-in cancelled.";
+
 /** Where the user finds the sign-in button, for a message that sends them to it. */
 export const SIGN_IN_WHERE = "Press Sign in to Claude on Home (or in Settings > LLM)";

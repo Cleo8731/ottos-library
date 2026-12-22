@@ -1153,7 +1153,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
   const requiredSkills: string[] = [];
   if (entry.kind === "skill") {
     const gathered = entry.noteId === null ? null : gatherWriterInput({ db, studyDir: deps.studyDir, notes: deps.notes }, entry.noteId);
-    if (gathered === null) return { ok: false, message: "The skill's note could not be read, or it has no claims file yet." };
+    if (gathered === null) return { ok: false, message: "The skill's note could not be read, or it is not ready to study yet." };
     concept = gathered.concept;
     prerequisites = gathered.prerequisites;
     const taught = gathered.justTaught;

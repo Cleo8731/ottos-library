@@ -9,6 +9,7 @@
 import { cleanText } from "../../shared/locate-quote.ts";
 import * as z from "zod/v4";
 import { defineAppTool, type AppTool } from "../calls/app-tools.ts";
+import { UNREAD_DRAWING, unreadDrawings } from "./html-to-text.ts";
 import { PageRefused, shortNameFor, takePage, type PageDeps } from "./page.ts";
 import type { StudyDb } from "../db.ts";
 import { readableBy } from "../materials/uses.ts";
@@ -166,8 +167,12 @@ export function sourceTools(deps: SourceToolsDeps): AppTool[] {
           contentType: page.contentType,
         });
         const head = `${duplicate ? "Already saved" : "Saved"} as ${record.id} ("${record.short}"): ${record.title}, ${record.textLength} characters.`;
+        // A page that draws its formulas as pictures says so here, while the model can still choose a better one.
+        const unread = unreadDrawings(page.text);
+        const warning =
+          unread === 0 ? "" : ` The app cannot read ${unread} of its formulas or drawings, because they are pictures; each is marked ${UNREAD_DRAWING}. Never guess what one says. If what you need rests on them, save another page that writes its formulas as text.`;
         const headings = headingOutline(duplicate ? store.text(record.id) ?? page.text : page.text, 12);
-        return { text: `${head} Search it with search_sources or read it with read_source.${headings === "" ? "" : `\nHeadings:\n${headings}`}` };
+        return { text: `${head}${warning} Search it with search_sources or read it with read_source.${headings === "" ? "" : `\nHeadings:\n${headings}`}` };
       } catch (e) {
         if (e instanceof PageRefused) return { text: `Not saved: ${e.message}.`, isError: true };
         throw e;

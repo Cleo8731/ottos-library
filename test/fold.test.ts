@@ -75,6 +75,50 @@ test("a refused confirmation restores the button and shows the reason on the exi
   assert.doesNotMatch(html("rain"), /Rain and Snow/);
 });
 
+test("the new concepts page fits the plan beneath its title and uses the page message for an empty result", async () => {
+  const { CoursePage } = await r.load<{ CoursePage: ComponentType<Record<string, unknown>> }>("src/renderer/courses/CoursePage.tsx");
+  const draw = (stage: "ready" | "nothing") => r.html(createElement(CoursePage, {
+    course: { code: "ab", name: "Botany", stage: "done", more: { ...plan(), stage, pages: [], text: "Add water transport" } },
+    what: "more", tools: null, docker: null, practice: null, onDone: () => undefined,
+  }));
+  assert.match(draw("ready"), /course-page plan-page".*<\/h1><div class="plan"><div class="tabs-box">/);
+  assert.match(draw("nothing"), /class="page-message".*already covers the concepts you requested.*Got it/);
+});
+
+test("a course's page keeps the name of what it is while its plan waits, runs, fails and is ready, and says each state once", async () => {
+  const { CoursePage } = await r.load<{ CoursePage: ComponentType<Record<string, unknown>> }>("src/renderer/courses/CoursePage.tsx");
+  const draw = (what: string, course: Record<string, unknown>) => r.html(createElement(CoursePage, {
+    course: { code: "ab", name: "Botany", mode: "taught", note: null, more: null, ...course },
+    what, tools: null, docker: null, practice: null, onDone: () => undefined,
+  }));
+  const title = /<h1>New course plan: <span class="title-of">Botany<\/span><\/h1>/;
+  const waits = draw("plan", { stage: "queued" });
+  assert.match(waits, title);
+  assert.match(waits, /<p class="working">Waiting to be planned\.<\/p>/, "a plan that waits says so, and nothing turns");
+  assert.doesNotMatch(waits, /class="spinner"|is planning/);
+  const runs = draw("plan", { stage: "planning" });
+  assert.match(runs, title);
+  assert.match(runs, /role="status"><span class="spinner" aria-hidden="true"><\/span>The app is planning this course\./);
+  const failed = draw("plan", { stage: "failed", note: "The model could not be reached." });
+  assert.match(failed, title);
+  assert.match(failed, /<div class="failed" data-destination="plan-failure"[^>]*><p><b>Planning stopped<\/b><\/p><p>The model could not be reached\.<\/p>.*Plan again/);
+  const later = (more: Record<string, unknown>) => draw("more", { stage: "done", more: { ...plan(), pages: ["Week 5", "Week 6"], text: "", note: null, ...more } });
+  assert.match(later({ stage: "planning" }), /<h1>New concepts: <span[^>]*>Botany<\/span><\/h1>.*class="spinner".*reading &quot;Week 5&quot; and &quot;Week 6&quot; for concepts/);
+  assert.match(later({ stage: "planning", pages: ["a", "b", "c", "d"] }), /reading your 4 new pages for concepts/, "many pages are a number, not a paragraph of names");
+  assert.match(later({ stage: "failed" }), /<b>&quot;Week 5&quot; and &quot;Week 6&quot; could not be planned<\/b>.*Leave them as sources/);
+  assert.match(later({ stage: "queued" }), /<p class="working">Waiting to be planned\.<\/p>/);
+  const refine = draw("refine", { stage: "done", refine: { stage: "idle", note: null, blocked: null, addsOnly: true, files: [] } });
+  assert.match(refine, /<h1>Refine the plan: <span[^>]*>Botany/);
+  assert.equal(refine.match(/>Refine the plan/g)?.length, 1, "the page says its name once");
+});
+
+test("Plan again on a plan that waits for the yes asks first and names what is lost", async () => {
+  const { PlanAgainQuestion } = await r.load<{ PlanAgainQuestion: ComponentType<Record<string, unknown>> }>("src/renderer/courses/PlanAgainQuestion.tsx");
+  const ask = r.html(createElement(PlanAgainQuestion, { title: "Plan this course again?", children: "This plan is lost.", onCancel: () => undefined, onPlanAgain: () => undefined }));
+  assert.match(ask, /Plan this course again\?.*This plan is lost\. A new plan takes a few minutes\..*>Cancel<.*class="primary">Plan again</);
+  assert.doesNotMatch(html(), /your changes to it are lost/, "the question waits for the press");
+});
+
 test("a proposal made only of reuse can start, including an unwritten note, without Library controls", () => {
   const shared = plan({
     sections: [{ title: "Orbits", chapter: null, concepts: [concept("moon", { existingNote: "sk-01", unwritten: true })], studied: false, studiedSome: false }],
@@ -82,7 +126,8 @@ test("a proposal made only of reuse can start, including an unwritten note, with
     atYes: { total: 1, studied: 0 },
   });
   const page = html("reuse", shared);
-  assert.match(page, /New notes \(0\) · Already in your Library \(1\)/);
+  assert.match(page, /Already in your Library \(1\)<\/span><span> · 1 written as soon as you confirm/);
+  assert.doesNotMatch(page, /New notes/, "a count of nothing is left out");
   assert.match(page, /In your Library · Not written yet/);
   assert.doesNotMatch(page, /New in your Library since this plan|Compare again|Splits|Split declined/);
   assert.match(page, /Yes, start this course \(1\)/);
@@ -196,9 +241,38 @@ test("the other parts of a plan are tabs of the same rank, each kept on the page
   assert.match(page, /aria-label="Close the refine summary"/);
 });
 
+test("when the only chapter is collapsed the next press can expand the whole proposal", () => {
+  const sections = plan().sections.map((s) => ({ ...s, chapter: "Part" }));
+  const chapter = "plan/t6/course/collapsed-chapter/Part";
+  setFolds([chapter], true);
+  try {
+    assert.match(html("t6", { sections }), /aria-label="Expand all chapters and sections"/);
+  } finally {
+    setFolds([chapter], false);
+  }
+});
+
 test("the Refine tab's name carries the state of a refine, so the user sees it from another tab: at work, or failed", () => {
   const during = (stage: "refining" | "failed"): string => html("t4", { refine: { stage, note: null, blocked: null, files: [], addsOnly: false } });
   assert.match(during("refining"), /Refine<span class="spinner" role="img" aria-label="at work"><\/span><\/button>/);
+  assert.doesNotMatch(during("refining"), />Refining…</);
+  assert.match(during("refining"), /disabled="" aria-busy="false">Yes, start this course/);
   assert.match(during("failed"), /Refine<span class="plan-tab-failed">failed<\/span><\/button>/);
   assert.doesNotMatch(html("t4"), /plan-tab-failed|class="spinner"/, "a plan with no refine has no mark");
+});
+
+test("a refine that failed is said in the box of every failure on a course's page, with its reason, Try again and Dismiss", async () => {
+  const { RefineArea } = await r.load<{ RefineArea: ComponentType<Record<string, unknown>> }>("src/renderer/courses/RefineArea.tsx");
+  const area = r.html(createElement(RefineArea, { subject: "ab", part: "course", tab: true, refine: { ...plan().refine, stage: "failed", note: "The new plan left out two concepts." } }));
+  const box = /<div class="failed"[^>]*data-destination="refine"[^>]*>.*?<div class="button-row">.*?<\/div>/s.exec(area)?.[0] ?? "";
+  assert.match(box, /Refine failed/);
+  assert.match(box, /The new plan left out two concepts\./);
+  assert.match(box, />Try again<\/button>.*>Dismiss<\/button>/s);
+});
+
+test("after confirmation Refine asks for additions and keeps the question on the page", async () => {
+  const { RefineArea } = await r.load<{ RefineArea: ComponentType<Record<string, unknown>> }>("src/renderer/courses/RefineArea.tsx");
+  const page = r.html(createElement(RefineArea, { subject: "ab", part: "course", page: true, refine: { ...plan().refine, addsOnly: true } }));
+  assert.match(page, />Which concepts should be added\?<\/label>/);
+  assert.doesNotMatch(page, /go deeper/);
 });

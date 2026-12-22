@@ -9,6 +9,7 @@ import type { AdvancedOptions } from "../../shared/settings.ts";
 import { useDraft } from "../applying.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { setShowTargets } from "../retention-targets.ts";
+import { SettingSwitch } from "./SettingSwitch.tsx";
 
 /** True when a field's text is a whole number from 0 up: what a count of lessons ahead accepts. */
 const isCount = (text: string): boolean => text.trim() !== "" && Number.isSafeInteger(Number(text)) && Number(text) >= 0;
@@ -69,40 +70,35 @@ export function AdvancedSection() {
   if (options === null) return null;
   return (
     <>
-      <div className="settings-named settings-targets">
-        <label className="settings-switch">
-          <input type="checkbox" checked={targets} onChange={(e) => setTargets(e.target.checked)} />
-          <b>Show retention targets</b>
-        </label>
-        <HelpTip
-          label="About: Show retention targets"
-          tip={'Puts a number beside each goal level and course priority, such as "Strong (90%)". A target is the chance, out of 100, that you get a concept\'s question right on the day it comes due. The "Why" details always show the numbers.'}
+      <SettingSwitch
+        name="Show retention targets"
+        on={targets}
+        onChange={setTargets}
+        tip={'Puts a number beside each goal level and course priority, such as "Strong (90%)". A target is the chance, out of 100, that you get a concept\'s question right on the day it comes due. The "Why" details always show the numbers.'}
+      />
+      <h3 className="settings-usage-sub">Lessons written ahead</h3>
+      <div className="settings-usage-fields">
+        <AheadField
+          id="lessons-ahead"
+          name="Courses the app teaches"
+          tip="By default, the app writes two lessons ahead in Learn. Each uses one model call, even if you skip it."
+          text={ahead}
+          onChange={setAhead}
+        />
+        <AheadField
+          id="class-lessons-ahead"
+          name="Courses learned in class"
+          tip="By default, none: your class teaches these courses, so their concepts reach Review and Practice without a lesson. Each lesson written ahead uses one model call, even if you skip it."
+          text={classAhead}
+          onChange={setClassAhead}
         />
       </div>
-      <AheadField
-        id="lessons-ahead"
-        name="Lessons written ahead"
-        tip="In the courses the app teaches. When you open Learn, the app writes this many of the next lessons in the background, so they are ready when you get to them. Each costs one call to the model even if you never take it. Default 2."
-        text={ahead}
-        onChange={setAhead}
+      <SettingSwitch
+        name="Plan practice ladders automatically"
+        on={autoLadders}
+        onChange={setAutoLadders}
+        tip="By default, the app plans practice ladders as you study each section. Turn this off to request them yourself after a lesson or in Practice. Each section uses one long model call."
       />
-      <AheadField
-        id="class-lessons-ahead"
-        name="Lessons written ahead in courses learned in class"
-        tip="Default 0: your class teaches these courses, so their concepts reach Review and Practice without a lesson. A lesson written ahead costs one call to the model even if you never take it."
-        text={classAhead}
-        onChange={setClassAhead}
-      />
-      <div className="settings-named settings-auto-ladders">
-        <label className="settings-switch">
-          <input type="checkbox" checked={autoLadders} onChange={(e) => setAutoLadders(e.target.checked)} />
-          <b>Plan practice ladders automatically</b>
-        </label>
-        <HelpTip
-          label="About: Plan practice ladders automatically"
-          tip="On, the app plans each section's practice ladders in the background as you study it. Off, it plans them only when you ask: after a skill's lesson, or in the course's Practice. Each section is one long call to the model. Default on."
-        />
-      </div>
     </>
   );
 }

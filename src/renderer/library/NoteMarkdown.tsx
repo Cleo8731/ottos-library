@@ -2,8 +2,8 @@
 // words, tables. Note ids in the text become links to those notes (M30.3): the id stays
 // in the file as `[osmosis](ab-08)` (a term link) or a bare `ab-08` (an id link). A figure's
 // line, `![what it shows](figure:f1)`, is drawn as the figure (NoteFigure.tsx).
-import type { ReactNode } from "react";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import { createContext, useContext, type ReactNode, type RefObject } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -68,6 +68,7 @@ interface Props {
   sourceNumbers?: ReadonlyMap<string, number>;
   /** Called with the claim's id when its mark is clicked. */
   onClaim?: (id: string) => void;
+  activeMark?: RefObject<HTMLButtonElement | null>;
   activeClaim?: string | null;
   /**
    * A piece of a note drawn inside other text, such as a claim's sentence in the claim panel: it takes the font and size of what
@@ -99,13 +100,113 @@ function refLabel(mark: ClaimMark, sourceNumbers: ReadonlyMap<string, number>): 
   }
 }
 
-export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumbers = new Map(), onClaim, activeClaim = null, inline = false, figures, noteId, parts }: Props) {
-  const byId = new Map(marks.map((m) => [m.id, m]));
-  /** A figure's line as the figure; nothing where the note's figures were not given or the note's file does not list it. */
-  const figureOf = (figureId: string): ReactNode => {
+/** What a mark that is no source's number says of its sentence, at the pointer and at the head of what it opens (ClaimPanel.tsx). */
+export const MARK_WORDS = { computed: "Worked out in this note", reasoned: "Follows from other statements in this note" } as const;
+
+/** The mark in the reader's words, at the pointer: the source's name and page, or what the sentence rests on. */
+function markWords(mark: ClaimMark): string {
+  switch (mark.tone) {
+    case "source":
+      return mark.text.replace(/^\((?:web: )?/, "").replace(/\)$/, "");
+    case "computed":
+    case "reasoned":
+      return MARK_WORDS[mark.tone];
+    case "doubt":
+      return "Disputed";
+  }
+}
+
+/** What the text's own parts are drawn from. */
+interface Drawing extends Pick<Props, "known" | "onOpenNote"> {
+  marks: ReadonlyMap<string, ClaimMark>;
+  sourceNumbers: ReadonlyMap<string, number>;
+  onClaim?: Props["onClaim"] | undefined;
+  activeClaim?: string | null;
+  activeMark?: Props["activeMark"] | undefined;
+  inline?: boolean;
+  figures?: Props["figures"] | undefined;
+  noteId?: string | undefined;
+}
+
+const DrawingContext = createContext<Drawing>({ known: new Set(), onOpenNote: () => {}, marks: new Map(), sourceNumbers: new Map() });
+
+/** A claim's anchor, drawn as a small superscript; a click shows what backs the sentence. */
+function ClaimRef({ id }: { id: string }): ReactNode {
+  const { marks, sourceNumbers, activeClaim, activeMark, onClaim } = useContext(DrawingContext);
+  const mark = marks.get(id);
+  if (mark === undefined) return null;
+  const label = refLabel(mark, sourceNumbers);
+  return (
+    <sup className={`claim-ref tone-${mark.tone}`}>
+      <button
+        ref={activeClaim === id ? activeMark : undefined}
+        data-claim-id={id}
+        type="button"
+        aria-pressed={activeClaim === id}
+        aria-haspopup="dialog"
+        aria-label={mark.tone === "source" ? `Source ${label}: ${markWords(mark)}` : markWords(mark)}
+        title={markWords(mark)}
+        onClick={() => onClaim?.(id)}
+      >
+        {label}
+      </button>
+    </sup>
+  );
+}
+
+// The parts are made once, here, and read what they draw from the context, as a lesson's are (LessonMarkdown.tsx). Parts made afresh
+// inside the component would be a new kind of element at each redraw, so React would rebuild every link, number and figure of the note
+// each time the scroll reached another of its parts: the keyboard would lose its place and selected text would be let go.
+const COMPONENTS = {
+  // A paragraph that is one figure's line is the figure, with no paragraph around it. Inline, a paragraph is only its
+  // words, so the sentence runs on in the text that holds it.
+  p: function Paragraph({ node, children }) {
+    const { figures, noteId, inline } = useContext(DrawingContext);
+    const figureId = onlyFigure(node);
+    if (figureId === null) return inline === true ? <>{children}</> : <p>{children}</p>;
+    // Nothing where the note's figures were not given or the note's file does not list it.
     const figure = figures?.find((f) => f.id === figureId);
     return figure === undefined || noteId === undefined ? null : <NoteFigure owner={noteId} figure={figure} figures={figures} />;
-  };
+  },
+  img: ({ src, alt }) => {
+    const figureId = typeof src === "string" ? FIGURE_ADDRESS.exec(src)?.[1] : undefined;
+    // A figure's line that shares its paragraph with words (the note writer's check refuses it) shows nothing.
+    return figureId !== undefined ? null : <img src={src} alt={alt ?? ""} />;
+  },
+  a: function Link({ href, children }) {
+    const { known, onOpenNote } = useContext(DrawingContext);
+    if (href !== undefined && href.startsWith("#claim-")) return <ClaimRef id={href.slice("#claim-".length)} />;
+    if (href !== undefined && isNoteId(href)) {
+      if (!known.has(href)) {
+        return (
+          <span className="note-link missing" title="This note is not in your library yet">
+            {children}
+          </span>
+        );
+      }
+      return (
+        <a
+          className="note-link"
+          href={`#${href}`}
+          onClick={(e) => {
+            e.preventDefault();
+            onOpenNote(href);
+          }}
+        >
+          {children}
+        </a>
+      );
+    }
+    // A web link opens in the user's browser (the main process allows only https).
+    return (
+      <a href={href} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    );
+  },
+} as Components;
+
+export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumbers = new Map(), onClaim, activeClaim = null, activeMark, inline = false, figures, noteId, parts }: Props) {
   // Claim runs (a sentence a source backs, told apart by its number; both kinds are in ink) exist only in a note that has claims.
   const runs = marks.length === 0 ? [] : [claimRuns({ tones: new Map(marks.map((m) => [m.id, m.tone])), active: activeClaim })];
   // The claim fences go in first, since they are placed by positions in the text's own words; then each $ that is money gets its
@@ -116,89 +217,29 @@ export function NoteMarkdown({ body, known, onOpenNote, marks = [], sourceNumber
       rehypePlugins={[[rehypeKatex, { throwOnError: false }], mathTails, [rehypeHighlight, { detect: false }]]}
       // A figure's address is the app's own; every other address is checked as usual.
       urlTransform={(url) => (FIGURE_ADDRESS.test(url) ? url : defaultUrlTransform(url))}
-      components={{
-        // A paragraph that is one figure's line is the figure, with no paragraph around it. Inline, a paragraph is only its
-        // words, so the sentence runs on in the text that holds it.
-        p: ({ node, children }): ReactNode => {
-          const figureId = onlyFigure(node);
-          if (figureId !== null) return figureOf(figureId);
-          return inline ? <>{children}</> : <p>{children}</p>;
-        },
-        img: ({ src, alt }): ReactNode => {
-          const figureId = typeof src === "string" ? FIGURE_ADDRESS.exec(src)?.[1] : undefined;
-          // A figure's line that shares its paragraph with words (the note writer's check refuses it) shows nothing.
-          return figureId !== undefined ? null : <img src={src} alt={alt ?? ""} />;
-        },
-        a: ({ href, children }): ReactNode => {
-          // A claim's anchor, drawn as a small superscript; a click shows the quoted passage.
-          if (href !== undefined && href.startsWith("#claim-")) {
-            const id = href.slice("#claim-".length);
-            const mark = byId.get(id);
-            if (mark === undefined) return null;
-            const label = refLabel(mark, sourceNumbers);
-            return (
-              <sup className={`claim-ref tone-${mark.tone}`}>
-                <button
-                  type="button"
-                  aria-pressed={activeClaim === id}
-                  aria-label={`${mark.tone === "source" ? `Source ${label}` : "Claim"} ${mark.text}`}
-                  title={mark.text}
-                  onClick={() => onClaim?.(id)}
-                >
-                  {label}
-                </button>
-              </sup>
-            );
-          }
-          if (href !== undefined && isNoteId(href)) {
-            if (!known.has(href)) {
-              return (
-                <span className="note-link missing" title="This note is not in your library yet">
-                  {children}
-                </span>
-              );
-            }
-            return (
-              <a
-                className="note-link"
-                href={`#${href}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  onOpenNote(href);
-                }}
-              >
-                {children}
-              </a>
-            );
-          }
-          // A web link opens in the user's browser (the main process allows only https).
-          return (
-            <a href={href} target="_blank" rel="noreferrer">
-              {children}
-            </a>
-          );
-        },
-      }}
+      components={COMPONENTS}
     >
       {mathForScreens(withClaimRuns(markdown, marks))}
     </ReactMarkdown>
   );
-  if (inline) return <span className="note-inline">{draw(body)}</span>;
+  const drawing: Drawing = { known, onOpenNote, marks: new Map(marks.map((m) => [m.id, m])), sourceNumbers, onClaim, activeClaim, activeMark, inline, figures, noteId };
+  const text = (content: ReactNode): ReactNode => <DrawingContext.Provider value={drawing}>{content}</DrawingContext.Provider>;
+  if (inline) return text(<span className="note-inline">{draw(body)}</span>);
   // The text's paragraphs are named in its group when a place in the page is kept (scroll-place.ts), so the outline folded above
   // the text in a narrow window does not change their names.
   if (parts === undefined || parts.length < 2)
-    return (
+    return text(
       <div className="prose" data-scroll-group="text">
         {draw(body)}
-      </div>
+      </div>,
     );
-  return (
+  return text(
     <div className="prose">
       {parts.map((part) => (
         <section key={part.anchor} id={part.anchor} className="note-part" aria-label={part.name}>
           {draw(part.text)}
         </section>
       ))}
-    </div>
+    </div>,
   );
 }

@@ -18,7 +18,7 @@ import { savedPagesOf } from "../src/core/sources/own-pages.ts";
 import { SourceStore } from "../src/core/sources/store.ts";
 import { sourceTools } from "../src/core/sources/tools.ts";
 import { planRanks } from "../src/core/teach/order.ts";
-import { PAGE_URL, fixture, firstRun, goodNote, type Fixture } from "./helpers/librarian-fixture.ts";
+import { PAGE_URL, fixture, firstRun, notesFrom, type Fixture } from "./helpers/librarian-fixture.ts";
 import { tempStudy, tempStudyDir } from "./helpers/temp.ts";
 
 /** The usual size limits for an imported course; the fixture's default is a tiny development size. */
@@ -109,12 +109,6 @@ async function givePages(f: Fixture, subject: string, pages: Record<string, stri
 const course = (f: Fixture, code: string) => coursesView(f.study.db, f.sources).subjects.find((s) => s.code === code)!;
 const writes = (f: Fixture): string[] => f.calls.filter((c) => c.startsWith("write:"));
 const promptOf = (f: Fixture, header: string): string => f.model.seen.map((s) => s.prompt).find((p) => p.includes(header)) ?? "";
-
-/** The notes' answer: a good note, from a saved page, with the prerequisites the writer was told. */
-const notesFrom = (id: string, _n: number, prompt: string) => {
-  const section = /Prerequisites \(give[^\n]*\n((?:- [^\n]*\n?)+)/.exec(prompt)?.[1] ?? "";
-  return goodNote({ prerequisites: [...section.matchAll(/^- (\w+-\d+) /gm)].map((m) => m[1] as string), title: id });
-};
 
 // ---- The plan's checks ---------------------------------------------------------------
 
@@ -489,7 +483,6 @@ test("the user's page tools find and read only the user's own pages when the pla
     study.dispose();
   }
 });
-
 
 
 

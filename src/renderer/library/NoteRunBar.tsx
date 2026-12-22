@@ -56,7 +56,7 @@ function StepLink({ way, to, from, course, onStep }: { way: "previous" | "next";
     <>
       <span className="tip-line">{head}</span>
       <span className="tip-line">
-        <b>{to.title}</b>
+        <b className="note-step-title">{to.title}</b>
       </span>
       {!to.written && <span className="tip-line">Not written yet</span>}
     </>,

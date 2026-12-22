@@ -82,7 +82,24 @@
 .plan-banner-words {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
   padding: var(--s1) 0;
+}
+
+.plan-summary-preview {
+  display: -webkit-box;
+  margin-top: 2px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.plan-banner-words > .link-button {
+  margin-top: var(--s1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: 500 var(--fs-2) / 1.45 var(--sans);
 }
 
 .plan-banner p {
@@ -476,15 +493,6 @@
   border-top: 0;
 }
 
-/* The pace the course's goal asks for, at the start of the buttons' row. */
-.plan-pace {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  margin-block: 0;
-  color: var(--ink-2);
-}
-
 .plan-all-row .plan-count {
   margin-left: var(--s2);
 }
@@ -522,14 +530,26 @@
   color: var(--ink-2);
 }
 
-/* The facts the yes turns on, at the start of the buttons' row, one to a line: the pace and the notes written at once. */
+/* The facts the yes turns on, at the start of the buttons' row: a line about the lessons, then one about the notes. */
 .plan-facts {
   display: flex;
   flex-direction: column;
   gap: var(--s1);
+  /* They take the room the buttons leave and wrap inside it, so the buttons and their question mark stay in one row. */
+  flex: 1 1 0;
+  min-width: min(15em, 100%);
 }
 
-.plan-at-yes {
+.plan-fact {
   margin-block: 0;
   color: var(--ink-2);
+}
+
+.plan-fact .help-tip {
+  vertical-align: middle;
+}
+
+/* A question mark never starts a line of its own. */
+.plan-fact-end {
+  white-space: nowrap;
 }

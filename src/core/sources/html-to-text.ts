@@ -6,6 +6,7 @@
 // The text is written as light Markdown, so a model reads it easily. Quotes are compared
 // against this text, never against the page's HTML.
 import { parse, type DefaultTreeAdapterMap } from "parse5";
+import { mathmlToTex } from "./mathml.ts";
 
 type Node = DefaultTreeAdapterMap["node"];
 type Element = DefaultTreeAdapterMap["element"];
@@ -17,14 +18,24 @@ export interface ConvertedPage {
 }
 
 /** Elements that carry no readable text of the page itself. */
-const DROPPED = new Set(["script", "style", "noscript", "template", "svg", "canvas", "iframe", "head", "nav", "footer", "aside", "form", "button", "select", "dialog", "object", "embed", "audio", "video"]);
+const DROPPED = new Set(["script", "style", "noscript", "template", "canvas", "iframe", "head", "nav", "footer", "aside", "form", "button", "select", "dialog", "object", "embed", "audio", "video"]);
+/**
+ * What stands in the text where the page draws letters as a picture (an svg that places each one). Some books draw every formula this
+ * way. Read in order, the letters of a matrix or a fraction would say something else; left out without a mark, a sentence with a hole in
+ * it would read as whole.
+ */
+export const UNREAD_DRAWING = "[formula or drawing the app cannot read]";
+
+/** How many such marks a text holds. */
+export const unreadDrawings = (text: string): number => text.split(UNREAD_DRAWING).length - 1;
+
 /** Landmark roles that mean page furniture. */
 const DROPPED_ROLES = new Set(["navigation", "banner", "contentinfo", "complementary", "search"]);
 const BLOCKS = new Set([
   "address", "article", "blockquote", "body", "center", "details", "dd", "div", "dl", "dt", "fieldset", "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6",
   "header", "hr", "html", "li", "main", "ol", "p", "pre", "section", "summary", "table", "ul",
 ]);
-const INLINE = new Set(["a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "i", "img", "kbd", "label", "mark", "math", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr", "br", "del", "ins"]);
+const INLINE = new Set(["a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "i", "img", "kbd", "label", "mark", "math", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "svg", "time", "u", "var", "wbr", "br", "del", "ins"]);
 
 const isElement = (n: Node): n is Element => "tagName" in n;
 const isText = (n: Node): n is TextNode => n.nodeName === "#text";
@@ -51,6 +62,8 @@ function dropped(el: Element): boolean {
   // A script that holds a formula is kept; every other script is dropped.
   if (el.tagName === "script") return !/^math\/tex/.test(attr(el, "type") ?? "");
   if (DROPPED.has(el.tagName)) return true;
+  // A drawing with no letters in it (an icon, a line) has nothing to read; one with letters leaves a mark.
+  if (el.tagName === "svg" && findFirst(el, "text") === null) return true;
   if (el.attrs.some((a) => a.name === "hidden")) return true;
   const role = attr(el, "role");
   if (role !== undefined && DROPPED_ROLES.has(role)) return true;
@@ -77,6 +90,21 @@ function findFirst(n: Node, tag: string): Element | null {
 function stripDisplayStyle(alt: string): string {
   return alt.trim().replace(/^\{\\displaystyle\s*([\s\S]*?)\}$/, "$1").trim();
 }
+
+/** The LaTeX a page of Wikipedia's current kind keeps on a formula: what its editor typed, in the element's data. Null without it. */
+function sourceOf(math: Element): string | null {
+  const data = attr(math, "data-mw");
+  if (data === undefined) return null;
+  try {
+    const typed = (JSON.parse(data) as { body?: { extsrc?: unknown } }).body?.extsrc;
+    return typeof typed === "string" && typed.trim() !== "" ? typed.replace(/\s+/g, " ").trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The classes of pictures whose alt text is the LaTeX they were drawn from (QuickLaTeX and WordPress). */
+const FORMULA_PICTURE = /^(?:ql-img-|latex$)/;
 
 /** The TeX source of a formula element, or null when the element is not one. */
 function formula(el: Element): string | null {
@@ -105,12 +133,24 @@ function formula(el: Element): string | null {
     const img = findFirst(el, "img");
     const alt = img === null ? undefined : attr(img, "alt");
     if (alt !== undefined && alt.trim() !== "") return `$${stripDisplayStyle(alt)}$`;
-    if (el.tagName === "math") return rawText(el).replace(/\s+/g, " ").trim();
+    if (el.tagName === "math") {
+      const tex = (sourceOf(el) ?? stripDisplayStyle(attr(el, "alttext") ?? "")) || mathmlToTex(el).replace(/\s+/g, " ").trim();
+      if (tex === "") return "";
+      const mark = attr(el, "display") === "block" || cls.includes("mwe-math-element-block") ? "$$" : "$";
+      return `${mark}${tex}${mark}`;
+    }
     return null;
   }
   if (el.tagName === "img") {
     const alt = attr(el, "alt") ?? "";
     if (/^\{\\displaystyle/.test(alt.trim()) || cls.some((c) => /math/.test(c))) return `$${stripDisplayStyle(alt)}$`;
+    if (alt.trim() !== "" && cls.some((c) => FORMULA_PICTURE.test(c))) {
+      const mark = cls.includes("ql-img-displayed-equation") ? "$$" : "$";
+      return `${mark}${alt.replace(/\s+/g, " ").trim()}${mark}`;
+    }
+    // Pages that older programs made from LaTeX show a formula as a picture whose alt text is its source, dollar signs and all.
+    const source = /^(\$\$?)\s*([^$]+?)\s*\1$/.exec(alt.trim());
+    if (source !== null) return `${source[1]}${source[2]}${source[1]}`;
   }
   return null;
 }
@@ -146,6 +186,8 @@ function inline(nodes: Node[]): string {
       out += inner === "" ? "" : /^[\w+-]+$/.test(inner) ? `${mark}${inner}` : `${mark}(${inner})`;
     } else if (n.tagName === "img") {
       // A picture carries no text a quote could use.
+    } else if (n.tagName === "svg") {
+      out += UNREAD_DRAWING;
     } else if (isBlock(n)) {
       // A block inside inline text (a table or code listing in a link): flatten it.
       out += ` ${blocksOf([n]).join(" ").replace(/\s+/g, " ")} `;

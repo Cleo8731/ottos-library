@@ -5,6 +5,7 @@
 // Each unit is drawn on the lesson's own page (LessonFrame), under the line every study task has that says where the user is
 // (TaskHead.tsx). The screen is its own panel: a lesson page while it is read, a plain panel while it is written or waits.
 import { useState, type ReactElement, type ReactNode } from "react";
+import { TriangleAlert } from "lucide-react";
 import type { Mode } from "../../shared/api.ts";
 import type { Answers, SavedAnswer } from "../../shared/lesson.ts";
 import type { ReteachUnitView, ReteachView } from "../../shared/probe.ts";
@@ -61,7 +62,7 @@ function ReteachReader({ mode, footer, problem, reteachId, units, unitAt, answer
       endName={at < units.length - 1 ? "Next lesson" : undefined}
       end={
         <div className="reteach-nav action-row">
-          {at === units.length - 1 && <p className="reteach-finish-note">{finishNote ?? "That is the end of your re-teach. Finishing closes the questions it covered; tomorrow's review is the real test."}</p>}
+          {at === units.length - 1 && <p className="reteach-finish-note">{finishNote ?? "That is the end of your re-teach. The answers it covered are done for today; tomorrow's review is the real test."}</p>}
           {at > 0 && (
             <button type="button" className="lesson-button quiet row-start" disabled={busy} onClick={() => go(at - 1)}>
               Previous: {(units[at - 1] as ReteachUnitView).title}
@@ -144,11 +145,16 @@ export function ReteachScreen({ name, mode, footer, problem = null, reteach, bus
           <section className="task-wait" aria-label="Write my re-teach">
             {reteach.notice !== null && (
               <div className="review-notice" role="alert">
-                <p>{reteach.notice}</p>
+                <p><TriangleAlert size={15} className="banner-mark" aria-hidden="true" /> {reteach.notice}</p>
               </div>
             )}
-            <p>Your re-teach is not written yet. It is made from what the conversation found, so nothing needs to be said again.</p>
-            <p className="review-actions button-row">
+            {reteach.notice !== null && <p>{reteach.leaveNote ?? "If you leave it, the answers you marked unclear come back at your next review."}</p>}
+            <div className="review-actions action-row">
+              {reteach.notice !== null && (
+                <button type="button" className="quiet row-start" disabled={busy} onClick={onLeave}>
+                  Leave it for now
+                </button>
+              )}
               <WorkButton
                 className="primary"
                 working={press.working("write")}
@@ -162,13 +168,7 @@ export function ReteachScreen({ name, mode, footer, problem = null, reteach, bus
               >
                 Write my re-teach
               </WorkButton>
-              {reteach.notice !== null && (
-                <button type="button" className="quiet" disabled={busy} onClick={onLeave}>
-                  Leave it for now
-                </button>
-              )}
-            </p>
-            {reteach.notice !== null && <p className="muted">{reteach.leaveNote ?? "If you leave it, the rows you ticked come back on your next review screen."}</p>}
+            </div>
           </section>
         </div>
       </div>

@@ -26,8 +26,10 @@
 // the box's parts where the box has them (final-from-work.ts), and opens that tab.
 import { Goal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { CheckFailure } from "./CheckFailure.tsx";
 import { InBottomBar } from "../BottomBar.tsx";
 import { FoldSummary } from "../Fold.tsx";
+import { RowState } from "../TableParts.tsx";
 import { ICON } from "../icons.tsx";
 import { shortAnswer } from "../../shared/final-answer.ts";
 import { answerGiven, answerText, drawingFrom, drawn, emptyAnswer, isStructured, shortRecord, type AnswerRecord } from "../../shared/answer-record.ts";
@@ -127,9 +129,9 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   /** What Use as final answer took from the work when it did not fit the answer box; null otherwise. */
   const [unfit, setUnfit] = useState<string | null>(null);
   /** Preview pressed on or off, for the work and for the final answer; until then each shows while its text holds a formula or a table. */
-  const [previewChoice, setPreviewChoice] = useState<boolean | null>(null);
+  const [previewChoice, setPreviewChoice] = useLasting<boolean | null>(`practice-box/${id}/preview`, null);
   const preview = previewChoice ?? (holdsFormula(answer) || holdsTable(answer));
-  const [finalPreviewChoice, setFinalPreviewChoice] = useState<boolean | null>(null);
+  const [finalPreviewChoice, setFinalPreviewChoice] = useLasting<boolean | null>(`practice-box/${id}/final-preview`, null);
   const finalPreview = finalPreviewChoice ?? (holdsFormula(final) || holdsTable(final));
   const previewBox = useRef<HTMLDivElement>(null);
   // While the learner writes at the end of the work, the end of the preview stays in view, so the newest formula shows as it is typed.
@@ -280,26 +282,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
       <div className="writing-tools">
         {mic.control}
         <WritingTools field={workBox} workBox={workBox} disabled={busy} preview={preview} onPreview={setPreviewChoice} actions={tools} symbolGroups={item.symbols} />
-        {asks && drawingRecord === null && (
-          <button
-            type="button"
-            className="quiet item-take-final"
-            disabled={busy || answer.trim() === ""}
-            title="Puts the text you selected, or the formula, table or line at the cursor, into Final answer"
-            // The selection stays as it is, so the button takes what was selected.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={takeAsFinal}
-          >
-            <Goal {...ICON} size={16} />
-            Use as final answer
-          </button>
-        )}
       </div>
-      {unfit !== null && (
-        <p className="practice-problem item-unfit" role="alert">
-          “<FormulaText text={shortAnswer(unfit)} inline />” does not fit this problem's answer box. Select just the answer.
-        </p>
-      )}
       <textarea
         id="item-answer"
         ref={area}
@@ -316,6 +299,28 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
         }}
         onKeyDown={(e) => formulaKey(e, tools)}
       />
+      {/* Under the box at the right, where the pad has it under its page. */}
+      {asks && drawingRecord === null && (
+        <div className="item-text-foot">
+          <button
+            type="button"
+            className="ink-page-link ink-take-final"
+            disabled={busy || answer.trim() === ""}
+            title="Puts the text you selected, or the formula, table or line at the cursor, into Final answer"
+            // The selection stays as it is, so the button takes what was selected.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={takeAsFinal}
+          >
+            <Goal {...ICON} size={15} />
+            Use as final answer
+          </button>
+        </div>
+      )}
+      {unfit !== null && (
+        <p className="practice-problem item-unfit" role="alert">
+          “<FormulaText text={shortAnswer(unfit)} inline />” does not fit this problem's answer box. Select just the answer.
+        </p>
+      )}
       {preview && answer.trim() !== "" && (
         <div ref={previewBox} className="work-preview lesson-prose" aria-label="Your work, with its formulas drawn">
           <FormulaText text={answer} />
@@ -326,8 +331,9 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
 
   // The final answer's own box: several lines, with the writing tools over it. Enter starts a new line, as in every box of several lines in
   // the app, so an answer half written is never handed in by mistake; Ctrl+Enter hands it in when it may be (answer-keys.ts).
+  const blocked = busy || mic.busy || hinting !== null;
   const submitByKey = (): void => {
-    if (notYet === null && !busy && !mic.busy && hinting === null) void submit("submit");
+    if (notYet === null && !blocked) void submit("submit");
   };
   // A box's preview draws what the learner typed as formulas: shown once a matrix cell holds more than a plain number, or a table's cell
   // or a list's value holds a formula. A given heading, unit or value name is drawn in the box already, so it never brings one up.
@@ -436,41 +442,53 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     { id: "upload", name: "Upload", holds: count(photos.images.length) },
   ];
 
+  function moveTab(e: KeyboardEvent<HTMLDivElement>): void {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const order: Tab[] = tabs.map((t) => t.id);
+    if (asks) order.unshift("final");
+    const at = order.indexOf(tab);
+    const next = order[(at + (e.key === "ArrowRight" ? 1 : -1) + order.length) % order.length] ?? tab;
+    setTab(next);
+    e.currentTarget.querySelector<HTMLButtonElement>(`#item-tab-${next}`)?.focus();
+  }
+
   return (
-    <KeptScroll as="section" place={`practice/work/${id}`} className={`item-answer item-written ${paper ? "on-paper" : "typed"}`} aria-label={paper || asks ? "Your work" : "Your answer"} onPaste={busy ? undefined : photos.onPaste} onDrop={busy ? undefined : photos.onDrop} onDragOver={(e) => e.preventDefault()}>
-      <div className="item-work-tabs" role="tablist" aria-label={`How you hand in your ${paper || asks ? "work" : "answer"}`}>
+    <section className={`item-answer item-written ${paper ? "on-paper" : "typed"}`} aria-label={paper || asks ? "Your work" : "Your answer"} onPaste={busy ? undefined : photos.onPaste} onDrop={busy ? undefined : photos.onDrop} onDragOver={(e) => e.preventDefault()}>
+      <div className="item-work-tabs" role="tablist" onKeyDown={moveTab} aria-label={`How you hand in your ${paper || asks ? "work" : "answer"}`}>
         {asks && (
-          <button type="button" role="tab" id="item-tab-final" aria-controls="item-panel-final" aria-selected={tab === "final"} className="item-work-tab item-final-tab" onClick={() => setTab("final")}>
+          <button type="button" role="tab" id="item-tab-final" aria-controls="item-panel-final" aria-selected={tab === "final"} tabIndex={tab === "final" ? 0 : -1} className="item-work-tab item-final-tab" onClick={() => setTab("final")}>
             <Goal {...ICON} size={16} />
             Final answer
+            {!finalGiven && <RowState tone="wait">Empty</RowState>}
           </button>
         )}
         {tabs.map((t) => (
-          <button key={t.id} type="button" role="tab" id={`item-tab-${t.id}`} aria-controls={`item-panel-${t.id}`} aria-selected={tab === t.id} className="item-work-tab" onClick={() => setTab(t.id)}>
-            {t.name} <span className="item-work-count">{t.holds}</span>
+          <button key={t.id} type="button" role="tab" id={`item-tab-${t.id}`} aria-controls={`item-panel-${t.id}`} aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} className="item-work-tab" onClick={() => setTab(t.id)}>
+            {t.name} {t.holds && <span className="item-work-count">{t.holds}</span>}
+            {t.id === "upload" && photos.problem !== null && tab !== "upload" && <span className="plan-tab-failed">failed</span>}
           </button>
         ))}
       </div>
-      {item.offersTicks && <p className="item-sketch-line">{SKETCH_LINE}</p>}
       {asks && tab !== "final" && <p className="item-work-line muted">{workLine}</p>}
       {asks && (
-        <div role="tabpanel" id="item-panel-final" aria-labelledby="item-tab-final" className="item-tab-panel item-tab-final" hidden={tab !== "final"}>
+        <KeptScroll keep place={tab === "final" ? `practice/work/${id}/final` : null} role="tabpanel" id="item-panel-final" aria-labelledby="item-tab-final" className="item-tab-panel item-tab-final" hidden={tab !== "final"}>
           {finalPanel}
-        </div>
+        </KeptScroll>
       )}
       <div role="tabpanel" id="item-panel-text" aria-labelledby="item-tab-text" className="item-tab-panel item-tab-text" hidden={tab !== "text"}>
         {textBox}
       </div>
       <div role="tabpanel" id="item-panel-write" aria-labelledby="item-tab-write" className="item-tab-panel" hidden={tab !== "write"}>
-        <InkPad initial={ink} disabled={busy} onChange={setInk} figures={padFigures} partSet={item.partSet} pictures={partPictures} onUseAsFinal={drawingRecord !== null ? takePageAsFinal : undefined} />
+        <InkPad initial={ink} pageKey={`practice-box/${id}/sheet`} disabled={busy} onChange={setInk} figures={padFigures} partSet={item.partSet} pictures={partPictures} onUseAsFinal={drawingRecord !== null ? takePageAsFinal : undefined} />
       </div>
-      <div role="tabpanel" id="item-panel-upload" aria-labelledby="item-tab-upload" className="item-tab-panel item-tab-upload" hidden={tab !== "upload"}>
+      <KeptScroll keep place={tab === "upload" ? `practice/work/${id}/upload` : null} role="tabpanel" id="item-panel-upload" aria-labelledby="item-tab-upload" className="item-tab-panel item-tab-upload" hidden={tab !== "upload"}>
         <PhotoList
           itemId={id}
           photos={photos}
+          visible={tab === "upload"}
           files
           disabled={busy}
-          pick="Upload files"
           hint="Photos of paper or a whiteboard, screenshots, Excel workbooks (formulas included), PDFs, PowerPoint decks and text files."
           onUseAsFinal={
             drawingRecord === null
@@ -483,10 +501,11 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
           }
           finalId={drawingRecord?.upload ?? null}
         />
-      </div>
+      </KeptScroll>
       {/* At the right end of the bar at the bottom: the final answer given, while another tab is open (pressed, it opens Final answer),
           then the one button. */}
       <InBottomBar>
+        {finishing && <span className="item-sketch-line">{SKETCH_LINE}</span>}
         {asks && tab !== "final" && finalGiven && (
           <button type="button" className="item-final-chip" onClick={toFinal}>
             <span className="item-final-name">Final answer</span>
@@ -496,29 +515,28 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
           </button>
         )}
         {finishing ? (
-          <button type="button" className="primary" disabled={busy || mic.busy} title="Shows the reference, so you can check your work against it yourself. It counts for nothing." onClick={() => void done()}>
+          <button type="button" className="primary" disabled={blocked} title="Shows the reference, so you can check your work against it yourself. It counts for nothing." onClick={() => void done()}>
             {busy ? "Opening…" : "Finish"}
           </button>
         ) : (
-          <WorkButton className="primary" working={press.working("submit")} workingLabel="Checking…" tick={false} disabled={busy || mic.busy || notYet !== null || hinting !== null} title={notYet ?? (hinting !== null ? "A hint is being written." : undefined)} onClick={() => void submit("submit")}>
+          <WorkButton className="primary" working={press.working("submit")} workingLabel="Checking…" tick={false} disabled={blocked || notYet !== null} title={notYet ?? (hinting !== null ? "A hint is being written." : undefined)} onClick={() => void submit("submit")}>
             Submit
           </WorkButton>
         )}
+        {problem !== null && <WorkError onRetry={blocked || (finishing ? problem.how !== "done" : problem.how !== "submit" || notYet !== null) ? undefined : () => void (finishing ? done() : submit("submit"))}>{problem.reason}</WorkError>}
+        {stuckJudge !== null && (
+          <CheckFailure
+            busy={blocked}
+            retryDisabled={notYet !== null}
+            retrying={press.working("again")}
+            leaving={press.working("nothing")}
+            onRetry={() => void submit("again")}
+            onLeave={() => void submit("nothing")}
+          >
+            Your work is saved, but the check failed. {stuckJudge}
+          </CheckFailure>
+        )}
       </InBottomBar>
-      {problem !== null && <WorkError onRetry={() => void (problem.how === "done" ? done() : submit("submit"))}>{problem.reason}</WorkError>}
-      {stuckJudge !== null && (
-        <div className="practice-problem" role="alert">
-          <p>Your work is saved, but the judge could not read it: {stuckJudge}</p>
-          <div className="button-row">
-            <WorkButton className="primary" working={press.working("again")} workingLabel="Reading…" tick={false} disabled={busy} onClick={() => void submit("again")}>
-              Try again
-            </WorkButton>
-            <WorkButton className="quiet" working={press.working("nothing")} workingLabel="Moving on…" tick={false} disabled={busy} onClick={() => void submit("nothing")}>
-              Count nothing and move on
-            </WorkButton>
-          </div>
-        </div>
-      )}
-    </KeptScroll>
+    </section>
   );
 }

@@ -67,7 +67,7 @@ export function LadderOffer({ place }: { place: LadderOfferPlace }): ReactElemen
                 >
                   Plan it now
                 </WorkButton>
-                <HelpTip label="About: Plan it now" tip={`${PLAN_IT_NOW_ABOUT} You can also plan them later, in the course's Practice.`} place="below-end" />
+                <HelpTip label="About: Plan it now" tip={`${PLAN_IT_NOW_ABOUT} You can also plan them later, in the course's Practice.`} place="above-end" />
               </span>
               {plan.error !== null && <WorkError>{plan.error}</WorkError>}
             </span>

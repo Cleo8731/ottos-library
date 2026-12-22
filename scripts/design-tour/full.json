@@ -180,8 +180,8 @@
  },
  {
   "name": "library-note-claim-panel-maths",
-  "about": "A claim whose sentence holds formulas, pressed in the halving note (cd-06): the panel draws the sentence as the note does, its formulas as maths, with the quoted passage under it",
-  "js": "scrollPage(0); await backToLibrary(); typeInto('.search-input','halving'); await searchFilter('Written notes'); await openHit('cd-06'); if ([...document.querySelectorAll('label')].filter(shown).some((l)=>l.textContent.includes('Written notes'))) { findBtn('Filters').click(); await sleep(300); } const m=document.querySelectorAll('.claim-ref button')[1]; toMiddle(m); m.click(); await sleep(800); if (!document.querySelector('.claim-sentence .katex')) throw new Error('no formula in the claim panel: '+document.querySelector('.claim-sentence')?.textContent)",
+  "about": "A claim that follows from others, pressed in the logarithmic note (cd-07): the panel lists those statements as the note draws them, their formulas as maths",
+  "js": "scrollPage(0); await backToLibrary(); typeInto('.search-input','logarithmic'); await searchFilter('Written notes'); await openHit('cd-07'); if ([...document.querySelectorAll('label')].filter(shown).some((l)=>l.textContent.includes('Written notes'))) { findBtn('Filters').click(); await sleep(300); } const m=document.querySelectorAll('.claim-ref button')[0]; toMiddle(m); m.click(); await sleep(800); if (!document.querySelector('.evidence-premises .katex')) throw new Error('no formula in the claim panel: '+document.querySelector('.evidence-panel')?.textContent)",
   "wait": 1000
  },
  {
@@ -226,7 +226,7 @@
  {
   "name": "settings-models-reading",
   "about": "The LLM tab's switch for the line that names the model that wrote a text, under the models' tray",
-  "js": "toMiddle(document.querySelector('.settings-byline')); await sleep(400)",
+  "js": "toMiddle(document.querySelector('.settings-toggle')); await sleep(400)",
   "wait": 900
  },
  {

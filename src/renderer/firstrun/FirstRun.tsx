@@ -2,7 +2,7 @@
 // added one by one. Each goal has the Goals page's fields: a name, a description, its kind, and a date with how well to know it by
 // then (GoalKindPicker, GoalDating). Once a goal is named, each course asks which goals it serves (RD-53). Nothing is filled in for
 // the user: the app starts empty and generic. The yes saves everything and starts planning the courses. A study record saved on
-// another computer can be opened instead, from the box under the opening words (WelcomeImport). The page's first part is the
+// another computer can be opened instead, from the box under the opening line (WelcomeImport). The page's first part is the
 // provider (Claude, ChatGPT or Gemini), with what that provider still needs from the user: no course can be planned until it can
 // run. Models by job, the table of Settings > LLM, opens from there in a window.
 import { ChevronDown, ChevronUp, Plus, X } from "lucide-react";
@@ -14,7 +14,8 @@ import { KIND_PRESETS, type GoalKind } from "../../shared/goals.ts";
 import type { GoalLevel } from "../../shared/review.ts";
 import { GoalDating } from "../goals/GoalDating.tsx";
 import { GoalKindPicker } from "../goals/GoalKind.tsx";
-import { GOALS_MAX, firstRunTooLong } from "../../shared/input-caps.ts";
+import { RemoveAsk } from "../RemoveAsk.tsx";
+import { GOALS_MAX, GOAL_MAX, aboutMeTooLong, firstRunTooLong } from "../../shared/input-caps.ts";
 import { ProviderPart } from "../providers/Providers.tsx";
 import { ModelsByJob } from "../settings/ModelsByJob.tsx";
 import { ApplyingWindow } from "../applying.tsx";
@@ -50,12 +51,35 @@ const localToday = (): string => new Date().toLocaleDateString("en-CA");
 /** A goal as the main process takes it. */
 const sentGoal = (g: GoalRow, subjects: string[]): FirstRunGoal => ({ name: g.name, description: g.description, kind: g.kind, dueDate: g.dueDate ?? "", level: g.level, putFirst: g.putFirst, subjects });
 
+function needsGoalName(g: GoalRow): boolean {
+  return !g.name.trim() && (g.description.trim() !== "" || g.dueDate !== null);
+}
+
+/** True for a goal row with nothing written in it, which goes at once when it is removed. */
+const blank = (g: GoalRow): boolean => g.name.trim() === "" && g.description.trim() === "" && g.dueDate === null;
+
+/** A blank optional row can be left out. A partly written goal or course would be lost. */
+export function firstRunGate({ importPending, tooLong, unnamed, count, courseTyped }: {
+  importPending: boolean; tooLong: string | null; unnamed: number; count: number; courseTyped: boolean;
+}): string | null {
+  if (importPending) return "A saved study record is open above.";
+  if (tooLong) return tooLong;
+  if (unnamed >= 0) return `Goal ${unnamed + 1} needs a name.`;
+  if (courseTyped) return "The course you typed has not been added yet.";
+  return count === 0 ? "Add at least one course." : null;
+}
+
 export function FirstRun({ onDone }: Props) {
   const [aboutMe, setAboutMe] = useState("");
   const [goals, setGoals] = useState<GoalRow[]>([blankGoal(1)]);
   const [nextGoalId, setNextGoalId] = useState(2);
   // The daily review time; null while the box is empty, and Home's Review box then asks for it.
   const [minutes, setMinutes] = useState<number | null>(null);
+  const [importPending, setImportPending] = useState(false);
+  /** A course's name is typed in the form and not added: sending the page would lose it. */
+  const [courseTyped, setCourseTyped] = useState(false);
+  /** The goal whose Remove waits for an answer. */
+  const [removing, setRemoving] = useState<number | null>(null);
   const [subjects, setSubjects] = useState<NewSubject[]>([]);
   /** The goal rows ticked for each subject code, by the row's id. */
   const [ticked, setTicked] = useState<Record<string, string[]>>({});
@@ -70,7 +94,9 @@ export function FirstRun({ onDone }: Props) {
   }, []);
 
   const tooLong = firstRunTooLong({ aboutMe, goals: goals.map((g) => sentGoal(g, [])), subjects });
-  const gate = tooLong ?? (subjects.length === 0 ? "Add at least one course." : pagesGate(subjects, saved, items));
+  const aboutProblem = aboutMeTooLong(aboutMe);
+  const unnamed = goals.findIndex(needsGoalName);
+  const gate = firstRunGate({ importPending, tooLong, unnamed, count: subjects.length, courseTyped }) ?? pagesGate(subjects, saved, items);
   // A course asks which goals it serves only once a goal has been typed (RD-53).
   const typed = goals.filter((g) => g.name.trim() !== "");
   const picker: GoalPicker = { choices: typed.map((g) => ({ key: String(g.id), text: g.name.trim() })), ticked, onTick: (code, keys) => setTicked({ ...ticked, [code]: keys }) };
@@ -82,20 +108,39 @@ export function FirstRun({ onDone }: Props) {
     if (row !== undefined) next.splice(index + by, 0, row);
     setGoals(next);
   };
+  const removeGoal = (id: number): void => {
+    setGoals(goals.filter((o) => o.id !== id));
+    setRemoving(null);
+  };
+  const keepGoal = (): void => {
+    const id = removing;
+    setRemoving(null);
+    requestAnimationFrame(() => document.getElementById(`first-goal-${id}-remove`)?.focus());
+  };
   const addGoal = (): void => {
     setGoals([...goals, blankGoal(nextGoalId)]);
     setNextGoalId(nextGoalId + 1);
+    requestAnimationFrame(() => document.getElementById(`first-goal-${nextGoalId}-name`)?.focus());
   };
 
-  async function submit(event: FormEvent): Promise<void> {
+  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if (saving || gate !== null) return;
+    const invalid = event.currentTarget.querySelector<HTMLInputElement>('#first-minutes[aria-invalid="true"]');
+    if (invalid) {
+      invalid.focus();
+      return;
+    }
     setSaving(true);
     setProblem(null);
     const serving = (id: number): string[] => subjects.filter((s) => (ticked[s.code] ?? []).includes(String(id))).map((s) => s.code);
-    const result = await window.otto.completeFirstRun({ aboutMe, goals: goals.map((g) => sentGoal(g, serving(g.id))), subjects, minutes });
-    if (result.ok) onDone();
-    else {
-      setProblem(result.reason);
+    try {
+      const result = await window.otto.completeFirstRun({ aboutMe, goals: goals.map((g) => sentGoal(g, serving(g.id))), subjects, minutes });
+      if (result.ok) onDone();
+      else setProblem(result.reason);
+    } catch {
+      setProblem("Your courses could not be started. Please try again.");
+    } finally {
       setSaving(false);
     }
   }
@@ -104,8 +149,8 @@ export function FirstRun({ onDone }: Props) {
     <main className="first-run">
       <form className="first-run-card glass" data-design-rules onSubmit={(e) => void submit(e)}>
         <h1>Welcome to Otto's Library</h1>
-        <p className="lead">Tell the app a little about you and what you want to learn. It plans your courses from this, and writes your notes once you confirm.</p>
-        <WelcomeImport />
+        <p className="lead">Your courses are planned from what you write here.</p>
+        <WelcomeImport onPending={setImportPending} />
 
         {/* The page asks five things, each a part with its name over it: the provider, about you, your goals, your daily review time, your courses. */}
         <section className="first-part" aria-label="Provider">
@@ -123,7 +168,8 @@ export function FirstRun({ onDone }: Props) {
           <h2>
             <label htmlFor="about-me">About you (optional)</label>
           </h2>
-          <textarea id="about-me" rows={5} value={aboutMe} onChange={(e) => setAboutMe(e.target.value)} placeholder={ABOUT_ME_EXAMPLE} />
+          <textarea id="about-me" rows={5} aria-invalid={aboutProblem !== null} value={aboutMe} onChange={(e) => setAboutMe(e.target.value)} placeholder={ABOUT_ME_EXAMPLE} />
+          {aboutProblem && <p className="goal-problem" role="alert">{aboutProblem}</p>}
         </section>
 
         <section className="first-part goals" aria-label="Your goals">
@@ -146,21 +192,30 @@ export function FirstRun({ onDone }: Props) {
                     id={`first-goal-${g.id}-name`}
                     className="goal-name-input"
                     value={g.name}
+                    aria-invalid={needsGoalName(g) || g.name.length > GOAL_MAX}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                      e.preventDefault();
+                      document.getElementById(`first-goal-${g.id}-description`)?.focus();
+                    }}
                     onChange={(e) => changeGoal(g.id, { name: e.target.value })}
                     placeholder="Name this goal. For example: Finance final exam"
                   />
                   <div className="goal-tools">
-                    <button type="button" className="quiet small" onClick={() => moveGoal(i, -1)} disabled={i === 0} aria-label={`Move goal ${i + 1} up`}>
+                    <button type="button" className="quiet small" onClick={() => moveGoal(i, -1)} disabled={i === 0} title="Move up" aria-label={`Move goal ${i + 1} up`}>
                       <ChevronUp {...ICON} size={16} aria-hidden="true" />
                     </button>
-                    <button type="button" className="quiet small" onClick={() => moveGoal(i, 1)} disabled={i === goals.length - 1} aria-label={`Move goal ${i + 1} down`}>
+                    <button type="button" className="quiet small" onClick={() => moveGoal(i, 1)} disabled={i === goals.length - 1} title="Move down" aria-label={`Move goal ${i + 1} down`}>
                       <ChevronDown {...ICON} size={16} aria-hidden="true" />
                     </button>
-                    <button type="button" className="quiet small" onClick={() => setGoals(goals.filter((o) => o.id !== g.id))} aria-label={`Remove goal ${i + 1}`}>
+                    <button type="button" className="quiet small" id={`first-goal-${g.id}-remove`} onClick={() => (blank(g) ? removeGoal(g.id) : setRemoving(g.id))} title="Remove goal" aria-label={`Remove goal ${i + 1}`}>
                       <X {...ICON} size={16} aria-hidden="true" />
                     </button>
                   </div>
                 </div>
+                {removing === g.id && <RemoveAsk question="Remove this goal and what you wrote for it?" onKeep={keepGoal} onRemove={() => removeGoal(g.id)} />}
+                {needsGoalName(g) && <p className="goal-problem" role="alert">This goal needs a name.</p>}
+                {g.name.length > GOAL_MAX && <p className="goal-problem" role="alert">A goal’s name can have at most {GOAL_MAX} characters.</p>}
                 <label className="visually-hidden" htmlFor={`first-goal-${g.id}-description`}>
                   What goal {i + 1} is for, or what it covers
                 </label>
@@ -169,9 +224,11 @@ export function FirstRun({ onDone }: Props) {
                   className="goal-description"
                   rows={2}
                   value={g.description}
+                  aria-invalid={g.description.length > GOAL_MAX}
                   onChange={(e) => changeGoal(g.id, { description: e.target.value })}
                   placeholder="What it is for, or what it covers (optional). For example: The final tests only Part 4; Parts 1 to 3 were on earlier exams."
                 />
+                {g.description.length > GOAL_MAX && <p className="goal-problem" role="alert">A goal’s description can have at most {GOAL_MAX} characters.</p>}
                 <GoalKindPicker idBase={`first-goal-${g.id}`} kind={g.kind} onChange={(kind) => changeGoal(g.id, { kind, level: KIND_PRESETS[kind].level })} />
                 <GoalDating
                   idBase={`first-goal-${g.id}`}
@@ -197,12 +254,12 @@ export function FirstRun({ onDone }: Props) {
             <label htmlFor="first-minutes">Daily review time (optional)</label>
             <HelpTip label="About: Daily review time" tip={DAILY_REVIEW_ABOUT} />
           </h2>
-          <MinutesInput id="first-minutes" saved={null} onValid={setMinutes} />
+          <MinutesInput id="first-minutes" saved={null} onValid={setMinutes} firstReview />
         </section>
 
         <section className="first-part subjects" aria-label="Your courses">
           <h2>Your courses</h2>
-          <SubjectsEditor subjects={subjects} onChange={setSubjects} saved={saved} items={items} goals={picker} />
+          <SubjectsEditor onTyped={setCourseTyped} subjects={subjects} onChange={setSubjects} saved={saved} items={items} goals={picker} />
         </section>
 
         <div className="first-run-foot action-row">
@@ -217,7 +274,7 @@ export function FirstRun({ onDone }: Props) {
           <HelpTip
             place="above-end"
             label="What happens after you confirm"
-            tip="The app plans each course: it reads your files first, and searches the web for what they leave out. That takes a few minutes. Nothing is written until you have seen each plan and confirmed it."
+            tip="Planning takes a few minutes. You’ll see each course plan for confirmation before any notes are written."
           />
         </div>
         {problem !== null && <WorkError>{problem}</WorkError>}

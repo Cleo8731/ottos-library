@@ -26,7 +26,7 @@ export function AddCourse({ existing, onDone }: Props) {
   const [saving, setSaving] = useState(false);
   // While a course is being added, the page shows only that form's own buttons: the yes below waits until a course is listed
   // and its add form is closed, so a name typed but not added is never left behind by it (the user, 2026-12-19).
-  const [adding, setAdding] = useState(drafts.length === 0);
+  const [adding, setAdding] = useLasting(`${KEPT}adding`, drafts.length === 0);
   const { saved, items } = useSavedPages(drafts.map((s) => s.code));
   // The goals each new subject can serve (RD-53): the user's goals, ticked by their ids, and goals made here that are saved only with the subject.
   const [goals, setGoals] = useState<GoalsPage | null>(null);
@@ -37,7 +37,7 @@ export function AddCourse({ existing, onDone }: Props) {
     void window.otto.getGoalsPage().then(setGoals);
   }, []);
   const blankGoal = drafts.some((s) => (newGoals[s.code] ?? []).some((g) => g.name.trim() === ""));
-  const gate = blankGoal ? "A new goal needs a name, or remove it." : pagesGate(drafts, saved, items);
+  const gate = blankGoal ? "A new goal needs a name." : pagesGate(drafts, saved, items);
   const showYes = !adding && drafts.length > 0;
   const picker: GoalPicker | undefined =
     goals === null
@@ -82,6 +82,7 @@ export function AddCourse({ existing, onDone }: Props) {
         items={items}
         existing={existing}
         goals={picker}
+        keep={KEPT}
         adding={adding}
         onAddingChange={setAdding}
         onCancel={close}
@@ -92,18 +93,18 @@ export function AddCourse({ existing, onDone }: Props) {
         </p>
       )}
       {showYes && (
-        <div className="add-course-foot button-row">
-          <button type="button" className="primary" disabled={saving || gate !== null} onClick={() => void submit()}>
-            {saving ? "Adding…" : drafts.length > 1 ? "Yes, plan these courses" : "Yes, plan this course"}
-          </button>
-          <button type="button" className="quiet" disabled={saving} onClick={close}>
-            Cancel
-          </button>
+        <div className="add-course-foot bottom-bar action-row">
           {gate !== null && (
-            <p className="gate" role="status">
+            <p className="gate row-start" role="status">
               {gate}
             </p>
           )}
+          <button type="button" className="quiet" disabled={saving} onClick={close}>
+            Cancel
+          </button>
+          <button type="button" className="primary" disabled={saving || gate !== null} onClick={() => void submit()}>
+            {saving ? "Adding…" : drafts.length > 1 ? "Yes, plan these courses" : "Yes, plan this course"}
+          </button>
         </div>
       )}
     </section>

@@ -38,7 +38,7 @@ interface Refused {
 
 interface Scope {
   /** The waiting value of a control, or undefined when it has none. */
-  draft(id: string): { value: unknown } | undefined;
+  draft(id: string): Pick<Change, "value" | "invalid"> | undefined;
   /** Puts a change in the scope, or takes it out (null) when the control is back at its saved value. */
   put(id: string, change: Omit<Change, "made"> | null): void;
   /** The waiting changes, in the order they are applied. */
@@ -238,6 +238,7 @@ function GuardedWindow({ title, onClose, children, size }: WindowProps): ReactEl
 /** The question about leaving with changes not applied: what they are, and Cancel, Discard and Apply. */
 function LeaveQuestion({ name, changes, onAnswer }: { name: string; changes: readonly Change[]; onAnswer: (choice: "apply" | "discard" | "cancel") => void }): ReactElement {
   const invalid = changes.filter((c) => c.invalid !== null).map((c) => c.name);
+  const invalidNames = invalid.length <= 1 ? invalid.join("") : `${invalid.slice(0, -1).join(", ")} and ${invalid.at(-1)}`;
   return (
     <SettingsWindow title="Apply your changes?" size="small" onClose={() => onAnswer("cancel")}>
       <div className="leave-question">
@@ -249,7 +250,7 @@ function LeaveQuestion({ name, changes, onAnswer }: { name: string; changes: rea
             <li key={`${c.name}/${c.made}`}>{c.name}</li>
           ))}
         </ul>
-        {invalid.length > 0 && <p className="settings-problem">{invalid.join(", ")} cannot be applied as typed.</p>}
+        {invalid.length > 0 && <p className="settings-problem">{invalidNames} cannot be applied as typed.</p>}
         <div className="action-row">
           <button type="button" className="quiet" onClick={() => onAnswer("cancel")}>
             Cancel

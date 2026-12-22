@@ -3,7 +3,8 @@
 // follow the item: a coding problem asks for code, any other (a language, a science) for the user's answer. What is typed is saved as the
 // user goes, and the report is saved before any call, so when the judge cannot run the report stays and the user may try again, skip the
 // approach check, or count nothing.
-import { useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { CheckFailure } from "./CheckFailure.tsx";
 import { InBottomBar } from "../BottomBar.tsx";
 import { useMicrophone } from "../dictation/useMicrophone.tsx";
 import { useLasting, useUntilSeen } from "../lasting.ts";
@@ -43,6 +44,13 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
   /** The report is handed in but the judge did not run: the three ways on. */
   const [stuckJudge, setStuckJudge] = useLasting<string | null>(`practice-box/${id}/stuck`, item.work.judgeFailure);
   const [askedForCode, setAskedForCode] = useState(false);
+  const evidence = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (askedForCode) {
+      evidence.current?.scrollIntoView({ block: "nearest" });
+      evidence.current?.querySelector("textarea")?.focus({ preventScroll: true });
+    }
+  }, [askedForCode]);
   const wordsBox = useRef<HTMLTextAreaElement>(null);
   const mic = useMicrophone(wordsBox, setWords, { disabled: busy });
 
@@ -67,6 +75,7 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
       return;
     }
     setProblem(null);
+    if (how !== "skip") setAskedForCode(false);
     press.press(how);
     setBusy(true);
     // The latest words and the time spent reach the record before the report does; the minutes come from the time spent alone.
@@ -86,8 +95,15 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
   const needsCode = outcome === "site_pass" && code.trim() === "" && images.length === 0 && (item.codeAnswer || words.trim() === "");
   const cannotJudge = !statementPasted && (outcome === "site_pass" || outcome === "done") && !needsCode;
 
+  const blocked = busy || mic.busy || hinting !== null;
+  const skip = (
+    <WorkButton className="quiet" working={press.working("skip")} workingLabel="Saving…" tick={false} disabled={blocked} title="The site's verdict then counts alone." onClick={() => void submit("skip")}>
+      {wording.skip}
+    </WorkButton>
+  );
+
   return (
-    <KeptScroll as="section" place={`practice/report/${id}`} className="item-report" aria-label="Report back" onPaste={busy ? undefined : photos.onPaste}>
+    <KeptScroll keep as="section" place={`practice/report/${id}`} className="item-report" aria-label="Report back" onPaste={busy ? undefined : photos.onPaste}>
       <fieldset className="item-outcomes" disabled={busy}>
         <legend className="label">How did it go?</legend>
         {REPORT_OUTCOMES.map((o) => (
@@ -103,17 +119,14 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
 
       {(outcome === "site_pass" || outcome === "done") && (
         <>
-          <div className={`item-evidence${needsCode && askedForCode ? " asked" : ""}`}>
+          <div ref={evidence} className={`item-evidence${needsCode && askedForCode ? " asked" : ""}`}>
             <label htmlFor="item-code">{needsCode ? wording.askedLabel : wording.label}</label>
             <textarea id="item-code" className={item.codeAnswer ? "code" : undefined} rows={item.codeAnswer ? 9 : 5} spellCheck={!item.codeAnswer} value={code} placeholder={wording.placeholder} disabled={busy} onChange={(e) => setCode(e.target.value)} />
             {needsCode && askedForCode && (
-              <p className="muted">
-                {wording.nothingPasted}{" "}
-                <button type="button" className="practice-link" title="The site's verdict then counts alone." disabled={busy} onClick={() => void submit("skip")}>
-                  {wording.skip}
-                </button>
-                .
-              </p>
+              <div className="button-row">
+                <span>{item.codeAnswer ? "Without code or a screenshot, only the site’s verdict counts." : "Without an answer or a screenshot, only the site’s verdict counts."}</span>
+                {skip}
+              </div>
             )}
           </div>
           <div className="item-evidence">
@@ -124,34 +137,29 @@ export function ReportForm({ item, statementPasted, secondsSoFar, onFinished }: 
           <div className="item-evidence">
             <PhotoList itemId={id} photos={photos} pick="Screenshots" hint="A picture on the clipboard can be pasted anywhere on this form." disabled={busy} />
           </div>
-          {cannotJudge && <p className="muted">The problem's statement is not pasted, so the judge has nothing to read your work against. Paste it on the left, or {wording.skipInSentence}.</p>}
+          {cannotJudge && <p>The check needs the problem’s statement.</p>}
         </>
       )}
 
       <InBottomBar>
-        <WorkButton className="primary" working={press.working("report")} workingLabel={outcome === "site_pass" || outcome === "done" ? "Checking…" : "Saving…"} tick={false} disabled={busy || mic.busy || outcome === null || hinting !== null} title={hinting !== null ? "A hint is being written." : undefined} onClick={() => void submit()}>
+        <WorkButton className="primary" working={press.working("report")} workingLabel={outcome === "site_pass" || outcome === "done" ? "Checking…" : "Saving…"} tick={false} disabled={blocked || outcome === null} title={hinting !== null ? "A hint is being written." : undefined} onClick={() => void submit()}>
           Submit
         </WorkButton>
+        {problem !== null && <WorkError onRetry={blocked || outcome === null ? undefined : () => void submit()}>{problem}</WorkError>}
+        {stuckJudge !== null && (
+          <CheckFailure
+            busy={blocked}
+            retryDisabled={outcome === null}
+            retrying={press.working("again")}
+            leaving={press.working("nothing")}
+            onRetry={() => void submit("again")}
+            onLeave={() => void submit("nothing")}
+            skip={outcome === "site_pass" && !(needsCode && askedForCode) && skip}
+          >
+            Your report is saved, but the check failed. {stuckJudge}
+          </CheckFailure>
+        )}
       </InBottomBar>
-      {problem !== null && <WorkError onRetry={outcome === null ? undefined : () => void submit()}>{problem}</WorkError>}
-      {stuckJudge !== null && (
-        <div className="practice-problem" role="alert">
-          <p>Your report is saved, but the judge could not read your work: {stuckJudge}</p>
-          <div className="button-row">
-            <WorkButton className="primary" working={press.working("again")} workingLabel="Reading…" tick={false} disabled={busy} onClick={() => void submit("again")}>
-              Try again
-            </WorkButton>
-            {outcome === "site_pass" && (
-              <button type="button" className="quiet" disabled={busy} onClick={() => void submit("skip")}>
-                {wording.skip}
-              </button>
-            )}
-            <WorkButton className="quiet" working={press.working("nothing")} workingLabel="Moving on…" tick={false} disabled={busy} onClick={() => void submit("nothing")}>
-              Count nothing and move on
-            </WorkButton>
-          </div>
-        </div>
-      )}
     </KeptScroll>
   );
 }

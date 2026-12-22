@@ -39,6 +39,7 @@ export const SHADE_PICTURE_SIDE = 256;
 const TITLES_DIM_SHADING = 0.45;
 
 const COURSE_FONT_PX = 21;
+const COURSE_MAX_WIDTH_PX = 260;
 const SECTION_FONT_PX = 13.5;
 const SECTION_LINE_PX = 16;
 const SECTION_MAX_WIDTH_PX = 150;
@@ -71,6 +72,7 @@ export class RegionLayer {
   private spacing = 0;
   private boxes: NameBox[] = [];
   private sectionLabel = labelsFor(SECTION_MAX_WIDTH_PX, SECTION_MAX_LINES);
+  private courseLabel = labelsFor(COURSE_MAX_WIDTH_PX, Infinity);
   /** Every name drawn in the last frame, however faint, so the notes' titles can keep clear of them. */
   private drawn: Box[] = [];
 
@@ -83,6 +85,7 @@ export class RegionLayer {
     this.model = model;
     this.page = page ?? "#ffffff";
     this.sectionLabel = labelsFor(SECTION_MAX_WIDTH_PX, SECTION_MAX_LINES);
+    this.courseLabel = labelsFor(COURSE_MAX_WIDTH_PX, Infinity);
     this.core = model === null ? { sections: new Map(), courses: new Map() } : coreMembers(model);
     this.colors = model === null ? { courses: new Map(), sections: new Map() } : colorRegions(model, palette, page);
     this.stale = true;
@@ -218,24 +221,32 @@ export class RegionLayer {
       const members = this.core.courses.get(course.key) ?? course.members;
       const middle = middleOf(members);
       if (alpha < 0.02 || middle === null || !onScreen(middle)) continue;
-      const text = course.name.toUpperCase();
-      const width = ctx.measureText(text).width;
+      const { lines, width } = this.courseLabel(course.name.toUpperCase(), measure);
+      // Keep a long heading inside the pane and include every line in its hit area.
+      const wrap = lines.length > 1 && middle.x >= 0 && middle.x <= view.width && middle.y >= 0 && middle.y <= view.height;
+      const x = wrap ? Math.max(width / 2 + 8, Math.min(middle.x, view.width - width / 2 - 8)) : middle.x;
+      const half = COURSE_FONT_PX * (0.7 + (lines.length - 1) * 0.6);
       // Where the course's notes begin and end on the screen, leaving out the few furthest out (a note two courses share can lie far off).
       const ys = members.flatMap((id) => (places.has(id) ? [(places.get(id)?.y ?? 0) * camera.k + camera.y] : [])).sort((a, b) => a - b);
       const top = ys[Math.floor(ys.length * 0.04)] ?? middle.y;
       const bottom = ys[Math.ceil(ys.length * 0.96) - 1] ?? middle.y;
-      const boxAt = (y: number): Box => ({ minX: middle.x - width / 2, maxX: middle.x + width / 2, minY: y - COURSE_FONT_PX * 0.7, maxY: y + COURSE_FONT_PX * 0.7 });
+      const boxAt = (y: number): Box => ({ minX: x - width / 2, maxX: x + width / 2, minY: y - half, maxY: y + half });
       const free = (b: Box): boolean => [...courseBoxes, ...placed].every((c) => !touches({ minX: b.minX - 8, maxX: b.maxX + 8, minY: b.minY, maxY: b.maxY }, c));
-      const candidates = [top - COURSE_FONT_PX, bottom + COURSE_FONT_PX, top - COURSE_FONT_PX * 2.2, bottom + COURSE_FONT_PX * 2.2, middle.y];
-      const y = candidates.find((candidate) => free(boxAt(candidate))) ?? top - COURSE_FONT_PX;
+      const space = half + COURSE_FONT_PX * 0.3;
+      const candidates = [top - space, bottom + space, top - space * 2.2, bottom + space * 2.2, middle.y];
+      const fit = (at: number) => wrap ? Math.max(half + 8, Math.min(at, view.height - half - 8)) : at;
+      const y = candidates.map(fit).find((candidate) => free(boxAt(candidate))) ?? fit(top - space);
       const box = boxAt(y);
       courseBoxes.push(box);
       this.drawn.push(box);
       ctx.globalAlpha = alpha;
       ctx.lineWidth = 5;
-      ctx.strokeText(text, middle.x, y);
       ctx.fillStyle = this.colors.courses.get(course.key)?.ink ?? "#444444";
-      ctx.fillText(text, middle.x, y);
+      lines.forEach((line, i) => {
+        const at = y + (i - (lines.length - 1) / 2) * COURSE_FONT_PX * 1.2;
+        ctx.strokeText(line, x, at);
+        ctx.fillText(line, x, at);
+      });
       if (alpha >= CLICKABLE_FROM) this.boxes.push({ kind: "course", key: course.key, ...box });
     }
     (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "0px";

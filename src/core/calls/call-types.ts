@@ -32,8 +32,8 @@ export const MAX_TRIES = 2;
 
 /**
  * A call still running after this long is stopped, unless its job sets its own limit (jobs.ts).
- * No real case measured yet: the jobs that use it (the teacher, the smoke test) have no timed run
- * recorded. When it is hit the call fails as "timeout" and its last answer stays in model_calls.
+ * The longest measured call of a job that uses it took 1.5 minutes (a Review question, 2026-12-21).
+ * When it is hit the call fails as "timeout" and its last answer stays in model_calls.
  */
 export const DEFAULT_TIMEOUT_MS = 600_000;
 

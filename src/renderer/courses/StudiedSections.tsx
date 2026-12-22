@@ -17,7 +17,7 @@
 // concepts' own ticks.
 import { useRef } from "react";
 import { ChevronRight } from "lucide-react";
-import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
+import { setFolds, useFold, useOpenFolds } from "../Fold.tsx";
 import { HoverNote } from "../HoverNote.tsx";
 import { ColumnName, RowButton } from "../TableParts.tsx";
 import { TickBox } from "../TickBox.tsx";
@@ -81,8 +81,7 @@ export function StudiedSections({ course, reload }: { course: SubjectCourse; rel
   const chapters = runs.filter((r) => r.chapter !== null);
   const chapterIds = chapters.map((r) => chapterFold(subject, r.key));
   const sectionIds = sections.map((s) => sectionFold(subject, s.title));
-  const collapsedChapters = useOpenCount(chapterIds);
-  const openSections = useOpenCount(sectionIds);
+  const folds = useOpenFolds();
   if (sections.length === 0) return null;
   // A tick that puts a concept back as it is saved takes it out of the change, so ticking and unticking leaves nothing to apply.
   const tick: Tick = (keys, checked) => {
@@ -95,7 +94,9 @@ export function StudiedSections({ course, reload }: { course: SubjectCourse; rel
     setWanted(next);
   };
   // Expanded once any section shows its concepts. Expand all opens every chapter and section; Collapse all closes them all.
-  const expanded = openSections > 0 && collapsedChapters < chapterIds.length;
+  const expanded = runs.some((run) =>
+    (run.chapter === null || !folds.has(chapterFold(subject, run.key))) && run.sections.some((s) => folds.has(sectionFold(subject, s.title))),
+  );
   const toggleAll = (): void => {
     setFolds(chapterIds, expanded);
     setFolds(sectionIds, !expanded);

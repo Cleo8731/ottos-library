@@ -1,11 +1,12 @@
 // The Library's card for the formula pass (src/shared/formula-pass.ts): it asks before rewriting the maths of older notes as formulas,
 // then shows how far the pass has come, and what it kept as it was. The app asks here because the pass changes the user's notes and
 // spends their plan's usage: one call per note.
-import { X } from "lucide-react";
+import { TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { modelName } from "../../shared/byline.ts";
 import type { FormulaPassView } from "../../shared/formula-pass.ts";
 import { PROVIDER_LABEL, providerOfModel } from "../../shared/settings.ts";
+import { ICON } from "../icons.tsx";
 import { FoldSummary } from "../Fold.tsx";
 
 const notesText = (n: number): string => (n === 1 ? "1 note" : `${n} notes`);
@@ -28,15 +29,19 @@ export function FormulaPassCard() {
   };
   const start = (): void => act(() => window.otto.startFormulaPass());
   const dismiss = (): void => act(() => window.otto.dismissFormulaPass());
+  return <FormulaNotice view={view} busy={busy} start={start} dismiss={dismiss} />;
+}
+
+export function FormulaNotice({ view, busy, start, dismiss }: { view: FormulaPassView; busy: boolean; start: () => void; dismiss: () => void }) {
   const done = view.rewritten + view.unchanged + view.kept.length;
   const kept =
     view.kept.length === 0 ? null : (
       <details className="formula-kept">
-        <FoldSummary>{notesText(view.kept.length)} kept as they were</FoldSummary>
+        <FoldSummary>Notes left unchanged ({view.kept.length})</FoldSummary>
         <ul>
           {view.kept.map((k) => (
             <li key={k.id}>
-              {k.title} ({k.id}): {k.reason}.
+              <b>{k.title}</b> — {k.reason}
             </li>
           ))}
         </ul>
@@ -48,11 +53,13 @@ export function FormulaPassCard() {
       <section className="formula-card" aria-label="Write the maths of your notes as formulas">
         <div className="formula-text">
           <p className="formula-question">
-            <strong>{notesText(view.waiting)} show their maths as plain text.</strong> Rewrite it as formulas, like the ones in lessons?
+            <strong>Rewrite the plain-text maths in {notesText(view.waiting)} as formulas?</strong>
           </p>
           <p className="formula-detail">
-            Only the maths changes: every word, number, citation and link stays as it is, and code checks each note before it is saved. The app takes a
-            backup first, then makes one call per note to {modelName(view.model)} at {view.effort} effort, which counts toward your {PROVIDER_LABEL[providerOfModel(view.model)]} usage.
+            Only the maths changes. Your notes will be backed up first.
+          </p>
+          <p className="formula-detail">
+            This counts toward your {PROVIDER_LABEL[providerOfModel(view.model)]} usage. Each note takes one call to {modelName(view.model)} at {view.effort} effort.
           </p>
         </div>
         <div className="formula-actions">
@@ -71,10 +78,10 @@ export function FormulaPassCard() {
     return (
       <section className="formula-card" aria-label="Writing the maths as formulas" aria-busy="true">
         <div className="formula-text">
-          <p className="formula-question">
-            {view.phase === "backing-up" ? "Taking a backup before the formula pass…" : `Writing the maths as formulas: ${done} of ${notesText(view.total)} done.`}
+          <p className="formula-question" role="status">
+            {view.phase === "backing-up" ? "Backing up your notes…" : `Rewriting the maths in your notes (${done} of ${view.total})`}
           </p>
-          <progress className="formula-progress" max={Math.max(view.total, 1)} value={done} />
+          <progress className="formula-progress" aria-label="Notes finished" max={Math.max(view.total, 1)} value={view.phase === "backing-up" ? undefined : done} />
           {kept}
         </div>
       </section>
@@ -82,11 +89,13 @@ export function FormulaPassCard() {
   }
 
   if (view.phase === "held" || view.phase === "stopped") {
+    const stopped = view.phase === "stopped";
     return (
-      <section className="formula-card is-stopped" aria-label="The formula pass stopped">
+      <section className={`formula-card ${stopped ? "is-stopped" : "is-held"}`} role={stopped ? "alert" : "status"}>
         <div className="formula-text">
           <p className="formula-question">
-            {view.phase === "held" ? "The formula pass is waiting" : "The formula pass stopped"}: {done} of {notesText(view.total)} done.
+            {stopped && <TriangleAlert {...ICON} size={15} className="banner-mark" />}
+            <strong>Rewriting the maths {stopped ? "stopped" : "paused"}.</strong> {done} of {notesText(view.total)} done.
           </p>
           {view.problem !== null && <p className="formula-detail">{view.problem}</p>}
           {kept}
@@ -105,11 +114,11 @@ export function FormulaPassCard() {
 
   // Done.
   return (
-    <section className="formula-card is-done" aria-label="The formula pass is done">
+    <section className="formula-card is-done" role="status">
       <div className="formula-text">
         <p className="formula-question">
-          <strong>The formula pass is done.</strong> {notesText(view.rewritten)} now {view.rewritten === 1 ? "shows its" : "show their"} maths as formulas
-          {view.unchanged > 0 ? `; ${notesText(view.unchanged)} had no maths to rewrite` : ""}.
+          <strong>{view.rewritten > 0 ? `Maths rewritten in ${notesText(view.rewritten)}.` : "No notes were rewritten."}</strong>
+          {view.unchanged > 0 && ` ${notesText(view.unchanged)} had no maths to rewrite.`}
         </p>
         {kept}
       </div>

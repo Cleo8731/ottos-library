@@ -45,6 +45,16 @@ const tools = (over: Partial<SubjectToolsView>): SubjectToolsView => ({ subject:
 const practice = (stage: SubjectPracticeView["stage"]): SubjectPracticeView => ({ subject: "cd", stage }) as unknown as SubjectPracticeView;
 const more = (stage: MoreCourse["stage"]): MoreCourse => ({ stage, sections: [], note: null }) as unknown as MoreCourse;
 
+test("a request in words reports its own failure or an optional result with no new concepts", () => {
+  const failed = course({ more: { ...more("failed"), text: "Include rainfall" } });
+  assert.equal(attention(failed, null, null)?.text, "New concepts could not be planned");
+  const finished = course({ more: { ...more("nothing"), text: "Include rainfall" } });
+  assert.equal(attention(finished, null, null), null);
+  assert.deepEqual(courseNeeds(finished, null, null), [
+    { text: "No new concepts", kind: "offer", page: "more", target: "proposal", why: "" },
+  ]);
+});
+
 /** What Home's banner says of a course, and its colour; null when the course gets no banner. */
 const banner = (c: SubjectCourse, t: SubjectToolsView | null, p: SubjectPracticeView | null): [string, string] | null => {
   const waits = attention(c, t, p);

@@ -7,7 +7,7 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { runModelCall } from "../src/core/calls/call.ts";
 import { defineShape } from "../src/core/calls/output-shape.ts";
 import { DEFAULT_FIVE_HOUR_STOP, DEFAULT_WEEKLY_STOP, FRESH_MS, PlanUsage, RETRY_AFTER_FAILURE_MS, UsageLimitRefused, usageWaitNote } from "../src/core/calls/plan-usage.ts";
-import { setDefaultProvider } from "../src/core/calls/settings.ts";
+import { saveSetting, setDefaultProvider } from "../src/core/calls/settings.ts";
 import { usageState } from "../src/core/calls/usage-view.ts";
 import { windowsFromEvent, windowsFromUsage, type RawUsage } from "../src/core/calls/usage-windows.ts";
 import type { StudyDb } from "../src/core/db.ts";
@@ -472,6 +472,7 @@ test("a full Fable window holds a plan back with a note on its card, while notes
   try {
     await planned(f);
     f.librarian.stop();
+    saveSetting(f.study.db, "course_planner", "claude-fable-5-2", "high");
     const state = { five: 10, weekly: 10, extra: { model_scoped: [{ display_name: "Fable", utilization: 98, resets_at: WEEK_RESET }] } as Partial<Limits> };
     const { librarian } = withUsage(f, state);
     f.calls.length = 0;

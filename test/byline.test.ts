@@ -6,6 +6,8 @@ import { CLAUDE_MODELS_KNOWN, CODEX_MODELS_KNOWN } from "../src/core/calls/model
 import { referenceByline } from "../src/core/practice/items.ts";
 import { MODEL_NAMES, bylineFromJson, bylineText, modelByline, modelName, noteByline } from "../src/shared/byline.ts";
 
+import { textWriter } from "../src/shared/notes.ts";
+
 const AT = "2026-12-02T10:30:00.000Z";
 
 test("a model's text names the model as Settings > Models does, with the day", () => {
@@ -45,4 +47,15 @@ test("a note's file says who wrote it: a model, or the user", () => {
 
 test("a reference taken from the user's own file says so in the words the app already uses", () => {
   assert.equal(bylineText({ by: "source" }), "The reference is the source's own.");
+});
+
+test("a note written anew names its new writer; formulas added to it, or a word the user changed, do not", () => {
+  const author = { by: "claude-opus-5-5", effort: "xhigh", at: AT };
+  const later = "2026-12-22T10:30:00.000Z";
+  const anew = { by: "claude-opus-5-6", effort: "xhigh", at: later, meaningChanged: true };
+  const formulas = { by: "claude-haiku-5-5", effort: "low", at: "2026-12-23T10:30:00.000Z", meaningChanged: false };
+  const byUser = { by: "the user", at: "2026-12-24T10:30:00.000Z", meaningChanged: true };
+  assert.deepEqual(textWriter({ author, revised: [formulas, byUser] }), author);
+  assert.deepEqual(textWriter({ author, revised: [anew, formulas, byUser] }), { by: "claude-opus-5-6", effort: "xhigh", at: later });
+  assert.equal(bylineText(noteByline(textWriter({ author, revised: [anew] })), "en-GB"), "Written by Opus 5.6 · 22 Dec 2026");
 });

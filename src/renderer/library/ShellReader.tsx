@@ -1,11 +1,13 @@
 // The reader for a note that is not written yet (a shell), laid out as a written note's page is: the same head, then what the
 // course plan says about the concept where the note's text would be, "Write now", and its links. Opening it writes nothing.
+import { TriangleAlert } from "lucide-react";
 import type { ReactElement } from "react";
 import type { NoteLensView, ShellView } from "../../shared/courses.ts";
 import { pointAt } from "../banner-target.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
+import { useDropIdea } from "../courses/drop-idea.tsx";
 import { NoteLenses } from "./NoteLenses.tsx";
-import { PlaceLine, ReaderTitle, Terms } from "./NoteReader.tsx";
+import { MissingNote, PlaceLine, ReaderTitle, Terms } from "./NoteReader.tsx";
 import { ReaderFrame } from "./ReaderFrame.tsx";
 import { StudiedLine } from "./StudiedBefore.tsx";
 import type { NoteRunView } from "./note-run.ts";
@@ -37,9 +39,7 @@ export function ShellReader({ shell, lenses, graph, run, onOpenNote, onCourse, o
         {titles.get(target)}
       </a>
     ) : (
-      <span className="note-link missing" title="This note is not in your library yet">
-        {target}
-      </span>
+      <MissingNote />
     );
   const list = (ids: readonly string[]): ReactElement => (
     <ul>
@@ -117,9 +117,15 @@ export function ShellReader({ shell, lenses, graph, run, onOpenNote, onCourse, o
  */
 function WritingStatus({ shell, link, run }: { shell: ShellView; link: (id: string, failed: boolean) => ReactElement; run: NoteRunView | null }) {
   const work = useWork(`write-now/${shell.id}`);
+  const drop = useDropIdea({
+    course: run?.course.code ?? shell.subject,
+    key: run?.place.note.key ?? shell.key,
+    noteId: shell.id,
+    title: shell.title,
+    courseName: run?.course.name ?? shell.subjectName,
+  });
   const writeNow = (): void => void work.run(() => window.otto.writeNow(shell.subject, shell.key));
   const retry = (): void => void work.run(() => window.otto.retryNote(shell.subject, shell.key));
-  const failure = work.error !== null ? <WorkError onRetry={shell.status === "failed" ? retry : writeNow}>{work.error}</WorkError> : null;
   if (shell.status === "writing") {
     return (
       <div className="shell-status writing" role="status">
@@ -134,20 +140,23 @@ function WritingStatus({ shell, link, run }: { shell: ShellView; link: (id: stri
   if (shell.status === "failed") {
     return (
       <div className="shell-status failed" role="alert" data-destination="prerequisite">
-        <p>
+        <p className="goal-banner-question">
+          <TriangleAlert className="banner-mark" size={15} aria-hidden="true" />
           <b>This note could not be written.</b>
         </p>
         {shell.problem !== null && <p>{shell.problem}</p>}
-        <div className="shell-actions button-row">
-          <WorkButton className="primary" working={work.working} workingLabel="Writing this note again…" failed={work.error !== null} doneLabel="Started" onClick={retry}>
-            Try again
-          </WorkButton>
-          <button type="button" className="quiet" disabled={work.working} onClick={() => void window.otto.dropNote(run?.course.code ?? shell.subject, run?.place.note.key ?? shell.key)}>
-            Drop from {run?.course.name ?? shell.subjectName}
-          </button>
-        </div>
         {run && run.courses.length > 1 && <p className="muted">Your other courses keep this note.</p>}
-        {failure}
+        {drop.question ?? (
+          <div className="shell-actions button-row">
+            <WorkButton className="primary" working={work.working} workingLabel="Writing this note again…" failed={work.error !== null} doneLabel="Started" onClick={retry}>
+              Try again
+            </WorkButton>
+            <button type="button" className="quiet" ref={drop.opener} disabled={work.working} onClick={drop.ask}>
+              Drop from {run?.course.name ?? shell.subjectName}
+            </button>
+          </div>
+        )}
+        {work.error !== null && drop.question === null && <WorkError>{work.error}</WorkError>}
       </div>
     );
   }
@@ -184,7 +193,7 @@ function WritingStatus({ shell, link, run }: { shell: ShellView; link: (id: stri
           Write now
         </WorkButton>
       </div>
-      {failure}
+      {work.error !== null && <WorkError onRetry={writeNow}>{work.error}</WorkError>}
     </div>
   );
 }

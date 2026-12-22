@@ -75,10 +75,10 @@ export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): Le
       started: starts.has(id),
     };
   };
-  // A chapter's next lesson is its first concept not started yet, or its first that this course needs taken deeper.
+  // A chapter's next lesson is the one under way; else its first concept not started yet, or its first that this course needs taken deeper.
   const chapterOf = (key: string, title: string, kind: "chapter" | "section", again: boolean, sections: OutlineSection[]): OutlineChapter => {
     const all = sections.flatMap((s) => s.lessons);
-    const next = all.find((l) => !starts.has(l.id) || (l.state === "listed" && l.entry?.deeper != null));
+    const next = all.find((l) => l.entry?.status === "in_progress") ?? all.find((l) => !starts.has(l.id) || (l.state === "listed" && l.entry?.deeper != null));
     return { key, title, kind, again, sections, total: all.length, started: all.filter((l) => starts.has(l.id)).length, next: next?.title ?? null };
   };
 

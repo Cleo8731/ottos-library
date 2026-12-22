@@ -22,12 +22,13 @@
 // Which sections and chapters are collapsed is kept by stable keys (a section's title, a chapter's), so the live refreshes of the
 // plan never move them.
 import { ChevronRight, X } from "lucide-react";
-import { useEffect, useLayoutEffect, type ReactNode } from "react";
+import { Children, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { destinationOf, pointAt } from "../banner-target.ts";
-import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
+import { setFolds, useFold, useOpenFolds } from "../Fold.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { HoverNote } from "../HoverNote.tsx";
 import { useLasting } from "../lasting.ts";
+import { SettingsWindow } from "../SettingsWindow.tsx";
 import { ColumnName, RowButton, RowState, type RowTone } from "../TableParts.tsx";
 import { TabsBox, type TabSpec } from "../TabsBox.tsx";
 import { TickBox } from "../TickBox.tsx";
@@ -37,6 +38,7 @@ import { DEPTHS, LESSON_MINUTES, chapterRuns, lessonPace, type AdditionView, typ
 import { formatDay } from "../goals/format-day.ts";
 import { PracticeChoice } from "../practice/PracticeChoice.tsx";
 import { useSubjectPractice } from "../practice/usePractice.ts";
+import { PlanAgainQuestion } from "./PlanAgainQuestion.tsx";
 import { RefineArea } from "./RefineArea.tsx";
 import { DEPTH_TIP } from "./depth-tip.tsx";
 import "./plan-yes.css";
@@ -112,6 +114,11 @@ type TabId = "proposal" | "additions" | "unsure" | "repairs" | "references" | "p
 export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = null }: Props) {
   const approve = useWork(`approve/${subject}/${part}/${plan.refined?.summary ?? ""}`);
   const planAgain = useWork(`plan-again/${subject}/${part}`);
+  const [asking, setAsking] = useState(false);
+  const again = (): void => {
+    setAsking(false);
+    void planAgain.run(() => window.otto.planAgain(subject, part));
+  };
   const concepts = plan.sections.flatMap((s) => s.concepts);
   const { concepts: kept, lessons, newNotes, deeper } = plan.counts ?? { concepts: 0, lessons: 0, newNotes: 0, deeper: 0 };
   const refining = plan.refine.stage === "refining";
@@ -188,20 +195,30 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
       <div className="plan-end bottom-bar" data-design-rules>
         <footer className="plan-foot action-row">
           <div className="plan-facts row-start">
-            <p className="plan-at-yes">New notes ({newNotes}) · Already in your Library ({kept - newNotes})</p>
-            <p className="plan-at-yes">Lessons ({lessons}){deeper > 0 && ` · Including Deeper (${deeper})`}</p>
-            {goalDate !== null && lessons > 0 && <Pace lessons={lessons} goal={goalDate} />}
-            {plan.atYes !== null && kept > 0 && <p className="plan-at-yes">Notes to write on confirmation ({plan.atYes.total})</p>}
+            {lessons > 0 && (
+              <Facts>
+                {`Lessons (${lessons})`}
+                {deeper > 0 && `Including Deeper (${deeper})`}
+                {goalDate !== null && <Pace lessons={lessons} goal={goalDate} />}
+              </Facts>
+            )}
+            {kept > 0 && (
+              <Facts>
+                {newNotes > 0 && `New notes (${newNotes})`}
+                {kept > newNotes && `Already in your Library (${kept - newNotes})`}
+                {plan.atYes !== null && plan.atYes.total > 0 && `${plan.atYes.total} written as soon as you confirm`}
+              </Facts>
+            )}
           </div>
-          <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} disabled={busy} onClick={() => void planAgain.run(() => window.otto.planAgain(subject, part))}>
+          <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} disabled={busy} onClick={() => setAsking(true)}>
             Plan again
           </WorkButton>
           <WorkButton
             className="primary"
-            working={busy}
-            workingLabel={refining ? "Refining…" : part === "more" ? "Adding the concepts…" : "Starting the course…"}
+            working={approve.working || plan.refine.stage === "confirming"}
+            workingLabel={part === "more" ? "Adding the concepts…" : "Starting the course…"}
             tick={false}
-            disabled={kept === 0 || planAgain.working}
+            disabled={kept === 0 || planAgain.working || refining}
             onClick={() => void approve.run(() => window.otto.approvePlan(subject, part))}
           >
             {kept === 0 ? "Nothing to add" : part === "more" ? `Yes, add concepts (${kept})` : `Yes, start this course (${kept})`}
@@ -209,15 +226,34 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
           {kept > 0 && <HelpTip place="above-end" label="What happens after you confirm" tip={afterYes(keepAhead === null, plan.atYes, practised)} />}
         </footer>
         {error !== null && !busy && <WorkError>{error}</WorkError>}
-        {planAgain.error !== null && <WorkError onRetry={() => void planAgain.run(() => window.otto.planAgain(subject, part))}>{planAgain.error}</WorkError>}
+        {planAgain.error !== null && <WorkError onRetry={again}>{planAgain.error}</WorkError>}
       </div>
+      {asking && (
+        <PlanAgainQuestion title={part === "more" ? "Plan the new concepts again?" : "Plan this course again?"} onCancel={() => setAsking(false)} onPlanAgain={again}>
+          This plan and your changes to it are lost.
+        </PlanAgainQuestion>
+      )}
     </div>
   );
 }
 
+/** One line of facts beside the yes button, with a dot between them. A fact that is not true of this plan is left out. */
+function Facts({ children }: { children: ReactNode }) {
+  return (
+    <p className="plan-fact">
+      {Children.toArray(children).map((fact, i) => (
+        <span key={i}>
+          {i > 0 && " · "}
+          {fact}
+        </span>
+      ))}
+    </p>
+  );
+}
+
 /**
- * The pace the course's nearest goal asks for, at the start of the yes button's row: how many lessons stand before the goal's day and
- * how many a day (or a week) that is. It is a fact the yes turns on, so it stays in view with the button, and it follows the boxes
+ * The pace the course's nearest goal asks for, after the number of lessons: how many of them a day (or a week) bring the course to its
+ * end before the goal's day. It is a fact the yes turns on, so it stays in view with the button, and it follows the boxes
  * the user ticks. The plan is never cut to fit a date (the user, 2026-12-12): the user reads the pace and drops what they choose.
  */
 function Pace({ lessons, goal }: { lessons: number; goal: GoalDate }) {
@@ -226,14 +262,17 @@ function Pace({ lessons, goal }: { lessons: number; goal: GoalDate }) {
   // Under an hour and a half in minutes; past that in hours, to the nearest half.
   const time = minutes < 90 ? `${minutes} minutes` : `${Math.round(minutes / 30) / 2} hours`;
   return (
-    <p className="plan-pace">
-      Before {formatDay(goal.dueDate)} · {pace.count} a {pace.per}, about {time}
-      <HelpTip
-        place="above-start"
-        label="About: the pace"
-        tip={`The goal "${goal.name}" is on ${formatDay(goal.dueDate)}, ${goal.days === 1 ? "1 day" : `${goal.days} days`} from today. A lesson is counted at about ${LESSON_MINUTES} minutes.`}
-      />
-    </p>
+    <>
+      {pace.count} a {pace.per}, about {time},{" "}
+      <span className="plan-fact-end">
+        before {formatDay(goal.dueDate)}{" "}
+        <HelpTip
+          place="above-start"
+          label="About: the pace"
+          tip={`The goal "${goal.name}" is on ${formatDay(goal.dueDate)}, ${goal.days === 1 ? "1 day" : `${goal.days} days`} from today. A lesson is counted at about ${LESSON_MINUTES} minutes.`}
+        />
+      </span>
+    </>
   );
 }
 
@@ -257,23 +296,43 @@ function afterYes(inClass: boolean, atYes: AtYesView | null, practised: boolean)
  */
 function RefineSummary({ subject, part, refined }: { subject: string; part: PlanPart; refined: { summary: string; dropped: string[] } }) {
   const [seen, setSeen] = useLasting<string | null>(pageKey(subject, part, "summary-seen"), null);
+  const preview = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  const [reading, setReading] = useState(false);
+  // A long list of dropped names can otherwise take all the room above the plan.
+  useLayoutEffect(() => {
+    const el = preview.current;
+    if (!el) return;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(el);
+    return () => resize.disconnect();
+  }, [refined.summary, refined.dropped, seen]);
   if (seen === refined.summary) return null;
+  const words = (
+    <>
+      <p>{refined.summary}</p>
+      {refined.dropped.length > 0 && (
+        <p className="plan-dropped-names">
+          Dropped:{" "}
+          {refined.dropped.map((title, i) => (
+            <span key={title}>
+              {i > 0 && ", "}
+              <s>{title}</s>
+            </span>
+          ))}
+        </p>
+      )}
+    </>
+  );
   return (
     <aside className="plan-banner" role="status" aria-label="Refine summary" data-design-rules>
       <div className="plan-banner-words">
         <p className="plan-banner-name">Refine summary</p>
-        <p>{refined.summary}</p>
-        {refined.dropped.length > 0 && (
-          <p className="plan-dropped-names">
-            Dropped:{" "}
-            {refined.dropped.map((title, i) => (
-              <span key={title}>
-                {i > 0 && ", "}
-                <s>{title}</s>
-              </span>
-            ))}
-          </p>
-        )}
+        <div className="plan-summary-preview" ref={preview}>{words}</div>
+        {long && <button type="button" className="link-button" onClick={() => setReading(true)}>Full summary</button>}
+        {reading && <SettingsWindow title="Refine summary" size="small" onClose={() => setReading(false)}>{words}</SettingsWindow>}
       </div>
       <button type="button" className="plan-banner-close" aria-label="Close the refine summary" title="Close" onClick={() => setSeen(refined.summary)}>
         <X {...ICON} size={16} />
@@ -328,7 +387,11 @@ function ConceptTable({ subject, part, sections }: { subject: string; part: Plan
   const chapters = runs.filter((r) => r.chapter !== null);
   const collapsedIds = [...chapters.map((r) => pageKey(subject, part, "collapsed-chapter", r.key)), ...sections.map((s) => pageKey(subject, part, "collapsed", s.title))];
   const groups = chapters.length > 0 ? "chapters and sections" : "sections";
-  const expanded = useOpenCount(collapsedIds) < collapsedIds.length;
+  const folds = useOpenFolds();
+  // A section hidden by its chapter cannot be collapsed again from the table head.
+  const expanded = runs.some((run) => run.chapter !== null
+    ? !folds.has(pageKey(subject, part, "collapsed-chapter", run.key))
+    : run.sections.some((s) => !folds.has(pageKey(subject, part, "collapsed", s.title))));
   const kept = sections.flatMap((s) => s.concepts).filter((c) => !c.dropped);
   const studied = kept.filter((c) => c.studied).length;
   return (
@@ -576,7 +639,7 @@ function UnsureTable({ subject, part, passages }: { subject: string; part: PlanP
         {passages.map((u) => (
           <tr key={u.key} className="plan-pick-row">
             <th scope="row" className="plan-name">
-              <span className="name unsure-quote">{u.summary}</span>
+              <span className="name">{u.summary}</span>
             </th>
             <td className="plan-words-cell">{u.reason}</td>
             <td className="plan-words-cell">{u.file}</td>

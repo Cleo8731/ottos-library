@@ -75,7 +75,7 @@ export const DESIGN_FOLDERS: readonly DesignFolder[] = [
   { name: "learn-studied", about: "Learn with a lesson part-way, the next lessons waiting, and four concepts marked Studied before: the two tabs over the list", calls: "1", steps: [seed("seed-dev"), seed("seed-lesson"), own("learn-next"), own("learn-studied")] },
   { name: "learn-hang", about: "Learn with the next lessons being written (calls left waiting)", calls: "hang", steps: [seed("seed-dev"), seed("seed-lesson"), own("learn-next")] },
   { name: "review-day", about: "A Review day not started: Home's Review card, the quiz in each question format, the review screen after a sitting", calls: "1", steps: REVIEW_BASE },
-  { name: "review-writing-hang", about: "A Review day whose questions are not written yet, with calls left waiting: Getting your questions ready", calls: "hang", steps: [...REVIEW_BASE, own("review-unwritten")] },
+  { name: "review-writing-hang", about: "A Review day whose questions are not written yet, with calls left waiting: Writing question 1 of 6", calls: "hang", steps: [...REVIEW_BASE, own("review-unwritten")] },
   { name: "review-writing-fail", about: "A Review day whose questions are not written yet, with calls failing: the notice on Home and in Review", calls: "1", steps: [...REVIEW_BASE, own("review-unwritten")] },
   conversation("choice", "A Review sitting whose probing conversation waits on a choice question (with its Other row)"),
   conversation("other", "A Review conversation whose first turn was answered in the user's own words and whose second asks for a written answer"),
