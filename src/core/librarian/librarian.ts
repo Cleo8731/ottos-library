@@ -24,7 +24,7 @@ import { modelWriter, type NoteStore } from "../notes/store.ts";
 import { moveSplitSkills, skillsForSplit } from "../practice/split.ts";
 import type { PageDeps } from "../sources/page.ts";
 import { ownPageIds, ownPagesOf, type OwnPage } from "../sources/own-pages.ts";
-import { factsOnlyIds, isUnsorted, materialRows, readableBy } from "../materials/uses.ts";
+import { factsOnlyIds, isUnsorted, materialRows, readableBy, settledRoles } from "../materials/uses.ts";
 import { cleanText, copyKey } from "../../shared/locate-quote.ts";
 import { locateQuote } from "../sources/quote.ts";
 import type { SourceRecord, SourceStore } from "../sources/store.ts";
@@ -1236,11 +1236,12 @@ export class Librarian {
     // The planner reads every file anyway, so it also says what each file nobody has sorted is used for; no call is made for that alone.
     const rows = materialRows(this.o.db, subject);
     const sortFiles = own.filter((p) => isUnsorted(rows.get(p.id) ?? null)).map((p) => p.id);
+    const sortRoles = settledRoles(this.o.db, subject, rows);
     const result = imported
-      ? await runImportedPlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, goals, index, layout, pages: own, size: importedSize(this.o.planSize), sortFiles })
+      ? await runImportedPlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, goals, index, layout, pages: own, size: importedSize(this.o.planSize), sortFiles, sortRoles })
       : await runPlanner(
           { call: this.callDeps(), sources: this.o.sources, readNote, ...(this.o.page === undefined ? {} : { page: this.o.page }) },
-          { learner, subject: subjectInfo, goals, index, layout, size: planSize(this.o.planSize), ownPages: own, sortFiles },
+          { learner, subject: subjectInfo, goals, index, layout, size: planSize(this.o.planSize), ownPages: own, sortFiles, sortRoles },
         );
     if (result.ok) {
       // The files this plan read are the ones given to it; a file that comes later is for a refine, or (an imported course) a plan of its own.

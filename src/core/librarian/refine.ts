@@ -28,6 +28,7 @@ import { gapLines, type GapSetting } from "./gap-material.ts";
 import { LATER_MATERIAL_RULE, PLACING_RULE, SHARED_RULES, soFarConceptLines, type CourseSoFar } from "./imported.ts";
 import { importedPlanOf, importedPlanSchema, libraryChecks, planProblems, planRunawayProblems, planSchema, taughtMoreSchema, conceptsOf, withDepthChoice, type PlanCheckContext } from "./plan.ts";
 import type { AppTool } from "../calls/app-tools.ts";
+import { CONCEPT_RULES } from "./concept-rules.ts";
 import { MOVES_RULES, libraryLines } from "./library-index.ts";
 import { PATTERN_RULE, SECTIONS_RULE, type LibraryIndexEntry } from "./planner.ts";
 import { RepairLog, repairPlan, repairedPlan, settle, type PlanCallResult } from "./repair.ts";
@@ -208,7 +209,7 @@ function systemChange(imported: boolean, newFiles: boolean): string {
 1. Read the learner's request with care. If they gave new files, read each in full with search_sources and read_source: they are the learner's own material, so use their passages for every concept they cover, and use the web only for what they leave out. Files the request calls gap files are the exception: the request says how to use them.
 2. Compare what the files and the request teach with the current plan, and refine it. You may use WebSearch and save_page, as the first planner did, for what you add; save only pages you need.
 3. Give the refined plan by calling the output tool.`;
-  const rest = imported ? `${SHARED_RULES.replace(/^How you plan:/, "How you plan the concepts and the gaps:")}` : `${SECTIONS_RULE}\n\n${PATTERN_RULE}\n\n${MOVES_RULES}`;
+  const rest = imported ? `${SHARED_RULES.replace(/^How you plan:/, "How you plan the concepts and the gaps:")}` : `${CONCEPT_RULES}\n\n${SECTIONS_RULE}\n\n${PATTERN_RULE}\n\n${MOVES_RULES}`;
   const sifting = newFiles ? `\n\n${SIFTING_RULES}\n- In a refine, "padding" and "unsure" are only for the new files. Do not list passages of the earlier files; the app keeps what was found in them. An unsure passage names a concept of your refined plan.` : "";
   return `${intro}\n\n${how}\n\n${CHANGE_RULES}\n\n${rest}${sifting}`;
 }
@@ -350,6 +351,8 @@ How you work:
 ${ADD_RULES}
 
 ${PLACING_RULE}
+
+${CONCEPT_RULES}
 
 ${SECTIONS_RULE}
 

@@ -50,7 +50,7 @@ const dayLater = (r: PracticeRig, days: number): void => void (r.f.now.value = n
 // ---- A capstone to work on ---------------------------------------------------------------------------------------------
 
 /** A design problem done on paper, judged by key points or checked by the user's own ticks. */
-const sketchItem = (like: string): Answer => ({ origin: "written", bank: null, name: null, url: null, like, insight: "Choose which kind of search fits each part.", varies: null, modelledOn: null, workspace: "paper", checks: ["judge", "ticks"] });
+const sketchItem = (like: string): Answer => ({ origin: "written", alsoUses: [], bank: null, name: null, url: null, like, insight: "Choose which kind of search fits each part.", varies: null, modelledOn: null, workspace: "paper", checks: ["judge", "ticks"] });
 
 const SIX = ["Names the parts of the service.", "Says how a request finds the right shard.", "Puts a cache in front of the index.", "Keeps the index sorted so it can be halved.", "Handles two users searching for the same name.", "Says what happens when a shard is down."];
 let designs = 0;
@@ -340,7 +340,7 @@ test("Done is only for a design problem whose checks include the user's ticks", 
 });
 
 test("a ladder item with the check ticks must be done on paper", () => {
-  const item = (workspace: string) => ({ origin: "written", bank: null, name: null, url: null, like: "A whole design for a service.", insight: "Choose the right parts.", varies: null, modelledOn: null, workspace, checks: ["judge", "ticks"] });
+  const item = (workspace: string) => ({ origin: "written", alsoUses: [], bank: null, name: null, url: null, like: "A whole design for a service.", insight: "Choose the right parts.", varies: null, modelledOn: null, workspace, checks: ["judge", "ticks"] });
   const rec = recipe({ workspaces: ["text_box", "paper"], checks: ["judge", "ticks"] }) as never;
   const ctx = { entries: [{ key: "whole", recipe: rec }], bank: new Map(), brokenUrls: new Set<string>(), allowed: { outsideSites: true, codeBox: false, paper: true, microphone: false, languages: [] }, sourceUrls: new Set<string>() };
   const answer = (workspace: string) => ({ entries: [{ entry: "whole", recipe: null, rungs: [{ kind: "plain" as const, items: [item(workspace) as never] }], start: { rung: 1, reason: "" } }] });

@@ -163,7 +163,7 @@ export function carriedEdits(previous: PracticeEdits, answer: PracticePlanAnswer
   const concepts = new Set(answer.recipes.map((r) => r.concept));
   const recipes: Record<string, Recipe> = {};
   for (const [concept, recipe] of Object.entries(previous.recipes)) {
-    if (concepts.has(concept) && recipeProblems(recipe, concept, { allowed, sourceUrls: urls }).length === 0) recipes[concept] = recipe;
+    if (concepts.has(concept) && recipeProblems(recipe, concept, { allowed, sourceUrls: urls, saved: recipe }).length === 0) recipes[concept] = recipe;
   }
   return {
     recipes,
@@ -915,7 +915,7 @@ export class PracticePlanner {
           if (item.origin !== "outside" || !item.url || !item.name) continue;
           saveLadderProblem(db, subject, item.name, item.url, this.clock);
           const id = problemId(db, item);
-          if (id !== null) linkProblem(db, id, subject, item.alsoUses ?? [], null);
+          if (id !== null) linkProblem(db, id, subject, { needs: item.alsoUses ?? [] }, null);
         }
         if (original) {
           const top = fullLadder(db, entry.id).length;

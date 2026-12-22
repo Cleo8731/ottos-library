@@ -9,8 +9,9 @@
 //   3. it sends each sorted file on by its uses: a file the course is taught from to the Librarian (a course made from the user's
 //      pages plans what the file brings), a file that only fills gaps to the next refine, a file with problems or solutions to
 //      Practice's reader.
-// The user corrects any file's uses here too, and answers the two questions a file can raise: whether a file with a known name
-// and other words is a new version of the one the course has, and whether a kept solution answers the problem the app thinks.
+// The user corrects any file's uses here too, and answers the questions a file can raise: whether a file with a known name and
+// other words is a new version of the one the course has, whether a kept solution answers the problem the app thinks, and, on the
+// form that makes a course, whether a whole book given beside other files is taught from or only fills gaps.
 //
 // A new file of a course that has its plan is read by nobody until it is sorted, so a writer of notes never reads an answer key
 // in the short time before the sorting call answers. A file with no row at all was given before uses existed, or before the
@@ -28,10 +29,10 @@ import type { EntryOutcome } from "../sources/inbox.ts";
 import { removeOwnSource } from "../sources/remove.ts";
 import type { SourceRecord, SourceStore } from "../sources/store.ts";
 import type { CoursePlan } from "../../shared/courses.ts";
-import { mayRead, type CopyAnswer, type MaterialsResult, type MaterialUse, type UsesTouch } from "../../shared/materials.ts";
+import { mayRead, roleOfUses, type CopyAnswer, type MaterialRole, type MaterialsResult, type MaterialUse, type UsesTouch } from "../../shared/materials.ts";
 import { deleteIntake, intakeById, intakesOf, recordIntake } from "./intakes.ts";
 import { applySorted, runSort, SORT_BATCH, type SortFile } from "./sort.ts";
-import { ensureMaterial, isUnsorted, materialRow, materialRows, setCopyOf, setMaterial, setReplacedBy, tidyUses, usesInForce } from "./uses.ts";
+import { ensureMaterial, forgetLoneRole, isUnsorted, materialRow, materialRows, setCopyOf, setMaterial, setReplacedBy, tidyUses, usesInForce } from "./uses.ts";
 
 /** What follows from a file's uses in the other parts of the app. */
 export interface MaterialsRoutes {
@@ -279,19 +280,34 @@ export class Materials {
     };
   }
 
-  /** The user's own choice of a file's uses. It stands: no later sorting changes it. */
+  /** The user's own choice of a file's uses. It stands: no later sorting changes it. Its teach or gaps becomes the file's role. */
   setUses(subject: string, sourceId: string, uses: readonly MaterialUse[]): MaterialsResult {
     if (this.file(subject, sourceId) === null) return NO(NOT_A_FILE);
     const now = tidyUses(uses);
-    if (now.includes("teach") && now.includes("gaps")) return NO("A file is taught from, or it only fills gaps. Choose one of the two.");
+    if (now.includes("teach") && now.includes("gaps")) return NO("A file is taught from, or it is extra reading. Choose one of the two.");
     const row = materialRow(this.o.db, subject, sourceId);
     if (row?.replacedBy != null) return NO("A newer version replaced this file, so it is used for no new work.");
     const was = usesInForce(row);
-    setMaterial(this.o.db, subject, sourceId, { uses: now, sortedBy: "user" }, this.clock);
+    setMaterial(this.o.db, subject, sourceId, { uses: now, sortedBy: "user", role: roleOfUses(now) }, this.clock);
     // Setting its uses also answers whether it is a file of its own: it is.
     if (row?.copyOf != null) setCopyOf(this.o.db, subject, sourceId, null);
     logEvent(this.o.db, "material_uses_set", { subject, source: sourceId, before: was, after: now }, this.clock);
     this.route(subject, [sourceId], new Map([[sourceId, was]]));
+    this.changed();
+    return { ok: true };
+  }
+
+  /**
+   * The learner's answer, on the form that makes a course, to what a whole book given beside other files is for: it sets what the
+   * course covers (teach), or it only fills gaps (gaps). It is said before the course is planned: the file is used for that one use
+   * until then, and stays unsorted, so the planner still says what else it holds and keeps the role (sort.ts, applySorted). A file
+   * given to a course that has its plan is sorted as any other.
+   */
+  setBookRole(subject: string, sourceId: string, role: MaterialRole): MaterialsResult {
+    if (this.file(subject, sourceId) === null) return NO(NOT_A_FILE);
+    if (!this.beforeFirstPlan(subject)) return NO("This course is planned already. Choose what the file is used for on its Materials.");
+    setMaterial(this.o.db, subject, sourceId, { uses: [role], sortedBy: null, role }, this.clock);
+    logEvent(this.o.db, "material_role_set", { subject, source: sourceId, role }, this.clock);
     this.changed();
     return { ok: true };
   }
@@ -375,6 +391,7 @@ export class Materials {
   remove(subject: string, sourceId: string): MaterialsResult {
     const result = removeOwnSource(this.o.db, this.o.sources, subject, sourceId);
     if (!result.ok) return result;
+    forgetLoneRole(this.o.db, this.o.sources, subject);
     this.o.routes.problemFilesChanged(subject);
     this.o.routes.factsFilesChanged(subject);
     this.changed();

@@ -2033,4 +2033,33 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE review_answers ADD COLUMN extra INTEGER NOT NULL DEFAULT 0 CHECK (extra IN (0, 1));
     `,
   },
+  {
+    version: 71,
+    name: "What a Practice problem needs, practises and can be solved with",
+    sql: `
+      ALTER TABLE practice_bank ADD COLUMN beyond TEXT;
+      ALTER TABLE practice_problem_notes ADD COLUMN needed INTEGER NOT NULL DEFAULT 1 CHECK (needed IN (0, 1));
+      ALTER TABLE practice_problem_notes ADD COLUMN practised INTEGER NOT NULL DEFAULT 1 CHECK (practised IN (0, 1));
+      ALTER TABLE practice_problem_notes ADD COLUMN other_way INTEGER NOT NULL DEFAULT 0 CHECK (other_way IN (0, 1) AND NOT (needed AND other_way));
+
+      -- Plans awaiting approval still hold their bank in JSON. Approved plans can also be refined.
+      UPDATE practice_plans SET plan = json_set(plan, '$.bank', (
+        SELECT json_group_array(json_set(json_remove(p.value, '$.skills'),
+          '$.needs', p.value -> 'skills', '$.practises', p.value -> 'skills',
+          '$.otherWays', json_array(), '$.beyond', NULL) ORDER BY p.key)
+        FROM json_each(plan, '$.bank') p
+      )) WHERE json_array_length(plan, '$.bank') > 0;
+    `,
+  },
+  {
+    version: 72,
+    name: "Materials: the learner's word on what a whole book is for",
+    sql: `
+      -- role is the learner's word on one point of a file's uses: it sets what the course covers ('teach'), or it is extra reading
+      -- that only fills gaps ('gaps'). The form that makes a course asks it of a whole book given beside other files, and the user's
+      -- own choice of uses on Materials sets it to match. Null while the learner has not said. The file's other uses (problems,
+      -- solutions and so on) are still the planner's to say, and no sorting changes the role (src/core/materials/sort.ts).
+      ALTER TABLE materials ADD COLUMN role TEXT CHECK (role IN ('teach', 'gaps'));
+    `,
+  },
 ];

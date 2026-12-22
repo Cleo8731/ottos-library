@@ -1,8 +1,12 @@
 // The Library's "Create new course" page: its yes to plan stands only once a course is listed and no other course is being added,
-// and before that the add form has a Cancel of its own that closes the page. The first run's form keeps no Cancel while empty.
+// and before that the add form has a Cancel of its own that closes the page. The first run's form keeps no Cancel while empty. A
+// whole book beside a course's other files asks what it is for, and the yes waits for the answer.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
+import type { NewSubject, SavedPage } from "../src/shared/first-run.ts";
+import type { InboxItem } from "../src/shared/inbox.ts";
+import { booksToAsk, pagesGate } from "../src/renderer/subjects/useSubjectPages.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
 let r: Renderer;
@@ -48,4 +52,53 @@ test("the shared form has a Cancel while empty only when the page gives it one, 
   assert.deepEqual(buttons(r.html(createElement(SubjectsEditor, { ...empty, onCancel: none }))), ["Add this course", "Cancel"]);
   const listed = { subjects: [{ code: "as", name: "Astronomy", mode: "taught" }], onChange: none, saved: {}, items: [], adding: true };
   assert.deepEqual(buttons(r.html(createElement(SubjectsEditor, listed))).slice(-2), ["Add this course", "Cancel"]);
+});
+
+/** Each radio button of a book's row: its value, whether it is chosen, and its words. */
+const radios = (html: string, name: string): [string, boolean, string][] =>
+  [...html.matchAll(/<label class="goal-tick"><input ([^>]*)\/>([^<]*)<\/label>/g)]
+    .filter((m) => (m[1] ?? "").includes(`name="${name}"`))
+    .map((m) => [/value="(\w+)"/.exec(m[1] ?? "")?.[1] ?? "", / checked=""/.test(` ${m[1]}`), m[2] ?? ""]);
+
+const page = (id: string, fileName: string, extra: Partial<SavedPage> = {}): SavedPage => ({ id, short: id, fileName, path: null, removable: true, forGaps: false, book: false, role: null, ...extra });
+const biology: NewSubject = { code: "bi", name: "Biology", mode: "course" };
+const lecture = page("yours-01", "week-1-cells.pdf");
+const book = page("yours-02", "biology-textbook.pdf", { book: true });
+
+test("a whole book beside a course's other files is asked about, and the yes waits until each such book is answered", () => {
+  // A book that is the course's only file is the course.
+  assert.deepEqual(booksToAsk(biology, [book]), []);
+  assert.equal(pagesGate([biology], { bi: [book] }, []), null);
+  // A file that is still being read may be a book too, so the yes waits for it, as a refine does.
+  const reading = { id: 1, subject: "bi", name: "week-1.pdf", state: { kind: "waiting" } } as unknown as InboxItem;
+  assert.equal(pagesGate([biology], { bi: [book] }, [reading]), "Your files are still being read.");
+  assert.equal(pagesGate([biology], {}, [reading]), "Your files are still being read.");
+
+  assert.deepEqual(booksToAsk(biology, [lecture, book]), [book]);
+  assert.equal(pagesGate([biology], { bi: [lecture, book] }, []), 'Please choose what "biology-textbook.pdf" is for.');
+  assert.equal(pagesGate([biology], { bi: [lecture, { ...book, role: "gaps" }] }, []), null);
+
+  // Two books, in two courses, are named together; one answered leaves the other.
+  const history: NewSubject = { code: "hi", name: "History", mode: "course", inClass: true };
+  const reader = page("yours-07", "", { short: "World history reader", book: true });
+  const both = { bi: [lecture, book], hi: [reader, page("yours-08", "week-1.pdf")] };
+  assert.equal(pagesGate([biology, history], both, []), "Please choose what each textbook is for.");
+  assert.equal(pagesGate([biology, history], { ...both, bi: [lecture, { ...book, role: "teach" }] }, []), 'Please choose what "World history reader" is for.');
+
+  // A course the app plans from the web takes files only as help, and asks nothing.
+  assert.deepEqual(booksToAsk({ code: "as", name: "Astronomy", mode: "taught" }, [lecture, book]), []);
+});
+
+test("the Textbooks block stands under a course's files: one row a book, with its name and the two answers, and none for a lone book", () => {
+  const editor = (saved: SavedPage[]) => r.html(createElement(SubjectsEditor, { subjects: [biology], onChange: none, saved: { bi: saved }, items: [], adding: false }));
+  const html = editor([lecture, book]);
+  assert.ok(html.indexOf("Your pages for Biology") < html.indexOf(">Textbooks"), "the question stands under the course's files");
+  assert.match(html, /<h4 class="with-tip">Textbooks<span class="help-tip"/);
+  assert.match(html, /aria-label="About: textbooks"/);
+  assert.match(html, /role="radiogroup" aria-label="What biology-textbook\.pdf is for"/);
+  assert.deepEqual(radios(html, "book-bi-yours-02"), [["teach", false, "Teach from it"], ["gaps", false, "Extra reading"]], "nothing is chosen beforehand");
+  assert.doesNotMatch(html, /week-1-cells\.pdf is for/, "a file that is not a book is not asked about");
+
+  assert.deepEqual(radios(editor([lecture, { ...book, role: "gaps" }]), "book-bi-yours-02"), [["teach", false, "Teach from it"], ["gaps", true, "Extra reading"]], "the saved answer is shown when the learner comes back");
+  assert.doesNotMatch(editor([book]), /Textbooks/);
 });

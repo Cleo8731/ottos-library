@@ -19,7 +19,7 @@ import { isTestsRecord, testsText } from "./code-item.ts";
 import { asTyped, figureAttachments, pictureNoun, problemText, typedWhere, workAttachments } from "./item-context.ts";
 import { resultView } from "./item-screen.ts";
 import { attemptById, itemById, withdrawWaiting } from "./items.ts";
-import { FINAL_ANSWER_RULES, SPEED_NOT_PART, judgedPass, kindLines } from "./judge.ts";
+import { FINAL_ANSWER_RULES, METHOD_MARK, SPEED_NOT_PART, judgedPass, kindLines, methodShown } from "./judge.ts";
 import { insertRegrade, setRegradeAfter, type RegradeRow } from "./regrades.ts";
 import { applyReplay } from "./replay.ts";
 import { atomically, countOf, syncNew } from "./rules.ts";
@@ -53,6 +53,8 @@ export interface ContestCheckContext {
   failedTest?: boolean;
   /** Speed is part of the item's skill (its reference has costs); when it is not, "slower" is ignored. */
   speed: boolean;
+  /** The number of the key point that names the method the problem requires (`ItemContent.methodPoint`); a change needs it covered. */
+  methodPoint?: number;
 }
 
 /** The problems code finds in a contest answer, one plain sentence each; none when it may be kept. */
@@ -71,7 +73,9 @@ export function checkContest(out: ContestOutput, ctx: ContestCheckContext): stri
   if (ctx.points > 0) {
     const seen = new Set(out.verdicts.map((v) => v.point));
     if (out.verdicts.length !== ctx.points || seen.size !== ctx.points || [...seen].some((n) => n < 1 || n > ctx.points)) problems.push(`verdicts: to change the verdict, give exactly one verdict for each of the ${ctx.points} key points, numbered 1 to ${ctx.points}.`);
-    else if (!judgedPass(out.verdicts.filter((v) => v.covered).length / ctx.points, ctx.speed && out.slower)) problems.push("decision: with the key points you ticked, the work still does not pass (80% of the points, and not a slower approach). Keep the verdict, or tick the points you now find covered.");
+    else if (!judgedPass(out.verdicts.filter((v) => v.covered).length / ctx.points, ctx.speed && out.slower, methodShown(ctx, (n) => out.verdicts.some((v) => v.point === n && v.covered)))) {
+      problems.push("decision: with the key points you ticked, the work still does not pass (80% of the points, the point marked as the method the problem requires among them, and not a slower approach). Keep the verdict, or tick the points you now find covered.");
+    }
   } else if (ctx.final !== true && out.passes !== true) problems.push("passes: this result was checked against an answer key only. To change the verdict the learner's answer must be right (passes true); otherwise keep it.");
   return problems;
 }
@@ -84,7 +88,7 @@ export const CONTEST_BRIEF = `You are the judge in a personal study app. You gav
 - The rules below take the problem as clear and its key as right. A contest is the one place where that may be shown wrong. When the learner's argument shows that the statement can be read two ways, leaves out a fact the answer needs, or that the answer key is wrong, say what is wrong in faultyProblem, and judge the learner's answer against the problem as it should have been: a right answer then changes the verdict. Do not call a problem faulty only because the learner read it carelessly.
 - When the request says the work is not marked, it is evidence only: the verdict turns on the final answer alone, never on the key points.
 - When you were wrong, say so plainly and change the verdict. When you were right, keep it and say why, naming what the work lacks, so the learner can see it: a contest that is declined may be made again, and the earlier ones are shown to you.
-- To change a verdict given by key points, give a verdict for every key point again, as you now read the work. Code works out the score and whether it passes (80% of the points or more, and not a slower approach when the request gives the reference's cost), and refuses a change that does not pass: keep the verdict then.
+- To change a verdict given by key points, give a verdict for every key point again, as you now read the work. Code works out the score and whether it passes (80% of the points or more, the point marked as the method the problem requires among them, and not a slower approach when the request gives the reference's cost), and refuses a change that does not pass: keep the verdict then.
 - Your reasons are shown to the learner. When the approach is slower, say only that a faster approach exists and what each cost is. Never name or describe the faster approach.
 - Give your answer by calling the give_contest_answer tool once.
 
@@ -100,6 +104,8 @@ export function contestPrompt(input: {
   where: string;
   reference: string | null;
   keyPoints: readonly string[];
+  /** The number of the key point that names the method the problem requires, when it requires one. */
+  methodPoint?: number | null;
   costs: string | null;
   work: { code: string; words: string; photos: number };
   verdict: { line: string | null; points: readonly PointView[]; reasons: string; slower: boolean };
@@ -122,7 +128,7 @@ export function contestPrompt(input: {
   if (input.reference !== null) parts.push("THE REFERENCE SOLUTION", input.reference, "");
   if (input.failedTests) parts.push("THE TESTS AND THEIR RESULTS", input.failedTests,
     "Only change the verdict if a test or the problem itself is faulty and the submitted code is right for the intended problem, including its required costs. Identify the fault in faultyProblem. Never reveal hidden inputs, expected values or test code in your reply.", "");
-  if (input.keyPoints.length > 0) parts.push(input.final === true && input.marked === false ? "THE KEY POINTS (for reference only: the work is not marked)" : "THE KEY POINTS (numbered)", ...input.keyPoints.map((p, i) => `${i + 1}. ${p}`), "");
+  if (input.keyPoints.length > 0) parts.push(input.final === true && input.marked === false ? "THE KEY POINTS (for reference only: the work is not marked)" : "THE KEY POINTS (numbered)", ...input.keyPoints.map((p, i) => `${i + 1}. ${p}${i + 1 === input.methodPoint ? ` ${METHOD_MARK}` : ""}`), "");
   parts.push(input.costs ?? SPEED_NOT_PART, "");
   parts.push("WHAT THE LEARNER HANDED IN", input.work.code.trim() === "" ? "(no text or code)" : asTyped(input.work.code));
   if (input.work.words.trim() !== "") parts.push("", "THEIR WORDS AND THE SITE'S RESULT", asTyped(input.work.words));
@@ -210,6 +216,7 @@ export async function contestVerdict(deps: ContestDeps, attemptId: number, argum
       ...(failedTest ? { failedTests: [c.code?.testProgram, JSON.stringify(c.code?.dataFiles), testsText(tests)].join("\n") } : {}),
       reference: c.reference,
       keyPoints: c.keyPoints,
+      methodPoint: c.methodPoint ?? null,
       costs: c.costs === null ? null : `The reference's cost: time ${c.costs.time}, space ${c.costs.space}.`,
       work: { code: work.code ?? "", words: work.words ?? "", photos: view.added.length },
       verdict: { line: attempt.verdict, points, reasons: view.reasons ?? "", slower: view.hideReference },
@@ -220,7 +227,7 @@ export async function contestVerdict(deps: ContestDeps, attemptId: number, argum
       earlier: attempt.regrades,
       argument,
     }),
-    shape: defineShape({ name: "give_contest_answer", description: "Give your answer to the contest. Call it once.", schema: contestSchema, extraChecks: (v) => checkContest(v, { points: markedPoints, speed, final, failedTest }) }),
+    shape: defineShape({ name: "give_contest_answer", description: "Give your answer to the contest. Call it once.", schema: contestSchema, extraChecks: (v) => checkContest(v, { points: markedPoints, speed, final, failedTest, ...(c.methodPoint == null ? {} : { methodPoint: c.methodPoint }) }) }),
     ...(attachments.length === 0 ? {} : { attachments }),
   });
   if (!result.ok) return { ok: false, reason: result.reason };

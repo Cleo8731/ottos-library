@@ -133,8 +133,8 @@ function FileRow({
         <span className="drop-chips">
           {chip !== undefined && <span className="chip">{chip}</span>}
           {forGaps && (
-            <span className="chip" title="This file fills gaps in the plan. It does not decide what the course contains.">
-              For gaps
+            <span className="chip" title="It only fills what the course lacks or covers thinly. It never decides what the course contains.">
+              Extra reading
             </span>
           )}
         </span>

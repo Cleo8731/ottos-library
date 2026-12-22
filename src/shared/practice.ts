@@ -80,8 +80,17 @@ export interface PlanSource {
   canRead: CanRead;
 }
 
+/** How a problem fits the course, with each idea named by its concept key. */
+export interface ProblemIdeas {
+  needs: string[];
+  practises: string[];
+  otherWays: string[];
+  /** What the learner would have to be told, because neither the course nor the problem gives it; never the problem's own insight. */
+  beyond: string | null;
+}
+
 /** A problem the planner found on a site or in a list, for the problem bank (PD-14). */
-export interface PlanBankProblem {
+export interface PlanBankProblem extends ProblemIdeas {
   key: string;
   /** The address of the source it was found on. */
   source: string;
@@ -89,8 +98,6 @@ export interface PlanBankProblem {
   url: string;
   /** One line on what it asks. */
   summary: string;
-  /** The keys of the concepts it uses. */
-  skills: string[];
   /** The planner's guess: 1 (easiest) to 5 (hardest). */
   difficulty: number;
   needsFigure: boolean;
@@ -156,7 +163,7 @@ export interface ItemSpec {
   checks: Check[];
   /** For an item done on an outside site: whether its answer is code (true) or words, a number or a worked answer (false). Absent when the planner did not say, which counts as code. */
   codeAnswer?: boolean | null;
-  /** For an outside problem: the course's other concepts its answer needs, by key. Absent in a ladder planned before the field. */
+  /** For outside and written problems, the other concepts the answer needs. Older ladders may omit this. */
   alsoUses?: string[] | null;
 }
 

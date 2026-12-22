@@ -121,7 +121,7 @@
   white-space: nowrap;
 }
 
-/* The subject's name and the "For gaps" tag sit side by side. */
+/* The subject's name and the "Extra reading" tag sit side by side. */
 .drop-chips {
   display: flex;
   grid-column: 4;

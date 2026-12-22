@@ -53,9 +53,32 @@ function keepSkill(db: StudyDb, ids: number[]): number {
     LIMIT 1`).get(JSON.stringify(ids))!.id);
 }
 
+/** Carry a problem's roles with the task. Keep its link to the older note too if another task on it stays. */
+function moveProblemNotes(db: StudyDb, general: string, decisions: readonly Decision[]): void {
+  const moving = decisions.filter((d) => d.action !== "stay").map((d) => d.id);
+  if (!moving.length) return;
+  const rows = db.prepare(`SELECT DISTINCT n.* FROM practice_problem_notes n
+    JOIN practice_problem_skills p USING (problem_id)
+    JOIN practice_entries e ON e.id = p.entry_id AND e.note_id = n.note_id
+    WHERE e.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(moving));
+  const add = db.prepare(`INSERT INTO practice_problem_notes (problem_id, note_id, needed, practised, other_way)
+    VALUES (?, ?, ?, ?, ?) ON CONFLICT (problem_id, note_id) DO UPDATE SET
+      needed = needed OR excluded.needed, practised = practised OR excluded.practised,
+      other_way = (other_way OR excluded.other_way) AND NOT (needed OR excluded.needed)`);
+  const remove = db.prepare(`DELETE FROM practice_problem_notes WHERE problem_id = ? AND note_id = ?
+    AND NOT EXISTS (SELECT 1 FROM practice_problem_skills p WHERE p.problem_id = practice_problem_notes.problem_id
+      AND p.entry_id IN (SELECT value FROM json_each(?)))`);
+  const staying = JSON.stringify(decisions.filter((d) => d.action === "stay").map((d) => d.id));
+  for (const n of rows) {
+    add.run(n.problem_id!, general, n.needed!, n.practised!, n.other_way!);
+    remove.run(n.problem_id!, n.note_id!, staying);
+  }
+}
+
 /** The trim commits first, so the edit withdraws waiting problems under the older note's id. */
 export function moveSplitSkills(db: StudyDb, general: string, decisions: readonly Decision[]) {
   return atomically(db, () => {
+    moveProblemNotes(db, general, decisions);
     const moved: number[] = [];
     const stayed: number[] = [];
     const groups = new Map<number, number[]>();

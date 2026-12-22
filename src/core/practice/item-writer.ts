@@ -43,7 +43,7 @@ import type { ItemPlan } from "./ladder.ts";
 import { readPageTool } from "./page-tool.ts";
 import { PageReads } from "./shapes.ts";
 import { bankOf, checkingHolders, brokenOf, courseConcepts, entryById, entryByKey, hostOf, rungsOf, sourcesOf, type BankRow, type EntryRow } from "./store.ts";
-import { nextPlanOf, partnerSkills, recordedNeeds } from "./partners.ts";
+import { nextPlanOf, partnerChecks, partnerSkills, recordedNeeds } from "./partners.ts";
 import { markWeakAnswered, weakForWriter, type WeakForWriter } from "./weak.ts";
 import { WORKSPACE_LABEL } from "../../shared/practice.ts";
 import { itemFigures } from "../../shared/figures.ts";
@@ -201,7 +201,14 @@ export const itemOutputSchema = z.object({
     .array(z.string().trim().min(1))
     .nullable()
     .optional()
-    .describe("For a mixed problem you write: the keys of the other skills its answer needs, each one from the list of skills the learner has started. Otherwise null."),
+    .describe("For a problem you write, when the request lists the course's ideas: the keys of the course's other ideas that finding its answer needs, found by going through your solution, or an empty list when it needs none. Never an idea the learner has not learned yet. A mixed problem names at least one of the skills offered for it. Otherwise null."),
+  methodPoint: z
+    .number()
+    .int()
+    .min(1)
+    .nullable()
+    .default(null)
+    .describe("When the item is judged and its statement requires a method: the number of the key point that names that method, from 1. Work that does not cover that point does not pass. Null for every other item."),
   figures: figureAsksSchema,
 });
 
@@ -226,8 +233,13 @@ export interface ItemCheckContext {
   savedStatement?: string | null;
   /** Which figures the item may use; without it, none. */
   figures?: FigureChoices;
-  /** For a mixed problem the app writes: the keys of the other skills it may draw on. When there are some, it must name the ones it uses. */
+  /** For a mixed problem the app writes: the keys of the other skills it may draw on. When there are some, it must name at least one of them. */
   mixedOffers?: readonly string[];
+  /**
+   * For a problem the app writes for a skill: the course's other ideas. It names the ones its answer needs, and never one the learner has not
+   * learned. Absent for a capstone, a problem the app does not write and a course with no list of ideas.
+   */
+  courseIdeas?: CourseIdeas;
   /** The statements this one must not copy: the earlier items it varies, the problem it replaces and a bank problem it is modelled on. */
   earlier?: readonly string[];
   /** The kind of the item's rung (plain, disguised, mixed and the rest); absent where it does not matter. */
@@ -305,12 +317,8 @@ export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[
     ),
   );
 
-  const offers = ctx.mixedOffers ?? [];
-  if (offers.length > 0) {
-    const named = out.alsoUses ?? [];
-    if (named.length === 0) problems.push(`alsoUses: this is a mixed problem, so it uses at least one other skill the learner has started. Name the ones its answer needs, by key: ${offers.join(", ")}.`);
-    for (const k of named) if (!offers.includes(k)) problems.push(`alsoUses: "${k}" is not one of the skills the learner has started. Use only these: ${offers.join(", ")}.`);
-  }
+  problems.push(...alsoUsesProblems(out, ctx));
+  problems.push(...methodPointProblems(out, ctx));
 
   if (ctx.readFrom !== null && !ctx.reads.readPage(ctx.readFrom)) {
     problems.push(`statement: the problem is at ${ctx.readFrom}. Read that page with read_page in this call, check its title, examples and constraints, and give the statement as the page gives it; never write an outside problem from memory.`);
@@ -321,6 +329,48 @@ export function checkItemOutput(out: ItemOutput, ctx: ItemCheckContext): string[
     }
   }
   return problems;
+}
+
+/** The course's other ideas, by key and title, as a problem the app writes for a skill is given them. */
+export interface CourseIdeas {
+  /** The ones the learner has: learned (`partnerChecks`), or built on by the skill's own note. */
+  open: { key: string; title: string }[];
+  /** The ones the learner has not learned yet: finding the answer never needs one of these. */
+  unlearned: { key: string; title: string }[];
+}
+
+/**
+ * The problems with the course's other ideas a written problem names as needed (the user, 2026-12-16: a problem asks only for what the
+ * learner was taught). In a course with a list of ideas every problem the app writes names them, from that list and never an unlearned
+ * one; a mixed problem names at least one of the skills offered for it.
+ */
+function alsoUsesProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
+  const problems: string[] = [];
+  const ideas = ctx.courseIdeas;
+  const offers = ctx.mixedOffers ?? [];
+  const named = out.alsoUses ?? [];
+  if (ideas !== undefined && out.alsoUses == null) problems.push("alsoUses: name, by key, the course's other ideas that finding the answer needs, found by going through your solution, or give an empty list when it needs none.");
+  else if (offers.length > 0 && !named.some((k) => offers.includes(k))) problems.push(`alsoUses: this is a mixed problem, so it uses at least one other skill the learner has started. Name the ones its answer needs, by key: ${offers.join(", ")}.`);
+  for (const k of named) {
+    const late = ideas?.unlearned.find((i) => i.key === k);
+    if (late !== undefined) problems.push(`alsoUses: finding the answer needs "${late.title}" (${k}), which the learner has not learned yet. Change the problem so that it does without that idea, keep its insight and difficulty, and work it again.`);
+    else if (ideas !== undefined && !ideas.open.some((i) => i.key === k)) problems.push(`alsoUses: "${k}" is not one of the course's other ideas. Name only keys from the lists in the request.`);
+    else if (ideas === undefined && offers.length > 0 && !offers.includes(k)) problems.push(`alsoUses: "${k}" is not one of the skills the learner has started. Use only these: ${offers.join(", ")}.`);
+  }
+  return problems;
+}
+
+/**
+ * The problems with the key point a judged item names as its required method: a key point it has, on an item the judge marks, and never on
+ * a disguised or mixed rung, whose problem does not name its method.
+ */
+function methodPointProblems(out: ItemOutput, ctx: ItemCheckContext): string[] {
+  const point = out.methodPoint ?? null;
+  if (point === null) return [];
+  if (!ctx.spec.checks.includes("judge")) return ["methodPoint: this item is not judged, so methodPoint is null."];
+  if (ctx.rungKind === "disguised" || ctx.rungKind === "mixed") return [`methodPoint: on a ${ctx.rungKind} rung the problem does not name its method, so methodPoint is null and the key points accept any sound method.`];
+  if (point > out.keyPoints.length) return [`methodPoint: there is no key point ${point}. Give the number of the key point that names the required method, from 1 to ${out.keyPoints.length}.`];
+  return [];
 }
 
 /**
@@ -701,6 +751,11 @@ export interface PracticeWriterInput {
   lesson?: { win?: string; taught: string } | null;
   /** For a mixed problem the app writes: the other skills it may draw on, those the learner has started. Absent for any other item. */
   availableSkills?: { key: string; title: string }[];
+  /**
+   * For a problem the app writes for a skill: the course's other ideas, those the learner has and those not learned yet. Absent for a
+   * capstone, a problem the app does not write, a course with no list of ideas, and an item stored before the field.
+   */
+  courseIdeas?: CourseIdeas;
   aboutMe: string;
   goal: string;
   /** The app's own problem at this place on the ladder that the learner just marked broken, with their reason. Absent for any other item. */
@@ -723,7 +778,7 @@ export const PRACTICE_WRITER_BRIEF = `You are the item writer in a personal stud
 - The item's place on the skill's ladder (its rung and the rung's kind) and what the planner said about it: where its problem comes from, what it should be like, the insight it needs, where the learner works and how the work is checked.
 - What the skill's lesson showed, when the learner has finished it: its win and what it explained and showed how to do. It tells you what the learner was taught, and is never a source of facts. A note may hold more than the lesson taught.
 - Sometimes a problem of the problem bank or an outside problem, or the earlier item this one varies. A problem of the learner's own files (a past exam, a problem set) comes with its words exactly as the file has them, its solution when the file has one, and sometimes a picture of the page that shows its figure.
-- For a mixed problem you write, the other skills the learner has started, by key and title.
+- For a problem you write, the course's other ideas by key and title: those the learner has learned or this skill builds on, and, under a heading of its own, those not learned yet. For a mixed problem, also the other skills it may use, which the learner has started.
 - The learner's last items on this skill with how each went, the latest conversation's findings, what a larger problem found weak, About me and the goals. They help you aim the problem. They are background only.
 - Problems and links marked broken. Never pick or use them.
 
@@ -738,7 +793,7 @@ Do this as you write. The learner gets the finished problem and the worked refer
 1. Draft what the learner will see: the givens, what to find or do, and what to hand in. For a problem served as itself, start from its own words and material.
 2. Find the answer from that statement as the learner will read it. Set aside the answer you had in mind, the planner's insight and any earlier solution. Ask what in the givens suggests a way in, and follow it through.
 3. As you work, account for each fact, value and convention you use. Is it given, does it follow, can the learner know it from what they were taught, or did you assume it? If a reasonable other reading would change the answer or the work, settle it in the statement. Check that all the givens can be true together.
-4. Check that the learner can find the answer with the skills open to them on this rung: what the lesson showed, the notes it builds on and, for a mixed problem, the skills listed for it. If your draft needs a method the learner was not taught, or a fact about its setting that the problem does not state, change the draft and keep the intended insight and difficulty.
+4. Check that the learner can find the answer with the skills open to them on this rung: what the lesson showed, the notes it builds on and, for a mixed problem, the skills listed for it. Go through your solution and name in alsoUses each of the course's other ideas it uses, from the lists the request gives. If your draft needs a method the learner was not taught, one of the ideas not learned yet (even where the planner's words ask for it), or a fact about its setting that the problem does not state, change the draft and keep the intended insight and difficulty.
 5. Work out the key for the settled problem, on the basis below. Then try a check that could show your answer is wrong. For a value, put it back into the original conditions. For a conclusion, try to make the strongest rival fit. For a set of answers, check that each one belongs and that none is missing.
 6. Read the finished statement beside the reference and the key. Trace every value and condition the working uses back to what the learner gets. Check that the result asked for, its form, the reference's conclusion and the key agree. If anything changed, redo the work it touches, including the run or the tests.
 
@@ -746,7 +801,7 @@ Do this as you write. The learner gets the finished problem and the worked refer
 - An item done in the app (typed, or on paper) shows the learner two parts. The statement is the problem itself: the situation, what is given, its conditions, and the question (what to find, decide, prove, write or do). It ends with the question. handIn, shown in a box of its own under the statement, says how to answer: the parts the answer must have, its form and length, every requirement on it, and how to enter it where the answer's box does not make that plain. So "**True or false:** $O(n^2 + 900n)$ simplifies to $O(n^2)$." ends the statement, and "Answer True or False. Then justify it in one line: say which term the simplification drops, whether it may be dropped, and why." is handIn. Never put how to answer in the statement, and never put a given or a condition of the problem in handIn. Write handIn to the learner in one to three short sentences. It is null only when the question leaves nothing to say about the answer. A problem served as itself keeps its own words, and its handIn says only what those words leave out. Any other item has no handIn.
 - A statement you write is one complete problem with one reading. It states each condition the answer depends on, such as units, the domain, conventions, constants, endpoints and special cases, where they matter. It leaves the learner to find what follows from them. It does not teach the idea: the learner has a Study button for the note.
 - A plain first problem is within reach after the lesson. A harder rung may ask for more steps, a less familiar setting, and choosing and combining methods. On a disguised or mixed rung the learner must recognise the methods: keep their names, telltale wording and the intermediate steps out of the problem.
-- For a mixed problem you write, use at least one of the other skills listed for it, and name in alsoUses every one its answer needs.
+- A mixed problem you write uses at least one of the other skills listed for it.
 - A capstone is a whole piece of work that needs the skills together, such as an essay, a proof, a program or a design: its statement gives the requirements, the size of the task where that matters, and what must be decided, and it does not say which skills to use. Its key points are what any good answer covers (the parts, the choices and the reasons for them), not one right answer.
 - A figure is optional in a problem you write. Use one where it belongs naturally in the problem, especially where someone doing this kind of work would expect to be given one. Give the learner the information the problem supplies. Leave them the work the problem asks them to do. If drawing a construction, choosing a layout or finding a value is part of the work, keep that part out of the figure they are given, and say in hidden what that is. Check the figure's labels, values and relations against the finished statement: a new version of a problem uses its new values and conditions throughout. A worked solution may have its own figure showing the completed work. ${FIGURE_HOW} A figure's line stands in the statement or in the reference solution, and nowhere else. A problem of an outside site, and a problem served as itself, keeps its own material and has no figure of yours.
 - The minutes are an honest estimate for this learner on this rung.
@@ -762,7 +817,7 @@ Do this as you write. The learner gets the finished problem and the worked refer
 - Give the key in the form the problem asks for. Usually ask for a number in a stated unit. Write a number with a decimal point where needed, without grouping commas, and to the full precision asked for, trailing zeros included (12.30 for 2 decimal places). When finding or giving the unit is part of the work, keep that.
 - Several entries in the key mean that every one is needed, in any order, except in a values box whose order is in_order. Never put other spellings or other forms of one answer in separate entries. In the plain box, give an ordered answer (a point, a sequence) as one entry in the plain form a person would write it, such as (2, 3). The answer box rules say how the key fits each of the app's own boxes. Use a short exact answer only where the learner can tell which word or notation to give.
 - The app accepts the key's answer written another correct way (1/2 for 0.5, 2x + x^2 for x^2 + 2x, 5 m/s for 18 km/h) unless handIn asks for one form: then an answer in another form is wrong. So say the form in handIn only where it matters to the work (a rounding, a unit, expanded or factorised, an order), and say it plainly.
-- In answerKind, say what kind of answer the key is, whether the problem has other right answers, and the form the statement asks for (null when any correct form is right). The form holds only requirements of the subject that handIn sets; how the app enters an answer (its boxes, separators, line breaks) is never a form. Say several is true only for a problem that asks for one of several right answers, and say so in the statement ("Give one prime number between 10 and 20"). Then check that your key meets every condition the statement and handIn set. A problem you write otherwise has exactly one right answer: rule out any answer you did not intend.
+- In answerKind, say what kind of answer the key is, whether the problem has other right answers, and the form the statement asks for (null when any correct form is right). The form holds only requirements of the subject that handIn sets; how the app enters an answer (its boxes, separators, line breaks) is never a form. Say several is true only for a problem that asks for one of several right answers, and say so in the statement ("Give one prime number between 10 and 20"). Then check that your key meets every condition the statement and handIn set. A problem you write otherwise has exactly one right answer: rule out any answer you did not intend. Where what is right depends on a judgment, or on something the statement leaves open, no key fits as it stands: settle that in the statement (a budget, a convention, a precision, a list to choose from), then give the key.
 - When the checks include both answer_key and judge, the problem marks part of the method as well as the final answer: a part a correct answer could leave unshown, such as a derivation, a justification or a check the problem asks for. Ask for that part in handIn, name the same part in showWork, and tie the key points to it. For any other item showWork is null, and the learner hands in the finished answer once, with any working optional.
 
 ## The answer box
@@ -788,6 +843,7 @@ Do this as you write. The learner gets the finished problem and the worked refer
 ## The reference and the key points
 - The reference is a worked solution. Start from the problem's givens. Show what suggests each main step, how to carry it out and why it works. Show one sound approach through to the result asked for. A check of the answer may follow the working.
 - The key points are what any good answer covers, one short sentence each: at least two for work that is judged or ticked. Tie each to a requirement of the problem or a reason the answer must give, never to one way of doing it unless the problem asks for that way. Try a different sound answer against them: it should cover them. Never count the same achievement twice in different words. For open work (a design, an essay, a case analysis) a different answer that covers them is as good.
+- When the checks include judge and the skill is a method or a tool, the problem asks for that way: the statement says the method is required, one key point names it, and methodPoint gives that key point's number, so a right result reached another way does not pass. When the rung asks for any good solution, or is disguised or mixed, the statement names no method, the key points accept any sound one, and methodPoint is null.
 - An item done on paper with the check "ticks" is work the learner does on paper (a design, a proof, a worked solution) and then checks against your reference by ticking the key points. Write each key point as a short statement a person can check against their work (for example "Labels both axes of the graph"), and write the reference as an answer a person can read: its parts, how they connect and why.
 - The costs are the reference's time and space cost, only when speed is part of what the item practises (an algorithm or data-structure problem, where an approach that is correct but slower is not what the item teaches). A slower approach is then not passed. For any other item, costs is null.
 
@@ -797,8 +853,8 @@ Do this as you write. The learner gets the finished problem and the worked refer
   - a statement that names exactly what the learner writes (the language, the function's name, its parameters, what it returns or prints) and every condition the tests depend on;
   - the learner's starting file with the work left to do (or null), the reference solution as a whole file, the test program, any small data files, the example tests (the learner sees these and may Run them) and the hidden tests (only Submit runs them; each is described by its kind of case, never its input);
   - example tests that are plain cases showing what the problem asks, and hidden tests that cover what the learner must not miss: edge cases (for example empty input, one item, repeated values), larger inputs where the subject has them, and, when the rung asks for it and speed is part of the skill, a size that only the intended approach finishes in time. Give at least one hidden test.
-  Work out each expected result from the statement, never from the code being tested. Check that the examples say what the tests do. Where several outputs are right, test what they all must have, never one of them. A hidden test may try a case that the statement's rules cover without spelling it out; it never adds a rule the statement does not give.
-  The test program loads the learner's file, so the learner's code is never pasted into another program. How the files are named and loaded in the language, and the marked line each test prints, are in the rules for the code box below. Run the reference solution through the test program with run_tests, read what comes back, and fix the test program or the solution until every test passes. Give exactly the files that passed.
+  Work out each expected result from the statement, never from the code being tested. Check that the examples say what the tests do. Where several outputs are right (any order, any of several best answers, a tolerance), the statement says which outputs are accepted, and each test checks what makes an output right and never compares it with the reference's output; its marked line gives as expected what a right output must be. A hidden test may try a case that the statement's rules cover without spelling it out; it never adds a rule the statement does not give.
+  The test program loads the learner's file, so the learner's code is never pasted into another program. How the files are named and loaded in the language, and the marked line each test prints, are in the rules for the code box below. Run the reference solution through the test program with run_tests, read what comes back, and fix the test program or the solution until every test passes. Where several outputs are right, also run once a second correct solution whose output differs from the reference's: it must pass too. Give the reference solution with exactly the files it passed with.
 
 ## What the key rests on (the basis)
 Every item names what its key rests on. Use the one the request allows that says what you actually did:
@@ -915,6 +971,11 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
   if (input.availableSkills !== undefined) {
     parts.push("", "THE OTHER SKILLS THIS MIXED PROBLEM MAY USE (the learner has started these)");
     parts.push(input.availableSkills.length === 0 ? "None: the course has no earlier skill, so write the problem from this skill alone, at this rung's difficulty." : input.availableSkills.map((s) => `- ${s.key}: ${s.title}`).join("\n"));
+  }
+  if (input.courseIdeas !== undefined) {
+    const list = (ideas: readonly { key: string; title: string }[]): string => (ideas.length === 0 ? "(None.)" : ideas.map((i) => `- ${i.key}: ${i.title}`).join("\n"));
+    parts.push("", "THE COURSE'S OTHER IDEAS THE LEARNER HAS (learned, or this skill builds on them; name in alsoUses each one finding the answer needs)", list(input.courseIdeas.open));
+    parts.push("", "THE COURSE'S IDEAS THE LEARNER HAS NOT LEARNED YET (finding the answer never needs one of these)", list(input.courseIdeas.unlearned));
   }
 
   if (input.recent.length > 0) {
@@ -1040,14 +1101,29 @@ function recentItems(items: readonly ItemRow[], attempts: readonly AttemptRow[])
 
 /**
  * The other skills a mixed problem the app writes may draw on: the earlier skills the user has started, and for a variant also the skills
- * the item it varies used (started already when it was written).
+ * the item it varies used (started already when it was written). Only a skill (an Apply concept) mixes: the other ideas a written problem
+ * records as needed are offered through the course's ideas instead.
  */
 function mixedSkills(db: StudyDb, entry: EntryRow, plan: ItemPlan): { key: string; title: string }[] {
   const skills = partnerSkills(db, entry);
   if (plan.variantOf === null) return skills;
-  const titles = new Map(courseConcepts(db, entry.subject ?? "").map((c) => [c.key, c.title]));
+  const titles = new Map(courseConcepts(db, entry.subject ?? "").filter((c) => c.depth === "Apply").map((c) => [c.key, c.title]));
   const kept = recordedNeeds(db, entry, plan.variantOf).flatMap((key) => (skills.some((s) => s.key === key) || !titles.has(key) ? [] : [{ key, title: titles.get(key) as string }]));
   return [...kept, ...skills];
+}
+
+/**
+ * The course's other ideas for a problem the app writes for a skill: those the learner has learned (as the guard in partners.ts reads it) or
+ * that the skill's own note builds on, since the learner is sent to this skill with those as given; the rest are not learned yet. Undefined
+ * for a course with no list of ideas.
+ */
+function courseIdeasOf(db: StudyDb, entry: EntryRow, builtOn: readonly string[]): CourseIdeas | undefined {
+  const { concepts, ready } = partnerChecks(db).course(entry.subject ?? "");
+  if (concepts.size === 0) return undefined;
+  const others = [...concepts.values()].filter((c) => c.key !== entry.conceptKey);
+  const has = (c: { noteId: string }): boolean => ready.has(c.noteId) || builtOn.includes(c.noteId);
+  const idea = (c: { key: string; title: string }) => ({ key: c.key, title: c.title });
+  return { open: others.filter(has).map(idea), unlearned: others.filter((c) => !has(c)).map(idea) };
 }
 
 /**
@@ -1101,6 +1177,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
   const learner = lessonLearner(db);
   const wanted = plan.spec.workspace === "code_box" ? (entry.recipe?.codeLanguage ?? null) : null;
   const availableSkills = entry.kind === "skill" && rung?.kind === "mixed" && plan.spec.origin === "written" ? mixedSkills(deps.db, entry, plan) : undefined;
+  const courseIdeas = entry.kind === "skill" && read.kind === "written" ? courseIdeasOf(db, entry, concept?.prerequisites ?? []) : undefined;
   const replaces = replacedProblem(items, plan);
   return {
     ok: true,
@@ -1137,6 +1214,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
       weak: weakForWriter(db, entry.id),
       lesson,
       ...(availableSkills === undefined ? {} : { availableSkills }),
+      ...(courseIdeas === undefined ? {} : { courseIdeas }),
       aboutMe: learner.aboutMe,
       goal: learner.goal,
       ...(replaces === null ? {} : { replaces }),
@@ -1211,7 +1289,10 @@ function contentOf(out: ItemOutput, plan: ItemPlan, read: Readability, from: { s
     code,
     // Only an outside item's report asks for its answer; the field says whether that answer is code.
     ...(plan.spec.workspace === "outside_site" && out.codeAnswer !== null ? { codeAnswer: out.codeAnswer } : {}),
-    ...(out.alsoUses == null || out.alsoUses.length === 0 ? {} : { alsoUses: [...out.alsoUses] }),
+    // A problem the app writes keeps the ideas its writer found it needs, an empty list too, so that list and not the planner's is what it
+    // needs; a problem of a site, the bank or the learner's files keeps what the planner or the bank recorded for it.
+    ...(read.kind !== "written" || out.alsoUses == null ? {} : { alsoUses: [...out.alsoUses] }),
+    ...(out.methodPoint == null || !plan.spec.checks.includes("judge") ? {} : { methodPoint: out.methodPoint }),
     ...(from.source === null ? {} : { source: from.source }),
     ...(from.figure === null ? {} : { figure: from.figure }),
   };
@@ -1289,6 +1370,7 @@ async function writeReserved(deps: WriteItemDeps, entry: EntryRow, plan: ItemPla
     tests: code?.tests,
     savedStatement: input.bank?.asItself === true ? input.bank.statement : null,
     ...(input.availableSkills === undefined ? {} : { mixedOffers: input.availableSkills.map((s) => s.key) }),
+    ...(input.courseIdeas === undefined ? {} : { courseIdeas: input.courseIdeas }),
     earlier: [input.variantOf?.statement, input.varies?.statement, input.replaces?.statement, input.bank !== null && !input.bank.asItself ? input.bank.statement : null].filter((t): t is string => typeof t === "string"),
     rungKind: input.entry.rungKind,
   };

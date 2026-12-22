@@ -4,7 +4,7 @@
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import { copyKey } from "../../shared/locate-quote.ts";
 import type { StudyDb } from "../db.ts";
-import type { FileReadStatus, FileRef } from "../../shared/practice.ts";
+import type { FileReadStatus, FileRef, ProblemIdeas } from "../../shared/practice.ts";
 import { bankOf, problemAllowed, type EntryRow, freeProblemKey, linkProblem, linkFileSkills, type BankRow } from "./store.ts";
 
 export interface FileSourceRow {
@@ -135,13 +135,12 @@ export function problemFile(db: StudyDb, id: number | null): FileSourceRow | nul
 }
 
 /** What one reading call found for one problem, as code kept it. */
-export interface FileProblem {
+export interface FileProblem extends ProblemIdeas {
   key: string;
   title: string;
   summary: string;
   statement: string;
   solution: string | null;
-  skills: string[];
   difficulty: number;
   needsFigure: boolean;
   ref: FileRef;
@@ -162,7 +161,7 @@ export function saveFileProblems(db: StudyDb, subject: string, source: FileSourc
       p.solution, p.solution === null ? null : "source", p.difficulty, p.needsFigure ? 1 : 0, JSON.stringify(p.ref), timestamp(clock())).lastInsertRowid);
     known.set(key, id);
     ids.add(id);
-    linkProblem(db, id, subject, p.skills, source.id);
+    linkProblem(db, id, subject, p, source.id);
   }
   for (const f of db.prepare("SELECT subject_code FROM practice_files WHERE source_id = ?").all(source.id)) linkFileSkills(db, String(f.subject_code));
   return bankOf(db, subject).filter((b) => ids.has(b.id));
@@ -197,12 +196,12 @@ export interface IndexRow {
   /** "Exam 2024, page 3, Question 4": the file and the place in it. */
   from: string;
   summary: string;
-  /** The titles of the course's concepts it uses. */
-  skills: string[];
+  /** Titles for choosing the recipes that fit these exercises. */
+  practises: string[];
   difficulty: number | null;
 }
 
-/** The short index of the problems read from the subject's own files: each one's key, a one-line summary and its skills; never the problem itself. */
+/** The short index for choosing recipes gives the skills each problem practises and keeps the statement private. */
 export function fileIndexOf(db: StudyDb, subject: string, skillTitles: ReadonlyMap<string, string>): IndexRow[] {
   const files = new Map(fileSourcesOf(db, subject).map((f) => [f.id, f]));
   return usableBank(db, subject)
@@ -212,7 +211,7 @@ export function fileIndexOf(db: StudyDb, subject: string, skillTitles: ReadonlyM
       title: b.title,
       from: [files.get(b.sourceId ?? -1)?.title, whereInFile(b.fileRef)].filter((x): x is string => x !== undefined && x !== "").join(", "),
       summary: b.summary,
-      skills: b.skills.map((k) => skillTitles.get(k) ?? k),
+      practises: b.practises.map((k) => skillTitles.get(k) ?? k),
       difficulty: b.difficulty,
     }));
 }

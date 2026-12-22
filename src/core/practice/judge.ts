@@ -1,5 +1,6 @@
 // The Practice judge (PD-5 check 4, PD-25, PD-27, PD-28, PD-39): a model reads the user's work beside the item's reference solution and key
-// points, ticks each key point the work covers with a reason, and code works out the score (4 of 6) from the ticks. 80% or more passes.
+// points, ticks each key point the work covers with a reason, and code works out the score (4 of 6) from the ticks. 80% or more passes,
+// and for an item whose problem requires a method, only with the key point that names that method covered (`methodShown`).
 // The work may be an outside item's code or answer, text typed in the app, or photos of paper work. For an outside item, the site's verdict
 // decides correctness and the judge decides the approach: an accepted but slower approach is not a pass yet, and the user is told a faster
 // approach exists, not what it is (M29.3). That holds only when speed is part of the skill the item practises, which is when the item's
@@ -184,7 +185,7 @@ export const JUDGE_BRIEF = `You are the judge in a personal study app. A learner
 
 ## How you judge
 - Judge the work you are given, never the learner. Be fair and exact: a key point is covered when the work does or says what the point asks for, in any form that is correct. A point the work only gestures at is not covered.
-- The key points are what any good answer covers. For open work (a design, an essay, a case analysis) they are not one right answer: a different design or argument that covers them passes, and one that follows the reference but leaves a point out does not. For a coding problem, covering the approach matters: the work must use the approach the problem is built around, or one as good.
+- The key points are what any good answer covers. For open work (a design, an essay, a case analysis) they are not one right answer: a different design or argument that covers them passes, and one that follows the reference but leaves a point out does not. For a coding problem, covering the approach matters: the work must use the approach the problem is built around, or one as good. A key point marked as the method the problem requires is covered only when the work itself uses that method, as named or in an equivalent form (another correct way to write the same idea). Judge it from the steps the work shows, never from a right result or from the learner saying so. Work without it does not pass.
 - When the request asks you to tick the key points, tick every one, one verdict for each, with a short reason. Code works out the score from your ticks; you never give a score.
 - For a problem done on an outside site, the work is code for a coding problem and the learner's answer (words, numbers, a worked solution) for any other. When the site accepted the work, it has checked that the work is correct. For a problem done in the app's code box with tests, the tests were run on the learner's code in a sealed box and every one passed. In those two cases, do not re-judge correctness line by line: judge the approach (for work that is not code, the way the learner got to the answer), and the key points about it. When the learner reports a problem done on a site with no check, nothing has checked the work: judge whether it is correct as well as its approach. Say "slower" only when the request gives the reference's cost and the learner's approach has a worse time or space cost than that. When the request says speed is not part of this skill, never say slower.
 - Your reasons and verdicts are shown to the learner. When the approach is slower, say only that a faster approach exists and what each cost is. Do not name or describe the faster approach: the learner is meant to find it.
@@ -211,6 +212,9 @@ function modeLine(mode: JudgeMode, ticks: boolean): string {
   return ticks ? "Read the learner's work beside the key points, and tick each point." : "Decide the learner's final answer. Tick no key points.";
 }
 
+/** How the judge and a contest see the key point that names the method an item requires (`ItemContent.methodPoint`). */
+export const METHOD_MARK = "(the method the problem requires)";
+
 /** What a request says when the item has no costs: speed is not part of its skill, so "slower" can never be true. */
 export const SPEED_NOT_PART = "Speed is not part of this skill: the problem has no cost, so never say the approach is slower. Leave slower false.";
 
@@ -232,7 +236,7 @@ export function judgePrompt(ctx: ItemContext, mode: JudgeMode, skills: readonly 
   ];
   if (c.reference !== null) {
     parts.push("THE REFERENCE SOLUTION", c.reference, "");
-    parts.push(ticks ? "THE KEY POINTS (tick each by its number)" : "THE KEY POINTS (for reference only: tick none)", ...c.keyPoints.map((p, i) => `${i + 1}. ${p}`));
+    parts.push(ticks ? "THE KEY POINTS (tick each by its number)" : "THE KEY POINTS (for reference only: tick none)", ...c.keyPoints.map((p, i) => `${i + 1}. ${p}${i + 1 === c.methodPoint ? ` ${METHOD_MARK}` : ""}`));
     parts.push("", c.costs !== null ? `The reference's cost: time ${c.costs.time}, space ${c.costs.space}.` : `${SPEED_NOT_PART} Leave yours null.`);
   } else {
     parts.push("This problem has no reference yet. Write it in the reference field: the solution, its key points and, only when speed is part of the skill, its cost. With no cost, slower is false.");
@@ -383,5 +387,17 @@ export async function runJudge(deps: DoingDeps, itemId: number, mode: JudgeMode,
 
 export { weakCandidates };
 
-/** Whether judged work passes: 80% of the key points or more, and not a slower approach than the reference's (PD-5, M29.3). `slower` is false when the item has no costs (`speedCounts`). */
-export const judgedPass = (score: number, slower: boolean): boolean => passesByKeyPoints(score) && !slower;
+/**
+ * Whether judged work passes: 80% of the key points or more, the key point that names a method the problem requires among them, and not a
+ * slower approach than the reference's (PD-5, M29.3). `slower` is false when the item has no costs (`speedCounts`); `methodUsed` is
+ * `methodShown` of the item, true when it requires no method.
+ */
+export const judgedPass = (score: number, slower: boolean, methodUsed = true): boolean => passesByKeyPoints(score) && methodUsed && !slower;
+
+/**
+ * Whether judged work covers the key point that names the method its problem requires, by the point's number from 1; true for an item
+ * that requires none. A right result reached another way does not pass as the skill (the plan comparison, 2026-12-21).
+ */
+export function methodShown(c: Pick<ItemContent, "methodPoint">, covered: (point: number) => boolean): boolean {
+  return c.methodPoint == null || covered(c.methodPoint);
+}

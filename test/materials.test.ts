@@ -4,12 +4,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { planRow, refineFiles } from "../src/core/librarian/state.ts";
+import { gapFileIds, planRow, refineFiles } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import { intakesOf, recordIntake } from "../src/core/materials/intakes.ts";
 import { Materials, type MaterialsRoutes } from "../src/core/materials/materials.ts";
-import { SORT_BATCH, sortingLines } from "../src/core/materials/sort.ts";
-import { materialRow, readableBy, usesInForce } from "../src/core/materials/uses.ts";
+import { SORT_BATCH, sortingLines, USES_RULES } from "../src/core/materials/sort.ts";
+import { materialRow, readableBy, settledRoles, usesInForce } from "../src/core/materials/uses.ts";
 import { materialNeeds, materialsView } from "../src/core/materials/view.ts";
 import { Inbox } from "../src/core/sources/inbox.ts";
 import { removalProblem } from "../src/core/sources/remove.ts";
@@ -261,7 +261,7 @@ test("the user's own choice of a file's uses stands, and says what taking a use 
     const [extra, exam] = [idOf(r, "extra.md"), idOf(r, "exam.md")];
     r.sent.length = 0;
 
-    assert.deepEqual(r.materials.setUses("cd", extra, ["teach", "gaps"]), { ok: false, reason: "A file is taught from, or it only fills gaps. Choose one of the two." });
+    assert.deepEqual(r.materials.setUses("cd", extra, ["teach", "gaps"]), { ok: false, reason: "A file is taught from, or it is extra reading. Choose one of the two." });
     // Marking the gap file as not used takes it off the next refine; the confirm would have said so.
     assert.deepEqual(r.materials.touch("cd", extra, []), { notes: 0, problems: 0, refine: true });
     assert.deepEqual(r.materials.setUses("cd", extra, []), { ok: true });
@@ -346,4 +346,119 @@ test("the lines that ask a planner to sort name the files, and there are none wh
   assert.deepEqual(sortingLines([]), []);
   assert.match(sortingLines(["yours-01", "yours-04"]).join("\n"), /say for each of these files what it is and what the app may use it for: yours-01, yours-04\./);
   assert.ok(SORT_BATCH >= 94, "one call holds the largest real course measured (94 files, 2026-12-09)");
+});
+
+test("the planner is told which files' teach or gaps the learner has chosen, and to keep it", () => {
+  const roles = new Map([
+    ["yours-02", "teach"],
+    ["yours-03", "gaps"],
+    ["yours-09", "gaps"],
+  ] as const);
+  const lines = sortingLines(["yours-01", "yours-02", "yours-03"], roles).join("\n");
+  assert.match(lines, /The learner has already chosen teach or gaps for some of these files: yours-02 teach, yours-03 gaps\. Keep that use for each of them, and add the other uses that fit\./);
+  assert.doesNotMatch(lines, /yours-09/, "a file the planner is not asked to sort is not named");
+  assert.doesNotMatch(sortingLines(["yours-01"]).join("\n"), /already chosen/);
+  // A book nobody asked about: teach, unless the learner's words or the file say it is extra.
+  assert.match(USES_RULES, /For a whole book given beside lecture files, when neither the learner's words nor the file settle it, give teach, and say in the file's kind that it is a textbook\./);
+});
+
+test("a whole book's answer, said before the course is planned, holds through the planner's sorting", async () => {
+  const f = await fixture();
+  try {
+    const sent: string[] = [];
+    const materials = new Materials({
+      db: f.study.db,
+      sources: f.sources,
+      clock: () => f.now.value,
+      call: { query: fakeQuery(async () => assert.fail("no sorting call is made for a course without its plan")), tempRoot: f.study.dir },
+      routes: { pagesAdded: (s) => void sent.push(`pagesAdded ${s}`), pickForRefine: () => undefined, unpickForRefine: () => undefined, problemFilesChanged: (s) => void sent.push(`problems ${s}`), factsFilesChanged: () => undefined },
+    });
+    const inbox = new Inbox({ store: f.sources, call: { db: f.study.db, clock: () => f.now.value }, afterDrop: (subject, entries) => materials.afterDrop(subject, entries) });
+    // The form that makes a course takes the files before the course exists.
+    inbox.add("cd", [
+      { name: "lecture.md", read: async () => enc(LECTURE) },
+      { name: "book.md", read: async () => enc(`${LECTURE}\n\nA heap keeps its smallest item on top.`) },
+      { name: "reader.md", read: async () => enc(EXTRA) },
+    ]);
+    await inbox.idle();
+    await materials.idle();
+    const id = (name: string): string => f.sources.forSubject("cd").find((r) => r.fileName === name)?.id ?? "?";
+    const [lecture, book, reader] = [id("lecture.md"), id("book.md"), id("reader.md")];
+    const row = (source: string) => {
+      const r = materialRow(f.study.db, "cd", source);
+      return [[...usesInForce(r)], r?.sortedBy ?? null, r?.role ?? null];
+    };
+
+    assert.deepEqual(materials.setBookRole("cd", book, "teach"), { ok: true });
+    assert.deepEqual(materials.setBookRole("cd", reader, "teach"), { ok: true });
+    assert.deepEqual(materials.setBookRole("cd", reader, "gaps"), { ok: true }, "the learner may change the answer before the yes");
+    // Each is used for its one use and stays unsorted, so the planner still sorts it.
+    assert.deepEqual([row(book), row(reader)], [[["teach"], null, "teach"], [["gaps"], null, "gaps"]]);
+    assert.equal(materialRow(f.study.db, "cd", lecture), null, "the other files wait for the planner as before");
+    assert.deepEqual([...gapFileIds(f.study.db, "cd")], [reader], "the planner is told the extra reading is gap material");
+    assert.deepEqual([...settledRoles(f.study.db, "cd")], [[book, "teach"], [reader, "gaps"]]);
+    assert.deepEqual(sent, []);
+
+    // The planner calls the book extra reading and the reader taught from, and a concept is written from a passage of the reader.
+    const plan = planFor();
+    const first = plan.sections[0]!.concepts[0]!;
+    first.passages = [{ source: reader, startsWith: "Interpolation search guesses", about: "a gap the lecture leaves" }];
+    materials.planSorted("cd", {
+      ...plan,
+      files: [
+        { source: lecture, kind: "Lecture notes, week 3", uses: ["teach"] },
+        { source: book, kind: "Textbook", uses: ["gaps", "problems"] },
+        { source: reader, kind: "Further reading", uses: ["teach", "solutions"] },
+      ],
+    });
+    // The learner's word stands, and the planner's other uses are added to it.
+    assert.deepEqual([row(lecture), row(book), row(reader)], [
+      [["teach"], "app", null],
+      [["teach", "problems"], "app", "teach"],
+      [["gaps", "solutions"], "app", "gaps"],
+    ]);
+
+    // The learner's own choice on Materials later wins, and sets the role to match.
+    assert.deepEqual(materials.setUses("cd", reader, ["teach"]), { ok: true });
+    assert.deepEqual(row(reader), [["teach"], "user", "teach"]);
+    assert.deepEqual(materials.setUses("cd", reader, ["problems"]), { ok: true });
+    assert.deepEqual(row(reader), [["problems"], "user", null]);
+    assert.deepEqual(materials.setBookRole("cd", "yours-99", "teach"), { ok: false, reason: "That file is not one of this course's files." });
+  } finally {
+    f.dispose();
+  }
+});
+
+test("removing files before the plan so that a book is the course's only file forgets the book's answer", async () => {
+  const f = await fixture();
+  try {
+    const routes: MaterialsRoutes = { pagesAdded: () => undefined, pickForRefine: () => undefined, unpickForRefine: () => undefined, problemFilesChanged: () => undefined, factsFilesChanged: () => undefined };
+    const materials = new Materials({ db: f.study.db, sources: f.sources, routes, clock: () => f.now.value });
+    const inbox = new Inbox({ store: f.sources, call: { db: f.study.db, clock: () => f.now.value }, afterDrop: (subject, entries) => materials.afterDrop(subject, entries) });
+    inbox.add("cd", [
+      { name: "lecture.md", read: async () => enc(LECTURE) },
+      { name: "book.md", read: async () => enc(`${LECTURE}\n\nA heap keeps its smallest item on top.`) },
+    ]);
+    await inbox.idle();
+    const id = (name: string): string => f.sources.forSubject("cd").find((r) => r.fileName === name)?.id ?? "?";
+    assert.deepEqual(materials.setBookRole("cd", id("book.md"), "gaps"), { ok: true });
+    assert.deepEqual(materials.remove("cd", id("lecture.md")), { ok: true });
+    // Left as extra reading, the course would have nothing to teach from.
+    assert.equal(materialRow(f.study.db, "cd", id("book.md")), null);
+    assert.deepEqual([...gapFileIds(f.study.db, "cd")], []);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("a file given to a course that has its plan is sorted as any other: its role is not asked", async () => {
+  const r = await rig();
+  try {
+    await r.give({ "lecture.md": LECTURE });
+    const id = idOf(r, "lecture.md");
+    assert.deepEqual(r.materials.setBookRole("cd", id, "gaps"), { ok: false, reason: "This course is planned already. Choose what the file is used for on its Materials." });
+    assert.deepEqual([[...r.uses(id)], materialRow(r.f.study.db, "cd", id)?.role], [["teach"], null]);
+  } finally {
+    r.f.dispose();
+  }
 });

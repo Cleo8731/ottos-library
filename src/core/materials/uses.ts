@@ -5,7 +5,8 @@
 // file was before uses existed. Nothing here calls a model or reads a file.
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
-import { isMaterialUse, MATERIAL_USES, mayRead, UNSORTED_USES, type MaterialReader, type MaterialUse, type SortedBy } from "../../shared/materials.ts";
+import type { SourceStore } from "../sources/store.ts";
+import { isMaterialRole, isMaterialUse, MATERIAL_USES, mayRead, UNSORTED_USES, type MaterialReader, type MaterialRole, type MaterialUse, type SortedBy } from "../../shared/materials.ts";
 
 export interface MaterialRow {
   subject: string;
@@ -17,6 +18,8 @@ export interface MaterialRow {
   kind: string;
   /** Who chose the uses; null while the file is not sorted yet. */
   sortedBy: SortedBy | null;
+  /** The learner's word on whether the file sets what the course covers (teach) or only fills gaps (gaps); null while they have not said. No sorting changes it. */
+  role: MaterialRole | null;
   /** The file this one looks like a changed copy of, while the user has not said whether it is a new version; else null. */
   copyOf: string | null;
   /** The newer version of this file, when the user said a later file replaces it; else null. */
@@ -30,6 +33,7 @@ interface Raw {
   uses: string;
   kind: string;
   sorted_by: SortedBy | null;
+  role: string | null;
   copy_of: string | null;
   replaced_by: string | null;
   set_at: string;
@@ -49,7 +53,7 @@ function fromRaw(r: Raw): MaterialRow {
   } catch {
     // A row whose uses cannot be read is "not used": nothing reads the file until the user sets its uses again.
   }
-  return { subject: r.subject_code, sourceId: r.source_id, uses, kind: r.kind, sortedBy: r.sorted_by, copyOf: r.copy_of, replacedBy: r.replaced_by, setAt: r.set_at };
+  return { subject: r.subject_code, sourceId: r.source_id, uses, kind: r.kind, sortedBy: r.sorted_by, role: isMaterialRole(r.role) ? r.role : null, copyOf: r.copy_of, replacedBy: r.replaced_by, setAt: r.set_at };
 }
 
 /** Every row of a course, by source id. */
@@ -82,15 +86,18 @@ export interface UsesPatch {
   sortedBy: SortedBy | null;
   /** Left as it is when not given. */
   kind?: string;
+  /** The learner's word on teach or gaps (MaterialRow.role); left as it is when not given. */
+  role?: MaterialRole | null;
 }
 
 /** Sets a file's uses for a course, making its row when it has none. */
 export function setMaterial(db: StudyDb, subject: string, sourceId: string, patch: UsesPatch, clock: Clock = systemClock): void {
   const uses = JSON.stringify(tidyUses(patch.uses));
   db.prepare(
-    `INSERT INTO materials (subject_code, source_id, uses, kind, sorted_by, set_at) VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT (subject_code, source_id) DO UPDATE SET uses = excluded.uses, kind = CASE WHEN ? THEN excluded.kind ELSE kind END, sorted_by = excluded.sorted_by, set_at = excluded.set_at`,
-  ).run(subject, sourceId, uses, patch.kind ?? "", patch.sortedBy, timestamp(clock()), patch.kind === undefined ? 0 : 1);
+    `INSERT INTO materials (subject_code, source_id, uses, kind, sorted_by, role, set_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (subject_code, source_id) DO UPDATE SET uses = excluded.uses, kind = CASE WHEN ? THEN excluded.kind ELSE kind END,
+       sorted_by = excluded.sorted_by, role = CASE WHEN ? THEN excluded.role ELSE role END, set_at = excluded.set_at`,
+  ).run(subject, sourceId, uses, patch.kind ?? "", patch.sortedBy, patch.role ?? null, timestamp(clock()), patch.kind === undefined ? 0 : 1, patch.role === undefined ? 0 : 1);
 }
 
 /**
@@ -111,6 +118,18 @@ export function addUses(db: StudyDb, subject: string, sourceId: string, uses: re
 export function forgetMaterial(db: StudyDb, subject: string, sourceId: string): void {
   db.prepare("DELETE FROM materials WHERE subject_code = ? AND source_id = ?").run(subject, sourceId);
   db.prepare("UPDATE materials SET copy_of = NULL WHERE subject_code = ? AND copy_of = ?").run(subject, sourceId);
+}
+
+/**
+ * A book that is a course's only file is the course, so the form that makes a course does not ask what it is for. When taking files
+ * out leaves a course with one file whose role the learner said and that nobody has sorted yet, its row goes: the file is read as
+ * course material again, so a course with only that file still has a file to teach from.
+ */
+export function forgetLoneRole(db: StudyDb, store: Pick<SourceStore, "forSubject">, subject: string): void {
+  const [only, ...more] = store.forSubject(subject).filter((r) => r.kind === "yours");
+  if (only === undefined || more.length > 0) return;
+  const row = materialRow(db, subject, only.id);
+  if (row !== null && row.role !== null && row.sortedBy === null) forgetMaterial(db, subject, only.id);
 }
 
 /** Notes that a file looks like a changed copy of another, until the user says which it is; null clears the question. */
@@ -145,6 +164,13 @@ export function factsOnlyIds(db: StudyDb, subject: string): Set<string> {
     if (uses.includes("facts") && !uses.includes("teach") && !uses.includes("gaps")) ids.add(id);
   }
   return ids;
+}
+
+/** The course's files whose role (teach or gaps) the learner has said, by source id: a planner that sorts them keeps it (sortingLines, sort.ts). */
+export function settledRoles(db: StudyDb, subject: string, rows = materialRows(db, subject)): Map<string, MaterialRole> {
+  const roles = new Map<string, MaterialRole>();
+  for (const [id, row] of rows) if (row.role !== null) roles.set(id, row.role);
+  return roles;
 }
 
 /** The ids of a course's files that only fill gaps: they are read to find what a plan lacks, and never guide it. */

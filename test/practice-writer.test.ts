@@ -204,7 +204,7 @@ test("an answer refused once and then fixed is kept, and a usage limit stops the
 });
 
 const ctx = (over: Partial<ItemCheckContext> = {}): ItemCheckContext => ({
-  spec: { origin: "written", bank: null, name: null, url: null, like: "A problem about the idea.", insight: "Notice the order.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] },
+  spec: { origin: "written", alsoUses: [], bank: null, name: null, url: null, like: "A problem about the idea.", insight: "Notice the order.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] },
   readFrom: null,
   hasSourceSolution: false,
   codeLanguage: null,
@@ -258,13 +258,13 @@ test("the item's checks: its key rests on what its checks allow, a clean run bac
 });
 
 test("a bank problem the app can read is written from its page; with no solution of its own the reference is the app's, marked so (P-9)", async () => {
-  const bankProblem = { key: "list-1", source: LIST, title: "Search a list", url: `${LIST}/p1`, summary: "Find a number in a sorted list.", skills: ["binary-search"], difficulty: 2, needsFigure: false };
+  const bankProblem = { key: "list-1", source: LIST, title: "Search a list", url: `${LIST}/p1`, summary: "Find a number in a sorted list.", needs: ["binary-search"], practises: ["binary-search"], otherWays: [], beyond: null, difficulty: 2, needsFigure: false };
   const bankItem = { origin: "bank", bank: "list-1", name: null, url: null, like: null, insight: "Notice that the list is sorted.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] };
   const behaviour = {
     step1: () => goodStep1({ bank: [bankProblem] }),
     step2: (_s: string, _n: number, prompt: string) => {
       const entries = [...prompt.matchAll(/^- ([a-z0-9-]+): .* \((?:a skill|a capstone)\)$/gm)].map((m) => m[1] as string);
-      return goodStep2(entries, { "binary-search": { rungs: [{ kind: "plain", items: [bankItem] }, { kind: "varied", items: [{ ...bankItem, origin: "written", bank: null, like: "The same idea on names.", varies: "1.1", modelledOn: "list-1" }] }] } });
+      return goodStep2(entries, { "binary-search": { rungs: [{ kind: "plain", items: [bankItem] }, { kind: "varied", items: [{ ...bankItem, origin: "written", alsoUses: [], bank: null, like: "The same idea on names.", varies: "1.1", modelledOn: "list-1" }] }] } });
     },
   };
   // The writer never reads the page: its answer is refused (code checks that the page was read), and the item is not written.
@@ -311,9 +311,9 @@ test("a bank problem the app can read is written from its page; with no solution
 });
 
 test("a bank problem two skills' ladders both name is given as itself once: the second skill gets a new problem modelled on it", async () => {
-  const bankProblem = { key: "list-1", source: LIST, title: "Search a list", url: `${LIST}/p1`, summary: "Find a number in a sorted list.", skills: ["binary-search", "two-pointers"], difficulty: 2, needsFigure: false };
+  const bankProblem = { key: "list-1", source: LIST, title: "Search a list", url: `${LIST}/p1`, summary: "Find a number in a sorted list.", needs: ["binary-search", "two-pointers"], practises: ["binary-search", "two-pointers"], otherWays: [], beyond: null, difficulty: 2, needsFigure: false };
   const bankItem = { origin: "bank", bank: "list-1", name: null, url: null, like: null, insight: "Notice that the list is sorted.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] };
-  const ladder = { rungs: [{ kind: "plain", items: [bankItem] }, { kind: "varied", items: [{ ...bankItem, origin: "written", bank: null, like: "The same idea on names.", varies: "1.1", modelledOn: "list-1" }] }] };
+  const ladder = { rungs: [{ kind: "plain", items: [bankItem] }, { kind: "varied", items: [{ ...bankItem, origin: "written", alsoUses: [], bank: null, like: "The same idea on names.", varies: "1.1", modelledOn: "list-1" }] }] };
   const r = await practiceRig(
     {
       step1: () => goodStep1({ bank: [bankProblem] }),
@@ -395,7 +395,7 @@ test("an item done on an outside site says whether its answer is code; any other
 
 /** A rig whose Binary search items are outside problems on the docs list, which the app can read; the writer gives `answer`. */
 async function readableOutsideRig(answer: Answer, planned: Answer = {}) {
-  const outsideItem = { origin: "outside", bank: null, name: "Search a list", url: `${LIST}/p1`, like: null, insight: "Notice that the list is sorted.", varies: null, modelledOn: null, workspace: "outside_site", checks: ["outside_verdict", "judge"], ...planned };
+  const outsideItem = { origin: "outside", alsoUses: [], bank: null, name: "Search a list", url: `${LIST}/p1`, like: null, insight: "Notice that the list is sorted.", varies: null, modelledOn: null, workspace: "outside_site", checks: ["outside_verdict", "judge"], ...planned };
   const r = await practiceRig(
     {
       step1: () => goodStep1({ recipes: [{ concept: "binary-search", recipe: recipe({ workspaces: ["outside_site"], checks: ["outside_verdict", "judge"], sources: [LIST] }) }, { concept: "two-pointers", recipe: recipe() }] }),

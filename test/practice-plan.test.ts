@@ -14,7 +14,8 @@ import { recordContainer } from "../src/core/containers/store.ts";
 import { openDbFile, schemaVersion } from "../src/core/db.ts";
 import { MIGRATIONS } from "../src/core/migrations.ts";
 import { PracticePlanner, carriedEdits } from "../src/core/practice/planner.ts";
-import { PageReads, recipeProblems, step1Problems, step2Problems, type Step1Context, type Step2Context } from "../src/core/practice/shapes.ts";
+import { checkOutput } from "../src/core/calls/output-shape.ts";
+import { PageReads, recipeProblems, step1Problems, step1Schema, step2Problems, step2Shape, type Step1Context, type Step2Context } from "../src/core/practice/shapes.ts";
 import { recipeShort } from "../src/core/practice/step2.ts";
 import { allowedFor, bankOf, entriesOf, getPlan, getSettings, rungsOf, sectionRun, sectionRuns, sourcesOf } from "../src/core/practice/store.ts";
 import { practiceView } from "../src/core/practice/view.ts";
@@ -114,6 +115,18 @@ const ctx1 = (over: Partial<Step1Context> = {}): Step1Context => {
 };
 const answerOf = (over: Answer = {}): PracticePlanAnswer => goodStep1(over) as unknown as PracticePlanAnswer;
 
+test("bank problems name at least one practice skill and separate required concepts from alternative methods", () => {
+  const answer = (ideas: Answer) => answerOf({ bank: [{ ...answerOf().bank[0], ...ideas }] });
+  assert.deepEqual(step1Problems(answer({ needs: [], practises: ["binary-search", "two-pointers"] }), ctx1()), []);
+  assert.deepEqual(step1Problems(answer({ needs: ["binary-search", "two-pointers"], practises: ["binary-search", "two-pointers"] }), ctx1()), []);
+  assert.ok(!step1Schema.safeParse(answer({ practises: [] })).success);
+  assert.ok(!step1Schema.safeParse(answer({ beyond: " " })).success);
+  assert.match(step1Problems(answer({ otherWays: ["two-pointers"] }), ctx1()).join(" "), /every solution requires/);
+  for (const list of ["needs", "practises", "otherWays"]) {
+    assert.match(step1Problems(answer({ [list]: ["ghost"] }), ctx1()).join(" "), /replace "ghost"/);
+  }
+});
+
 test("step 1's checks pass a good answer and name each thing wrong, one sentence each", () => {
   assert.deepEqual(step1Problems(answerOf(), ctx1()), []);
   const has = (problems: string[], text: RegExp): void => assert.ok(problems.some((p) => text.test(p)), `${text} in ${JSON.stringify(problems)}`);
@@ -127,7 +140,7 @@ test("step 1's checks pass a good answer and name each thing wrong, one sentence
   has(step1Problems(answerOf({ recipes: [{ concept: "binary-search", recipe: recipe({ checks: ["tests"] }) }, { concept: "two-pointers", recipe: recipe() }] }), ctx1()), /"tests" runs the user's code/);
   // Every bank problem and link named exists.
   has(step1Problems(answerOf({ bank: [{ ...(goodStep1().bank as Answer[])[0], source: "https://nowhere.example/" }] }), ctx1()), /source "https:\/\/nowhere.example\/" is not in your sources list/);
-  has(step1Problems(answerOf({ bank: [{ ...(goodStep1().bank as Answer[])[0], skills: ["merge-sort"] }] }), ctx1()), /"merge-sort" is not a concept/);
+  has(step1Problems(answerOf({ bank: [{ ...(goodStep1().bank as Answer[])[0], needs: ["merge-sort"] }] }), ctx1()), /replace "merge-sort" with a concept key/);
   has(step1Problems(answerOf(), ctx1({ userLinks: ["https://mine.example/problems"] })), /learner's link https:\/\/mine.example\/problems is not in your sources list/);
   has(step1Problems(answerOf({ recipes: [{ concept: "binary-search", recipe: recipe({ workspaces: ["outside_site"], checks: ["judge"], sources: ["https://nowhere.example/"] }) }, { concept: "two-pointers", recipe: recipe() }] }), ctx1()), /not in your sources list/);
   // Capstones name real skills; no capstones needs a reason.
@@ -269,7 +282,7 @@ test("the yes makes one entry for each Apply concept and each capstone, all new;
     assert.equal(getPlan(r.f.study.db, "cd")?.status, "approved");
     assert.deepEqual(sourcesOf(r.f.study.db, "cd").map((s) => [s.url, s.origin, s.ticked, s.canRead]), [[LEETCODE, "found", true, "no"], [LIST, "found", false, "yes"]]);
     // The problem found on a ticked source is in the bank; each entry shows no ladder yet.
-    assert.deepEqual(bankOf(r.f.study.db, "cd").map((b) => [b.key, b.skills, b.origin]), [["two-sum", ["two-pointers"], "plan"]]);
+    assert.deepEqual(bankOf(r.f.study.db, "cd").map((b) => [b.key, b.needs, b.origin]), [["two-sum", ["two-pointers"], "plan"]]);
     assert.equal(count(r, "practice_rungs"), 0);
     // Nothing has been started, so no ladder is planned yet.
     assert.equal(r.calls.length, 1);
@@ -506,8 +519,63 @@ const ctx2 = (over: Partial<Step2Context> = {}): Step2Context => ({
   ...over,
 });
 type Item = Record<string, unknown>;
-const item = (over: Item = {}): Item => ({ origin: "written", bank: null, name: null, url: null, like: "A problem in a new setting.", insight: "Notice the sorted order.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"], ...over });
+const item = (over: Item = {}): Item => ({ origin: "written", alsoUses: [], bank: null, name: null, url: null, like: "A problem in a new setting.", insight: "Notice the sorted order.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"], ...over });
 const ladder = (...rungs: Item[][]) => ({ entries: [{ entry: "binary-search", recipe: null, rungs: rungs.map((items) => ({ kind: "plain" as const, items })), start: { rung: 1, reason: "" } }] }) as unknown as Parameters<typeof step2Problems>[0];
+
+const onSite = { origin: "outside", name: "A search", url: `${LEETCODE}/search`, like: null, workspace: "outside_site", checks: ["outside_verdict", "judge"] };
+
+test("a new recipe pairs a site's verdict with judge, and an item on that site uses both checks", () => {
+  const single = recipe({ workspaces: ["outside_site"], checks: ["outside_verdict"], sources: [LEETCODE] }) as unknown as Recipe;
+  const first = answerOf();
+  first.recipes[0]!.recipe = single;
+  assert.match(step1Problems(first, ctx1()).join(" "), /include judge alongside outside_verdict/);
+  const edits = { recipes: { "binary-search": single }, unticked: [], capstonesDropped: [] };
+  assert.deepEqual(carriedEdits(edits, answerOf(), ALLOWED), edits);
+  const option = { entry: 1, task: "Binary search", recipe: single, holders: ["cd"], current: true, phase: "new" as const, rung: 1, ladder: [] };
+  first.recipes[0]!.reuse = option.entry;
+  assert.deepEqual(step1Problems(first, ctx1({ others: new Map([["binary-search", [option]]]) })), []);
+  const paired = { ...option, recipe: answerOf().recipes[0]!.recipe };
+  assert.match(step1Problems(first, ctx1({ others: new Map([["binary-search", [paired]]]) })).join(" "), /include judge/);
+  const proposed = ladder([item({ ...onSite, checks: ["outside_verdict"] })]);
+  proposed.entries[0]!.recipe = single;
+  assert.match(step2Problems(proposed, ctx2({ entries: [{ key: "binary-search", recipe: null }] })).join(" "), /include judge alongside outside_verdict/);
+  for (const check of ["outside_verdict", "judge"]) {
+    assert.match(step2Problems(ladder([item({ ...onSite, checks: [check] })]), ctx2()).join(" "), /use both outside_verdict and judge/);
+  }
+  assert.deepEqual(step2Problems(ladder([item(onSite)], [item()]), ctx2()), [], "an in-app item still uses judge alone");
+  assert.deepEqual(step2Problems(ladder([item({ ...onSite, checks: ["outside_verdict"] })]), ctx2({ entries: [{ key: "binary-search", recipe: single }] })), []);
+});
+
+test("the first answer respects teaching order for all three origins and only that rule relaxes on the rewrite", () => {
+  const ctx = ctx2({
+    positions: new Map([["two-pointers", 8], ["binary-search", 5], ["hash-map", 2]]),
+    bank: new Map([["two-sum", { broken: false, needs: ["two-pointers"] }]]),
+  });
+  for (const spec of [item({ origin: "bank", bank: "two-sum", like: null }), item({ ...onSite, alsoUses: ["two-pointers"] }), item({ alsoUses: ["two-pointers"] })]) {
+    const answer = ladder([spec]);
+    const shape = step2Shape(ctx);
+    const first = checkOutput(shape, answer);
+    assert.ok(!first.ok);
+    assert.match(first.problems.join(" "), /two-pointers.*mixed rung at the top/);
+    assert.ok(checkOutput(shape, answer).ok);
+    answer.entries[0]!.rungs[0]!.kind = "mixed";
+    assert.deepEqual(step2Problems(answer, ctx), []);
+  }
+  assert.deepEqual(step2Problems(ladder([item({ modelledOn: "two-sum", alsoUses: ["hash-map"] })]), ctx), []);
+  for (const alsoUses of [null, undefined, ["ghost"], ["binary-search"]]) {
+    assert.match(step2Problems(ladder([item({ alsoUses })]), ctx, true).join(" "), /alsoUses/);
+  }
+});
+
+test("a ladder for an alternative method checks that method", () => {
+  const ctx = ctx2({
+    entries: [{ key: "binary-search", recipe: recipe({ checks: ["answer_key", "judge"] }) as unknown as Recipe }],
+    bank: new Map([["two-sum", { broken: false, needs: [], otherWays: ["binary-search"] }]]),
+  });
+  const bank = { origin: "bank", bank: "two-sum", like: null };
+  assert.match(step2Problems(ladder([item({ ...bank, checks: ["answer_key"] })]), ctx).join(" "), /judge to check the method/);
+  assert.deepEqual(step2Problems(ladder([item(bank)]), ctx), []);
+});
 
 test("step 2's checks: a ladder uses only what its recipe allows, real and unbroken problems, and earlier items to vary", () => {
   assert.deepEqual(step2Problems(ladder([item()], [item({ varies: "1.1" })]), ctx2()), []);
@@ -515,8 +583,8 @@ test("step 2's checks: a ladder uses only what its recipe allows, real and unbro
   has(step2Problems(ladder([item({ origin: "bank", bank: "gone", like: null })]), ctx2()), /marked broken/);
   has(step2Problems(ladder([item({ origin: "bank", bank: "nope", like: null })]), ctx2()), /not one/);
   has(step2Problems(ladder([item({ origin: "bank", bank: "two-sum", like: null }), item({ origin: "bank", bank: "two-sum", like: null })]), ctx2()), /used twice/);
-  has(step2Problems(ladder([item({ origin: "outside", name: "Bad", url: "https://leetcode.example/problems/bad", like: null, workspace: "outside_site", checks: ["outside_verdict"] })]), ctx2()), /link .* is marked broken/);
-  has(step2Problems(ladder([item({ origin: "outside", name: "Fine", url: "https://leetcode.example/problems/fine", like: null, workspace: "text_box" })]), ctx2()), /done on its site/);
+  has(step2Problems(ladder([item({ ...onSite, url: "https://leetcode.example/problems/bad" })]), ctx2()), /link .* is marked broken/);
+  has(step2Problems(ladder([item({ ...onSite, workspace: "text_box", checks: ["judge"] })]), ctx2()), /done on its site/);
   has(step2Problems(ladder([item({ workspace: "paper" })]), ctx2()), /workspace paper is not in the entry's recipe/);
   has(step2Problems(ladder([item({ checks: ["answer_key"] })]), ctx2()), /check answer_key is not in the entry's recipe/);
   has(step2Problems(ladder([item({ like: "short" })]), ctx2()), /needs "like"/);

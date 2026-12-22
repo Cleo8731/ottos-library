@@ -23,7 +23,7 @@ import { isWritten, itemContext, type ItemContext, answerPictureIn } from "./ite
 import { saveWorkFile } from "./work-files.ts";
 import { itemScreen, offersTicks, resultView } from "./item-screen.ts";
 import { attemptById, itemById, patchItemContent, referenceByline } from "./items.ts";
-import { judgedPass, runJudge } from "./judge.ts";
+import { judgedPass, methodShown, runJudge } from "./judge.ts";
 import { backToRung, chooseAfterHints, PracticeRefused, recordResult, setItemAside, type ResultEffect } from "./rules.ts";
 import { checkingHolders, bankRowOf, entryById, markSourceBroken, setBankStatement } from "./store.ts";
 import { answerPictureOf, hasShownWork, imageViews, isPicture, pagesOf, patchWork, photosOf, workOf, type ImageRef, type WorkRow } from "./work.ts";
@@ -575,13 +575,15 @@ export class PracticeDoing {
     // own unless the item marks the work, which then needs its key points too; working the item does not mark never fails a right answer.
     const right = final === "decide" ? record?.final?.verdict === "right" : final;
     const marked = final === undefined || ctx.item.content.checks.includes("judge");
-    const byPoints = record !== null && judgedPass(score, record.slower);
+    // An item whose problem requires a method passes only when the work covers the key point that names it.
+    const method = record === null || methodShown(ctx.item.content, (n) => record.points[n - 1]?.covered === true);
+    const byPoints = record !== null && judgedPass(score, record.slower, method);
     const pass = right !== false && (marked ? byPoints : right === true);
     const hit = record?.points.filter((p) => p.covered).length ?? 0;
     const total = record?.points.length ?? 0;
     const after = tests === undefined ? "" : "every test passed, but ";
     const verdict =
-      right === false ? FINAL_WRONG : !marked ? FINAL_RIGHT : pass ? `Passed: ${tests === undefined ? "" : "every test, and "}${hit} of ${total} key points` : record?.slower === true ? `Not yet: ${after}a slower approach than the reference` : `Not yet: ${after}${hit} of ${total} key points`;
+      right === false ? FINAL_WRONG : !marked ? FINAL_RIGHT : pass ? `Passed: ${tests === undefined ? "" : "every test, and "}${hit} of ${total} key points` : record?.slower === true ? `Not yet: ${after}a slower approach than the reference` : `Not yet: ${after}${hit} of ${total} key points${method ? "" : ", without the method the problem asks for"}`;
     // The context is read again: the judge may have written the reference onto the item.
     // Work the item does not mark has no score: its ticks, if any were kept from before, count for nothing.
     return this.finish(itemContext(this.o.db, itemId) ?? ctx, { outcome: pass ? "pass" : "miss", verdict, score: marked ? score : null, judge: record, ...(right === undefined ? {} : { keyMatched: right, finalBy: final === "decide" ? "judge" : "code" }), ...(tests === undefined ? {} : { tests }) });

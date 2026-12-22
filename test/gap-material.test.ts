@@ -158,7 +158,7 @@ test("Plan again of a Taught course keeps gap files out of the course material a
     assert.equal(planRow(f.study.db, "cd")?.status, "ready");
     const prompt = promptsOf(f, "Plan the Coding course").at(-1) ?? "";
     const courseAt = prompt.indexOf("The learner gave these files of their own");
-    const gapAt = prompt.indexOf("The learner added these gap files later");
+    const gapAt = prompt.indexOf("The learner gave these gap files as extra reading");
     assert.ok(courseAt >= 0 && gapAt > courseAt, "the course files come first, then the gap files");
     assert.ok(prompt.indexOf('yours-01 "Search notes"') > courseAt && prompt.indexOf('yours-01 "Search notes"') < gapAt);
     assert.ok(prompt.indexOf(`${gap} "Heaps"`) > gapAt, "the gap file is listed only as gap material");
@@ -216,13 +216,13 @@ test("the writer puts a gap file first only for the concept it added; for the ot
     assert.ok(added.length > 0, "the added concept was written");
     assert.match(firstPlace(added), /yours-01/);
     assert.match(firstPlace(added), /yours-02 "Heaps"/);
-    assert.doesNotMatch(added, /added these gap files later/);
+    assert.doesNotMatch(added, /gave these gap files as extra reading/);
 
     // Any other concept: the course file stays first, and the gap file is listed apart with its rule.
     const other = promptFor("hash-map");
     assert.match(firstPlace(other), /yours-01/);
     assert.doesNotMatch(firstPlace(other), /yours-02/);
-    assert.match(other, /The user added these gap files later, to fill what the course material leaves out:\n- yours-02 "Heaps"/);
+    assert.match(other, /The user gave these gap files as extra reading, to fill what the course material leaves out:\n- yours-02 "Heaps"/);
     assert.match(other, /Gap files do not come first for this note\./);
     assert.match(other, /never in place of it\./);
   } finally {

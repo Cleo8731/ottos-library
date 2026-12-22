@@ -132,8 +132,17 @@ export interface ItemContent {
    * so such an item asks for code as it always did.
    */
   codeAnswer?: boolean;
-  /** For a mixed problem the app wrote: the course's other skills its answer needs, by key. Absent in any other item. */
+  /**
+   * For a problem the app wrote: the course's other ideas its answer needs, by key, as its writer found them (empty when it needs none).
+   * Absent in a problem of a site, the bank or the user's files, and in a written problem that is not mixed kept before the field covered
+   * every written problem.
+   */
   alsoUses?: string[];
+  /**
+   * For a judged item whose statement requires a method: the number of the key point (from 1) that names it. Judged work that does not
+   * cover that point does not pass, whatever else it covers. Absent in any other item.
+   */
+  methodPoint?: number;
 }
 
 /** The kinds of final answer an item can ask for (fair judging, the user, 2026-12-18). */

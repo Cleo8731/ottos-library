@@ -20,7 +20,7 @@ const EXAM = "Search exam 2024\n\nQuestion 1. How many comparisons does binary s
 const HOMEWORK = "Homework 2\n\nQuestion 1. Look at Figure 1 and say how many comparisons finding the node 7 takes.";
 const PAGE = "Binary search, on the web: it compares the target with the middle item of a sorted range.";
 
-const problem = (key: string, statement: string, solution: string | null): FileProblem => ({ key, title: key, summary: "A problem of the file.", statement, solution, skills: [], difficulty: 2, needsFigure: false, ref: { page: null, label: "Question 1" } });
+const problem = (key: string, statement: string, solution: string | null): FileProblem => ({ key, title: key, summary: "A problem of the file.", statement, solution, needs: [], practises: [], otherWays: [], beyond: null, difficulty: 2, needsFigure: false, ref: { page: null, label: "Question 1" } });
 
 /** A study record as it was before the move: course files in sources/, practice files in sources/practice/files/ with their rows and problems. */
 async function oldLayout(): Promise<{ study: TempStudy; course: SourceStore; practice: SourceStore; rows: { exam: number; homework: number; lecture: number } }> {

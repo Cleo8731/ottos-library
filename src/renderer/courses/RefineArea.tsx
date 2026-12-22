@@ -161,7 +161,7 @@ function RefineFiles({ subject, files }: { subject: string; files: readonly Refi
     <div className="refine-files">
       <p className="refine-ask">
         <span className="field-label">Files to read</span>
-        <HelpTip label="About: Files to read" tip="The files of this course that no plan has read yet. This refine reads the ones you tick. A file that only fills gaps never decides what the course contains." />
+        <HelpTip label="About: Files to read" tip="The files of this course that no plan has read yet. This refine reads the ones you tick. A file marked Extra reading never decides what the course contains." />
         <button type="button" className="quiet small" onClick={() => open("materials", "files")}>
           Add files
         </button>
@@ -179,7 +179,7 @@ function RefineFiles({ subject, files }: { subject: string; files: readonly Refi
                 </span>
               </label>
               {f.kind !== "" && <span className="muted">{f.kind}</span>}
-              {f.forGaps && <span className="chip">Fills gaps</span>}
+              {f.forGaps && <span className="chip">Extra reading</span>}
             </li>
           ))}
         </ul>

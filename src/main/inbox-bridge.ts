@@ -8,6 +8,7 @@ import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { StudyDb } from "../core/db.ts";
 import { gapFileIds } from "../core/librarian/state.ts";
+import { forgetLoneRole, materialRows } from "../core/materials/uses.ts";
 import { scanCachePath } from "../core/notes/paths.ts";
 import { folderSource, kindOfPath, zipSource } from "../core/sources/bundle.ts";
 import { Inbox, type DropEntry, type EntryOutcome, type InboxFile } from "../core/sources/inbox.ts";
@@ -17,6 +18,7 @@ import { removalCheck, removeOwnSource } from "../core/sources/remove.ts";
 import { ScanCache } from "../core/sources/scan-cache.ts";
 import type { SourceStore } from "../core/sources/store.ts";
 import type { SavedPage } from "../shared/first-run.ts";
+import { isWholeBook } from "../shared/materials.ts";
 import { INBOX_CHANNELS as CH, type DropView, type InboxItem, type RemoveSourceResult } from "../shared/inbox.ts";
 import { SUBJECT_CODE } from "../shared/subject-codes.ts";
 
@@ -98,14 +100,21 @@ export function registerInboxBridge(db: StudyDb, sources: SourceStore, options: 
       return { ...i, removable: check(sources.record(i.state.sourceId)) === null };
     });
   };
-  /** The user's own pages saved for each subject code, each saying whether it can still be removed. */
+  /** The user's own pages saved for each subject code, each saying whether it can still be removed, whether it is a whole book, and what the learner said it is for. */
   const savedNow = (codes: readonly string[]): Record<string, SavedPage[]> => {
     if (codes.length === 0) return {};
     const records = sources.index();
     return Object.fromEntries(
       codes.map((code) => {
-        const check = removalCheck(db, code);
-        return [code, savedPagesOf(records, code, gapFileIds(db, code)).map((p) => ({ ...p, removable: check(records.record(p.id)) === null }))];
+        const rows = materialRows(db, code);
+        const check = removalCheck(db, code, rows);
+        return [
+          code,
+          savedPagesOf(records, code, gapFileIds(db, code)).map((p) => {
+            const record = records.record(p.id);
+            return { ...p, removable: check(record) === null, book: record !== null && isWholeBook(record), role: rows.get(p.id)?.role ?? null };
+          }),
+        ];
       }),
     );
   };
@@ -120,7 +129,10 @@ export function registerInboxBridge(db: StudyDb, sources: SourceStore, options: 
   handlePress(CH.removeSource, (_e, subject: unknown, sourceId: unknown): RemoveSourceResult => {
     if (typeof subject !== "string" || !SUBJECT_CODE.test(subject) || typeof sourceId !== "string") return { ok: false, reason: "That file could not be found." };
     const result = removeOwnSource(db, sources, subject, sourceId);
-    if (result.ok) inbox.forget(subject, sourceId);
+    if (result.ok) {
+      inbox.forget(subject, sourceId);
+      forgetLoneRole(db, sources, subject);
+    }
     return result;
   });
   handlePress(CH.clearInboxFinished, () => inbox.clearFinished());

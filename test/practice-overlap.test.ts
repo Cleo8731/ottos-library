@@ -29,7 +29,7 @@ import { approvePlan, goodStep1, goodStep2, practiceRig, recipe, startConcept, t
 const deps = (r: PracticeRig) => ({ db: r.f.study.db, clock: () => r.f.now.value });
 const today = (r: PracticeRig) => studyDayOf(r.f.now.value);
 const way = recipe() as unknown as Recipe;
-const plain: ItemSpec = { origin: "written", bank: null, name: null, url: null, like: "Trace the two markers.", insight: "Only one marker moves.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] };
+const plain: ItemSpec = { origin: "written", alsoUses: [], bank: null, name: null, url: null, like: "Trace the two markers.", insight: "Only one marker moves.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] };
 const ladder = (count: number, item = plain) => Array.from({ length: count }, (_, i) => ({ number: i + 1, kind: i === 0 ? "plain" as const : "harder" as const, items: [{ ...item, insight: `Demand ${i + 1}. ${item.insight}` }] }));
 
 test("migration 68 keeps every attempt on one skill, one ladder and one Library problem", () => {
@@ -59,6 +59,29 @@ test("migration 68 keeps every attempt on one skill, one ladder and one Library 
     assert.deepEqual(db.prepare("SELECT problem_id FROM practice_items").all().map((i) => i.problem_id), [1, 1]);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM practice_bank").get()?.n, 1);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+  }
+});
+
+test("migration 71 keeps every bank note needed and practised, including problems still awaiting approval", () => {
+  const db = openDbFile(":memory:", MIGRATIONS.filter((m) => m.version < 71));
+  try {
+    db.exec(`
+      INSERT INTO practice_bank (id, subject_code, key, origin, title, added_at)
+        VALUES (1, 'tr', 'paths', 'plan', 'Find a path', '2026-01-01');
+      INSERT INTO practice_problem_notes VALUES (1, 'tr-01'), (1, 'tr-02');
+      INSERT INTO practice_plans (subject_code, status, plan, started_at)
+        VALUES ('tr', 'ready', '{"bank":[{"key":"turn","skills":["map","signs"]},{"key":"hill","skills":["slope"]}]}', '2026-01-01');
+    `);
+    migrate(db, MIGRATIONS);
+    assert.deepEqual(db.prepare("SELECT * FROM practice_problem_notes ORDER BY note_id").all().map((n) => [n.note_id, n.needed, n.practised, n.other_way]),
+      [["tr-01", 1, 1, 0], ["tr-02", 1, 1, 0]]);
+    assert.equal(db.prepare("SELECT beyond FROM practice_bank").get()?.beyond, null);
+    assert.deepEqual(getPlan(db, "tr")?.plan?.bank, [
+      { key: "turn", needs: ["map", "signs"], practises: ["map", "signs"], otherWays: [], beyond: null },
+      { key: "hill", needs: ["slope"], practises: ["slope"], otherWays: [], beyond: null },
+    ]);
   } finally {
     db.close();
   }
@@ -129,7 +152,7 @@ test("writers reserve one file problem by id, and an unrelated file with the sam
       const id = insertFileSource(db, subject, { fileId, fileName: "map.pdf", title: "Exercises" }, clock);
       const [saved] = saveFileProblems(db, subject, fileSourceById(db, subject, id)!, [{
         key, statement: "Where is the right marker now?", title: key, summary: "Locate the right marker.", solution: null, difficulty: 2,
-        needsFigure: false, skills: [], ref: { page: 3, label: "Exercise 2" },
+        needsFigure: false, needs: [], practises: [], otherWays: [], beyond: null, ref: { page: 3, label: "Exercise 2" },
       }], clock);
       return { ...plain, origin: "bank" as const, like: null, bank: saved!.key };
     };
@@ -176,7 +199,7 @@ test("a file may supply a skill only while an active holder offers it", async ()
     const source = insertFileSource(db, "cd", file, clock);
     const [problem] = saveFileProblems(db, "cd", fileSourceById(db, "cd", source)!, [{
       key: "roads", statement: "Which road is shorter?", summary: "Find the distance.", title: "Roads", solution: null,
-      skills: ["two-pointers"], difficulty: 1, needsFigure: false, ref: { page: null, label: "Part A" },
+      needs: ["two-pointers"], practises: ["two-pointers"], otherWays: [], beyond: null, difficulty: 1, needsFigure: false, ref: { page: null, label: "Part A" },
     }]);
     assert.equal(db.prepare("SELECT entry_id FROM practice_problem_skills WHERE problem_id = ?").get(problem!.id)?.entry_id, id);
     replaceRungs(db, id, ladder(2, { ...plain, origin: "bank", like: null, bank: "roads" }), null);
@@ -203,7 +226,7 @@ test("a start changed during writing discards the obsolete problem and releases 
     syncNew(deps(r));
     const ref = insertFileSource(db, "cd", { fileId: "walk", fileName: "walk.pdf", title: "Walk" }, clock);
     saveFileProblems(db, "cd", fileSourceById(db, "cd", ref)!, [{
-      key: "walk", statement: "Which marker moves next?", title: "Markers", summary: "Move one marker.", solution: null, difficulty: 1, needsFigure: false, skills: [],
+      key: "walk", statement: "Which marker moves next?", title: "Markers", summary: "Move one marker.", solution: null, difficulty: 1, needsFigure: false, needs: [], practises: [], otherWays: [], beyond: null,
       ref: { page: 1, label: "Question 4" },
     }], clock);
     const original = { ...plain, origin: "bank" as const, bank: "walk", like: null };

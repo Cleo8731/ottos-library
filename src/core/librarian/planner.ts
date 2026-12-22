@@ -5,6 +5,7 @@
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import type { LearnerContext, LearnerSubject } from "../learner.ts";
 import { sortingLines } from "../materials/sort.ts";
+import type { MaterialRole } from "../../shared/materials.ts";
 import { studyDayOf } from "../study-day.ts";
 import { sourceTools } from "../sources/tools.ts";
 import type { PageDeps } from "../sources/page.ts";
@@ -14,6 +15,7 @@ import type { CoursePlan } from "../../shared/courses.ts";
 import { factsLines, factsRule, roleLines } from "./gap-material.ts";
 import type { AppTool } from "../calls/app-tools.ts";
 import { MAX_CONCEPTS, libraryChecks, planShape, withoutLostPassages, type LibraryIndexEntry, type PlanCheckContext } from "./plan.ts";
+import { CONCEPT_RULES, planCheckRule } from "./concept-rules.ts";
 import { MOVES_RULES, libraryLines } from "./library-index.ts";
 import { repairedPlan, settle, type PlanCallResult } from "./repair.ts";
 import { SIFTING_RULES, goalLines, type PromptGoal } from "./sifting.ts";
@@ -58,6 +60,8 @@ export interface PlannerInput {
   ownPages?: readonly OwnPage[];
   /** The ids of those files that nobody has sorted yet: the planner says what each is used for (materials/sort.ts). */
   sortFiles?: readonly string[];
+  /** The files whose teach or gaps the learner has said (settledRoles, materials/uses.ts): the planner keeps it. */
+  sortRoles?: ReadonlyMap<string, MaterialRole>;
 }
 
 export interface PlannerDeps {
@@ -89,7 +93,7 @@ How you work:
 
 How you plan:
 - Notes are small: one idea each, linked by prerequisites. A big topic is several notes, not one. A concept is something the learner can be asked a question about.
-- List sections in teaching order, and concepts in teaching order inside them. A concept's prerequisites are real dependencies, never "nice to have", and never form a loop.
+- List sections in teaching order, and concepts in teaching order inside them. Prerequisites never form a loop.
 - Suggest a depth for each concept and say why, from the goals and what the learner already knows: Recognize (say what it is, tell it from look-alikes), Understand (explain how and why), Apply (use it on unseen problems). Use Apply for what the goals use directly, Understand for what supports it, and Recognize for side topics.
 - The learner reads the summary and each depth reason on the page where they say yes, so write them to the learner in plain words, as "you" ("You already read French daily, so..."), not as "the learner".
 - Where an earlier concept should deliberately set up a detail, example or notation that a later concept needs, list it as a forward link, in the words both notes will use.
@@ -100,11 +104,15 @@ How you plan:
 - An idea the learner already knows is still planned; the "Studied before" marks below say what they know.
 - Serve the learner's goals, first the ones marked for this course when some are: they set each concept's depth and what is stressed, and where goals compete, the first goal wins.
 
+${CONCEPT_RULES}
+
 ${SECTIONS_RULE}
 
 ${STUDIED_RULE}
 
-${MOVES_RULES}`;
+${MOVES_RULES}
+
+${planCheckRule({ files: true, web: true })}`;
 
 /** The rule about patterns, for every subject: a subject that has them names them; one that has none gets none. */
 export const PATTERN_RULE = `Patterns. Many subjects have repeatable patterns: problem-solving patterns, design patterns, proof techniques, and the like. Where this subject has them, give each pattern a concept of kind "pattern" with its key insight: the one thing the learner must notice to see that the pattern applies and why it works, in a sentence or two. Put the ideas a pattern needs before it, as concepts of kind "idea". Do not invent patterns for a subject that has none. A named practice problem or case study is not a concept: plan the ideas it uses.`;
@@ -137,11 +145,11 @@ export function plannerPrompt(input: PlannerInput): string {
     lines.push(
       ...roleLines(rest, "plan", {
         course: "The learner gave these files of their own for this subject (their saved sources; read them before you search the web):",
-        gap: "The learner added these gap files later (their saved sources; read them after you have planned from the course material):",
+        gap: "The learner gave these gap files as extra reading (their saved sources; read them after you have planned from the course material):",
       }),
       ...factsLines(facts),
     );
-    lines.push(...folderLines(input.ownPages ?? []), ...pictureLines(input.ownPages ?? [], "planner"), SIFTING_RULES, "", ...sortingLines(input.sortFiles ?? []));
+    lines.push(...folderLines(input.ownPages ?? []), ...pictureLines(input.ownPages ?? [], "planner"), SIFTING_RULES, "", ...sortingLines(input.sortFiles ?? [], input.sortRoles));
     if (facts.length > 0 || (input.sortFiles ?? []).length > 0) lines.push(factsRule(true), "");
   }
   lines.push(...libraryLines(index, input.layout));

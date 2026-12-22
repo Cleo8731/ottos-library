@@ -16,6 +16,7 @@ import { mapAnswer, runModelCall, type CallDeps } from "../calls/call.ts";
 import { defineShape } from "../calls/output-shape.ts";
 import type { LearnerContext, LearnerSubject } from "../learner.ts";
 import { sortingLines } from "../materials/sort.ts";
+import type { MaterialRole } from "../../shared/materials.ts";
 import { folderLines, ownPageLines, pictureLines, splitByRole, splitFacts, type OwnPage } from "../sources/own-pages.ts";
 import { sourceTools } from "../sources/tools.ts";
 import type { SourceStore } from "../sources/store.ts";
@@ -23,6 +24,7 @@ import { studyDayOf } from "../study-day.ts";
 import type { CoursePlan } from "../../shared/courses.ts";
 import { factsLines, factsRule, gapLines } from "./gap-material.ts";
 import { MAX_CONCEPTS, importedPlanOf, importedPlanSchema, libraryChecks, moreConceptsSchema, planProblems, type PlanCheckContext } from "./plan.ts";
+import { CONCEPT_RULES, planCheckRule } from "./concept-rules.ts";
 import { PATTERN_RULE, SECTIONS_RULE, STUDIED_RULE, type LibraryIndexEntry, type PlanSize } from "./planner.ts";
 import { MOVES_RULES, libraryLines } from "./library-index.ts";
 import type { AppTool } from "../calls/app-tools.ts";
@@ -68,6 +70,8 @@ export interface ImportedInput {
   otherPages?: readonly OwnPage[];
   /** For the course's first plan: the ids of the pages nobody has sorted yet. The planner says what each is used for (materials/sort.ts). */
   sortFiles?: readonly string[];
+  /** The pages whose teach or gaps the learner has said (settledRoles, materials/uses.ts): the planner keeps it. */
+  sortRoles?: ReadonlyMap<string, MaterialRole>;
 }
 
 export interface ImportedDeps {
@@ -106,11 +110,13 @@ export function soFarConceptLines(soFar: CourseSoFar): string[] {
 
 export const SHARED_RULES = `How you plan:
 - Notes are small: one idea each, linked by prerequisites. A big topic is several notes, not one. A concept is something the learner can be asked a question about. Give each idea the pages teach its own note, however many that makes: do not pad the course and do not cut it.
-- Put the concepts in teaching order: what builds on what comes first, and where the pages' own order already does that, follow it. A concept's prerequisites are real dependencies, never "nice to have", and never form a loop. A prerequisite is a concept's key, or the id of a Library note.
+- Put the concepts in teaching order: what builds on what comes first, and where the pages' own order already does that, follow it. Prerequisites never form a loop. A prerequisite is a concept's key, or the id of a Library note.
 - Every concept names where the pages teach it: one to a few passages from each source that teaches it, each with the page's source id (yours-01 and so on) and the passage's first words, copied from the page's text. Name only the pages you were given.
 - The course covers all of the pages' material, whatever the goals are. A goal that names only part of it (one part of a course, the topics of one exam) does not make the rest padding and does not shrink the course: plan every idea the pages teach. The app uses the goals to choose what Review and Practice put first, and how they pace it before a date.
 - Suggest a depth for each concept and say why, from what the pages ask of the learner and what the learner already knows: Recognize (say what it is, tell it from look-alikes), Understand (explain how and why), Apply (use it on unseen problems). An idea the pages set problems or exercises on is Apply. Give an idea the same depth whether or not a goal covers it. Write each reason to the learner in plain words, as "you", never as "the learner".
 - ${PATTERN_RULE}
+
+${CONCEPT_RULES}
 
 ${SECTIONS_RULE}
 
@@ -131,7 +137,9 @@ How you work:
 2. List the concepts the pages teach, and plan them. Gap files, if the request lists any, are not pages the course is made from: the request says how to use them.
 3. Give the finished plan by calling the output tool.
 
-${SHARED_RULES}`;
+${SHARED_RULES}
+
+${planCheckRule({ files: true, web: false })}`;
 
 const MORE_SYSTEM = `You are the course planner of a personal study app. The learner already has a course made from their own pages for one subject, and has now added more: new pages, or a written request, or both. You find what those bring that the course does not have yet. You have no web access; the pages are all you read. Files the request calls gap files only fill gaps in the course: the request says how.
 
@@ -143,7 +151,9 @@ How you work:
 
 ${PLACING_RULE}
 
-${SHARED_RULES}`;
+${SHARED_RULES}
+
+${planCheckRule({ files: true, web: false })}`;
 
 export function importedPrompt(input: ImportedInput): string {
   const { learner, subject, goals, index, pages, size, soFar } = input;
@@ -171,7 +181,7 @@ export function importedPrompt(input: ImportedInput): string {
     lines.push("", soFar === undefined ? "Their pages (the only sources you read):" : "The new pages (read these):");
     lines.push(...(course.length === 0 ? ["(none: the learner gave no new pages)"] : ownPageLines(course)), "");
   }
-  lines.push(...gapLines(gap, soFar === undefined ? "plan" : "add", soFar === undefined ? "Their gap files (the learner added these later; read them after the pages above):" : "The new gap files (read these after any new pages):"));
+  lines.push(...gapLines(gap, soFar === undefined ? "plan" : "add", soFar === undefined ? "Their gap files (extra reading; read them after the pages above):" : "The new gap files (read these after any new pages):"));
   // Only a refine's request may need the other pages; pages added later are read on their own.
   if (soFar !== undefined && refine && (input.otherPages ?? []).length > 0) {
     lines.push("The learner's other pages (the course was planned from these; name them only for a concept the request asks for that they teach and the course does not have):");
@@ -179,7 +189,7 @@ export function importedPrompt(input: ImportedInput): string {
   }
   lines.push(...factsLines(facts));
   lines.push(...folderLines([...pages, ...(input.otherPages ?? [])]), ...pictureLines([...pages, ...(input.otherPages ?? [])], "planner"));
-  if (first) lines.push(...sortingLines(input.sortFiles ?? []));
+  if (first) lines.push(...sortingLines(input.sortFiles ?? [], input.sortRoles));
   if (first && (facts.length > 0 || (input.sortFiles ?? []).length > 0)) lines.push(factsRule(false), "");
   if (size.max < MAX_CONCEPTS) {
     lines.push(`THIS IS A SMALL TEST RUN. The pages are short: plan at most ${size.max} concepts (join closely related ideas), and offer at most two recommended additions. Keep the plan short but complete in every field.`, "");

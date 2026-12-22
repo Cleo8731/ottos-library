@@ -11,7 +11,7 @@ import { OTHER_SECTION, sectionOfConcepts } from "../librarian/sections.ts";
 import { languageById } from "../containers/languages.ts";
 import { deepestTaught, skillOpenDay, startsOf } from "../teach/taught.ts";
 import type { ConceptMemory } from "../review/memory.ts";
-import { normalizeUrl, type Account, type Allowed, type CanRead, type FileRef, type PlanBankProblem, type PlanSource, type PracticeEdits, type PracticePlanAnswer, type Recipe, type RungSpec } from "../../shared/practice.ts";
+import { normalizeUrl, type Account, type Allowed, type CanRead, type FileRef, type PlanBankProblem, type PlanSource, type PracticeEdits, type PracticePlanAnswer, type ProblemIdeas, type Recipe, type RungSpec } from "../../shared/practice.ts";
 
 // ---- Switches and words (PD-12) -----------------------------------------------------------------
 
@@ -325,7 +325,7 @@ export function saveSource(db: StudyDb, subject: string, source: PlanSource, tic
 
 // ---- The problem bank ------------------------------------------------------------------------------------------------
 
-export interface BankRow {
+export interface BankRow extends ProblemIdeas {
   id: number;
   subject: string;
   key: string;
@@ -334,7 +334,6 @@ export interface BankRow {
   title: string;
   url: string | null;
   summary: string;
-  skills: string[];
   difficulty: number | null;
   needsFigure: boolean;
   /** The problem's text, once it has been read or pasted (a problem of the user's files has it from the start); null while it is only a name and a link. */
@@ -357,7 +356,10 @@ interface RawBank {
   title: string;
   url: string | null;
   summary: string;
-  skills: string;
+  needs: string;
+  practises: string;
+  otherWays: string;
+  beyond: string | null;
   difficulty: number | null;
   needs_figure: number;
   statement: string | null;
@@ -376,7 +378,10 @@ const bankFromRaw = (r: RawBank): BankRow => ({
   title: r.title,
   url: r.url,
   summary: r.summary,
-  skills: JSON.parse(r.skills) as string[],
+  needs: JSON.parse(r.needs) as string[],
+  practises: JSON.parse(r.practises) as string[],
+  otherWays: JSON.parse(r.otherWays) as string[],
+  beyond: r.beyond,
   difficulty: r.difficulty,
   needsFigure: r.needs_figure === 1,
   statement: r.statement,
@@ -386,29 +391,35 @@ const bankFromRaw = (r: RawBank): BankRow => ({
   brokenReason: r.broken_reason,
 });
 
-function bankRows(db: StudyDb, subject: string, columns: "b.*" | "b.id") {
+function bankRows(db: StudyDb, subject: string, needsOnly: boolean) {
   // Start with the problem's few notes, then look each up by course and note id. Keep the course key order.
-  return db.prepare(`SELECT ${columns}, (
+  const keys = (flag: "needed" | "practised" | "other_way") => `(
       SELECT json_group_array(c.key ORDER BY c.key) FROM practice_problem_notes n
       CROSS JOIN plan_concepts c ON c.note_id = n.note_id AND c.status <> 'dropped'
-      WHERE n.problem_id = b.id AND c.subject_code = ?) AS skills
-    FROM practice_bank b WHERE b.subject_code = ? OR b.id IN (
+      WHERE n.problem_id = b.id AND n.${flag} AND c.subject_code = $subject)`;
+  const columns = needsOnly ? "b.id" : `b.*, ${keys("practised")} AS practises, ${keys("other_way")} AS otherWays`;
+  return db.prepare(`SELECT ${columns}, ${keys("needed")} AS needs
+    FROM practice_bank b WHERE b.subject_code = $subject OR b.id IN (
       SELECT p.problem_id FROM practice_problem_sources p JOIN practice_sources s ON s.id = p.source_id
-        LEFT JOIN practice_files f ON f.source_id = s.id WHERE COALESCE(f.subject_code, s.subject_code) = ?
-      UNION SELECT problem_id FROM practice_available_problems WHERE subject_code = ?
-      UNION SELECT p.problem_id FROM practice_problem_skills p JOIN practice_holds h ON h.entry_id = p.entry_id WHERE h.subject_code = ?
-    ) ORDER BY b.id`).all(subject, subject, subject, subject, subject);
+        LEFT JOIN practice_files f ON f.source_id = s.id WHERE COALESCE(f.subject_code, s.subject_code) = $subject
+      UNION SELECT problem_id FROM practice_available_problems WHERE subject_code = $subject
+      UNION SELECT p.problem_id FROM practice_problem_skills p JOIN practice_holds h ON h.entry_id = p.entry_id WHERE h.subject_code = $subject
+    ) ORDER BY b.id`).all({ $subject: subject });
 }
 
 // Model calls use a short Library-wide key. The problem's skills and other
 // prerequisites are independent of each course's concept keys.
 export function bankOf(db: StudyDb, subject: string): BankRow[] {
-  return (bankRows(db, subject, "b.*") as unknown as RawBank[]).map(bankFromRaw);
+  return (bankRows(db, subject, false) as unknown as RawBank[]).map(bankFromRaw);
 }
 
 /** The same problems in the course, without reading statements, solutions or file references. */
-export function bankSkills(db: StudyDb, subject: string): Map<number, string[]> {
-  return new Map(bankRows(db, subject, "b.id").map((r) => [Number(r.id), JSON.parse(String(r.skills)) as string[]]));
+export function bankNeeds(db: StudyDb, subject: string): Map<number, string[]> {
+  return new Map(bankRows(db, subject, true).map((r) => [Number(r.id), JSON.parse(String(r.needs)) as string[]]));
+}
+
+export function problemKeys(p: ProblemIdeas): string[] {
+  return [...new Set([...p.needs, ...p.practises, ...p.otherWays])].sort();
 }
 
 export function freeProblemKey(db: StudyDb, wanted: string): string {
@@ -418,11 +429,23 @@ export function freeProblemKey(db: StudyDb, wanted: string): string {
   return key;
 }
 
-export function linkProblem(db: StudyDb, id: number, subject: string, keys: readonly string[], sourceId: number | null): void {
+/** A bank description replaces this course's classifications. A ladder's outside item supplies only additional needs. */
+export function linkProblem(db: StudyDb, id: number, subject: string, ideas: ProblemIdeas | Pick<ProblemIdeas, "needs">, sourceId: number | null): void {
   if (sourceId !== null) db.prepare("INSERT OR IGNORE INTO practice_problem_sources VALUES (?, ?)").run(id, sourceId);
-  for (const key of keys) {
-    db.prepare("INSERT OR IGNORE INTO practice_problem_notes SELECT ?, note_id FROM plan_concepts WHERE subject_code = ? AND key = ?").run(id, subject, key);
-    db.prepare("INSERT OR IGNORE INTO practice_problem_skills SELECT ?, entry_id FROM practice_holds WHERE subject_code = ? AND key = ?").run(id, subject, key);
+  const bank = "practises" in ideas ? ideas : null;
+  if (bank) {
+    db.prepare("UPDATE practice_bank SET beyond = ? WHERE id = ?").run(bank.beyond, id);
+    db.prepare(`DELETE FROM practice_problem_notes WHERE problem_id = ? AND EXISTS (
+      SELECT 1 FROM plan_concepts c WHERE c.subject_code = ? AND c.note_id = practice_problem_notes.note_id AND c.status <> 'dropped'
+    )`).run(id, subject);
+  }
+  const note = db.prepare(`INSERT INTO practice_problem_notes (problem_id, note_id, needed, practised, other_way)
+    SELECT ?, note_id, ?, ?, ? FROM plan_concepts WHERE subject_code = ? AND key = ?
+    ON CONFLICT(problem_id, note_id) DO UPDATE SET needed = 1, other_way = 0`);
+  const skill = db.prepare("INSERT OR IGNORE INTO practice_problem_skills SELECT ?, entry_id FROM practice_holds WHERE subject_code = ? AND key = ?");
+  for (const key of bank ? problemKeys(bank) : ideas.needs) {
+    note.run(id, ideas.needs.includes(key) ? 1 : 0, bank?.practises.includes(key) ? 1 : 0, bank?.otherWays.includes(key) ? 1 : 0, subject, key);
+    skill.run(id, subject, key);
   }
 }
 
@@ -441,7 +464,7 @@ export function saveBankProblem(db: StudyDb, subject: string, p: PlanBankProblem
     `INSERT INTO practice_bank (subject_code, key, origin, source_id, title, url, address, summary, difficulty, needs_figure, added_at)
      VALUES (?, ?, 'plan', ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(subject, freeProblemKey(db, p.key), sourceId, p.title, p.url, address, p.summary, p.difficulty, p.needsFigure ? 1 : 0, timestamp(clock())).lastInsertRowid);
-  linkProblem(db, id, subject, p.skills, sourceId);
+  linkProblem(db, id, subject, p, sourceId);
   return id;
 }
 
@@ -807,7 +830,8 @@ export function appendRungs(db: StudyDb, entryId: number, rungs: readonly RungSp
       const id = problemId(db, spec);
       if (id !== null && entry?.kind === "skill") {
         db.prepare("INSERT OR IGNORE INTO practice_problem_skills VALUES (?, ?)").run(id, entryId);
-        if (entry.noteId) db.prepare("INSERT OR IGNORE INTO practice_problem_notes VALUES (?, ?)").run(id, entry.noteId);
+        // A ladder can use an alternative method. Placement alone never makes that method necessary.
+        if (entry.noteId) db.prepare("INSERT OR IGNORE INTO practice_problem_notes (problem_id, note_id, needed, practised, other_way) VALUES (?, ?, 0, 1, 0)").run(id, entry.noteId);
       }
     }
   }

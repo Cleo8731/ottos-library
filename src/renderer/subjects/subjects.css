@@ -140,7 +140,8 @@
   margin-top: 14px;
 }
 
-.subject-pages h4 {
+.subject-pages h4,
+.subject-books h4 {
   margin: 0 0 2px;
   font: var(--label-weight) var(--label-size) / 1.3 var(--label-family);
   font-variant: var(--label-variant);
@@ -151,4 +152,37 @@
   color: var(--link);
   font-size: var(--fs-2);
   font-weight: 600;
+}
+
+/* What each whole book beside the course's other files is for: one row a book, its name and then its two answers in one line.
+   On a narrow page the answers wrap under the name. */
+.subject-books {
+  margin-top: 14px;
+}
+
+/* Two columns shared by every row, so the answers stand right after the longest name and under each other. */
+.book-roles {
+  display: grid;
+  grid-template-columns: fit-content(60%) max-content;
+  gap: 6px 28px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.book-role {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.book-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.book-choices {
+  display: flex;
+  gap: 20px;
 }

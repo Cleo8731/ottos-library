@@ -11,7 +11,7 @@ import type { PageDeps } from "../sources/page.ts";
 import type { Allowed, PracticePlanAnswer } from "../../shared/practice.ts";
 import { readPageTool } from "./page-tool.ts";
 import { RECIPE_BLOCKS } from "./recipe-blocks.ts";
-import { PageReads, step1Shape } from "./shapes.ts";
+import { PageReads, PROBLEM_IDEAS, step1Shape } from "./shapes.ts";
 import type { IndexRow } from "./files-store.ts";
 import type { CourseConcept, PracticeSettings } from "./store.ts";
 import { otherSkills, type SkillOption } from "./overlap.ts";
@@ -54,7 +54,7 @@ How you work:
 2. Look at the links the learner gave: read each with read_page to see what it offers.
 3. Use WebSearch to find practice sites and problem collections that fit the course: sites that check answers themselves, lists of problems, past-exam collections, open problem sets. Read what you will use with read_page.
 4. Record, for every source, what it offers, whether it checks answers itself, whether it needs a sign-in or a paid plan, and whether the app can read its pages. Some sites refuse to be read by a program: some answer a plain request with status 403 and a bot check. You never try to get around such a check, and you never claim a site can be read unless read_page read one of its pages in this call. A site the app cannot read can still be a source: the learner pastes the statement of a problem when they work on it.
-5. Add to the problem bank the problems you saw on sites and lists that suit the course: their name, their own address, a one-line summary, the concepts they use, your guess at their difficulty and whether they need a figure. A problem's concepts include every concept of the course needed to find its answer, even when the problem does not name the method. Name only problems you saw. The learner's own practice files were read in calls of their own before you: their problems are in the bank already, and the request gives you a short index of them (each one's key, its place, a one-line summary and its skills). Do not list them again. Use the index to choose recipes: a skill whose problems in the learner's files are calculations suits an answer key and the judge, and one whose problems are essays suits the judge. A later step picks which of those problems each ladder serves.
+5. Add the problems you saw on sites and lists that suit the course to the bank. ${PROBLEM_IDEAS} The learner's own files are already in the bank. Use their short index to choose recipes for the skills each problem practises. Do not list those problems again. A later step picks problems for each ladder.
 6. Propose capstones only where the subject's ideas combine into a larger piece of work (any large piece of work that fits the subject: an essay, a proof, a program, a design, a translation). A capstone needs several skills from any sections; it opens once the learner passes this course's target on every one. A capstone's items are whole problems written by the app, so its recipe uses text_box or paper, never an outside site. For a large piece of work such as a design, a proof or a translation, a good recipe is text_box and paper with the checks judge and ticks: the learner types their answer or photographs their work for a verdict, or works on paper and ticks the reference's key points themselves (ticks needs paper). A subject of vocabulary or a set of commands has none: then say why in noCapstones.
 7. Give the finished plan by calling the output tool.
 
@@ -103,8 +103,8 @@ export function step1Prompt(input: Step1Input): string {
   if (input.fileIndex.length === 0) {
     lines.push("The learner gave no practice files, so the problem bank holds only the problems you find on sites and lists.");
   } else {
-    lines.push("The learner's own practice files have been read. Their problems are in the bank already. This is the short index (key, where it is, what it asks, the skills it uses). Do not list them again:");
-    for (const p of input.fileIndex) lines.push(`- ${p.key}: ${p.title}${p.from === "" ? "" : ` (${p.from})`}${p.difficulty === null ? "" : `, difficulty ${p.difficulty} of 5`}. ${p.summary} Uses: ${p.skills.length === 0 ? "no listed concept" : p.skills.join(", ")}.`);
+    lines.push("The short index of problems from the learner's files gives each problem's key, place, summary and the skills it practises.");
+    for (const p of input.fileIndex) lines.push(`- ${p.key}: ${p.title}${p.from === "" ? "" : ` (${p.from})`}${p.difficulty === null ? "" : `, difficulty ${p.difficulty} of 5`}. ${p.summary} Practises ${p.practises.length === 0 ? "no listed concept" : p.practises.join(", ")}.`);
   }
   const rev = input.revision;
   if (rev !== undefined) {

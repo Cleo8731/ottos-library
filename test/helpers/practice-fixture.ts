@@ -39,7 +39,7 @@ export function goodStep1(over: Answer = {}): Answer {
       { url: LEETCODE, title: "LeetCode", origin: "found", offers: "A large set of coding problems with its own judge.", checksAnswers: true, account: "sign_in", canRead: "no" },
       { url: LIST, title: "Search docs list", origin: "found", offers: "A list of search problems with notes.", checksAnswers: false, account: "none", canRead: "yes" },
     ],
-    bank: [{ key: "two-sum", source: LEETCODE, title: "Two Sum", url: `${LEETCODE}/two-sum`, summary: "Find two numbers that add up to a target.", skills: ["two-pointers"], difficulty: 1, needsFigure: false }],
+    bank: [{ key: "two-sum", source: LEETCODE, title: "Two Sum", url: `${LEETCODE}/two-sum`, summary: "Find two numbers that add up to a target.", needs: ["two-pointers"], practises: ["two-pointers"], otherWays: [], beyond: null, difficulty: 1, needsFigure: false }],
     recipes: [
       { concept: "binary-search", recipe: recipe({ workspaces: ["outside_site", "text_box"], checks: ["outside_verdict", "judge"], sources: [LEETCODE], reason: "LeetCode has many binary search problems and checks them itself." }) },
       { concept: "two-pointers", recipe: recipe() },
@@ -77,13 +77,13 @@ export function goodStep2(entries: string[], over: Record<string, Answer> = {}):
           kind: "plain",
           items: [
             entry === "binary-search"
-              ? { origin: "outside", bank: null, name: `Plain ${entry}`, url: `${LEETCODE}/${entry}`, like: null, insight: "Notice that the input is sorted.", varies: null, modelledOn: null, workspace: "outside_site", checks: ["outside_verdict"] }
-              : { origin: "written", bank: null, name: null, url: null, like: "A plain problem on a short sorted list.", insight: "Notice that the input is sorted.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] },
+              ? { origin: "outside", alsoUses: [], bank: null, name: `Plain ${entry}`, url: `${LEETCODE}/${entry}`, like: null, insight: "Notice that the input is sorted.", varies: null, modelledOn: null, workspace: "outside_site", checks: ["outside_verdict", "judge"] }
+              : { origin: "written", alsoUses: [], bank: null, name: null, url: null, like: "A plain problem on a short sorted list.", insight: "Notice that the input is sorted.", varies: null, modelledOn: null, workspace: "text_box", checks: ["judge"] },
           ],
         },
         {
           kind: "varied",
-          items: [{ origin: "written", bank: null, name: null, url: null, like: "The same idea on a list of names instead of numbers.", insight: "The order, not the type, is what matters.", varies: "1.1", modelledOn: null, workspace: "text_box", checks: ["judge"] }],
+          items: [{ origin: "written", alsoUses: [], bank: null, name: null, url: null, like: "The same idea on a list of names instead of numbers.", insight: "The order, not the type, is what matters.", varies: "1.1", modelledOn: null, workspace: "text_box", checks: ["judge"] }],
         },
       ],
       start: { rung: 1, reason: "" },
@@ -114,6 +114,8 @@ export function goodItem(over: Answer = {}): Answer {
     showWork: null,
     basis: "key_points",
     code: null,
+    // A problem the app writes names the course's other ideas its answer needs; this one needs none.
+    alsoUses: [],
     ...over,
   };
 }

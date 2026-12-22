@@ -21,6 +21,7 @@ import type { FileRef } from "../../shared/practice.ts";
 import type { FileProblem, KeptSolution } from "./files-store.ts";
 import { whereInFile } from "./files-store.ts";
 import type { BankRow, CourseConcept } from "./store.ts";
+import { PROBLEM_IDEAS, problemFields, problemIdeaChecks } from "./shapes.ts";
 
 const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -33,7 +34,7 @@ const problemSchema = z.object({
   statement: prose.min(1).describe("The problem exactly as the file words it: every word, number and symbol, with consecutive parts (a), (b) together. Copy it; never reword, shorten or correct it. Do not copy the '=== Page N ===' lines."),
   solution: prose.nullable().describe("The file's own solution for this problem (an answer, a worked solution or a marking scheme entry), copied exactly as the file words it. null when the file has none. Never write a solution yourself."),
   summary: prose.min(8).describe("What it asks, in one plain line."),
-  skills: z.array(z.string()).describe("The keys of the course's concepts it uses, every one needed to find its answer. Empty when no concept fits."),
+  ...problemFields,
   difficulty: z.number().int().min(1).max(5).describe("Your guess at its difficulty, from 1 (easiest) to 5 (hardest)."),
   needsFigure: z.boolean().describe("True when the problem cannot be done without a picture the text does not give in full: a graph, a diagram, a drawn table or a figure."),
   figurePage: z.number().int().nullable().describe("For a PDF, when needsFigure is true: the page that shows the figure (usually the problem's own page). Otherwise null."),
@@ -134,7 +135,7 @@ export function fileReadProblems(answer: FileReadAnswer, ctx: FileReadContext): 
     if (statements.has(same)) problems.push(`${at}: its statement is the same as another problem's.`);
     statements.add(same);
     if (p.solution !== null && find(p.solution) === undefined) problems.push(`${at}: the solution is not word for word in the file. Copy the file's own solution exactly, or give null when the file has none. Never write one yourself.`);
-    for (const k of p.skills) if (!ctx.conceptKeys.has(k)) problems.push(`${at}: the skill "${k}" is not a concept of this course.`);
+    problems.push(...problemIdeaChecks(p, at, ctx.conceptKeys));
     if (ctx.pageCount === null) {
       if (p.figurePage !== null) problems.push(`${at}: the file has no pages, so figurePage must be null.`);
     } else if (p.figurePage !== null && (p.figurePage < 1 || p.figurePage > ctx.pageCount)) problems.push(`${at}: figurePage ${p.figurePage} is outside the file, which has pages 1 to ${ctx.pageCount}.`);
@@ -254,7 +255,10 @@ export function problemsOf(answer: FileReadAnswer, text: string, pdf = false, pa
       summary: p.summary.trim(),
       statement: p.statement.trim(),
       solution: p.solution === null ? null : p.solution.trim(),
-      skills: p.skills,
+      needs: p.needs,
+      practises: p.practises,
+      otherWays: p.otherWays,
+      beyond: p.beyond,
       difficulty: p.difficulty,
       needsFigure: p.needsFigure,
       ref,
@@ -273,7 +277,7 @@ What you do:
 3. Give a problem's solution only when the file holds one for it (an answer at the back, a worked solution, a marking scheme), copied exactly as the file words it. When the file has none, give null. Never write a solution yourself: the app writes its own reference later and marks it as its own.
 4. A file that holds only solutions gives no new problems. Where a solution answers a problem that is already in the bank, list it by that problem's key under "solutions"; do the same for a solution you find in this file for a problem that is already in the bank. Say sure: false when the solution only may answer that problem, and the learner is asked. Where a solution answers a problem that is neither in this file nor in the bank (an answer key given before its exam), list it under "keptSolutions": the app keeps it until the problem comes.
 5. The request may list solutions kept from earlier files. For each kept solution that answers a problem of this file, say so under "keptMatches", with sure: true only when its number and its content both fit the problem. Leave out a kept solution that answers nothing here.
-6. For each problem name the concepts of the course it uses (by key; none when no concept fits), including every concept needed to find its answer even when the problem does not name the method, your guess at its difficulty from 1 to 5, and whether it needs a figure: a graph, a diagram, a drawn table or a picture the text does not give in full. For a PDF give the page that shows the figure.
+6. ${PROBLEM_IDEAS} Give each problem's difficulty from 1 to 5 and say whether it needs a figure the text does not give in full. For a PDF give the page that shows the figure.
 7. Write the file's summary and each problem's title and one-line summary in plain everyday words.
 
 The text you are given is what the app could read of the file. A PDF's text has "=== Page N ===" lines that the app added to show where each page starts; they are not part of the file's words, so never copy them into a statement or a solution.
@@ -308,7 +312,7 @@ export function fileReadPrompt(input: FileReadInput): string {
     const where = part.part.pages === null ? "" : `, pages ${part.part.pages.from} to ${part.part.pages.to}`;
     lines.push(`It is a long file, read in parts. This request is part ${part.at} of ${part.of}${where}. Give only the problems that are whole in this part.`);
   }
-  lines.push("", "The course's concepts (use their keys in a problem's skills):");
+  lines.push("", "The course's concepts in teaching order, with their keys");
   let last = "";
   for (const c of concepts) {
     if (c.section !== last) {

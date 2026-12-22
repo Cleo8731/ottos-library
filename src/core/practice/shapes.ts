@@ -13,13 +13,14 @@ import {
   type Check,
   type PlanSource,
   type PracticePlanAnswer,
+  type ProblemIdeas,
   type Recipe,
   type RungSpec,
   type Workspace,
 } from "../../shared/practice.ts";
 import { studiedStartRung } from "./start.ts";
 import type { SkillOption, SkillEvidence } from "./overlap.ts";
-import { hostOf, normalizeUrl, taskName } from "./store.ts";
+import { hostOf, normalizeUrl, problemKeys, taskName } from "./store.ts";
 
 const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -41,6 +42,8 @@ export const recipeSchema = z.object({
 export interface RecipeContext {
   allowed: Allowed;
   sourceUrls: ReadonlySet<string>;
+  /** An existing recipe can keep its site's verdict on its own. */
+  saved?: Recipe | null;
 }
 
 /** Everything wrong with one recipe, one plain sentence each; `at` says where it is ("recipes.two-pointers"). */
@@ -57,9 +60,12 @@ export function recipeProblems(recipe: Recipe, at: string, ctx: RecipeContext): 
     if (!a.codeBox) problems.push(`${at}: the code box is not allowed for this subject (it is switched off, or the subject has no checking container).`);
     else if (recipe.codeLanguage === null || !a.languages.includes(recipe.codeLanguage)) problems.push(`${at}: the code box needs codeLanguage set to one of: ${a.languages.join(", ")}.`);
   } else if (recipe.codeLanguage !== null) problems.push(`${at}: codeLanguage is set but the recipe has no code_box.`);
-  if (ws.has("code_box") && !checks.has("tests")) problems.push(`${at}: the code box runs the learner's code against tests, so a recipe with code_box needs the check "tests" (and may add "judge" for the approach).`);
+  if (ws.has("code_box") && !checks.has("tests")) problems.push(`${at}: a recipe with code_box needs the check "tests".`);
   if (checks.has("tests") && !ws.has("code_box")) problems.push(`${at}: the check "tests" runs the user's code, so the recipe needs code_box.`);
   if (checks.has("outside_verdict") && !ws.has("outside_site")) problems.push(`${at}: the check "outside_verdict" needs the workspace outside_site.`);
+  const keptVerdict = ctx.saved?.checks.includes("outside_verdict") && !ctx.saved.checks.includes("judge");
+  if (checks.has("outside_verdict") && !checks.has("judge") && !keptVerdict)
+    problems.push(`${at}: include judge alongside outside_verdict so the learner's work is checked too.`);
   if (checks.has("ticks") && !ws.has("paper")) problems.push(`${at}: the check "ticks" is only for work nothing else can read, which is paper.`);
   if (recipe.microphone && (!a.microphone || !ws.has("text_box"))) problems.push(`${at}: the microphone needs the text_box workspace, and the learner must not have turned it off.`);
   if (ws.has("outside_site") && recipe.sources.length === 0) problems.push(`${at}: outside_site needs at least one source from your sources list.`);
@@ -72,6 +78,26 @@ export function recipeProblems(recipe: Recipe, at: string, ctx: RecipeContext): 
 
 /** Normalized addresses of a plan's sources. */
 export const sourceUrlSet = (sources: readonly Pick<PlanSource, "url">[]): Set<string> => new Set(sources.flatMap((s) => normalizeUrl(s.url) ?? []));
+
+// ---- Problems found on sites and in files -------------------------------------------------------------------
+
+const needsDescription = "Work through a solution. List every course concept the learner must already know to find the answer whichever way they solve it, including any the problem never names.";
+
+export const problemFields = {
+  needs: z.array(z.string()).describe(needsDescription),
+  practises: z.array(z.string()).min(1, "Name at least one concept this problem practises.").describe("The course concepts this problem is good practice for."),
+  otherWays: z.array(z.string()).describe("Other course concepts that each solve the problem in place of what it practises, or an empty list."),
+  beyond: prose.trim().min(1, "Name the missing piece or give null.").nullable().describe("In one short phrase, what the learner would have to be told: a theorem, a formula, a notation or a library call the answer needs, which neither this course nor the problem's statement gives. Otherwise null. The insight the problem is there for is never this: a learner who has the concepts in needs can work it out from the problem."),
+};
+
+export const PROBLEM_IDEAS = `Use course keys for needs, practises and otherWays. If two skills are needed together and the problem practises both, put both in needs and practises. If either solves it alone and it practises both equally well, put both in practises and neither in needs. A method in otherWays never belongs in needs.`;
+
+export function problemIdeaChecks(p: ProblemIdeas, at: string, concepts: ReadonlySet<string>): string[] {
+  const problems: string[] = [];
+  for (const k of problemKeys(p)) if (!concepts.has(k)) problems.push(`${at}: replace "${k}" with a concept key from this course.`);
+  for (const k of p.otherWays) if (p.needs.includes(k)) problems.push(`${at}: keep "${k}" in needs if every solution requires it or in otherWays if it is an alternative.`);
+  return problems;
+}
 
 // ---- Step 1: the subject (PD-13) ---------------------------------------------------------------------------------------
 
@@ -102,7 +128,7 @@ export const step1Schema = z.object({
         title: prose.min(2),
         url: z.string().describe("The problem's own web address."),
         summary: prose.min(8).describe("What it asks, in one line."),
-        skills: z.array(z.string()).min(1).describe("The keys of the course's concepts it uses, every one needed to find its answer."),
+        ...problemFields,
         difficulty: z.number().int().min(1).max(5).describe("Your guess at its difficulty, from 1 (easiest) to 5 (hardest)."),
         needsFigure: z.boolean().describe("True when the problem needs a figure."),
       }),
@@ -223,7 +249,7 @@ export function step1Problems(answer: PracticePlanAnswer, ctx: Step1Context): st
     const source = normalizeUrl(p.source);
     if (source === null || !urls.has(source)) problems.push(`${at}: its source "${p.source}" is not in your sources list.`);
     if (normalizeUrl(p.url) === null) problems.push(`${at}: its address "${p.url}" is not a web address.`);
-    for (const k of p.skills) if (!ctx.conceptKeys.has(k)) problems.push(`${at}: the skill "${k}" is not a concept of this course.`);
+    problems.push(...problemIdeaChecks(p, at, ctx.conceptKeys));
   });
 
   const sourceUrls = urls;
@@ -243,7 +269,7 @@ export function step1Problems(answer: PracticePlanAnswer, ctx: Step1Context): st
       else {
         if (skill !== same) problems.push(`${r.concept}: keep the existing skill's task.`);
         if (skill.recipe && skill.recipe.codeLanguage !== r.recipe.codeLanguage) problems.push(`${r.concept}: these code requirements differ.`);
-        if (skill.current && skill.holders.length === 1) problems.push(...recipeProblems(r.recipe, `recipes.${r.concept}`, recipeCtx));
+        if (skill.current && skill.holders.length === 1) problems.push(...recipeProblems(r.recipe, `recipes.${r.concept}`, { ...recipeCtx, saved: skill.recipe }));
         if (skill.ladder.length && r.target == null) problems.push(`${r.concept}: give this course's target rung.`);
       }
     } else {
@@ -301,7 +327,7 @@ export const itemSchema = z.object({
     .array(z.string())
     .nullable()
     .optional()
-    .describe('For an "outside" problem: the keys of the course\'s other concepts needed to find its answer, besides this entry\'s own (empty when none). Otherwise null: a bank problem\'s concepts are in the bank, and a written problem\'s are chosen when it is written.'),
+    .describe(`For "outside" and "written", take the problem as described. ${needsDescription} Give the keys except for this entry's own, or an empty list if none. For "bank" give null.`),
 });
 
 export const step2Schema = z.object({
@@ -314,7 +340,7 @@ export const step2Schema = z.object({
         entry: z.string().describe("The key of one of the section's entries."),
         recipe: recipeSchema.nullable().describe("For an entry whose recipe is marked 'not set yet': the recipe you propose for it. For every other entry: null."),
         rungs: z
-          .array(z.object({ kind: z.enum(RUNG_KINDS).describe("plain: the skill shown plainly; varied: a new setting or new numbers; harder: more steps, an edge case, a tighter limit; disguised: the skill is not named; mixed: the skill together with earlier skills, unnamed."), items: z.array(itemSchema).min(1) }))
+          .array(z.object({ kind: z.enum(RUNG_KINDS).describe("plain: the skill shown plainly; varied: a new setting or new numbers; harder: more steps, an edge case, a tighter limit; disguised: the skill is not named; mixed: the skill together with other skills, unnamed."), items: z.array(itemSchema).min(1) }))
           .describe("The ladder, in order from the plainest rung to the hardest. You decide how many rungs, of which kinds, and how many items a rung holds."),
         start: z
           .object({
@@ -330,16 +356,16 @@ export const step2Schema = z.object({
 
 export interface Step2Context {
   /** The section's entries and each one's recipe (null when the call must propose it); `studied` when its concept counts as studied before. */
-  entries: readonly { key: string; recipe: Recipe | null; studied?: boolean; related?: SkillEvidence[] | undefined; add?: number; startOnly?: number; options?: SkillOption[] }[];
-  /** The bank's problems by key: whether each is broken, and whether it needs a figure the app could not keep (it then cannot be served as itself). */
-  bank: ReadonlyMap<string, { broken: boolean; figureMissing?: boolean }>;
+  entries: readonly { key: string; position?: number; recipe: Recipe | null; studied?: boolean; related?: SkillEvidence[] | undefined; add?: number; startOnly?: number; options?: SkillOption[] }[];
+  /** What can be served from the bank, what each problem needs and when the method must be checked. */
+  bank: ReadonlyMap<string, { broken: boolean; figureMissing?: boolean; needs?: readonly string[]; otherWays?: readonly string[] }>;
   /** The broken problems' and links' addresses, as normalized addresses. */
   brokenUrls: ReadonlySet<string>;
   allowed: Allowed;
   /** The normalized addresses of the subject's sources. */
   sourceUrls: ReadonlySet<string>;
-  /** The keys of the subject's concepts, which an outside problem's alsoUses names; without it they are not checked. */
-  conceptKeys?: ReadonlySet<string>;
+  /** The teaching position of every active concept, including those outside this section. */
+  positions?: ReadonlyMap<string, number>;
 }
 
 export interface AnswerEntry {
@@ -353,7 +379,7 @@ export interface AnswerEntry {
 }
 
 /** Everything wrong with a step 2 answer, one plain sentence each; empty when it passes. */
-export function step2Problems(answer: { entries: readonly AnswerEntry[] }, ctx: Step2Context): string[] {
+export function step2Problems(answer: { entries: readonly AnswerEntry[] }, ctx: Step2Context, lenient = false): string[] {
   const problems: string[] = [];
   const byKey = new Map(ctx.entries.map((e) => [e.key, e]));
   const seen = new Set<string>();
@@ -400,6 +426,7 @@ export function step2Problems(answer: { entries: readonly AnswerEntry[] }, ctx: 
         problems.push(`${e.entry}: its concept is marked studied before, so it starts at least on its middle rung, rung ${studiedStartRung(count)}.`);
     }
     if (recipe === null) continue;
+    const position = ctx.positions?.get(e.entry) ?? known.position;
     const usedBank = new Set<string>();
     e.rungs.forEach((rung, ri) => {
       rung.items.forEach((item, ii) => {
@@ -409,25 +436,41 @@ export function step2Problems(answer: { entries: readonly AnswerEntry[] }, ctx: 
         if (item.checks.includes("tests") && item.workspace !== "code_box") problems.push(`${at}: the check "tests" needs the workspace code_box.`);
         if (item.workspace === "code_box" && !item.checks.includes("tests")) problems.push(`${at}: an item done in the code box is checked by tests, so its checks must include "tests".`);
         if (item.checks.includes("outside_verdict") && item.workspace !== "outside_site") problems.push(`${at}: the check "outside_verdict" needs the workspace outside_site.`);
+        if (item.workspace === "outside_site" && recipe.checks.includes("outside_verdict") && recipe.checks.includes("judge")
+          && (!item.checks.includes("outside_verdict") || !item.checks.includes("judge")))
+          problems.push(`${at}: use both outside_verdict and judge for this item on the site.`);
         if (item.checks.includes("ticks") && item.workspace !== "paper") problems.push(`${at}: the check "ticks" needs the workspace paper (the work stays on paper and the learner ticks the reference's key points).`);
         // A key is read only beside a final answer given in the app, which only text_box and paper ask for (fair judging).
         if (item.checks.includes("answer_key") && item.workspace !== "text_box" && item.workspace !== "paper") problems.push(`${at}: the check "answer_key" needs the workspace text_box or paper, where the learner gives a final answer in the app.`);
+        const row = item.origin === "bank" && item.bank !== null ? ctx.bank.get(item.bank) : undefined;
         if (item.origin === "bank") {
-          const row = item.bank === null ? undefined : ctx.bank.get(item.bank);
           if (item.bank === null || row === undefined) problems.push(`${at}: "bank" must name a problem key from the bank list; "${item.bank ?? ""}" is not one.`);
           else if (row.broken) problems.push(`${at}: the problem "${item.bank}" is marked broken; never use it.`);
           else if (row.figureMissing === true) problems.push(`${at}: the problem "${item.bank}" needs a figure the app could not keep, so it cannot be served as itself. Use it only as a model (origin "written", modelledOn).`);
           else if (usedBank.has(item.bank)) problems.push(`${at}: the problem "${item.bank}" is used twice in this ladder.`);
+          else if (row.otherWays?.includes(e.entry) && !item.checks.includes("judge"))
+            problems.push(`${at}: include judge to check the method or choose a problem that requires this skill.`);
           if (item.bank !== null) usedBank.add(item.bank);
         } else if (item.origin === "outside") {
           const n = item.url === null ? null : normalizeUrl(item.url);
           if ((item.name ?? "").trim() === "" || n === null) problems.push(`${at}: an outside problem needs its name and its web address.`);
           else if (ctx.brokenUrls.has(n)) problems.push(`${at}: the link ${item.url} is marked broken; never use it.`);
           if (item.workspace !== "outside_site") problems.push(`${at}: an outside problem is done on its site, so the workspace is outside_site.`);
-          for (const k of item.alsoUses ?? []) if (ctx.conceptKeys !== undefined && !ctx.conceptKeys.has(k)) problems.push(`${at}: alsoUses names "${k}", which is not a concept of this course.`);
         } else {
           if ((item.like ?? "").trim().length < 10) problems.push(`${at}: a written problem needs "like", saying what it should be like.`);
           if (item.workspace === "outside_site") problems.push(`${at}: a problem the app writes cannot be done on an outside site.`);
+        }
+        if (item.origin !== "bank") {
+          if (item.alsoUses == null) problems.push(`${at}: list the other concepts this problem needs in alsoUses, using an empty list if there are none.`);
+          for (const k of item.alsoUses ?? []) {
+            if (k === e.entry) problems.push(`${at}: leave the entry's own concept out of alsoUses.`);
+            else if (ctx.positions && !ctx.positions.has(k)) problems.push(`${at}: replace "${k}" in alsoUses with a concept key from this course.`);
+          }
+        }
+        if (!lenient && rung.kind !== "mixed" && position !== undefined) {
+          const needs = item.origin === "bank" ? row?.needs : item.alsoUses;
+          const later = needs?.filter((k) => (ctx.positions?.get(k) ?? position) > position);
+          if (later?.length) problems.push(`${at}: choose a problem that avoids later material (${later.join(", ")}) or move this one to a mixed rung at the top.`);
         }
         if (item.modelledOn !== null && !ctx.bank.has(item.modelledOn)) problems.push(`${at}: modelledOn "${item.modelledOn}" is not a problem key from the bank list.`);
         if (item.varies !== null) {
@@ -445,10 +488,13 @@ export function step2Problems(answer: { entries: readonly AnswerEntry[] }, ctx: 
 }
 
 export function step2Shape(ctx: Step2Context) {
+  // Ask once about teaching order (the user, 2026-12-21). The serving check covers a later concept on the rewrite.
+  let lenient = false;
   return defineShape({
     name: "give_section_ladders",
     description: "Give the ladders of every entry of this section, rung by rung, and a recipe for each entry whose recipe is not set yet.",
     schema: step2Schema,
-    extraChecks: (answer) => step2Problems(answer as { entries: AnswerEntry[] }, ctx),
+    extraChecks: (answer) => step2Problems(answer as { entries: AnswerEntry[] }, ctx, lenient),
+    onRefused: () => { lenient = true; },
   });
 }

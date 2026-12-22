@@ -102,7 +102,7 @@ A ladder is an entry's problems in order, rung by rung. The rungs go from plain 
 - varied: the same idea in a new setting or with new numbers.
 - harder: more steps, an edge case and, when the subject has such limits (code or numbers), a tighter time or space limit.
 - disguised: the skill is not named and the problem does not look like the plain one.
-- mixed: the skill together with one or more earlier skills, unnamed in the problem. Leave this rung out when the skill has no useful combination with an earlier one.
+- mixed: the skill together with one or more other skills, unnamed in the problem.
 Rungs are levels of one skill. A skill needs only the rungs it really has; a small skill may have two, a large one six. Passing the top rung masters the skill.
 
 Each item names where its problem comes from:
@@ -111,9 +111,13 @@ Each item names where its problem comes from:
 - "written": the app writes the problem later. Say what it should be like: its setting, its size, what it asks. It may be modelled on a bank problem (give the key in modelledOn): a new problem with new numbers or a new setting, which is how the learner's own problems also serve the rungs after the plain one. It may instead vary an earlier item of this ladder (give its place as "rung.item", counting from 1).
 Each item also names the insight it needs: what the learner must notice or know.
 
-A problem gives the same kind of information and asks for the same kind of work as the skill it practises: never turn a question around to make a new one. Judge which skills a problem needs from the work of finding its answer. For a mixed problem the app writes, say only what it should be like: the other skills are chosen when it is written, from the ones the learner has started by then. For an outside problem, name in alsoUses the course's other concepts its answer needs (the bank already lists a bank problem's). A problem waits until the learner has started every concept it needs.
+Keep the kind of information given and the kind of work asked for the same as in the skill. Never turn a question around to make a new one.
+For outside and written problems, give the other concepts the answer needs in alsoUses. For a mixed problem the app writes, the writer chooses other skills from those learned by then. Leave alsoUses empty there unless the problem as described cannot do without a particular concept.
+Follow the course's teaching order. Only a mixed rung may need a concept taught later than the entry. Put any part of the skill that needs a later concept on a mixed rung at the top, where it waits until the learner has learned that concept.
 
-Each item says where the learner works (its workspace) and how the work is checked (its checks). Both must come from the entry's recipe, and an item may use some of the recipe's checks. An item whose finished answer shows the skill (a value, a matrix, a set of values) uses answer_key without judge, so the learner hands in that answer once. Add judge to answer_key only when the problem asks the learner to show a part of the work that a correct answer can leave out (a derivation, a justification, a check), and say in "like" which part. A problem on an outside site is done on that site (outside_site). A problem the app writes is never done on an outside site.
+For a bank problem, needs lists what every solution requires. Choose it for a skill in practises, or for one in otherWays if judge checks that method. When beyond names a missing piece, use the problem as it stands only if the statement can supply it or the learner plainly knows it. Otherwise use it only as a model and say in "like" what the new problem must state.
+
+Choose each item's workspace and checks from its recipe. On outside_site use both outside_verdict and judge when the recipe has both. An outside problem is done on its site. A written problem is done in the app or on paper. In "like" name any working that judge must check alongside answer_key. When several outputs are right, say in one phrase in "like" what makes an output right so tests check that rule instead of matching one stored output.
 
 A capstone (marked "a capstone" below) is one whole piece of work that needs several skills together, such as an essay, a proof, a program or a design. It is never a bank problem or done on an outside site: every item is "written" by the app, a whole problem of its own, done in the app's text box or on paper. Its rungs go from a small whole problem to a larger one with harder requirements and more trade-offs, and its first rung is already a whole problem, not a single skill shown plainly. A piece of work done on paper (a design, a proof, a translation) may use the check "ticks" (the learner does it, then ticks the reference answer's key points) beside "judge", where the entry's recipe allows both.
 
@@ -168,8 +172,7 @@ export function step2Prompt(input: Step2Input): string {
     }
     lines.push(e.phase === "new" ? "    results so far: none yet" : `    results so far: ${e.phase}, on rung ${e.rung}`);
   }
-  // The whole course's concepts, by key, for an outside problem's alsoUses: a problem may need a concept taught after this section, and
-  // naming it keeps the problem back until the learner has started it. This section's own are marked, so the model sees where it falls.
+  // The planner needs the whole course to name concepts from other sections in alsoUses.
   if (input.allConcepts.length > 0) {
     lines.push("", "The course's concepts, in teaching order (name them by key in alsoUses; this section's are marked):");
     lines.push(...input.allConcepts.map((c) => `- ${c.key}: ${c.title}${c.section === section ? " (this section)" : ""}`));
@@ -205,7 +208,8 @@ function sourceLine(s: SourceRow): string {
 
 /** One problem of the bank as the section call reads it: where it came from, and what the app has of it. */
 function bankLine(b: BankRow, files: readonly FileSourceRow[]): string {
-  const base = `- ${b.key}: ${b.title}, difficulty ${b.difficulty ?? "not guessed"} of 5, uses ${b.skills.join(", ") || "no listed concept"}. ${b.summary}`;
+  const base = `- ${b.key}: ${b.title}, difficulty ${b.difficulty ?? "not guessed"} of 5. ${b.summary} ` +
+    `needs [${b.needs.join(", ")}], practises [${b.practises.join(", ")}], otherWays [${b.otherWays.join(", ")}], beyond ${b.beyond ?? "none"}.`;
   if (b.origin !== "file") return `${base} (${b.url ?? "no address"})`;
   const figure = b.needsFigure ? (b.figureFile === null ? "; it needs a figure that is not kept, so use it only as a model" : "; its figure is kept") : "";
   return `${base} (from the learner's file ${fromText(files, b) ?? "unknown"}; ${b.solution === null ? "the file has no solution for it" : "the file has its own solution"}${figure})`;
@@ -227,16 +231,16 @@ export async function runStep2(deps: Step2Deps, input: Step2Input): Promise<Call
     system: withCodeRules(SECTION_SYSTEM, code),
     prompt: step2Prompt({ ...input, options, related, known: deepestTaught(deps.call.db) }),
     shape: step2Shape({
-      entries: input.entries.map((e) => ({ key: e.key, recipe: e.recipe,
+      entries: input.entries.map((e) => ({ key: e.key, position: e.position, recipe: e.recipe,
         ...(input.starts?.has(e.key) ? { startOnly: input.starts.get(e.key)!.length } : {}),
         ...(e.kind === "skill" && !e.task ? { options: options.get(e.key) ?? [] } : {}),
         add: input.extend?.has(e.key) ? e.target! - input.extend.get(e.key)!.length : 0,
         related: input.extend?.has(e.key) ? undefined : related.get(e.key), studied: !input.extend?.has(e.key) && e.kind === "skill" && e.conceptKey !== null && input.studied.has(e.conceptKey) })),
-      bank: new Map(input.bank.map((b) => [b.key, { broken: b.brokenReason !== null, figureMissing: b.origin === "file" && b.needsFigure && b.figureFile === null }])),
+      bank: new Map(input.bank.map((b) => [b.key, { needs: b.needs, otherWays: b.otherWays, broken: b.brokenReason !== null, figureMissing: b.origin === "file" && b.needsFigure && b.figureFile === null }])),
       brokenUrls: new Set([...input.broken.problems.flatMap((p) => (p.url === null ? [] : (normalizeUrl(p.url) ?? []))), ...input.broken.links.flatMap((l) => normalizeUrl(l.url) ?? [])]),
       allowed: input.allowed,
       sourceUrls: new Set(input.sources.filter((s) => s.ticked).flatMap((s) => normalizeUrl(s.url) ?? [])),
-      conceptKeys: new Set(input.allConcepts.map((c) => c.key)),
+      positions: new Map(input.allConcepts.map((c) => [c.key, c.position])),
     }),
     webSearch: true,
     tools: [readPageTool(reads, deps.page), ...(code?.tools ?? [])],

@@ -1,5 +1,6 @@
 // What the first-run screen, Home's "Add a subject" and the main process agree on (M2, M3, M5, M6, M27).
 import type { GoalFields, GoalKind } from "./goals.ts";
+import type { MaterialRole } from "./materials.ts";
 import type { GoalLevel } from "./review.ts";
 
 /** A subject's leader (M27): the app teaches it (taught), follows the user's class (course), or only reviews what was saved (collected). */
@@ -69,6 +70,10 @@ export interface SavedPage {
   removable: boolean;
   /** True for gap material: a file dropped on a Refine area, which fills gaps in the plan and does not guide it. */
   forGaps: boolean;
+  /** True for a whole book (BOOK_CHARS in materials.ts): beside the course's other files, the form asks what it is for. */
+  book: boolean;
+  /** What the learner said the file is for: teach from it, or extra reading (gaps); null while they have not said. */
+  role: MaterialRole | null;
 }
 
 /** The example shown in the empty About you box, at the first run and in Settings > About you. */

@@ -10,7 +10,7 @@ import { citingCounts, materialsView } from "../core/materials/view.ts";
 import type { NoteStore } from "../core/notes/store.ts";
 import type { Inbox } from "../core/sources/inbox.ts";
 import type { SourceStore } from "../core/sources/store.ts";
-import { isMaterialUse, MATERIALS_CHANNELS as CH, type MaterialsResult, type MaterialsView, type MaterialUse, type UsesTouch } from "../shared/materials.ts";
+import { isMaterialRole, isMaterialUse, MATERIALS_CHANNELS as CH, type MaterialsResult, type MaterialsView, type MaterialUse, type UsesTouch } from "../shared/materials.ts";
 import { SUBJECT_CODE } from "../shared/subject-codes.ts";
 import { giveFiles } from "./inbox-bridge.ts";
 
@@ -67,6 +67,9 @@ export function registerMaterialsBridge(options: MaterialsBridgeOptions): Materi
     const list = usesOf(uses);
     return isSubject(subject) && isSourceId(sourceId) && list !== null ? materials.setUses(subject, sourceId, list) : NOT_READ;
   });
+  handlePress(CH.setBookRole, (_e, subject: unknown, sourceId: unknown, role: unknown): MaterialsResult =>
+    isSubject(subject) && isSourceId(sourceId) && isMaterialRole(role) ? materials.setBookRole(subject, sourceId, role) : NOT_READ,
+  );
   handlePress(CH.sortMaterials, (_e, subject: unknown): MaterialsResult => (isSubject(subject) ? materials.sortCourse(subject) : NOT_READ));
   handlePress(CH.answerCopy, (_e, subject: unknown, sourceId: unknown, answer: unknown): MaterialsResult =>
     isSubject(subject) && isSourceId(sourceId) && (answer === "version" || answer === "both") ? materials.answerCopy(subject, sourceId, answer) : NOT_READ,

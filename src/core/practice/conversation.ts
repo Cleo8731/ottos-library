@@ -118,7 +118,8 @@ export function itemSections(db: StudyDb, conv: ConversationRow, attempt: Attemp
   if (points.length > 0) {
     // Work beside a final answer that the item does not mark is ticked only to see where a wrong answer went wrong.
     const unmarked = asksFinalAnswer(c) && !c.checks.includes("judge");
-    const bar = work.finalAnswer !== undefined ? "the working needs 80%, and the final answer must be right" : "80% passes";
+    const method = c.methodPoint == null ? "" : `, with key point ${c.methodPoint}, the method the problem requires, among them`;
+    const bar = work.finalAnswer !== undefined ? `the working needs 80%${method}, and the final answer must be right` : `80% passes${method}`;
     parts.push("", unmarked ? "THE JUDGE'S TICKS OF THE WORK SHOWN (this work is not marked, so they count for nothing)" : `THE JUDGE'S VERDICT${attempt.score === null ? "" : `: ${percent(attempt.score)} of the key points (${bar})`}`);
     points.forEach((p, i) => parts.push(`${i + 1}. ${p.covered ? "Covered" : "Not covered"}: ${p.text}${p.why === "" ? "" : ` (${p.why})`}`));
   }

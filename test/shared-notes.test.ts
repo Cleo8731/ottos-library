@@ -647,8 +647,8 @@ for (const sameTask of [true, false]) {
       const regrade = insertRegrade(db, { attemptId, outcome: "kept", argument: "Check the order.", reason: "The order holds." });
       saveLadderProblem(db, "cd", "Trace a key", "https://maps.example/lookup");
       const problem = Number(db.prepare("SELECT id FROM practice_bank").get()!.id);
-      linkProblem(db, problem, "cd", ["hash-map"], null);
-      linkProblem(db, problem, "sd", ["hash-tables"], null);
+      linkProblem(db, problem, "cd", { needs: ["hash-map"] }, null);
+      linkProblem(db, problem, "sd", { needs: [], practises: ["hash-tables"], otherWays: [], beyond: null }, null);
       const topics = [{ entry: older, good: 1, strong: 2, amazing: 3 }, { entry: general, good: 2, strong: 2, amazing: 2 }];
       db.prepare("INSERT INTO practice_schedules (goal_id, state, plan, made_at) VALUES (1, 'ready', ?, 'x')").run(JSON.stringify({ topics }));
 
@@ -667,6 +667,8 @@ for (const sameTask of [true, false]) {
       assert.deepEqual(conversationsOfEntry(db, keep).map((c) => c.id), [conversation.id]);
       assert.deepEqual(regradesOfEntry(db, keep).map((r) => r.id), [regrade]);
       assert.deepEqual(db.prepare("SELECT entry_id FROM practice_problem_skills").all().map((r) => r.entry_id), [keep]);
+      assert.deepEqual(db.prepare("SELECT * FROM practice_problem_notes").all().map((n) => [n.note_id, n.needed, n.practised, n.other_way]),
+        [["lib-01", 1, 1, 0]]);
       assert.deepEqual(JSON.parse(String(db.prepare("SELECT plan FROM practice_schedules").get()?.plan)).topics,
         [{ entry: keep, good: 2, strong: 2, amazing: 3, lessonMinutes: null }]);
       assert.deepEqual(JSON.parse(String(db.prepare("SELECT data FROM events WHERE kind = 'note_split_trimmed'").get()?.data)).joined, [{ from: lose, to: keep }]);

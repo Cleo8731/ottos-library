@@ -23,7 +23,7 @@ export function isMaterialUse(value: unknown): value is MaterialUse {
 /** A use's short name, as a column's head and a row's words, and the one line that explains it. */
 export const USE_WORDS: Record<MaterialUse, { name: string; tip: string }> = {
   teach: { name: "Teach from it", tip: "It sets what the course covers, and notes are written from it." },
-  gaps: { name: "Fills gaps", tip: "It only fills what the course lacks or covers thinly. It never decides what the course contains." },
+  gaps: { name: "Extra reading", tip: "It only fills what the course lacks or covers thinly. It never decides what the course contains." },
   problems: { name: "Problems", tip: "Its problems go into Practice." },
   solutions: { name: "Solutions", tip: "It holds the solutions of problems. Notes and lessons are never written from it." },
   needed: { name: "Needed for a problem", tip: "A problem cannot be done without it: a data set, starter code or a recording." },
@@ -33,6 +33,32 @@ export const USE_WORDS: Record<MaterialUse, { name: string; tip: string }> = {
 
 /** Who chose a file's uses: the app proposed them, or the user set them. Null while the file is not sorted yet. */
 export type SortedBy = "app" | "user";
+
+/**
+ * The learner's word on one point of a file's uses, kept apart from the uses a model proposes: the file sets what the course covers
+ * (teach), or it only fills gaps (gaps). The form that makes a course asks it of a whole book given beside other files.
+ */
+export type MaterialRole = Extract<MaterialUse, "teach" | "gaps">;
+export const MATERIAL_ROLES: readonly MaterialRole[] = ["teach", "gaps"];
+
+export function isMaterialRole(value: unknown): value is MaterialRole {
+  return value === "teach" || value === "gaps";
+}
+
+/** The role that a list of uses says: teach, gaps, or null when it has neither. */
+export function roleOfUses(uses: readonly MaterialUse[]): MaterialRole | null {
+  return uses.includes("teach") ? "teach" : uses.includes("gaps") ? "gaps" : null;
+}
+
+/**
+ * The least saved text of a whole book, in characters. It only decides whether the form that makes a course asks what the file is
+ * for; it cuts nothing. Measured on 180 files of three real courses (2026-12-21): the smallest book had 610,446 characters and the
+ * longest other file 76,698.
+ */
+export const BOOK_CHARS = 250_000;
+
+/** True for a file whose saved text is as long as a whole book. */
+export const isWholeBook = (record: { textLength: number }): boolean => record.textLength >= BOOK_CHARS;
 
 /** The uses the planners and writers go by for a file whose uses nobody has chosen yet: it is read as course material, as every file was before uses existed. */
 export const UNSORTED_USES: readonly MaterialUse[] = ["teach"];
@@ -252,6 +278,8 @@ export interface MaterialsApi {
   usesTouch(subject: string, sourceId: string, uses: MaterialUse[]): Promise<UsesTouch>;
   /** The user's own choice of a file's uses. */
   setMaterialUses(subject: string, sourceId: string, uses: MaterialUse[]): Promise<MaterialsResult>;
+  /** What a whole book is for, said on the form that makes a course, before the course is planned: teach from it, or extra reading. */
+  setBookRole(subject: string, sourceId: string, role: MaterialRole): Promise<MaterialsResult>;
   /** Sorts the course's files that nobody has sorted yet, in one call. */
   sortMaterials(subject: string): Promise<MaterialsResult>;
   answerCopy(subject: string, sourceId: string, answer: CopyAnswer): Promise<MaterialsResult>;
@@ -277,6 +305,7 @@ export const MATERIALS_CHANNELS = {
   giveFiles: "otto:give-files",
   usesTouch: "otto:uses-touch",
   setMaterialUses: "otto:set-material-uses",
+  setBookRole: "otto:set-book-role",
   sortMaterials: "otto:sort-materials",
   answerCopy: "otto:answer-copy",
   answerSolution: "otto:answer-solution",

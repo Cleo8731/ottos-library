@@ -7,7 +7,9 @@ import { itemsOfEntry, waitingItem, writeFailures } from "../src/core/practice/i
 import { practicePage } from "../src/core/practice/lists.ts";
 import { checkItemOutput, type ItemCheckContext, type ItemOutput } from "../src/core/practice/item-writer.ts";
 import { PageReads } from "../src/core/practice/shapes.ts";
-import { entryByKey } from "../src/core/practice/store.ts";
+import { bankOf, entryByKey, rungsOf, saveBankProblem } from "../src/core/practice/store.ts";
+import type { PlanBankProblem } from "../src/shared/practice.ts";
+import { nextPlanOf, partnerChecks } from "../src/core/practice/partners.ts";
 import type { PracticeRow } from "../src/shared/practice-lists.ts";
 import { approvePlan, goodItem, goodStep1, goodStep2, practiceRig, startConcept, type Answer, type PracticeRig } from "./helpers/practice-fixture.ts";
 
@@ -29,6 +31,7 @@ const mixedLadder = (item: Answer) => (_section: string, _n: number, prompt: str
 
 const writtenMixed: Answer = {
   origin: "written",
+  alsoUses: [],
   bank: null,
   name: null,
   url: null,
@@ -73,11 +76,11 @@ test("a mixed problem the app writes waits until an earlier skill is started, th
   }
 });
 
-test("a bank problem waits until every concept it uses is started", async () => {
+test("a bank problem waits until every concept it needs is started", async () => {
   const fixed: Answer = { ...writtenMixed, origin: "bank", bank: "two-sum", like: null };
   const r = await practiceRig(
     {
-      step1: () => goodStep1({ bank: (goodStep1()["bank"] as Answer[]).map((b) => ({ ...b, skills: ["two-pointers", "binary-search"] })) }),
+      step1: () => goodStep1({ bank: (goodStep1()["bank"] as Answer[]).map((b) => ({ ...b, needs: ["two-pointers", "binary-search"] })) }),
       step2: mixedLadder(fixed),
     },
     { writer: true },
@@ -95,6 +98,123 @@ test("a bank problem waits until every concept it uses is started", async () => 
     r.writer.rescan();
     await r.writer.idle();
     assert.equal(waitingItem(db(r), entry(r, "two-pointers").id)?.spec.bank, "two-sum");
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a bank problem needs neither an alternative method nor another equally good way to solve it", async () => {
+  const fixed = { ...writtenMixed, origin: "bank", bank: "two-sum", like: null, alsoUses: null };
+  const r = await practiceRig({
+    step1: () => goodStep1({ bank: (goodStep1().bank as Answer[]).map((b) => ({
+      ...b, needs: [], practises: ["hash-map", "two-pointers"], otherWays: ["binary-search"], beyond: "the scoring rule",
+    })) }),
+    step2: (_s, _n, prompt) => goodStep2(entriesIn(prompt), { "binary-search": { rungs: [{ kind: "plain", items: [fixed] }] } }),
+  });
+  try {
+    await approvePlan(r);
+    startConcept(r, "cd-02");
+    r.planner.conceptStarted("cd-02");
+    await r.planner.idle();
+    const skill = entry(r, "binary-search");
+    const plan = nextPlanOf(db(r), skill)!;
+    assert.equal(plan.spec.origin, "bank");
+    assert.deepEqual(partnerChecks(db(r)).needs(skill, plan.spec), []);
+    const [b] = bankOf(db(r), "cd");
+    assert.deepEqual([b?.needs, b?.practises, b?.otherWays, b?.beyond], [[], ["hash-map", "two-pointers"], ["binary-search"], "the scoring rule"]);
+    assert.match(r.model.seen.at(-1)!.prompt, /needs \[\], practises \[hash-map, two-pointers\], otherWays \[binary-search\], beyond the scoring rule/);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a new description of the same site problem can turn a need into an alternative and clear a missing fact", async () => {
+  const r = await practiceRig();
+  try {
+    const [problem] = goodStep1().bank as PlanBankProblem[];
+    const id = saveBankProblem(db(r), "cd", { ...problem!, beyond: "the scoring rule" }, null);
+    assert.equal(saveBankProblem(db(r), "cd", { ...problem!, needs: [], practises: ["binary-search"], otherWays: ["two-pointers"] }, null), id);
+    const [p] = bankOf(db(r), "cd");
+    assert.deepEqual([p?.needs, p?.practises, p?.otherWays, p?.beyond], [[], ["binary-search"], ["two-pointers"], null]);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("an outside problem keeps the entry as practice and only alsoUses as needs", async () => {
+  const outside = { ...writtenMixed, origin: "outside", name: "Find a pair", url: "https://leetcode.example/pair", like: null,
+    workspace: "outside_site", checks: ["outside_verdict", "judge"], alsoUses: ["hash-map"] };
+  const r = await practiceRig({
+    step2: (_s, _n, prompt) => goodStep2(entriesIn(prompt), { "binary-search": { rungs: [{ kind: "mixed", items: [outside] }] } }),
+  });
+  try {
+    await approvePlan(r);
+    startConcept(r, "cd-02");
+    r.planner.conceptStarted("cd-02");
+    await r.planner.idle();
+    const bank = bankOf(db(r), "cd").find((p) => p.origin === "ladder");
+    assert.deepEqual([bank?.needs, bank?.practises, bank?.otherWays], [["hash-map"], ["binary-search"], []]);
+    const skill = entry(r, "binary-search");
+    assert.deepEqual(partnerChecks(db(r)).needs(skill, nextPlanOf(db(r), skill)!.spec), ["hash-map"]);
+    assert.match(rowOf(r, "binary-search")?.note ?? "", /also uses “Hash map”/);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a mixed written problem waits for the particular later concept it needs and can use it once learned", async () => {
+  const written = { ...writtenMixed, alsoUses: ["two-pointers"] };
+  const r = await practiceRig({
+    step2: (_s, _n, prompt) => goodStep2(entriesIn(prompt), { "binary-search": { rungs: [{ kind: "mixed", items: [written] }] } }),
+    item: () => goodItem({ alsoUses: ["two-pointers"] }),
+  }, { writer: true });
+  try {
+    await approvePlan(r);
+    startConcept(r, "cd-02");
+    r.planner.conceptStarted("cd-02");
+    await r.planner.idle();
+    await r.writer.idle();
+    assert.deepEqual(itemCalls(r), []);
+    assert.match(rowOf(r, "binary-search")?.note ?? "", /also uses “Two pointers”/);
+    startConcept(r, "cd-03");
+    r.writer.rescan();
+    await r.writer.idle();
+    assert.deepEqual(waitingItem(db(r), entry(r, "binary-search").id)?.spec.alsoUses, ["two-pointers"]);
+    assert.match(r.model.seen.at(-1)!.prompt, /- two-pointers: Two pointers/);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("one rewrite for a later need leaves the written plan intact and serves the same insight with started concepts", async () => {
+  const written = { ...writtenMixed, like: "A task that needs a later skill.", alsoUses: ["two-pointers"] };
+  let attempts = 0;
+  const r = await practiceRig({
+    step2: (_s, n, prompt) => {
+      attempts = n;
+      return goodStep2(entriesIn(prompt), { "binary-search": { rungs: [{ kind: "plain", items: [written] }] } });
+    },
+  });
+  try {
+    await approvePlan(r);
+    startConcept(r, "cd-02");
+    r.planner.conceptStarted("cd-02");
+    await r.planner.idle();
+    assert.equal(attempts, 2);
+    const skill = entry(r, "binary-search");
+    const original = rungsOf(db(r), skill.id)[0]!.items[0]!;
+    const checks = partnerChecks(db(r));
+    assert.deepEqual(checks.needs(skill, original), ["two-pointers"]);
+    const { alsoUses, ...legacy } = original;
+    assert.deepEqual(checks.needs(skill, legacy), []);
+    assert.deepEqual(checks.needs(skill, { ...original, alsoUses: ["binary-search", "two-pointers", "two-pointers"] }), ["two-pointers"]);
+    const served = nextPlanOf(db(r), skill)!.spec;
+    assert.equal(served.alsoUses, null);
+    assert.match(served.like!, /only this skill and concepts the learner has started/);
+    assert.ok(served.like!.includes(original.insight));
+    assert.ok(!served.like!.includes(original.like!));
+    startConcept(r, "cd-03");
+    assert.deepEqual(nextPlanOf(db(r), skill)!.spec, original);
   } finally {
     r.dispose();
   }
@@ -137,7 +257,7 @@ test("on a rung that is not mixed, a bank problem that also needs a concept the 
   const plainBank: Answer = { ...writtenMixed, origin: "bank", bank: "two-sum", like: null };
   const r = await practiceRig(
     {
-      step1: () => goodStep1({ bank: (goodStep1()["bank"] as Answer[]).map((b) => ({ ...b, skills: ["binary-search", "two-pointers"] })) }),
+      step1: () => goodStep1({ bank: (goodStep1()["bank"] as Answer[]).map((b) => ({ ...b, needs: ["binary-search", "two-pointers"] })) }),
       step2: (_s, _n, prompt) => goodStep2(entriesIn(prompt), { "binary-search": { rungs: [{ kind: "plain", items: [plainBank] }] } }),
     },
     { writer: true },
@@ -150,7 +270,7 @@ test("on a rung that is not mixed, a bank problem that also needs a concept the 
     await r.writer.idle();
     const item = waitingItem(db(r), entry(r, "binary-search").id);
     assert.deepEqual([item?.spec.origin, item?.spec.bank, item?.spec.modelledOn], ["written", null, "two-sum"], "the climb does not stall on the later concept");
-    assert.match(item?.spec.like ?? "", /also needs a concept the learner has not started; use only this skill and what it builds on/);
+    assert.match(item?.spec.like ?? "", /using only this skill and concepts the learner has started/);
   } finally {
     r.dispose();
   }

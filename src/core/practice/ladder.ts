@@ -1,6 +1,6 @@
 // Which item an entry's next item is (PD-17, PD-19): after a miss, a variant of the item that was missed; otherwise the first item of the
 // entry's rung that has not been written yet, or, when every item of the rung has been used, a variant of the latest one. A pure function
-// of the ladder, the entry's items and its attempts, so the item writer and the Practice page read the same answer. A bank or outside
+// of the ladder, the entry's items and its attempts, so the item writer and the Practice page read the same answer. A planned
 // problem that also needs a concept the user has not started is replaced, on any rung but a mixed one, by a problem the app writes on
 // the same idea (partners.ts; on a mixed rung the other skill is the point, so the problem waits instead).
 import type { ItemSpec, Recipe } from "../../shared/practice.ts";
@@ -74,7 +74,7 @@ function modelledSpec(spec: ItemSpec, recipe: Recipe | null): ItemSpec {
 }
 
 /**
- * A spec for a bank or outside problem that also needs a concept the user has not started: a problem the app writes on the same idea,
+ * A spec for a problem that also needs a concept the user has not started: a problem the app writes on the same idea,
  * with only what the user has started, in the app.
  */
 function startedOnlySpec(spec: ItemSpec, recipe: Recipe | null): ItemSpec {
@@ -82,7 +82,7 @@ function startedOnlySpec(spec: ItemSpec, recipe: Recipe | null): ItemSpec {
   return {
     ...base,
     alsoUses: null,
-    like: `A new problem on the same idea as "${spec.name ?? spec.bank ?? "the planned problem"}", which also needs a concept the learner has not started; use only this skill and what it builds on: ${spec.insight}`,
+    like: `Write a new problem using only this skill and concepts the learner has started. Keep the same insight. ${spec.insight}`,
   };
 }
 
@@ -105,7 +105,7 @@ export function missedItemAwaitingVariant(entry: EntryRow, rungs: readonly RungR
 /**
  * The entry's next item, or null when its ladder is not planned. `missed` is the item a variant is due for (`missedItemAwaitingVariant`).
  * `givenElsewhere` checks whether a bank or outside original was taken already (`bankGivenElsewhere`): a rung that names one gets
- * a new problem modelled on it, so the user never meets the same problem under two skills. `needsUnstarted` says whether a bank or outside
+ * a new problem modelled on it, so the user never meets the same problem under two skills. `needsUnstarted` says whether a planned
  * problem also needs a concept the user has not learned (`unlearnedNeeds`).
  */
 export function nextItemPlan(
@@ -130,9 +130,8 @@ export function nextItemPlan(
   const free = rung.items.findIndex((_, idx) => !taken.has(idx + 1));
   if (free >= 0) {
     const spec = rung.items[free] as ItemSpec;
-    const repeat = givenElsewhere(spec);
-    const early = rung.kind !== "mixed" && spec.origin !== "written" && needsUnstarted(spec);
-    return { rung: number, slot: free + 1, spec: repeat ? modelledSpec(spec, entry.recipe) : early ? startedOnlySpec(spec, entry.recipe) : spec, kind: "ladder", variantOf: null };
+    const early = rung.kind !== "mixed" && needsUnstarted(spec);
+    return { rung: number, slot: free + 1, spec: early ? startedOnlySpec(spec, entry.recipe) : givenElsewhere(spec) ? modelledSpec(spec, entry.recipe) : spec, kind: "ladder", variantOf: null };
   }
   // Every item of the rung is used: a variant of the latest one that is not set aside, so the user always has a next item.
   const last = [...items].reverse().find((i) => i.rung === number && !unusable(i));

@@ -88,13 +88,13 @@ const conceptSchemaFor = (sourceHint: string, passagesRule: string) =>
   z.object({
     key: z.string().regex(KEY, "a key is lowercase words joined by dashes, such as past-tense, cell-division or two-pointers").describe("The plan's own short name for the concept, such as past-tense, cell-division or two-pointers."),
     title: prose.min(2).describe("The note's title, as a learner would search for it."),
-    idea: prose.min(10).describe("One sentence: the single idea the note holds. Notes are small, one idea each."),
+    idea: prose.min(10).describe("The single idea the note holds, true as written: one sentence, or two when its conditions need them. Notes are small, one idea each."),
     terms: z.array(prose.min(1)).min(1).describe("Key terms; the first is the main one, used everywhere."),
     kind: z.enum(["idea", "pattern"]).describe('"pattern" for a repeatable problem-solving or design pattern that has a key insight; "idea" for everything else.'),
     keyInsight: prose.optional().describe("For a pattern: the key insight, the one thing that makes the pattern work, in two sentences at most."),
     depth: z.enum(DEPTHS).describe("The suggested depth: Recognize (say what it is and tell it from look-alikes), Understand (explain how and why), Apply (use it on unseen problems). Reference only for what is only looked up."),
     depthReason: prose.min(8).describe("Why this depth, in one sentence, from the goal and what the learner already knows."),
-    prerequisites: z.array(z.string()).describe("Concepts to study before this one: plan keys, or ids of notes the Library already has. Only real dependencies."),
+    prerequisites: z.array(z.string()).describe("Concepts to study before this one: plan keys, or ids of notes the Library already has. Only what the learner could not learn this one without."),
     kindOf: z.string().nullable().describe("The parent idea this is a kind of (a plan key or an existing note id), or null."),
     existingNote: z.string().nullable().describe("The id of a note the Library already has for this same concept (nothing will be written), or null. Name it for a reused note too: the note is then part of this course, with its own depth and reason."),
     needs: prose.nullable().default(null).describe("When existingNote is set, give one or two sentences on what this course needs the learner to know or do from that note. The note must cover all of it. Null otherwise."),
@@ -192,7 +192,7 @@ export const planSchema = z.object({
 /** A concept the user's pages teach: it names the pages it comes from. */
 const pageConceptSchema = conceptSchemaFor(
   "The id of one of the user's pages that the planner was given, for example yours-02. Name only those.",
-  "Where in the user's pages this concept is taught: at least one passage, so the writer can write it from the pages first. Required unless existingNote or splitFrom is set.",
+  "Where in the user's pages this concept is taught: at least one passage, so the writer can write it from the pages first. For a reused note, where the pages teach the idea, when they do. Required unless existingNote or splitFrom is set.",
 );
 
 /** A concept the pages need but never teach (a recommended addition): written from the web if the user ticks it. */

@@ -303,7 +303,7 @@ const answerFor = (subject: string, recipe: (key: string) => Recipe): PracticePl
     { url: LEETCODE, title: "LeetCode", origin: "found", offers: "A large set of coding problems that it checks itself.", checksAnswers: true, account: "sign_in", canRead: "no" },
     { url: "https://docs.example/search", title: "Search docs list", origin: "found", offers: "A list of search problems with notes.", checksAnswers: false, account: "none", canRead: "yes" },
   ],
-  bank: [{ key: "two-sum", source: LEETCODE, title: "Two Sum", url: `${LEETCODE}/two-sum`, summary: "Find two numbers that add up to a target.", skills: ["two-pointers"], difficulty: 1, needsFigure: false }],
+  bank: [{ key: "two-sum", source: LEETCODE, title: "Two Sum", url: `${LEETCODE}/two-sum`, summary: "Find two numbers that add up to a target.", needs: ["two-pointers"], practises: ["two-pointers"], otherWays: [], beyond: null, difficulty: 1, needsFigure: false }],
   recipes: COURSES[subject]!.sections.flatMap((s) => s.concepts.filter((c) => c.depth === "Apply").map((c) => ({ concept: c.key, recipe: recipe(c.key) }))),
   capstones: subject === "cd" ? [{ key: "whole-searches", title: "Whole searches", needs: ["binary-search", "two-pointers"], recipe: recipeText, why: "It asks you to choose between the two ideas on one larger problem." }] : [],
   noCapstones: subject === "cd" ? null : "These ideas are small tools; they do not combine into a whole piece of work.",
@@ -348,7 +348,7 @@ function seedFile(subject: string, fileName: string, title: string, text: string
   saveFileProblems(db, subject, fileSourcesOf(db, subject).find((f) => f.id === id)!, problems, () => new Date(at(25)));
   return id;
 }
-const fileProblem = (key: string, title: string, statement: string, summary: string, skills: string[], difficulty: number, over: Partial<FileProblem> = {}): FileProblem => ({ key, title, statement, solution: null, summary, skills, difficulty, needsFigure: false, ref: { page: null, label: statement.split(".")[0] ?? null }, ...over });
+const fileProblem = (key: string, title: string, statement: string, summary: string, skills: string[], difficulty: number, over: Partial<FileProblem> = {}): FileProblem => ({ key, title, statement, solution: null, summary, needs: skills, practises: skills, otherWays: [], beyond: null, difficulty, needsFigure: false, ref: { page: null, label: statement.split(".")[0] ?? null }, ...over });
 
 seedFile("cd", "Search exam 2024.txt", "Search exam 2024", `Search exam 2024\n\n${EXAM_Q1}\n\n${EXAM_Q2}\n\n${EXAM_Q3}\n\nAnswers\n${EXAM_A1}\n${EXAM_A2}\n`, "Your 2024 search exam, with its answers at the end.", [
   fileProblem("exam-q1", "How many comparisons", EXAM_Q1, "Count the comparisons a halving search needs for 1,000 sorted numbers.", ["binary-search"], 2, { solution: EXAM_A1 }),

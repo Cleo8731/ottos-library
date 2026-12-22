@@ -2,9 +2,9 @@
 //
 // Course material: files given on the welcome page or in the Inbox. A Taught subject's planner and
 // writer read them first; an imported course is made from them.
-// Gap material: files dropped on a plan's "Refine the plan" area (the gap_files table). They fill
-// what the plan lacks or covers thinly and never guide it: not what the course contains, not its
-// order, not its size. A gap file is first place only for a concept whose planned passages come from it.
+// Gap material (the user reads "Extra reading"): files dropped on a plan's "Refine the plan" area, and files the learner or a
+// planner marked so (the materials table's use "gaps"). They fill what the plan lacks or covers thinly and never guide it: not
+// what the course contains, not its order, not its size. A gap file is first place only for a concept whose planned passages come from it.
 import { ownPageLines, splitByRole, type OwnPage } from "../sources/own-pages.ts";
 
 /** Which call a gap rule is for. */
@@ -25,7 +25,7 @@ const NAMED_ONLY =
   "A gap file may name a topic the plan lacks without teaching it well enough to write from. Still fill that gap: if you can search the web, find and save pages for it and name passages from them (and from the gap file where it says something useful); if you cannot, offer it as a recommended addition.";
 
 const RULES: Record<GapSetting, string> = {
-  plan: `Gap material. The gap files are not course material: the learner added them later only to fill gaps. Work in this order:
+  plan: `Gap material. The gap files are extra reading, not course material: the learner gave them only to fill gaps. Work in this order:
 1. Plan the course from the course material alone (and, for a course that is not made from the learner's pages, from the web), as if the gap files did not exist. What the course contains, its order and its size come from that alone.
 2. Then read the gap files, only to find what that plan is missing or covers thinly. Add a concept for what is missing, or give a concept the plan has one more passage from a gap file where it covers it thinly.
 3. Never reorganise, resize or reorder the plan around a gap file, and never leave a concept out because a gap file does not have it.

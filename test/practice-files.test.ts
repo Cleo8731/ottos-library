@@ -51,7 +51,7 @@ const problem = (over: Answer = {}): Answer => ({
   statement: Q1,
   solution: A1,
   summary: "Count the comparisons a halving search needs for 1,000 sorted numbers.",
-  skills: ["binary-search"],
+  needs: ["binary-search"], practises: ["binary-search"], otherWays: [], beyond: null,
   difficulty: 2,
   needsFigure: false,
   figurePage: null,
@@ -63,7 +63,7 @@ const goodExam = (over: Answer = {}): Answer => ({
   summary: "Your 2024 search exam, with its answers at the end.",
   problems: [
     problem(),
-    problem({ key: "exam-q2", label: "Question 2", title: "Which pointer moves", statement: Q2, solution: A2, summary: "Say which pointer moves when the sum is too large.", skills: ["two-pointers"], difficulty: 1 }),
+    problem({ key: "exam-q2", label: "Question 2", title: "Which pointer moves", statement: Q2, solution: A2, summary: "Say which pointer moves when the sum is too large.", needs: ["two-pointers"], practises: ["two-pointers"], otherWays: [], beyond: null, difficulty: 1 }),
     problem({ key: "exam-q3", label: "Question 3", title: "Comparisons in a tree", statement: Q3, solution: null, summary: "Count the comparisons that finding a node takes, from a figure.", needsFigure: true, difficulty: 3 }),
   ],
   solutions: [],
@@ -103,7 +103,7 @@ test("a file is read in a call of its own into bank problems: the words exactly,
     const [q1, , q3] = rows;
     assert.equal(q1?.statement, Q1, "the statement is the file's own words");
     assert.equal(q1?.solution, A1);
-    assert.deepEqual([q1?.origin, q1?.sourceId, q1?.skills, q1?.difficulty, q1?.needsFigure, q1?.fileRef], ["file", exam!.id, ["binary-search"], 2, false, { page: null, label: "Question 1" }]);
+    assert.deepEqual([q1?.origin, q1?.sourceId, q1?.needs, q1?.difficulty, q1?.needsFigure, q1?.fileRef], ["file", exam!.id, ["binary-search"], 2, false, { page: null, label: "Question 1" }]);
     assert.equal(rows[2]?.solution, null, "no solution in the file: the app writes the reference later");
     assert.deepEqual([q3?.needsFigure, q3?.figureFile], [true, null], "a text file has no page to keep as a picture");
     assert.equal((db(r).prepare("SELECT solution_by FROM practice_bank WHERE key = 'exam-q1'").get() as { solution_by: string }).solution_by, "source");
@@ -115,6 +115,25 @@ test("a file is read in a call of its own into bank problems: the words exactly,
     assert.deepEqual(materialRow(db(r), "cd", exam!.fileId)?.uses, ["problems"]);
     assert.ok(!readableBy(db(r), "cd", "writer")({ id: exam!.fileId, kind: "yours" }));
     assert.ok(!readableBy(db(r), "cd", "planner")({ id: exam!.fileId, kind: "yours" }));
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a file keeps each idea's roles, shows each title once and indexes what the problem practises", async () => {
+  const ideas = { needs: ["hash-map", "binary-search"], practises: ["binary-search"], otherWays: ["two-pointers"], beyond: "the scoring rule" };
+  const r = await practiceRig({ file: () => goodExam({ problems: [problem(ideas)] }) });
+  try {
+    await takeText(r, "Exercises.txt", EXAM);
+    await r.files.idle();
+    const [p] = bankOf(db(r), "cd");
+    assert.deepEqual(p?.needs, ["binary-search", "hash-map"]);
+    assert.deepEqual(p?.practises, ideas.practises);
+    assert.deepEqual(p?.otherWays, ideas.otherWays);
+    assert.equal(p?.beyond, ideas.beyond);
+    assert.equal(db(r).prepare("SELECT COUNT(*) AS n FROM practice_problem_notes").get()?.n, 3);
+    assert.deepEqual(fileIndexOf(db(r), "cd", new Map())[0]?.practises, ["binary-search"]);
+    assert.deepEqual(practiceView(db(r)).subjects[0]?.files[0]?.problems[0]?.skills, ["Binary search", "Hash map", "Two pointers"]);
   } finally {
     r.dispose();
   }
@@ -159,7 +178,10 @@ test("the checks of a reading answer: each statement and solution is in the file
   assert.equal(check(goodExam({ problems: [problem({ statement: Q1.replace(/ /g, "\n ") })] })), "");
   assert.match(check(goodExam({ problems: [problem({ statement: `${Q1} Show your working.` })] })), /statement is not word for word/);
   assert.match(check(goodExam({ problems: [problem({ solution: "10 comparisons." })] })), /solution is not word for word/);
-  assert.match(check(goodExam({ problems: [problem({ skills: ["heaps"] })] })), /"heaps" is not a concept of this course/);
+  assert.match(check(goodExam({ problems: [problem({ needs: ["heaps"] })] })), /replace "heaps" with a concept key/);
+  assert.match(check(goodExam({ problems: [problem({ otherWays: ["binary-search"] })] })), /every solution requires/);
+  assert.match(check(goodExam({ problems: [problem({ practises: ["heaps"] })] })), /replace "heaps"/);
+  assert.ok(!fileReadSchema.safeParse(goodExam({ problems: [problem({ practises: [] })] })).success);
   assert.match(check(goodExam({ problems: [problem(), problem()] })), /key is used for two problems/);
   assert.match(check(goodExam({ problems: [problem({ needsFigure: true, figurePage: 2 })] })), /no pages, so figurePage must be null/);
   assert.match(check(goodExam({ problems: [], solutions: [{ problem: "old-q", solution: "Made up." }] })), /solution is not word for word/);
@@ -240,7 +262,7 @@ test("a PDF's problems carry the page worked out from where their words are, and
   const answer = (): Answer => ({
     summary: "Your 2024 exam on searching.",
     problems: [
-      problem({ key: "pdf-q1", label: "Question 1", statement: "Question 1. Name the sorting step that halving search needs first.", solution: null, summary: "Name the step a halving search needs first.", skills: ["binary-search"] }),
+      problem({ key: "pdf-q1", label: "Question 1", statement: "Question 1. Name the sorting step that halving search needs first.", solution: null, summary: "Name the step a halving search needs first.", needs: ["binary-search"], practises: ["binary-search"] }),
       problem({ key: "pdf-q2", label: "Question 2", statement: "Question 2. Use Figure 1 below to count the comparisons for node 7.", solution: null, summary: "Count comparisons from a figure.", needsFigure: true, figurePage: null }),
     ],
     solutions: [],
@@ -301,7 +323,7 @@ test("a long file is read in parts: each part's problems are kept, and Read agai
   assert.equal(parts[1]!.to, long.length);
 
   const first = { summary: "Your long problem set.", problems: [problem({ solution: null })], solutions: [] };
-  const second = { summary: "Your long problem set.", problems: [problem({ key: "exam-q2", label: "Question 2", title: "Which pointer moves", statement: Q2, solution: null, summary: "Say which pointer moves when the sum is too large.", skills: ["two-pointers"] })], solutions: [] };
+  const second = { summary: "Your long problem set.", problems: [problem({ key: "exam-q2", label: "Question 2", title: "Which pointer moves", statement: Q2, solution: null, summary: "Say which pointer moves when the sum is too large.", needs: ["two-pointers"], practises: ["two-pointers"] })], solutions: [] };
   const r = await practiceRig({ file: (_name, n, prompt) => (/This request is part 1 of 2/.test(prompt) ? first : n === 2 ? "error" : second) });
   try {
     await takeText(r, "Long set.txt", long);
@@ -465,7 +487,7 @@ test("one saved file is read once and its problem and figure serve both courses 
   const r = await practiceRig({
     file: (_name, _n, prompt) => {
       const skills = prompt.includes("subject code tr") ? ["trail-search"] : ["binary-search"];
-      return goodExam({ problems: [problem({ statement: question, solution: null, skills, needsFigure: true, figurePage: 1 })] });
+      return goodExam({ problems: [problem({ statement: question, solution: null, needs: skills, practises: skills, needsFigure: true, figurePage: 1 })] });
     },
   });
   try {
@@ -488,7 +510,7 @@ test("one saved file is read once and its problem and figure serve both courses 
     const b = bankOfFile(db(r), "tr", second.id)[0]!;
     assert.equal(a.id, b.id);
     assert.equal(a.figureFile, b.figureFile);
-    assert.deepEqual([a.skills, b.skills], [["binary-search"], ["trail-search"]]);
+    assert.deepEqual([a.needs, b.needs], [["binary-search"], ["trail-search"]]);
     assert.deepEqual([a.statement, b.statement], [question, question]);
     assert.deepEqual([a.fileRef?.page, b.fileRef?.page], [1, 1]);
     assert.ok(a.figureFile && b.figureFile);
@@ -511,7 +533,7 @@ test("step 1 is given the bank's short index and never a problem's words; a file
     await r.planner.idle();
     const prompt = r.model.seen.find((m) => m.prompt.includes("Plan how"))?.prompt ?? "";
     assert.match(prompt, /short index/);
-    assert.match(prompt, /- exam-q1: How many comparisons \(Search exam 2024, Question 1\), difficulty 2 of 5\. Count the comparisons a halving search needs for 1,000 sorted numbers\. Uses: Binary search\./);
+    assert.match(prompt, /- exam-q1: How many comparisons \(Search exam 2024, Question 1\), difficulty 2 of 5\. Count the comparisons a halving search needs for 1,000 sorted numbers\. Practises Binary search\./);
     assert.equal(prompt.includes("halving search need to decide"), false, "step 1 never reads a problem's words");
     assert.equal(prompt.includes("the right pointer moves"), false);
   } finally {
@@ -545,7 +567,7 @@ test("a section's ladders see the bank with where each problem is from, leave ou
     r.planner.conceptStarted("cd-02");
     await r.planner.idle();
     const prompt = r.model.seen.filter((m) => m.prompt.includes("Plan the ladders"))[0]?.prompt ?? "";
-    assert.match(prompt, /- exam-q1: How many comparisons, difficulty 2 of 5, uses binary-search\. Count the comparisons .* \(from the learner's file "Search exam 2024", Question 1; the file has its own solution\)/);
+    assert.match(prompt, /- exam-q1: How many comparisons, difficulty 2 of 5\. Count the comparisons .* needs \[binary-search\], practises \[binary-search\], otherWays \[\], beyond none\. \(from the learner's file "Search exam 2024", Question 1; the file has its own solution\)/);
     assert.match(prompt, /- exam-q3: .*\(from the learner's file "Search exam 2024", Question 3; the file has no solution for it; it needs a figure that is not kept, so use it only as a model\)/);
     const ladder = (await import("../src/core/practice/store.ts")).rungsOf(db(r), entryByKey(db(r), "cd", "binary-search")!.id);
     assert.equal(ladder[0]?.items[0]?.bank, "exam-q1");
@@ -559,7 +581,7 @@ test("a section's ladders see the bank with where each problem is from, leave ou
     };
     const answer = (item: Answer) => ({ entries: [{ entry: "x", recipe: null, rungs: [{ kind: "plain" as const, items: [{ ...bankItem, bank: "exam-q3", ...item } as never] }], start: { rung: 1, reason: "" } }] });
     assert.match(step2Problems(answer({}), ctx).join(" | "), /needs a figure the app could not keep/);
-    assert.equal(step2Problems(answer({ origin: "written", bank: null, like: "A new problem about counting comparisons in a tree.", modelledOn: "exam-q3" }), ctx).join(" | "), "");
+    assert.equal(step2Problems(answer({ origin: "written", alsoUses: [], bank: null, like: "A new problem about counting comparisons in a tree.", modelledOn: "exam-q3" }), ctx).join(" | "), "");
   } finally {
     r.dispose();
   }
@@ -575,7 +597,7 @@ async function bankRig(behaviour: Parameters<typeof practiceRig>[0] = {}, option
       file: () => exam,
       step2: (_s, _n, prompt) => {
         const entries = [...prompt.matchAll(/^- ([a-z0-9-]+): .* \((?:a skill|a capstone)\)$/gm)].map((m) => m[1] as string);
-        return goodStep2(entries, { "binary-search": { rungs: [{ kind: "plain", items: [bankItem("exam-q1")] }, { kind: "varied", items: [{ ...bankItem("exam-q1"), origin: "written", bank: null, like: "The same idea with a longer list.", varies: "1.1", modelledOn: "exam-q1" }] }] } });
+        return goodStep2(entries, { "binary-search": { rungs: [{ kind: "plain", items: [bankItem("exam-q1")] }, { kind: "varied", items: [{ ...bankItem("exam-q1"), origin: "written", alsoUses: [], bank: null, like: "The same idea with a longer list.", varies: "1.1", modelledOn: "exam-q1" }] }] } });
       },
       ...behaviour,
     },
@@ -865,7 +887,7 @@ test("the file list keeps each file's problems in order and follows the concepts
       ["exam-q1", "exam-q2", "exam-q3"],
       ["exam-q1-2", "exam-q2-2", "exam-q3-2"],
     ]);
-    db(r).prepare("INSERT INTO practice_problem_notes SELECT id, 'cd-01' FROM practice_bank WHERE key = 'exam-q1'").run();
+    db(r).prepare("INSERT INTO practice_problem_notes (problem_id, note_id) SELECT id, 'cd-01' FROM practice_bank WHERE key = 'exam-q1'").run();
     assert.deepEqual(files()[0]?.problems[0]?.skills, ["Binary search", "Hash map"]);
     db(r).prepare("UPDATE plan_concepts SET status = 'dropped' WHERE note_id = 'cd-01'").run();
     assert.deepEqual(files()[0]?.problems[0]?.skills, ["Binary search"]);
@@ -895,7 +917,7 @@ test("a problem found on a site may not take the key of a problem of the learner
   const reads = new PageReads();
   reads.note("https://leetcode.example/problems", false);
   reads.note("https://docs.example/list", true);
-  const answer = goodStep1({ bank: [{ key: "exam-q1", source: "https://leetcode.example/problems", title: "Two Sum", url: "https://leetcode.example/problems/two-sum", summary: "Find two numbers that add up to a target.", skills: ["two-pointers"], difficulty: 1, needsFigure: false }] });
+  const answer = goodStep1({ bank: [{ key: "exam-q1", source: "https://leetcode.example/problems", title: "Two Sum", url: "https://leetcode.example/problems/two-sum", summary: "Find two numbers that add up to a target.", needs: ["two-pointers"], practises: ["two-pointers"], otherWays: [], beyond: null, difficulty: 1, needsFigure: false }] });
   const ctx = {
     applyKeys: ["binary-search", "two-pointers"],
     conceptKeys: new Set(["hash-map", "binary-search", "two-pointers"]),

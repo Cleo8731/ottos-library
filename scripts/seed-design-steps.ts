@@ -673,8 +673,8 @@ async function materials(): Promise<void> {
     const source = fileSourceById(db, "cd", row);
     if (source !== null) {
       saveFileProblems(db, "cd", source, [
-        { key: "week2-ex1", title: "Exercise 1", summary: "Search a sorted list", statement: "Find 7 in the sorted list 1, 3, 4, 7, 9, 12 by halving the range.", solution: null, skills: ["binary-search"], difficulty: 1, needsFigure: false, ref: { page: null, label: "Exercise 1" } },
-        { key: "week2-ex2", title: "Exercise 2", summary: "Two pointers", statement: "Find two numbers in a sorted array that add up to 16.", solution: null, skills: ["two-pointers"], difficulty: 2, needsFigure: false, ref: { page: null, label: "Exercise 2" } },
+        { key: "week2-ex1", title: "Exercise 1", summary: "Search a sorted list", statement: "Find 7 in the sorted list 1, 3, 4, 7, 9, 12 by halving the range.", solution: null, needs: ["binary-search"], practises: ["binary-search"], otherWays: [], beyond: null, difficulty: 1, needsFigure: false, ref: { page: null, label: "Exercise 1" } },
+        { key: "week2-ex2", title: "Exercise 2", summary: "Two pointers", statement: "Find two numbers in a sorted array that add up to 16.", solution: null, needs: ["two-pointers"], practises: ["two-pointers"], otherWays: [], beyond: null, difficulty: 2, needsFigure: false, ref: { page: null, label: "Exercise 2" } },
       ]);
     }
   }
@@ -687,9 +687,9 @@ async function materials(): Promise<void> {
   const set1Source = fileSourceById(db, "cd", set1Row);
   if (set1Source !== null) {
     saveFileProblems(db, "cd", set1Source, [
-      { key: "set1-q1", title: "Search in a rotated array", summary: "Search a rotated array", statement: "A sorted array was rotated at an unknown point. Find a given value in it in O(log n) steps.", solution: null, skills: ["binary-search"], difficulty: 3, needsFigure: false, ref: { page: 1, label: "Question 1" } },
-      { key: "set1-q2", title: "Pairs with a given sum", summary: "Count pairs with a given sum", statement: "Count the pairs of numbers in a sorted array that add up to k.", solution: "Walk two pointers from both ends.", skills: ["two-pointers"], difficulty: 2, needsFigure: false, ref: { page: 1, label: "Question 2" } },
-      { key: "set1-q3", title: "Longest run with no repeated letter", summary: "Longest window with no repeat", statement: "Find the length of the longest run of letters in a string in which no letter repeats.", solution: null, skills: ["sliding-window"], difficulty: 3, needsFigure: false, ref: { page: 2, label: "Question 3" } },
+      { key: "set1-q1", title: "Search in a rotated array", summary: "Search a rotated array", statement: "A sorted array was rotated at an unknown point. Find a given value in it in O(log n) steps.", solution: null, needs: ["binary-search"], practises: ["binary-search"], otherWays: [], beyond: null, difficulty: 3, needsFigure: false, ref: { page: 1, label: "Question 1" } },
+      { key: "set1-q2", title: "Pairs with a given sum", summary: "Count pairs with a given sum", statement: "Count the pairs of numbers in a sorted array that add up to k.", solution: "Walk two pointers from both ends.", needs: ["two-pointers"], practises: ["two-pointers"], otherWays: [], beyond: null, difficulty: 2, needsFigure: false, ref: { page: 1, label: "Question 2" } },
+      { key: "set1-q3", title: "Longest run with no repeated letter", summary: "Longest window with no repeat", statement: "Find the length of the longest run of letters in a string in which no letter repeats.", solution: null, needs: ["sliding-window"], practises: ["sliding-window"], otherWays: [], beyond: null, difficulty: 3, needsFigure: false, ref: { page: 2, label: "Question 3" } },
     ]);
   }
   const answers = give(9, "problem-set-1-solutions.pdf", "Solutions to problem set 1\n\n1. Halve the range and keep the sorted half in view.");
@@ -752,7 +752,7 @@ async function materials(): Promise<void> {
   const own = saveSource(db, "cd", { url: "https://example.edu/cs2040/practice", title: "Course practice page", origin: "user", offers: "The course's own practice list", checksAnswers: false, account: "none", canRead: "unknown" }, true);
   db.prepare("UPDATE practice_sources SET origin = 'user' WHERE id = ?").run(own);
   for (const [key, title] of [["lc-704", "Binary Search"], ["lc-167", "Two Sum II"], ["lc-3", "Longest Substring Without Repeating Characters"]] as const) {
-    saveBankProblem(db, "cd", { key, source: "https://leetcode.com/problemset/", title, url: `https://leetcode.com/problems/${key}`, summary: title, skills: ["binary-search"], difficulty: 2, needsFigure: false }, leet);
+    saveBankProblem(db, "cd", { key, source: "https://leetcode.com/problemset/", title, url: `https://leetcode.com/problems/${key}`, summary: title, needs: ["binary-search"], practises: ["binary-search"], otherWays: [], beyond: null, difficulty: 2, needsFigure: false }, leet);
   }
   db.close();
 

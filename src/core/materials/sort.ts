@@ -15,7 +15,7 @@ import type { LearnerSubject } from "../learner.ts";
 import { sourceTools } from "../sources/tools.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { kindOf } from "../../shared/first-run.ts";
-import { MATERIAL_USES, USE_WORDS, type MaterialUse, type SortedFile } from "../../shared/materials.ts";
+import { MATERIAL_USES, USE_WORDS, type MaterialRole, type MaterialUse, type SortedFile } from "../../shared/materials.ts";
 import { materialRow, setMaterial } from "./uses.ts";
 
 export type { SortedFile };
@@ -34,13 +34,19 @@ export const plannedFilesField = z
 
 /**
  * What a course planner is told when some of the learner's files are not sorted yet: it reads every file anyway, so it says what
- * each is used for in the same call. Nothing when every file is sorted.
+ * each is used for in the same call. `roles` holds the files whose teach or gaps the learner has said (settledRoles, uses.ts): the
+ * planner keeps it and adds the other uses. Nothing when every file is sorted.
  */
-export function sortingLines(ids: readonly string[]): string[] {
+export function sortingLines(ids: readonly string[], roles: ReadonlyMap<string, MaterialRole> = new Map()): string[] {
   if (ids.length === 0) return [];
+  const settled = ids.flatMap((id) => {
+    const role = roles.get(id);
+    return role === undefined ? [] : [`${id} ${role}`];
+  });
   return [
     `Sort the learner's files. Not every file a learner gives is material to teach from: there may be a past exam, an answer key or a syllabus among them. In the answer's "files" list, say for each of these files what it is and what the app may use it for: ${ids.join(", ")}.`,
     USES_RULES,
+    ...(settled.length === 0 ? [] : [`The learner has already chosen teach or gaps for some of these files: ${settled.join(", ")}. Keep that use for each of them, and add the other uses that fit.`]),
     "Plan concepts only from the files that teach: a concept's passages never name a file that only holds problems, answers or facts about the course.",
     "",
   ];
@@ -49,7 +55,7 @@ export function sortingLines(ids: readonly string[]): string[] {
 /** What each use means, for every prompt that asks a model to sort files. */
 export const USES_RULES = `What a file is used for. A file may have several uses: a lecture with exercises at its end is taught from and gives problems. Give every use that fits, and no use that does not.
 - teach: it teaches the subject and sets what the course covers; notes are written from its text. Lecture notes, slides, a textbook chapter, a reading.
-- gaps: extra reading that only fills what the course lacks or covers thinly, and never decides what the course contains. Give it in place of teach, never with it, and only when the learner's words or the file itself say the file is extra.
+- gaps: extra reading that only fills what the course lacks or covers thinly, and never decides what the course contains. Give it in place of teach, never with it, and only when the learner's words or the file itself say the file is extra. For a whole book given beside lecture files, when neither the learner's words nor the file settle it, give teach, and say in the file's kind that it is a textbook.
 - problems: it holds problems to work: a problem set, homework, a worksheet, a past exam, a quiz, a textbook's exercises.
 - solutions: it holds the answers or worked solutions of problems, its own or another file's: an answer key, a solutions manual.
 - marking: it says how answers are marked: a marking scheme, a rubric.
@@ -161,7 +167,9 @@ export async function runSort(deps: SortDeps, input: SortInput): Promise<CallRes
 /**
  * Writes what a model said of a course's files into the study record, as the app's proposal. The user's own word stands: a file
  * the user sorted keeps its uses, and so does a file that waits for the user to say whether it is a new version of another. A
- * file a plan's concept is written from is taught from, whatever else the model said of it. Returns the ids that were sorted.
+ * file whose role the learner said keeps it, whatever the model said, so a book the learner called extra reading stays a gap file
+ * even when a plan's concept is written from it. Any other file a plan's concept is written from is taught from. Returns the ids
+ * that were sorted.
  */
 export function applySorted(db: StudyDb, subject: string, files: readonly SortedFile[], known: ReadonlySet<string>, taughtFrom: ReadonlySet<string> = new Set(), clock: Clock = systemClock): string[] {
   const done: string[] = [];
@@ -169,11 +177,16 @@ export function applySorted(db: StudyDb, subject: string, files: readonly Sorted
     if (!known.has(f.source)) continue;
     const row = materialRow(db, subject, f.source);
     if (row !== null && (row.sortedBy === "user" || row.copyOf !== null)) continue;
-    const uses = taughtFrom.has(f.source) && !f.uses.includes("teach") ? [...f.uses.filter((u) => u !== "gaps"), "teach" as const] : f.uses;
-    setMaterial(db, subject, f.source, { uses, sortedBy: "app", kind: f.kind.trim() }, clock);
+    const role = row?.role ?? (taughtFrom.has(f.source) ? "teach" : null);
+    setMaterial(db, subject, f.source, { uses: withRole(f.uses, role), sortedBy: "app", kind: f.kind.trim() }, clock);
     done.push(f.source);
   }
   return done;
+}
+
+/** The uses with this role in force: a file is taught from or only fills gaps, never both, so the role takes the other one's place. */
+function withRole(uses: readonly MaterialUse[], role: MaterialRole | null): MaterialUse[] {
+  return role === null ? [...uses] : [...uses.filter((u) => u !== "teach" && u !== "gaps"), role];
 }
 
 /** A file's uses as a short phrase: "Teach from it, Problems"; "Not used" for none. */
