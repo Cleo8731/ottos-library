@@ -249,14 +249,21 @@
  },
  {
   "name": "settings-study-record",
-  "about": "The Study record tab of Settings: where the study folder is, and the zip export and import",
+  "about": "The Study record tab of Settings: where the study folder is, the zip export and import, the reset, and the list of backups",
   "js": "await press('Study record')",
   "wait": 900
  },
  {
+  "name": "settings-restore-asks",
+  "about": "Restore pressed on the newest backup: the question under its row, with Cancel first (the tour never presses the red Restore, which restarts the app)",
+  "js": "(await waitFor('.record-backups button.small', 15000)).click(); await sleep(300); document.querySelector('.record-confirm').scrollIntoView({ block: 'center' })",
+  "wait": 500,
+  "expect": ["What you studied since then is no longer in it"]
+ },
+ {
   "name": "settings-reset-window",
   "about": "Reset the study record's window, empty: the warning, what resets and what stays, and the Reset button off until the phrase is typed",
-  "js": "await press('Reset the study record…')",
+  "js": "await press('Cancel'); await press('Reset the study record…')",
   "wait": 700
  },
  {

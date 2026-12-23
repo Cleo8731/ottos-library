@@ -10,16 +10,16 @@
 
 /* On Home's banner the button sits at the right end of the banner's sentence, as a banner's answers do, and how the last try
    ended takes a line of its own under both. */
-.goal-banner .sign-in:not(.sign-in-waiting) {
+.banner .sign-in:not(.sign-in-waiting) {
   display: contents;
 }
 
-.sign-in-banner .goal-banner-question {
+.sign-in-banner .banner-question {
   flex: 1 1 0;
   min-width: 50%;
 }
 
-.goal-banner .sign-in-notice {
+.banner .sign-in-notice {
   flex: 1 0 100%;
 }
 
@@ -40,7 +40,7 @@
   gap: var(--s2);
 }
 
-.goal-banner .sign-in-waiting {
+.banner .sign-in-waiting {
   flex: 1 0 100%;
 }
 

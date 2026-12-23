@@ -6,7 +6,8 @@
 //
 // What gets a number: a saved source (every claim quoted from it shares its number), and a
 // note cited by its own words or by claims reasoned from its other claims ("Your note: ...").
-// What does not: a computation shows [calc] and the lesson writer's own knowledge shows [?].
+// What does not: a computation shows [calc] and the lesson writer's own knowledge shows [writer]. ("?" after a sentence is a note's mark
+// for a statement that sources disagree about, library/NoteMarkdown.tsx.)
 //
 // A mark carries its evidence as data (the kept citations, the note's words, the working), never
 // as words made up for it, so the panel draws each kind the way it should look.
@@ -47,7 +48,7 @@ export interface CiteIndex {
 export interface Cite {
   /** Identifies the mark among the marks of one line. */
   key: string;
-  /** What is printed inside the square brackets: a number, "calc" or "?". */
+  /** What is printed inside the square brackets: a number, "calc" or "writer". */
   label: string;
   /** What the mark names: a source's title, "Your note: …", "Worked out in this lesson" or "Beyond your notes". */
   title: string;
@@ -189,7 +190,7 @@ export function citesOf(source: LessonSource | ClaimRef, index: CiteIndex): Cite
   if (!("type" in source)) {
     claim(source);
   } else if (source.type === "beyond") {
-    cites.push({ key: "beyond", label: "?", title: "Beyond your notes", parts: [{ kind: "beyond" }] });
+    cites.push({ key: "beyond", label: "writer", title: "Beyond your notes", parts: [{ kind: "beyond" }] });
   } else if (source.type === "computed") {
     // A working that a run of code confirmed says so; lines saved before the flag existed have none and read as worked out only.
     cites.push({ key: "calc", label: "calc", title: "Worked out in this lesson", parts: [{ kind: "calc", how: source.how, checked: source.checked === true }] });

@@ -8,12 +8,12 @@
  },
  {
   "name": "practice-conversation-open",
-  "about": "A Practice conversation waiting (Sliding window): the Teacher's explanation and a choice question with an Other row, as its row on the Practice page opens it (the row's Conversation waiting tag; no notice at the top of the page)",
+  "about": "A Practice conversation waiting (Sliding window): the Teacher's explanation and a choice question with an Other row, as its row on the Practice page opens it (the row's amber speech bubble; no notice at the top of the page)",
   "js": "await go('Practice'); await sleep(1500); await openRow('Sliding window'); await sleep(1000)",
   "wait": 1500,
   "scrollAll": true,
   "expect": [
-   "Leave it for now"
+   "End conversation"
   ]
  },
  {
@@ -25,8 +25,8 @@
  },
  {
   "name": "practice-conversation-left",
-  "about": "Leave it for now on a Practice conversation: where the user lands, and what the conversation says about the next item",
-  "js": "await press('Leave it for now', 2500)",
+  "about": "End conversation on a Practice conversation: where the user lands, and what the conversation says about the next item",
+  "js": "await press('End conversation', 2500)",
   "wait": 1500,
   "scrollAll": true
  },

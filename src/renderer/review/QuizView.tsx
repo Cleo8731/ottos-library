@@ -5,12 +5,12 @@
 // next question takes the focus. "Finish for now" lets the learner leave a quiz early. A
 // concept the user skipped before comes up with a small notice in the corner.
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import type { ConceptSkip } from "../../shared/goals.ts";
+import type { ConceptSkip } from "../../shared/review-settings.ts";
 import type { Response } from "../../shared/lesson.ts";
 import { percentOf } from "../../shared/review.ts";
 import type { QuizQuestion, SkippedNotice } from "../../shared/review-session.ts";
 import { moveFocusInto, shortcutOf, useAnswerKeys } from "../answer-keys.ts";
-import { skipWords } from "../goals/SkipLine.tsx";
+import { skipWords } from "./SkipLine.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { KeyChip } from "../KeyChip.tsx";
 import { useLasting } from "../lasting.ts";

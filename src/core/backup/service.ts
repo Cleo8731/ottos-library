@@ -3,8 +3,9 @@
 //   - the daily check, at start and every hour after: if the newest good backup is more
 //     than 24 hours old, take one (it matters when the app stays open for days);
 //   - backupNow(reason), for other builds to call (for example when a study session ends).
-// Only one backup runs at a time; a request that arrives during one waits for it and then
-// gets a backup of its own, so it always contains what was saved before the request.
+// Only one backup runs at a time; a request that arrives during one waits its turn and then
+// gets a backup of its own, so it always contains what was saved before the request, and
+// its record says the reason that was asked for.
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { BackupStatus } from "../../shared/api.ts";
@@ -37,8 +38,8 @@ export interface BackupService {
   getStatus(): Promise<BackupStatus>;
   /** Takes the start-up backup and begins the hourly check. */
   start(): void;
-  /** Stops the timers and the callbacks; a backup already running finishes quietly. */
-  stop(): void;
+  /** Stops the timers and the callbacks; no waiting backup begins, and one already running finishes quietly. Resolves when nothing reads the study folder any more. */
+  stop(): Promise<void>;
 }
 
 export function createBackupService(options: BackupServiceOptions): BackupService {
@@ -46,14 +47,17 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
   const clock = options.clock ?? systemClock;
   const startDelayMs = options.startDelayMs ?? 3000;
 
-  let running: Promise<BackupRecord> | undefined;
-  let waiting: Promise<BackupRecord> | undefined;
+  /** The last backup in line: the one running, or the last of those that wait; undefined when there is none. */
+  let last: Promise<BackupRecord> | undefined;
+  /** The backups that wait, by reason. Two requests with one reason share a backup, since it begins after both. */
+  const waiting = new Map<string, Promise<BackupRecord>>();
   let timers: NodeJS.Timeout[] = [];
   let stopped = false;
   /** When a backup could not even begin (the backups folder is unusable), so there is no record on disk to show it. */
   let couldNotBeginAt: string | null = null;
 
   async function run(reason: string): Promise<BackupRecord> {
+    if (stopped) return failedWithoutFolder(timestamp(clock()), reason, new Error("the app is closing"));
     let record: BackupRecord;
     try {
       record = await takeBackup({ studyDir, backupDir, reason, clock });
@@ -87,21 +91,20 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
     await writeManifest(backupDir, all.filter((r) => keep.has(r.name)));
   }
 
-  function begin(reason: string): Promise<BackupRecord> {
-    const attempt: Promise<BackupRecord> = run(reason).finally(() => {
-      if (running === attempt) running = undefined;
-    });
-    running = attempt;
-    return attempt;
-  }
-
   function backupNow(reason: string): Promise<BackupRecord> {
-    if (running === undefined) return begin(reason);
-    waiting ??= running.then(() => {
-      waiting = undefined;
-      return begin(reason);
+    const shared = waiting.get(reason);
+    if (shared !== undefined) return shared;
+    const turn =
+      last?.then(() => {
+        waiting.delete(reason);
+        return run(reason);
+      }) ?? run(reason);
+    const mine: Promise<BackupRecord> = turn.finally(() => {
+      if (last === mine) last = undefined;
     });
-    return waiting;
+    if (last !== undefined) waiting.set(reason, mine);
+    last = mine;
+    return mine;
   }
 
   async function runDailyCheck(): Promise<BackupRecord | null> {
@@ -132,10 +135,11 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
     timers = [first, hourly];
   }
 
-  function stop(): void {
+  async function stop(): Promise<void> {
     stopped = true;
     for (const t of timers) clearTimeout(t);
     timers = [];
+    await last;
   }
 
   return { backupNow, runDailyCheck, getStatus, start, stop };

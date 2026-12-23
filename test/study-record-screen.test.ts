@@ -2,7 +2,8 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
-import { formatFileSize, importConfirmText } from "../src/shared/study-record.ts";
+import { globSync, readFileSync } from "node:fs";
+import { backupReason, backupTime, formatFileSize, groupBackups, importConfirmText, type BackupLine } from "../src/shared/study-record.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
 let r: Renderer;
@@ -18,7 +19,7 @@ after(async () => {
 
 const none = (): void => undefined;
 function screen(props: Record<string, unknown> = {}): string {
-  return r.html(createElement(View, { folder: "C:\Users\someone\Otto's Library", exporting: { kind: "idle" }, importing: { kind: "idle" }, onExport: none, onShowExport: none, onChooseImport: none, onReplace: none, onCancelImport: none, resetting: { kind: "idle" }, onOpenReset: none, onCloseReset: none, onReset: none, ...props }));
+  return r.html(createElement(View, { folder: "C:\Users\someone\Otto's Library", exporting: { kind: "idle" }, importing: { kind: "idle" }, onExport: none, onShowExport: none, onChooseImport: none, onReplace: none, onCancelImport: none, resetting: { kind: "idle" }, onOpenReset: none, onCloseReset: none, onReset: none, backups: [], backupsProblem: null, restoring: { kind: "idle" }, onAskRestore: none, onCancelRestore: none, onRestore: none, ...props }));
 }
 
 test("file sizes are in plain words", () => {
@@ -90,4 +91,67 @@ test("while a reset runs, export and import are off and the window says what is 
   assert.match(busy, /class="settings-window-close"[^>]*disabled=""/);
   assert.match(screen({ resetting: { kind: "restarting" } }), /The app is restarting…/);
   assert.match(screen({ resetting: { kind: "failed", reason: "The folder is in use.", restarting: false } }), /The folder is in use\./);
+});
+
+// ---- The backups ----
+
+const line = (at: Date, reason: string, error: string | null = null): BackupLine => ({ name: at.toISOString(), at: at.toISOString(), reason, ok: error === null, error });
+
+test("the backups stand in groups by how long ago they were made, the newest first, and none is left out", () => {
+  const now = new Date(2026, 11, 22, 14, 0);
+  const list = [line(new Date(2026, 11, 22, 0, 5), "start"), line(new Date(2026, 11, 21, 23, 55), "daily"), line(new Date(2026, 11, 20, 9, 0), "daily"), line(new Date(2026, 10, 22, 9, 0), "daily"), line(new Date(2026, 10, 21, 9, 0), "daily"), line(new Date(2025, 2, 1, 9, 0), "daily")];
+  assert.deepEqual(groupBackups(list, now).map((g) => [g.label, g.backups.length]), [["Today", 1], ["Yesterday", 1], ["Last 30 days", 2], ["Older", 2]]);
+  assert.deepEqual(groupBackups(list, now).flatMap((g) => g.backups), list);
+  assert.deepEqual(groupBackups([], now), []);
+  // A row says its day unless the group does, and its year when it is another one.
+  assert.ok(!backupTime(list[0]!.at, now).includes("22"));
+  assert.ok(!backupTime(list[1]!.at, now).includes("21"));
+  assert.match(backupTime(list[2]!.at, now), /20/);
+  assert.ok(!backupTime(list[2]!.at, now).includes("2026"));
+  assert.match(backupTime(list[5]!.at, now), /2025/);
+});
+
+test("every reason the app gives a backup has its words", () => {
+  const given = globSync("src/{main,core}/**/*.ts").flatMap((file) => [...readFileSync(file, "utf8").matchAll(/(?:backupNow|backupAfter|\.backup|backupFirst)\((?:"([^"]+)"|`([^`]+)`)\)|reason: "(before-[^"]+)"|BEFORE_RESTORE = "([^"]+)"/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? m[4] ?? ""));
+  assert.ok(given.length >= 10, given.join(", "));
+  for (const reason of given) assert.notEqual(backupReason(reason), reason, reason);
+  assert.equal(backupReason("lesson 12 finished"), "After a lesson");
+  assert.equal(backupReason("some new reason"), "some new reason");
+});
+
+test("each good backup has Restore; one that failed says so and has none; only the newest group starts expanded", () => {
+  const now = new Date();
+  const ago = (days: number): Date => new Date(now.getTime() - days * 24 * 3600_000);
+  const html = screen({ backups: [line(now, "before-update"), line(now, "start", "the disk was full"), line(ago(5), "daily", "the copy was damaged"), line(ago(6), "before-reset")] });
+  assert.match(html, /Before an update/);
+  assert.equal(html.match(/>Restore<\/button>/g)?.length, 1);
+  assert.match(html, /title="This copy did not pass its checks, so it cannot be restored\. the disk was full"[^>]*>Failed</);
+  assert.ok(!html.includes("Before a reset"), "the older group is collapsed");
+  assert.match(html, /Last 30 days<\/span><span class="plan-count">\(2\)<\/span><span class="tag row-state" data-tone="bad">Failed/);
+  assert.match(screen(), /No backup yet\./);
+  assert.ok(!screen({ backups: null }).includes("No backup yet"), "nothing is said before the list is read");
+  assert.match(screen({ backups: null, backupsProblem: "The backups folder could not be read." }), /settings-problem">The backups folder could not be read/);
+});
+
+test("Restore asks as Replace does, and while it asks or runs no other work on the record can begin", () => {
+  const backup = line(new Date(), "daily");
+  const other = line(new Date(), "start");
+  const at = (state: Record<string, unknown>): string => screen({ backups: [backup, { ...other, name: "other" }], restoring: { name: backup.name, ...state } });
+  const asking = at({ kind: "asking" });
+  assert.match(asking, /role="alertdialog"/);
+  assert.match(asking, /This puts the study record back to [^<]+\. What you studied since then is no longer in it\. A backup of the current record is made first, so you can go back to it from this list\./);
+  assert.match(asking, /class="quiet" autofocus="">Cancel<\/button><button type="button" class="danger">Restore/);
+  for (const html of [asking, at({ kind: "restoring" }), at({ kind: "failed", reason: "x", restarting: true })]) {
+    assert.match(html, /disabled="">Save as zip…/);
+    assert.match(html, /disabled="">Choose a zip…/);
+    assert.match(html, /disabled="">Reset the study record…/);
+  }
+  assert.match(at({ kind: "restoring" }), /Do not close the app\./);
+  assert.match(at({ kind: "restarting" }), /The app is restarting on it…/);
+  const failed = at({ kind: "failed", reason: "The backup's notes are missing; nothing was changed.", restarting: false });
+  assert.match(failed, /notes are missing/);
+  assert.match(failed, /class="primary">Save as zip…/);
+  assert.ok(!/<button[^>]*id="restore-[^>]*disabled/.test(failed), "another try can begin");
+  // While other work runs, no restore can begin.
+  assert.equal(screen({ backups: [backup], exporting: { kind: "working" } }).match(/<button[^>]*id="restore-[^>]*disabled=""/g)?.length, 1);
 });

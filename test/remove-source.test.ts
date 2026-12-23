@@ -22,7 +22,7 @@ const BALANCING = "# Load balancing\n\nA load balancer spreads requests over sev
 /** The first run is done with two subjects, so each has a queued course plan. */
 function savedSubjects(db: Parameters<typeof completeFirstRun>[0]): void {
   completeFirstRun(db, {
-    aboutMe: "",
+    background: { known: "", style: "", toward: "" },
     goals: [{ name: "Learn", dueDate: "" }],
     subjects: [
       { code: "sd", name: "System design", mode: "course" },

@@ -186,7 +186,7 @@ test("until a new file is sorted nobody reads it; a sorting that fails says why,
     assert.deepEqual([...r.uses(key)], ["solutions"]);
     assert.deepEqual(r.sent, ["problems cd", "pagesAdded cd"]);
     assert.deepEqual(r.materials.sortCourse("cd"), { ok: false, reason: "Every file of this course is sorted." });
-    assert.deepEqual(needs(r), { copies: 0, solutions: 0, failedFiles: 0, retryableFiles: 0, failedReads: 0, unsorted: 0, sortProblem: null });
+    assert.deepEqual(needs(r), { copies: 0, solutions: 0, failedFiles: 0, retryableFiles: 0, failedReads: 0, sorting: false, unsorted: 0, sortProblem: null, additions: 0, failedAdditions: 0 });
 
     // A file the app cannot read is counted for the course's banner until its line is taken off the list.
     await r.give({ "slides.pages": "not a kind of file the app reads" });
@@ -360,6 +360,8 @@ test("the planner is told which files' teach or gaps the learner has chosen, and
   assert.doesNotMatch(sortingLines(["yours-01"]).join("\n"), /already chosen/);
   // A book nobody asked about: teach, unless the learner's words or the file say it is extra.
   assert.match(USES_RULES, /For a whole book given beside lecture files, when neither the learner's words nor the file settle it, give teach, and say in the file's kind that it is a textbook\./);
+  assert.match(USES_RULES, /a sheet of problems .* whose worked solutions show a method, a technique, a proof or a use of an idea that the lecture files leave out: give it teach beside problems and solutions\./);
+  assert.match(USES_RULES, /give teach when you cannot tell/, "an idea in a sheet nobody plans from is lost without a word, so the doubt goes to teach");
 });
 
 test("a whole book's answer, said before the course is planned, holds through the planner's sorting", async () => {

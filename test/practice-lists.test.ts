@@ -581,17 +581,59 @@ test("the card draws the counts, the top entry (title, subject, ~time) and a way
   assert.match(none, /Nothing to practise yet\./);
 });
 
-test("a problem that could not be written says so in a tag, with the reason and a button that writes it", async () => {
-  const { Row } = await r.load<{ Row: ComponentType<{ row: PracticeRow; actions: { opening: number | null; onOpen: () => void; talkTag: string } }> }>("src/renderer/practice/PracticeScreen.tsx");
-  const row = { entryId: 4, subject: "cd", subjectName: "Coding", section: "Basics", key: "d", title: "Failed", phase: "climbing", kind: "skill", rung: 1, rungCount: 3, minutes: null, state: "write_failed", note: "It took too long and was stopped." } as unknown as PracticeRow;
-  const draw = (opening: number | null): string => r.html(createElement(Row, { row, actions: { opening, onOpen: () => undefined, talkTag: "" } }));
-  const html = draw(null);
-  assert.match(html, /data-tone="bad">.*Problem not written<\/span>/);
-  assert.match(html, /<button[^>]*>Try again<\/button>/);
-  assert.match(html, /role="alert"><span>It took too long and was stopped\.<\/span>/);
-  assert.doesNotMatch(html, /practice-row-open"/, "the row itself is not a button, so its one action is the one in view");
-  assert.match(draw(4), /Writing the problem…/);
-  assert.doesNotMatch(draw(4), /Opening the problem/);
+type RowProps = { row: PracticeRow; upkeep?: string; next?: { entryId: number; targetRung: number; goalName: string }; actions: { opening: number | null; onOpen: () => void; reteach: boolean } };
+const ROW = { entryId: 4, subject: "cd", subjectName: "Coding", section: "Basics", key: "d", title: "Failed", phase: "climbing", kind: "skill", rung: 1, rungCount: 3, minutes: null, state: "ready", note: null } as unknown as PracticeRow;
+
+test("a card says its state with an icon whose name is the whole message, and has the same two lines in every state", async () => {
+  const { Row } = await r.load<{ Row: ComponentType<RowProps> }>("src/renderer/practice/PracticeScreen.tsx");
+  const draw = (over: Partial<PracticeRow>, props: Partial<RowProps> = {}, opening: number | null = null, reteach = false): string =>
+    r.html(createElement(Row, { row: { ...ROW, ...over }, actions: { opening, onOpen: () => undefined, reteach }, ...props }));
+  const marks = (html: string): string[] => [...html.matchAll(/<span class="card-mark"[^>]*data-tone="(\w+)"[^>]*aria-label="([^"]*)" tabindex="0"/g)].map((m) => `${m[1]}: ${m[2]}`);
+  const acts = (html: string): string[] => [...html.matchAll(/<button type="button" class="card-act"[^>]*aria-label="([^"]*)"/g)].map((m) => m[1] ?? "");
+  const words = (html: string): string => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  const PLAN = "with any other missing ladder in this section. This can take a few minutes.";
+  const NO_LADDER = { rungCount: 0, state: "no_ladder" } as const;
+  for (const [over, mark, act] of [
+    [{}, [], []],
+    [{ state: "write_failed", note: "The skill's note could not be read." }, ["bad: This problem could not be written: the skill&#x27;s note could not be read."], ["Try writing this problem again."]],
+    [{ state: "write_failed", note: "Claude could not be reached. Check your internet connection, then try again." }, ["bad: This problem could not be written: Claude could not be reached. Check your internet connection, then try again."], ["Try writing this problem again."]],
+    [{ state: "write_failed" }, ["bad: This problem could not be written."], ["Try writing this problem again."]],
+    [{ state: "in_conversation" }, ["due: You left a conversation about this skill partway. The card opens it again."], []],
+    [{ state: "being_written" }, ["wait: Its problem is being written."], []],
+    [{ state: "waiting_for_skill", note: "Its next problem also uses “Trees”. It opens once you learn that concept." }, ["wait: Its next problem also uses “Trees”. It opens once you learn that concept."], []],
+    [{ state: "paused" }, ["due: The usage stop has paused the writing of its problem. It goes on by itself when the usage window resets, or press Resume now."], []],
+    [NO_LADDER, ["wait: Its ladder is not planned yet."], [`Plan its ladder now, ${PLAN}`]],
+    [{ ...NO_LADDER, ladderFailed: true, note: "Planning these ladders took too long and was stopped." }, ["bad: Its ladder could not be planned: planning these ladders took too long and was stopped."], [`Try planning its ladder again, ${PLAN}`]],
+    [{ ...NO_LADDER, state: "ladder_planning" }, ["wait: Its ladder is being planned. This can take a few minutes."], []],
+    [{ ...NO_LADDER, state: "ladder_paused", note: "Your Claude usage is at 97%." }, ["due: The usage stop has paused the planning of its ladder. It goes on by itself when the usage window resets, or press Resume now."], [`Plan its ladder now, ${PLAN}`]],
+    [{ kind: "capstone", state: "being_written" }, ["kind: A capstone: it pulls several skills together.", "wait: Its problem is being written."], []],
+  ] as [Partial<PracticeRow>, string[], string[]][]) {
+    const html = draw(over);
+    assert.deepEqual([marks(html), acts(html)], [mark, act], JSON.stringify(over));
+    assert.equal(words(html), "Failed Coding", "nothing but the name and the course is in words");
+    // The marks and the action come after the card's own button, never inside it.
+    if (html.includes("practice-row-open")) assert.match(html, /^<li[^>]*><div[^>]*><button[^>]*class="practice-row-open"(?:(?!card-).)*<\/button>/);
+    assert.equal(html.includes("practice-row-open"), over.state === undefined || over.state === "in_conversation");
+  }
+  assert.deepEqual(marks(draw({ state: "in_conversation" }, {}, null, true)), ["due: A re-teach of this skill waits for you to read it. The card opens it."]);
+  assert.deepEqual(marks(draw({}, { next: { entryId: 4, targetRung: 2, goalName: "Test 2" } })), ["next: Next on your schedule for Test 2."]);
+  // A retry turns its own button until the problem opens, and the failure it tries again is no longer told.
+  for (const state of ["write_failed", "being_written"] as const) {
+    const retried = draw({ state, note: "It took too long." }, {}, 4);
+    assert.deepEqual([marks(retried), acts(retried)], [[], ["This problem is being written. It opens when it is ready."]]);
+    assert.match(retried, /aria-busy="true" aria-disabled="true"><span class="work-spinner"/);
+  }
+  assert.equal(words(draw({ phase: "mastered", state: "write_failed" }, { upkeep: "due now" })), "Failed Coding · due now");
+});
+
+test("a row that has not joined New is its name, with a mark for what it waits for and a button for what ends the wait", async () => {
+  const { waitMark } = await r.load<typeof import("../src/renderer/practice/CardMarks.tsx")>("src/renderer/practice/CardMarks.tsx");
+  const says = (waitsFor: "lesson" | "note" | "skills", over: { noteId?: string; needs?: string[] } = {}): string | undefined => waitMark({ waitsFor, noteId: over.noteId ?? null, needs: over.needs ?? [] })?.tip;
+  assert.equal(says("note"), "Joins New once its note is written.");
+  assert.equal(says("lesson"), "Joins New after its lesson.");
+  assert.equal(says("lesson", { noteId: "cd-01" }), undefined, "the button that takes the lesson says it");
+  assert.equal(says("skills", { needs: ["Trees", "Heaps"] }), "Joins New once you have mastered Trees and Heaps.");
+  assert.equal(says("skills"), "Joins New once its skills are mastered.");
 });
 
 test("the shown schedule's next skill pulses only its unfilled rungs up to the target; the filled ones stay filled", async () => {

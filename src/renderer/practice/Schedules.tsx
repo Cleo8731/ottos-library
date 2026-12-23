@@ -1,11 +1,12 @@
-// Practice schedules on the Practice page (M29.7). A schedule belongs to one goal with a date; one at a time is shown on the lists, picked
-// with the schedule cards in the page's title row (ScheduleDeck.tsx). A shown schedule lifts its next skill's row to the top of its list
-// with a soft glow around it, with the rungs to climb today pulsing, both in the schedule's own colour (one of six, picked at random when
-// it is made and changed here). The schedules page holds each
-// schedule with its colour, level, minutes a day and days, and the form that makes a new one; the archive holds the schedules whose
-// goal's day has come.
+// Practice schedules on the Practice page (M29.7): how the user prepares for an exam, for interviews, or for another day. One at a time is
+// shown on the lists, picked with the schedule cards in the page's title row (ScheduleDeck.tsx). A shown schedule lifts its next skill's row
+// to the top of its list with a soft glow around it, with the rungs to climb today pulsing, both in the schedule's own colour (one of six,
+// picked at random when it is made and changed here). The schedules page holds each schedule: first the skills it covers, for the user to
+// look over (ScheduleSkills.tsx), then its level, its minutes a day and its days, or the order alone when it has no day. The form makes a
+// schedule and changes one (ScheduleForm.tsx). The archive holds the schedules whose day has come, or that the user ended.
 import { readForWork, useLasting } from "../lasting.ts";
-import { Check, LoaderCircle } from "lucide-react";
+import { KIND_PRESETS } from "../../shared/goals.ts";
+import { Check, LoaderCircle, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { useDestination } from "../banner-target.ts";
 import { ICON } from "../icons.tsx";
@@ -28,18 +29,15 @@ import {
   type ScheduleWait,
 } from "../../shared/practice-schedule.ts";
 import { GOAL_LEVELS, GOAL_LEVEL_INFO, type GoalLevel } from "../../shared/review.ts";
-import { classWaitText, StartTopic } from "./ClassWait.tsx";
+import { ActButton, CAPSTONE, CardMarks, type Standing } from "./CardMarks.tsx";
+import { useClassWait } from "./ClassWait.tsx";
+import { LEVEL_MEANING } from "./ScheduleChoices.tsx";
+import { ScheduleForm } from "./ScheduleForm.tsx";
+import { OpenCourse, ScheduleSkills } from "./ScheduleSkills.tsx";
 import "./schedule.css";
 
 /** True when this window's preload has the schedules (a window opened before this build does not). */
 export const hasSchedules = (): boolean => typeof window.otto?.getPracticeSchedules === "function";
-
-/** What each level asks of Practice, in the scheduler's own terms (schedule-call.ts). The level is the goal's, so Review aims for it too. */
-const LEVEL_MEANING: Record<GoalLevel, string> = {
-  good: "The core skills, each to a solid middle rung.",
-  strong: "Most skills near their top rung, and the whole problems the test most likely asks for.",
-  amazing: "Every skill mastered, and the whole problems done.",
-};
 
 /** The schedules, asked for again whenever a schedule or Practice changes, and when the window is looked at again. */
 export function useSchedules(): { view: PracticeSchedulesView | null; reload: () => void } {
@@ -69,7 +67,7 @@ function dateOf(day: string): Date | null {
   return y === undefined || m === undefined || d === undefined ? null : new Date(y, m - 1, d);
 }
 
-/** "Thu 10 Dec"; an empty day (a goal whose date was taken away) says so. */
+/** "Thu 10 Dec"; a schedule with no day says so. */
 export function dayName(day: string): string {
   if (day === "") return "no date";
   return dateOf(day)?.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) ?? day;
@@ -97,19 +95,26 @@ interface PageProps {
   startMaking: boolean;
   onSelect: (id: number | null, making: boolean) => void;
   onPractise: (entryId: number) => void;
-  /** Why an entry cannot be started now; null when it can. */
-  blocked: (entryId: number) => string | null;
+  /** How an entry stands, and whether it can be started now. */
+  standing: (entryId: number) => Standing;
   onLesson: (noteId: string, title: string, courseCode?: string) => void;
 }
 
 /** The form and each schedule have their own place in Practice's scrolling panel. */
-export function SchedulesPage({ view, openOn, startMaking, onSelect, onPractise, blocked, onLesson }: PageProps): ReactElement {
+export function SchedulesPage({ view, openOn, startMaking, onSelect, onPractise, standing, onLesson }: PageProps): ReactElement {
   const schedule = view.schedules.find((s) => s.goalId === (openOn ?? view.shownGoalId)) ?? view.schedules[0];
-  const making = view.goalsWithout.length > 0 && (startMaking || !schedule);
+  const canMake = view.courses.some((c) => c.blocked === null);
+  const making = canMake && (startMaking || !schedule);
+  // With many schedules the row of tabs scrolls sideways: the chosen one is brought into view, also when another page chose it.
+  const tabs = useRef<HTMLDivElement>(null);
+  const chosen = making ? null : (schedule?.goalId ?? null);
+  useEffect(() => {
+    if (chosen !== null) tabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [chosen]);
   if (!schedule && !making) {
     return (
-      <PageMessage title="No goals are ready for a schedule.">
-        <p>A goal needs a future date and a course with Practice.</p>
+      <PageMessage title="No course has a skill to practise yet.">
+        <p>A schedule needs a course with at least one idea at Apply.</p>
       </PageMessage>
     );
   }
@@ -117,16 +122,15 @@ export function SchedulesPage({ view, openOn, startMaking, onSelect, onPractise,
     <section className="schedules" aria-labelledby="schedules-title">
       <h2 id="schedules-title" className="practice-list-title">Practice schedules</h2>
       {making ? (
-        <MakeSchedule
+        <ScheduleForm
           view={view}
-          onMade={(goalId) => onSelect(goalId, false)}
+          onDone={(goalId) => onSelect(goalId, false)}
           onCancel={schedule ? () => onSelect(schedule.goalId, false) : undefined}
         />
       ) : schedule && (
         <>
-          {startMaking && <p>Every upcoming goal already has a schedule. To make another, give one more goal a date on the Goals page.</p>}
           {view.schedules.length > 1 && (
-            <div className="schedule-tabs top-bar" role="tablist" aria-label="Schedules">
+            <div ref={tabs} className="schedule-tabs top-bar" role="tablist" aria-label="Schedules">
               {view.schedules.map((s, index) => (
                 <button
                   key={s.goalId}
@@ -151,14 +155,14 @@ export function SchedulesPage({ view, openOn, startMaking, onSelect, onPractise,
                 >
                   <span className="schedule-swatch" aria-hidden="true" />
                   <span className="schedule-tab-name">{s.goalName}</span>
-                  {(s.state === "planning" || s.state === "ladders") && <span role="img" aria-label="Planning" className="spinner" />}
+                  {isBusy(s) && <span role="img" aria-label="Working" className="spinner" />}
                   {s.state === "failed" && <span className="plan-tab-failed">failed</span>}
                 </button>
               ))}
             </div>
           )}
-          <ScheduleCard key={schedule.goalId} schedule={schedule} today={view.today} onPractise={onPractise} blocked={blocked} onLesson={onLesson} />
-          {view.goalsWithout.length > 0 && (
+          <ScheduleCard key={schedule.goalId} view={view} schedule={schedule} onPractise={onPractise} standing={standing} onLesson={onLesson} />
+          {canMake && (
             <p>
               <button type="button" className="quiet" onClick={() => onSelect(schedule.goalId, true)}>Create new schedule</button>
             </p>
@@ -169,98 +173,176 @@ export function SchedulesPage({ view, openOn, startMaking, onSelect, onPractise,
   );
 }
 
-/** One schedule: its goal, where it stands, the level and minutes, what does not fit, and its days. */
-function ScheduleCard({ schedule: s, today, onPractise, blocked, onLesson }: { schedule: PracticeScheduleView; today: string; onPractise: (entryId: number) => void; blocked: (entryId: number) => string | null; onLesson: (noteId: string, title: string, courseCode?: string) => void }) {
+/** True while a call of the schedule's works on it. */
+const isBusy = (s: PracticeScheduleView): boolean => s.state === "reading" || s.state === "ladders" || s.state === "planning";
+
+/** What the schedule's own work is, while it runs. */
+function workingLine(s: PracticeScheduleView): string {
+  if (s.state === "reading") return "Reading what it covers…";
+  const line = s.state === "ladders" ? `Planning practice ladders${s.waitingSections.length > 0 ? ` for ${s.waitingSections.join(", ")}` : ""}. This can take a few minutes.` : "Planning your schedule. This can take a few minutes.";
+  return s.replanning ? `${line} The old plan stays below until then.` : line;
+}
+
+interface CardProps {
+  view: PracticeSchedulesView;
+  schedule: PracticeScheduleView;
+  onPractise: (entryId: number) => void;
+  standing: (entryId: number) => Standing;
+  onLesson: (noteId: string, title: string, courseCode?: string) => void;
+}
+
+/** What the card shows of a schedule: its plan, the skills it covers, or the form with what the user said of it. */
+type CardPart = "plan" | "skills" | "form";
+
+/** One schedule: what it is for and where it stands, then the skills to look over, or its plan. */
+function ScheduleCard({ view, schedule: s, onPractise, standing, onLesson }: CardProps) {
   const root = useDestination<HTMLElement>(`schedule/${s.goalId}`);
   const again = useWork(`schedule-again/${s.goalId}`);
   const show = useWork(`schedule-show/${s.goalId}`);
-  const busy = s.state === "ladders" || s.state === "planning";
+  const [part, setPart] = useLasting<CardPart>(`practice/schedule/${s.goalId}/part`, "plan");
+  const busy = isBusy(s);
+  const planned = s.recommended !== null || s.order.length > 0 || s.state === "ready";
+  if (part === "form") return <ScheduleForm view={view} schedule={s} onDone={() => setPart("plan")} onCancel={() => setPart("plan")} />;
+  const looking = !busy && (s.state === "look" || (part === "skills" && s.state !== "waiting"));
   const retry = (
     <>
-      <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.planScheduleAgain(s.goalId))}>
+      <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} disabled={s.planBlocked !== null} onClick={() => void again.run(() => window.otto.planPracticeSchedule(s.goalId))}>
         Plan again
       </WorkButton>
       {again.error !== null && <WorkError>{again.error}</WorkError>}
     </>
   );
   const daysLeft = s.days.length;
-  const unreachable = s.unreachable.includes(s.level);
   return (
     <article ref={root} id="selected-schedule" className="schedule-card" data-sched={s.color} aria-label={`The schedule for ${s.goalName}`}>
       <header className="schedule-card-head" data-destination="schedule">
         <div>
           <h3 className="schedule-goal">{s.goalName}</h3>
           <p className="schedule-when muted">
-            {dayName(s.dueDate)}
+            {KIND_PRESETS[s.kind].label} · {dayName(s.dueDate)}
             {daysLeft > 0 && ` · ${daysLeft} study ${daysLeft === 1 ? "day" : "days"} left, today counted`}
           </p>
         </div>
         <div className="schedule-card-tools">
           <ColourChoice schedule={s} />
-          <WorkButton className="quiet small" working={show.working} workingLabel="…" tick={false} onClick={() => void show.run(() => window.otto.showPracticeSchedule(s.shown ? null : s.goalId))}>
-            {s.shown ? "Hide from the lists" : "Show on the lists"}
-          </WorkButton>
-          {show.error !== null && <WorkError>{show.error}</WorkError>}
-          <HelpTip place="below-end" label="About: Show on the lists" tip="Shown, the schedule's next skill is lifted to the top of its Practice list, with a soft glow in this schedule's colour." />
+          {planned && (
+            <>
+              <WorkButton className="quiet small" working={show.working} workingLabel="…" tick={false} onClick={() => void show.run(() => window.otto.showPracticeSchedule(s.shown ? null : s.goalId))}>
+                {s.shown ? "Hide from the lists" : "Show on the lists"}
+              </WorkButton>
+              {show.error !== null && <WorkError>{show.error}</WorkError>}
+              <HelpTip place="below-end" label="About: Show on the lists" tip="Shown, the schedule's next skill is lifted to the top of its Practice list, with a soft glow in this schedule's colour." />
+            </>
+          )}
         </div>
       </header>
 
       {busy && (
         <p className="schedule-working" role="status">
           <LoaderCircle {...ICON} size={16} className="spin" />
-          <span>
-            {s.state === "ladders"
-              ? `Planning practice ladders${s.waitingSections.length > 0 ? ` for ${s.waitingSections.join(", ")}` : ""}. This can take a few minutes.`
-              : "Planning your schedule. This can take a few minutes."}
-            {s.replanning && " The old plan stays below until then."}
-          </span>
+          <span>{workingLine(s)}</span>
         </p>
+      )}
+      {s.state === "waiting" && (
+        <div className="practice-notice">
+          <p>Please confirm the course plan of {s.waitingCourses.map((c) => c.name).join(" and ")} first.</p>
+          {s.waitingCourses.map((c) => (
+            <OpenCourse key={c.code} code={c.code} name={s.waitingCourses.length > 1 ? c.name : "the plan"} what="plan" />
+          ))}
+        </div>
       )}
       {s.state === "failed" ? (
         <RetryBanner target="schedule-failure" text={s.failure ?? "The schedule could not be planned."}>{retry}</RetryBanner>
-      ) : s.stale && !busy && (
+      ) : s.stale && !busy && !looking && (
         <div className="practice-notice">
-          <p>The goal's skills or their ladders have changed. This schedule may leave something out.</p>
+          <p>The skills it covers or their ladders have changed. This schedule may leave something out.</p>
           {retry}
         </div>
       )}
 
-      {s.recommended !== null && (
-        <>
-          {s.summary !== "" && <p className="schedule-summary">{s.summary}</p>}
-          <LevelChoice schedule={s} recommended={s.recommended} />
-          {(!unreachable || s.recommended[s.level] > 0) && <MinutesChoice schedule={s} recommended={s.recommended[s.level]} />}
-          {s.wontFit.length > 0 && (
-            <div className="schedule-wont-fit" data-destination="wont-fit">
-              <p>
-                <b>
-                  {s.minutesPerDay ? `At ${minutesText(s.minutesPerDay)} a day, this does not fit before ${dayName(s.dueDate)}` : `Work that does not fit before ${dayName(s.dueDate)}`}
-                </b>
-              </p>
-              <ul>
-                {s.wontFit.map((line, i) => (
-                  <li key={i}>{line}</li>
-                ))}
-              </ul>
-              {!unreachable && s.recommended[s.level] > (s.minutesPerDay ?? 0) && <p className="muted">At {minutesText(s.recommended[s.level])} a day it all fits.</p>}
-            </div>
-          )}
-          {s.leftOut.length > 0 && (
-            <ul className="schedule-left-out">
-              {s.leftOut.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          )}
-          <DayList schedule={s} today={today} onPractise={onPractise} blocked={blocked} onLesson={onLesson} />
-        </>
+      {looking ? (
+        <ScheduleSkills schedule={s} onBack={s.state === "look" ? undefined : () => setPart("plan")} onPlanned={() => setPart("plan")} />
+      ) : planned && (
+        <PlanOf schedule={s} today={view.today} onPractise={onPractise} standing={standing} onLesson={onLesson} />
       )}
 
       <footer className="schedule-card-foot">
-        {s.state !== "failed" && !s.stale && !busy && retry}
+        <button type="button" className="quiet small" disabled={busy} onClick={() => setPart("form")}>
+          Change what it is for
+        </button>
+        {!looking && s.state !== "waiting" && s.state !== "reading" && (
+          <button type="button" className="quiet small" disabled={busy} onClick={() => setPart("skills")}>
+            Skills it covers ({s.skillCount})
+          </button>
+        )}
+        {s.state === "ready" && !s.stale && !looking && retry}
+        {planned && <EndSchedule schedule={s} />}
         <RemoveSchedule goalId={s.goalId} />
       </footer>
     </article>
+  );
+}
+
+/** A schedule's plan: the level and the minutes, what does not fit, and its days. Without a day: the level and the order to work in. */
+function PlanOf({ schedule: s, today, onPractise, standing, onLesson }: { schedule: PracticeScheduleView; today: string } & Pick<CardProps, "onPractise" | "standing" | "onLesson">) {
+  const unreachable = s.unreachable.includes(s.level);
+  const recommended = s.recommended?.[s.level] ?? 0;
+  return (
+    <>
+      {s.summary !== "" && <p className="schedule-summary">{s.summary}</p>}
+      <LevelChoice schedule={s} />
+      {s.recommended !== null && (!unreachable || recommended > 0) && <MinutesChoice schedule={s} recommended={recommended} />}
+      {s.wontFit.length > 0 && (
+        <div className="schedule-wont-fit" data-destination="wont-fit">
+          <p>
+            <b>{s.minutesPerDay ? `At ${minutesText(s.minutesPerDay)} a day, this does not fit before ${dayName(s.dueDate)}` : `Work that does not fit before ${dayName(s.dueDate)}`}</b>
+          </p>
+          <ul>
+            {s.wontFit.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+          {!unreachable && recommended > (s.minutesPerDay ?? 0) && <p className="muted">At {minutesText(recommended)} a day it all fits.</p>}
+        </div>
+      )}
+      {s.leftOut.length > 0 && (
+        <ul className="schedule-left-out">
+          {s.leftOut.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+      {s.dueDate === "" ? <OrderList schedule={s} onPractise={onPractise} standing={standing} onLesson={onLesson} /> : <DayList schedule={s} today={today} onPractise={onPractise} standing={standing} onLesson={onLesson} />}
+    </>
+  );
+}
+
+/** The order of a schedule with no day: everything still to do, the next of it first. */
+function OrderList({ schedule: s, onPractise, standing, onLesson }: { schedule: PracticeScheduleView } & Pick<CardProps, "onPractise" | "standing" | "onLesson">) {
+  const waits = new Map(s.waitingForClass.map((w) => [w.entryId, w.topic]));
+  if (s.order.length === 0) return <p>Everything on this schedule is done.</p>;
+  return (
+    <section className="schedule-days" aria-label="In order" data-destination="today">
+      <h4 className="schedule-days-title">In order</h4>
+      <ul className="schedule-topics">
+        {s.order.map((t, i) => (
+          <TopicRow key={`${t.kind}-${t.entryId}-${i}`} topic={t} timed={false} wait={t.kind === "skill" ? waits.get(t.entryId) ?? null : null} next={i === 0} onPractise={onPractise} standing={standing} onLesson={onLesson} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Ends a schedule before its day, or one with no day: it moves to the archive, where it can be brought back. */
+function EndSchedule({ schedule: s }: { schedule: PracticeScheduleView }) {
+  const end = useWork(`schedule-end/${s.goalId}`);
+  return (
+    <>
+      <WorkButton className="quiet small" working={end.working} workingLabel="Ending…" tick={false} onClick={() => void end.run(() => window.otto.endPracticeSchedule(s.goalId, true))}>
+        {s.dueDate === "" ? "End this schedule" : "End it early"}
+      </WorkButton>
+      {end.error !== null && <WorkError>{end.error}</WorkError>}
+    </>
   );
 }
 
@@ -284,15 +366,16 @@ function ColourChoice({ schedule: s }: { schedule: PracticeScheduleView }) {
   );
 }
 
-/** The three levels, each with the minutes a day it needs. Picking one sets the goal's level and goes back to its recommended minutes. */
-function LevelChoice({ schedule: s, recommended }: { schedule: PracticeScheduleView; recommended: Record<GoalLevel, number> }) {
+/** The three levels, each with the minutes a day it needs when there is a day. Picking one goes back to its recommended minutes. */
+function LevelChoice({ schedule: s }: { schedule: PracticeScheduleView }) {
+  const { recommended } = s;
   const [problem, setProblem] = useState<string | null>(null);
   return (
-    <fieldset className="schedule-levels">
+    <fieldset className="choice-set">
       <legend>How well prepared do you want to be?</legend>
-      <div className="schedule-level-choice">
+      <div className="choice-cards">
         {GOAL_LEVELS.map((l) => (
-          <label key={l} className={`schedule-level${s.level === l ? " chosen" : ""}`}>
+          <label key={l} className={`choice-card${s.level === l ? " chosen" : ""}`}>
             <input
               type="radio"
               name={`schedule-${s.goalId}-level`}
@@ -302,13 +385,13 @@ function LevelChoice({ schedule: s, recommended }: { schedule: PracticeScheduleV
             />
             <span>
               <b>{GOAL_LEVEL_INFO[l].label}</b>
-              <span className="schedule-level-minutes">{s.unreachable.includes(l) ? `Does not fit before ${dayName(s.dueDate)}` : `about ${minutesText(recommended[l])} a day`}</span>
+              {recommended !== null && <span className="schedule-level-minutes">{s.unreachable.includes(l) ? `Does not fit before ${dayName(s.dueDate)}` : `about ${minutesText(recommended[l])} a day`}</span>}
               <span className="muted">{LEVEL_MEANING[l]}</span>
             </span>
           </label>
         ))}
       </div>
-      <p className="schedule-hint muted">This is the goal's own level, so Review aims for it too.</p>
+      {recommended !== null && <p className="schedule-hint muted">Review aims for this level too, until {dayName(s.dueDate)}.</p>}
       {problem !== null && <WorkError>{problem}</WorkError>}
     </fieldset>
   );
@@ -383,8 +466,8 @@ export function dayRuns(days: readonly Pick<ScheduleDay, "day" | "topics">[], to
   return runs;
 }
 
-/** Today and each day after it to the day before the goal, with the topics of each. Today's next step can be started from here. */
-function DayList({ schedule: s, today, onPractise, blocked, onLesson }: { schedule: PracticeScheduleView; today: string; onPractise: (entryId: number) => void; blocked: (entryId: number) => string | null; onLesson: (noteId: string, title: string, courseCode?: string) => void }) {
+/** Today and each day after it to the day before its date, with the topics of each. Today's next step can be started from here. */
+function DayList({ schedule: s, today, onPractise, standing, onLesson }: { schedule: PracticeScheduleView; today: string; onPractise: (entryId: number) => void; standing: (entryId: number) => Standing; onLesson: (noteId: string, title: string, courseCode?: string) => void }) {
   const tomorrow = s.days[1]?.day;
   const last = s.days.length - 1;
   // The next step is marked once, on the first topic that is it: a skill climbed over several days shows on each of them.
@@ -405,14 +488,8 @@ function DayList({ schedule: s, today, onPractise, blocked, onLesson }: { schedu
     <section className="schedule-days" aria-label="Day by day">
       {unplaced.size > 0 && (
         <ul className="schedule-topics" aria-label="Waiting to join New">
-          {[...unplaced.values()].map(({ entryId, title, topic }) => (
-            <li key={entryId} className="schedule-topic">
-              <span className="schedule-topic-text">
-                <span className="schedule-topic-name">{title}</span>
-                <span className="schedule-topic-meta">{classWaitText(topic)}</span>
-              </span>
-              <StartTopic subject={topic.subject} topicId={topic.id} />
-            </li>
+          {[...unplaced.values()].map((w) => (
+            <UnplacedRow key={w.entryId} wait={w} />
           ))}
         </ul>
       )}
@@ -422,11 +499,24 @@ function DayList({ schedule: s, today, onPractise, blocked, onLesson }: { schedu
           const d = s.days[i] as ScheduleDay;
           const label = dayLabel(d.day, today, tomorrow);
           return (
-            <DayRow key={d.day} day={d} waits={waits} label={end === i ? label : `${label} to ${dayName((s.days[end] as ScheduleDay).day)}`} eve={i === last && last > 0} nextTopic={marked !== null && marked[0] === i ? marked[1] : null} onPractise={onPractise} blocked={blocked} onLesson={onLesson} />
+            <DayRow key={d.day} day={d} waits={waits} label={end === i ? label : `${label} to ${dayName((s.days[end] as ScheduleDay).day)}`} eve={i === last && last > 0} nextTopic={marked !== null && marked[0] === i ? marked[1] : null} onPractise={onPractise} standing={standing} onLesson={onLesson} />
           );
         })}
       </ol>
     </section>
+  );
+}
+
+/** A skill that no day before the goal can hold, since its class covers it too late. */
+function UnplacedRow({ wait }: { wait: ScheduleWait }) {
+  const { mark, act } = useClassWait(wait.topic);
+  return (
+    <li className="schedule-topic">
+      <span className="schedule-topic-text">
+        <span className="schedule-topic-name">{wait.title}</span>
+      </span>
+      <CardMarks marks={{ state: mark }} act={act} />
+    </li>
   );
 }
 
@@ -437,7 +527,7 @@ function DayRow({
   eve,
   nextTopic,
   onPractise,
-  blocked,
+  standing,
   onLesson,
 }: {
   day: ScheduleDay;
@@ -446,7 +536,7 @@ function DayRow({
   eve: boolean;
   nextTopic: number | null;
   onPractise: (entryId: number) => void;
-  blocked: (entryId: number) => string | null;
+  standing: (entryId: number) => Standing;
   onLesson: (noteId: string, title: string, courseCode?: string) => void;
 }) {
   return (
@@ -458,142 +548,73 @@ function DayRow({
       </p>
       {day.topics.length > 0 && (
         <ul className="schedule-topics">
-          {day.topics.map((t, i) => {
-            const next = i === nextTopic;
-            const wait = waits.get(t);
-            const reason = next && t.kind !== "lesson" ? blocked(t.entryId) : null;
-            return (
-              <li key={`${t.kind}-${t.entryId}-${i}`} className="schedule-topic" data-done={t.done} data-next={next}>
-                <span className="schedule-topic-mark" aria-hidden="true">
-                  {t.done ? <Check {...ICON} size={14} /> : null}
-                </span>
-                <span className="schedule-topic-text">
-                  <span className="schedule-topic-name">
-                    {t.kind === "lesson" ? `Lesson: ${t.title}` : t.title}
-                    {t.kind === "capstone" && <span className="chip">capstone</span>}
-                  </span>
-                  <span className="schedule-topic-meta">
-                    {t.kind === "lesson" ? t.lessonDepth ?? "Learn" : rungsText(t)} · ~{minutesText(t.minutes)} · {t.why}
-                  </span>
-                  {reason !== null && <span className="schedule-topic-meta">{reason}</span>}
-                  {wait && <span className="schedule-topic-meta">{classWaitText(wait)}</span>}
-                </span>
-                {wait && <StartTopic subject={wait.subject} topicId={wait.id} />}
-                {next &&
-                  (t.kind === "lesson" && t.noteId !== null ? (
-                    <button type="button" className="primary schedule-go" onClick={() => onLesson(t.noteId as string, t.title, t.lessonSubject)}>
-                      Take the lesson
-                    </button>
-                  ) : (
-                    <button type="button" className="primary schedule-go" disabled={reason !== null} onClick={() => onPractise(t.entryId)}>
-                      Start
-                    </button>
-                  ))}
-                {t.done && <span className="visually-hidden">(done)</span>}
-              </li>
-            );
-          })}
+          {day.topics.map((t, i) => (
+            <TopicRow key={`${t.kind}-${t.entryId}-${i}`} topic={t} wait={waits.get(t) ?? null} next={i === nextTopic} onPractise={onPractise} standing={standing} onLesson={onLesson} />
+          ))}
         </ul>
       )}
     </li>
   );
 }
 
-// ---- Making a schedule ------------------------------------------------------------------------------------------------------------
-
-function MakeSchedule({ view, onMade, onCancel }: { view: PracticeSchedulesView; onMade: (goalId: number) => void; onCancel: (() => void) | undefined }) {
-  const [draft, setDraft] = useLasting<{ id: number; level: GoalLevel } | null>("practice/schedule-draft", null);
-  const goal = view.goalsWithout.find((g) => g.id === draft?.id) ?? view.goalsWithout[0];
-  const goalId = goal?.id ?? null;
-  const level = draft?.id === goalId ? draft.level : goal?.level ?? "strong";
-  const make = useWork("schedule-make");
+/** One topic of a day: its name, what the day asks of it, and its marks as on the skill's card. The next one has the button that starts it. */
+function TopicRow({
+  topic: t,
+  timed = true,
+  wait,
+  next,
+  onPractise,
+  standing,
+  onLesson,
+}: {
+  topic: ScheduleTopic;
+  /** False in a schedule with no day, which counts no minutes. */
+  timed?: boolean;
+  wait: ScheduleWait["topic"] | null;
+  next: boolean;
+  onPractise: (entryId: number) => void;
+  standing: (entryId: number) => Standing;
+  onLesson: (noteId: string, title: string, courseCode?: string) => void;
+}) {
+  const forClass = useClassWait(wait);
+  const stands: Standing = next && t.kind !== "lesson" ? standing(t.entryId) : { mark: null, blocked: false };
   return (
-    <section className="schedule-make" aria-labelledby="schedule-make-title">
-      <h3 id="schedule-make-title" className="schedule-goal">
-        New schedule
-      </h3>
-      <fieldset className="schedule-levels">
-        <legend>For which goal?</legend>
-        <div className="schedule-goal-choice">
-          {view.goalsWithout.map((g) => (
-            <label key={g.id} className={`schedule-level${goalId === g.id ? " chosen" : ""}`}>
-              <input
-                type="radio"
-                name="schedule-goal"
-                value={g.id}
-                checked={goalId === g.id}
-                onChange={() => setDraft({ id: g.id, level: g.level })}
-              />
-              <span>
-                <b>{g.name}</b>
-                <span className="muted">
-                  {dayName(g.dueDate)} · {g.daysLeft} study {g.daysLeft === 1 ? "day" : "days"} left
-                  {g.sectionsToPlan > 0 && ` · ${g.sectionsToPlan} ${g.sectionsToPlan === 1 ? "section" : "sections"} to plan first`}
-                </span>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset className="schedule-levels">
-        <legend>How well prepared do you want to be?</legend>
-        <div className="schedule-level-choice">
-          {GOAL_LEVELS.map((l) => (
-            <label key={l} className={`schedule-level${level === l ? " chosen" : ""}`}>
-              <input type="radio" name="schedule-make-level" value={l} checked={level === l} onChange={() => goalId !== null && setDraft({ id: goalId, level: l })} />
-              <span>
-                <b>{GOAL_LEVEL_INFO[l].label}</b>
-                <span className="muted">{LEVEL_MEANING[l]}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-        <p className="schedule-hint muted">This sets the goal's level for both Practice and Review.</p>
-      </fieldset>
-      <div className="schedule-make-foot action-row">
-        {onCancel !== undefined && (
-          <button type="button" className="quiet" disabled={make.working} onClick={() => {
-            setDraft(null);
-            onCancel();
-          }}>
-            Cancel
+    <li className="schedule-topic" data-done={t.done} data-next={next}>
+      <span className="schedule-topic-mark" aria-hidden="true">
+        {t.done ? <Check {...ICON} size={14} /> : null}
+      </span>
+      <span className="schedule-topic-text">
+        <span className="schedule-topic-name">{t.kind === "lesson" ? `Lesson: ${t.title}` : t.title}</span>
+        <span className="schedule-topic-meta">
+          {t.kind === "lesson" ? t.lessonDepth ?? "Learn" : rungsText(t)}
+          {timed && ` · ~${minutesText(t.minutes)}`} · {t.why}
+        </span>
+      </span>
+      <CardMarks marks={{ kind: t.kind === "capstone" ? CAPSTONE : null, state: forClass.mark ?? stands.mark }} act={forClass.act} />
+      {next &&
+        (t.kind === "lesson" && t.noteId !== null ? (
+          <button type="button" className="primary schedule-go" onClick={() => onLesson(t.noteId as string, t.title, t.lessonSubject)}>
+            Take the lesson
           </button>
-        )}
-        <WorkButton
-          className="primary"
-          working={make.working}
-          workingLabel="Starting…"
-          tick={false}
-          disabled={goalId === null}
-          onClick={() =>
-            goalId !== null &&
-            void make.run(async () => {
-              const result = await window.otto.makePracticeSchedule(goalId, level);
-              if (result.ok) {
-                setDraft(null);
-                onMade(goalId);
-              }
-              return result;
-            })
-          }
-        >
-          Create schedule
-        </WorkButton>
-      </div>
-      {make.error !== null && <WorkError>{make.error}</WorkError>}
-    </section>
+        ) : (
+          <button type="button" className="primary schedule-go" disabled={stands.blocked} onClick={() => onPractise(t.entryId)}>
+            Start
+          </button>
+        ))}
+      {t.done && <span className="visually-hidden">(done)</span>}
+    </li>
   );
 }
 
 // ---- The archive ------------------------------------------------------------------------------------------------------------------
 
-/** The schedules whose goal's day has come, newest first: each with how far its skills got. They leave the cards by themselves. */
+/** The schedules whose day has come or that the user ended, newest first: each with how far its skills got. They leave the cards by themselves. */
 export function ScheduleArchive({ view }: { view: PracticeSchedulesView }): ReactElement {
   return (
     <section className="schedules" aria-labelledby="archive-title">
       <h2 id="archive-title" className="practice-list-title">
         Schedule archive
-        <HelpTip label="About: the schedule archive" tip="Schedules move here on the day of the goal. The goal and your practice stay as they are." />
+        <HelpTip label="About: the schedule archive" tip="A schedule moves here on its day, or when you end it. Your practice stays as it is." />
       </h2>
       {view.archived.length === 0 ? (
         <PageMessage title="No schedule has ended yet." />
@@ -621,8 +642,21 @@ function ArchivedRow({ schedule: a }: { schedule: ArchivedSchedule }) {
           {a.total > 0 && ` · ${a.reached} of ${a.total} ${a.total === 1 ? "skill" : "skills"} reached the target rung`}
         </span>
       </span>
+      {a.canBringBack && <BringBack goalId={a.goalId} />}
       <RemoveSchedule goalId={a.goalId} archived />
     </li>
+  );
+}
+
+function BringBack({ goalId }: { goalId: number }) {
+  const back = useWork(`schedule-back/${goalId}`);
+  return (
+    <>
+      <WorkButton className="quiet small" working={back.working} workingLabel="…" tick={false} onClick={() => void back.run(() => window.otto.endPracticeSchedule(goalId, false))}>
+        Bring back
+      </WorkButton>
+      {back.error !== null && <WorkError>{back.error}</WorkError>}
+    </>
   );
 }
 
@@ -630,15 +664,16 @@ function RemoveSchedule({ goalId, archived = false }: { goalId: number; archived
   const removal = useRemoveAsk();
   const remove = useWork(`schedule-remove/${goalId}`);
   if (!removal.asking) {
+    if (archived) return <ActButton opener={removal.opener} act={{ icon: Trash2, tip: "Remove this schedule for good. Your practice stays.", onPress: removal.ask }} />;
     return (
       <button ref={removal.opener} type="button" className="quiet small" onClick={removal.ask}>
-        {archived ? "Remove" : "Remove the schedule"}
+        Remove the schedule
       </button>
     );
   }
   return (
     <RemoveAsk
-      question={`${archived ? "Remove it from the archive?" : "Remove this schedule?"} The goal stays.`}
+      question="Remove this schedule for good? Your practice stays."
       working={remove.working}
       error={remove.error}
       onKeep={removal.keep}

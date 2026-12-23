@@ -454,12 +454,12 @@ test("a claim's number opens a panel with the source's name, its words with the 
   assert.doesNotMatch(open, /does not hold these words/);
 });
 
-test("[calc] and [?] open panels that say what the line rests on", () => {
+test("[calc] and [writer] open panels that say what the line rests on", () => {
   assert.match(marks({ type: "computed", how: "2 + 2 = 4" }), /data-basis="calc"[^>]*>\[calc\]<\/button>/);
   const computed = panelOf({ type: "computed", how: "2 + 2 = 4" });
   assert.match(computed, /Worked out in this lesson/);
   assert.match(computed, /2 \+ 2 = 4/);
-  assert.match(marks({ type: "beyond" }), /data-basis="beyond"[^>]*>\[\?\]<\/button>/);
+  assert.match(marks({ type: "beyond" }), /data-basis="beyond"[^>]*>\[writer\]<\/button>/);
   assert.match(panelOf({ type: "beyond" }), /From the lesson writer&#x27;s own knowledge\./);
 });
 
@@ -519,7 +519,7 @@ test("a question that is answered ends with \"Answer from [1]\", and it is label
 test("the Sources list numbers each source once, and there is none when the lesson cites nothing numbered", () => {
   const html = r.html(createElement(LessonSources, { index }));
   assert.match(html, /<h2 class="lesson-sources-title with-tip">Sources<span class="help-tip"/);
-  assert.match(html, /\[calc\] marks a line worked out in the lesson/);
+  assert.match(html, /\[calc\] marks a line worked out in the lesson\. \[writer\] marks the lesson writer&#x27;s own knowledge\./);
   assert.equal((html.match(/<li>/g) ?? []).length, 1);
   assert.equal(r.html(createElement(LessonSources, { index: buildCiteIndex({ ...lesson, blocks: [{ kind: "text", text: "x", source: { type: "beyond" } }], citations: {} }) })), "");
   // It ends the lesson: it shows once the lesson is finished, and not before.

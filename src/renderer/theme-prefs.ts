@@ -11,15 +11,20 @@ export const THEMES = {
   "reading-room": { label: "Reading Room", blurb: "Warm paper, serif headings and a colour for each study mode." },
 } as const;
 export type ThemeId = keyof typeof THEMES;
-/** The order the Theme page offers them in: the default first. */
+/** Every theme the stylesheets hold, the default first. */
 export const THEME_ORDER: readonly ThemeId[] = ["reading-room", "workbench"];
+/**
+ * The themes the app can wear now. Glass Workbench is set aside for a while (the user, 2026-12-22): many of its screens have fallen
+ * behind Reading Room's. Its colours and rules stay in the stylesheets, and a choice of it stays stored, so adding it here brings it back.
+ */
+export const OFFERED_THEMES: readonly ThemeId[] = ["reading-room"];
 
 /** The theme the app shows until the user chooses one: Reading Room (the user, 2026-12-10). */
 export const DEFAULT_THEME: ThemeId = "reading-room";
 
-/** The stored theme, or the default when it is missing or not one of the two. */
+/** The stored theme, or the default when it is missing or not one the app can wear now. */
 export function parseTheme(stored: string | null | undefined): ThemeId {
-  return THEME_ORDER.find((t) => t === stored) ?? DEFAULT_THEME;
+  return OFFERED_THEMES.find((t) => t === stored) ?? DEFAULT_THEME;
 }
 
 /**

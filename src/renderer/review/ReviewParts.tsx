@@ -2,7 +2,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { ActiveReview, HomeReview, LeftToday, ReviewChoice, ReviewCourse, ReviewFailure, StartReview } from "../../shared/review-session.ts";
 import { RetryBanner } from "../courses/RetryBanner.tsx";
-import { formatDay } from "../goals/format-day.ts";
+import { formatDay } from "../format-day.ts";
 import { HomeNotice } from "../home/HomeNotice.tsx";
 import { ActIcon } from "../learn/LessonActions.tsx";
 import { REGION_COLOUR_COUNT } from "../library/graph/colors.ts";

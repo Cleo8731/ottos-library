@@ -166,7 +166,7 @@
  },
  {
   "name": "courses-plan-repaired",
-  "about": "A plan the app had to repair (System design): the rows the app touched have the amber tag Repaired, and a Repairs tab counts what the app changed",
+  "about": "A plan the app had to repair (System design): the row whose place in the order the app changed has the amber tag Repaired, and a Repairs tab counts such changes; the app's own corrections show nowhere",
   "js": "await dismissRefine(); await backToLibrary(); await closeCourse('Coding'); await openCourse('System design'); await openWaiting('System design', 'course plan'); await sleep(400)",
   "wait": 1000,
   "scrollAll": true,
@@ -177,7 +177,7 @@
  },
  {
   "name": "courses-plan-repairs-tab",
-  "about": "The Repairs tab: one line for each thing the app changed to make the plan sound",
+  "about": "The Repairs tab: one line for each repair that changes what is taught or in what order",
   "js": "await planTab('Repairs')",
   "wait": 800
  },
@@ -375,14 +375,14 @@
  },
  {
   "name": "courses-add-subject-taught",
-  "about": "A taught subject added to the form: its card, the goals it can serve (tick boxes and New goal) and the files fold",
+  "about": "A taught course added to the form: what the user wants from it, the box for a goal with Add goal, the goals they have as ticks, and the files fold",
   "js": "fill('#subject-name','Astronomy'); await press('Add this course', 800)",
   "wait": 800
  },
  {
   "name": "courses-add-subject-new-goal",
-  "about": "A New goal form opened inside the new subject's card (words, date, level, put first)",
-  "js": "await press('New goal', 600); toMiddle(document.querySelector('.subject-new-goal'))",
+  "about": "A goal described and added: it stands ticked under the box with its name, kind, date and level filled in",
+  "js": "fill('.course-wants','I want to follow popular science books about stars and galaxies.'); fill('.subject-goals > textarea','I have a final exam on May 6 that covers every chapter.'); await sleep(200); await press('Add goal', 600); toMiddle(document.querySelector('.subject-new-goal'))",
   "wait": 800
  },
  {

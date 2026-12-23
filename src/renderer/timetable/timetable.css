@@ -1,8 +1,37 @@
-/* A course's Timetable (TimetablePage.tsx): banners for what waits, a row of tabs, and one box that holds the chosen table. The
-   tabs, the box and the table are the plan page's (plan-yes.css), the banners are Home's (goals.css); what is here is only the
-   page's own. Tokens come from styles.css. */
+/* A course's Timetable (TimetablePage.tsx): the page's title with what it shows, the questions, one list in the order of time, and
+   the page's end. The banners' colours are Home's (banners.css), the two-choice box and the three dots the Library's (library.css).
+   Tokens come from styles.css. */
 
-/* ---- What waits for the user, over the tabs ---- */
+/* ---- The title's row ---- */
+
+.tt-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  margin-bottom: var(--s4);
+}
+
+.panel .tt-title-row > h1 {
+  flex: 1 1 16rem;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.tt-title-row > .lib-sides {
+  flex: none;
+}
+
+.tt-reading {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0;
+  color: var(--ink-2);
+}
+
+/* ---- A timetable read for the first time: the files' names under the page's message ---- */
 
 .timetable-reading {
   overflow-wrap: anywhere;
@@ -14,168 +43,408 @@
   vertical-align: middle;
 }
 
-.timetable-asks {
-  margin-bottom: var(--s3);
+/* ---- What needs the user's answer: the words from edge to edge, and the buttons under them ---- */
+
+.timetable-asks .banner {
+  display: block;
+  padding: var(--s2) var(--s3) var(--s3);
   overflow-wrap: anywhere;
 }
 
-/* A count after a banner's question, as after a tab's name. */
-.timetable-asks .plan-count {
-  margin-left: var(--s2);
+.timetable-asks .banner .tt-buttons {
+  margin-top: var(--s2);
 }
 
-.timetable-asks :is(select, input[type="date"]) {
+/* How many wait and the help stay on one line, together. */
+.tt-together {
+  white-space: nowrap;
+}
+
+.timetable-asks .help-tip-button {
+  display: inline-grid;
+  margin: 0 0 0 var(--s1);
+  vertical-align: middle;
+}
+
+/* What the answer turns on: each fact beside its name. */
+.tt-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px var(--s3);
+  margin: var(--s1) 0 0;
+}
+
+.tt-facts dt {
+  color: var(--ink-2);
+}
+
+.tt-facts dd {
+  margin: 0;
+}
+
+/* Words copied from a file, with its own line breaks. */
+.tt-quote {
+  white-space: pre-line;
+}
+
+/* A row of buttons at the left, under the words it belongs to. A long goal's name wraps inside its button. */
+.tt-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.tt-buttons :is(.quiet, select) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+  font-size: var(--fs-1);
+}
+
+.tt-buttons .quiet {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.tt-buttons select {
+  padding: 0 var(--s2);
+}
+
+.tt-buttons input[type="date"] {
   min-height: 28px;
   padding: 0 var(--s2);
   font-size: var(--fs-1);
 }
 
-.timetable-asks :is(.goal-banner-actions, select, .quiet) {
-  min-width: 0;
-  max-width: 100%;
+/* ---- The list ----
+   Every line shares the list's columns: the week, the day, and the rest. A column is as wide as its longest words, so a list whose
+   files number no week, or that has no days, gives the names that room. */
+
+.tt-list {
+  display: grid;
+  grid-template-columns: [week] max-content [when] max-content [rest] minmax(0, 1fr);
+  column-gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+  overflow: clip;
+  list-style: none;
 }
 
-.timetable-asks .quiet {
-  white-space: normal;
-  overflow-wrap: anywhere;
+.tt-list > li {
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: var(--s1) var(--s2) var(--s1) var(--s3);
 }
 
-/* ---- The tables ---- */
-
-/* No row has a chevron, so a name starts at the cell's edge. A class's topics are in two groups, whose names have one: there the
-   plan page's indents hold. */
-.timetable-table:not(.grouped) :is(.plan-col-name, .plan-name) {
-  padding-left: var(--s3);
+.tt-line {
+  --name-inset: calc(16px + var(--s1));
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
 }
 
-/* How many notes a topic starts: a number, read down its column. */
-.timetable-table :is(.tt-col-notes, .tt-notes) {
-  width: 1%;
-  text-align: right;
+/* A line is drawn where a week begins. The lines of one week stand together under its number. */
+.tt-list > li + :is(.begins, .tt-add) {
+  border-top: 1px solid var(--hair);
+}
+
+.tt-week {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tt-list.no-weeks {
+  grid-template-columns: [when] max-content [rest] minmax(0, 1fr);
+}
+
+.no-weeks .tt-week {
+  display: none;
+}
+
+.tt-when {
+  color: var(--ink-2);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-/* The names take the room the other columns leave. A day is one line, and so are a row's buttons. */
-.timetable-table :is(.tt-col-when, .tt-when) {
-  width: 1%;
-  white-space: nowrap;
+/* The rest of the line: the name, then what stands at the line's end. */
+.tt-main {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
 }
 
-/* A row with no day shows the file's own words, which may be long. */
-.timetable-table .tt-when.tt-quiet {
-  white-space: normal;
+.tt-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+
+/* A topic's name stands under an exam's, after the room of the exam's chevron. */
+.tt-name {
+  min-width: 0;
+  padding-left: var(--name-inset);
   overflow-wrap: anywhere;
 }
 
-.timetable-table :is(.tt-col-menu, .tt-menu) {
-  width: 1%;
-  padding-right: var(--s2);
-  padding-left: var(--s2);
-  text-align: right;
-  white-space: nowrap;
+.no-exams .tt-line {
+  --name-inset: 0px;
 }
 
-/* An exam's name and its goal's are short; what it covers is a line of the file, and gets the room they leave. */
-.timetable-table.is-exams .plan-col-name {
-  width: 24%;
+:is(.tt-name, .tt-exam-name) > .row-state {
+  margin-left: var(--s1);
+  vertical-align: 1px;
 }
 
-.timetable-table .tt-goal {
-  width: 22%;
-  overflow-wrap: anywhere;
-}
-
-/* The file's own words, not a day the app uses, and a cell that says there is none. */
-.timetable-table .tt-quiet {
+.tt-quiet {
   color: var(--ink-2);
 }
 
-/* A long description must leave room for the rest of the row in a short window.
-   Its full text is available on hover and keyboard focus, also while editing. */
-.tt-covers .mat-kind-words {
-  -webkit-line-clamp: 4;
+.is-over :is(.tt-name, .tt-exam-name, .tt-week) {
+  color: var(--ink-2);
 }
 
-.timetable-table.is-exams:not(:has(.tt-goal:not(:empty, .tt-quiet))) .tt-goal {
-  width: 1%;
+/* ---- The heads of the list's parts ---- */
+
+.tt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--s1);
+  background: color-mix(in srgb, var(--ink) 4%, var(--pop));
 }
 
-.timetable-table .work-error {
-  white-space: normal;
+.tt-list > li + .tt-head {
+  border-top: 1px solid var(--hair);
+}
+
+.tt-head-button,
+.tt-head-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font: 600 var(--fs-2) / var(--lh-ui) var(--sans);
+}
+
+.tt-head-button {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-small);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* "Not covered yet" stands under "Covered in class", which has a chevron. */
+.tt-list > li + .tt-head > .tt-head-name {
+  padding-left: calc(16px + var(--s1));
+}
+
+/* "Start now" is offered on every topic ahead, so it is words alone until the pointer or the keyboard is at it. */
+.tt-line .work-button {
+  padding: 0 var(--s2);
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.tt-line .work-button:is(:hover, :focus-visible):not(:disabled) {
+  border-color: var(--hair-strong);
+  background: var(--well);
+  color: var(--ink);
+}
+
+.tt-shift {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.tt-chev {
+  flex: none;
+  color: var(--ink-2);
+  transition: transform var(--dur) var(--ease);
+}
+
+[aria-expanded="true"] > .tt-chev {
+  transform: rotate(90deg);
+}
+
+/* ---- An exam: a landmark among the topics, on a tint. In a list of exams alone only an opened one has it. ---- */
+
+.tt-line.is-exam {
+  background: var(--blue-wash);
+}
+
+.no-topics .tt-line.is-exam:not(:has(> .tt-detail)) {
+  background: none;
+}
+
+/* The whole of the line up to its end opens it. */
+.tt-exam {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-small);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tt-exam-name {
+  min-width: 0;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.tt-effect {
-  display: block;
-  margin-top: var(--s1);
-  font-size: var(--fs-1);
-  white-space: normal;
-}
-
-/* A row being typed, and the last row, which adds: a field fills its cell. */
-.timetable-table :is(.tt-edit-row, .tt-add-row) input[type="text"] {
+/* What it covers, in the room the name leaves; the whole of it is in the opened exam. Too little room for a few words shows none. */
+.tt-preview {
+  flex: 1 1 0;
   min-width: 0;
-  width: 100%;
-  padding: 3px var(--s2);
-  border-radius: var(--r-small);
+  container-type: inline-size;
 }
 
-.timetable-table :is(.tt-edit-row, .tt-add-row) input[type="date"] {
+.tt-preview > span {
+  display: block;
+  padding-left: var(--s2);
+  overflow: hidden;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container (max-width: 7rem) {
+  .tt-preview > span {
+    display: none;
+  }
+}
+
+.tt-goal-mark {
+  display: flex;
+  color: var(--ink-2);
+}
+
+/* Everything about the exam, under its name. */
+.tt-detail {
+  grid-column: rest / -1;
+  padding: 0 var(--s4) var(--s2) var(--name-inset);
+  overflow-wrap: anywhere;
+}
+
+.tt-detail p {
+  max-width: 90ch;
+  margin: 0 0 var(--s2);
+}
+
+.tt-goal-name {
+  font-weight: 600;
+}
+
+/* ---- A line being typed ---- */
+
+.tt-form {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: when / -1;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+
+.tt-form input {
+  min-width: 0;
+  min-height: 28px;
   padding: 2px var(--s2);
   border-radius: var(--r-small);
 }
 
-.timetable-table .tt-buttons > button + button {
-  margin-left: var(--s2);
+.tt-form input[type="text"] {
+  flex: 1 1 14rem;
 }
 
-/* A shown row's buttons: "Start now", where the row has it, and the three dots, on one line at the cell's right. */
-.timetable-table .tt-row-buttons {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-  vertical-align: middle;
+.tt-form > .tt-end {
+  margin-left: 0;
 }
 
-.timetable-table tbody:last-child tr:last-child > * {
-  border-bottom: 0;
-}
-
-/* ---- Under the box: the files it was read from, and what is true of the whole timetable ---- */
-
-.timetable-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) var(--s4);
-  padding: var(--s3) 0 0;
+.tt-effect {
+  flex: 1 0 100%;
+  margin: 0;
   color: var(--ink-2);
   font-size: var(--fs-1);
 }
 
-.timetable-foot p {
+/* ---- The line that adds ---- */
+
+.tt-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+}
+
+.tt-add-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 28px;
+  padding: 0 var(--s2) 0 0;
+  border: 0;
+  border-radius: var(--r-small);
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 var(--fs-2) / 1 var(--sans);
+  cursor: pointer;
+}
+
+.tt-add-button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* ---- The page's end ---- */
+
+.tt-foot {
+  display: grid;
+  gap: var(--s2);
+  padding-top: var(--s3);
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+}
+
+.tt-foot p {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-.timetable-week-one,
-.timetable-foot .timetable-shift {
+.tt-week-one {
   display: inline-flex;
   align-items: center;
   gap: var(--s2);
 }
 
-.timetable-week-one input[type="date"] {
-  padding: 2px var(--s2);
-  font-size: var(--fs-1);
-}
+/* ---- The page as a whole ---- */
 
-.timetable-foot-actions {
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--s2);
+/* Opening an exam can make the page longer than the window. The lane of the scroll bar is kept, so nothing moves sideways then. */
+.library-body.lib-page:has(.timetable) {
+  scrollbar-gutter: stable;
 }

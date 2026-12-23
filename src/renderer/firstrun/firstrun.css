@@ -77,6 +77,17 @@
 }
 
 /* The way to the models' table stands under the provider's choice and what that provider needs. */
+/* Background is the part's name, so its boxes' names are smaller, as every field's name on this page. */
+.first-run-card .background-boxes {
+  gap: var(--s4);
+  margin-top: var(--s2);
+}
+
+.first-run-card .background-box label {
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
 .first-run-card .first-models {
   margin-top: var(--s3);
 }
@@ -86,7 +97,7 @@
   margin-top: 0;
 }
 
-.first-run-card .first-part p:not(.goal-problem, .goal-date-note, .problem) {
+.first-run-card .first-part p:not(.problem, .course-prepares p) {
   margin: 0 0 8px;
 }
 
@@ -114,59 +125,6 @@
   font-size: var(--fs-2);
   text-wrap: balance;
   overflow-wrap: anywhere;
-}
-
-/* ---- The goals list ---- */
-
-.first-run-card .goal-list {
-  display: grid;
-  gap: 12px;
-  margin: 0 0 10px;
-  padding: 0;
-  list-style: none;
-}
-
-/* Each goal is a card with the Goals page's fields (goals.css sets out the kinds, the date and the levels). */
-.first-run-card .goal-row {
-  display: grid;
-  gap: 12px;
-  padding: var(--s4);
-  border: 1px solid var(--edge);
-  border-radius: var(--r-bar);
-  background: var(--well);
-}
-
-.first-run-card .goal-row-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-}
-
-.first-run-card .goal-name-input {
-  width: 100%;
-  padding: 8px 12px;
-  font-weight: 600;
-}
-
-.first-run-card .goal-row .goal-kinds,
-.first-run-card .goal-row .goal-dating {
-  margin: 0;
-}
-
-.first-run-card .goal-tools {
-  display: flex;
-  gap: 4px;
-}
-
-.first-run-card .goal-tools .quiet {
-  padding: 4px 8px;
-}
-
-.first-run-card .add-goal {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 
 /* The screen the app opens on when the computer has no Git (GitSetupScreen.tsx): the same card, in the middle of the window,

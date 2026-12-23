@@ -7,9 +7,10 @@ import type { NoteStore } from "../notes/store.ts";
 import { fileSourcesOf, keptSolutions, whereInFile } from "../practice/files-store.ts";
 import { bankOf, practiceWanted, sourcesOf } from "../practice/store.ts";
 import { removalCheck } from "../sources/remove.ts";
-import type { SourceStore } from "../sources/store.ts";
+import type { SourceRecord, SourceStore } from "../sources/store.ts";
 import { describeInboxState, isUnfinished, type InboxItem } from "../../shared/inbox.ts";
-import { intakeFailures, mayRead, type MaterialFile, type MaterialNeeds, type MaterialsView, type ProblemRead, type SolutionAsk } from "../../shared/materials.ts";
+import { intakeFailures, mayRead, type MaterialAddition, type MaterialFile, type MaterialNeeds, type MaterialsView, type ProblemRead, type SolutionAsk } from "../../shared/materials.ts";
+import { additionRows, type AdditionRow } from "../librarian/note-additions.ts";
 import { intakesOf } from "./intakes.ts";
 import { isUnsorted, materialRows, usesInForce } from "./uses.ts";
 
@@ -46,6 +47,7 @@ export function materialNeeds(db: StudyDb, sources: Pick<SourceStore, "forSubjec
   const asks = keptSolutions(db, subject, "ask");
   const keys = new Set(asks.length === 0 ? [] : bankOf(db, subject).map((b) => b.key));
   const running = sorting?.sorting(subject) ?? false;
+  const added = additionRows(db, subject);
   const intakes = intakesOf(db, subject);
   const unsorted = files.filter((r) => isUnsorted(rows.get(r.id) ?? null) && (rows.get(r.id)?.copyOf ?? null) === null).length;
   const readable = new Set(files.filter((f) => !f.unread && mayRead(usesInForce(rows.get(f.id) ?? null), "problems")).map((f) => f.id));
@@ -55,13 +57,37 @@ export function materialNeeds(db: StudyDb, sources: Pick<SourceStore, "forSubjec
     failedFiles: intakes.reduce((n, i) => n + intakeFailures(i.refused, i.notes), 0),
     retryableFiles: intakes.reduce((n, i) => n + (i.path === null ? 0 : intakeFailures(i.refused, i.notes)), 0),
     failedReads: fileSourcesOf(db, subject).filter((f) => f.status === "failed" && readable.has(f.fileId)).length,
+    sorting: running,
     unsorted: running ? 0 : unsorted,
     // Files sorted by hand after a sorting that failed leave nothing to try again.
     sortProblem: unsorted === 0 ? null : (sorting?.sortProblem(subject) ?? null),
+    additions: new Set(added.filter((a) => a.status === "done" && !a.seen).map((a) => a.noteId)).size,
+    failedAdditions: added.filter((a) => a.status === "failed").length,
   };
 }
 
 /** A course's materials; null when there is no such course. */
+/** One addition for the list. One the note turned out not to need, or whose note is gone, is nothing to look at. */
+function additionView(a: AdditionRow, notes: NoteStore, files: ReadonlyMap<string, SourceRecord>): MaterialAddition[] {
+  const note = notes.read(a.noteId);
+  if (a.status === "nothing" || note === null) return [];
+  const state = a.status === "done" ? "added" : a.status === "failed" || a.status === "struck" ? a.status : "coming";
+  return [
+    {
+      id: a.id,
+      noteId: a.noteId,
+      noteTitle: note.title,
+      state,
+      writing: a.status === "writing",
+      words: state === "added" && a.change !== null ? a.change.said : a.adds,
+      files: [...new Set(a.passages.map((p) => files.get(p.source)?.fileName ?? files.get(p.source)?.title ?? p.source))],
+      claim: state === "added" ? (a.change?.claims[0]?.id ?? null) : null,
+      problem: a.problem,
+      fresh: state === "added" && !a.seen,
+    },
+  ];
+}
+
 export function materialsView(deps: MaterialsViewDeps, subject: string): MaterialsView | null {
   const { db, sources } = deps;
   const info = learnerContext(db)?.subjects.find((s) => s.code === subject);
@@ -136,5 +162,6 @@ export function materialsView(deps: MaterialsViewDeps, subject: string): Materia
     sorting: deps.sorting(subject),
     sortProblem: deps.sortProblem(subject),
     solutionAsks,
+    additions: additionRows(db, subject).flatMap((a) => additionView(a, deps.notes, byId)),
   };
 }

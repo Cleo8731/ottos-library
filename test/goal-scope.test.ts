@@ -1,50 +1,36 @@
-// Practice, milestone 3 slice 7 (PD-40, PD-41, P-17, P-18): a goal's kind and scope. The kind is a preset; the scope says which concepts of
-// each subject a goal covers, and the one shared question "which goals cover this concept?" answers per concept for Review (the raise, the
-// put-first packing, "Ready today", a note's skip line) and for Practice (the upkeep target and the lists' tiers). "Describe it" is a fake
+// Practice, milestone 3 slice 7 (PD-40, PD-41, P-17, P-18): the kind and the scope of what the user prepares for (a goal in the code). The kind is a preset; the scope says which concepts of
+// each subject a goal covers, and the one shared question "which goals cover this concept?" answers per concept for Review (the raise,
+// "Ready today", a note's skip line) and for Practice (the upkeep target and the lists' tiers). "Describe it" is a fake
 // model here: no real call is made.
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createElement, type ComponentType } from "react";
 import type { StudyDb } from "../src/core/db.ts";
 import { courseSections } from "../src/core/librarian/sections.ts";
 import { describeScope } from "../src/core/review/describe-scope.ts";
-import { addGoal as addGoalCore, conceptSkip, goalsAfterDate, goalsPage, removeGoal, updateGoal } from "../src/core/review/goals.ts";
+import { addGoal as addGoalCore, conceptSkip, passedSchedules, removeGoal, updateGoal } from "../src/core/review/goals.ts";
 import { goalCovers, goalsCovering, readGoals } from "../src/core/review/inputs.ts";
 import { dayPlanFor } from "../src/core/review/plan.ts";
 import { goalProgress } from "../src/core/review/progress.ts";
 import { loadScheduleContext, schedulesOf } from "../src/core/review/schedule.ts";
-import { coverageWords } from "../src/core/review/scope.ts";
 import { scopeReadProblems, scopeOfAnswer, type ScopeReadAnswer } from "../src/core/review/scope-reader.ts";
 import { addDays } from "../src/core/review/days.ts";
 import { learnerContext } from "../src/core/learner.ts";
-import { goalLines, goalsForCourse } from "../src/core/librarian/sifting.ts";
-import { lessonLearner } from "../src/core/teach/learner-context.ts";
+import { wantsLines } from "../src/core/librarian/sifting.ts";
+import { preparingWith } from "../src/core/practice/goal-scope.ts";
+import { learnerLines, lessonLearner } from "../src/core/teach/learner-context.ts";
 import { JOBS } from "../src/core/calls/jobs.ts";
 import { entryTarget, loadTargetContext } from "../src/core/practice/targets.ts";
 import { practicePage } from "../src/core/practice/lists.ts";
 import { entryConceptKeys, nearestGoal } from "../src/core/practice/goal-scope.ts";
-import { insertEntry, patchEntry, replaceRungs } from "../src/core/practice/store.ts";
+import { allEntries, insertEntry, patchEntry, replaceRungs } from "../src/core/practice/store.ts";
 import { ALL_OF_IT, NOTHING_TICKED, chapterState, coveredKeysOf, scopeProblem, sectionState, tickChapter, tickConcept, tickSection, tidyScope, type ScopeSection, type SubjectScope } from "../src/shared/goal-scope.ts";
-import { KIND_PRESETS, goalDetailParts, type AfterDateGoal } from "../src/shared/goals.ts";
+import { KIND_PRESETS } from "../src/shared/goals.ts";
 import type { PlanConcept } from "../src/shared/courses.ts";
 import type { Recipe } from "../src/shared/practice.ts";
 import { fakeQuery, resultOk } from "./helpers/fake-query.ts";
 import { practiceRig } from "./helpers/practice-fixture.ts";
-import { startRenderer, type Renderer } from "./helpers/render.ts";
 import { addGoal, addSubject, sameMinutes, setMinutes, startConcept } from "./helpers/review-fixture.ts";
 import { tempStudy } from "./helpers/temp.ts";
-
-let r: Renderer;
-let GoalDateCard: ComponentType<Record<string, unknown>>;
-let GoalsView: ComponentType<Record<string, unknown>>;
-before(async () => {
-  r = await startRenderer();
-  GoalDateCard = (await r.load<{ GoalDateCard: typeof GoalDateCard }>("src/renderer/goals/GoalDateCards.tsx")).GoalDateCard;
-  GoalsView = (await r.load<{ GoalsView: typeof GoalsView }>("src/renderer/goals/GoalsView.tsx")).GoalsView;
-});
-after(async () => {
-  await r.close();
-});
 
 const TODAY = "2026-12-01";
 const clock = (day = TODAY) => () => new Date(`${day}T12:00:00Z`);
@@ -116,38 +102,32 @@ test("a chapter's box ticks each of its sections, and a goal's scope is still ke
   assert.deepEqual(coveredKeysOf(sections, off), new Set());
 });
 
-test("a kind is a preset: an Exam asks for its date and which part, all three start at Strong, and each kind has its own after-the-date question", () => {
-  assert.deepEqual(
-    (["exam", "interview", "other"] as const).map((k) => [KIND_PRESETS[k].dateAsked, KIND_PRESETS[k].level, KIND_PRESETS[k].asksScope]),
-    [[true, "strong", true], [false, "strong", false], [false, "strong", false]],
-  );
+test("each kind starts at Strong, and one made with no kind is Other", () => {
+  assert.deepEqual((["exam", "interview", "other"] as const).map((k) => KIND_PRESETS[k].level), ["strong", "strong", "strong"]);
   const s = tempStudy();
   try {
     addSubject(s.db, "cd");
-    const exam = addGoalCore(s.db, { name: "Pass it", description: "", dueDate: "2027-01-10", level: "strong", putFirst: false, kind: "exam", subjects: ["cd"] }, clock());
-    const plain = addGoalCore(s.db, { name: "Read for fun", description: "", dueDate: null, level: "strong", putFirst: false, subjects: ["cd"] }, clock());
-    const page = goalsPage(s.db, TODAY);
-    assert.deepEqual(page.goals.map((g) => [g.id, g.kind]), [[exam, "exam"], [plain, "other"]], "a goal made with no kind is Other");
+    const exam = addGoalCore(s.db, { name: "Pass it", description: "", dueDate: "2027-01-10", level: "strong", kind: "exam", subjects: ["cd"] }, clock());
+    const plain = addGoalCore(s.db, { name: "Read for fun", description: "", dueDate: null, level: "strong", subjects: ["cd"] }, clock());
+    assert.deepEqual(readGoals(s.db).map((g) => [g.id, g.kind]), [[exam, "exam"], [plain, "other"]], "a goal made with no kind is Other");
     updateGoal(s.db, plain, { kind: "interview", level: "good" }, clock());
-    assert.deepEqual(goalsPage(s.db, TODAY).goals.map((g) => [g.kind, g.level]), [["exam", "strong"], ["interview", "good"]]);
+    assert.deepEqual(readGoals(s.db).map((g) => [g.kind, g.level]), [["exam", "strong"], ["interview", "good"]]);
     assert.throws(() => updateGoal(s.db, plain, { kind: "party" as never }, clock()), /Exam, Interview or Other/);
   } finally {
     s.dispose();
   }
 });
 
-test("a goal made before kinds read as Other with nothing else changed: the same targets, the same put-first, every subject covered whole", () => {
+test("a goal made before kinds reads as Other with nothing else changed: the same targets, every subject covered whole", () => {
   const s = tempStudy();
   try {
     courseOf(s.db, "cd", { One: [1, 2], Two: [3] });
     // A goal inserted the way every goal was before migration 29: no kind column, no scope.
-    s.db.exec("INSERT INTO goals (position, name, due_date, created_at, level, put_first) VALUES (1, 'Old goal', '2027-01-10', '2026-11-01T00:00:00Z', 'amazing', 1)");
+    s.db.exec("INSERT INTO goals (position, name, due_date, created_at, level) VALUES (1, 'Old goal', '2027-01-10', '2026-11-01T00:00:00Z', 'amazing')");
     s.db.exec("INSERT INTO goal_subjects (goal_id, subject_code) VALUES (1, 'cd')");
     const [goal] = readGoals(s.db);
     assert.deepEqual([goal?.kind, goal?.scopes.get("cd")?.kind, goal?.partOf.size], ["other", "all", 0]);
     assert.deepEqual([...targetsOf(s.db).values()], [0.95, 0.95, 0.95], "all three concepts are lifted to Amazing, as before");
-    assert.equal(coverageWords(s.db).size, 0, "nothing is said about its coverage");
-    assert.deepEqual(goalDetailParts({ kind: goal?.kind, covers: null }), [], "the writers add nothing for an Other goal that covers everything");
   } finally {
     s.dispose();
   }
@@ -159,7 +139,7 @@ test("a goal that covers only part of a subject lifts only its concepts, and onl
   const s = tempStudy();
   try {
     courseOf(s.db, "cd", { "Section 1": [1, 2], "Section 2": [3, 4], "Section 3": [5] });
-    const id = addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "amazing", putFirst: false, kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["Section 2"], ticked: [key("cd", 1)], unticked: [key("cd", 4)] } } }, clock());
+    const id = addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "amazing", kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["Section 2"], ticked: [key("cd", 1)], unticked: [key("cd", 4)] } } }, clock());
     const t = targetsOf(s.db);
     assert.deepEqual([1, 2, 3, 4, 5].map((n) => t.get(noteOf("cd", n))), [0.95, 0.8, 0.95, 0.8, 0.8], "concept 1 (ticked alone) and 3 (in the whole section) are lifted; 2, 4 (unticked inside it) and 5 are not");
     // After the goal's day nothing is lifted.
@@ -178,9 +158,9 @@ test("the semester: test 1 (sections 1 to 4), test 2 (sections 5 to 8) and the f
     // Eight sections of two concepts each.
     courseOf(s.db, "cd", Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`Section ${i + 1}`, [i * 2 + 1, i * 2 + 2]])));
     const part = (from: number, to: number): SubjectScope => ({ kind: "part", sections: Array.from({ length: to - from + 1 }, (_, i) => `Section ${from + i}`), ticked: [], unticked: [] });
-    const test1 = addGoalCore(s.db, { name: "Test 1", description: "", dueDate: "2026-12-15", level: "amazing", putFirst: false, kind: "exam", subjects: ["cd"], scopes: { cd: part(1, 4) } }, clock());
-    addGoalCore(s.db, { name: "Test 2", description: "", dueDate: "2026-12-18", level: "good", putFirst: false, kind: "exam", subjects: ["cd"], scopes: { cd: part(5, 8) } }, clock());
-    addGoalCore(s.db, { name: "Final", description: "", dueDate: "2027-01-12", level: "strong", putFirst: false, kind: "exam", subjects: ["cd"] }, clock());
+    const test1 = addGoalCore(s.db, { name: "Test 1", description: "", dueDate: "2026-12-15", level: "amazing", kind: "exam", subjects: ["cd"], scopes: { cd: part(1, 4) } }, clock());
+    addGoalCore(s.db, { name: "Test 2", description: "", dueDate: "2026-12-18", level: "good", kind: "exam", subjects: ["cd"], scopes: { cd: part(5, 8) } }, clock());
+    addGoalCore(s.db, { name: "Final", description: "", dueDate: "2027-01-12", level: "strong", kind: "exam", subjects: ["cd"] }, clock());
     const section = (n: number): number => noteOf("cd", n * 2 - 1) as unknown as number;
     void section;
     const at = (day: string): Record<string, number | undefined> => {
@@ -211,7 +191,7 @@ test("a concept a refine adds to a section ticked whole joins the scope; one add
   const s = tempStudy();
   try {
     courseOf(s.db, "cd", { One: [1, 2], Two: [3] });
-    addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "amazing", putFirst: false, kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [key("cd", 2)] } } }, clock());
+    addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "amazing", kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [key("cd", 2)] } } }, clock());
     // A later refine brings two concepts, one into section One and one into section Two (a plan for later concepts the user said yes to).
     const more = { summary: "m", references: [], forwardLinks: [], sections: [{ title: "One", concepts: [{ key: "new-one" }] }, { title: "Two", concepts: [{ key: "new-two" }] }] };
     s.db.prepare("INSERT INTO course_more (subject_code, status, pages, plan) VALUES ('cd', 'approved', '[]', ?)").run(JSON.stringify(more));
@@ -236,27 +216,23 @@ function renameSection(db: StudyDb, code: string, from: string, to: string): voi
   db.prepare("UPDATE course_plans SET plan = ? WHERE subject_code = ?").run(JSON.stringify(plan), code);
 }
 
-test("a refine that renames a section ticked whole keeps its concepts covered, the Goals page says the section has gone, and the scope saves again", () => {
+test("a refine that renames a section ticked whole keeps its concepts covered, names the section that has gone, and the scope saves again", () => {
   const s = tempStudy();
   try {
     courseOf(s.db, "cd", { One: [1, 2, 3], Two: [4] });
-    const id = addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "amazing", putFirst: false, kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [key("cd", 2)] } } }, clock());
+    const id = addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "amazing", kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [key("cd", 2)] } } }, clock());
     renameSection(s.db, "cd", "One", "Basics");
     const t = targetsOf(s.db);
     assert.equal(t.get(noteOf("cd", 1)), 0.95, "a concept of the renamed section is still covered");
     assert.equal(t.get(noteOf("cd", 3)), 0.95);
     assert.equal(t.get(noteOf("cd", 2)), 0.8, "the concept unticked inside it stays out");
     assert.equal(t.get(noteOf("cd", 4)), 0.8, "a section never ticked stays out");
-    const scope = goalsPage(s.db, TODAY).goals[0]?.scopes["cd"];
+    const scope = readGoals(s.db)[0]?.scopes.get("cd");
     assert.deepEqual(scope, { kind: "part", sections: [], ticked: [key("cd", 1), key("cd", 3)], unticked: [], missing: ["One"] }, "its concepts are ticked one by one, and the gone title is named");
-    const none = (): void => undefined;
-    const html = r.html(createElement(GoalsView, { page: goalsPage(s.db, TODAY), showTargets: false, actions: { addGoal: none, updateGoal: none, removeGoal: none, reorderGoals: none, finishGoal: none, bringBackGoal: none, setPriority: none, reorderSubjects: none, describe: () => Promise.resolve({ ok: false, reason: "" }) } }));
-    assert.match(html, /The plan no longer includes &quot;One&quot;\. Concepts still in the plan stay ticked\./);
-    assert.ok(html.indexOf("Describe it") < html.indexOf('class="scope-tree"'));
     // The page sends back what it shows; it saves, and the note goes.
     const { missing: _gone, ...shown } = scope as SubjectScope;
     updateGoal(s.db, id, { scopes: { cd: shown } }, clock());
-    assert.deepEqual(goalsPage(s.db, TODAY).goals[0]?.scopes["cd"], { kind: "part", sections: [], ticked: [key("cd", 1), key("cd", 3)], unticked: [] });
+    assert.deepEqual(readGoals(s.db)[0]?.scopes.get("cd"), { kind: "part", sections: [], ticked: [key("cd", 1), key("cd", 3)], unticked: [] });
   } finally {
     s.dispose();
   }
@@ -266,11 +242,10 @@ test("a renamed section whose concepts all stay together is ticked whole again u
   const s = tempStudy();
   try {
     courseOf(s.db, "cd", { One: [1, 2], Two: [3] });
-    addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "amazing", putFirst: false, kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [] } } }, clock());
+    addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "amazing", kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [] } } }, clock());
     renameSection(s.db, "cd", "One", "Basics");
-    const scope = goalsPage(s.db, TODAY).goals[0]?.scopes["cd"];
+    const scope = readGoals(s.db)[0]?.scopes.get("cd");
     assert.deepEqual(scope, { kind: "part", sections: ["Basics"], ticked: [], unticked: [], missing: ["One"] });
-    assert.match(coverageWords(s.db).get(1) ?? "", /the sections "Basics"/, "the writers are told the new name");
   } finally {
     s.dispose();
   }
@@ -280,37 +255,10 @@ test("a note's skip line returns to the target the goals that cover it give, not
   const s = tempStudy();
   try {
     courseOf(s.db, "cd", { One: [1], Two: [2] });
-    addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "amazing", putFirst: false, kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [] } } }, clock());
+    addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "amazing", kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [] } } }, clock());
     s.db.prepare("INSERT INTO concept_targets (note_id, changed_at, study_day, kind, skip_offset) VALUES ('cd-01', '2026-11-30T10:00:00Z', '2026-11-30', 'skip', 0.03), ('cd-02', '2026-11-30T10:00:00Z', '2026-11-30', 'skip', 0.03)").run();
     assert.equal(conceptSkip(s.db, "cd-01", TODAY)?.normalTarget, 0.95);
     assert.equal(conceptSkip(s.db, "cd-02", TODAY)?.normalTarget, 0.8);
-  } finally {
-    s.dispose();
-  }
-});
-
-// ---- Put-first packing (RD-16) ------------------------------------------------------------------------
-
-test("a put-first goal that covers only part of a subject packs only that part first", () => {
-  const s = tempStudy();
-  try {
-    // Two subjects of six concepts each, all overdue; cd is covered in part (its first three concepts) by a put-first goal.
-    courseOf(s.db, "cd", { Covered: [1, 2, 3], Other: [4, 5, 6] }, "medium");
-    courseOf(s.db, "sd", { All: [1, 2, 3, 4, 5, 6] }, "medium");
-    setMinutes(s.db, sameMinutes(4.5));
-    addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "strong", putFirst: true, kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["Covered"], ticked: [], unticked: [] } } }, clock());
-    const deps = { db: s.db, studyDir: s.dir, clock: clock() };
-    const r1 = dayPlanFor(deps, TODAY);
-    assert.ok(r1.ready);
-    const firstPart = r1.plan.trace.filter((t) => t.part === "put_first").map((t) => t.noteId).sort();
-    assert.deepEqual(firstPart, ["cd-01", "cd-02", "cd-03"], "only the covered concepts are in the put-first part, not the whole subject");
-    assert.deepEqual(r1.plan.order.slice(0, 3).sort(), ["cd-01", "cd-02", "cd-03"], "and they are asked first");
-    assert.equal(r1.plan.putFirstMinutes, 2.25);
-    // Changing the scope makes a new plan (the plan's stamp sees it): the whole subject now.
-    updateGoal(s.db, readGoals(s.db)[0]!.id, { scopes: { cd: ALL_OF_IT } }, clock());
-    const r2 = dayPlanFor(deps, TODAY);
-    assert.ok(r2.ready);
-    assert.equal(r2.plan.trace.filter((t) => t.part === "put_first").length, 6);
   } finally {
     s.dispose();
   }
@@ -323,8 +271,8 @@ test("Ready today counts only the concepts the goal's scope covers", () => {
   try {
     courseOf(s.db, "cd", { One: [1, 2], Two: [3, 4, 5, 6] });
     setMinutes(s.db, sameMinutes(30));
-    addGoalCore(s.db, { name: "Whole", description: "", dueDate: "2027-01-10", level: "strong", putFirst: false, subjects: ["cd"] }, clock());
-    addGoalCore(s.db, { name: "Part", description: "", dueDate: "2027-01-10", level: "strong", putFirst: false, kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [] } } }, clock());
+    addGoalCore(s.db, { name: "Whole", description: "", dueDate: "2027-01-10", level: "strong", subjects: ["cd"] }, clock());
+    addGoalCore(s.db, { name: "Part", description: "", dueDate: "2027-01-10", level: "strong", kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [] } } }, clock());
     const lines = goalProgress(s.db, TODAY, clock());
     const counts = Object.fromEntries(lines.map((l) => [l.name, (l.dated?.ready ?? 0) + (l.dated?.needReviews ?? 0) + (l.dated?.notStarted ?? 0)]));
     assert.deepEqual(counts, { Whole: 6, Part: 2 });
@@ -375,73 +323,72 @@ test("Practice's upkeep targets and tiers follow the scope: an entry of a concep
 
 // ---- What the writers are told (PD-40, PD-41) -------------------------------------------------------------
 
-test("the writers are given each goal's kind, and what part of a subject it covers when only part", () => {
+test("a course's planner and writers follow what the user wants from that course, and are never told another course's words or an exam", () => {
   const s = tempStudy();
   try {
-    s.db.prepare("INSERT INTO learner (id, about_me, created_at) VALUES (1, 'me', '2026-11-01T00:00:00Z')").run();
-    courseOf(s.db, "cd", { Searching: [1, 2], Trees: [3] });
-    addGoalCore(s.db, { name: "Test 2", description: "", dueDate: "2026-12-20", level: "strong", putFirst: false, kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["Searching"], ticked: [], unticked: [key("cd", 2)] } } }, clock());
-    addGoalCore(s.db, { name: "Read for fun", description: "", dueDate: null, level: "strong", putFirst: false, subjects: ["cd"] }, clock());
-    const learner = learnerContext(s.db);
-    assert.deepEqual(learner?.goals.map((g) => g.kind), ["exam", "other"]);
-    const lines = goalLines(learner?.goals ?? [], TODAY);
-    assert.match(lines.join("\n"), /1\. Test 2 \(their date: 2026-12-20; kind: exam; covers only part of CD: the sections "Searching", without the concepts "cd-02"\)/);
-    assert.match(lines.join("\n"), /2\. Read for fun$/m, "an Other goal that covers all is written as it was");
-    assert.match(lessonLearner(s.db).goal, /^Test 2 \(by 2026-12-20; kind: exam; covers only part of CD: /);
-    assert.match(lessonLearner(s.db).goal, /\nRead for fun$/);
-  } finally {
-    s.dispose();
-  }
-});
-
-test("a planner of one course reads every goal, and the goals tied to that course are marked for it", () => {
-  const s = tempStudy();
-  try {
-    s.db.prepare("INSERT INTO learner (id, about_me, created_at) VALUES (1, 'me', '2026-11-01T00:00:00Z')").run();
+    s.db.prepare("INSERT INTO learner (id, about_me, style, toward, created_at) VALUES (1, 'A nurse.', 'Examples first.', 'A job in a lab', '2026-11-01T00:00:00Z')").run();
     courseOf(s.db, "cd", { Searching: [1] });
     courseOf(s.db, "la", { Vectors: [1] });
-    courseOf(s.db, "fr", { Verbs: [1] });
-    addGoalCore(s.db, { name: "Interviews", description: "Explain and apply it", dueDate: null, level: "strong", putFirst: false, kind: "interview", subjects: ["cd"] }, clock());
-    addGoalCore(s.db, { name: "Matrices", description: "", dueDate: "2027-01-11", level: "strong", putFirst: false, subjects: ["la", "cd"] }, clock());
-    const goals = learnerContext(s.db)?.goals ?? [];
-    assert.deepEqual(goals.map((g) => g.subjects), [["cd"], ["cd", "la"]]);
+    s.db.prepare("UPDATE subjects SET name = 'Vectors', purpose = 'Follow the proofs, never write one.' WHERE code = 'la'").run();
+    addGoalCore(s.db, { name: "Matrices test", description: "", dueDate: "2027-01-11", level: "strong", kind: "exam", subjects: ["la"] }, clock());
 
-    const forLa = goalLines(goalsForCourse(goals, "la"), TODAY);
-    assert.equal(forLa[1], "1. Interviews: Explain and apply it (kind: interview)", "a goal for another course is still read, unmarked");
-    assert.equal(forLa[2], "2. Matrices (for this course; their date: 2027-01-11)");
-    assert.match(forLa.at(-1) ?? "", /^The goals marked "for this course" are the ones the learner tied to this course: plan for them\./);
+    const subjects = learnerContext(s.db)?.subjects ?? [];
+    const la = wantsLines(subjects.find((x) => x.code === "la")!).join("\n");
+    assert.match(la, /in their own words:\nFollow the proofs, never write one\./);
+    assert.doesNotMatch(la, /Matrices test/, "an exam never changes how a course is built (the user, 2026-12-23)");
+    assert.doesNotMatch(wantsLines(subjects.find((x) => x.code === "cd")!).join("\n"), /Follow the proofs/);
+    assert.match(wantsLines({ ...subjects.find((x) => x.code === "la")!, inClass: true }).join("\n"), /taking this course in a class now/);
 
-    const forCd = goalLines(goalsForCourse(goals, "cd"), TODAY);
-    assert.deepEqual(forCd.slice(1, 3), ["1. Interviews: Explain and apply it (for this course; kind: interview)", "2. Matrices (for this course; their date: 2027-01-11)"]);
-    assert.ok(!forCd.some((l) => l.startsWith("The goals marked")), "every goal is tied to it, so there is nothing to tell apart");
-
-    const forFr = goalLines(goalsForCourse(goals, "fr"), TODAY);
-    assert.deepEqual(forFr, goalLines(goals.map((g) => ({ ...g, forThisCourse: false })), TODAY));
-    assert.ok(!forFr.some((l) => l.includes("for this course")), "a course with no goal tied to it reads them all as before");
+    const learner = lessonLearner(s.db, ["la"]);
+    assert.match(learner.goal, /Vectors: Follow the proofs, never write one\./);
+    assert.match(lessonLearner(s.db, ["la", "cd"]).goal, /Follow the proofs/, "a note two courses hold is written for both, and the one that has not said adds nothing");
+    assert.equal(lessonLearner(s.db, ["cd"]).goal, "");
+    const told = learnerLines(learner, "learner", "").join("\n");
+    assert.match(told, /A nurse\.[\s\S]*Examples first\./);
+    assert.match(told, /A job in a lab/);
+    assert.doesNotMatch(told, /Matrices test/);
   } finally {
     s.dispose();
   }
 });
 
-// ---- Saving what a goal covers --------------------------------------------------------------------------------
+test("a problem's writer is told what the user prepares for with that skill: each schedule not over that covers it, by its name, kind and words", async () => {
+  const rig = await practiceRig();
+  try {
+    const db = rig.f.study.db;
+    const add = (key: string): number => insertEntry(db, { kind: "skill", subject: "cd", section: "Basics", key, conceptKey: key, noteId: null, title: key, position: 1, recipe: RECIPE });
+    const [search, pointers] = [add("binary-search"), add("two-pointers")] as [number, number];
+    db.exec("DELETE FROM goal_subjects; DELETE FROM goals;");
+    // The writer reads the real day, so the days here are far from it.
+    const make = (name: string, over: Record<string, unknown>): number => addGoalCore(db, { name, description: "", dueDate: null, level: "strong", subjects: ["cd"], ...over } as never, () => new Date("2020-01-01T12:00:00Z"));
+    make("Test 2", { kind: "exam", description: "On paper, no code.", dueDate: "2999-01-01", scopes: { cd: { kind: "part", sections: ["Basics"], ticked: [], unticked: [] } } });
+    make("Know it by June", { kind: "other" });
+    make("Last year's test", { kind: "exam", dueDate: "2020-02-01" });
+    const entry = (id: number) => allEntries(db, true).find((e) => e.id === id)!;
+    assert.deepEqual(preparingWith(db, entry(search)), ["Test 2 (exam): On paper, no code.", "Know it by June"]);
+    assert.deepEqual(preparingWith(db, entry(pointers)), ["Know it by June"], "Test 2 does not cover it");
+  } finally {
+    rig.dispose();
+  }
+});
+
+// ---- Saving what it covers --------------------------------------------------------------------------------
 
 test("a goal's scope is checked against the plan and kept when its subjects change; a subject it stops serving takes its scope with it", () => {
   const s = tempStudy();
   try {
     courseOf(s.db, "cd", { One: [1, 2] });
     courseOf(s.db, "sd", { Two: [1] });
-    const bad = (scopes: Record<string, SubjectScope>, subjects = ["cd"]): void => void addGoalCore(s.db, { name: "x", description: "", dueDate: null, level: "good", putFirst: false, subjects, scopes }, clock());
+    const bad = (scopes: Record<string, SubjectScope>, subjects = ["cd"]): void => void addGoalCore(s.db, { name: "x", description: "", dueDate: null, level: "good", subjects, scopes }, clock());
     assert.throws(() => bad({ cd: { kind: "part", sections: ["Nope"], ticked: [], unticked: [] } }), /not in the course plan/);
     assert.throws(() => bad({ cd: { kind: "part", sections: [], ticked: ["nope"], unticked: [] } }), /not in the course plan/);
     assert.throws(() => bad({ sd: ALL_OF_IT }), /Tick the course first/);
-    const id = addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "good", putFirst: false, kind: "exam", subjects: ["cd", "sd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [key("cd", 2)] }, sd: { kind: "part", sections: [], ticked: [key("sd", 1)], unticked: [] } } }, clock());
+    const id = addGoalCore(s.db, { name: "Test", description: "", dueDate: "2026-12-20", level: "good", kind: "exam", subjects: ["cd", "sd"], scopes: { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [key("cd", 2)] }, sd: { kind: "part", sections: [], ticked: [key("sd", 1)], unticked: [] } } }, clock());
     updateGoal(s.db, id, { subjects: ["cd"] }, clock());
-    const page = goalsPage(s.db, TODAY);
-    assert.deepEqual(page.goals[0]?.scopes, { cd: { kind: "part", sections: ["One"], ticked: [], unticked: [key("cd", 2)] } }, "cd keeps its scope; sd's went with it");
+    assert.deepEqual([...(readGoals(s.db)[0]?.scopes ?? [])], [["cd", { kind: "part", sections: ["One"], ticked: [], unticked: [key("cd", 2)] }]], "cd keeps its scope; sd's went with it");
     assert.equal((s.db.prepare("SELECT COUNT(*) AS n FROM goal_scope_concepts WHERE subject_code = 'sd'").get() as { n: number }).n, 0);
     updateGoal(s.db, id, { subjects: ["cd", "sd"] }, clock());
-    assert.equal(goalsPage(s.db, TODAY).goals[0]?.scopes["sd"]?.kind, "all", "a subject ticked again starts as all of it");
-    assert.deepEqual(goalsPage(s.db, TODAY).courses.map((c) => [c.code, c.sections.map((x) => x.title)]), [["cd", ["One"]], ["sd", ["Two"]]], "the page gives each subject's sections for the picker");
+    assert.equal(readGoals(s.db)[0]?.scopes.get("sd")?.kind ?? "all", "all", "a subject ticked again starts as all of it");
     removeGoal(s.db, id);
     assert.equal((s.db.prepare("SELECT COUNT(*) AS n FROM goal_scope_sections").get() as { n: number }).n, 0);
   } finally {
@@ -449,12 +396,11 @@ test("a goal's scope is checked against the plan and kept when its subjects chan
   }
 });
 
-test("a goal's scope in a subject whose plan has no concept yet covers nothing it can name, and the page says the subject has no plan", () => {
+test("a goal's scope in a subject whose plan has no concept yet covers nothing it can name", () => {
   const s = tempStudy();
   try {
     addSubject(s.db, "cd");
     addGoal(s.db, { dueDate: "2027-01-10", subjects: ["cd"] });
-    assert.deepEqual(goalsPage(s.db, TODAY).courses, []);
     assert.deepEqual(courseSections(s.db, "cd"), []);
     assert.equal(goalCovers(readGoals(s.db)[0]!, "cd", null), true);
   } finally {
@@ -469,6 +415,7 @@ function describing(answer: (prompt: string) => Record<string, unknown>) {
   const s = tempStudy();
   s.db.prepare("INSERT INTO learner (id, about_me, created_at) VALUES (1, 'me', '2026-11-01T00:00:00Z')").run();
   courseOf(s.db, "cd", { "Chapters 9 to 14": [1, 2, 3], "IS-LM": [4], Money: [5, 6] });
+  s.db.exec("UPDATE plan_concepts SET depth = 'Apply'");
   // The model gives its answer, and gives it again once when the app's checks refuse it (the call layer's one rewrite).
   const model = fakeQuery(async (ctx) => {
     for (let attempt = 0; attempt < 2; attempt++) if (!(await ctx.callTool(answer(ctx.prompt))).isError) break;
@@ -476,7 +423,7 @@ function describing(answer: (prompt: string) => Record<string, unknown>) {
   });
   return { s, model };
 }
-const good = (over: Partial<ScopeReadAnswer> = {}): Record<string, unknown> => ({ summary: "Your test covers chapters 9 to 14 without the IS-LM model.", sections: ["Chapters 9 to 14"], concepts: [key("cd", 5)], leftOut: [key("cd", 2)], notInCourse: ["The bond market"], ...over });
+const good = (over: Partial<ScopeReadAnswer> = {}): Record<string, unknown> => ({ summary: "Your test covers chapters 9 to 14 without the IS-LM model.", onlyExplained: [], sections: ["Chapters 9 to 14"], concepts: [key("cd", 5)], leftOut: [key("cd", 2)], notInCourse: ["The bond market"], ...over });
 
 test("Describe it ticks sections and concepts of the plan from the user's words, saves nothing, and runs on Haiku 5.5 by default", async () => {
   const { s, model } = describing(() => good());
@@ -528,7 +475,7 @@ test("Describe it ticks only what the plan has: an unknown section or concept se
   try {
     const result = await describeScope({ db: never.s.db, clock: clock(), call: { query: never.model } }, { subject: "cd", text: "chapters 9 to 14", file: null });
     assert.equal(result.ok, false, "nothing is ticked from an answer the plan does not hold");
-    assert.match(result.ok ? "" : result.reason, /^Checking the course plan did not work out\./);
+    assert.match(result.ok ? "" : result.reason, /^Reading what it covers did not work out\./);
   } finally {
     never.s.dispose();
   }
@@ -536,7 +483,7 @@ test("Describe it ticks only what the plan has: an unknown section or concept se
 
 test("Describe it's checks: every ticked id must exist in the course plan, and each is in the right list", () => {
   const sections: ScopeSection[] = courseSectionsOf();
-  const answer = (over: Partial<ScopeReadAnswer>): ScopeReadAnswer => ({ summary: "A summary line.", sections: [], concepts: [], leftOut: [], notInCourse: [], ...over });
+  const answer = (over: Partial<ScopeReadAnswer>): ScopeReadAnswer => ({ summary: "A summary line.", sections: [], concepts: [], leftOut: [], onlyExplained: [], notInCourse: [], ...over });
   assert.deepEqual(scopeReadProblems(answer({ sections: ["Basics"], concepts: ["d"], leftOut: ["b"] }), sections), []);
   assert.match(scopeReadProblems(answer({ sections: ["Chapter 99"] }), sections)[0] ?? "", /not a section of this course plan/);
   assert.match(scopeReadProblems(answer({ concepts: ["zzz"] }), sections)[0] ?? "", /not a concept key/);
@@ -550,7 +497,7 @@ test("Describe it's checks: every ticked id must exist in the course plan, and e
 test("a copied title resolves to the plan's actual tick and never picks between look-alikes", () => {
   const [first, second] = courseSectionsOf();
   const sections = [{ ...first!, title: "The river’s ﬂow" }, second!];
-  const answer = { summary: "A topic sheet.", sections: ["The river's flow"], concepts: [], leftOut: [], notInCourse: [] };
+  const answer = { summary: "A topic sheet.", sections: ["The river's flow"], concepts: [], leftOut: [], onlyExplained: [], notInCourse: [] };
   assert.deepEqual(scopeReadProblems(answer, sections), []);
   assert.deepEqual(scopeOfAnswer(answer, sections).sections, ["The river’s ﬂow"]);
   const ambiguous = [...sections, { ...second!, title: "The river’s flow" }];
@@ -563,39 +510,21 @@ function courseSectionsOf(): ScopeSection[] {
 
 // ---- After the date (RD-55, PD-40) ----------------------------------------------------------------------
 
-const afterDate = (kind: AfterDateGoal["kind"]): AfterDateGoal => ({ id: 7, name: "Test 2", kind, dueDate: "2027-01-14", subjects: [{ code: "cd", name: "Coding", priority: "high" }] });
-const card = (kind: AfterDateGoal["kind"], props: Record<string, unknown> = {}): string =>
-  r.html(createElement(GoalDateCard, { goal: afterDate(kind), today: "2027-01-15", showTargets: false, actions: { finish: () => undefined, setDate: () => undefined, setPriority: () => undefined }, onClose: () => undefined, ...props }));
-const answersOf = (html: string): string[] => [...html.matchAll(/<button type="button" class="quiet"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1] as string);
-
-test("after the date every kind shows one line, 'Goal: Test 2 expired on 14 January 2027.', with Set new date, Retire goal and an X that keeps it with no date (the user, 2026-12-04)", () => {
-  for (const kind of ["exam", "interview", "other"] as const) {
-    const html = card(kind);
-    assert.match(html, /Goal: <b class="banner-name">Test 2<\/b> expired on (14 January 2027|January 14, 2027)\./);
-    assert.deepEqual(answersOf(html), ["Set new date", "Retire goal"]);
-    assert.match(html, /<button type="button" class="banner-close" aria-label="Keep it with no date" title="Keep it with no date">/);
-  }
-  // Set new date opens the date box, with no grey note under it.
-  const yes = card("exam", { startAt: { kind: "date" } });
-  assert.match(yes, /<input id="new-date-7" type="date" min="2027-01-15"/);
-  assert.doesNotMatch(yes, /The goal keeps what it covers/);
-});
-
-test("the goals that have passed their date reach Home's card with their kind, and the lift has stopped for each", () => {
+test("a schedule whose day has passed reaches Home's banner, and the lift has stopped", () => {
   const s = tempStudy();
   try {
     courseOf(s.db, "cd", { One: [1] });
-    const id = addGoalCore(s.db, { name: "Phone screens", description: "", dueDate: "2026-12-10", level: "strong", putFirst: false, kind: "interview", subjects: ["cd"] }, clock("2026-12-01"));
-    assert.deepEqual(goalsAfterDate(s.db, "2026-12-10"), []);
-    assert.deepEqual(goalsAfterDate(s.db, "2026-12-11").map((g) => [g.id, g.kind]), [[id, "interview"]]);
+    const id = addGoalCore(s.db, { name: "Phone screens", description: "", dueDate: "2026-12-10", level: "strong", kind: "interview", subjects: ["cd"] }, clock("2026-12-01"));
+    assert.deepEqual(passedSchedules(s.db, "2026-12-10"), []);
+    assert.deepEqual(passedSchedules(s.db, "2026-12-11").map((g) => g.goalId), [id]);
     const lift = (day: string): number | undefined => targetsOf(s.db, day).get("cd-01");
     assert.deepEqual([lift("2026-12-10"), lift("2026-12-11")], [0.9, 0.8], "the lift holds on the goal's day and stops the day after, whatever the answer");
     // A yes with a new date brings it back: the lift returns for the new date.
     updateGoal(s.db, id, { dueDate: "2027-01-20" }, clock("2026-12-11"));
-    assert.deepEqual(goalsAfterDate(s.db, "2026-12-11"), []);
+    assert.deepEqual(passedSchedules(s.db, "2026-12-11"), []);
     assert.equal(lift("2026-12-11"), 0.9);
     assert.equal(readGoals(s.db)[0]?.kind, "interview", "the kind stays");
-    // An Interview with no date shapes plans only: no raise (P-17), and the banner's X is the same goal with its date cleared.
+    // With no date nothing is raised in Review (P-17).
     updateGoal(s.db, id, { dueDate: null }, clock("2026-12-11"));
     assert.equal(lift("2026-12-11"), 0.8);
   } finally {
@@ -603,26 +532,3 @@ test("the goals that have passed their date reach Home's card with their kind, a
   }
 });
 
-// ---- The Goals page -----------------------------------------------------------------------------
-
-test("the Goals page shows each goal's kind, what it covers in each subject, and the tick boxes of a part scope", () => {
-  const s = tempStudy();
-  try {
-    courseOf(s.db, "cd", { Basics: [1, 2], Patterns: [3] });
-    addGoalCore(s.db, { name: "Test 2", description: "", dueDate: "2027-01-10", level: "strong", putFirst: false, kind: "exam", subjects: ["cd"], scopes: { cd: { kind: "part", sections: ["Basics"], ticked: [], unticked: [key("cd", 2)] } } }, clock());
-    addGoalCore(s.db, { name: "Certification", description: "", dueDate: null, level: "strong", putFirst: false, kind: "exam", subjects: ["cd"] }, clock());
-    const none = (): void => undefined;
-    const html = r.html(createElement(GoalsView, { page: goalsPage(s.db, TODAY), showTargets: false, actions: { addGoal: none, updateGoal: none, removeGoal: none, reorderGoals: none, finishGoal: none, bringBackGoal: none, setPriority: none, reorderSubjects: none, describe: () => Promise.resolve({ ok: false, reason: "" }) } }));
-    assert.match(html, /What kind of goal is this\?/);
-    assert.match(html, /<input type="radio" name="goal-\d+-kind" checked="" value="exam"\/>/, "Exam is chosen");
-    assert.match(html, /Home asks whether to set a new date or retire the goal\./, "the tip at the date says what Home asks after it");
-    assert.match(html, /CD: all of it, or only part\?/, "an Exam asks the question up front");
-    assert.match(html, /<input type="radio" name="goal-\d+-cd-scope" checked="" disabled=""\/>|<input type="radio" name="goal-\d+-cd-scope" checked=""/, "Only part of it is chosen");
-    assert.match(html, /1 of 3 concepts covered\./);
-    assert.match(html, /<input type="radio" name="goal-2-cd-scope" checked=""\/><span>All of it<\/span>/, "a goal with no part ticked covers all of it");
-    assert.match(html, /Describe it/);
-    assert.match(html, /<input id="goal-\d+-date" type="date"/, "an Exam's date is asked for");
-  } finally {
-    s.dispose();
-  }
-});

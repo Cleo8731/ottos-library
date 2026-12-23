@@ -282,7 +282,7 @@
 
 /* ---- The reading cue ---- */
 
-/* A saved source's number is a faint blue chip. [?] (the writer's own knowledge) and [calc] (worked out by code) are not
+/* A saved source's number is a faint blue chip. [writer] (the writer's own knowledge) and [calc] (worked out by code) are not
    saved sources, so they stay grey. */
 :root[data-theme="reading-room"] .cite-ref button:is([data-basis="beyond"], [data-basis="calc"]) {
   background: color-mix(in srgb, var(--ink-2) 11%, transparent);

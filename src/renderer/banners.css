@@ -1,0 +1,113 @@
+/* The banners that ask the user something or say that something went wrong: on Home, in the Library and on a course's pages. A banner is one
+   line, its words and then its answers. When the line is too short the answers drop under the words, still at the right. */
+
+.banners {
+  display: grid;
+  gap: var(--s2);
+  margin: 0 0 var(--s4);
+}
+
+/* Home shows several stacks (schedules, courses); they sit as one list. */
+.banners:has(+ .banners) {
+  margin-bottom: var(--s2);
+}
+
+/* A banner is coloured by its kind, so it never reads as one of the page's ordinary white boxes: blue when something waits on the user
+   (a course's yes page), red when a schedule's day has passed or something of a course went wrong (a plan that stopped, a note that
+   could not be written). */
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) var(--s2) var(--s2) var(--s3);
+  border: 1px solid var(--blue-edge);
+  border-radius: var(--r-control);
+  background: var(--blue-wash);
+}
+
+.banner:is(.is-expired, .is-trouble) {
+  border-color: var(--bad-edge);
+  background: var(--bad-wash);
+}
+
+/* The warning mark before the words of a banner for something that went wrong, on Home and on a course's page alike. */
+.banner-mark {
+  margin-right: var(--s1);
+  color: var(--bad);
+  vertical-align: -2px;
+}
+
+.banner p {
+  margin: 0;
+}
+
+.banner-question {
+  font-size: var(--fs-2);
+  font-weight: 500;
+}
+
+/* A course's banner (Home): the course's name, heavier than what waits and closed by a colon, in the line's own colour. */
+.banner-name {
+  font-weight: 700;
+}
+
+.banner-actions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+
+.banner .quiet {
+  min-height: 28px;
+  padding: 0 var(--s3);
+  font-size: var(--fs-1);
+}
+
+/* The X at a banner's end: a square icon button as tall as the banner's other buttons, with no box until hovered. */
+.banner-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.banner-close:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.banner-close:disabled {
+  cursor: not-allowed;
+}
+
+.banner-date label {
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+.banner-date input[type="date"] {
+  padding: 2px var(--s2);
+  font-size: var(--fs-1);
+}
+
+.banner .problem {
+  flex-basis: 100%;
+  color: var(--bad);
+  font-size: var(--fs-2);
+  font-weight: 600;
+}

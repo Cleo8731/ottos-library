@@ -10,7 +10,6 @@ import { ReviewCard } from "./ReviewCard.tsx";
 import "./home.css";
 
 interface Props {
-  onOpenGoals: () => void;
   onOpenPractice: (entryId?: number) => void;
   onOpenConversation: () => void;
   onStartLesson: (noteId: string, title: string, courseCode?: string) => void;
@@ -27,7 +26,7 @@ export function ExploreBox(): ReactElement {
 
 export function HomeGrid(props: Props): ReactElement {
   const boxes: Record<HomeBoxMode, ReactElement> = {
-    review: <ReviewCard onOpenGoals={props.onOpenGoals} />,
+    review: <ReviewCard />,
     practice: <PracticeHomeCard onOpenPractice={props.onOpenPractice} onOpenConversation={props.onOpenConversation} />,
     learn: <HomeLessons onStart={props.onStartLesson} />,
     explore: <ExploreBox />,

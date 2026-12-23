@@ -1,7 +1,7 @@
 // A plan the app's checks refuse twice is not thrown away (the user, 2026-11-27): when the planner's last answer has the plan's shape, code
 // repairs what it
 // can, the plan waits for the yes, and the yes page lists what was changed. Also here: a course
-// has no size range (a guard of 1,000 only), the planner's two-hour time limit, and the script
+// has no size range (a guard of 1,000 only), the planner's three-hour time limit, and the script
 // that saves a refused plan from the study record.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -14,6 +14,7 @@ import { MAX_CONCEPTS, conceptsOf, importedPlanOf, importedPlanSchema, planProbl
 import { devPlanSize, plannerPrompt, planSize } from "../src/core/librarian/planner.ts";
 import { recoverPlan } from "../src/core/librarian/recover.ts";
 import { RepairLog, repairPlan, repairedPlan } from "../src/core/librarian/repair.ts";
+import { CHANGES_TEACHING, toldRepairs, type RepairKind } from "../src/core/librarian/repair-kinds.ts";
 import { SIFTING_RULES } from "../src/core/librarian/sifting.ts";
 import { conceptRows, planRow, refineRows, updatePlan } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
@@ -74,16 +75,15 @@ test("a Taught course has no size range: the guard is 1,000, the prompt asks for
   assert.deepEqual(devPlanSize("3"), { min: 2, max: 3 });
   assert.equal(devPlanSize("0"), undefined);
   const input = {
-    learner: { aboutMe: "I know Python.", goals: [], subjects: [] },
+    learner: { aboutMe: "I know Python.", toward: "", subjects: [] },
     subject: { code: "cd", name: "Coding", mode: "taught" as const },
-    goals: [{ name: "Get ready for interviews", dueDate: "2026-12-24" }],
     index: [],
     size: planSize(),
   };
   const prompt = plannerPrompt(input);
   assert.match(prompt, /there is no fixed number of concepts/i);
   // A date, and how well the learner wants to know the subject, never make a course smaller; their words about what to cover shape it.
-  assert.match(prompt, /Plan every idea the course the learner described needs, whatever the goals' dates and however well or fast the learner wants to know it/);
+  assert.match(prompt, /Plan every idea the course the learner described needs, whatever dates they name and however well or fast the learner wants to know it/);
   assert.match(prompt, /a purpose, a field, a level, topics to include or leave out/);
   assert.doesNotMatch(prompt, /smaller course|near date/);
   assert.match(prompt, /drops what they do not want/);
@@ -91,8 +91,8 @@ test("a Taught course has no size range: the guard is 1,000, the prompt asks for
   assert.match(plannerPrompt({ ...input, size: devPlanSize("3")! }), /SMALL TEST RUN\. Plan between 2 and 3 concepts/);
 });
 
-test("the course planner may run for two hours", () => {
-  assert.equal(JOBS.course_planner.timeoutMs, 7_200_000);
+test("the course planner may run for three hours", () => {
+  assert.equal(JOBS.course_planner.timeoutMs, 10_800_000);
 });
 
 test("the sifting rules tell the planner nothing about how long the \"unsure\" list may be", () => {
@@ -275,7 +275,7 @@ test("an identical key and idea keep both passages, while a title shared with an
     assert.match(fixed.repairs.problems.join("\n"), /The plan listed "cache" twice, under the same key\. The app joined the two into one\./);
 
     const clean = repairedPlan(importedPlanOf(importedPlanSchema.parse(importedAnswer([{ title: "Caching", concepts: [concept("cache", "Cache")] }]))), ctx);
-    assert.deepEqual(clean?.repairs, { problems: [], fixed: [] });
+    assert.deepEqual(clean?.repairs, { problems: [], fixed: [], told: { problems: [], fixed: [] } });
   } finally {
     dispose();
   }
@@ -301,6 +301,121 @@ test("a reuse the planner left without saying what the course needs from the not
   }
 });
 
+/** A plan with one of every kind of repair that a plan alone can need, and what it is checked against. */
+function planOfEveryRepair(): { plan: CoursePlan; ctx: PlanCheckContext; dispose: () => void } {
+  const { ctx, dispose } = messyContext({ size: { min: 1, max: 3 }, taken: new Map([["metrics", "Metrics"]]), gaps: new Set(["yours-02"]) });
+  const plan = importedPlanOf(
+    importedPlanSchema.parse(
+      importedAnswer(
+        [
+          {
+            title: "Caching",
+            concepts: [
+              concept("cache", "Cache", { prerequisites: ["cache", "ghost"], kindOf: "nowhere" }),
+              concept("cache", "Cache"),
+              concept("cache", "Cache eviction"),
+              concept("ttl", "TTL", { existingNote: "sd-77", passages: [{ source: "yours-01", startsWith: "A cache keeps copies", about: "its page" }, { source: "web-04", startsWith: "Some web page text", about: "its page" }] }),
+            ],
+          },
+          { title: "Caching", concepts: [concept("hot-key", "Hot key", { kind: "pattern" }), concept("lonely", "Lonely idea", { passages: [] })] },
+          {
+            title: "Balancing",
+            concepts: [
+              concept("metrics", "Metrics"),
+              concept("hashing", "Hashing", { existingNote: "sd-90", passages: [] }),
+              concept("ring", "Hash ring", { splitFrom: "sd-99", prerequisites: ["cache", "cache"] }),
+              concept("a-loop", "Loop one", { prerequisites: ["b-loop"] }),
+              concept("b-loop", "Loop two", { prerequisites: ["a-loop"] }),
+              concept("a-kind", "Kind one", { kindOf: "b-kind" }),
+              concept("b-kind", "Kind two", { kindOf: "a-kind" }),
+              concept("early", "Early idea", { prerequisites: ["late"] }),
+              concept("late", "Late idea"),
+            ],
+          },
+          { title: "Caching", concepts: [concept("warm-up", "Cache warm-up")] },
+        ],
+        {
+          forwardLinks: [
+            { earlier: "early", later: "late", detail: "the detail that the late idea explains" },
+            { earlier: "cache", later: "missing", detail: "a link to nothing" },
+          ],
+          padding: [{ source: "web-04", startsWith: "Buy the full course", about: "course promotion" }],
+          unsure: [
+            { key: "story", source: "yours-01", startsWith: "A cache keeps copies", summary: "A story about a cache that failed.", reason: "It may show why a cache needs eviction.", concept: "ttl" },
+            { key: "story", source: "yours-01", startsWith: "When the cache is full", summary: "A story about a cache that was full.", reason: "It may show why a cache needs eviction.", concept: "ttl" },
+            { key: "advert", source: "web-04", startsWith: "Buy the full course", summary: "A page that sells a course.", reason: "It may teach something at its end.", concept: "ttl" },
+            { key: "joke", source: "yours-02", startsWith: "A load balancer spreads", summary: "A joke about two servers.", reason: "It may show what a server does.", concept: "gone-concept" },
+          ],
+        },
+      ),
+    ),
+  );
+  const [addition] = conceptsOf(importedPlanOf(importedPlanSchema.parse(importedAnswer([{ title: "More", concepts: [concept("queue", "Message queue")] }]))));
+  plan.additions = [{ ...addition!, reason: "Your pages use a queue and never teach it." }];
+  const passage = { source: "yours-02", startsWith: "A load balancer spreads", about: "what it measures" };
+  plan.improves = [
+    { concept: "metrics", passages: [passage], adds: "It shows what a load balancer measures." },
+    { concept: "metrics", passages: [passage], adds: "It names the numbers that matter." },
+    { concept: "nobody", passages: [passage], adds: "It adds to an idea the course does not have." },
+  ];
+  return { plan, ctx, dispose };
+}
+
+/** The repairs only a refine can need (refine.ts). */
+const REFINE_ALONE: readonly RepairKind[] = ["title_of_the_plan", "put_back_ignored"];
+
+test("the user is told of the five kinds of repair that change what is taught or its order, and of no other", () => {
+  const { plan, ctx, dispose } = planOfEveryRepair();
+  try {
+    const log = new RepairLog();
+    const fixed = repairedPlan(plan, ctx, log);
+    assert.ok(fixed !== null);
+    const kinds = Object.keys(CHANGES_TEACHING) as RepairKind[];
+    assert.deepEqual([...new Set(log.made.map((r) => r.kind))].sort(), kinds.filter((k) => !REFINE_ALONE.includes(k)).sort(), "every kind on the list is one the app makes");
+    assert.deepEqual(kinds.filter((k) => CHANGES_TEACHING[k]), ["concept_to_additions", "study_first_unknown", "study_first_loop", "unsure_not_a_file", "unsure_not_a_concept"]);
+
+    const told = fixed.repairs.told;
+    assert.deepEqual([...(told?.problems ?? [])].sort(), [
+      '"Cache" listed "ghost" under Study first, but nothing in the plan or your Library has that name. The app removed it.',
+      '"Lonely idea" named no passage of your pages. The app moved it to the recommended additions, where you can tick it to have it written from web research.',
+      'The "Not sure: teach these?" passage "A joke about two servers." named "gone-concept", which is not a concept of this plan. The app removed it.',
+      'The "Not sure: teach these?" passage "A page that sells a course." named a source that is not one of your files. The app removed it.',
+      'The Study first links formed a loop (Loop one -> Loop two -> Loop one). The app removed "Loop one" from the Study first list of "Loop two".',
+    ].sort());
+    assert.deepEqual([...(told?.fixed ?? [])].sort(), ["b-loop", "cache", "lonely"]);
+    assert.ok(fixed.repairs.problems.length > 20, "the saved plan keeps the whole list");
+    // A plan saved before a repair had a kind is told by its words, and comes to the same.
+    const titles = new Map([...conceptsOf(fixed.plan), ...(fixed.plan.additions ?? [])].map((c) => [c.key, c.title]));
+    const saved = toldRepairs({ problems: fixed.repairs.problems, fixed: fixed.repairs.fixed }, (key) => titles.get(key));
+    assert.deepEqual(saved.problems, told?.problems);
+    for (const key of told?.fixed ?? []) assert.ok(saved.fixed.includes(key), key);
+  } finally {
+    dispose();
+  }
+});
+
+test("a plan with only the app's own corrections has no repairs to show and marks no concept, and the saved plan keeps them", async () => {
+  // Passes but for a passage that was never saved and a pattern with no key insight.
+  const own = (): CoursePlan => {
+    const plan = badTaughtPlan();
+    plan.sections[1]!.concepts[0]!.prerequisites = ["binary-search"];
+    return plan;
+  };
+  const f = await fixture({ plan: () => own() });
+  try {
+    firstRun(f, { cd: "taught" });
+    f.librarian.start();
+    await f.librarian.idle();
+    const view = course(f, "cd");
+    assert.equal(view.stage, "ready");
+    assert.equal(view.repairs, null);
+    assert.ok(view.sections.flatMap((s) => s.concepts).every((c) => !c.fixed));
+    assert.equal(planRow(f.study.db, "cd")?.repairs?.problems.length, 2);
+  } finally {
+    f.dispose();
+  }
+});
+
 test("a plan that code cannot make pass its checks is not repaired", () => {
   const { ctx, dispose } = messyContext({ existing: new Map([["not an id", "Broken note"]]) });
   try {
@@ -322,7 +437,7 @@ function badTaughtPlan(): CoursePlan {
   return plan;
 }
 
-test("a Taught plan refused twice is shown for the yes with its problems listed and its changed concepts marked, from one call, and the notes are then written", async () => {
+test("a Taught plan refused twice is shown for the yes with the repair that changes its order listed and its concept marked, from one call, and the notes are then written", async () => {
   const f = await fixture({ plan: () => badTaughtPlan(), note: notesFrom });
   try {
     firstRun(f, { cd: "taught" });
@@ -336,12 +451,13 @@ test("a Taught plan refused twice is shown for the yes with its problems listed 
     const view = course(f, "cd");
     assert.equal(view.stage, "ready");
     assert.equal(view.note, null);
-    assert.equal(view.repairs?.length, 3);
-    assert.match(view.repairs?.join("\n") ?? "", /"Two pointers" listed "ghost" under Study first/);
-    assert.match(view.repairs?.join("\n") ?? "", /"Hash map" named a passage of "web-77", which was never saved/);
-    assert.match(view.repairs?.join("\n") ?? "", /"Binary search" was marked as a pattern but has no key insight/);
+    assert.equal(view.repairs?.length, 1);
+    assert.match(view.repairs?.[0] ?? "", /"Two pointers" listed "ghost" under Study first/);
+    const made = planRow(f.study.db, "cd")?.repairs?.problems.join("\n") ?? "";
+    assert.match(made, /"Hash map" named a passage of "web-77", which was never saved/);
+    assert.match(made, /"Binary search" was marked as a pattern but has no key insight/);
     const concepts = view.sections.flatMap((s) => s.concepts);
-    assert.deepEqual(concepts.map((c) => [c.key, c.fixed]), [["hash-map", true], ["binary-search", true], ["two-pointers", true]]);
+    assert.deepEqual(concepts.map((c) => [c.key, c.fixed]), [["hash-map", false], ["binary-search", false], ["two-pointers", true]]);
     assert.equal(planRow(f.study.db, "cd")?.callId, calls[0]?.id, "the plan names the call it came from");
 
     // The yes and the writing work as for any plan.
@@ -371,7 +487,7 @@ test("a plan that passed its checks has no repairs, and planning it again clears
   }
 });
 
-test("an imported plan with more concepts than the guard is kept whole, with one line saying so", async () => {
+test("an imported plan with more concepts than the guard is kept whole, and the page says nothing of it", async () => {
   // The fixture's development size allows 3 concepts; this plan has 4, and is refused twice for it.
   const four = importedAnswer([{ title: "Caching", concepts: [concept("c1", "One"), concept("c2", "Two"), concept("c3", "Three"), concept("c4", "Four")] }]);
   const f = await fixture({ imported: () => four });
@@ -383,7 +499,8 @@ test("an imported plan with more concepts than the guard is kept whole, with one
     assert.deepEqual(f.calls, ["imported:sd"]);
     const view = course(f, "sd");
     assert.equal(view.stage, "ready");
-    assert.deepEqual(view.repairs, ["The plan has 4 concepts, more than the 3 the app's check allows. The app kept all of them: nothing was dropped."]);
+    assert.equal(view.repairs, null);
+    assert.deepEqual(planRow(f.study.db, "sd")?.repairs?.problems, ["The plan has 4 concepts, more than the 3 the app's check allows. The app kept all of them: nothing was dropped."]);
     assert.equal(view.sections.flatMap((s) => s.concepts).length, 4);
     assert.ok(view.sections.flatMap((s) => s.concepts).every((c) => !c.fixed), "a count line marks no concept");
   } finally {
@@ -442,6 +559,7 @@ test("a plan for pages added later that the checks refuse twice is repaired and 
     await f.librarian.idle();
     await takeFile(f.sources, "sd", "load-balancing.md", enc(BALANCING));
     f.librarian.pagesAdded("sd");
+    f.librarian.planFiles("sd", "more");
     f.librarian.approve("sd");
     await f.librarian.idle();
 
@@ -455,7 +573,7 @@ test("a plan for pages added later that the checks refuse twice is repaired and 
   }
 });
 
-test("a refused refine keeps both keys and the earlier title warning without reporting a matching pair", async () => {
+test("a refused refine keeps both keys, and shows only the repair that changes the order", async () => {
   const refined = (): Json => {
     const answer = structuredClone(planFor()) as unknown as Json & { sections: { concepts: Json[] }[] };
     delete answer["references"];
@@ -477,15 +595,17 @@ test("a refused refine keeps both keys and the earlier title warning without rep
     const view = course(f, "cd");
     assert.equal(view.stage, "ready");
     assert.deepEqual(view.sections.flatMap((s) => s.concepts.map((c) => c.key)), ["hash-map", "binary-search", "hash-table", "two-pointers"]);
-    assert.match(view.repairs?.join("\n") ?? "", /"hash MAP" has the title of an earlier concept/);
-    assert.doesNotMatch(view.repairs?.join("\n") ?? "", /matching title or main term/);
+    assert.equal(view.repairs?.length, 1);
+    assert.match(view.repairs?.[0] ?? "", /"Two pointers" listed "ghost" under Study first/);
+    const made = planRow(f.study.db, "cd")?.repairs?.problems.join("\n") ?? "";
+    assert.match(made, /"hash MAP" has the title of an earlier concept/);
+    assert.match(made, /asked to put back a concept you had not dropped/);
+    assert.doesNotMatch(made, /matching title or main term/);
     assert.equal(view.sections[0]?.concepts[0]?.fixed, false);
     assert.throws(() => f.librarian.approve("cd"), /Hash map.*hash MAP/);
     f.librarian.setDropped("cd", "hash-table", true);
     f.librarian.approve("cd");
     await f.librarian.idle();
-    assert.match(view.repairs?.join("\n") ?? "", /"Two pointers" listed "ghost" under Study first/);
-    assert.match(view.repairs?.join("\n") ?? "", /asked to put back a concept you had not dropped/);
     assert.equal(view.sections[1]?.concepts[0]?.fixed, true);
     assert.equal(view.refined?.summary, "You asked for more on hashing, so the plan was extended.");
   } finally {

@@ -106,9 +106,8 @@ test("a plan for later concepts is told the course's sections and chapters, and 
   assert.deepEqual(soFarConceptLines({ concepts: soFar.concepts.slice(0, 1), leftOut: [] }), ["- cache: Cache. A cache keeps recent answers close."], "a course whose sections are not known lists its concepts plainly");
 
   const prompt = importedPrompt({
-    learner: { aboutMe: "I know Python.", goals: [], subjects: [] },
+    learner: { aboutMe: "I know Python.", toward: "", subjects: [] },
     subject: { code: "sd", name: "System design", mode: "course" },
-    goals: [],
     index: [],
     pages: [],
     size: { min: 0, max: 1000 },
@@ -271,6 +270,7 @@ test("a course keeps its chapters from the plan to the yes page and to its secti
 
     await takeFile(f.sources, "sd", "load-balancing.md", enc(BALANCING));
     f.librarian.pagesAdded("sd");
+    f.librarian.planFiles("sd", "more");
     await f.librarian.idle();
     assert.ok(morePrompt.includes('Section "Caching", in the chapter "Storage":\n- cache: Cache.'), "the later plan is told the course's sections and chapters");
     const more = moreRows(f.study.db, "sd").at(-1);

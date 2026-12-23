@@ -71,7 +71,7 @@ export function DropList({ subject, items: dropped, subjectNames, dragging = fal
   const items = listed(dropped, subject, scoped, saved);
   const kept = saved ?? [];
   const matches = copiesOf(dropped, subject);
-  const clearFinished = (): void => void window.otto.clearInboxFinished();
+  const clearFinished = (): void => void window.otto.clearInboxFinished(subject);
   const mixed = new Set(items.map((i) => i.subject)).size > 1;
   const finished = items.some((i) => i.state.kind === "taken" || i.state.kind === "refused" || i.state.kind === "unpacked");
   const total = items.length + kept.length;
@@ -91,7 +91,7 @@ export function DropList({ subject, items: dropped, subjectNames, dragging = fal
       </ul>
       {finished && (
         <button type="button" className="quiet small clear-finished" onClick={clearFinished}>
-          {dropped.some((i) => i.subject !== subject && !isUnfinished(i.state)) ? "Clear finished for all courses" : "Clear finished"}
+          Clear finished
         </button>
       )}
     </>

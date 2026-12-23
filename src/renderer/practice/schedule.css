@@ -403,6 +403,33 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The narrowest (the smallest window at the size Large): the card's own margins and gaps give way, so a goal's name keeps its room, and
+   the first card's dots stand under its words, clear of the lower of its two buttons. */
+@container (max-width: 330px) {
+  .sched-card {
+    padding-inline: var(--s2);
+  }
+
+  .sched-card-all {
+    gap: var(--s3);
+  }
+
+  .sched-card-top {
+    gap: var(--s2);
+  }
+
+  .sched-dots {
+    left: 3px;
+    transform: none;
+  }
+}
+
+@container practice-page (width < 700px) {
+  .sched-deck-row {
+    gap: 0;
+  }
+}
+
 /* Its lower line: "Today", the bar, and the figure at the bar's end, in a fixed width so the bar does not move as the figure changes. */
 .sched-card-today {
   display: grid;
@@ -541,12 +568,6 @@
 
 .practice-row.is-next .practice-row-line:has(.practice-row-open:is(:hover, :focus-visible):not(:disabled)) {
   border-color: var(--sched);
-}
-
-.schedule-next-label {
-  color: var(--sched);
-  font-size: var(--fs-1);
-  font-weight: 600;
 }
 
 /* The unfilled rungs to climb on this step pulse slowly in the schedule's blue; the filled ones stay in the page's colour. Under reduced
@@ -693,71 +714,8 @@
   font: 400 var(--fs-4) / 1.55 var(--serif);
 }
 
-.schedule-levels {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.schedule-levels legend {
-  margin-bottom: var(--s2);
-  padding: 0;
-  font-size: var(--fs-2);
-  font-weight: 600;
-}
-
-.schedule-level-choice,
-.schedule-goal-choice {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--s2);
-}
-
-/* The three levels (and the goals to pick from) are answers to one question, set out like the Goals page's levels. */
-.schedule-level {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  align-items: start;
-  gap: var(--s2);
-  padding: 10px 12px;
-  border: 1px solid var(--hair-strong);
-  border-radius: var(--r-control);
-  background: var(--well);
-  cursor: pointer;
-}
-
-.schedule-level:hover {
-  border-color: var(--blue-edge);
-}
-
-.schedule-level:has(input:focus-visible) {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.schedule-level.chosen {
-  border-color: var(--blue-edge);
-  background: var(--blue-wash);
-}
-
-.schedule-level input {
-  margin: 4px 0 0;
-}
-
-.schedule-level b,
-.schedule-level .muted,
 .schedule-level-minutes {
   display: block;
-}
-
-.schedule-level .muted {
-  margin-top: 2px;
-  font-size: var(--fs-1);
-  line-height: 1.4;
-}
-
-.schedule-level-minutes {
   margin-top: 2px;
   color: var(--sched);
   font-size: var(--fs-2);
@@ -811,6 +769,182 @@
 .schedule-left-out {
   color: var(--ink-soft);
   font-size: var(--fs-2);
+}
+
+/* ---- The form: what the schedule is for ---- */
+
+.schedule-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: end;
+  gap: var(--s3) var(--s4);
+}
+
+.schedule-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.schedule-field > label,
+.schedule-field > .with-tip label,
+.schedule-sheet label {
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+.schedule-field textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.schedule-courses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s5);
+}
+
+.schedule-sheet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-top: var(--s2) !important;
+}
+
+.schedule-sheet select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* In a narrow page the date goes under the name. */
+@container practice-page (width < 640px) {
+  .schedule-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .schedule-date input {
+    align-self: flex-start;
+  }
+}
+
+/* ---- The skills a schedule covers ---- */
+
+.schedule-skills {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.schedule-missing {
+  margin: 0;
+}
+
+.schedule-read {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.skill-ticks {
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--well);
+  /* The solid heads that stay in view follow the box's round corners. */
+  overflow: clip;
+}
+
+.skill-ticks ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The course's own row: the head of the list, which stays in view over its sections. */
+.skill-ticks-head,
+.skill-chapter-head,
+.skill-section-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px var(--s3) 4px 10px;
+}
+
+.skill-ticks-head {
+  position: sticky;
+  top: calc(-1 * var(--s6));
+  z-index: 2;
+  border-bottom: 1px solid var(--hair-strong);
+  background: linear-gradient(var(--sunk), var(--sunk)), var(--pop);
+}
+
+.skill-section-head {
+  padding-left: 4px;
+}
+
+.skill-section,
+.skill-chapter {
+  border-bottom: 1px solid var(--hair);
+}
+
+.skill-section:last-child,
+.skill-chapter:last-child {
+  border-bottom: 0;
+}
+
+.skill-chapter-head {
+  border-bottom: 1px solid var(--hair);
+}
+
+/* The sections of a chapter stand inside it, each chevron under the chapter's name. */
+.skill-chapter > ul {
+  padding-left: 24px;
+}
+
+/* The first line of a name is as tall as the row's button, so its box and its count stand level with the button when the name wraps. */
+:is(.skill-ticks-head, .skill-chapter-head, .skill-section-head) .tick-row {
+  flex: 1 1 auto;
+  padding-block: calc((28px - 1lh) / 2);
+  font-weight: 600;
+}
+
+:is(.skill-ticks-head, .skill-chapter-head) .tick-row {
+  font-weight: 700;
+}
+
+.skill-count {
+  flex: none;
+  color: var(--ink-2);
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+  line-height: 28px;
+}
+
+.skill-open {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-small);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.skill-open:hover {
+  background: var(--blue-wash);
+  color: var(--ink);
+}
+
+.skill-ticks .skill-rows {
+  display: grid;
+  gap: 2px;
+  padding: 0 var(--s3) var(--s2) calc(34px + var(--s4));
 }
 
 /* ---- Day by day ---- */
@@ -917,11 +1051,12 @@
 }
 
 .schedule-topic-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2);
   font-weight: 600;
+}
+
+/* The marks stand on the name's line, as on a card. */
+.schedule-topic > .card-marks {
+  align-self: flex-start;
 }
 
 .schedule-topic[data-done="true"] .schedule-topic-name {

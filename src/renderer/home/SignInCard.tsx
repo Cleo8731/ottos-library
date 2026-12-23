@@ -4,7 +4,7 @@
 // Claude model (providers/Providers.tsx, ProviderAsksView).
 import type { ReactElement } from "react";
 import { signInNeedsYou, type SignInView } from "../../shared/sign-in.ts";
-import "../goals/goals.css";
+import "../banners.css";
 
 const NOT_SIGNED_IN = "Claude isn't signed in.";
 
@@ -18,9 +18,9 @@ export function SignInCardView({ view, controls, waits = WAITS_ON_HOME }: { view
   // not run) stands in their place.
   const why = view.status === "signed_out" && view.reason !== null && view.reason !== NOT_SIGNED_IN ? view.reason : NOT_SIGNED_IN;
   return (
-    <div className="goal-banners">
-      <section className="goal-banner sign-in-banner" aria-label="Claude is not signed in">
-        <p className="goal-banner-question">
+    <div className="banners">
+      <section className="banner sign-in-banner" aria-label="Claude is not signed in">
+        <p className="banner-question">
           {why} {waits}
         </p>
         {controls}

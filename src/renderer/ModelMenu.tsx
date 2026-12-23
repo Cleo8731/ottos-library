@@ -3,14 +3,21 @@
 // setting as the job's row in Settings > LLM, and a change applies from the job's next call. A press outside the panel, or Escape,
 // closes it.
 import { ChevronDown } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { EFFORT_LABEL, PROVIDER_LABEL, PROVIDERS, providerOfModel, TOOL_LABEL, type EffortLevel, type ToolInfo, type ToolProvider, type ToolState } from "../shared/settings.ts";
 import { ICON } from "./icons.tsx";
+import { ToolLink } from "./ToolLink.tsx";
 import { effortAfterModelChange, effortsFor, labelOfModel, saveJobModel, takeModelSettings, useModelSettings } from "./model-settings.ts";
 
 /** Why a model of a tool cannot run now, when the tool has said so. */
-function toolDown(tool: ToolProvider, state: ToolState): string | undefined {
-  if (state === "not_installed") return `${TOOL_LABEL[tool]} is not installed on this computer, so this model cannot run until it is.`;
+function toolDown(tool: ToolProvider, state: ToolState): ReactNode {
+  if (state === "not_installed") {
+    return (
+      <>
+        <ToolLink tool={tool} /> is not installed on this computer, so this model cannot run until it is.
+      </>
+    );
+  }
   if (state === "signed_out") return `${TOOL_LABEL[tool]} is not signed in, so this model cannot run. Settings > LLM says how to sign in.`;
   return undefined;
 }

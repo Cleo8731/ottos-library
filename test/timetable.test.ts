@@ -1,20 +1,20 @@
 // A course's timetable (milestone 5b, step 6): it is read from the course's files of course facts once the plan has its yes, no
-// date of a file is used before the user says the files are their own class's, an exam becomes a goal or is linked to one (never
+// date of a file is used before the user says the files are their own class's, an exam becomes a practice schedule or is linked to one (never
 // a second one), and what the user did stays through a later read. In a course learned in class a topic's notes start once the
 // class has covered the topic; "Start now" and "Covered through here" say where the class really is. Every model call is a fake.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { classWaits, startClassNotes } from "../src/core/librarian/in-class.ts";
+import { classWaits, startClassNotes, startedEarly } from "../src/core/librarian/in-class.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import { setMaterial } from "../src/core/materials/uses.ts";
-import { addGoal, removeGoal, updateGoal } from "../src/core/review/goals.ts";
+import { addGoal, finishGoal, removeGoal, updateGoal } from "../src/core/review/goals.ts";
 import { readGoals } from "../src/core/review/inputs.ts";
 import { studyDayOf } from "../src/core/study-day.ts";
 import { shiftForMark, type PacedTopic } from "../src/core/timetable/pace.ts";
 import { timetableReadProblems, type TimetableReadAnswer } from "../src/core/timetable/read.ts";
 import { entriesOf, timetableOf } from "../src/core/timetable/store.ts";
-import { examGoalName, Timetables } from "../src/core/timetable/timetables.ts";
+import { examScheduleName, Timetables } from "../src/core/timetable/timetables.ts";
 import { timetableNeeds, timetableView } from "../src/core/timetable/view.ts";
 import { addDays, type TimetableView } from "../src/shared/timetable.ts";
 import { fakeQuery, resultError, resultOk, type FakeQuery, type ScriptContext } from "./helpers/fake-query.ts";
@@ -85,7 +85,16 @@ async function rig(first?: (syllabus: string, today: string) => TimetableReadAns
     return [resultOk()];
   });
   const started: string[] = [];
-  const timetables = new Timetables({ db: f.study.db, sources: f.sources, clock: () => f.now.value, call: { query: reader, tempRoot: f.study.dir }, onConceptsStarted: (ids) => void started.push(...ids) });
+  const timetables = new Timetables({ db: f.study.db, sources: f.sources, clock: () => f.now.value, call: { query: reader, tempRoot: f.study.dir }, onConceptsStarted: (ids) => void started.push(...ids),
+    // The app hands this to Practice, which also reads and plans; here only what the user prepares for is saved.
+    makeSchedule: (fields, scopes) => {
+      try {
+        return { ok: true, goalId: addGoal(f.study.db, { ...fields, scopes }, () => f.now.value) };
+      } catch (e) {
+        return { ok: false, reason: (e as Error).message };
+      }
+    },
+  });
   return {
     f,
     timetables,
@@ -140,7 +149,7 @@ test("the timetable is read in one call once the plan is confirmed, and no date 
     const before = r.view();
     assert.deepEqual([before.askOwn, before.own, before.reading, before.failure], [true, null, false, null]);
     assert.deepEqual(before.topics.map((t) => [t.title, t.date, t.file]), [["Hash maps", addDays(r.today, -7), "syllabus.md"], ["Binary search", r.today, "syllabus.md"], ["Two pointers", null, "syllabus.md"]]);
-    assert.deepEqual(before.exams.map((e) => [e.title, e.state, e.goalCovers]), [["Midterm", "ask", "Basics"], ["Final exam", "ask", "The whole course"]]);
+    assert.deepEqual(before.exams.map((e) => [e.title, e.state, e.wouldCover]), [["Midterm", "ask", "Basics"], ["Final exam", "later", "The whole course"]], "one exam is asked about at a time");
     // An exam is asked about only once the timetable itself is confirmed.
     assert.deepEqual(needs(r), { confirm: true, exams: 0, dates: 0, failure: null });
     assert.deepEqual(coursesView(r.f.study.db, r.f.sources).subjects.find((s) => s.code === "cd")?.timetable, needs(r));
@@ -150,7 +159,7 @@ test("the timetable is read in one call once the plan is confirmed, and no date 
     const no = r.view();
     assert.deepEqual(no.topics.map((t) => t.date), [null, null, null]);
     assert.deepEqual(no.exams.map((e) => [e.date, e.when]), [[null, "14 December"], [null, "Exam week"]]);
-    assert.deepEqual(needs(r), { confirm: false, exams: 2, dates: 0, failure: null });
+    assert.deepEqual(needs(r), { confirm: false, exams: 1, dates: 0, failure: null });
 
     // "Yes": the dates are used; a file that numbers a week without a day asks which day week 1 starts.
     r.timetables.answerOwn("cd", true);
@@ -165,7 +174,7 @@ test("the timetable is read in one call once the plan is confirmed, and no date 
       ["Binary search", r.today, addDays(r.today, 4), false],
       ["Two pointers", addDays(r.today, 7), null, true],
     ]);
-    assert.deepEqual(needs(r), { confirm: false, exams: 2, dates: 0, failure: null });
+    assert.deepEqual(needs(r), { confirm: false, exams: 1, dates: 0, failure: null });
   } finally {
     r.f.dispose();
   }
@@ -254,42 +263,42 @@ test("the reader's answer is checked against the files, the plan and the timetab
   assert.deepEqual(timetableReadProblems({ topics: [topic("yours-01", "Hash maps", { date: "2026-12-01", concepts: ["hash-map"], sameAs: 4 })], exams: [exam("yours-01", "Midterm", { coverage: "part", sections: ["Basics"] })] }, input), []);
 });
 
-test("an exam becomes a goal with its day and what it covers, or is linked to a goal the user has, never a second one", async () => {
+test("an exam becomes a practice schedule with its day and what it covers, or is linked to one the user has, never a second one", async () => {
   const r = await readRig();
   try {
     r.timetables.setWeekOne("cd", addDays(r.today, -7));
     const before = goalsOf(r).length;
     const midterm = examOf(r, "Midterm");
-    assert.deepEqual(r.timetables.answerExam("cd", midterm.id, { kind: "make" }), { ok: true });
+    assert.deepEqual(r.timetables.answerExam("cd", midterm.id, { kind: "make" }), { ok: true, scheduleId: goalsOf(r).at(-1)?.id });
     const made = goalsOf(r).find((g) => g.name === "Coding Midterm")!;
-    assert.deepEqual([made.dueDate, made.kind, made.level, made.putFirst, made.description], [addDays(r.today, 20), "exam", "strong", false, "The Basics"]);
-    assert.deepEqual([...(made.partOf.get("cd") ?? [])].sort(), ["binary-search", "hash-map"], "the goal covers what the file says the exam covers");
-    assert.deepEqual([examOf(r, "Midterm").state, examOf(r, "Midterm").goal?.name], ["goal", "Coding Midterm"]);
-    assert.equal(needs(r).exams, 1);
+    assert.deepEqual([made.dueDate, made.kind, made.level, made.description], [addDays(r.today, 20), "exam", "strong", "The Basics"]);
+    assert.deepEqual([...(made.partOf.get("cd") ?? [])].sort(), ["binary-search", "hash-map"], "the schedule covers what the file says the exam covers");
+    assert.deepEqual([examOf(r, "Midterm").state, examOf(r, "Midterm").schedule?.name], ["schedule", "Coding Midterm"]);
+    assert.deepEqual([examOf(r, "Final exam").state, needs(r).exams], ["later", 0], "the final is asked about only once the midterm is over");
 
-    // The final names no day and nothing it covers: its goal is undated and covers the whole course.
-    const own = addGoal(r.f.study.db, { name: "Pass the course", description: "", dueDate: addDays(r.today, 40), level: "strong", putFirst: false, kind: "exam", subjects: ["cd"], scopes: {} }, () => r.f.now.value);
-    assert.deepEqual(r.view().goals.map((g) => g.id).includes(own), true);
-    assert.equal(r.view().goals.some((g) => g.id === made.id), false, "a goal linked to an exam is not offered to another");
+    // The user need not wait: a later exam can be given a schedule from its own row.
+    const own = addGoal(r.f.study.db, { name: "Pass the course", description: "", dueDate: addDays(r.today, 40), level: "strong", kind: "exam", subjects: ["cd"], scopes: {} }, () => r.f.now.value);
+    assert.deepEqual(r.view().schedules.map((g) => g.id).includes(own), true);
+    assert.equal(r.view().schedules.some((g) => g.id === made.id), false, "a schedule linked to an exam is not offered to another");
     const final = examOf(r, "Final exam");
-    assert.deepEqual(r.timetables.answerExam("cd", final.id, { kind: "link", goalId: made.id }), { ok: false, reason: "Another exam of this timetable is linked to that goal." });
+    assert.deepEqual(r.timetables.answerExam("cd", final.id, { kind: "link", goalId: made.id }), { ok: false, reason: "Another exam of this timetable is linked to that schedule." });
     assert.deepEqual(r.timetables.answerExam("cd", final.id, { kind: "link", goalId: own }), { ok: true });
-    assert.equal(goalsOf(r).length, before + 2, "linking makes no goal");
-    // A linked exam's day is its goal's day.
-    assert.deepEqual([examOf(r, "Final exam").date, examOf(r, "Final exam").goal?.id, examOf(r, "Final exam").fileDate], [addDays(r.today, 40), own, null]);
+    assert.equal(goalsOf(r).length, before + 2, "linking makes no schedule");
+    // A linked exam's day is its schedule's day.
+    assert.deepEqual([examOf(r, "Final exam").date, examOf(r, "Final exam").schedule?.id, examOf(r, "Final exam").fileDate], [addDays(r.today, 40), own, null]);
     assert.equal(needs(r).exams, 0);
 
-    // Changing the day on the timetable changes the goal; changing it on Goals changes the timetable.
+    // Changing the day on the timetable changes the schedule's; changing it on the schedule changes the timetable.
     assert.deepEqual(r.timetables.saveRow("cd", { id: final.id, kind: "exam", title: "Final exam", date: addDays(r.today, 45) }), { ok: true });
     assert.equal(readGoals(r.f.study.db).find((g) => g.id === own)?.dueDate, addDays(r.today, 45));
     updateGoal(r.f.study.db, own, { dueDate: addDays(r.today, 50) }, () => r.f.now.value);
     assert.equal(examOf(r, "Final exam").date, addDays(r.today, 50));
 
-    // A goal that is removed leaves its exam as no goal; the exam can be asked about again.
+    // A schedule that is removed leaves its exam with none; the exam can be asked about again, in its turn.
     removeGoal(r.f.study.db, own);
-    assert.deepEqual([examOf(r, "Final exam").state, examOf(r, "Final exam").goal], ["none", null]);
+    assert.deepEqual([examOf(r, "Final exam").state, examOf(r, "Final exam").schedule], ["none", null]);
     r.timetables.answerExam("cd", final.id, { kind: "ask" });
-    assert.equal(examOf(r, "Final exam").state, "ask");
+    assert.equal(examOf(r, "Final exam").state, "later");
     r.timetables.answerExam("cd", final.id, { kind: "none" });
     assert.deepEqual([examOf(r, "Final exam").state, needs(r).exams], ["none", 0]);
   } finally {
@@ -297,15 +306,15 @@ test("an exam becomes a goal with its day and what it covers, or is linked to a 
   }
 });
 
-test("a goal on the exam's own day is the likely link, and a goal on another day asks which day holds", async () => {
+test("a schedule on the exam's own day is the likely link, and one on another day asks which day holds", async () => {
   const r = await readRig();
   try {
     const midterm = examOf(r, "Midterm");
-    const same = addGoal(r.f.study.db, { name: "Midterm prep", description: "", dueDate: addDays(r.today, 20), level: "good", putFirst: false, kind: "exam", subjects: ["cd"], scopes: {} }, () => r.f.now.value);
-    const other = addGoal(r.f.study.db, { name: "Test 2", description: "", dueDate: addDays(r.today, 27), level: "good", putFirst: false, kind: "exam", subjects: ["cd"], scopes: {} }, () => r.f.now.value);
+    const same = addGoal(r.f.study.db, { name: "Midterm prep", description: "", dueDate: addDays(r.today, 20), level: "good", kind: "exam", subjects: ["cd"], scopes: {} }, () => r.f.now.value);
+    const other = addGoal(r.f.study.db, { name: "Test 2", description: "", dueDate: addDays(r.today, 27), level: "good", kind: "exam", subjects: ["cd"], scopes: {} }, () => r.f.now.value);
     assert.equal(examOf(r, "Midterm").likely, same);
 
-    // Linked to a goal on another day: the goal keeps its day until the user says.
+    // Linked to one on another day: the schedule keeps its day until the user says.
     r.timetables.answerExam("cd", midterm.id, { kind: "link", goalId: other });
     assert.deepEqual([examOf(r, "Midterm").date, examOf(r, "Midterm").fileDate], [addDays(r.today, 27), addDays(r.today, 20)]);
     assert.equal(needs(r).dates, 1);
@@ -318,14 +327,14 @@ test("a goal on the exam's own day is the likely link, and a goal on another day
   }
 });
 
-test("a later read keeps what the user did: their rows, their word on an exam, and a goal's day until they say", async () => {
+test("a later read keeps what the user did: their rows, their word on an exam, and a schedule's day until they say", async () => {
   const r = await readRig();
   try {
     const db = r.f.study.db;
     const [hash, search, pointers] = r.view().topics as [TimetableView["topics"][number], TimetableView["topics"][number], TimetableView["topics"][number]];
     const midterm = examOf(r, "Midterm");
     const final = examOf(r, "Final exam");
-    // The user renames a topic, adds one of their own, makes the midterm a goal and says the final is none.
+    // The user renames a topic, adds one of their own, makes a schedule of the midterm and says the final needs none.
     r.timetables.saveRow("cd", { id: search.id, kind: "topic", title: "Binary search and bounds", date: addDays(r.today, 1) });
     assert.equal(r.view().topics.find((t) => t.id === search.id)?.dateEnd, addDays(r.today, 5), "a row of several days keeps its length when its first day moves");
     r.timetables.saveRow("cd", { id: null, kind: "topic", title: "Revision class", date: addDays(r.today, 14) });
@@ -356,8 +365,8 @@ test("a later read keeps what the user did: their rows, their word on an exam, a
       [false, "Heaps", addDays(r.today, 21)],
     ]);
     assert.equal(after.topics.some((t) => t.id === pointers.id), false, "a row the files no longer have, which the user never touched, goes");
-    // The midterm's goal keeps its day; the files' new day waits for the user's word.
-    assert.deepEqual([examOf(r, "Midterm").id, examOf(r, "Midterm").date, examOf(r, "Midterm").fileDate, examOf(r, "Midterm").goal?.id], [midterm.id, addDays(r.today, 20), addDays(r.today, 27), goal.id]);
+    // The midterm's schedule keeps its day; the files' new day waits for the user's word.
+    assert.deepEqual([examOf(r, "Midterm").id, examOf(r, "Midterm").date, examOf(r, "Midterm").fileDate, examOf(r, "Midterm").schedule?.id], [midterm.id, addDays(r.today, 20), addDays(r.today, 27), goal.id]);
     assert.equal(readGoals(db).find((g) => g.id === goal.id)?.dueDate, addDays(r.today, 20));
     assert.deepEqual(needs(r), { confirm: false, exams: 0, dates: 1, failure: null });
     assert.deepEqual([examOf(r, "Final exam").state, examOf(r, "Final exam").date], ["none", addDays(r.today, 60)]);
@@ -369,7 +378,7 @@ test("a later read keeps what the user did: their rows, their word on an exam, a
     await r.timetables.idle();
     assert.equal(needs(r).dates, 0);
 
-    // A removed row is gone; a removed linked exam leaves its goal.
+    // A removed row is gone; a removed linked exam leaves its schedule.
     assert.deepEqual(r.timetables.removeRow("cd", midterm.id), { ok: true });
     assert.equal(readGoals(db).some((g) => g.id === goal.id), true);
     assert.deepEqual(r.timetables.removeRow("cd", midterm.id), { ok: false, reason: "That row is not in the timetable any more." });
@@ -389,21 +398,40 @@ test("when the course has no file of course facts any more, what was read goes a
     await r.timetables.idle();
     assert.equal(r.reader.seen.length, 1, "nothing is read");
     assert.deepEqual(r.view().topics, []);
-    assert.deepEqual(r.view().exams.map((e) => [e.title, e.state]), [["Quiz 1", "ask"], ["Midterm", "goal"]]);
+    assert.deepEqual(r.view().exams.map((e) => [e.title, e.state]), [["Quiz 1", "ask"], ["Midterm", "schedule"]]);
     assert.equal(entriesOf(db, "cd").length, 2);
   } finally {
     r.f.dispose();
   }
 });
 
-test("an exam whose day has passed is not asked about, and a goal's name leads with the course", async () => {
+test("exams are asked about one after the other: the next once the one before is over, whatever was said about it", async () => {
+  const r = await readRig((syllabus, today) => ({ topics: [], exams: [exam(syllabus, "Test 1", { date: addDays(today, 5) }), exam(syllabus, "Oral exam"), exam(syllabus, "Test 2", { date: addDays(today, 20) })] }));
+  try {
+    const states = (day = r.today): string[] => timetableView({ db: r.f.study.db, sources: r.f.sources, reading: () => false }, "cd", day)!.exams.map((e) => `${e.title}: ${e.state}`).sort();
+    assert.deepEqual(states(), ["Oral exam: later", "Test 1: ask", "Test 2: later"]);
+    r.timetables.answerExam("cd", examOf(r, "Test 1").id, { kind: "none" });
+    assert.deepEqual(states(), ["Oral exam: later", "Test 1: none", "Test 2: later"], "a no does not bring the next one forward");
+    assert.deepEqual(states(addDays(r.today, 6)), ["Oral exam: ask", "Test 1: none", "Test 2: later"], "one with no day keeps its place in the file");
+    // One with no day is over once the user wants no schedule for it, or has ended the one it has.
+    r.timetables.answerExam("cd", examOf(r, "Oral exam").id, { kind: "make" });
+    assert.deepEqual(states(addDays(r.today, 6)), ["Oral exam: schedule", "Test 1: none", "Test 2: later"]);
+    finishGoal(r.f.study.db, goalsOf(r).at(-1)!.id, () => r.f.now.value);
+    assert.deepEqual(states(addDays(r.today, 6)), ["Oral exam: schedule", "Test 1: none", "Test 2: ask"]);
+    assert.deepEqual(states(addDays(r.today, 20)), ["Oral exam: schedule", "Test 1: none", "Test 2: passed"]);
+  } finally {
+    r.f.dispose();
+  }
+});
+
+test("an exam whose day has passed is not asked about, and a schedule's name leads with the course", async () => {
   const r = await readRig((syllabus, today) => ({ topics: [], exams: [exam(syllabus, "Quiz 1", { date: addDays(today, -2) }), exam(syllabus, "Coding final", { date: addDays(today, 30) })] }));
   try {
     assert.deepEqual(r.view().exams.map((e) => [e.title, e.state]), [["Quiz 1", "passed"], ["Coding final", "ask"]]);
     assert.equal(needs(r).exams, 1);
-    assert.equal(examGoalName("Coding", "Coding final"), "Coding final");
-    assert.equal(examGoalName("Coding", "Midterm 1"), "Coding Midterm 1");
-    // A goal's day cannot be in the past: the Goals rules refuse it, in their own words.
+    assert.equal(examScheduleName("Coding", "Coding final"), "Coding final");
+    assert.equal(examScheduleName("Coding", "Midterm 1"), "Coding Midterm 1");
+    // A schedule's day cannot be in the past.
     const said = r.timetables.answerExam("cd", examOf(r, "Quiz 1").id, { kind: "make" });
     assert.equal(said.ok, false);
   } finally {
@@ -423,7 +451,7 @@ test("the day week 1 starts is worked out from the files' own dated weeks, and t
     assert.deepEqual([r.view().askWeekOne, r.view().weekOne], [false, addDays(r.today, -7)]);
     assert.deepEqual(r.view().topics.map((t) => [t.date, t.fromWeek]), [[r.today, false], [addDays(r.today, 21), true]]);
     assert.deepEqual([examOf(r, "Quiz").date, examOf(r, "Quiz").state, needs(r).confirm], [addDays(r.today, 14), "ask", false]);
-    // An exam dated by its week becomes a goal on that day.
+    // An exam dated by its week becomes a schedule for that day.
     r.timetables.answerExam("cd", examOf(r, "Quiz").id, { kind: "make" });
     assert.equal(goalsOf(r).find((g) => g.name === "Coding Quiz")?.dueDate, addDays(r.today, 14));
     r.timetables.setWeekOne("cd", addDays(r.today, -6));
@@ -433,15 +461,15 @@ test("the day week 1 starts is worked out from the files' own dated weeks, and t
   }
 });
 
-test("an exam with no day becomes a goal with no date, which gets its day from the timetable later", async () => {
+test("an exam with no day becomes a schedule with no date, which gets its day from the timetable later", async () => {
   const r = await readRig();
   try {
     const final = examOf(r, "Final exam");
     assert.equal(final.date, null);
-    assert.deepEqual(r.timetables.answerExam("cd", final.id, { kind: "make" }), { ok: true });
+    assert.deepEqual(r.timetables.answerExam("cd", final.id, { kind: "make" }), { ok: true, scheduleId: goalsOf(r).at(-1)?.id });
     const goal = goalsOf(r).find((g) => g.name === "Coding Final exam")!;
     assert.deepEqual([goal.dueDate, goal.kind, goal.partOf.has("cd")], [null, "exam", false]);
-    // The user types the day on the timetable: it is the goal's day.
+    // The user types the day on the timetable: it is the schedule's day.
     assert.deepEqual(r.timetables.saveRow("cd", { id: final.id, kind: "exam", title: "Final exam", date: addDays(r.today, 30) }), { ok: true });
     assert.equal(readGoals(r.f.study.db).find((g) => g.id === goal.id)?.dueDate, addDays(r.today, 30));
     assert.equal(examOf(r, "Final exam").date, addDays(r.today, 30));
@@ -476,6 +504,7 @@ async function classRig(first: (syllabus: string, today: string) => TimetableRea
 
 const startedNotes = (r: Rig): string[] => (r.f.study.db.prepare("SELECT note_id FROM concept_starts ORDER BY note_id").all() as { note_id: string }[]).map((x) => x.note_id);
 const topics = (r: Rig) => r.view().topics.map((t) => [t.title, t.covered, t.notes]);
+const startedTopics = (r: Rig) => r.view().topics.filter((t) => t.started).map((t) => t.title);
 const topicId = (r: Rig, title: string): number => r.view().topics.find((t) => t.title === title)!.id;
 
 test("in a course learned in class a topic's notes start once the class has covered the topic", async () => {
@@ -520,11 +549,18 @@ test("a timetable never holds a topic back: Start now starts it, a course taught
     assert.deepEqual(startedNotes(r), ["cd-01", "cd-02"]);
     assert.deepEqual(r.timetables.startTopic("cd", topicId(r, "Two pointers")), { ok: true });
     assert.deepEqual(r.started, ["cd-03"]);
-    assert.deepEqual(topics(r)[2], ["Two pointers", true, 1]);
+    // It is started, and it stays with the topics the class has not covered.
+    assert.deepEqual(topics(r)[2], ["Two pointers", false, 1]);
+    assert.deepEqual(startedTopics(r), ["Two pointers"]);
+    assert.equal(classWaits(db, r.today).has("cd-03"), false);
+    // Learn does not say that the class has covered it.
+    assert.deepEqual([...startedEarly(db, r.today)], ["cd-03"]);
     // "Covered through here" on an earlier topic makes it wait again with the rest; the files' dates fit, so nothing else moves.
     assert.deepEqual(r.timetables.coveredThrough("cd", topicId(r, "Binary search")), { ok: true });
     assert.equal(r.view().shift, 0);
+    assert.deepEqual(startedTopics(r), []);
     assert.deepEqual(startedNotes(r), ["cd-01", "cd-02"]);
+    assert.equal(startedEarly(db, r.today).size, 0);
     // The dates are not the user's class's after all: nothing waits.
     r.timetables.answerOwn("cd", false);
     assert.equal(r.view().paced, false);
@@ -601,7 +637,7 @@ test("a topic with no day follows the dated topic before it, a whole week ends o
 
 test("the shift for a Covered through mark: the one in force when it fits, else the next topic starts today, in whole weeks when they fit", () => {
   const day = (n: number): string => addDays("2026-12-21", n);
-  const paced = (id: number, first: number | null, base: number | null): PacedTopic => ({ id, title: `T${id}`, firstDay: first === null ? null : day(first), baseDay: base === null ? null : day(base), coverDay: null, covered: false, concepts: [] });
+  const paced = (id: number, first: number | null, base: number | null): PacedTopic => ({ id, title: `T${id}`, firstDay: first === null ? null : day(first), baseDay: base === null ? null : day(base), coverDay: null, covered: false, started: false, concepts: [] });
   // Weekly topics of five days: T1 ended 12 days ago, T2 5 days ago, T3 ends in 2 days, T4 in 9.
   const weekly = [paced(1, -16, -11), paced(2, -9, -4), paced(3, -2, 3), paced(4, 5, 10)];
   assert.equal(shiftForMark(weekly, 2, day(0), 0), 0, "the mark is where the dates put it");

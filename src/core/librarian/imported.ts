@@ -22,14 +22,14 @@ import { sourceTools } from "../sources/tools.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { studyDayOf } from "../study-day.ts";
 import type { CoursePlan } from "../../shared/courses.ts";
-import { factsLines, factsRule, gapLines } from "./gap-material.ts";
+import { factsLines, factsRule, gapChecks, gapLines } from "./gap-material.ts";
 import { MAX_CONCEPTS, importedPlanOf, importedPlanSchema, libraryChecks, moreConceptsSchema, planProblems, type PlanCheckContext } from "./plan.ts";
-import { CONCEPT_RULES, planCheckRule } from "./concept-rules.ts";
+import { CONCEPT_RULES, GOALS_RULE, planCheckRule } from "./concept-rules.ts";
 import { PATTERN_RULE, SECTIONS_RULE, STUDIED_RULE, type LibraryIndexEntry, type PlanSize } from "./planner.ts";
 import { MOVES_RULES, libraryLines } from "./library-index.ts";
 import type { AppTool } from "../calls/app-tools.ts";
 import { repairedPlan, settle, type PlanCallResult } from "./repair.ts";
-import { SIFTING_RULES, goalLines, type PromptGoal } from "./sifting.ts";
+import { SIFTING_RULES, wantsLines } from "./sifting.ts";
 
 /** The size limits for an imported course. A development run's small size only lowers the upper limit. */
 export function importedSize(override?: PlanSize): { min: number; max: number } {
@@ -53,8 +53,6 @@ export interface CourseSoFar {
 export interface ImportedInput {
   learner: LearnerContext;
   subject: LearnerSubject;
-  /** All the learner's goals, in their order, each marked when the user tied it to this subject (`goalsForCourse`). */
-  goals: PromptGoal[];
   index: LibraryIndexEntry[];
   /** The courses' chapters and sections, with their notes (`libraryLayout`); empty or absent while no course has a plan. */
   layout?: string;
@@ -112,9 +110,11 @@ export const SHARED_RULES = `How you plan:
 - Notes are small: one idea each, linked by prerequisites. A big topic is several notes, not one. A concept is something the learner can be asked a question about. Give each idea the pages teach its own note, however many that makes: do not pad the course and do not cut it.
 - Put the concepts in teaching order: what builds on what comes first, and where the pages' own order already does that, follow it. Prerequisites never form a loop. A prerequisite is a concept's key, or the id of a Library note.
 - Every concept names where the pages teach it: one to a few passages from each source that teaches it, each with the page's source id (yours-01 and so on) and the passage's first words, copied from the page's text. Name only the pages you were given.
-- The course covers all of the pages' material, whatever the goals are. A goal that names only part of it (one part of a course, the topics of one exam) does not make the rest padding and does not shrink the course: plan every idea the pages teach. The app uses the goals to choose what Review and Practice put first, and how they pace it before a date.
-- Suggest a depth for each concept and say why, from what the pages ask of the learner and what the learner already knows: Recognize (say what it is, tell it from look-alikes), Understand (explain how and why), Apply (use it on unseen problems). An idea the pages set problems or exercises on is Apply. Give an idea the same depth whether or not a goal covers it. Write each reason to the learner in plain words, as "you", never as "the learner".
+- The course covers all of the pages' material, whatever the learner's goals are. Words that name only part of it (one part of a course, the topics of one exam) do not make the rest padding and do not shrink the course: plan every idea the pages teach. The goals decide how deep each idea goes and what is stressed, never whether it is there.
+- Suggest a depth for each concept and say why, from the goals and what the learner already knows, as the rules on goals below say. Write each reason to the learner in plain words, as "you", never as "the learner".
 - ${PATTERN_RULE}
+
+${GOALS_RULE}
 
 ${CONCEPT_RULES}
 
@@ -146,7 +146,7 @@ const MORE_SYSTEM = `You are the course planner of a personal study app. The lea
 How you work:
 1. Read the new pages in full (they are listed in the request): search_sources finds passages and read_source reads a page from a place on, a few thousand characters at a time. If the learner wrote a request, read it with care: it says what they want added or covered more deeply. When it has no new pages, look for what it asks in the learner's other pages (also listed in the request).
 2. Plan only the concepts the new pages teach, or the request asks for, that the course does not already have. The request lists the concepts the course has. ${LATER_MATERIAL_RULE} Do not offer a concept the learner left out earlier unless their request asks for it.
-3. If the new pages and the request bring nothing the course lacks, say so in the summary and leave the sections and additions empty. That is a good answer, not a failure.
+3. If the new pages and the request bring nothing the course lacks, say so in the summary and leave the sections, the additions and what gap files improve empty. That is a good answer, not a failure.
 4. Give the result by calling the output tool.
 
 ${PLACING_RULE}
@@ -156,7 +156,7 @@ ${SHARED_RULES}
 ${planCheckRule({ files: true, web: false })}`;
 
 export function importedPrompt(input: ImportedInput): string {
-  const { learner, subject, goals, index, pages, size, soFar } = input;
+  const { learner, subject, index, pages, size, soFar } = input;
   const lines: string[] = [];
   const refine = (input.text ?? "").trim() !== "";
   lines.push(
@@ -168,8 +168,8 @@ export function importedPrompt(input: ImportedInput): string {
   );
   lines.push("", "The learner, in their own words (About me):");
   lines.push(learner.aboutMe.trim() === "" ? "(They wrote nothing; assume an adult who is new to this subject.)" : learner.aboutMe.trim());
-  lines.push("", ...goalLines(goals, studyDayOf(new Date())));
-  lines.push("The goals do not limit this course: plan the whole of what the pages teach, as the rules say.");
+  lines.push("", ...wantsLines(subject));
+  lines.push("These words decide how deep each idea goes and what is stressed. They leave nothing out: plan the whole of what the pages teach, as the rules say.");
   if (soFar !== undefined && refine) lines.push("", "What the learner asked for, in their own words:", (input.text ?? "").trim());
   // Course material and gap material are told apart: gap files fill gaps and never guide the plan (gap-material.ts). In the
   // course's first plan a file known to hold only facts about the course (a syllabus) is listed apart too: it sets the topics and
@@ -205,7 +205,7 @@ export function importedPrompt(input: ImportedInput): string {
 }
 
 /** What code checks in the plan of an imported course. */
-export function importedCheckContext(input: Pick<ImportedInput, "subject" | "index" | "size" | "pages" | "soFar" | "otherPages">, sources: SourceStore): PlanCheckContext {
+export function importedCheckContext(input: Pick<ImportedInput, "subject" | "index" | "size" | "pages" | "soFar" | "otherPages" | "text">, sources: SourceStore): PlanCheckContext {
   return {
     subject: input.subject.code,
     ...libraryChecks(input.index, input.subject.code),
@@ -213,6 +213,7 @@ export function importedCheckContext(input: Pick<ImportedInput, "subject" | "ind
     // A plan for pages added later may bring no concept at all.
     size: { min: input.soFar === undefined ? input.size.min : 0, max: input.size.max },
     pages: new Set([...input.pages, ...(input.otherPages ?? [])].map((p) => p.id)),
+    ...gapChecks([...input.pages, ...(input.otherPages ?? [])], input.text),
     ...(input.soFar === undefined ? {} : { taken: new Map(input.soFar.concepts.map((c) => [c.key, c.title])) }),
   };
 }
@@ -255,7 +256,7 @@ export async function runMorePlanner(deps: ImportedDeps, input: ImportedInput): 
     prompt: importedPrompt(input),
     shape: defineShape({
       name: "give_new_concepts",
-      description: "Give what the new pages bring: the new concepts in sections in teaching order, and any recommended additions. Empty if they bring nothing new.",
+      description: "Give what the new pages bring: the new concepts in sections in teaching order, any recommended additions, and what gap files add to the notes the course has. Empty if they bring nothing new.",
       schema: moreConceptsSchema,
       extraChecks: (out) => planProblems(importedPlanOf({ ...out, forwardLinks: [] }), ctx),
     }),

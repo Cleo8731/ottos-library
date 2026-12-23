@@ -30,7 +30,7 @@ const studyDir = studyDirPath();
 mkdirSync(studyDir, { recursive: true });
 const db = openStudyDb();
 if (!firstRunDone(db)) {
-  completeFirstRun(db, { aboutMe: "A sample learner for screenshots.", goals: [{ name: "Pass a coding interview", dueDate: "" }], subjects: [{ code: "cd", name: "Coding", mode: "taught" }] });
+  completeFirstRun(db, { background: { known: "A sample learner for screenshots.", style: "", toward: "" }, goals: [{ name: "Pass a coding interview", dueDate: "" }], subjects: [{ code: "cd", name: "Coding", mode: "taught" }] });
 }
 const notes = await NoteStore.open(studyDir, db);
 
@@ -40,7 +40,7 @@ const ownWords = { type: "note-text" as const, note: "cd-05" };
 // mark the window draws: part headings and a sub-heading, every role (key idea, definition, tip, common
 // mistake, recap) with and without a title, a defined term (==term==), an example with titled steps, one with cases and one in free text, a
 // prediction, questions, a table, a source excerpt, and the citation marks [1], [2] (a saved source, a note
-// cited by its own words), [calc] (a computation) and [?] (the Teacher's own knowledge).
+// cited by its own words), [calc] (a computation) and [writer] (the Teacher's own knowledge).
 const lesson = {
   win: "You will be able to say how binary search narrows a sorted array to one item, and why it needs the array sorted.",
   goalLine: "Interviewers ask for it all the time, and the same halving idea comes back in many harder problems.",

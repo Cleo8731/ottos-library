@@ -569,7 +569,7 @@ test("the written box says what to do for a design on paper: the one line, photo
     const tp = entry(r, "two-pointers");
     const text = rendering.html(createElement(WrittenBox, { item: itemScreen(db(r), tp, waitingItem(db(r), tp.id)!), onFinished: () => undefined, onRevealed: () => undefined }));
     // Text box, Handwrite and Upload are on every written item (the user, 2026-12-06), so work done in another app can be handed in.
-    for (const html of [paper, text]) assert.deepEqual([...html.matchAll(/role="tab"[^>]*>([A-Za-z ]+?) </g)].map((t) => t[1]), ["Text box", "Handwrite", "Upload"]);
+    for (const html of [paper, text]) assert.deepEqual([...html.matchAll(/role="tab"[^>]*><span class="item-work-name">([A-Za-z ]+?)<\/span>/g)].map((t) => t[1]), ["Text box", "Handwrite", "Upload"]);
     assert.match(text, /type="file"[^>]*multiple|multiple=""[^>]*type="file"/);
     assert.doesNotMatch(text, />Finish</);
     assert.match(text, />Submit</);
@@ -671,7 +671,7 @@ test("the result screen shows the ticks as the user's own, and the skills a caps
     const attemptId = await submitCapstone(m);
     const page = draw(resultOf(m, attemptId));
     assert.match(page, /Skills to revisit/);
-    assert.match(page, /bottom-bar action-row[\s\S]*>Done<[\s\S]*>Next item</);
+    assert.match(page, /bottom-bar action-row[\s\S]*>Done<[\s\S]*>Next problem</);
     assert.match(page, /Binary search/);
     assert.match(page, /Searched the whole list instead of halving it\./);
     assert.match(page, />Back to rung 2</);
@@ -684,7 +684,7 @@ test("the result screen shows the ticks as the user's own, and the skills a caps
     const upkeep: ResultView = { ...resultOf(m, attemptId), phase: "mastered", mastered: false, weak: [] };
     const asked = draw({ ...upkeep, conversation: { label: "Find what went wrong", first: true, started: "none" } });
     assert.match(asked, /class="quiet row-start">Done<[\s\S]*class="work-button primary"[\s\S]*Find what went wrong/);
-    assert.doesNotMatch(asked, />Next item</);
+    assert.doesNotMatch(asked, />Next problem</);
     assert.match(draw({ ...upkeep, conversation: { label: null, first: false, started: "none" } }), /class="primary">Done</);
     // A key of several lines stands under its name, so its lines start in one place.
     const keyed = draw({ ...upkeep, answerKey: ["A = 0.999\nB = 0.996"], finalAnswer: null, keyMatched: null });

@@ -17,10 +17,13 @@ import { itemScreen } from "../core/practice/item-screen.ts";
 import { homePractice, nextUpkeepOf, practicePage } from "../core/practice/lists.ts";
 import { PracticePlanner } from "../core/practice/planner.ts";
 import { PracticeSchedules } from "../core/practice/schedules.ts";
+import type { SourceStore } from "../core/sources/store.ts";
 import { knowThis, PracticeRefused, tooEasy, undoKnowThis } from "../core/practice/rules.ts";
 import { entryById, practiceWanted } from "../core/practice/store.ts";
 import { practiceView } from "../core/practice/view.ts";
 import { PracticeWriter } from "../core/practice/writer-queue.ts";
+import type { SubjectScope } from "../shared/goal-scope.ts";
+import { isGoalKind } from "../shared/goals.ts";
 import { refineTooLong } from "../shared/input-caps.ts";
 import { readInk } from "../shared/ink.ts";
 import { LIBRARIAN_CHANNELS } from "../shared/librarian-api.ts";
@@ -29,7 +32,7 @@ import { PRACTICE_CONVERSATION_CHANNELS as VCH } from "../shared/practice-conver
 import type { ProbeReply } from "../shared/probe.ts";
 import { PRACTICE_ITEM_CHANNELS as ICH, REPORT_OUTCOMES, type OpenItemResult, type WorkPatch } from "../shared/practice-item.ts";
 import { PRACTICE_LIST_CHANNELS as LCH, PRACTICE_SORTS, type KnowResult, type PracticePageOptions } from "../shared/practice-lists.ts";
-import { PRACTICE_SCHEDULE_CHANNELS as SCH, SCHEDULE_COLORS, type ScheduleColor, type ScheduleResult } from "../shared/practice-schedule.ts";
+import { PRACTICE_SCHEDULE_CHANNELS as SCH, SCHEDULE_COLORS, type ScheduleColor, type ScheduleFields, type ScheduleResult } from "../shared/practice-schedule.ts";
 import { GOAL_LEVELS, type GoalLevel } from "../shared/review.ts";
 import { backupAfter } from "./backups.ts";
 import { errors } from "./error-log.ts";
@@ -48,6 +51,8 @@ export interface PracticeBridge {
   /** A lesson started a concept: its section's ladders are planned in the background, and the skill may join New. */
   conceptStarted(noteId: string): void;
   conceptsAdded(subject: string): void;
+  /** The schedules: what a course's plan and timetable tell them. */
+  schedules: PracticeSchedules;
   usageSettingsChanged(): void;
   /** "Plan practice ladders automatically" was turned on or off (Settings > Advanced). */
   autoLaddersChanged(on: boolean): void;
@@ -63,6 +68,23 @@ export interface PracticeBridgeHooks {
   onFileTicked?: (subject: string, sourceId: string, ticked: boolean) => void;
   /** Called after what a course's files gave has changed: the Materials page shows it. */
   onFilesChanged?: () => void;
+}
+
+/** What the user says of a schedule, as the window sent it; null when it is not in that shape. The service checks what it says. */
+function scheduleFieldsOf(v: unknown): ScheduleFields | null {
+  const f = (v ?? {}) as Partial<Record<keyof ScheduleFields, unknown>>;
+  if (typeof f.name !== "string" || typeof f.description !== "string" || !isGoalKind(f.kind) || !isLevel(f.level) || !Array.isArray(f.subjects)) return null;
+  if (f.dueDate !== null && typeof f.dueDate !== "string") return null;
+  const sheet = f.sheet as { subject?: unknown; sourceId?: unknown } | null | undefined;
+  return {
+    name: f.name,
+    description: f.description,
+    kind: f.kind,
+    level: f.level,
+    dueDate: f.dueDate,
+    subjects: f.subjects.filter((s): s is string => typeof s === "string"),
+    sheet: typeof sheet?.subject === "string" && typeof sheet.sourceId === "string" ? { subject: sheet.subject, sourceId: sheet.sourceId } : null,
+  };
 }
 
 /** The page's options as the window sent them: a known sort, and a list of subject codes and one of sections, or nothing. */
@@ -88,6 +110,7 @@ export function registerPracticeBridge(
   fakeSchedulerMs?: number,
   hooks: PracticeBridgeHooks = {},
   figures?: TextFigures,
+  sources?: SourceStore,
 ): PracticeBridge {
   const coursesChanged = notifier(LIBRARIAN_CHANNELS.coursesChanged);
   const practiceChanged = notifier(LCH.practiceChanged);
@@ -159,6 +182,7 @@ export function registerPracticeBridge(
     db,
     ...(usage === undefined ? {} : { usage }),
     ...call,
+    ...(sources === undefined ? {} : { sources }),
     planSection: (subject, section) => planner.planSection(subject, section, "missing"),
     onChange: () => {
       schedulesChanged();
@@ -448,13 +472,27 @@ export function registerPracticeBridge(
   // The window is not trusted to send only what the bridge promises: goal ids are whole numbers and a level is one of the three.
   const noSchedule: ScheduleResult = { ok: false, reason: "That could not be read." };
   ipcMain.handle(SCH.getPracticeSchedules, () => plans.view());
-  handlePress(SCH.makePracticeSchedule, (_e, goalId: unknown, level: unknown) => (isId(goalId) && isLevel(level) ? plans.make(goalId, level) : noSchedule));
+  handlePress(SCH.makePracticeSchedule, (_e, sent: unknown) => {
+    const fields = scheduleFieldsOf(sent);
+    return fields === null ? noSchedule : plans.make(fields);
+  });
+  handlePress(SCH.changePracticeSchedule, (_e, goalId: unknown, sent: unknown) => {
+    const fields = scheduleFieldsOf(sent);
+    return fields === null || !isId(goalId) ? noSchedule : plans.change(goalId, fields);
+  });
+  handlePress(SCH.setScheduleCovers, (_e, goalId: unknown, subject: unknown, scope: unknown) =>
+    isId(goalId) && typeof subject === "string" && scope !== null && typeof scope === "object" ? plans.setCovers(goalId, subject, scope as SubjectScope) : noSchedule,
+  );
+  handlePress(SCH.readScheduleAgain, (_e, goalId: unknown) => (isId(goalId) ? plans.readAgain(goalId) : noSchedule));
+  handlePress(SCH.planPracticeSchedule, (_e, goalId: unknown) => (isId(goalId) ? plans.planNow(goalId) : noSchedule));
+  handlePress(SCH.endPracticeSchedule, (_e, goalId: unknown, on: unknown) => (isId(goalId) && typeof on === "boolean" ? plans.end(goalId, on) : noSchedule));
+  ipcMain.handle(SCH.getPassedSchedules, () => plans.passed());
+  handlePress(SCH.setScheduleDay, (_e, goalId: unknown, day: unknown) => (isId(goalId) && typeof day === "string" ? plans.setDay(goalId, day) : noSchedule));
   handlePress(SCH.setScheduleLevel, (_e, goalId: unknown, level: unknown) => (isId(goalId) && isLevel(level) ? plans.setLevel(goalId, level) : noSchedule));
   handlePress(SCH.setScheduleMinutes, (_e, goalId: unknown, minutes: unknown) =>
     isId(goalId) && (minutes === null || typeof minutes === "number") ? plans.setMinutes(goalId, minutes) : noSchedule,
   );
   handlePress(SCH.showPracticeSchedule, (_e, goalId: unknown) => (goalId === null || isId(goalId) ? plans.show(goalId) : noSchedule));
-  handlePress(SCH.planScheduleAgain, (_e, goalId: unknown) => (isId(goalId) ? plans.planAgain(goalId) : noSchedule));
   handlePress(SCH.setScheduleColor, (_e, goalId: unknown, color: unknown) =>
     isId(goalId) && (SCHEDULE_COLORS as readonly unknown[]).includes(color) ? plans.setColor(goalId, color as ScheduleColor) : noSchedule,
   );
@@ -480,6 +518,7 @@ export function registerPracticeBridge(
       schedulesChanged();
     },
     conceptsAdded: (subject) => planner.conceptsAdded(subject),
+    schedules: plans,
     usageSettingsChanged: () => {
       planner.usageSettingsChanged();
       writer.usageSettingsChanged();

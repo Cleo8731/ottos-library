@@ -59,17 +59,11 @@
   font: var(--card-name);
 }
 
-/* The name takes the keyboard's place when its course is added, so Tab goes on to that course's choices. It is not a control, so it
-   shows no ring. */
-.subjects-editor .subject h3:focus-visible {
-  outline: none;
-}
-
 .subjects-editor .subject > header .quiet {
   margin-left: auto;
 }
 
-/* The question before a course with files or goals is removed, under its name. */
+/* The question before a course with files or words is removed, under its name. */
 .subjects-editor .subject > .remove-ask {
   margin: var(--s2) 0 var(--s4);
 }
@@ -104,9 +98,17 @@
   margin-top: var(--s3);
 }
 
-.subject-new-goal > input {
-  width: 100%;
-  padding: var(--s2) var(--s3);
+/* The files that wait for the course in the form. */
+.subject-add-files {
+  margin-top: var(--s4);
+}
+
+.subject-add-files ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 
 .subject-add-actions {
@@ -136,6 +138,7 @@
   border: 1px solid var(--hair-strong);
   border-radius: var(--r-control);
   background: var(--well);
+  font-size: var(--fs-3);
   cursor: pointer;
 }
 
@@ -148,13 +151,8 @@
   background: var(--blue-wash);
 }
 
-.mode-option input {
-  margin: 4px 0 0;
-}
-
 .mode-option b {
   display: block;
-  font-size: var(--fs-3);
 }
 
 .mode-option .muted {
@@ -162,21 +160,85 @@
   font-size: var(--fs-2);
 }
 
-/* The questions about one course (its goals, its files, its textbooks) stand apart from each other, and each keeps close to its answers. */
-.subjects-editor .subject > :is(.subject-goals, .subject-pages, .subject-books) {
+/* What the user wants from a course, on its form and in the window that changes it: three lines tall, and it grows with the words. */
+.course-wants {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(3lh + 22px);
+  padding: 10px 14px;
+  field-sizing: content;
+  resize: vertical;
+}
+
+/* The questions about one course (what the user wants, what they prepare for, its files, its textbooks) stand apart from each other, and each keeps close to its answers. */
+.subjects-editor .subject > :is(.course-prepares, .subject-pages, .subject-books) {
   margin-top: var(--s5);
 }
 
-.subjects-editor .subject > header + :is(.subject-goals, .subject-pages) {
+.subject-wants {
   margin-top: var(--s4);
 }
 
+.subject-wants h4,
+.course-prepares h4,
 .subject-pages h4,
 .subject-books h4 {
   margin: 0 0 var(--s2);
   font: var(--label-weight) var(--label-size) / 1.3 var(--label-family);
   font-variant: var(--label-variant);
   letter-spacing: var(--label-tracking);
+}
+
+/* What the user prepares for: the box to describe it in, and what was made of the words. A box starts two lines tall and grows with them. */
+.course-prepares textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(2lh + 22px);
+  padding: 10px 14px;
+  field-sizing: content;
+  resize: vertical;
+}
+
+.course-prepares > .quiet {
+  margin-top: var(--s2);
+}
+
+.course-prepare-list {
+  display: grid;
+  gap: var(--s3);
+  margin-top: var(--s4);
+}
+
+.course-prepare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+  padding: var(--s4);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--well);
+}
+
+/* Its name, its day and its way out, in one line. */
+.course-prepare-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+
+.course-prepare-head input[type="text"] {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 8px 12px;
+  font: var(--card-name);
+}
+
+.course-prepare-head label {
+  font-size: var(--fs-2);
+  font-weight: 600;
 }
 
 .subject-pages > summary {
@@ -201,7 +263,7 @@
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
-  align-items: center;
+  align-items: start;
 }
 
 .book-name {

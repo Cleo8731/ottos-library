@@ -74,7 +74,7 @@ export function AdvancedSection() {
         name="Show retention targets"
         on={targets}
         onChange={setTargets}
-        tip={'Puts a number beside each goal level and course priority, such as "Strong (90%)". A target is the chance, out of 100, that you get a concept\'s question right on the day it comes due. The "Why" details always show the numbers.'}
+        tip={'Puts a number beside each course priority and level of preparation, such as "Strong (90%)". A target is the chance, out of 100, that you get a concept\'s question right on the day it comes due. The "Why" details always show the numbers.'}
       />
       <h3 className="settings-usage-sub">Lessons written ahead</h3>
       <div className="settings-usage-fields">

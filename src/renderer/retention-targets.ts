@@ -1,5 +1,5 @@
 // Whether the screens put a retention target's number beside the words that stand for it (Settings > Advanced >
-// "Show retention targets", RD-56). Every screen that shows a goal level, a priority or a skip notice reads it
+// "Show retention targets", RD-56). Every screen that shows a schedule's level, a priority or a skip notice reads it
 // with `useShowTargets()`; Settings tells the others at once when the user changes it.
 import { useSyncExternalStore } from "react";
 

@@ -13,6 +13,7 @@
 // The text has no backticks or dollar-brace sequences, so it can sit in a template literal.
 import { LURE_KIND_LABELS, LURE_KINDS, QUESTION_KINDS_BY_DEPTH } from "../../shared/lesson.ts";
 import type { LinkedShell, LinkedSummary, PastQuestion, ReviewWriterInput } from "../../shared/review.ts";
+import { learnerLines } from "../teach/learner-context.ts";
 import { noteSection } from "../teach/prompt.ts";
 import type { NoteContext } from "../teach/lesson-shape.ts";
 import { FIGURE_HOW, NO_FIGURES, figuresSection, type FigureChoices } from "../figures/asks.ts";
@@ -37,7 +38,7 @@ export const REVIEW_WRITER_BRIEF = `You are the question writer in a personal st
 - The concept's finished lesson, when there is one: its win (what it said the user would be able to do) and how it taught the concept (what it explained and showed how to do). They tell you what the user was taught, and are never a source of facts.
 - The user's last questions on this concept, and the latest conversation's findings about it, when there are any. They are background only, never a source of facts: no line of yours may cite them.
 - When the user reported that the answer key of the question this one replaces was wrong, that question, its key and the user's words. They are background only: the key was reported as wrong, so check what the concept's notes really say before you write the key, and never reuse the dropped question's key or wording. No line of yours may cite them.
-- About me and the goals, when the user has written them. They are the user's own words, for framing only (the setting and the examples).
+- About me and what the user wants from the course, when they have written them. They are the user's own words, for framing only (the setting and the examples), and for how they like things explained.
 - You never see disputed claims (where trustworthy sources disagree), so never ask about what they would have said. A fact the note marks as disputed is never asked.
 
 ## What a Review question is
@@ -168,8 +169,7 @@ export function reviewWriterPrompt(input: ReviewWriterInput, figures: FigureChoi
     figuresSection(figures, "question", "FIGURES"),
     "",
     "ABOUT THE USER",
-    input.aboutMe.trim() === "" ? "About me: the user has not written it yet." : `About me (the user's words): ${input.aboutMe.trim()}`,
-    input.goal.trim() === "" ? "Goals: the user has not set any." : `Goals (the user's words, in their order):\n${input.goal.trim()}`,
+    ...learnerLines(input, "user"),
     "",
     "Give the finished question by calling write_review_question once.",
   );

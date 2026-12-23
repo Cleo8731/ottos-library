@@ -1,14 +1,13 @@
-// The progress line for each goal (RD-45): "Interviews · Ready today: 24%", as a tile of its own with a bar for the figure, in the
-// "Your goals" card. Hovering it, or focusing it with the keyboard, shows
-// a tooltip with three counts for a dated goal ("For 14 January: 18 ready, 42 need reviews before then, 142 not started") or
-// two for an undated one (the user, 2026-12-04: a tooltip, not a line that opens, and no Why). Pressing it opens the Goals page.
+// The progress line of each practice schedule (RD-45): "Interviews · Ready today: 24%", as a tile of its own with a bar for the figure, in the
+// "Your schedules" card. Hovering it, or focusing it with the keyboard, shows
+// a tooltip with three counts for a schedule with a day ("For 14 January: 18 ready, 42 need reviews before then, 142 not started") or
+// two for one without (the user, 2026-12-04: a tooltip, not a line that opens, and no Why). Pressing it opens the schedule.
 // Never a count of overdue reviews and no "on track" verdict. With "Show retention targets" on, "18 ready" reads "18 already at 90%".
 import { useEffect, useState, type ReactElement } from "react";
 import { percentOf } from "../../shared/review.ts";
 import type { GoalProgress } from "../../shared/review-session.ts";
 import { useHoverTip } from "../HoverNote.tsx";
-import { pointAt } from "../banner-target.ts";
-import { GoalReadiness, useGoalProgress } from "../goals/GoalReadiness.tsx";
+import { openSchedule } from "../practice/open-schedule.ts";
 import { useShowTargets } from "../retention-targets.ts";
 import "./home.css";
 
@@ -31,7 +30,18 @@ export function countsOf(line: GoalProgress, today: string, showTargets: boolean
   return u === null ? "" : `${u.started} started, ${u.notStarted} not started`;
 }
 
-function ProgressLine({ line, today, showTargets, onOpenGoals }: { line: GoalProgress; today: string; showTargets: boolean; onOpenGoals: () => void }): ReactElement {
+/** The figures under a schedule's name. */
+function Readiness({ line }: { line: GoalProgress }): ReactElement {
+  return (
+    <>
+      <span className="progress-figure">Ready today: {percentOf(line.readyToday)}</span>
+      {line.lessonsToTake > 0 && <span className="progress-remaining">Lessons to take ({line.lessonsToTake})</span>}
+      {line.practiceToReach > 0 && <span className="progress-remaining">Practice to reach ({line.practiceToReach})</span>}
+    </>
+  );
+}
+
+function ProgressLine({ line, today, showTargets }: { line: GoalProgress; today: string; showTargets: boolean }): ReactElement {
   const counts = countsOf(line, today, showTargets);
   const tip = useHoverTip(counts);
   return (
@@ -42,20 +52,17 @@ function ProgressLine({ line, today, showTargets, onOpenGoals }: { line: GoalPro
         aria-describedby={counts ? tip.id : undefined}
         {...tip.owner}
         onFocus={(e) => {
-          // Tab can scroll a goal into view. Let that scroll finish before placing its counts.
+          // Tab can scroll a line into view. Let that scroll finish before placing its counts.
           const currentTarget = e.currentTarget;
           requestAnimationFrame(() => {
             if (document.activeElement === currentTarget) tip.owner.onFocus({ currentTarget });
           });
         }}
-        onClick={() => {
-          pointAt("goals", "goal", String(line.goalId));
-          onOpenGoals();
-        }}
+        onClick={() => openSchedule(line.goalId)}
       >
         <span className="progress-details">
-          <span className="progress-goal">{line.name}</span>
-          <GoalReadiness line={line} />
+          <span className="progress-name">{line.name}</span>
+          <Readiness line={line} />
         </span>
         <span className="progress-bar" aria-hidden="true">
           <span style={{ width: percentOf(line.readyToday) }} />
@@ -66,38 +73,40 @@ function ProgressLine({ line, today, showTargets, onOpenGoals }: { line: GoalPro
   );
 }
 
-export function ProgressLinesView({ lines, today, showTargets, onOpenGoals }: { lines: readonly GoalProgress[]; today: string; showTargets: boolean; onOpenGoals: () => void }): ReactElement | null {
+export function ProgressLinesView({ lines, today, showTargets }: { lines: readonly GoalProgress[]; today: string; showTargets: boolean }): ReactElement | null {
   if (lines.length === 0) return null;
   return (
-    <section className="home-goals" aria-labelledby="home-goals-title">
-      <header className="home-goals-head">
-        <h2 id="home-goals-title" className="home-goals-title">
-          Your goals
+    <section className="home-schedules" aria-labelledby="home-schedules-title">
+      <header className="home-schedules-head">
+        <h2 id="home-schedules-title" className="home-schedules-title">
+          Your schedules
         </h2>
-        <button type="button" className="settings-default" onClick={onOpenGoals}>
-          Open Goals
+        <button type="button" className="settings-default" onClick={() => openSchedule(null)}>
+          Open schedules
         </button>
       </header>
       <ul className="progress-lines">
         {lines.map((l) => (
-          <ProgressLine key={l.goalId} line={l} today={today} showTargets={showTargets} onOpenGoals={onOpenGoals} />
+          <ProgressLine key={l.goalId} line={l} today={today} showTargets={showTargets} />
         ))}
       </ul>
     </section>
   );
 }
 
-/** Home's progress lines, one for each goal, in the goals list's order; nothing when there are no goals. */
-export function ProgressLines({ onOpenGoals }: { onOpenGoals: () => void }): ReactElement | null {
-  const lines = useGoalProgress();
+/** Home's progress lines, one for each schedule that is not ended; nothing when there are none. */
+export function ProgressLines(): ReactElement | null {
+  const [lines, setLines] = useState<GoalProgress[]>([]);
   const [today, setToday] = useState("");
   const showTargets = useShowTargets();
   useEffect(() => {
     const load = (): void => {
+      void window.otto.getGoalProgress().then(setLines);
       void window.otto.getAppInfo().then((i) => setToday(i.studyDay));
     };
     load();
-    return window.otto.onReviewChanged(load);
+    const stops = [window.otto.onReviewChanged(load), window.otto.onPracticeChanged(load), window.otto.onPracticeSchedulesChanged(load)];
+    return () => stops.forEach((stop) => stop());
   }, []);
-  return <ProgressLinesView lines={lines} today={today} showTargets={showTargets} onOpenGoals={onOpenGoals} />;
+  return <ProgressLinesView lines={lines} today={today} showTargets={showTargets} />;
 }

@@ -66,17 +66,10 @@
 .addition-tick {
   display: flex;
   flex: 1 1 auto;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   margin-right: auto;
   cursor: pointer;
-}
-
-.addition-tick input {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin: 0;
 }
 
 .plan-foot {
@@ -179,7 +172,7 @@
 .refine-file-list li {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--s2);
   padding-block: var(--s2);
   overflow-wrap: anywhere;
@@ -367,7 +360,7 @@
 }
 
 /* The banner that retries every failed note stands in the same column as the failed notes, with the same space above it. */
-.progress > .goal-banner {
+.progress > .banner {
   margin-top: 16px;
 }
 
@@ -401,7 +394,7 @@
 }
 
 /* The ask that covers several library requests stands apart from the box above it, as each request does. */
-.tools > .goal-banner {
+.tools > .banner {
   margin-top: 10px;
 }
 
@@ -496,35 +489,10 @@
   font-size: var(--fs-2);
 }
 
-/* Library settings keep the tabs and course picker above the one scrolling area. */
-.settings-window-body:has(> #library-settings-panel),
-#library-settings-panel,
-.course-settings {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.settings-window-body:has(> #library-settings-panel) {
-  padding: 0;
-  overflow: clip;
-}
-
-.settings-window-body:has(> #library-settings-panel) > .settings-tabs {
-  flex: none;
-  margin: var(--s2) var(--s4) 0;
-}
-
 /* Why a field's value cannot be used, or a change was refused: under the field, in the ink of every failure. */
 .course-settings .settings-problem {
   color: var(--bad);
   font-size: var(--fs-2);
-}
-
-#library-settings-panel > .muted,
-.course-settings > :is(.course-pick, .course-pick-one) {
-  flex: none;
-  margin: var(--s3) var(--s4);
 }
 
 .course-settings .course-pick-one {
@@ -539,20 +507,12 @@
   text-overflow: ellipsis;
 }
 
-.library-settings-scroll {
-  min-height: 0;
-  padding: 0 var(--s4) var(--s4);
-  overflow-y: auto;
-}
-
-#library-settings-panel > .library-settings-scroll > :first-child {
-  margin-top: var(--s4);
-}
-
-/* The Concepts table keeps the same column and section heads as the proposal. */
+/* ---- Studied before (M27): the plan's yes page's table (plan-yes.css) in a course's settings, in a box of its own as Settings >
+   Models has. The window's body is what scrolls, so the table's head and the row of the section the user is in stay at its top,
+   going up through the body's margin to one pixel under the edge of the window's title, so no row shows above the head. ---- */
 
 .studied-box {
-  --plan-bar-h: 1px;
+  --plan-bar-h: calc(-1 * var(--s4));
   margin-top: var(--s2);
   overflow: clip;
   border: 1px solid var(--edge);
@@ -571,7 +531,7 @@
 
 /* The window comes to rest on whole rows of the table, by snapping to the marks whole-rows.ts places in it, and it ends on a whole
    row: the room after the last card grows by the pixels that take (--rows-end). */
-.library-settings-scroll:has(.studied-box) {
+.settings-window-body:has(.studied-box) {
   position: relative;
   scroll-padding-top: 88px;
   padding-bottom: calc(var(--s4) + var(--rows-end, 0px));
@@ -596,6 +556,24 @@
 .rename-course input {
   width: 100%;
   padding: 10px 14px;
+}
+
+/* What the user wants from the course (CoursePurpose.tsx): the question, its box and the buttons. */
+.course-purpose {
+  display: grid;
+  gap: var(--s2);
+}
+
+.course-purpose > p {
+  margin: 0;
+}
+
+.course-purpose .field-label {
+  font-weight: 600;
+}
+
+.course-purpose .action-row {
+  margin-top: var(--s2);
 }
 
 /* The course's instructions for its figures (FigureWords.tsx): one text box as wide as its card. */

@@ -9,11 +9,17 @@ import { PRACTICE_SCHEDULE_CHANNELS as SCH, type PracticeScheduleApi } from "../
 export function practiceApi(ipc: IpcRenderer): PracticeApi & PracticeListsApi & PracticeItemApi & PracticeConversationApi & PracticeScheduleApi {
   return {
     getPracticeSchedules: () => ipc.invoke(SCH.getPracticeSchedules),
-    makePracticeSchedule: (goalId, level) => ipc.invoke(SCH.makePracticeSchedule, goalId, level),
+    makePracticeSchedule: (fields) => ipc.invoke(SCH.makePracticeSchedule, fields),
+    changePracticeSchedule: (goalId, fields) => ipc.invoke(SCH.changePracticeSchedule, goalId, fields),
+    setScheduleCovers: (goalId, subject, scope) => ipc.invoke(SCH.setScheduleCovers, goalId, subject, scope),
+    readScheduleAgain: (goalId) => ipc.invoke(SCH.readScheduleAgain, goalId),
+    planPracticeSchedule: (goalId) => ipc.invoke(SCH.planPracticeSchedule, goalId),
+    getPassedSchedules: () => ipc.invoke(SCH.getPassedSchedules),
+    setScheduleDay: (goalId, day) => ipc.invoke(SCH.setScheduleDay, goalId, day),
+    endPracticeSchedule: (goalId, on) => ipc.invoke(SCH.endPracticeSchedule, goalId, on),
     setScheduleLevel: (goalId, level) => ipc.invoke(SCH.setScheduleLevel, goalId, level),
     setScheduleMinutes: (goalId, minutes) => ipc.invoke(SCH.setScheduleMinutes, goalId, minutes),
     showPracticeSchedule: (goalId) => ipc.invoke(SCH.showPracticeSchedule, goalId),
-    planScheduleAgain: (goalId) => ipc.invoke(SCH.planScheduleAgain, goalId),
     setScheduleColor: (goalId, color) => ipc.invoke(SCH.setScheduleColor, goalId, color),
     removePracticeSchedule: (goalId) => ipc.invoke(SCH.removePracticeSchedule, goalId),
     onPracticeSchedulesChanged: (callback) => {

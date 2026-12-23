@@ -1,5 +1,5 @@
 // The side bar's thin line icons, one for each place (Lucide's drawings, one stroke weight).
-import { BookOpen, ChartColumnBig, Compass, GraduationCap, House, Palette, PenLine, RefreshCw, Settings, Target, type LucideIcon } from "lucide-react";
+import { BookOpen, ChartColumnBig, Compass, GraduationCap, House, Palette, PenLine, RefreshCw, Settings, UserRound, type LucideIcon } from "lucide-react";
 import type { View } from "../shared/api.ts";
 
 export const VIEW_ICON: Record<View, LucideIcon> = {
@@ -9,7 +9,7 @@ export const VIEW_ICON: Record<View, LucideIcon> = {
   learn: GraduationCap,
   explore: Compass,
   library: BookOpen,
-  goals: Target,
+  background: UserRound,
   lifetime: ChartColumnBig,
   theme: Palette,
   settings: Settings,

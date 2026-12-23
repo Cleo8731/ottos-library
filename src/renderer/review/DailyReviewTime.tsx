@@ -1,5 +1,5 @@
-// Daily review time: the minutes a day the user can give Review's questions, one number for every day. It lives on the Review
-// page's settings window (opened from the three dots beside Review in the side bar), and in the middle of the Review page while
+// Review's settings (opened from the three dots beside Review in the side bar), and the daily review time in them: the minutes a day the user can give Review's questions, one number for every day. The minutes also
+// stand in the middle of the Review page while
 // no minutes are set (Review cannot plan a day without them). In the window the number waits for Apply (applying.tsx), and Review
 // plans the day again the next time it opens; in the middle of the page a button saves it, so Review does not start on the
 // first digit typed. The welcome page asks for the same number with the same box (`MinutesInput`), as one of its optional parts.
@@ -10,20 +10,25 @@ import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { useDraft } from "../applying.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { useDestination } from "../banner-target.ts";
+import type { CoursePriority } from "../../shared/review-settings.ts";
+import { useShowTargets } from "../retention-targets.ts";
+import { CoursePriorities } from "./CoursePriorities.tsx";
 
 /** What the minutes count, behind the question mark beside the box's name, the same wherever the box is shown. */
 export const DAILY_REVIEW_ABOUT = "Review's questions only: lessons, the review screen and Explore are not counted. With 0 minutes, no questions are planned.";
 
-/** The saved minutes and a way to save new ones, which resolves to why they were refused, or null. `minutes` is null until loaded, and stays null while none are set. */
-function useDailyMinutes(): { loaded: boolean; minutes: number | null; problem: string | null; save: (minutes: number) => Promise<string | null> } {
+/** Review's saved settings, and ways to save new ones, which resolve to why they were refused, or null. `minutes` is null until loaded, and stays null while none are set. */
+function useReviewSettings(): { loaded: boolean; minutes: number | null; courses: CoursePriority[]; problem: string | null; save: (minutes: number) => Promise<string | null>; saveCourses: (courses: CoursePriority[]) => Promise<string | null> } {
   const [loaded, setLoaded] = useState(false);
   const [minutes, setMinutes] = useState<number | null>(null);
+  const [courses, setCourses] = useState<CoursePriority[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
-    void window.otto.getGoalsPage().then((page) => {
+    void window.otto.getReviewSettings().then((settings) => {
       if (!current) return;
-      setMinutes(oneNumber(page.minutes));
+      setMinutes(oneNumber(settings.minutes));
+      setCourses(settings.subjects);
       setLoaded(true);
     });
     return () => {
@@ -37,10 +42,16 @@ function useDailyMinutes(): { loaded: boolean; minutes: number | null; problem: 
       return result.reason;
     }
     setProblem(null);
-    setMinutes(oneNumber(result.page.minutes));
+    setMinutes(oneNumber(result.settings.minutes));
     return null;
   };
-  return { loaded, minutes, problem, save };
+  const saveCourses = async (next: CoursePriority[]): Promise<string | null> => {
+    const result = await window.otto.setCoursePriorities(next.map(({ code, priority }) => ({ code, priority })));
+    if (!result.ok) return result.reason;
+    setCourses(result.settings.subjects);
+    return null;
+  };
+  return { loaded, minutes, courses, problem, save, saveCourses };
 }
 
 /**
@@ -106,12 +117,22 @@ export function MinutesInput({ id, saved, onValid, autoFocus = false, firstRevie
   );
 }
 
-/** The window event sent after the daily review time is saved, so an open Review page can plan its day. */
-export const REVIEW_MINUTES_SAVED = "otto-review-minutes-saved";
+/** The window event sent after a setting of Review's is saved, so an open Review page can plan its day. */
+export const REVIEW_SETTINGS_SAVED = "otto-review-settings-saved";
 
-/** The Review settings window's body: the daily review time, which waits for Apply (Review plans again the next time it opens). */
+/** The Review settings window's body: the daily review time and the courses' priorities. Each waits for Apply (Review plans again the next time it opens). */
 export function ReviewSettings() {
-  const daily = useDailyMinutes();
+  const daily = useReviewSettings();
+  const showTargets = useShowTargets();
+  const [courses, setCourses] = useDraft<CoursePriority[]>("review/priorities", daily.courses, {
+    name: "Course priorities",
+    same: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    save: async (next) => {
+      const refused = await daily.saveCourses(next);
+      if (refused === null) window.dispatchEvent(new Event(REVIEW_SETTINGS_SAVED));
+      return refused;
+    },
+  });
   const savedText = daily.minutes === null ? "" : String(daily.minutes);
   const [text, setText] = useDraft("review/minutes", savedText, {
     name: "Daily review time",
@@ -119,7 +140,7 @@ export function ReviewSettings() {
     invalid: reviewMinutesProblem,
     save: async (t) => {
       const refused = await daily.save(Number(t));
-      if (refused === null) window.dispatchEvent(new Event(REVIEW_MINUTES_SAVED));
+      if (refused === null) window.dispatchEvent(new Event(REVIEW_SETTINGS_SAVED));
       return refused;
     },
   });
@@ -127,6 +148,7 @@ export function ReviewSettings() {
   // An empty box is a problem only once the user has typed in it; before any minutes are set it is how the box starts.
   const problem = text === savedText ? null : reviewMinutesProblem(text);
   return (
+    <>
     <section className="settings-window-section" aria-label="Daily review time">
       <div className="daily-review-time">
         <span className="daily-review-time-name">
@@ -146,13 +168,15 @@ export function ReviewSettings() {
         )}
       </div>
     </section>
+    <CoursePriorities courses={courses} showTargets={showTargets} onChange={setCourses} />
+    </>
   );
 }
 
 /** The page's middle while no minutes are set: the question, the box and Set my minutes. The saved number lets Review start. */
 export function MinutesNeeded() {
   const root = useDestination<HTMLElement>("review");
-  const daily = useDailyMinutes();
+  const daily = useReviewSettings();
   const [typed, setTyped] = useState<number | null>(null);
   const work = useWork("review/first-minutes");
   if (!daily.loaded) return null;
@@ -165,7 +189,7 @@ export function MinutesNeeded() {
           <WorkButton className="primary" working={work.working} workingLabel="Saving…" tick={false}
             disabled={typed === null} onClick={() => typed !== null && void work.run(async () => {
               if (await daily.save(typed) === null) {
-                window.dispatchEvent(new Event(REVIEW_MINUTES_SAVED));
+                window.dispatchEvent(new Event(REVIEW_SETTINGS_SAVED));
               }
             })}>Set my minutes</WorkButton>
         </MinutesInput>

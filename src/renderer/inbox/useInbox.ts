@@ -9,6 +9,9 @@ export function pathsOf(files: FileList | readonly File[]): string[] {
   return [...files].map((f) => window.otto.pathOfFile(f)).filter((p) => p !== "");
 }
 
+/** The last part of a path: the name of the file, zip or folder. */
+export const nameOfPath = (path: string): string => path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+
 /** Gives files, zips and folders to a course; the main process takes them in one after another. */
 export function addFiles(subject: string, files: FileList | readonly File[]): void {
   const paths = pathsOf(files);
@@ -20,7 +23,7 @@ export function dragHasFiles(event: { dataTransfer: DataTransfer | null }): bool
   return event.dataTransfer?.types.includes("Files") === true;
 }
 
-export function useInbox(): { items: InboxItem[]; clearFinished: () => void } {
+export function useInbox(): { items: InboxItem[] } {
   const [items, setItems] = useState<InboxItem[]>([]);
   const load = useCallback(() => {
     void window.otto.getInbox().then(setItems);
@@ -35,5 +38,5 @@ export function useInbox(): { items: InboxItem[]; clearFinished: () => void } {
       stopCourses();
     };
   }, [load]);
-  return { items, clearFinished: () => void window.otto.clearInboxFinished() };
+  return { items };
 }

@@ -22,7 +22,7 @@ const graph: LibraryGraph = { graph: { notes: [], prerequisites: [], arguments: 
 
 function garden(db = openDbFile(":memory:")) {
   completeFirstRun(db, {
-    aboutMe: "", goals: [{ name: "Grow fruit", dueDate: "" }],
+    background: { known: "", style: "", toward: "" }, goals: [{ name: "Grow fruit", dueDate: "" }],
     subjects: [{ code: "or", name: "Orchards", mode: "taught" }, { code: "pl", name: "Planting", mode: "taught" }],
   });
   for (const subject of ["or", "pl"]) updatePlan(db, subject, { status: "approved" });
@@ -43,9 +43,15 @@ function garden(db = openDbFile(":memory:")) {
 }
 
 test("migration 65 indexes existing course names and keeps the note's searchable text", () => {
-  const { db } = garden(openDbFile(":memory:", MIGRATIONS.filter((m) => m.version < 65)));
+  // Today's code fills the old database, so the database has the newer columns that code saves until it is updated.
+  const old = openDbFile(":memory:", MIGRATIONS.filter((m) => m.version < 65));
+  old.exec("ALTER TABLE subjects ADD COLUMN purpose TEXT NOT NULL DEFAULT ''; ALTER TABLE learner ADD COLUMN style TEXT NOT NULL DEFAULT ''; ALTER TABLE learner ADD COLUMN toward TEXT NOT NULL DEFAULT ''");
+  const { db } = garden(old);
   try {
     db.exec(`
+      ALTER TABLE subjects DROP COLUMN purpose;
+      ALTER TABLE learner DROP COLUMN style;
+      ALTER TABLE learner DROP COLUMN toward;
       UPDATE plan_concepts SET status = 'done' WHERE subject_code = 'or';
       INSERT INTO note_search (id, subject, title, terms, body) VALUES ('or-01', 'Orchards', 'Root spread', 'roots', 'Roots take up water.');
     `);

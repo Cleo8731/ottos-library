@@ -334,7 +334,7 @@ export function unreadWork(names: readonly string[]): string {
 
 export async function runJudge(deps: DoingDeps, itemId: number, mode: JudgeMode, tests: CodeTestsRecord | null = null): Promise<JudgeOutcome> {
   const ctx = itemContext(deps.db, itemId);
-  if (ctx === null) return { ok: false, reason: "That item is not there any more." };
+  if (ctx === null) return { ok: false, reason: "That problem is not there any more." };
   const c = ctx.item.content;
   if (c.reference === null && c.statement === null) return { ok: false, reason: "Paste the problem's statement first: without it there is nothing to judge the work against." };
   const existing = c.reference === null ? [] : c.keyPoints;

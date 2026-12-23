@@ -46,12 +46,6 @@
   scroll-snap-type: y proximity;
 }
 
-/* A stack of asks can fill the page. Let the page scroll far enough to show the tab's rows under
-   the sticky heads, while a shorter tab still ends at its content. */
-.plan-page :is(.materials, .timetable):has(> .goal-banners) .plan-box {
-  min-height: calc-size(max-content, min(size, 12rem));
-}
-
 .panel .lib-page-column.plan-page > h1 {
   margin-bottom: var(--s4);
 }
@@ -211,11 +205,6 @@
   font-weight: 400;
 }
 
-/* What stands alone between the tabs and the box (a place to drop files): clear of the box by the same space as it is of the tabs. */
-.tabs-above {
-  margin-bottom: var(--s3);
-}
-
 /* ---- The box: one tab at a time, as long as its content ---- */
 
 .plan-box {
@@ -232,6 +221,84 @@
 
 .plan-panel[hidden] {
   display: none;
+}
+
+/* ---- A tab with no box round it (TabsBox.tsx, `unboxed`): a place to drop files and a table, each with its own edge, scroll together ---- */
+
+/* The page ends where the tab does: the room under the last thing scrolls with it. */
+.lib-page-column.plan-page:has(.tab-scroll) {
+  padding-bottom: 0;
+}
+
+/* A table's head is held one pixel past the top of the tab, so a place that rounds to part of a pixel leaves no line of a row over it. */
+.tabs-box.unboxed {
+  --plan-bar-h: 0px;
+}
+
+/* What scrolls goes under the line of the tabs, so the tab begins right at that line. */
+.tabs-box.unboxed > .plan-tabs-bar {
+  padding-bottom: 0;
+}
+
+.tabs-box.unboxed > .plan-tabs-bar::after {
+  content: none;
+}
+
+/* The tab. Its scroll bar stands in the page's margin beside it, in room kept for it, so what the tab holds is as wide as the line of
+   the tabs whether the bar is drawn or not. */
+.tab-scroll {
+  position: relative;
+  min-height: 0;
+  margin-right: calc(-1 * var(--s4));
+  padding-right: var(--s1);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 88px;
+  scroll-snap-type: y proximity;
+  scrollbar-gutter: stable;
+}
+
+/* Over .tabs-box > *, which gives up no room. */
+.tabs-box > .tab-scroll {
+  flex: 0 1 auto;
+}
+
+.tab-scroll > .plan-panel {
+  padding: var(--s3) 0 calc(var(--s5) + var(--rows-end, 0px));
+}
+
+/* A table with its own edge. Cut without a second place to scroll, so its head is held at the top of what scrolls. */
+.table-box {
+  overflow: clip;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-bar);
+  background: var(--pop);
+}
+
+/* Too little room for the tab (tab-room.ts): the page scrolls, and the tab is as tall as what it holds. The row of tabs is held at the
+   page's top, and a table's head right under it. */
+.lib-page-column.plan-page:has(.in-page) {
+  height: auto;
+}
+
+/* One pixel past the page's top edge and past the table's sides, so a place that rounds to part of a pixel leaves no line of the rows
+   above or beside the bar. */
+.in-page > .plan-tabs-bar {
+  top: -1px;
+  margin: -1px -1px 0;
+  padding: 1px 1px 0;
+}
+
+.in-page > .tab-scroll {
+  margin-right: 0;
+  padding-right: 0;
+  overflow: visible;
+}
+
+.library-body:has(.tabs-box.in-page) {
+  /* The tab's own room for the heads that stay in view, and the row of tabs over them. */
+  scroll-padding-top: calc(88px + 42px);
+  scroll-snap-type: y proximity;
 }
 
 /* A tab that holds sentences or a form, not a table. */
@@ -507,6 +574,31 @@
 
 .plan-table .tick-box {
   vertical-align: middle;
+}
+
+/* A name in a row with tick boxes may wrap. The boxes, and what else the row holds, then stand on the name's first line, where they stand
+   in a row of one line, so a box is as far from the one above as ever (the user, 2026-12-22; styles.css has the rule for a name right
+   beside its box). The name's own cell gives a line the height of a row, and the other cells follow its first line. */
+.plan-table tr:has(.tick-box) > * {
+  vertical-align: baseline;
+}
+
+.plan-table tr:has(.tick-box) > .plan-name {
+  padding-block: calc((40px - 1px - 1lh) / 2);
+}
+
+.plan-table tr:has(.tick-box) .plan-row-button {
+  align-items: baseline;
+}
+
+/* A tag is a little taller than a line of the name. It takes no more of the line than the words do, so its row is as high as the others. */
+.plan-table tr:has(.tick-box) .row-state {
+  margin-block: -2px;
+}
+
+.plan-table tr:has(.tick-box) .plan-row-button .chev {
+  align-self: flex-start;
+  margin-top: calc((1lh - 16px) / 2);
 }
 
 /* A cell of words: a reason, a title, a file's name. */

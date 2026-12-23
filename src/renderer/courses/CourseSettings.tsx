@@ -6,10 +6,10 @@
 // they change. A setting waits for Apply at the window's foot (applying.tsx), and Apply reads the courses again before it is done,
 // so the rows never show the old value for a moment. A change to one course still waits after the drop-down picks another.
 import { readForWork, WorkView } from "../lasting.ts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { CoursesView } from "../../shared/courses.ts";
 import type { ToolsView } from "../../shared/finder.ts";
-import { KeptScroll } from "../KeptScroll.tsx";
+import { useWindowPlace } from "../SettingsWindow.tsx";
 import { WRITING_STAGES } from "./course-needs.ts";
 import { CourseKind } from "./CourseKind.tsx";
 import { FigureWords } from "./FigureWords.tsx";
@@ -49,11 +49,13 @@ export function CourseSettings({ course: picked, onPick }: Props) {
 
   const withSettings = (loaded?.courses.subjects ?? []).filter((c) => WRITING_STAGES.has(c.stage));
   const course = withSettings.find((c) => c.code === picked) ?? withSettings[0];
+  const root = useRef<HTMLDivElement>(null);
+  useWindowPlace(root, course === undefined ? null : `library/settings/course/${course.code}`);
   if (loaded === null) return null;
   if (course === undefined) return <p className="muted">No course has settings yet. A course's settings are here once you have confirmed its plan.</p>;
   const tools = loaded.tools?.subjects.find((t) => t.subject === course.code) ?? null;
   return (
-    <div className="course-settings">
+    <div className="course-settings" ref={root}>
       {withSettings.length > 1 && (
         <label className="course-pick">
           <span>Course</span>
@@ -68,7 +70,7 @@ export function CourseSettings({ course: picked, onPick }: Props) {
       )}
       {withSettings.length === 1 && <p className="course-pick-one">{course.name}</p>}
       {/* Apply can run after a switch. Its callbacks and local fields must belong to the original course. */}
-      <KeptScroll key={course.code} className="library-settings-scroll" place={`library/settings/course/${course.code}`} keep>
+      <Fragment key={course.code}>
         <CourseKind course={course} reload={reload} />
         <StudiedSections course={course} reload={reload} />
         <WorkView value={loaded.courses}>
@@ -83,7 +85,7 @@ export function CourseSettings({ course: picked, onPick }: Props) {
             </section>
           )}
         </WorkView>
-      </KeptScroll>
+      </Fragment>
     </div>
   );
 }

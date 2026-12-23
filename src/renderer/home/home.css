@@ -1,8 +1,8 @@
-/* Home's four boxes (Review, Practice, Lessons, Explore) and the goals' progress lines. Tokens come from styles.css. */
+/* Home's four boxes (Review, Practice, Lessons, Explore) and the schedules' progress lines. Tokens come from styles.css. */
 
 /* ---- Needs you ---- */
 
-/* The banners that ask the user something, enclosed together under one heading; each banner is a card inside (goals.css).
+/* The banners that ask the user something, enclosed together under one heading; each banner is a card inside (banners.css).
    With no banner to show, the enclosure is not drawn at all. */
 .home-attention {
   display: flex;
@@ -11,16 +11,16 @@
   margin: 0 0 var(--s5);
 }
 
-.home-attention:not(:has(.goal-banner)) {
+.home-attention:not(:has(.banner)) {
   display: none;
 }
 
-.home-attention .goal-banner {
+.home-attention .banner {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.home-attention .goal-banners {
+.home-attention .banners {
   margin: 0;
 }
 
@@ -108,7 +108,7 @@
   margin: 0;
 }
 
-/* Small links at the header's right: Review's Goals and Why. */
+/* Small links at the header's right: Review's Why. */
 .home-box-aside {
   display: flex;
   align-items: center;
@@ -139,17 +139,17 @@
   --m: var(--m-explore);
 }
 
-/* ---- The goals' progress lines ---- */
+/* ---- The schedules' progress lines ---- */
 
-/* "Your goals" is shaped like the boxes: its heading (with Open Goals at the right), then a tray with a card for each goal. */
-.home-goals {
+/* "Your schedules" is shaped like the boxes: its heading (with Open schedules at the right), then a tray with a card for each one. */
+.home-schedules {
   display: flex;
   flex-direction: column;
   gap: var(--s2);
   margin: 0 0 var(--s5);
 }
 
-.home-goals-head {
+.home-schedules-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -158,7 +158,7 @@
   font-size: var(--fs-2);
 }
 
-.panel .home-goals .home-goals-title {
+.panel .home-schedules .home-schedules-title {
   margin: 0;
   font: var(--w-title) var(--fs-5) / 1.25 var(--serif);
 }
@@ -286,7 +286,7 @@
 }
 
 /* The banner of questions that failed stands apart from the day's numbers under it. */
-.why-plan > .goal-banner {
+.why-plan > .banner {
   margin-bottom: var(--s3);
 }
 
@@ -318,6 +318,11 @@
 .why-plan tbody th {
   font-weight: 600;
   white-space: normal;
+}
+
+/* Its six columns need more than a settings window's least width: the last one, what happened, ends with the button Try again. */
+.settings-window.wide:has(.why-plan) {
+  width: min(max(60vw, 780px), calc(100vw - 2 * var(--s7)));
 }
 
 /* ---- Lessons ---- */
@@ -355,7 +360,7 @@
   font-size: var(--fs-2);
 }
 
-/* The goals' tray: their cards share the row while each has 260 px, and wrap when they do not. */
+/* The schedules' tray: their cards share the row while each has 260 px, and wrap when they do not. */
 .progress-lines {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
@@ -397,7 +402,7 @@
     border-color var(--dur) var(--ease);
 }
 
-/* A goal's card answers the pointer as a Practice skill card does: its edge turns blue, and it darkens while pressed. */
+/* A schedule's card answers the pointer as a Practice skill card does: its edge turns blue, and it darkens while pressed. */
 .progress-line:is(:hover, :focus-visible) {
   border-color: var(--blue-edge);
 }
@@ -406,23 +411,23 @@
   background: var(--hover);
 }
 
-.progress-goal {
+.progress-name {
   overflow-wrap: anywhere;
   font-weight: 600;
 }
 
-.progress-line .goal-remaining {
+.progress-line .progress-remaining {
   grid-column: 1 / -1;
 }
 
-.progress-line .goal-remaining,
+.progress-line .progress-remaining,
 .progress-line .progress-figure {
   color: var(--ink-2);
   font-size: var(--fs-1);
   white-space: nowrap;
 }
 
-/* How ready the goal is today, as a bar across the tile's foot. */
+/* How ready the user is today, as a bar across the tile's foot. */
 .progress-bar {
   height: 4px;
   overflow: hidden;

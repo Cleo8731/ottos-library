@@ -264,6 +264,18 @@ dialog.settings-window .settings-window-head h2 {
   background: var(--pop);
 }
 
+/* Only the smallest window at the size Large is this short. The box then takes nearly all of its height and keeps less room over and under
+   what it holds, so the buttons that end a form stand in view. */
+@media (height < 580px) {
+  .settings-window.small {
+    max-height: calc(100vh - 2 * var(--s4));
+  }
+
+  .settings-window.small .settings-window-body {
+    padding-block: var(--s4);
+  }
+}
+
 /* ---- Apply and Discard (applying.tsx) ---- */
 
 /* A settings window's foot: Apply and Discard under the part that scrolls, with a line over them, on the window's own surface. */

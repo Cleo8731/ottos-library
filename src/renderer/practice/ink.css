@@ -4,12 +4,13 @@
 
 /* ---- The three tabs of a written item: Text box, Handwrite and Upload ---- */
 
+/* One line of text high, with a step between the words and the line under them (the user, 2026-12-22). Where the row is too long for its
+   room, one-line.ts names in `data-tight` what gives way. */
 .item-work-tabs {
   --tab-gap: var(--s5);
   display: flex;
   flex: none;
   gap: var(--tab-gap);
-  padding-right: 40px;
   margin: 0 0 var(--s3);
   border-bottom: 1px solid var(--edge);
 }
@@ -19,7 +20,7 @@
   align-items: baseline;
   gap: var(--s2);
   margin: 0 0 -1px;
-  padding: var(--s2) 0 var(--s3);
+  padding: 0 0 var(--s1);
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
@@ -50,6 +51,42 @@
 
 .item-final-tab > svg {
   align-self: center;
+}
+
+.item-work-tabs[data-tight~="gaps"] {
+  --tab-gap: var(--s3);
+}
+
+.item-work-tabs[data-tight~="gaps"] > .item-work-tab {
+  gap: var(--s1);
+}
+
+.item-work-tabs[data-tight~="close"] {
+  --tab-gap: var(--s2);
+}
+
+.item-work-tabs[data-tight~="icon"] > .item-final-tab > svg {
+  display: none;
+}
+
+/* The two long names give way before the short ones, down to their first word or the start of it. */
+.item-work-tabs[data-tight~="names"] > .item-work-tab {
+  min-width: 0;
+}
+
+.item-work-tabs[data-tight~="final"] > .item-final-tab {
+  flex-shrink: 9999;
+  min-width: 4.2em;
+}
+
+.item-work-tabs[data-tight~="handwrite"] > #item-tab-write {
+  flex-shrink: 99;
+  min-width: 5em;
+}
+
+.item-work-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The tag on the picture chosen as a drawn final answer, on the Upload tab: the Final answer tab's own blue. */
@@ -173,11 +210,23 @@
   margin-top: var(--s3);
 }
 
-/* The tag stands in the line of the name without making the tab taller, so the row does not move when it goes. */
+/* The tag is as tall as the line of the name, so the row does not move when it goes. */
 .item-final-tab > .tag {
   align-self: center;
-  margin-block: -4px;
+  min-height: 18px;
   margin-left: 2px;
+}
+
+/* No room for the word: an empty ring stands for it, with the word at the pointer. */
+.item-work-tabs[data-tight~="word"] > .item-final-tab > .tag {
+  flex: none;
+  width: 10px;
+  min-height: 10px;
+  padding: 0;
+  border: 2px solid var(--c);
+  border-radius: 50%;
+  background: none;
+  font-size: 0;
 }
 
 .item-final-tab + .item-work-tab {
@@ -187,8 +236,8 @@
 .item-final-tab + .item-work-tab::before {
   content: "";
   position: absolute;
-  top: 9px;
-  bottom: 11px;
+  top: 1px;
+  bottom: calc(var(--s1) + 1px);
   left: calc(var(--tab-gap) / -2);
   border-left: 1px solid var(--hair-strong);
 }
@@ -200,80 +249,30 @@
   font-size: var(--fs-1);
 }
 
-/* ---- The tabs' panels: each fills the height the workspace has left, so the text box and the pad reach the pane's bottom ---- */
+/* ---- The tabs' panels ---- */
 
+/* The side scrolls as one, its tabs with the work, so the work can have the whole height (the user, 2026-12-22; item.css says where it
+   scrolls). A step of room at the left keeps a field's focus ring whole. */
 .item-work > .item-answer.item-written {
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  margin-right: 0;
-  padding-right: 0;
-  overflow: visible;
+  margin-left: calc(-1 * var(--s1));
+  padding-left: var(--s1);
 }
 
-/* Keep the names on one line beside the pop-out. In a narrow pane the counts sit under the names. */
-@container (max-width: 36rem) {
-  .item-work-tabs {
-    --tab-gap: var(--s4);
-  }
-
-  .item-work-tab {
-    gap: var(--s1);
-  }
-}
-
-@container (max-width: 31rem) {
-  .item-work-tabs {
-    --tab-gap: var(--s3);
-    padding-right: var(--s6);
-  }
-
-  /* A first stroke adds a count or clears Empty. Keep the pad in the same place while writing. */
-  .item-work-tab {
-    display: inline-grid;
-    grid-template-rows: auto 22px;
-    align-content: start;
-    justify-items: center;
-    align-items: center;
-    padding-bottom: var(--s2);
-  }
-
-  .item-final-tab {
-    grid-template-columns: auto auto;
-  }
-
-  .item-final-tab > .tag {
-    grid-column: 1 / -1;
-    margin: 0;
-  }
-}
-
-/* A failure must fit alongside all three counts and an empty final answer. */
-.item-work-tab:has(.plan-tab-failed) {
-  display: inline-grid;
-  grid-template-columns: auto auto;
-  row-gap: 0;
-}
-
-.item-work-tab .plan-tab-failed {
-  grid-column: 1 / -1;
-}
-
+/* A panel draws no box of its own: its parts share the side's height with the tabs, so the text box and the pad reach the pane's bottom, and
+   a long panel ends as far above the bar as a short one. */
 .item-tab-panel {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  /* Only this tab scrolls. Keep the focus ring inside the clip and the scroll bar at the panel edge. It reaches through the pane's bottom
-     room, so a long list is cut at the bar and not above it. */
-  margin: calc(-1 * var(--s1)) calc(-1 * var(--panel-pad-x)) calc(-1 * var(--s5)) calc(-1 * var(--s1));
-  padding: var(--s1) calc(var(--panel-pad-x) - 12px) var(--s5) var(--s1);
-  overflow-y: auto;
-  scrollbar-gutter: stable;
+  display: contents;
 }
 
 .item-tab-panel[hidden] {
   display: none;
+}
+
+.item-work-tab .plan-tab-failed {
+  display: inline-flex;
+  align-self: center;
 }
 
 /* The text box starts a few lines tall and grows with what is typed until it reaches the pane's bottom; past that it scrolls inside. */
@@ -297,10 +296,9 @@
 
 .ink-pad {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   flex-direction: column;
   gap: var(--s2);
-  min-height: 0;
 }
 
 .ink-pad:focus {
@@ -349,6 +347,15 @@
   margin-right: 4px;
   padding-right: 4px;
   border-right: 1px solid var(--hair);
+}
+
+/* In the smallest pane the tools stand closer, so the "?" keeps its place at the end of the second line. */
+@container practice-page (width < 700px) {
+  .ink-tools > .ink-group {
+    gap: 0;
+    margin-right: 2px;
+    padding-right: 2px;
+  }
 }
 
 .ink-icon {

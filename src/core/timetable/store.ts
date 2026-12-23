@@ -95,11 +95,11 @@ export interface Entry {
   scope: SubjectScope | null;
   /** True when the user added or changed the row: a later read leaves it as it is. */
   byUser: boolean;
-  /** The goal an exam is linked to. */
+  /** What an exam's practice schedule is for: its row in goals. */
   goalId: number | null;
-  /** The user's word on an exam as a goal; null while it waits. */
+  /** The user's word on an exam: "goal" for one with a practice schedule; null while it waits. */
   answer: "goal" | "none" | null;
-  /** For a linked exam: a day the files give that is not the goal's, until the user says which holds. */
+  /** For an exam with a schedule: a day the files give that is not the schedule's, until the user says which holds. */
   fileDate: string | null;
   /** For a topic of a course learned in class: the user started its notes before its day (pace.ts). */
   startNow: boolean;
@@ -248,7 +248,7 @@ export function deleteEntry(db: StudyDb, id: number): void {
   db.prepare("DELETE FROM timetable_entries WHERE id = ?").run(id);
 }
 
-/** A goal was removed: an exam linked to it is no goal any more, and is not asked about again. */
+/** A schedule was removed: its exam has none any more, and is not asked about again. */
 export function unlinkGoal(db: StudyDb, goalId: number): void {
   db.prepare("UPDATE timetable_entries SET goal_id = NULL, answer = 'none', file_date = NULL WHERE goal_id = ?").run(goalId);
 }

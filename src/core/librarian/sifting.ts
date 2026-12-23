@@ -10,51 +10,30 @@
 //
 // Code does not check that a passage's first words are in the file; the model is trusted.
 import type { CoursePlan, PlanEdits } from "../../shared/courses.ts";
-import { goalDetailParts, goalWords, type GoalKind } from "../../shared/goals.ts";
-import type { LearnerGoal } from "../learner.ts";
+import type { LearnerSubject } from "../learner.ts";
 
 /** The planner's rules for sifting; shared by the planners that read the learner's files. */
-export const SIFTING_RULES = `Sifting the learner's files. A file can hold padding beside the material. Read each file through (read_source), not only the parts a search finds, so that you can judge its passages. Judge every passage against what this learner wants to learn: their goals, their About me and the subject.
+export const SIFTING_RULES = `Sifting the learner's files. A file can hold padding beside the material. Read each file through (read_source), not only the parts a search finds, so that you can judge its passages. Judge every passage against what this learner wants to learn: what they want from this course, their About me and the subject.
 - Material: the ideas, definitions, rules, methods and facts that teach what the learner wants to learn, and a worked example that teaches its idea.
 - Padding: marketing and course promotion ("our course is used by thousands of students"), author credentials and bios, anecdotes and stories, thanks and housekeeping, and hyper-specific examples that are in the file for the writing's sake and do not carry the idea.
-- Padding depends on the goals. A passage that is padding for one goal can be material for another: for a goal of passing an exam, "the exam always asks for the units in your final answer" is material; for a goal of understanding the subject out of curiosity it may be padding.
-- Padding is a kind of passage, never a matter of scope: a passage that teaches an idea of the subject is material even when no goal uses that idea.
+- Padding depends on what the learner wants. A passage that is padding for one learner can be material for another: for someone who sits the exam, "the exam always asks for the units in your final answer" is material; for someone who wants to understand the subject out of curiosity it may be padding.
+- Padding is a kind of passage, never a matter of scope: a passage that teaches an idea of the subject is material even when the learner's words do not call for that idea.
 - Plan concepts only from material, and never name a padding passage as the place a concept is taught.
 - A passage you are sure is padding goes in "padding", with its first words and what kind of padding it is. The learner is never asked about these and never shown the list, so do not mention padding in the summary or in any reason. The writer is told to leave these passages out. List the clear ones, the longest first; do not list single sentences of filler.
 - A passage you really cannot judge (an anecdote that may show the idea at work, an example that may be essential) goes in "unsure": a short quote or summary, one sentence on why you are unsure, and the key of the concept whose note it would go into. The learner ticks the ones they want taught, and the rest are left out. Most passages are clearly material or clearly padding, so decide those yourself. Do not use "unsure" to avoid a decision.`;
 
-/** A goal as the writers read it: its name, description and date, its kind, and what part of a subject it covers when only part (PD-40, PD-41). */
-export interface PromptGoal {
-  name: string;
-  description?: string | undefined;
-  dueDate: string | null;
-  kind?: GoalKind | undefined;
-  covers?: string | null | undefined;
-  /** For a planner of one course: true when the user tied the goal to that course (`goalsForCourse`). */
-  forThisCourse?: boolean | undefined;
-}
-
 /**
- * The goals as a planner of one course reads them: all of them, in their order, each marked when the user tied it to that course
- * (the user, 2026-12-12). A planner reads every goal, so a goal for another course can still inform this one as background.
+ * What the learner wants from the course a model works for, in their own words, and whether they take it in a class now, where the material's
+ * homework and exams are theirs to do. These words alone lead a course (the user, 2026-12-23): what the learner prepares for in a practice
+ * schedule never changes which ideas a course holds or how deep they go, so no planner is told of it.
  */
-export function goalsForCourse(goals: readonly LearnerGoal[], subject: string): PromptGoal[] {
-  return goals.map((g) => ({ name: g.name, description: g.description, dueDate: g.dueDate, kind: g.kind, covers: g.covers, forThisCourse: g.subjects.includes(subject) }));
-}
-
-/** What a planner is told when some goals are marked for its course and some are not. */
-const FOR_THIS_COURSE_RULE = `The goals marked "for this course" are the ones the learner tied to this course: plan for them. The other goals are not tied to this course: use them only as background, where they plainly bear on this course.`;
-
-/** The learner's goals as prompt lines, in their order. A course with no goal tied to it reads them all as before, with no mark. */
-export function goalLines(goals: readonly PromptGoal[], today: string): string[] {
-  if (goals.length === 0) return ["Their goals: (none written)"];
-  const lines = goals.map((g, i) => {
-    const notes = [...(g.forThisCourse === true ? ["for this course"] : []), ...(g.dueDate === null ? [] : [`their date: ${g.dueDate}`]), ...goalDetailParts(g)];
-    return `${i + 1}. ${goalWords(g)}${notes.length === 0 ? "" : ` (${notes.join("; ")})`}`;
-  });
-  const marked = goals.filter((g) => g.forThisCourse === true).length;
-  const rule = marked > 0 && marked < goals.length ? [FOR_THIS_COURSE_RULE] : [];
-  return [goals.length === 1 ? "Their goal:" : "Their goals, in their order (the first wins when two things compete):", ...lines, `(Today is ${today}.)`, ...rule];
+export function wantsLines(subject: Pick<LearnerSubject, "purpose" | "inClass">): string[] {
+  const words = (subject.purpose ?? "").trim();
+  return [
+    "What the learner wants from this course, in their own words:",
+    words === "" ? "(They wrote nothing. Judge it from the course's name and from what they say about themselves.)" : words,
+    ...(subject.inClass === true ? ["", "The learner is taking this course in a class now, so its homework and exams are work they have to do there."] : []),
+  ];
 }
 
 export interface PassageChoice {

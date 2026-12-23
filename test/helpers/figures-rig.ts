@@ -2,6 +2,7 @@
 // the figures service over them. No call reaches a provider and nothing is run or downloaded.
 import assert from "node:assert/strict";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { PlanUsage } from "../../src/core/calls/plan-usage.ts";
 import { DockerCli } from "../../src/core/containers/docker.ts";
 import type { Compiled, FigureCompiler } from "../../src/core/figures/compile.ts";
 import { Figures, type DockerLook } from "../../src/core/figures/figures.ts";
@@ -75,7 +76,7 @@ export interface Rig {
   compiler: ReturnType<typeof fakeCompiler>;
 }
 
-export function rig(s: TempStudy, notes: NoteStore, m: ReturnType<typeof model>, over: Partial<Rig["docker"]> = {}): Rig {
+export function rig(s: TempStudy, notes: NoteStore, m: ReturnType<typeof model>, over: Partial<Rig["docker"]> = {}, usage?: PlanUsage): Rig {
   const docker = { looks: 0, starts: 0, state: "running" as DockerLook["kind"], tools: true, builds: 0, ...over };
   const cli = new DockerCli(new FakeRunner(), "docker");
   const look = (): DockerLook => ({ kind: docker.state, cli: docker.state === "running" ? cli : null });
@@ -86,6 +87,7 @@ export function rig(s: TempStudy, notes: NoteStore, m: ReturnType<typeof model>,
     db: s.db,
     notes,
     call: { query: m.query, tempRoot: s.dir },
+    ...(usage === undefined ? {} : { usage }),
     compiler,
     docker: {
       look: () => (docker.looks++, Promise.resolve(look())),

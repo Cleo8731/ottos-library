@@ -97,7 +97,7 @@ export function trimmedFigures(before: FiguresFile | null, after: FiguresFile | 
 }
 
 /** The claim lines the trim is shown: each claim's id and what it rests on. */
-function claimLines(claims: ClaimsFile | null): string[] {
+export function claimLines(claims: ClaimsFile | null): string[] {
   if (claims === null) return ["(The note has no claims file.)"];
   return claims.claims.map((c) => {
     const b = c.basis;

@@ -45,10 +45,10 @@ function study(): TempStudy {
   completeFirstRun(
     s.db,
     {
-      aboutMe: "I code in Python every day.",
-      goals: [{ name: "Pass the coding interview", dueDate: "2026-12-24" }],
+      background: { known: "I code in Python every day.", style: "", toward: "" },
+      goals: [],
       subjects: [
-        { code: "cd", name: "Coding", mode: "taught" },
+        { code: "cd", name: "Coding", mode: "taught", purpose: "I want to pass the coding interview." },
         { code: "sd", name: "System design", mode: "taught" },
       ],
     },
@@ -116,7 +116,7 @@ test("lines are written only where missing: a row with a line and a dropped row 
     const prompt = m.query.seen[0]!.prompt;
     assert.match(prompt, /Coding course \(subject code cd\)/);
     assert.match(prompt, /I code in Python every day\./);
-    assert.match(prompt, /Pass the coding interview \(their date: 2026-12-24\)/);
+    assert.match(prompt, /What the learner wants from this course, in their own words:\nI want to pass the coding interview\./);
     assert.deepEqual([...prompt.matchAll(/^- key: (\S+)$/gm)].map((x) => x[1]), ["a", "d"]);
     assert.match(prompt, /- b: B\. Its line: You already have this one\./);
     assert.doesNotMatch(prompt, /\bc\b.*C is one idea/s, "a dropped row is not shown");

@@ -6,7 +6,7 @@
  * What the app may do with what is in a file, for one course. A file may have several of these: a lecture with exercises is
  * taught from and gives problems. A file with none of them is "not used".
  *   teach      it sets what the course covers, and notes are written from it
- *   gaps       it only fills what the course lacks or covers thinly, and never decides what the course contains
+ *   gaps       it only adds to the ideas the other files teach, and never decides what the course contains
  *   problems   its problems go into Practice's bank
  *   solutions  it holds the solutions of problems (its own, or another file's)
  *   needed     a problem cannot be done without it: a data set, starter code, a recording
@@ -23,7 +23,7 @@ export function isMaterialUse(value: unknown): value is MaterialUse {
 /** A use's short name, as a column's head and a row's words, and the one line that explains it. */
 export const USE_WORDS: Record<MaterialUse, { name: string; tip: string }> = {
   teach: { name: "Teach from it", tip: "It sets what the course covers, and notes are written from it." },
-  gaps: { name: "Extra reading", tip: "It only fills what the course lacks or covers thinly. It never decides what the course contains." },
+  gaps: { name: "Extra reading", tip: "It only adds to the ideas your other files teach. An idea that only it has is offered as a suggestion." },
   problems: { name: "Problems", tip: "Its problems go into Practice." },
   solutions: { name: "Solutions", tip: "It holds the solutions of problems. Notes and lessons are never written from it." },
   needed: { name: "Needed for a problem", tip: "A problem cannot be done without it: a data set, starter code or a recording." },
@@ -211,6 +211,27 @@ export interface SolutionAsk {
   problem: { title: string; where: string; statement: string };
 }
 
+/** What extra reading adds to one written note of the course (core/librarian/note-additions.ts). */
+export interface MaterialAddition {
+  id: number;
+  noteId: string;
+  noteTitle: string;
+  /** "coming": the app is to write it. "struck": the user left it out or took it out. */
+  state: "added" | "coming" | "failed" | "struck";
+  /** True while a call is writing it. */
+  writing: boolean;
+  /** One sentence: what the note has now, or is to get. */
+  words: string;
+  /** The files it comes from, by name. */
+  files: string[];
+  /** The first new claim in the note, where the note opens; null when the addition is not in it. */
+  claim: string | null;
+  /** Why it could not be added. */
+  problem: string | null;
+  /** In its note, and not seen on the list yet. */
+  fresh: boolean;
+}
+
 export interface MaterialsView {
   subject: string;
   /** The course's name. */
@@ -225,6 +246,8 @@ export interface MaterialsView {
   /** Why the last sorting did not work out, until the next one starts; null otherwise. */
   sortProblem: string | null;
   solutionAsks: SolutionAsk[];
+  /** What the course's extra reading adds to its written notes, in the order it was found. */
+  additions: MaterialAddition[];
 }
 
 /** What a course's materials wait for, as its banners count it (course-needs.ts). */
@@ -239,14 +262,20 @@ export interface MaterialNeeds {
   retryableFiles: number;
   /** Files whose read for problems did not work out. */
   failedReads: number;
+  /** True while a call is sorting files of the course. */
+  sorting: boolean;
   /** Files nobody has sorted yet, when no call is sorting them now. */
   unsorted: number;
   /** Why the last sorting did not work out; null when it did, or none ran. */
   sortProblem: string | null;
+  /** The notes that extra reading was added to and that the user has not seen on the list yet. */
+  additions: number;
+  /** The additions that could not be written. */
+  failedAdditions: number;
 }
 
 /** A course whose materials wait for nothing. */
-export const NO_MATERIAL_NEEDS: MaterialNeeds = { copies: 0, solutions: 0, failedFiles: 0, retryableFiles: 0, failedReads: 0, unsorted: 0, sortProblem: null };
+export const NO_MATERIAL_NEEDS: MaterialNeeds = { copies: 0, solutions: 0, failedFiles: 0, retryableFiles: 0, failedReads: 0, sorting: false, unsorted: 0, sortProblem: null, additions: 0, failedAdditions: 0 };
 
 /** Each refused file counts once. A failure of the whole folder or zip counts once too. */
 export function intakeFailures(refused: readonly unknown[], notes: readonly string[]): number {
@@ -296,6 +325,12 @@ export interface MaterialsApi {
   showMaterial(subject: string, sourceId: string): Promise<void>;
   /** Picks a file of the course for its next refine, or takes it off again. */
   setRefinePick(subject: string, sourceId: string, picked: boolean): Promise<void>;
+  /** Leaves out what extra reading would add to a note, or takes it out of the note again. */
+  strikeAddition(subject: string, id: number): Promise<MaterialsResult>;
+  /** Puts back an addition that was taken out, or tries one that failed again. */
+  addAgain(subject: string, id: number): Promise<MaterialsResult>;
+  /** The list of additions is on the user's screen. */
+  additionsSeen(subject: string): Promise<void>;
   /** Calls back when a course's materials change; returns a function that stops the calls. */
   onMaterialsChanged(callback: () => void): () => void;
 }
@@ -315,6 +350,9 @@ export const MATERIALS_CHANNELS = {
   removeMaterial: "otto:remove-material",
   showMaterial: "otto:show-material",
   setRefinePick: "otto:set-refine-pick",
+  strikeAddition: "otto:strike-addition",
+  addAgain: "otto:add-again",
+  additionsSeen: "otto:additions-seen",
   /** Sent from the main process to the window. */
   materialsChanged: "otto:materials-changed",
 } as const;

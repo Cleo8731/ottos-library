@@ -2,11 +2,9 @@
 // functions over plain data; `plan.ts` gathers the data from the record and keeps the result.
 //
 // When everything fits, everything is asked. On a full day:
-//   1. the put-first part (the concepts a put-first dated goal covers, PD-41) is packed first, with the room shared
-//      between its subjects by priority weight;
-//   2. the rest takes what is left, shared the same way; a share a subject does not use passes on, by weight;
-//   3. a Very Low subject (weight 0) takes only what everything else leaves, in either part;
-//   4. inside a subject's share the most urgent come first: yesterday's misses (relearning reviews), then the
+//   1. the room is shared between the subjects by priority weight; a share a subject does not use passes on, by weight;
+//   2. a Very Low subject (weight 0) takes only what everything else leaves;
+//   3. inside a subject's share the most urgent come first: yesterday's misses (relearning reviews), then the
 //      concepts whose recall has fallen furthest below their target; ties go by teaching order.
 // A candidate that does not fit the minutes left is passed over and the next one is tried.
 import type { PlanPart } from "../../shared/review.ts";
@@ -35,8 +33,6 @@ export interface PackSubject {
 export interface PackInput {
   candidates: readonly PackCandidate[];
   subjects: ReadonlyMap<string, PackSubject>;
-  /** The note ids of the candidates a put-first goal whose day has not passed covers (a goal that covers only part of a subject puts only that part first). */
-  putFirst: ReadonlySet<string>;
   /** The minutes left in the day's limit. */
   room: number;
 }
@@ -154,34 +150,27 @@ export function turnOrder(groups: ReadonlyMap<string, readonly PackCandidate[]>,
 
 /** Packs the day: who is asked, in what order, and who the room left out (RD-16, RD-22). */
 export function packDay(input: PackInput): PackResult {
-  const { candidates, subjects, putFirst, room } = input;
+  const { candidates, subjects, room } = input;
   const weight = (c: PackCandidate): number => subjects.get(c.subject)?.weight ?? 0;
-  const part = (c: PackCandidate): PlanPart => (weight(c) === 0 ? "very_low" : putFirst.has(c.noteId) ? "put_first" : "rest");
+  const part = (c: PackCandidate): PlanPart => (weight(c) === 0 ? "very_low" : "rest");
   const parts = new Map(candidates.map((c) => [c.noteId, part(c)] as const));
   const inPart = (p: PlanPart): PackCandidate[] => candidates.filter((c) => part(c) === p);
   const shares = new Map<string, number>();
 
-  let pickedPutFirst: Map<string, PackCandidate[]>;
   let pickedRest: Map<string, PackCandidate[]>;
   let pickedVeryLow: PackCandidate[];
   if (candidates.reduce((n, c) => n + c.minutes, 0) <= room + EPS) {
     // Everything fits: everything is asked.
-    pickedPutFirst = groupBySubject(inPart("put_first"));
     pickedRest = groupBySubject(inPart("rest"));
     pickedVeryLow = [...inPart("very_low")].sort(byUrgency);
   } else {
-    let left = room;
-    const first = fill(inPart("put_first"), subjects, left);
-    left -= first.used;
-    const rest = fill(inPart("rest"), subjects, left);
-    left -= rest.used;
-    for (const [s, minutes] of [...first.shares, ...rest.shares]) shares.set(s, minutes);
-    pickedPutFirst = first.picked;
+    const rest = fill(inPart("rest"), subjects, room);
+    let left = room - rest.used;
+    for (const [s, minutes] of rest.shares) shares.set(s, minutes);
     pickedRest = rest.picked;
-    // Very Low takes only what everything else leaves; a put-first subject's candidates are tried first.
+    // Very Low takes only what everything else leaves.
     pickedVeryLow = [];
-    const veryLow = [...inPart("very_low")].sort((a, b) => Number(putFirst.has(b.noteId)) - Number(putFirst.has(a.subject)) || byUrgency(a, b));
-    for (const c of veryLow) {
+    for (const c of [...inPart("very_low")].sort(byUrgency)) {
       if (c.minutes <= left + EPS) {
         left -= c.minutes;
         pickedVeryLow.push(c);
@@ -189,16 +178,11 @@ export function packDay(input: PackInput): PackResult {
     }
   }
 
-  const order = [...turnOrder(pickedPutFirst, subjects), ...turnOrder(pickedRest, subjects), ...pickedVeryLow.map((c) => c.noteId)];
+  const order = [...turnOrder(pickedRest, subjects), ...pickedVeryLow.map((c) => c.noteId)];
   const asked = new Set(order);
   const leftOut = candidates
     .filter((c) => !asked.has(c.noteId))
-    .sort(
-      (a, b) =>
-        Number(putFirst.has(b.noteId)) - Number(putFirst.has(a.subject)) ||
-        Number(weight(b) > 0) - Number(weight(a) > 0) ||
-        byUrgency(a, b),
-    )
+    .sort((a, b) => Number(weight(b) > 0) - Number(weight(a) > 0) || byUrgency(a, b))
     .map((c) => c.noteId);
   return { order, leftOut, parts, shares };
 }

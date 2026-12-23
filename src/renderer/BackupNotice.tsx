@@ -5,7 +5,7 @@ import { TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { BackupStatus } from "../shared/api.ts";
 import { ICON } from "./icons.tsx";
-import "./goals/goals.css";
+import "./banners.css";
 import "./backup-notice.css";
 
 /** How often Home asks again, so the line follows a backup that finishes while it is open. */
@@ -48,9 +48,9 @@ export function BackupNotice() {
 
 export function BackupFailedView({ lastGoodAt }: { lastGoodAt: string | null }) {
   return (
-    <div className="goal-banners">
-      <section className="goal-banner backup-failed" role="status" aria-label="The last backup did not work">
-        <p className="goal-banner-question">
+    <div className="banners">
+      <section className="banner backup-failed" role="status" aria-label="The last backup did not work">
+        <p className="banner-question">
           <TriangleAlert {...ICON} size={15} className="banner-mark" />
           <b className="banner-name">The last backup did not work.</b> Your study data is still safe on this computer. The next backup will try again.{" "}
           {lastGoodAt !== null && <span className="backup-last-good">{`The last good backup was ${formatTime(lastGoodAt)}.`}</span>}

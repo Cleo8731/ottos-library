@@ -15,21 +15,25 @@
 }
 
 .item-layout {
+  /* The margin beside each side: its scroll bar's 12 pixels, and before them this lane, where the pop-out button stands. */
+  --pop-lane: calc(var(--panel-pad-x) - 12px);
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(300px, 1fr) minmax(360px, 1.15fr);
+  grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.15fr);
   /* The two sides take the height, and the bar under them its own. */
   grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
 }
 
-/* The problem pane: its scroll bar sits at its right edge, beside the line between the panes. Both panes start as far under the
-   panel's top as every page does, so the problem's title stands where a page's title stands. */
+/* The problem pane: its scroll bar sits at its right edge, beside the line between the panes, with its pop-out button in the margin before
+   it, as on the workspace. Both panes start as far under the panel's top as every page does, so the problem's title stands where a page's
+   title stands. */
 .item-side {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--s6) var(--s7) var(--s6) 0;
+  scrollbar-gutter: stable;
+  padding: var(--s6) var(--pop-lane) var(--s6) 0;
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
 }
@@ -49,9 +53,16 @@
   border-left: 1px solid var(--edge);
 }
 
+/* The smallest window at the size Large: the work gives up a little of the room beside the line, so its row of tabs keeps every name. */
+@container practice-page (width < 700px) {
+  .item-layout:not(.one-pane, .pop-out-layout) .item-work {
+    padding-left: var(--s4);
+  }
+}
+
 /* The box in the workspace scrolls inside itself when it is longer than the pane (a long report, many photos); the code box instead gives
    the editor the room, below. The box reaches through the panel's right margin, so its scroll bar stands at the panel's edge, where a
-   page's does, and clear of the side's pop-out button; the room of the bar is always kept, so what is in the box ends at the panel's
+   page's does, with the side's pop-out button between; the room of the bar is always kept, so what is in the box ends at the panel's
    own right edge whether it scrolls or not. */
 .item-work > .item-answer,
 .item-work > .item-report,
@@ -59,7 +70,7 @@
   flex: 1;
   min-height: 0;
   margin: 0 calc(-1 * var(--panel-pad-x)) 0 0;
-  padding-right: calc(var(--panel-pad-x) - 12px);
+  padding-right: var(--pop-lane);
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -141,6 +152,18 @@
   font-weight: 500;
   text-underline-offset: 3px;
   cursor: pointer;
+}
+
+/* On a narrow page the longest of the three keeps to one line; where it cannot, its second line starts under its first. */
+@container practice-page (width < 700px) {
+  .item-stuck-list {
+    padding-left: 1.1em;
+  }
+
+  .item-stuck-link {
+    gap: var(--s1);
+    text-align: left;
+  }
 }
 
 .item-stuck-link:hover:not(:disabled) {
@@ -246,9 +269,9 @@
   margin-right: var(--s3);
 }
 
-/* With the work in a window of its own Skip is the last thing in the bar, so its words end where the page's right edge is. */
+/* With the work in a window of its own Skip is the last thing in the bar, a step in from the page's right edge (the user, 2026-12-22). */
 .item-bar-end:has(.item-bar-work:empty) > .item-skip-link {
-  margin-right: -4px;
+  margin-right: var(--s5);
 }
 
 /* The reason stays with Submit. A long message leaves room to edit the work. */
@@ -717,13 +740,13 @@
   margin: 18px 0 0;
 }
 
-/* These two scroll as a whole, with no tabs above them, so they reach through the pane's top and bottom room: what scrolls is cut at the
-   panel's edge and at the bar, as the problem beside it is, and never in the middle of the pane. */
+/* These scroll as a whole, so they reach through the pane's top and bottom room: what scrolls is cut at the panel's edge and at the bar, as
+   the problem beside it is, and never in the middle of the pane. */
 .item-work > .item-report,
-.item-work > .item-reveal {
+.item-work > .item-reveal,
+.item-work > .item-written {
   margin-block: calc(-1 * var(--s6)) calc(-1 * var(--s5));
   padding-block: var(--s6) var(--s5);
-  padding-right: var(--panel-pad-x);
 }
 
 .item-report h3 {
@@ -760,10 +783,6 @@
 .item-outcomes label.chosen {
   border-color: var(--blue-edge);
   background: var(--well);
-}
-
-.item-outcomes label input {
-  margin-top: 4px;
 }
 
 .item-outcomes label span span {
@@ -1099,10 +1118,6 @@
 
 /* A typed answer in the workspace: its Text box tab's box takes the pane's height, as the code editor does (on paper it starts a few
    lines tall and grows: ink.css). */
-.item-work > .item-written.typed {
-  padding-bottom: var(--s3);
-}
-
 .item-work > .item-written.typed textarea.written {
   flex: 1 1 0;
   resize: none;
@@ -1124,6 +1139,14 @@
   font-size: var(--fs-1);
   color: var(--ink);
   text-align: right;
+}
+
+/* In a narrow bar it takes the room between Report and Skip, on two short lines, so Finish keeps its place and the bar its height. */
+@container (width < 700px) {
+  .item-sketch-line {
+    flex: 1 1 0;
+    text-wrap: balance;
+  }
 }
 
 /* Under a final answer: whether the work shown is marked, or optional and read only to find where a wrong answer went wrong. */
@@ -1193,11 +1216,6 @@
 
 .item-ticks label:hover {
   background: var(--blue-wash);
-}
-
-.item-ticks input {
-  flex: none;
-  margin-top: 0.3em;
 }
 
 .item-tick-count {
@@ -1345,7 +1363,7 @@
 /* ---- Pop-outs: a side in a window of its own (PopOutPane.tsx) ---- */
 
 /* Each side sits in a box of the layout's grid, with the button that pops it out at its top right. The button is outside the side's own
-   scrolling, so it stays put while a long problem scrolls under it. */
+   scrolling, so it stays put while the side scrolls beside it. */
 .item-pane {
   position: relative;
   display: flex;
@@ -1367,17 +1385,18 @@
   flex: 1;
 }
 
-/* A small square icon button, quiet until the pointer is on it. On the problem it sits inside the pane's right padding, level with the
-   middle of the title's first line; on the work it lines up with the panel's right edge, as the workspace does, level with the tabs' names. */
+/* A small square icon button, quiet until the pointer is on it. It stands in the margin between what scrolls and the scroll bar, two pixels
+   clear of both, so nothing ever passes under it and no row makes room for it (the user, 2026-12-22). It is level with the side's first
+   line: here the problem's title. */
 .item-pane-pop {
   position: absolute;
   z-index: 2;
-  top: calc(var(--s6) + var(--fs-6) * 0.575 - 15px);
-  right: var(--s4);
+  top: calc(var(--s6) + var(--s1));
+  right: 14px;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: calc(var(--pop-lane) - 4px);
+  aspect-ratio: 1;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--r-control);
@@ -1386,27 +1405,21 @@
   cursor: pointer;
 }
 
+/* The workspace's margin is the panel's, outside the side's box. Its first line is the tabs' names or a form's first question, and in the
+   code box the taller row with Run. */
 .item-pane-work > .item-pane-pop {
+  top: calc(var(--s6) - 3px);
+  right: calc(2px - var(--pop-lane));
+}
+
+.item-pane-work:has(.codebox-head) > .item-pane-pop {
   top: calc(var(--s6) + 2px);
-  right: 0;
 }
 
 .item-pane-pop:hover {
   border-color: var(--hair-strong);
   background: var(--well);
   color: var(--ink);
-}
-
-/* A scrolling form has no fixed tab row. Its pop-out sits in the margin beside the fields, level with the form's first line. */
-.item-pane-work:has(.item-report, .item-reveal) > .item-pane-pop {
-  top: calc(var(--s6) - 6px);
-  right: calc(-1 * var(--s5));
-}
-
-/* The code box's head stands where the tabs' names do, level with the pop-out button. */
-.item-pane-work .codebox-head {
-  min-height: 34px;
-  padding-right: 40px;
 }
 
 /* A side is away: a line at the top says where, and the side left behind takes the whole width. */
@@ -1449,26 +1462,52 @@
   border-left: 0;
 }
 
+/* The problem with no neighbour ends at the page's right edge, its scroll bar there too, in line with the box over it that says where the
+   work is; its pop-out button stands at that edge, beside the title (the user, 2026-12-22). */
+:is(.one-pane, .pop-out-layout) .item-side {
+  padding-right: 0;
+  scrollbar-gutter: auto;
+}
+
 .one-pane .item-side > * {
   max-width: var(--read-measure);
 }
 
-/* Alone on the page the problem reaches through the panel's right margin, so its scroll bar stands at the panel's edge, as a page's does,
-   and the pop-out button at the page's right edge, where it is on the work. */
-:is(.one-pane, .pop-out-layout) > .item-pane-problem {
-  margin-right: calc(-1 * var(--panel-pad-x));
+:is(.one-pane, .pop-out-layout) .item-title {
+  padding-right: 40px;
 }
 
 :is(.one-pane, .pop-out-layout) > .item-pane-problem > .item-pane-pop {
-  right: var(--panel-pad-x);
+  top: calc(var(--s6) - 2px);
+  right: 0;
+  width: 30px;
+  animation: clear-of-scroll-bar linear both;
+  animation-timeline: --problem;
 }
 
-/* The pop-out's page: the panel fills the window, edge to edge, under Windows' own title bar. The app's window is at least 1000 pixels
-   wide; a pop-out may be narrower. */
-body.pop-out-body {
-  min-width: 0;
+/* A problem long enough to scroll has its scroll bar at that edge, so its button steps clear of the bar: to its left on the page, where the
+   problem's lines are short, and into the margin in the problem's own window, where they reach the edge. The pane's scroll timeline runs
+   only while the pane can scroll, so a short problem's button stays where it is. */
+.item-pane-problem {
+  timeline-scope: --problem;
 }
 
+.item-side {
+  scroll-timeline: --problem;
+}
+
+@keyframes clear-of-scroll-bar {
+  from,
+  to {
+    right: var(--clear-of-bar, 12px);
+  }
+}
+
+.pop-out-layout > .item-pane-problem {
+  --clear-of-bar: calc(4px - var(--panel-pad-x));
+}
+
+/* The pop-out's page: the panel fills the window, edge to edge, under Windows' own title bar. */
 .pop-out-page {
   height: 100%;
 }

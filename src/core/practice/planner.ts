@@ -84,6 +84,7 @@ import {
   updatePlan,
   userLinks,
   type EntryRow,
+  type PracticePlanRow,
   type SwitchName,
 } from "./store.ts";
 
@@ -178,6 +179,26 @@ const LADDERS = "Planning these ladders";
 const FILES_BUSY = "The course's files that hold problems are still being read. Plan again when they are done, so the plan sees their problems.";
 const sectionKey = (subject: string, section: string): string => `${subject}\u0000${section}`;
 const ASK_FOR_CAPSTONES = "Please propose capstones for this subject: whole problems that use several skills at once, and say which skills each needs.";
+
+/** Why a refine that the app's closing ended did not work out. */
+const REFINE_STOPPED = "The app was closed while the plan was being refined, so it stopped. The plan is as it was.";
+
+type Refined = Pick<PracticePlanRow, "status" | "note" | "refines">;
+
+/**
+ * The words of the refine that ran last, while it runs and after it failed; null once a refine worked out. They are the last of
+ * `refines`, and the plan's note says why they are not in the plan: a plan that is there has no other note.
+ */
+const unsettledRefine = (plan: Refined): string | null => (plan.status === "failed" || plan.note === null ? null : plan.refines.at(-1) ?? null);
+
+/** The refines a new plan is made from. The words of one that failed went back to the user (`failedWords`), so they count only if sent again. */
+const settledRefines = (plan: Refined): string[] => (unsettledRefine(plan) === null ? plan.refines : plan.refines.slice(0, -1));
+
+/** The user's own words of a refine that failed, for the box they were typed in; null when none failed, or when the words were the app's. */
+export function failedWords(plan: Refined): string | null {
+  const words = plan.status === "ready" ? unsettledRefine(plan) : null;
+  return words === ASK_FOR_CAPSTONES ? null : words;
+}
 
 export class PracticePlanner {
   private readonly o: PracticePlannerOptions;
@@ -340,7 +361,7 @@ export class PracticePlanner {
       return { ok: true };
     }
     const before = getPlan(db, subject);
-    const refines = [...(before?.refines ?? []), ...(options.words === undefined ? [] : [options.words])];
+    const refines = [...(before === null ? [] : settledRefines(before)), ...(options.words === undefined ? [] : [options.words])];
     startPlan(db, subject, { ...(before === null ? {} : { edits: before.edits }), refines }, this.clock);
     this.planning.add(subject);
     logEvent(db, "practice_plan_started", { subject, refine: options.words !== undefined }, this.clock);
@@ -410,8 +431,9 @@ export class PracticePlanner {
     if (this.o.filesBusy?.(subject) === true) return { ok: false, reason: FILES_BUSY };
     if (text === "") return { ok: false, reason: "Write what should change first." };
     this.refiningNow.add(subject);
-    const refines = [...plan.refines, text];
-    updatePlan(db, subject, { refines, note: null });
+    const refines = [...settledRefines(plan), text];
+    // The note stands until the refine has worked out, so words whose refine the app's closing ends come back too. It is not shown while it runs.
+    updatePlan(db, subject, { refines, note: REFINE_STOPPED });
     logEvent(db, "practice_refine_requested", { subject, words: text.length }, this.clock);
     this.changed();
     this.track(this.runRefine(subject, plan.plan, refines).finally(() => {

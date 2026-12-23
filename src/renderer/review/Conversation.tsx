@@ -254,7 +254,7 @@ interface Props {
   onReply: (turnNumber: number, reply: ProbeReply, thinking: string) => void;
   onContinue: () => void;
   onTeachMeNow: () => void;
-  /** "Leave it for now", offered when a call has stopped the conversation. */
+  /** "End conversation", offered when a call has stopped the conversation. */
   onLeave: () => void;
 }
 
@@ -364,10 +364,10 @@ export function ConversationScreen({ name, mode, activity, title, footer, conver
                 Teach me now
               </WorkButton>
               <button type="button" className="lesson-button quiet" disabled={busy} onClick={onLeave}>
-                Leave it for now
+                End conversation
               </button>
             </span>
-            <p className="notice-aside">{conversation.leaveNote ?? "If you leave it, the conversation ends here, and the answers you marked unclear come back at your next review."}</p>
+            <p className="notice-aside">{conversation.leaveNote ?? "If you end it, the answers you marked unclear come back at your next review."}</p>
           </div>
         )}
         {now.state === "paused" && (

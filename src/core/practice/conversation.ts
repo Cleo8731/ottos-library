@@ -245,7 +245,7 @@ export class PracticeConversations {
     const waiting = openConversation(db);
     if (waiting !== null) {
       const about = entryById(db, waiting.entryId)?.title ?? "a skill";
-      return { ok: false, reason: `Your conversation about ${about} is waiting: finish it before you start another. Its row on the Practice page opens it.` };
+      return { ok: false, reason: `Your conversation about ${about} is still open. Only one can be open at a time.`, otherOpen: true };
     }
     const conv = insertConversation(db, { attemptId, entryId, findingId, label: findingId === null && attempt.gaveUp ? "teach" : "find" }, this.clock);
     logEvent(db, "practice_conversation_started", { conversationId: conv.id, attemptId, entryId, label: conv.label }, this.clock);
@@ -282,7 +282,7 @@ export class PracticeConversations {
       turns: turns.map(turnView),
       now,
       intro: conv.label === "teach" ? `You gave up on a problem about ${title}, so the Teacher starts from how you would go about it, and then teaches it.` : `You asked what went wrong on a problem about ${title}. The Teacher talks it through with you, finds the cause, and then teaches it.`,
-      leaveNote: "If you leave it, the conversation ends here and your next problem is written without it.",
+      leaveNote: "If you end it, your next problem is written without it.",
     };
     return { kind: "conversation", sessionId: conv.sessionId, title, label, conversation };
   }
@@ -291,7 +291,7 @@ export class PracticeConversations {
     const kept = reteachOf(this.o.db, conv.sessionId);
     if (kept !== undefined && kept.state === "written") return { state: "reading", reteachId: kept.id, units: unitViews(this.o.db, kept), unitAt: kept.unitAt, answers: kept.answers };
     const run = this.runner.state(conv.sessionId);
-    const leaveNote = "If you leave it, the conversation ends here and your next problem is written with what was found.";
+    const leaveNote = "If you skip it, your next problem is written with what was found.";
     if (run === undefined) return { state: "write", notice: null, leaveNote };
     return run.failure === null ? { state: "writing" } : { state: "write", notice: `${run.failure} Your conversation is saved.`, leaveNote };
   }
@@ -337,8 +337,9 @@ export class PracticeConversations {
   }
 
   /**
-   * "Leave it for now": the conversation ends where it is, and the entry's next item is written (with the assessment, if one was kept). A
-   * re-teach already written stays unfinished and is not closed: nothing of Review's is closed by a Practice conversation.
+   * "End conversation", and "Skip the re-teach": the conversation ends where it is, and the entry's next item is written (with the
+   * assessment, if one was kept). A re-teach already written stays unfinished and is not closed: nothing of Review's is closed by a
+   * Practice conversation.
    */
   leave(sessionId: number): PracticeConversationView {
     const conv = conversationBySession(this.o.db, sessionId);

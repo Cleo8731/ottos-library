@@ -44,8 +44,9 @@ export function backupAfter(reason: string): void {
   }
 }
 
-/** Stops the timers and the logging; call before the database closes. */
-export function stopBackups(): void {
-  service?.stop();
+/** Stops the timers and the logging; call before the database closes. Resolves when a backup already running has ended. */
+export async function stopBackups(): Promise<void> {
+  const stopping = service?.stop();
   service = undefined;
+  await stopping;
 }

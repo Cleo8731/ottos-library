@@ -1,7 +1,8 @@
 // Exporting the study record: everything in the study folder as one zip file.
 // The record is first copied into a temporary folder, the way a backup copies it, and that folder is zipped:
 //   study.db           one consistent snapshot, made while the app has the database open and is writing (SQLite's VACUUM INTO)
-//   everything else    notes/ (with its git history), sources/ and any other folder or file of the study folder, copied as they are
+//   everything else    notes/ (with its git history), sources/ and any other folder or file of the study folder, copied as they are,
+//                      but not an earlier record that a restore kept there: like a backup, it is not a part of the record
 //   otto-export.json   when it was exported, by which app version, and the database's schema version
 // The zip holds the study folder and nothing from anywhere else: not the keys, the look or the backups.
 import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -10,6 +11,7 @@ import { dirname, join } from "node:path";
 import { copyDatabase } from "../backup/take.ts";
 import { checkDatabaseFile } from "../backup/check.ts";
 import { copyTree, treeStats } from "../backup/files.ts";
+import { isRestoreFolder } from "../backup/restore.ts";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import { DB_FILE_NAME } from "../db.ts";
 import { checkNotesRepository, EXPORT_MANIFEST, readSchemaVersion, type ExportManifest } from "./manifest.ts";
@@ -49,7 +51,7 @@ export async function exportStudyRecord(options: ExportOptions): Promise<ExportS
     if (check !== "ok") throw new Error(`the copy of the database failed its check (${check})`);
 
     for (const entry of await readdir(studyDir, { withFileTypes: true })) {
-      if (DATABASE_FILES.includes(entry.name) || entry.name === EXPORT_MANIFEST) continue;
+      if (DATABASE_FILES.includes(entry.name) || entry.name === EXPORT_MANIFEST || isRestoreFolder(entry.name)) continue;
       const from = join(studyDir, entry.name);
       const to = join(stage, entry.name);
       if (entry.isDirectory()) {

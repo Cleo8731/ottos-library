@@ -48,9 +48,9 @@ export function PracticeCard({ practice, inWindow = false, courseName }: { pract
       {stage === "none" && <p>This course has no concept at Apply depth, so it has no Practice.</p>}
       {stage === "off" && <p>Practice is off for this course.</p>}
       {stage === "ready" && (
-        <section className="goal-banner">
-          <p className="goal-banner-question">Please confirm the Practice plan</p>
-          <div className="goal-banner-actions">
+        <section className="banner">
+          <p className="banner-question">Please confirm the Practice plan</p>
+          <div className="banner-actions">
             <button type="button" className="quiet" onClick={() => open("practice", "skills")}>Open</button>
           </div>
         </section>

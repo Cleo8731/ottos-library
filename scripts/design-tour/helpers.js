@@ -51,6 +51,14 @@ function rowButton(title) {
   return rows.find((b) => nameOf(b) === title) || rows.find((b) => nameOf(b).startsWith(title)) || null;
 }
 
+/** The action of a Practice card (the icon at its right edge: try again, plan its ladder, take its lesson) with the given title. */
+function cardAct(title) {
+  const row = [...document.querySelectorAll(".practice-row")].filter(shown).find((r) => r.querySelector(".practice-row-name").textContent.trim() === title);
+  const act = row && row.querySelector(".card-act");
+  if (!act) throw new Error("no action on a Practice card called " + title);
+  return act;
+}
+
 /** Opens a Practice row (an item or a skill) by its title; the Practice page must be open. All three columns are on the page at once. */
 async function openRow(title) {
   const row = rowButton(title);
@@ -406,7 +414,7 @@ async function pressNote(title) {
  */
 async function openWaiting(course, text) {
   await openCourse(course);
-  const banner = [...libCourse(course).querySelectorAll(".lib-banners .goal-banner")].find((b) => b.textContent.includes(text));
+  const banner = [...libCourse(course).querySelectorAll(".lib-banners .banner")].find((b) => b.textContent.includes(text));
   if (!banner) throw new Error(course + " has nothing waiting with the words " + text);
   // A failure's banner has the button that tries again before the one that opens the page.
   const buttons = [...banner.querySelectorAll("button")];

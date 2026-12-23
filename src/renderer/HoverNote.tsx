@@ -1,4 +1,4 @@
-// Two small parts whose words are placed against the window, not inside the page, so a box that clips or a bar that stays in view
+// Small parts whose words are placed against the window, not inside the page, so a box that clips or a bar that stays in view
 // never cuts them off (docs/design-rules.md, section 0):
 //
 // - HoverNote: a name with a short description that shows beside it while the pointer rests on the name, or the keyboard is at it.
@@ -8,6 +8,7 @@
 //   files (FileDrop.tsx), which stands in the middle of a page or of a narrow pane.
 // - useHoverTip: the same words for any element of a bar that stays in view, such as a note page's links to the course's previous
 //   and next notes, whose tip names the note in full.
+// - useIconTip: the words of an icon that stands alone, such as the state of a Practice card (practice/CardMarks.tsx).
 //
 // The words open under their owner, or over it when it is near the bottom of the window. Scrolling or resizing the window puts them
 // away, since the owner moves and the words would not; so does Escape, wherever the keyboard is.
@@ -99,14 +100,18 @@ function Words({ id, place, children }: { id: string; place: Place | null; child
       <span id={id} hidden>
         {children}
       </span>
-      {place !== null &&
-        createPortal(
-          <span role="tooltip" className="hover-note" style={place.style}>
-            {children}
-          </span>,
-          place.dialog ?? document.body,
-        )}
+      <Shown place={place}>{children}</Shown>
     </>
+  );
+}
+
+function Shown({ place, children }: { place: Place | null; children: ReactNode }): ReactElement | null {
+  if (place === null) return null;
+  return createPortal(
+    <span role="tooltip" className="hover-note" style={place.style}>
+      {children}
+    </span>,
+    place.dialog ?? document.body,
   );
 }
 
@@ -141,6 +146,15 @@ export function useHoverTip(tip: ReactNode): { owner: Owner; id: string; words: 
   const id = useId();
   const { place, owner, hide } = useFloat(REST_MS);
   return { owner, id, hide, words: <Words id={id} place={place}>{tip}</Words> };
+}
+
+/**
+ * The words of an icon that stands alone. The icon takes them as its name (`aria-label`), so the page holds them once more only while
+ * they show. Draw `words` beside the icon and spread `owner` on it.
+ */
+export function useIconTip(tip: string): { owner: Owner; words: ReactElement } {
+  const { place, owner } = useFloat(REST_MS);
+  return { owner, words: <Shown place={place}>{tip}</Shown> };
 }
 
 interface TipProps {

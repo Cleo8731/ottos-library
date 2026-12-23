@@ -5,13 +5,13 @@ import type { Response } from "../../shared/lesson.ts";
 import type { HomeReview, ReviewView, SkippedNotice } from "../../shared/review-session.ts";
 import { forgetLasting, readForWork, setLasting, useActions, useLasting, WorkView } from "../lasting.ts";
 import { finishReviewPlace, reportAt, showReview, useReviewPlace } from "../nav.ts";
-import { ReviewLinks, useWhyPlan } from "../home/ReviewCard.tsx";
+import { useWhyPlan } from "../home/ReviewCard.tsx";
 import { PageMessage } from "../PageMessage.tsx";
 import { ReviewOverview } from "./ReviewOverview.tsx";
 import { useShowTargets } from "../retention-targets.ts";
 import { stepActivity, useActivity } from "../lifetime/time-count.ts";
 import { ConversationScreen } from "./Conversation.tsx";
-import { MinutesNeeded, REVIEW_MINUTES_SAVED } from "./DailyReviewTime.tsx";
+import { MinutesNeeded, REVIEW_SETTINGS_SAVED } from "./DailyReviewTime.tsx";
 import { EndCard } from "./EndCard.tsx";
 import { QuizView, SkippedBar } from "./QuizView.tsx";
 import { ReteachScreen } from "./Reteach.tsx";
@@ -20,13 +20,9 @@ import { KeptScroll } from "../KeptScroll.tsx";
 import "../learn/learn.css";
 import "./review.css";
 
-interface Props {
-  onOpenGoals: () => void;
-}
-
-export function ReviewScreen({ onOpenGoals }: Props) {
+export function ReviewScreen() {
   const at = useReviewPlace();
-  if (at === "") return <DayPage onOpenGoals={onOpenGoals} />;
+  if (at === "") return <DayPage />;
   const id = Number(at.replace("end/", ""));
   return <Sitting key={id} id={id} finished={at.startsWith("end/")} />;
 }
@@ -44,7 +40,7 @@ function rememberResult(view: ReviewView) {
   return view;
 }
 
-function DayPage({ onOpenGoals }: Props) {
+function DayPage() {
   const [day, setDay] = useState<HomeReview | null>(null);
   const [failed, setFailed] = useState(false);
   const [result] = useLasting<number | null>("review/result", null);
@@ -60,11 +56,11 @@ function DayPage({ onOpenGoals }: Props) {
   useEffect(() => {
     refresh();
     const stop = window.otto.onReviewChanged(refresh);
-    window.addEventListener(REVIEW_MINUTES_SAVED, refresh);
+    window.addEventListener(REVIEW_SETTINGS_SAVED, refresh);
     return () => {
       latest.current++;
       stop();
-      window.removeEventListener(REVIEW_MINUTES_SAVED, refresh);
+      window.removeEventListener(REVIEW_SETTINGS_SAVED, refresh);
     };
   }, [refresh]);
   const { run } = useActions("review", refresh);
@@ -83,7 +79,7 @@ function DayPage({ onOpenGoals }: Props) {
       <div className="review-overview-title">
         <PageTitle mode="review">Review</PageTitle>
         {result !== null && !day?.active && <button type="button" className="quiet" onClick={() => finishReviewPlace(result)}>See result</button>}
-        <ReviewLinks onOpenGoals={onOpenGoals} why={day?.minutesSet && why.button} />
+        {day?.minutesSet && why.button}
       </div>
       {!day || failed ? <Opening failed={failed} retry={refresh} /> : !day.minutesSet ? <MinutesNeeded /> :
         <WorkView value={day}><ReviewOverview day={day} refresh={refresh} onFinish={finish} openFailure={why.failure} /></WorkView>}

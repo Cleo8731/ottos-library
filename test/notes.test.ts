@@ -397,7 +397,7 @@ test("opening the store again rebuilds the search index from the files", async (
 test("after a course is renamed its notes name it as it is called now, and their files stay as they were", async () => {
   const study = tempStudy();
   try {
-    completeFirstRun(study.db, { aboutMe: "", goals: [], subjects: [{ code: "cd", name: "Coding", mode: "taught" }, { code: "sd", name: "System design", mode: "taught" }] }, () => T1);
+    completeFirstRun(study.db, { background: { known: "", style: "", toward: "" }, goals: [], subjects: [{ code: "cd", name: "Coding", mode: "taught" }, { code: "sd", name: "System design", mode: "taught" }] }, () => T1);
     const store = await openStore(study);
     await store.write({ draft: draft("cd-01", { title: "Heap" }), by: MODEL, what: "a", why: "b" });
     await store.write({ draft: draft("sd-01", { subject: "System design", title: "Queue" }), by: MODEL, what: "a", why: "b" });

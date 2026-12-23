@@ -61,6 +61,7 @@ export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): Le
   // shows that lesson as finished.
   const lessonOf = (course: { code: string; name: string }, id: string, planTitle: string, depth?: Depth): OutlineLesson => {
     const shared = entries.get(id);
+    const how = startedByOf(known.get(id)?.how) ?? startedByOf(starts.get(id));
     const deeperHere = shared?.deeper != null && depth !== undefined && isDeeper(depth, shared.deeper.from);
     const entry = shared === undefined || shared.noteToWrite !== undefined || (shared.deeper !== null && !deeperHere)
       ? undefined : inCourse(shared, course.code, course.name);
@@ -71,7 +72,7 @@ export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): Le
       state: done !== undefined ? "finished" : entry !== undefined ? "listed" : "unlisted",
       finished: done ?? null,
       entry: done !== undefined ? null : (entry ?? null),
-      startedBy: done !== undefined || deeperHere ? null : startedByOf(known.get(id)?.how) ?? startedByOf(starts.get(id)),
+      startedBy: done !== undefined || deeperHere ? null : how === "class" && shared?.startedBy === "early" ? "early" : how,
       started: starts.has(id),
     };
   };

@@ -1,4 +1,4 @@
-// One page of one course, across the whole Library with the way back: the course's plan for the user's yes (or the plan that
+// One page of one course, across the whole Library with the way back: the course's own files before they are planned from, the course's plan for the user's yes (or the plan that
 // stopped, with Plan again), the new concepts that wait for a yes, its checking tools, its Practice plan, Refine the plan, its
 // Materials, or its Timetable. A course's row in the Library and Home's banner open the page that answers what waits. A page whose thing is done (the yes was
 // said, the new pages were dismissed) has nothing left to show and gives the page back to the Library.
@@ -8,13 +8,14 @@ import type { MoreCourse, SubjectCourse } from "../../shared/courses.ts";
 import type { SubjectToolsView } from "../../shared/finder.ts";
 import type { SubjectPracticeView } from "../../shared/practice.ts";
 import { useDestination } from "../banner-target.ts";
-import { MaterialsPage } from "../materials/MaterialsPage.tsx";
+import { MaterialsPage, type FilesLook } from "../materials/MaterialsPage.tsx";
 import { PageMessage } from "../PageMessage.tsx";
 import { PracticeCard } from "../practice/PracticeCard.tsx";
 import { TimetablePage } from "../timetable/TimetablePage.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { WRITING_STAGES, type CoursePageKind } from "./course-needs.ts";
 import { FailedBox } from "./FailedBox.tsx";
+import { FilesStep } from "./FilesStep.tsx";
 import { PlanYes } from "./PlanYes.tsx";
 import { RefineArea } from "./RefineArea.tsx";
 import { ToolsCard } from "./ToolsCard.tsx";
@@ -25,6 +26,8 @@ interface Props {
   tools: SubjectToolsView | null;
   docker: DockerStatus | null;
   practice: SubjectPracticeView | null;
+  /** Opens another page of this course. */
+  onPage?: ((what: CoursePageKind) => void) | undefined;
   /** The page has nothing left to show: the Library shows its two sides again, with this course's row open. */
   onDone: () => void;
 }
@@ -42,26 +45,30 @@ function hasContent(course: SubjectCourse, what: CoursePageKind, tools: SubjectT
   return writing;
 }
 
-export function CoursePage({ course, what, tools, docker, practice, onDone }: Props) {
+export function CoursePage({ course, what, tools, docker, practice, onPage, onDone }: Props) {
   const root = useDestination<HTMLElement>(`${what}/${course.code}`);
   const shows = hasContent(course, what, tools, practice);
   useEffect(() => {
     if (!shows) onDone();
   }, [shows, onDone]);
   if (!shows) return null;
-  const kind = pageKind(what, practice);
+  const kind = pageKind(course, what, practice);
+  const title = (
+    <h1>
+      {kind}: <span className="title-of">{course.name}</span>
+    </h1>
+  );
   return (
-    <article ref={what === "materials" || what === "timetable" ? undefined : root} className={`lib-page-column course-page${keepsTabsInView(course, what, practice) ? " plan-page" : ""}${what === "materials" ? " materials-page" : ""}`} data-drop-course={course.code}>
-      <h1>
-        {kind}: <span className="title-of">{course.name}</span>
-      </h1>
+    <article ref={what === "materials" || what === "timetable" ? undefined : root} className={`lib-page-column course-page${keepsTabsInView(course, what, practice) ? " plan-page" : ""}${what === "materials" || waitsForLook(course, what) ? " materials-page" : ""}`} data-drop-course={course.code}>
+      {/* The timetable puts its own controls in the title's row. */}
+      {what !== "timetable" && title}
       {what === "plan" && <PlanPage course={course} />}
       {what === "more" && course.more !== null && <MorePages course={course} more={course.more} />}
       {what === "tools" && tools !== null && <ToolsCard tools={tools} docker={docker} page />}
       {what === "practice" && practice !== null && <PracticeCard practice={practice} />}
       {what === "refine" && <RefineArea subject={course.code} part="course" refine={course.refine} page />}
-      {what === "materials" && <MaterialsPage subject={course.code} />}
-      {what === "timetable" && <TimetablePage subject={course.code} />}
+      {what === "materials" && <MaterialsPage subject={course.code} look={lookOf(course, onPage)} />}
+      {what === "timetable" && <TimetablePage subject={course.code} title={title} />}
     </article>
   );
 }
@@ -71,9 +78,22 @@ function waitsForYes(course: SubjectCourse, what: CoursePageKind, practice: Subj
   return (what === "plan" && course.stage === "ready") || (what === "more" && course.more?.stage === "ready") || (what === "practice" && practice?.stage === "ready");
 }
 
+/** Whether the page shows the course's files for the user's look before a plan is made from them (FilesStep.tsx). */
+function waitsForLook(course: SubjectCourse, what: CoursePageKind): boolean {
+  return (what === "plan" && course.stage === "files") || (what === "more" && course.more?.stage === "files" && WRITING_STAGES.has(course.stage));
+}
+
+/** What the course's Materials says of files that wait for the user's look: the way to the page that has it. Nothing while they are being sorted. */
+function lookOf(course: SubjectCourse, onPage: Props["onPage"]): FilesLook | null {
+  if (onPage === undefined || course.materials.sorting) return null;
+  if (course.stage === "files") return { text: "Please check the files before the course is planned", onOpen: () => onPage("plan") };
+  if (course.more?.stage === "files" && WRITING_STAGES.has(course.stage)) return { text: "Please check the new files", onOpen: () => onPage("more") };
+  return null;
+}
+
 /** Whether the page is a row of tabs over one box (TabsBox.tsx). Such a page stands still, and its chosen tab scrolls inside the box. */
 function keepsTabsInView(course: SubjectCourse, what: CoursePageKind, practice: SubjectPracticeView | null): boolean {
-  return what === "materials" || what === "timetable" || waitsForYes(course, what, practice);
+  return what === "materials" || waitsForLook(course, what) || waitsForYes(course, what, practice);
 }
 
 /** What each page of a course is, at the front of its title; the course's name follows it in a lighter ink. */
@@ -88,8 +108,9 @@ const PAGE_KINDS: Record<CoursePageKind, string> = {
   writing: "Notes",
 };
 
-/** A page keeps its name while its work runs, waits or fails. Only a Practice plan that waits for the yes is called new. */
-function pageKind(what: CoursePageKind, practice: SubjectPracticeView | null): string {
+/** A page keeps its name while its work runs, waits or fails. Only a Practice plan that waits for the yes is called new, and a page that shows files is called by them. */
+function pageKind(course: SubjectCourse, what: CoursePageKind, practice: SubjectPracticeView | null): string {
+  if (waitsForLook(course, what)) return what === "more" ? "New files" : "Course files";
   return what === "practice" && practice?.stage === "ready" ? "New Practice plan" : PAGE_KINDS[what];
 }
 
@@ -106,6 +127,7 @@ function Working({ children }: { children: ReactNode }) {
 /** The course's plan before its yes: being made, ready for the yes, or stopped. */
 function PlanPage({ course }: { course: SubjectCourse }) {
   const planAgain = useWork(`plan-again/${course.code}`);
+  if (course.stage === "files") return <FilesStep subject={course.code} fromFiles={course.mode === "course"} />;
   if (course.stage === "ready") {
     return (
       <>
@@ -133,8 +155,8 @@ function PlanPage({ course }: { course: SubjectCourse }) {
       ) : (
         <Working>
           {course.mode === "course"
-            ? "The app is reading your pages for the concepts they teach. This takes a few minutes."
-            : "The app is planning this course. This takes a few minutes."}
+            ? "The app is reading your files for the concepts they teach. This can take half an hour or more."
+            : "The app is planning this course. This can take half an hour or more."}
         </Working>
       )}
       {course.more !== null && <MorePages course={course} more={course.more} underPlan />}
@@ -151,6 +173,7 @@ function MorePages({ course, more, underPlan = false }: { course: SubjectCourse;
   const planAgain = useWork(`plan-more-again/${course.code}`);
   // A few pages are named. More than that would be a paragraph of names, and the course's Materials lists them all.
   const pages = more.pages.length === 0 ? "your new pages" : more.pages.length > 3 ? `your ${more.pages.length} new pages` : joinNames(more.pages.map((p) => `"${p}"`));
+  if (more.stage === "files" && !underPlan) return <FilesStep subject={course.code} part="more" only={more.files} fromFiles />;
   const waitsForYes = course.stage === "queued" || course.stage === "planning" || course.stage === "ready";
   // A plan for later concepts that a refine made (the user's words) is told apart from pages added by themselves.
   const refined = more.text !== "";
@@ -204,7 +227,7 @@ function MorePages({ course, more, underPlan = false }: { course: SubjectCourse;
       ) : more.stage === "queued" ? (
         <p className="working">{more.note ?? "Waiting to be planned."}</p>
       ) : (
-        <Working>{refined ? "The app is planning the new concepts." : `The app is reading ${pages} for concepts the course does not have yet.`} This takes a few minutes.</Working>
+        <Working>{refined ? "The app is planning the new concepts." : `The app is reading ${pages} for what the course does not have yet.`} This takes a few minutes.</Working>
       )}
     </div>
   );

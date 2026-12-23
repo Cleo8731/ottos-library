@@ -8,22 +8,13 @@ import { useCallback, useEffect, useRef, useState, type ReactElement, type React
 import type { DayPlan, PlanCandidate } from "../../shared/review.ts";
 import { percentOf } from "../../shared/review.ts";
 import type { HomeReview } from "../../shared/review-session.ts";
-import { formatDay } from "../goals/format-day.ts";
+import { formatDay } from "../format-day.ts";
 import { SettingsWindow } from "../SettingsWindow.tsx";
 import { showReview } from "../nav.ts";
 import { Count, emptyLine, estimate, InProgress, planLine, QuestionsLeft, RetryQuestions, ReviewNotices } from "../review/ReviewParts.tsx";
 import "./home.css";
 
-export function ReviewLinks({ onOpenGoals, why }: { onOpenGoals: () => void; why: ReactNode }) {
-  return <>
-    <button type="button" className="settings-default" onClick={onOpenGoals}>Goals</button>
-    {why}
-  </>;
-}
-
-export function ReviewCardView({ review, onOpenGoals, whyButton }: {
-  review: HomeReview; onOpenGoals: () => void; whyButton: ReactNode;
-}) {
+export function ReviewCardView({ review, whyButton }: { review: HomeReview; whyButton: ReactNode }) {
   const { active, mixed, minutesSet } = review;
   const { left, earlier, extras, failure } = mixed;
   const open = <button type="button" className="primary" onClick={() => showReview()}>Open Review</button>;
@@ -49,7 +40,7 @@ export function ReviewCardView({ review, onOpenGoals, whyButton }: {
     </div>;
     return failure ? null : <p className="home-empty muted">{emptyLine(review)}</p>;
   }
-  return <HomeBox mode="review" aside={<ReviewLinks onOpenGoals={onOpenGoals} why={minutesSet && whyButton} />}>
+  return <HomeBox mode="review" aside={minutesSet && whyButton}>
     {tile()}
     <ReviewNotices failure={failure} held={review.held} open={() => {
       pointAt("review", "questions");
@@ -80,7 +71,6 @@ export function WhyPlan({ plan, retrying = false }: { plan: DayPlan; retrying?: 
       <p>
         The day's limit is {plan.limitMinutes} minutes. {plan.heldMinutes} are already held by questions shown today, so the plan had {plan.roomMinutes} to fill. {plan.order.length}{" "}
         {plan.order.length === 1 ? "review is" : "reviews are"} asked and {plan.leftOut.length} left out by the limit.
-        {plan.putFirstOverLimit && " The put-first goals alone need more than the limit."}
       </p>
       {!!plan.extraMinutes && <p>Extra questions use about {Math.max(1, Math.round(plan.extraMinutes))} {plan.extraMinutes < 1.5 ? "minute" : "minutes"} outside the plan.</p>}
       {rows.length > 0 && (
@@ -142,7 +132,7 @@ export function useWhyPlan(revision: object | null, retrying = false) {
   };
 }
 
-export function ReviewCard({ onOpenGoals }: { onOpenGoals: () => void }): ReactElement {
+export function ReviewCard(): ReactElement {
   const [review, setReview] = useState<HomeReview | null>(null);
   const why = useWhyPlan(review, review?.mixed.failure?.retrying);
   const latest = useRef(0);
@@ -156,7 +146,7 @@ export function ReviewCard({ onOpenGoals }: { onOpenGoals: () => void }): ReactE
   }, [load]);
   if (!review) return <HomeBox mode="review" />;
   return <WorkView value={review}>
-    <ReviewCardView review={review} onOpenGoals={onOpenGoals} whyButton={why.button} />
+    <ReviewCardView review={review} whyButton={why.button} />
     {why.modal}
   </WorkView>;
 }

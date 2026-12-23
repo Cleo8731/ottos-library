@@ -1,11 +1,12 @@
 // A course's Materials (milestone 5b, step 4): one list of what the course is built from. The page is a row of tabs over one box
-// (TabsBox.tsx): the learner's own files, the web pages the app saved for the course's notes, and the sites Practice finds problems
-// on. A tab with no row is not drawn, apart from the files, which hold the place to give more.
+// (TabsBox.tsx): the learner's own files, what extra reading added to the course's notes (AdditionsTab.tsx), the web pages the app saved
+// for the notes, and the sites Practice finds problems on. A tab with no row is not drawn, apart from the files, which hold the place to give more.
 //
 // The files are a table, one line a file: what it is (words a model wrote), what the app may use it for (corrected in a menu of
 // tick boxes), and what it gave (how many notes cite it, how many problems were read from it). A zip or a folder is a group's row
-// with its files under it. A tag after a name marks a changed copy or a failure. Questions and group retries scroll with
-// the files so the tabs and the drop area stay within reach even when several decisions are waiting.
+// with its files under it. A tag after a name marks a changed copy or a failure. What waits for the user, and what failed for
+// several files at once, is answered in banners over the tabs, so it is seen from every tab. Under the tabs everything a tab holds
+// scrolls together: the place to give files goes away with the rows, and the table's head stays.
 //
 // Everything shown is the main process's (materials-bridge.ts): this page keeps only the tab shown and which groups are collapsed,
 // both under the app's own stores, so coming back shows the same thing.
@@ -21,17 +22,19 @@ import { FloatTip, HoverNote } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
 import { DropArea } from "../inbox/DropArea.tsx";
 import { WorkView, useLasting } from "../lasting.ts";
+import { useNextQuestion } from "../next-question.ts";
 import { usePageNarrowerThan } from "../page-room.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { ColumnName, RowButton, RowState, type RowTone } from "../TableParts.tsx";
 import { TabsBox, type TabSpec } from "../TabsBox.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
+import { AdditionsTab } from "./AdditionsTab.tsx";
 import { Popover } from "./Popover.tsx";
 import { useMaterials } from "./useMaterials.ts";
 import { UsesMenu } from "./UsesMenu.tsx";
 import "./materials.css";
 
-type TabId = "files" | "pages" | "sites";
+type TabId = "files" | "additions" | "pages" | "sites";
 
 /** The key under which the app keeps one thing of this page: the tab shown, a collapsed group, an expanded list of left-out files. */
 const pageKey = (subject: string, kind: "tab" | "collapsed" | "left-out", key = ""): string => `materials/${subject}/${kind}/${key}`;
@@ -39,7 +42,7 @@ const pageKey = (subject: string, kind: "tab" | "collapsed" | "left-out", key = 
 /** "1 file" or "2 files". */
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-const needsSorting = (file: MaterialFile) => file.sortedBy === null && file.copyOf === null && !file.sorting;
+export const needsSorting = (file: MaterialFile) => file.sortedBy === null && file.copyOf === null && !file.sorting;
 
 function day(iso: string): string {
   const at = new Date(iso);
@@ -58,7 +61,7 @@ const STATES: Record<State, { label: string; tone: RowTone }> = {
 };
 
 /** A file's state: a copy that waits for the user's word first, then a read that failed. */
-function stateOf(file: MaterialFile): State | null {
+export function stateOf(file: MaterialFile): State | null {
   if (file.copyOf !== null) return "copy";
   if (file.read?.state === "failed") return "failed";
   return file.unread ? "unread" : null;
@@ -85,7 +88,7 @@ function groupState(intake: MaterialIntake, files: readonly MaterialFile[], coll
 }
 
 /** The tag after a row's name; nothing for a row with no state. */
-function StateTag({ state }: { state: State | null }) {
+export function StateTag({ state }: { state: State | null }) {
   return state === null ? null : <RowState tone={STATES[state].tone}>{STATES[state].label}</RowState>;
 }
 
@@ -105,17 +108,27 @@ function entriesOf(view: MaterialsView): Entry[] {
   return [...alone, ...groups].sort((a, b) => b.at.localeCompare(a.at));
 }
 
-export function MaterialsPage({ subject }: { subject: string }): ReactElement {
-  const view = useMaterials(subject);
-  return view === null ? <p className="working">Loading the materials…</p> : <MaterialsContent subject={subject} view={view} />;
+/** Files of the course wait for the user's look before a plan is made from them (courses/FilesStep.tsx): what to say, and the way there. */
+export interface FilesLook {
+  text: string;
+  onOpen: () => void;
 }
 
-export function MaterialsContent({ subject, view }: { subject: string; view: MaterialsView }) {
+export function MaterialsPage({ subject, look = null }: { subject: string; look?: FilesLook | null }): ReactElement {
+  const view = useMaterials(subject);
+  return view === null ? <p className="working">Loading the materials…</p> : <MaterialsContent subject={subject} view={view} look={look} />;
+}
+
+export function MaterialsContent({ subject, view, look = null }: { subject: string; view: MaterialsView; look?: FilesLook | null }) {
   const [chosen, setChosen] = useLasting<TabId>(pageKey(subject, "tab"), "files");
 
   const root = useDestination<HTMLDivElement>(`materials/${subject}`, ({ kind, id }) => {
     if (kind === "source" && view.pages.some((p) => p.id === id)) {
       setChosen("pages");
+      return;
+    }
+    if (kind === "additions") {
+      setChosen("additions");
       return;
     }
     setChosen("files");
@@ -131,24 +144,16 @@ export function MaterialsContent({ subject, view }: { subject: string; view: Mat
   });
 
   const entries = entriesOf(view);
-  const reading = view.files.some((f) => f.read?.state === "reading");
-  const failed = (view.sortProblem !== null && view.files.some(needsSorting)) || view.files.some((f) => f.read?.state === "failed") || view.intakes.some((i) => intakeFailures(i.failed, i.notes) > 0);
-  const pending = view.solutionAsks.length > 0 || view.files.some((f) => f.copyOf !== null);
+  const working = view.sorting || view.taking.length > 0 || view.files.some((f) => f.read?.state === "reading");
   const tabs: TabSpec<TabId>[] = [
     {
       id: "files",
       label: "Files",
       count: view.files.length,
-      mark: (
-        <>
-          {(view.sorting || view.taking.length > 0 || reading) && <span className="spinner" role="img" aria-label="at work" />}
-          {chosen !== "files" && failed && <TriangleAlert {...ICON} size={15} className="plan-tab-failed" aria-hidden={false} aria-label="File error" />}
-          {chosen !== "files" && pending && <span className="plan-tab-note">to confirm</span>}
-        </>
-      ),
-      above: <div data-destination="files"><DropArea subject={subject} /></div>,
+      mark: working ? <span className="spinner" role="img" aria-label="at work" /> : undefined,
       body: <FilesTab subject={subject} view={view} entries={entries} />,
     },
+    ...(view.additions.length > 0 ? [{ id: "additions" as const, label: "Added to notes", count: view.additions.length, body: <AdditionsTab subject={subject} view={view} /> }] : []),
     ...(view.pages.length > 0 ? [{ id: "pages" as const, label: "Saved pages", count: view.pages.length, body: <PageTable pages={view.pages} /> }] : []),
     ...(view.sites.length > 0 ? [{ id: "sites" as const, label: "Practice sites", count: view.sites.length, body: <SiteTable sites={view.sites} /> }] : []),
   ];
@@ -157,20 +162,21 @@ export function MaterialsContent({ subject, view }: { subject: string; view: Mat
   return (
     <WorkView value={view}>
       <div className="materials" ref={root}>
-        <TabsBox tabs={tabs} shown={shown} onShow={setChosen} label="Kinds of material" place={`materials/${subject}`} />
+        <Asks subject={subject} view={view} look={look} />
+        <TabsBox unboxed tabs={tabs} shown={shown} onShow={setChosen} label="Kinds of material" place={`materials/${subject}`} />
       </div>
     </WorkView>
   );
 }
 
-// ---- What waits for the user, at the top of Files ---------------------------------------------------
+// ---- What waits for the user, over the tabs ---------------------------------------------------------
 
 /**
  * The questions about the course's files and what went wrong with them, each where it is answered: a changed copy (a new version,
- * or keep both), a solution whose problem is not clear, a sorting that did not work out. Last, as an offer the user may leave, the
- * button that sorts the files nobody has sorted.
+ * or keep both), a solution whose problem is not clear, files that could not be read, a sorting that did not work out. Last, as an
+ * offer the user may leave, the button that sorts the files nobody has sorted.
  */
-function Asks({ subject, view }: { subject: string; view: MaterialsView }) {
+function Asks({ subject, view, look }: { subject: string; view: MaterialsView; look: FilesLook | null }) {
   const sort = useWork(`materials-sort/${subject}`);
   const copies = view.files.filter((f) => f.copyOf !== null);
   const unsorted = view.files.filter(needsSorting).length;
@@ -185,53 +191,67 @@ function Asks({ subject, view }: { subject: string; view: MaterialsView }) {
   );
   // A manual choice can sort the last file without another automatic sort.
   const sortFailed = unsorted === 0 ? null : view.sortProblem ?? sort.error;
-  if (copies.length === 0 && view.solutionAsks.length === 0 && sortFailed === null && (unsorted === 0 || view.sorting) && reads < 2 && (failed < 2 || !retryable)) return null;
+  if (look === null && copies.length === 0 && view.solutionAsks.length === 0 && sortFailed === null && (unsorted === 0 || view.sorting) && reads < 2 && (failed < 2 || !retryable)) return null;
   return (
-    <div className="goal-banners materials-asks" data-design-rules>
-      {copies.map((file) => (
-        <CopyAsk key={file.id} subject={subject} file={file} />
-      ))}
+    <div className="banners materials-asks" data-design-rules>
+      {look !== null && (
+        <section className="banner" aria-label={look.text}>
+          <p className="banner-question">{look.text}</p>
+          <div className="banner-actions">
+            <button type="button" className="quiet" onClick={look.onOpen}>
+              Open
+            </button>
+          </div>
+        </section>
+      )}
+      {copies.length > 0 && <CopyAsks subject={subject} copies={copies} />}
       {view.solutionAsks.length > 0 && <SolutionAsks subject={subject} asks={view.solutionAsks} />}
       {failed > 1 && retryable > 0 && <CourseFailure subject={subject} retry={{ action: "intake", count: retryable, text: intakeText(failed) }} />}
       {reads > 1 && <CourseFailure subject={subject} retry={{ action: "read", count: reads, text: readText(reads) }} />}
       {sortFailed !== null && (
-        <section className="goal-banner is-trouble" data-destination="sort" aria-label="Sorting did not work out">
-          <p className="goal-banner-question">
+        <section className="banner is-trouble" data-destination="sort" aria-label="Sorting did not work out">
+          <p className="banner-question">
             <TriangleAlert {...ICON} size={15} className="banner-mark" />
             {sortFailed}
           </p>
-          <div className="goal-banner-actions">{sortButton}</div>
+          <div className="banner-actions">{sortButton}</div>
         </section>
       )}
       {sortFailed === null && unsorted > 0 && !view.sorting && (
-        <section className="goal-banner is-offer" data-destination="sort" aria-label="Files not sorted yet">
-          <p className="goal-banner-question with-tip">
+        <section className="banner is-offer" data-destination="sort" aria-label="Files not sorted yet">
+          <p className="banner-question with-tip">
             {count(unsorted, "file is", "files are")} not sorted yet
             <FloatTip label="About: sorting files" tip="Sorting identifies each file and suggests uses for it. You can change them afterwards. Until then, unsorted files count as course material." />
           </p>
-          <div className="goal-banner-actions">{sortButton}</div>
+          <div className="banner-actions">{sortButton}</div>
         </section>
       )}
     </div>
   );
 }
 
-/** A file with the name of one the course has and other words in it: the user says whether it replaces that one. */
-function CopyAsk({ subject, file }: { subject: string; file: MaterialFile }) {
-  const answer = useWork(`materials-copy/${subject}/${file.id}`);
-  const older = file.copyOf;
-  if (older === null) return null;
+/**
+ * The files with the name of one the course has and other words in them, one at a time: the user says whether the file replaces that
+ * one. The next one shows when this one is answered.
+ */
+export function CopyAsks({ subject, copies }: { subject: string; copies: readonly MaterialFile[] }) {
+  const file = copies[0];
+  const answer = useWork(`materials-copy/${subject}/${file?.id}`);
+  const presses = useNextQuestion(file?.id);
+  const older = file?.copyOf ?? null;
+  if (file === undefined || older === null) return null;
   const say = (what: "version" | "both"): void => void answer.run(() => window.otto.answerCopy(subject, file.id, what));
   return (
-    <section className="goal-banner" data-destination="copy" aria-label={`A changed copy of ${older.name}`}>
-      <p className="goal-banner-question with-tip">
+    <section className="banner" data-destination="copy" aria-label={`A changed copy of ${older.name}`}>
+      <p className="banner-question with-tip">
         Does “{file.name}” replace the copy from {day(older.takenAt)}?
+        {copies.length > 1 && <span className="plan-count">({copies.length} to answer)</span>}
         <FloatTip
           label="About: a new version"
           tip="A file that replaces another keeps its uses. Notes that cite the older file still open it. If you keep both, the new file is sorted by itself."
         />
       </p>
-      <div className="goal-banner-actions">
+      <div className="banner-actions" {...presses}>
         <button type="button" className="quiet" disabled={answer.working} onClick={() => say("both")}>
           Keep both
         </button>
@@ -251,16 +271,17 @@ function CopyAsk({ subject, file }: { subject: string; file: MaterialFile }) {
 function SolutionAsks({ subject, asks }: { subject: string; asks: readonly SolutionAsk[] }) {
   const answer = useWork(`materials-solution/${subject}`);
   const ask = asks[0];
+  const presses = useNextQuestion(ask?.id);
   if (ask === undefined) return null;
   const say = (answers: boolean): void => void answer.run(() => window.otto.answerSolution(subject, ask.id, answers));
   return (
-    <section className="goal-banner materials-solution" data-destination="solution" aria-label="A solution whose problem is not clear">
-      <p className="goal-banner-question with-tip">
+    <section className="banner materials-solution" data-destination="solution" aria-label="A solution whose problem is not clear">
+      <p className="banner-question with-tip">
         Does this solution answer this problem?
         {asks.length > 1 && <span className="plan-count">({asks.length} to answer)</span>}
         <FloatTip label="About: a solution's problem" tip="Yes: the problem gets this solution as its answer key. No: the solution is kept, in case a later file brings its problem." />
       </p>
-      <div className="goal-banner-actions">
+      <div className="banner-actions" {...presses}>
         <button type="button" className="quiet" disabled={answer.working} onClick={() => say(false)}>
           No
         </button>
@@ -293,14 +314,14 @@ function SolutionAsks({ subject, asks }: { subject: string; asks: readonly Solut
 /** What each use means in a few words, for the "?" in the head of the column. The menu in a row says more beside each tick box. */
 const USES_IN_SHORT: Record<MaterialUse, string> = {
   teach: "sets what the course covers",
-  gaps: "fills what the course leaves out",
+  gaps: "adds to the ideas your other files teach",
   problems: "go into Practice",
   solutions: "the answers to problems",
   needed: "data, starter code or a recording",
   marking: "how answers are marked",
   facts: "topics, dates and exams",
 };
-const USES_TIP = MATERIAL_USES.map((use) => (
+export const USES_TIP = MATERIAL_USES.map((use) => (
   <span key={use} className="tip-line">
     <b>{USE_WORDS[use].name}:</b> {USES_IN_SHORT[use]}
   </span>
@@ -310,7 +331,7 @@ const USES_TIP = MATERIAL_USES.map((use) => (
  * True while the page is too narrow for a column of kinds beside the names. The table then has no Kind column, and a file's
  * kind stands under its name.
  */
-const useNarrow = (): boolean => usePageNarrowerThan(1000);
+export const useNarrow = (): boolean => usePageNarrowerThan(1000);
 
 /** How many cells a row's words run across when they take the place of the kind, the uses and the two counts. */
 const wordsSpan = (narrow: boolean): number => (narrow ? 3 : 4);
@@ -323,61 +344,65 @@ function FilesTab({ subject, view, entries }: { subject: string; view: Materials
   const nothing = entries.length === 0 && view.taking.length === 0;
   return (
     <>
-      <Asks subject={subject} view={view} />
+      <div className="materials-drop" data-destination="files">
+        <DropArea subject={subject} />
+      </div>
       {nothing ? (
         <PageMessage title="This course has no files yet." />
       ) : (
-        <table className={`plan-table materials-table${grouped ? " grouped" : ""}${narrow ? " is-narrow" : ""}`}>
-          <thead>
-            <tr>
-              <th scope="col" className="plan-col-name">
-                {groupIds.length > 1 && (
-                  <button type="button" className="plan-all-chev" aria-expanded={expanded} aria-label={expanded ? "Collapse all zips and folders" : "Expand all zips and folders"} title={expanded ? "Collapse all" : "Expand all"} onClick={() => setFolds(groupIds, expanded)}>
-                    <ChevronRight {...ICON} size={16} className="chev" />
-                  </button>
-                )}
-                File
-              </th>
-              {!narrow && (
-                <th scope="col" className="mat-col-kind">
-                  Kind
+        <div className="table-box">
+          <table className={`plan-table materials-table${grouped ? " grouped" : ""}${narrow ? " is-narrow" : ""}`}>
+            <thead>
+              <tr>
+                <th scope="col" className="plan-col-name">
+                  {groupIds.length > 1 && (
+                    <button type="button" className="plan-all-chev" aria-expanded={expanded} aria-label={expanded ? "Collapse all zips and folders" : "Expand all zips and folders"} title={expanded ? "Collapse all" : "Expand all"} onClick={() => setFolds(groupIds, expanded)}>
+                      <ChevronRight {...ICON} size={16} className="chev" />
+                    </button>
+                  )}
+                  File
                 </th>
-              )}
-              <th scope="col" className="mat-col-uses">
-                <ColumnName name="Used for" tip={USES_TIP} />
-              </th>
-              <th scope="col" className="mat-col-count">
-                <ColumnName name="Notes" tip="How many of the course's notes cite the file." />
-              </th>
-              <th scope="col" className="mat-col-count">
-                <ColumnName name="Problems" tip="How many problems Practice found in the file." />
-              </th>
-              <th scope="col" className="mat-col-menu">
-                <span className="visually-hidden">More</span>
-              </th>
-            </tr>
-          </thead>
-          {view.taking.length > 0 && (
-            <tbody>
-              {view.taking.map((t) => (
-                <TakingRow key={t.id} taking={t} />
-              ))}
-            </tbody>
-          )}
-          {entries.map((e) =>
-            e.file !== undefined ? (
-              <tbody key={e.file.id}>
-                <FileRow subject={subject} file={e.file} />
+                {!narrow && (
+                  <th scope="col" className="mat-col-kind">
+                    Kind
+                  </th>
+                )}
+                <th scope="col" className="mat-col-uses">
+                  <ColumnName name="Used for" tip={USES_TIP} />
+                </th>
+                <th scope="col" className="mat-col-count">
+                  <ColumnName name="Notes" tip="How many of the course's notes cite the file." />
+                </th>
+                <th scope="col" className="mat-col-count">
+                  <ColumnName name="Problems" tip="How many problems Practice found in the file." />
+                </th>
+                <th scope="col" className="mat-col-menu">
+                  <span className="visually-hidden">More</span>
+                </th>
+              </tr>
+            </thead>
+            {view.taking.length > 0 && (
+              <tbody>
+                {view.taking.map((t) => (
+                  <TakingRow key={t.id} taking={t} />
+                ))}
               </tbody>
-            ) : e.intake.what === "file" ? (
-              <tbody key={`intake-${e.intake.id}`}>
-                <FailedRow subject={subject} intake={e.intake} />
-              </tbody>
-            ) : (
-              <GroupRows key={`intake-${e.intake.id}`} subject={subject} intake={e.intake} files={e.files} />
-            ),
-          )}
-        </table>
+            )}
+            {entries.map((e) =>
+              e.file !== undefined ? (
+                <tbody key={e.file.id}>
+                  <FileRow subject={subject} file={e.file} />
+                </tbody>
+              ) : e.intake.what === "file" ? (
+                <tbody key={`intake-${e.intake.id}`}>
+                  <FailedRow subject={subject} intake={e.intake} />
+                </tbody>
+              ) : (
+                <GroupRows key={`intake-${e.intake.id}`} subject={subject} intake={e.intake} files={e.files} />
+              ),
+            )}
+          </table>
+        </div>
       )}
     </>
   );
@@ -535,7 +560,7 @@ function ProblemsCell({ file }: { file: MaterialFile }) {
 }
 
 /** A file's three dots: show it where it is kept, or take it out of the course while nothing has used it. */
-function FileMenu({ subject, file }: { subject: string; file: MaterialFile }) {
+export function FileMenu({ subject, file }: { subject: string; file: MaterialFile }) {
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -721,61 +746,65 @@ function WebLink({ url, children }: { url: string; children: ReactNode }) {
 /** The web pages the app saved for the course's notes: each one's title, which opens it, the short name notes cite it by, and how many notes cite it. */
 function PageTable({ pages }: { pages: readonly MaterialPage[] }) {
   return (
-    <table className="plan-table materials-table is-links">
-      <thead>
-        <tr>
-          <th scope="col" className="plan-col-name">
-            Page
-          </th>
-          <th scope="col">
-            <ColumnName name="Cited as" tip="The short name a note's list of sources gives the page." />
-          </th>
-          <th scope="col" className="mat-col-count">
-            <ColumnName name="Notes" tip="How many of the course's notes cite the page." />
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {pages.map((p) => (
-          <tr key={p.id} data-destination="source" data-destination-id={p.id}>
-            <th scope="row" className="plan-name">
-              <WebLink url={p.url}>{p.title === "" ? p.url : p.title}</WebLink>
+    <div className="table-box">
+      <table className="plan-table materials-table is-links">
+        <thead>
+          <tr>
+            <th scope="col" className="plan-col-name">
+              Page
             </th>
-            <td className="plan-words-cell">{p.short}</td>
-            <td className="mat-count">{p.notes > 0 ? p.notes : null}</td>
+            <th scope="col">
+              <ColumnName name="Cited as" tip="The short name a note's list of sources gives the page." />
+            </th>
+            <th scope="col" className="mat-col-count">
+              <ColumnName name="Notes" tip="How many of the course's notes cite the page." />
+            </th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {pages.map((p) => (
+            <tr key={p.id} data-destination="source" data-destination-id={p.id}>
+              <th scope="row" className="plan-name">
+                <WebLink url={p.url}>{p.title === "" ? p.url : p.title}</WebLink>
+              </th>
+              <td className="plan-words-cell">{p.short}</td>
+              <td className="mat-count">{p.notes > 0 ? p.notes : null}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
 /** The sites and links Practice finds problems on: each one's name, which opens it, who found it, and how many problems came from it. */
 function SiteTable({ sites }: { sites: readonly MaterialSite[] }) {
   return (
-    <table className="plan-table materials-table is-links">
-      <thead>
-        <tr>
-          <th scope="col" className="plan-col-name">
-            Site
-          </th>
-          <th scope="col">Found by</th>
-          <th scope="col" className="mat-col-count">
-            <ColumnName name="Problems" tip="How many problems Practice found on the site." />
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {sites.map((s) => (
-          <tr key={s.id}>
-            <th scope="row" className="plan-name">
-              <WebLink url={s.url}>{s.title}</WebLink>
+    <div className="table-box">
+      <table className="plan-table materials-table is-links">
+        <thead>
+          <tr>
+            <th scope="col" className="plan-col-name">
+              Site
             </th>
-            <td className="plan-words-cell">{s.yours ? "You" : "The app"}</td>
-            <td className="mat-count">{s.problems > 0 ? s.problems : null}</td>
+            <th scope="col">Found by</th>
+            <th scope="col" className="mat-col-count">
+              <ColumnName name="Problems" tip="How many problems Practice found on the site." />
+            </th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {sites.map((s) => (
+            <tr key={s.id}>
+              <th scope="row" className="plan-name">
+                <WebLink url={s.url}>{s.title}</WebLink>
+              </th>
+              <td className="plan-words-cell">{s.yours ? "You" : "The app"}</td>
+              <td className="mat-count">{s.problems > 0 ? s.problems : null}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

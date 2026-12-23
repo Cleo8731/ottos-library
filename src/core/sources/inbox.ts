@@ -112,9 +112,9 @@ export class Inbox {
     this.tail = this.tail.then(() => this.runDrop(subject, queued));
   }
 
-  /** Removes the finished files (taken or refused) from the list. */
-  clearFinished(): void {
-    this.list = this.list.filter((i) => isUnfinished(i.state));
+  /** Removes the subject's finished files (taken or refused) from the list. */
+  clearFinished(subject: string): void {
+    this.list = this.list.filter((i) => i.subject !== subject || isUnfinished(i.state));
     this.o.onChange?.();
   }
 

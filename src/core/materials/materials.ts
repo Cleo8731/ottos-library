@@ -3,9 +3,9 @@
 // The queue that takes files in (sources/inbox.ts) only saves each as a source. This object is told what became of every drop,
 // and does the rest:
 //   1. it keeps what the list of files cannot show by itself: a zip's or folder's counts, and a file that could not be read;
-//   2. it gives each new file its row of uses. A course whose first plan has not read its files yet leaves that to the planner,
-//      which reads every file anyway and says what each is used for in the same call. For a course that has its plan, one call
-//      sorts all the files of the drop (sort.ts);
+//   2. it gives each new file its row of uses. One call sorts all the files of a new course before it is planned, and one all the
+//      files of a later drop (sort.ts); the user looks at the result and starts the plan (Librarian.planFiles). A course being
+//      planned with files nobody has sorted leaves that to the planner, which reads every file anyway;
 //   3. it sends each sorted file on by its uses: a file the course is taught from to the Librarian (a course made from the user's
 //      pages plans what the file brings), a file that only fills gaps to the next refine, a file with problems or solutions to
 //      Practice's reader.
@@ -22,6 +22,7 @@ import { systemClock, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { learnerContext } from "../learner.ts";
+import { wantsLines } from "../librarian/sifting.ts";
 import { planRow, refineFiles } from "../librarian/state.ts";
 import { failureText } from "../calls/failure.ts";
 import { attachSolution, bankOfFile, fileSourceByFileId, keptSolution, setKeptState } from "../practice/files-store.ts";
@@ -30,14 +31,15 @@ import { removeOwnSource } from "../sources/remove.ts";
 import type { SourceRecord, SourceStore } from "../sources/store.ts";
 import type { CoursePlan } from "../../shared/courses.ts";
 import { mayRead, roleOfUses, type CopyAnswer, type MaterialRole, type MaterialsResult, type MaterialUse, type UsesTouch } from "../../shared/materials.ts";
+import { studyDayOf } from "../study-day.ts";
 import { deleteIntake, intakeById, intakesOf, recordIntake } from "./intakes.ts";
 import { applySorted, runSort, SORT_BATCH, type SortFile } from "./sort.ts";
 import { ensureMaterial, forgetLoneRole, isUnsorted, materialRow, materialRows, setCopyOf, setMaterial, setReplacedBy, tidyUses, usesInForce } from "./uses.ts";
 
 /** What follows from a file's uses in the other parts of the app. */
 export interface MaterialsRoutes {
-  /** A course got files it is taught from: a course made from the user's pages plans what they bring. */
-  pagesAdded(subject: string): void;
+  /** A course got files it is taught from: a course made from the user's pages plans what they bring, after the user's look at `files`, all the files sorted together. */
+  pagesAdded(subject: string, files: readonly string[]): void;
   /** These files only fill gaps: they wait for the next refine, unless a plan has read them already. */
   pickForRefine(subject: string, ids: readonly string[]): void;
   /** A file is no longer read by planners: it leaves the next refine. */
@@ -108,7 +110,7 @@ export class Materials {
     return record?.kind === "yours" ? record : null;
   }
 
-  /** True until the course's first plan has read its files: the planner then sorts them in its own call. */
+  /** True while a file given now needs no sorting of its own: the course is still being made, or its first plan reads every file and sorts the ones nobody has. */
   private beforeFirstPlan(subject: string): boolean {
     const status = planRow(this.o.db, subject)?.status;
     return status === undefined || status === "queued" || status === "failed";
@@ -178,10 +180,26 @@ export class Materials {
     return { ok: true };
   }
 
+  /**
+   * What the user wants from the course has changed, and it leads how files are used. The files that wait for the user's look before
+   * a plan is made from them are sorted again, apart from the ones the user has set by hand.
+   */
+  wantsChanged(subject: string): void {
+    if (planRow(this.o.db, subject)?.status !== "files") return;
+    const sortAgain = async (): Promise<void> => {
+      const rows = materialRows(this.o.db, subject);
+      const free = this.o.sources.forSubject(subject).filter((r) => r.kind === "yours" && rows.get(r.id)?.sortedBy !== "user" && (rows.get(r.id)?.copyOf ?? null) === null);
+      await this.sortAndRoute(subject, free.map((r) => r.id));
+    };
+    // A sorting that runs now goes by the earlier words, so the new one starts after it.
+    void this.track(this.sorting(subject) ? this.tail.then(sortAgain) : sortAgain());
+  }
+
   /** Sorts these files of a course, in calls of at most SORT_BATCH files, and sends each sorted file on. */
   private async sortAndRoute(subject: string, ids: readonly string[]): Promise<void> {
-    const info = learnerContext(this.o.db)?.subjects.find((s) => s.code === subject);
-    if (ids.length === 0 || info === undefined) return;
+    const learner = learnerContext(this.o.db);
+    const info = learner?.subjects.find((s) => s.code === subject);
+    if (ids.length === 0 || learner === null || info === undefined) return;
     const now = this.sortingNow.get(subject) ?? new Set<string>();
     this.sortingNow.set(subject, now);
     for (const id of ids) now.add(id);
@@ -202,7 +220,7 @@ export class Materials {
           .filter((r) => r.kind === "yours" && !asked.has(r.id) && !isUnsorted(rows.get(r.id) ?? null))
           .map((r) => ({ id: r.id, name: r.fileName ?? r.title, kind: rows.get(r.id)?.kind ?? "", uses: usesInForce(rows.get(r.id) ?? null) }));
         const sections = (planRow(this.o.db, subject)?.plan?.sections ?? []).map((s) => s.title);
-        const result = await runSort({ call: this.callDeps(), sources: this.o.sources }, { subject: info, sections, files, sorted });
+        const result = await runSort({ call: this.callDeps(), sources: this.o.sources }, { subject: info, wants: wantsLines(info), sections, files, sorted });
         if (!result.ok) {
           this.problems.set(subject, failureText(result, "Sorting these files"));
           logEvent(this.o.db, "materials_sort_failed", { subject, files: files.length, outcome: result.outcome, reason: result.reason, callId: result.callId }, this.clock);
@@ -219,8 +237,8 @@ export class Materials {
   }
 
   /**
-   * What a course's plan said of its files (the planner sorts the ones nobody has sorted, in its own call), and what follows for
-   * Practice. A file somebody has sorted keeps its uses, whatever the plan says of it.
+   * What a course's plan said of its files (the planner sorts the ones that a failed sorting left, in its own call), and what follows
+   * for Practice. A file somebody has sorted keeps its uses, whatever the plan says of it.
    */
   planSorted(subject: string, plan: CoursePlan): void {
     const rows = materialRows(this.o.db, subject);
@@ -261,7 +279,7 @@ export class Materials {
     }
     if (practice) this.o.routes.problemFilesChanged(subject);
     if (facts) this.o.routes.factsFilesChanged(subject);
-    if (taught) this.o.routes.pagesAdded(subject);
+    if (taught) this.o.routes.pagesAdded(subject, ids);
   }
 
   // ---- The user's own word ------------------------------------------------------------------------------------------

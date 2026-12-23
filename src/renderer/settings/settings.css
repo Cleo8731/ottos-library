@@ -1,10 +1,5 @@
 /* Settings: one row for each job, with its model and effort. Tokens come from styles.css. */
 
-/* At Large, the smallest window is narrower than 1000 CSS pixels. Both forms can fit it. */
-body:has(.screen.settings, .screen.theme-screen) {
-  min-width: 0;
-}
-
 /* ---- The row of tabs under the title: plain words on one hairline, the open tab in ink over an accent underline ---- */
 
 .settings-tabs {
@@ -45,12 +40,6 @@ body:has(.screen.settings, .screen.theme-screen) {
 .settings-lead {
   margin: 0 0 var(--s3);
   text-wrap: pretty;
-}
-
-/* Goals reserves its status line so the editor stays in place. */
-.goals-status {
-  min-height: 1.5em;
-  margin-bottom: 10px;
 }
 
 .settings .settings-status {
@@ -125,7 +114,7 @@ body:has(.screen.settings, .screen.theme-screen) {
 
 /* Job, Model and Effort stay under the tabs while the page scrolls, one pixel under their edge (plan-yes.css), so no row shows
    between the two at any size. */
-.settings-models {
+:is(.settings-models, .record-backups) {
   --plan-bar-h: var(--settings-tabs-h);
   border: 1px solid var(--edge);
   border-radius: var(--r-bar);
@@ -140,7 +129,7 @@ body:has(.screen.settings, .screen.theme-screen) {
   scroll-padding-top: 88px;
 }
 
-.settings-models tbody:last-child tr:last-child > * {
+:is(.settings-models, .record-backups) tbody:last-child tr:last-child > * {
   border-bottom: 0;
 }
 
@@ -245,7 +234,7 @@ body:has(.screen.settings, .screen.theme-screen) {
   cursor: pointer;
 }
 
-/* A field with its small label over it: the usage stop's two percents, the microphone's key, a subject's priority on Goals. */
+/* A field with its small label over it: the usage stop's two percents, the microphone's key, and the like. */
 .settings-field {
   display: flex;
   flex-direction: column;
@@ -348,36 +337,6 @@ body:has(.screen.settings, .screen.theme-screen) {
 /* Under the models' table the switch belongs to the table, so it stands nearer. */
 .settings-models + .settings-toggle {
   margin-top: var(--s5);
-}
-
-/* ---- About you: the user's own paragraph. The box grows with the window (the user, 2026-12-15): it is as wide as the page and
-   reaches down to the page's bottom edge, as the Log's box does: the panel is a column, the tab's panel takes the height the
-   title and the tabs leave, and the box fills it. In a short window the box keeps six lines' height and the page scrolls. ---- */
-
-.panel:has(> .settings-tabpanel > .settings-about) {
-  --panel-pad-b: var(--s5);
-  display: flex;
-  flex-direction: column;
-}
-
-.panel > .settings-tabpanel:has(> .settings-about) {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-}
-
-.settings-about {
-  flex: 1 1 0;
-  gap: var(--s2);
-}
-
-.settings-about textarea {
-  display: block;
-  flex: 1 1 0;
-  width: 100%;
-  min-height: calc(6lh + 20px);
-  padding: 10px 14px;
-  resize: none;
 }
 
 /* ---- Advanced: a count that cannot be saved says so in red ---- */
@@ -487,6 +446,38 @@ body:has(.screen.settings, .screen.theme-screen) {
   overflow-wrap: anywhere;
   color: var(--ink);
   font: 400 var(--fs-1) / var(--lh-ui) var(--mono);
+}
+
+/* ---- The backups: a table as wide as its three short columns need, so Restore stays near the backup it restores ---- */
+
+.record-backups {
+  max-width: 44rem;
+}
+
+/* The columns keep their widths while a group collapses and while a question stands between the rows. */
+.record-backups .plan-table {
+  table-layout: fixed;
+}
+
+.record-backups th[scope="col"]:nth-child(2) {
+  width: 38%;
+}
+
+.record-backups th[scope="col"]:last-child {
+  width: 96px;
+}
+
+.record-backups .record-backup-act {
+  text-align: center;
+}
+
+/* The question before a restore, and then how it goes, under the backup's row. */
+.record-backups .record-backup-step {
+  padding: var(--s3);
+}
+
+.record-backups .record-backup-step > :is(.record-confirm, .settings-status:not(:empty)) {
+  margin-top: 0;
 }
 
 /* ---- Reset the study record: the window that asks for "Otto's Library" before deleting ---- */

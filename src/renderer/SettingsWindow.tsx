@@ -4,9 +4,10 @@
 // A small window (size "small") is the same window sized to a short choice, such as a Practice item's Skip and Report; a wide
 // one (size "wide") is as wide as a page's settings and as tall as the one thing it shows.
 import { X } from "lucide-react";
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useHostWindow } from "./host-window.ts";
 import { ICON } from "./icons.tsx";
+import { useScrollPlace } from "./scroll-place.ts";
 import { WindowButtons } from "./WindowButtons.tsx";
 import "./settings-window.css";
 
@@ -72,4 +73,16 @@ export function SettingsWindow({ title, onClose, children, size, startAt, foot }
       {!poppedOut && <WindowButtons />}
     </dialog>
   );
+}
+
+/**
+ * Keeps where the open window was scrolled to for each thing it shows, such as each course of the Library's settings (scroll-place.ts).
+ * `inside` is an element in the window's body, which is what scrolls; `place` names what is shown, null while it is not drawn yet.
+ */
+export function useWindowPlace(inside: RefObject<HTMLElement | null>, place: string | null): void {
+  const body = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    body.current = inside.current?.closest<HTMLElement>(".settings-window-body") ?? null;
+  });
+  useScrollPlace(body, place, { keep: place === null ? undefined : `scroll/${place}` });
 }

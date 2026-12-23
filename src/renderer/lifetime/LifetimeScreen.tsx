@@ -12,7 +12,7 @@ import { FloatTip } from "../HoverNote.tsx";
 import { PageTitle } from "../ModeMark.tsx";
 import { PageMessage } from "../PageMessage.tsx";
 import { WorkError } from "../WorkButton.tsx";
-import { formatDay } from "../goals/format-day.ts";
+import { formatDay } from "../format-day.ts";
 import { VIEW_INFO } from "../views.ts";
 import { ACTIVITIES, IDLE_AFTER_SECONDS, MATURE_DAYS, type LifetimeView, type RetentionRow } from "../../shared/lifetime.ts";
 import { ActivityCalendar } from "./ActivityCalendar.tsx";
@@ -215,7 +215,7 @@ export function Stats({ view }: { view: LifetimeView }) {
 
       <Section title="Library" lead={<NotePies view={view} />}>
         <Stat figure={count(library.courses)} label={library.courses === 1 ? "Course" : "Courses"} />
-        <Stat figure={count(library.goals)} label={library.goals === 1 ? "Goal" : "Goals"} />
+        <Stat figure={count(library.goals)} label={library.goals === 1 ? "Schedule" : "Schedules"} />
         <Stat figure={count(library.words)} label="Words in your notes" detail={library.words >= WORDS_A_PAGE ? `About ${plural(Math.round(library.words / WORDS_A_PAGE), "page")} of a book` : null} />
         <Stat figure={count(library.notesWritten)} label={library.notesWritten === 1 ? "Note written for you" : "Notes written for you"} />
         <Stat figure={count(library.notesOpened)} label={library.notesOpened === 1 ? "Note opened" : "Notes opened"} />

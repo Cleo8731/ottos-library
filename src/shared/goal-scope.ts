@@ -1,4 +1,4 @@
-// What a goal covers in a subject it serves (PD-41): all of it, or only part of it, picked as the course plan's sections and concepts.
+// What a practice schedule covers in one of its courses (PD-41): all of it, or only part of it, picked as the course plan's sections and concepts.
 // These are plain functions over the plan's sections, used by the window (the tick boxes), the main process (saving, checking) and the
 // reader of "Describe it", so a tick means the same thing on every side.
 //
@@ -14,13 +14,13 @@ export interface SubjectScope {
   unticked: string[];
   /**
    * Only on a scope read from the study record: the titles of sections ticked whole that the course plan no longer has (a refine renamed
-   * or removed them). Their concepts still in the plan are in `ticked` instead, and the Goals page asks the user to check the ticks.
+   * or removed them). Their concepts still in the plan are in `ticked` instead, and the schedule's page asks the user to check the ticks.
    * Saving the scope again clears it.
    */
   missing?: string[];
 }
 
-/** A goal covers all of a subject unless the user picks part of it. */
+/** A schedule covers all of a course unless the user picks part of it. */
 export const ALL_OF_IT: SubjectScope = { kind: "all", sections: [], ticked: [], unticked: [] };
 
 /** A course plan's section as the tick boxes show it, with its concepts in teaching order. */

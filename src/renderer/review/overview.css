@@ -191,12 +191,12 @@
 }
 
 .review-details p,
-.review-end .goal-banner p {
+.review-end .banner p {
   margin: 0;
 }
 
 /* A banner on the page after a sitting keeps its own ink; the lines of the message around it are quieter. */
-.review-end .goal-banner p {
+.review-end .banner p {
   color: inherit;
 }
 
@@ -210,7 +210,7 @@
   vertical-align: -2px;
 }
 
-.goal-banner-actions:has(.review-reason) {
+.banner-actions:has(.review-reason) {
   flex-basis: 100%;
 }
 

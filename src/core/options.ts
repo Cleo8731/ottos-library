@@ -10,7 +10,7 @@ const LESSONS_AHEAD = "lessons_ahead";
 /** How many lessons Learn keeps written ahead in courses learned in class; `CLASS_WRITE_AHEAD` (0) until the user sets it. */
 const CLASS_LESSONS_AHEAD = "class_lessons_ahead";
 
-/** "Show retention targets" (RD-56): adds the number beside each goal level, priority and skip notice. Off until the user turns it on. */
+/** "Show retention targets" (RD-56): adds the number beside each level of preparation, priority and skip notice. Off until the user turns it on. */
 const SHOW_TARGETS = "show_retention_targets";
 
 /**

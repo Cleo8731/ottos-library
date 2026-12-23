@@ -15,7 +15,8 @@ import { declaredTests } from "../containers/code-tests.ts";
 import { checkedClaimProblem, openCodeTool, referenceRunProblems, withCodeRules, type CodeRuns, type TestRuns } from "../containers/code-tool.ts";
 import { languageById } from "../containers/languages.ts";
 import type { StudyDb } from "../db.ts";
-import { lessonLearner } from "../teach/learner-context.ts";
+import { learnerLines, lessonLearner } from "../teach/learner-context.ts";
+import { preparingWith } from "./goal-scope.ts";
 import { noteSection } from "../teach/prompt.ts";
 import type { NoteContext } from "../teach/lesson-shape.ts";
 import type { NoteStore } from "../notes/store.ts";
@@ -758,6 +759,9 @@ export interface PracticeWriterInput {
   courseIdeas?: CourseIdeas;
   aboutMe: string;
   goal: string;
+  toward?: string | undefined;
+  /** The practice schedules this skill is in, in the learner's words ("Final exam (exam): chapters 9 to 14"). Absent in an item stored before the field. */
+  preparing?: string[] | undefined;
   /** The app's own problem at this place on the ladder that the learner just marked broken, with their reason. Absent for any other item. */
   replaces?: { statement: string; reason: string } | null;
   broken: { problems: { key: string; title: string; url: string | null; reason: string }[]; links: { url: string; reason: string }[] };
@@ -779,7 +783,7 @@ export const PRACTICE_WRITER_BRIEF = `You are the item writer in a personal stud
 - What the skill's lesson showed, when the learner has finished it: its win and what it explained and showed how to do. It tells you what the learner was taught, and is never a source of facts. A note may hold more than the lesson taught.
 - Sometimes a problem of the problem bank or an outside problem, or the earlier item this one varies. A problem of the learner's own files (a past exam, a problem set) comes with its words exactly as the file has them, its solution when the file has one, and sometimes a picture of the page that shows its figure.
 - For a problem you write, the course's other ideas by key and title: those the learner has learned or this skill builds on, and, under a heading of its own, those not learned yet. For a mixed problem, also the other skills it may use, which the learner has started.
-- The learner's last items on this skill with how each went, the latest conversation's findings, what a larger problem found weak, About me and the goals. They help you aim the problem. They are background only.
+- The learner's last items on this skill with how each went, the latest conversation's findings, what a larger problem found weak, what the learner wrote about themselves and what they want from the course, and what they prepare for with this skill. They help you aim the problem. They are background only.
 - Problems and links marked broken. Never pick or use them.
 
 ## Which problem you give
@@ -1021,8 +1025,8 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
     fixed ? "FIGURES\nThe problem keeps its own material. Ask for no new figure." : figuresSection(figures, "item", "FIGURES"),
     "",
     "ABOUT THE LEARNER",
-    input.aboutMe.trim() === "" ? "About me: the learner has not written it yet." : `About me (the learner's words): ${input.aboutMe.trim()}`,
-    input.goal.trim() === "" ? "Goals: the learner has not set any." : `Goals (the learner's words, in their order):\n${input.goal.trim()}`,
+    ...learnerLines(input, "learner"),
+    ...((input.preparing ?? []).length === 0 ? [] : [`What the learner prepares for with this skill (their words):\n${(input.preparing ?? []).map((p) => `- ${p}`).join("\n")}`]),
     "",
     "Before you call write_practice_item, read the problem the learner will get beside your working and your key, and correct anything that disagrees. Then give the finished item by calling write_practice_item once.",
   );
@@ -1174,7 +1178,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
   const variesItem = earlier === null ? undefined : items.find((i) => i.ladderRevision === entry.ladderRevision && i.rung === Number(earlier[1]) && i.slot === Number(earlier[2]) && i.state !== "withdrawn" && i.state !== "set_aside");
   const variantAttempt = plan.variantOf === null ? undefined : [...attempts].reverse().find((a) => a.itemId === (plan.variantOf as ItemRow).id);
   const assessment = latestEntryAssessment(db, entry);
-  const learner = lessonLearner(db);
+  const learner = lessonLearner(db, entry.subject === null ? [] : [entry.subject]);
   const wanted = plan.spec.workspace === "code_box" ? (entry.recipe?.codeLanguage ?? null) : null;
   const availableSkills = entry.kind === "skill" && rung?.kind === "mixed" && plan.spec.origin === "written" ? mixedSkills(deps.db, entry, plan) : undefined;
   const courseIdeas = entry.kind === "skill" && read.kind === "written" ? courseIdeasOf(db, entry, concept?.prerequisites ?? []) : undefined;
@@ -1217,6 +1221,8 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
       ...(courseIdeas === undefined ? {} : { courseIdeas }),
       aboutMe: learner.aboutMe,
       goal: learner.goal,
+      toward: learner.toward,
+      preparing: preparingWith(db, entry),
       ...(replaces === null ? {} : { replaces }),
       broken: brokenOf(db, subject),
       codeLanguage: wanted,

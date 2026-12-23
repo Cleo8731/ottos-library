@@ -419,6 +419,7 @@ test("the old trigger still works: pages dropped later for an imported course ge
     // A file dropped in the Inbox panel: planned at once, for a yes.
     await takeFile(f.sources, "sd", "tries.md", enc(TRIES));
     f.librarian.pagesAdded("sd");
+    f.librarian.planFiles("sd", "more");
     await f.librarian.idle();
     assert.equal(course(f, "sd").more?.stage, "ready");
     assert.equal(course(f, "sd").more?.text, "");
@@ -501,11 +502,12 @@ test("a refine before the yes of an imported course reads the new page with the 
     assert.deepEqual(stored?.pages, ["yours-01", "yours-02"]);
     // The new page is a read page now: pages dropped later still get a plan of their own, and this one does not.
     f.librarian.pagesAdded("sd");
+    f.librarian.planFiles("sd", "more");
     assert.equal(course(f, "sd").more, null);
     const prompt = f.model.seen.map((s) => s.prompt).find((p) => p.includes("Refine the System design course plan")) ?? "";
     assert.ok(String(f.model.seen.find((s) => s.prompt === prompt)?.options.systemPrompt).includes(MOVES_RULES));
     assert.match(prompt, /new gap files \(read these in full, first\):\n- yours-02 "Tries"/i);
-    assert.match(prompt, /Gap material\. The learner dropped the gap files on this plan's Refine area/);
+    assert.match(prompt, /Gap material\. The learner picked the gap files on this plan's Refine area/);
     assert.match(prompt, /earlier pages[^\n]*\n- yours-01 "Caching"/);
   } finally {
     f.dispose();

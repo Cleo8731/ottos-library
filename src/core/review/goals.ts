@@ -1,17 +1,20 @@
-// What the Goals page changes (RD-46, RD-53 to RD-55): the goals, the subjects' priorities and ranks,
-// and the minutes for each weekday. Each change is saved at once, in one transaction. What the plan reads is in
-// `inputs.ts`; the plan's stamp (plan.ts) sees every change here, so the next Review opening plans again (RD-17).
+// What the user changes that Review plans from: what they prepare for (rows of the table goals, which practice schedules keep:
+// src/core/practice/schedules.ts), the courses' priorities and ranks, and the minutes for each weekday. Each change is saved at once, in one
+// transaction. What the plan reads is in `inputs.ts`; the plan's stamp (plan.ts) sees every change here, so the next Review opening plans
+// again (RD-17).
 //
-// Every function checks what it is given: the window is not trusted to send only what the page offers. A refusal
-// is a `GoalsRefused` with a reason in plain words.
+// Every function checks what it is given: the window is not trusted to send only what the page offers. A refusal is a `GoalsRefused` with a
+// reason in plain words.
 import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { studyDayOf } from "../study-day.ts";
-import { GOAL_MAX, GOALS_MAX } from "../../shared/input-caps.ts";
+import { GOAL_DESCRIPTION_MAX, GOAL_MAX, GOALS_MAX } from "../../shared/input-caps.ts";
 import { GOAL_LEVELS, PRIORITIES, type Priority } from "../../shared/review.ts";
 import { courseSections } from "../librarian/sections.ts";
-import { ALL_OF_IT, scopeProblem, type SubjectScope } from "../../shared/goal-scope.ts";
-import { isGoalKind, type AfterDateGoal, type ConceptSkip, type GoalChange, type GoalFields, type GoalsPage, type NewGoalInput } from "../../shared/goals.ts";
+import { scopeProblem, type SubjectScope } from "../../shared/goal-scope.ts";
+import { isGoalKind, type GoalChange, type GoalFields, type NewGoalInput } from "../../shared/goals.ts";
+import type { PassedSchedule } from "../../shared/practice-schedule.ts";
+import type { ConceptSkip, ReviewSettings } from "../../shared/review-settings.ts";
 import { readGoals, readStudyTime, readSubjects, type GoalSetting } from "./inputs.ts";
 import { dropScopes, writeScope } from "./scope.ts";
 import { unlinkGoal } from "../timetable/store.ts";
@@ -40,76 +43,41 @@ export function orderedSubjects<T extends { priority: Priority; rank: number }>(
   return [...subjects].sort((a, b) => PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) || a.rank - b.rank);
 }
 
-export function goalsPage(db: StudyDb, today: string): GoalsPage {
-  const goals = readGoals(db);
-  const view = (g: GoalSetting): GoalFields & { kind: GoalSetting["kind"]; id: number; subjects: string[]; scopes: Record<string, SubjectScope> } => ({
-    id: g.id,
-    name: g.name,
-    description: g.description,
-    dueDate: g.dueDate,
-    level: g.level,
-    putFirst: g.putFirst,
-    kind: g.kind,
-    subjects: g.subjects,
-    scopes: Object.fromEntries(g.subjects.map((code) => [code, g.scopes.get(code) ?? ALL_OF_IT])),
-  });
-  const done = db.prepare("SELECT id FROM goals WHERE done_at IS NOT NULL ORDER BY done_at DESC, id DESC").all() as { id: number }[];
-  const byId = new Map(goals.map((g) => [g.id, g]));
-  return {
-    today,
-    goals: goals.filter((g) => !g.done).map((g) => ({ ...view(g), passed: g.dueDate !== null && g.dueDate < today })),
-    pastGoals: done.map((d) => view(byId.get(d.id) as GoalSetting)),
-    subjects: orderedSubjects(readSubjects(db)).map((s) => ({ code: s.code, name: s.name, priority: s.priority })),
-    minutes: readStudyTime(db),
-    // Each subject's plan as the picker shows it; a subject with no approved plan has no sections, so its goals can only cover all of it.
-    courses: readSubjects(db).flatMap((s) => {
-      const sections = courseSections(db, s.code);
-      return sections.length === 0 ? [] : [{ code: s.code, sections }];
-    }),
-  };
+/** What Review's settings show: the courses by priority and the minutes a day. */
+export function reviewSettings(db: StudyDb): ReviewSettings {
+  return { subjects: orderedSubjects(readSubjects(db)).map((s) => ({ code: s.code, name: s.name, priority: s.priority })), minutes: readStudyTime(db) };
 }
 
-/** The dated goals whose day has passed and that are not Done: Home asks what now (RD-55). */
-export function goalsAfterDate(db: StudyDb, today: string): AfterDateGoal[] {
-  const subjects = new Map(readSubjects(db).map((s) => [s.code, s]));
+/** The schedules whose day has passed and that the user has not ended or given a new day: Home asks what now (RD-55). */
+export function passedSchedules(db: StudyDb, today: string): PassedSchedule[] {
   return readGoals(db)
     .filter((g) => !g.done && g.dueDate !== null && g.dueDate < today)
-    .map((g) => ({
-      id: g.id,
-      name: g.name,
-      kind: g.kind,
-      dueDate: g.dueDate as string,
-      subjects: g.subjects.flatMap((code) => {
-        const s = subjects.get(code);
-        return s === undefined ? [] : [{ code, name: s.name, priority: s.priority }];
-      }),
-    }));
+    .map((g) => ({ goalId: g.id, name: g.name, dueDate: g.dueDate as string }));
 }
 
 // ---- Checks ---------------------------------------------------------------------------
 
 /** Why a goal's fields cannot be saved, in plain words; null when they can. A date is checked only when it is given (an existing goal keeps a date that has passed). */
 export function goalFieldsProblem(fields: GoalFields, today: string, checkDate = true): string | null {
-  if (typeof fields.name !== "string" || fields.name.trim() === "") return "A goal needs a name.";
-  if (fields.name.trim().length > GOAL_MAX) return `A goal's name can have at most ${GOAL_MAX} characters. Please shorten it.`;
-  if (typeof fields.description !== "string") return "A goal's description could not be read.";
-  if (fields.description.trim().length > GOAL_MAX) return `A goal's description can have at most ${GOAL_MAX} characters. Please shorten it.`;
+  if (typeof fields.name !== "string" || fields.name.trim() === "") return "A schedule needs a name.";
+  if (fields.name.trim().length > GOAL_MAX) return `A schedule's name can have at most ${GOAL_MAX} characters. Please shorten it.`;
+  if (typeof fields.description !== "string") return "What the schedule covers could not be read.";
+  if (fields.description.trim().length > GOAL_DESCRIPTION_MAX) return `What the schedule covers can have at most ${GOAL_DESCRIPTION_MAX.toLocaleString("en-US")} characters. Please shorten it.`;
   if (fields.dueDate !== null) {
-    if (!isDay(fields.dueDate)) return "Pick a real date for the goal, or clear it.";
+    if (!isDay(fields.dueDate)) return "Pick a real date, or clear it.";
     if (checkDate && fields.dueDate < today) return "That date has already passed. Pick today or a later day.";
   }
-  if (!(GOAL_LEVELS as readonly string[]).includes(fields.level)) return "Choose how well you want to know it by the date.";
-  if (typeof fields.putFirst !== "boolean") return "Say whether to put the goal first each day.";
+  if (!(GOAL_LEVELS as readonly string[]).includes(fields.level)) return "Choose how well prepared you want to be.";
   if (fields.kind !== undefined && !isGoalKind(fields.kind)) return "Choose Exam, Interview or Other.";
   return null;
 }
 
 function checkSubjects(db: StudyDb, codes: unknown): string[] {
-  if (!Array.isArray(codes) || codes.some((c) => typeof c !== "string")) return refuse("The goal's courses are not a list.");
+  if (!Array.isArray(codes) || codes.some((c) => typeof c !== "string")) return refuse("The schedule's courses are not a list.");
   const known = new Set(readSubjects(db).map((s) => s.code));
   const wanted = [...new Set(codes as string[])];
   const missing = wanted.find((c) => !known.has(c));
-  if (missing !== undefined) refuse("A course of this goal is not in your list.");
+  if (missing !== undefined) refuse("A course of this schedule is not in your list.");
   return wanted;
 }
 
@@ -120,9 +88,9 @@ function checkSubjects(db: StudyDb, codes: unknown): string[] {
 function checkScopes(db: StudyDb, scopes: unknown, serves: readonly string[]): Map<string, SubjectScope> {
   const out = new Map<string, SubjectScope>();
   if (scopes === undefined) return out;
-  if (scopes === null || typeof scopes !== "object" || Array.isArray(scopes)) return refuse("What the goal covers could not be read.");
+  if (scopes === null || typeof scopes !== "object" || Array.isArray(scopes)) return refuse("What the schedule covers could not be read.");
   for (const [code, scope] of Object.entries(scopes as Record<string, SubjectScope>)) {
-    if (!serves.includes(code)) refuse("A goal can only cover part of a course it serves. Tick the course first.");
+    if (!serves.includes(code)) refuse("A schedule can only cover part of a course it is for. Tick the course first.");
     const problem = scopeProblem(courseSections(db, code), scope);
     if (problem !== null) refuse(problem);
     out.set(code, scope);
@@ -130,8 +98,9 @@ function checkScopes(db: StudyDb, scopes: unknown, serves: readonly string[]): M
   return out;
 }
 
-function goalCount(db: StudyDb): number {
-  return (db.prepare("SELECT COUNT(*) AS n FROM goals").get() as { n: number }).n;
+/** How many schedules are not over: neither ended by the user nor past their day. */
+function openCount(db: StudyDb, today: string): number {
+  return (db.prepare("SELECT COUNT(*) AS n FROM goals WHERE done_at IS NULL AND (due_date IS NULL OR due_date >= ?)").get(today) as { n: number }).n;
 }
 
 function nextPosition(db: StudyDb): number {
@@ -140,7 +109,7 @@ function nextPosition(db: StudyDb): number {
 
 function goalRow(db: StudyDb, id: unknown): { id: number; done_at: string | null } {
   const row = typeof id === "number" ? (db.prepare("SELECT id, done_at FROM goals WHERE id = ?").get(id) as { id: number; done_at: string | null } | undefined) : undefined;
-  return row ?? refuse("That goal is not there any more.");
+  return row ?? refuse("That schedule is not there any more.");
 }
 
 /** Runs `change` in one transaction. */
@@ -158,13 +127,13 @@ function atomically(db: StudyDb, change: () => void): void {
 // ---- Goals ----------------------------------------------------------------------------
 
 /**
- * Saves a goal at the end of the list. Run it inside a transaction: "Add a subject" saves its new goals together with
- * the subject. The caller has checked the fields (`goalFieldsProblem`) and the subjects.
+ * Saves a goal at the end of the list. Run it inside a transaction: "Create new course" saves what the user prepares for together with
+ * the course. The caller has checked the fields (`goalFieldsProblem`) and the subjects.
  */
 export function insertGoal(db: StudyDb, goal: GoalFields, subjects: readonly string[], now: string, scopes: ReadonlyMap<string, SubjectScope> = new Map()): number {
   const saved = db
-    .prepare("INSERT INTO goals (position, name, description, due_date, created_at, level, put_first, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(nextPosition(db), goal.name.trim(), goal.description.trim(), goal.dueDate, now, goal.level, goal.putFirst ? 1 : 0, goal.kind ?? "other");
+    .prepare("INSERT INTO goals (position, name, description, due_date, created_at, level, kind) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(nextPosition(db), goal.name.trim(), goal.description.trim(), goal.dueDate, now, goal.level, goal.kind ?? "other");
   const id = Number(saved.lastInsertRowid);
   const link = db.prepare("INSERT INTO goal_subjects (goal_id, subject_code) VALUES (?, ?)");
   for (const code of subjects) link.run(id, code);
@@ -172,14 +141,14 @@ export function insertGoal(db: StudyDb, goal: GoalFields, subjects: readonly str
   return id;
 }
 
-/** The guard on how many goals there are (set 2026-11-27, with 2 goals in real use). A reason in plain words, or null when `more` more fit. */
-export function tooManyGoals(db: StudyDb, more: number): string | null {
-  return goalCount(db) + more > GOALS_MAX ? `There can be at most ${GOALS_MAX} goals. Please remove one first.` : null;
+/** The guard on how many schedules run at once (set 2026-11-27, with 2 goals in real use). A reason in plain words, or null when `more` more fit. */
+export function tooManyGoals(db: StudyDb, more: number, today: string): string | null {
+  return openCount(db, today) + more > GOALS_MAX ? `There can be at most ${GOALS_MAX} schedules at once. Please end one first.` : null;
 }
 
 export function addGoal(db: StudyDb, goal: NewGoalInput, clock: Clock = systemClock): number {
   const at = clock();
-  const problem = goalFieldsProblem(goal, studyDayOf(at)) ?? tooManyGoals(db, 1);
+  const problem = goalFieldsProblem(goal, studyDayOf(at)) ?? tooManyGoals(db, 1, studyDayOf(at));
   if (problem !== null) refuse(problem);
   const subjects = checkSubjects(db, goal.subjects);
   const scopes = checkScopes(db, goal.scopes, subjects);
@@ -199,7 +168,6 @@ export function updateGoal(db: StudyDb, id: number, change: GoalChange, clock: C
     description: change.description ?? current.description,
     dueDate: change.dueDate === undefined ? current.dueDate : change.dueDate,
     level: change.level ?? current.level,
-    putFirst: change.putFirst ?? current.putFirst,
     kind: change.kind ?? current.kind,
   };
   // A date that is already the goal's stays, even when its day has passed; a date the user picks must not be in the past.
@@ -208,7 +176,7 @@ export function updateGoal(db: StudyDb, id: number, change: GoalChange, clock: C
   const subjects = change.subjects === undefined ? null : checkSubjects(db, change.subjects);
   const scopes = checkScopes(db, change.scopes, subjects ?? current.subjects);
   atomically(db, () => {
-    db.prepare("UPDATE goals SET name = ?, description = ?, due_date = ?, level = ?, put_first = ?, kind = ? WHERE id = ?").run(next.name.trim(), next.description.trim(), next.dueDate, next.level, next.putFirst ? 1 : 0, next.kind ?? current.kind, id);
+    db.prepare("UPDATE goals SET name = ?, description = ?, due_date = ?, level = ?, kind = ? WHERE id = ?").run(next.name.trim(), next.description.trim(), next.dueDate, next.level, next.kind ?? current.kind, id);
     if (subjects !== null) {
       // A subject the goal still serves keeps what the goal covers in it; one it stops serving takes its scope with it.
       dropScopes(db, id, subjects);
@@ -227,33 +195,22 @@ export function removeGoal(db: StudyDb, id: number): void {
     dropScopes(db, id);
     db.prepare("DELETE FROM goal_subjects WHERE goal_id = ?").run(id);
     db.prepare("UPDATE subjects SET goal_id = NULL WHERE goal_id = ?").run(id);
-    // A goal's practice schedule (M29.7) goes with it.
+    // Its practice schedule (M29.7) goes with it.
     db.prepare("DELETE FROM practice_schedules WHERE goal_id = ?").run(id);
     db.prepare("DELETE FROM practice_schedule_days WHERE goal_id = ?").run(id);
-    // An exam of a course's timetable that was linked to the goal is no goal any more (timetable/store.ts).
+    // An exam of a course's timetable that had the schedule has none any more (timetable/store.ts).
     unlinkGoal(db, id);
     db.prepare("DELETE FROM goals WHERE id = ?").run(id);
   });
 }
 
-/** Puts the goals not marked Done in the given order; it must name every one of them. The Done goals keep their order after them. */
-export function reorderGoals(db: StudyDb, ids: unknown): void {
-  const active = (db.prepare("SELECT id FROM goals WHERE done_at IS NULL ORDER BY position, id").all() as { id: number }[]).map((r) => r.id);
-  if (!Array.isArray(ids) || ids.length !== active.length || new Set(ids).size !== ids.length || ids.some((i) => !active.includes(i as number))) refuse("The goals changed under you. Open the page again.");
-  const done = (db.prepare("SELECT id FROM goals WHERE done_at IS NOT NULL ORDER BY position, id").all() as { id: number }[]).map((r) => r.id);
-  atomically(db, () => {
-    const set = db.prepare("UPDATE goals SET position = ? WHERE id = ?");
-    [...(ids as number[]), ...done].forEach((goalId, i) => set.run(i + 1, goalId));
-  });
-}
-
-/** Done: the goal moves to Past goals. It stops shaping plans and lessons, and its subjects keep their priorities (RD-55). */
+/** The user ends a schedule before its day, or one that has none: it stops shaping Review and Practice, and is kept. */
 export function finishGoal(db: StudyDb, id: number, clock: Clock = systemClock): void {
   const row = goalRow(db, id);
   if (row.done_at === null) db.prepare("UPDATE goals SET done_at = ? WHERE id = ?").run(timestamp(clock()), id);
 }
 
-/** Bring back: a goal from Past goals is a goal again, at the end of the list. */
+/** Bring back: an ended schedule runs again, at the end of the list. */
 export function bringBackGoal(db: StudyDb, id: number): void {
   const row = goalRow(db, id);
   if (row.done_at === null) return;
@@ -268,36 +225,23 @@ function renumber(db: StudyDb, codes: readonly string[]): void {
   codes.forEach((code, i) => set.run(i + 1, code, i + 1));
 }
 
-function checkPriority(priority: unknown): Priority {
-  return (PRIORITIES as readonly unknown[]).includes(priority) ? (priority as Priority) : refuse("Choose one of the six priorities.");
-}
-
 /**
- * A subject's priority sets its concepts' retention target and its weight on a full day (RD-8). The subject
- * goes to the end of its new group; the ranks are numbered again so that they follow the list as shown, and a
- * subject in a higher group ranks above one in a lower group.
+ * Every course with its priority, in the order the settings show them. A course's priority sets its concepts' retention target and its weight
+ * on a full day (RD-8). The ranks are numbered again so that they follow the list as shown, and a course in a higher group ranks above one in a
+ * lower group.
  */
-export function setSubjectPriority(db: StudyDb, code: string, priority: unknown): void {
-  const wanted = checkPriority(priority);
-  const subjects = readSubjects(db);
-  const subject = subjects.find((s) => s.code === code) ?? refuse("That course is not there any more.");
-  if (subject.priority === wanted) return;
+export function setCoursePriorities(db: StudyDb, courses: unknown): void {
+  const now = readSubjects(db);
+  const list = Array.isArray(courses) ? (courses as { code?: unknown; priority?: unknown }[]) : [];
+  const codes = list.map((c) => c?.code);
+  if (list.length !== now.length || new Set(codes).size !== list.length || now.some((s) => !codes.includes(s.code))) refuse("The courses changed under you. Open the settings again.");
+  if (list.some((c) => !(PRIORITIES as readonly unknown[]).includes(c.priority))) refuse("Choose one of the six priorities.");
+  const wanted = list.map((c, i) => ({ code: c.code as string, priority: c.priority as Priority, rank: i }));
   atomically(db, () => {
-    db.prepare("UPDATE subjects SET priority = ? WHERE code = ?").run(wanted, code);
-    const moved = subjects.map((s) => (s.code === code ? { ...s, priority: wanted, rank: Number.POSITIVE_INFINITY } : s));
-    renumber(db, orderedSubjects(moved).map((s) => s.code));
+    const set = db.prepare("UPDATE subjects SET priority = ? WHERE code = ?");
+    for (const c of wanted) set.run(c.priority, c.code);
+    renumber(db, orderedSubjects(wanted).map((c) => c.code));
   });
-}
-
-/** Puts the subjects of one priority group in the given order; it must name every one of them. */
-export function reorderSubjects(db: StudyDb, priority: unknown, codes: unknown): void {
-  const group = checkPriority(priority);
-  const subjects = readSubjects(db);
-  const inGroup = orderedSubjects(subjects.filter((s) => s.priority === group)).map((s) => s.code);
-  if (!Array.isArray(codes) || codes.length !== inGroup.length || new Set(codes).size !== codes.length || codes.some((c) => !inGroup.includes(c as string))) refuse("The courses changed under you. Open the page again.");
-  const order = new Map((codes as string[]).map((c, i) => [c, i] as const));
-  const next = subjects.map((s) => (s.priority === group ? { ...s, rank: order.get(s.code) as number } : s));
-  atomically(db, () => renumber(db, orderedSubjects(next).map((s) => s.code)));
 }
 
 // ---- Daily review time -----------------------------------------------------------------------

@@ -18,6 +18,9 @@ export function materialsApi(ipc: IpcRenderer): MaterialsApi {
     removeMaterial: (subject, sourceId) => ipc.invoke(CH.removeMaterial, subject, sourceId),
     showMaterial: (subject, sourceId) => ipc.invoke(CH.showMaterial, subject, sourceId),
     setRefinePick: (subject, sourceId, picked) => ipc.invoke(CH.setRefinePick, subject, sourceId, picked),
+    strikeAddition: (subject, id) => ipc.invoke(CH.strikeAddition, subject, id),
+    addAgain: (subject, id) => ipc.invoke(CH.addAgain, subject, id),
+    additionsSeen: (subject) => ipc.invoke(CH.additionsSeen, subject),
     onMaterialsChanged: (callback) => {
       const handler = (): void => callback();
       ipc.on(CH.materialsChanged, handler);

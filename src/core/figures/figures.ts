@@ -156,8 +156,10 @@ export class Figures implements TextFigures {
   private byUser = false;
   private stopped = false;
   private wake: { cancel(): void } | null = null;
-  /** Figures being drawn now, as `note/figure`. */
+  /** Figures a worker has taken, as `note/figure`, so that no other takes them. */
   private readonly drawing = new Set<string>();
+  /** Of those, the ones whose drawing has begun: a worker may take a figure and find that the usage stop holds it. */
+  private readonly begun = new Set<string>();
   /** Failed drawings the user asked for. Only those drawings may pass the usage stop. */
   private readonly retries = new Set<string>();
   /** Sets of parts being made now, by the key of their kind, so two problems that name one kind wait for one making. */
@@ -193,7 +195,8 @@ export class Figures implements TextFigures {
         return { ...drawn, again: work.problem === null ? { state: "drawing" } : { state: "failed", problem: work.problem, words: work.redo } };
       }
       const problem = work?.problem ?? null;
-      return problem === null ? { id: figure.id, shows: figure.shows, state: "waiting" } : { id: figure.id, shows: figure.shows, state: "failed", problem };
+      if (problem !== null) return { id: figure.id, shows: figure.shows, state: "failed", problem };
+      return { id: figure.id, shows: figure.shows, state: this.begun.has(`${owner}/${figure.id}`) ? "drawing" : "waiting" };
     });
   }
 
@@ -643,6 +646,7 @@ export class Figures implements TextFigures {
         } finally {
           if (this.retries.has(key) && (this.work(job.owner, job.figure.id)?.problem || this.svgOf(job.owner, job.figure.id) !== null)) this.retries.delete(key);
           this.drawing.delete(key);
+          this.begun.delete(key);
           this.count();
           this.changed();
         }
@@ -684,6 +688,8 @@ export class Figures implements TextFigures {
     const asks = figure.asks ?? [];
     // The other drawn figures of the same lesson, question or problem, so that this one keeps their names and positions.
     const earlier = isNote(owner) ? [] : keptFigures(db, owner).flatMap((f) => (f.id === figure.id || f.drawn === undefined ? [] : [{ shows: f.shows, tikz: f.drawn.tikz }]));
+    this.begun.add(`${owner}/${figure.id}`);
+    this.changed();
     const result = await drawFigure(
       { call: { ...this.deps.call, db, clock: this.clock, ...(usage === undefined ? {} : { usage }) }, compiler: this.deps.compiler },
       text.ctx,

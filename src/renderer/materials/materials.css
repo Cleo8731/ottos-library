@@ -1,5 +1,5 @@
-/* A course's Materials (MaterialsPage.tsx): banners for what waits, a row of tabs, and one box that holds the chosen tab. The
-   tabs, the box, the table and the row colours are the plan page's (plan-yes.css); what is here is only the page's own.
+/* A course's Materials (MaterialsPage.tsx): banners for what waits, a row of tabs, and the chosen tab, which scrolls as a whole. The
+   tabs, the tab, the table and the row colours are the plan page's (plan-yes.css); what is here is only the page's own.
    Tokens come from styles.css. */
 
 /* The table has six columns, so the page takes more of a wide window than a page of words does. */
@@ -7,14 +7,28 @@
   width: min(100% - 2 * var(--s6), 1040px);
 }
 
-/* The notices belong to the scrolling tab, clear of the tab's outline. */
+/* ---- What waits for the user, over the tabs ---- */
 
-.plan-panel > :is(.materials-asks, .timetable-asks) {
-  margin: var(--s3);
+.materials-asks {
+  margin-bottom: var(--s3);
   overflow-wrap: anywhere;
 }
 
-.plan-panel .goal-banner .help-tip-button {
+/* The buttons stand beside the question, and a question with a long name wraps there, so it takes one line more and not two. */
+.materials-asks .banner-question {
+  flex: 1 1 0;
+  min-width: 20rem;
+}
+
+.materials-asks .banner-actions {
+  flex: none;
+}
+
+.materials-asks .banner > .work-error {
+  flex: 1 1 100%;
+}
+
+.materials-asks .banner .help-tip-button {
   flex: none;
 }
 
@@ -48,10 +62,9 @@
   overflow-wrap: anywhere;
 }
 
-/* No file yet: the page's message stands on the page itself, under the place to give files, with no box around it. */
-.materials .plan-box:has(> .plan-panel:not([hidden]) > .page-message) {
-  border-color: transparent;
-  background: none;
+/* The place to give files, over the table and clear of it. */
+.materials-drop {
+  margin-bottom: var(--s3);
 }
 
 /* ---- The table ---- */
@@ -82,6 +95,45 @@
 
 .materials-table .mat-col-kind {
   width: 24%;
+}
+
+/* The files looked at before a plan is made from them have no counts, so what each file is takes that room. */
+.materials-table.files-step:not(.is-narrow) .mat-col-kind {
+  width: 36%;
+}
+
+/* What extra reading added to the notes: what a note has now is a sentence, so it gets the most room; the file it came from the least. */
+.materials-table.is-additions .plan-col-name {
+  width: 30%;
+}
+
+.materials-table.is-additions .mat-col-from {
+  width: 20%;
+}
+
+.materials-table.is-additions.is-narrow .plan-col-name {
+  width: 38%;
+}
+
+.materials-table .mat-from {
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* A note's name opens the note: the row's name in the link look (styles.css), with no button box around it. */
+.mat-note-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* Why it could not be added, under what it was to add. */
+.mat-problem {
+  display: block;
+  color: var(--ink-2);
 }
 
 /* A narrow window: no column of kinds. A file's kind stands under its name, and the names take the room. */
@@ -228,6 +280,52 @@
 /* A row whose file is not used: its name quieter. */
 .materials-table tr.is-unused > .plan-name {
   color: var(--ink-2);
+}
+
+/* Narrower still (the smallest window at the size Large): the cells stand closer, two buttons in a cell stand one under the other, and a
+   file that was left out is set in less, so the names keep the room that these took. */
+.table-box:has(> .materials-table) {
+  container: materials-table / inline-size;
+}
+
+@container materials-table (width < 700px) {
+  .materials-table :is(th, td) {
+    padding-inline: var(--s2);
+  }
+
+  .materials-table .mat-menu {
+    padding-inline: var(--s1);
+  }
+
+  .materials-table .mat-uses {
+    padding: 0;
+  }
+
+  .materials-table .plan-name {
+    padding-right: var(--s1);
+  }
+
+  /* "Teach from it" and "Not sorted yet" on one line. */
+  .materials-table.is-narrow .mat-col-uses {
+    min-width: 6.6rem;
+  }
+
+  .materials-table .mat-row-buttons {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .materials-table .work-error {
+    width: 8rem;
+  }
+
+  .materials-table .mat-row-buttons:has(.work-error) {
+    max-width: 8rem;
+  }
+
+  .plan-table.grouped .mat-deep-row > .plan-name {
+    padding-left: calc(var(--name-start) + var(--s6) + var(--s3));
+  }
 }
 
 /* ---- What a file is used for: the button in its row ---- */

@@ -7,8 +7,8 @@
 // needs at every row stays in view: the tabs over the box, the table's head and the section the user is in at the box's top, and the
 // buttons under the box. The tabs are the parts of the
 // plan, each of the same rank: the proposal (the plan's table), what an imported course adds to it (recommended additions, unsure
-// passages), the app's repairs, the references, the course's Practice (whether it is practised and how; a course's
-// own plan only) and Refine. A tab keeps its place while another is shown. What the latest refine did is passing news: a coloured
+// passages), the app's repairs that change what is taught or its order, the references, the course's Practice (whether it is practised
+// and how; a course's own plan only) and Refine. A tab keeps its place while another is shown. What the latest refine did is passing news: a coloured
 // banner over the tabs that the user can put away.
 //
 // The proposal is a table with a line between every row and every column. A section is a sub-heading row; its concepts are rows set
@@ -35,7 +35,7 @@ import { TickBox } from "../TickBox.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { ICON } from "../icons.tsx";
 import { DEPTHS, LESSON_MINUTES, chapterRuns, lessonPace, type AdditionView, type AtYesView, type ChapterRun, type ConceptMark, type ConceptView, type Depth, type GoalDate, type PlanPart, type PlanPartView, type SectionView, type UnsureView } from "../../shared/courses.ts";
-import { formatDay } from "../goals/format-day.ts";
+import { formatDay } from "../format-day.ts";
 import { PracticeChoice } from "../practice/PracticeChoice.tsx";
 import { useSubjectPractice } from "../practice/usePractice.ts";
 import { PlanAgainQuestion } from "./PlanAgainQuestion.tsx";
@@ -50,7 +50,7 @@ interface Props {
   part?: PlanPart;
   /** How many notes the app keeps written ahead of the user; null for a course learned in class, whose notes are all written at once. */
   keepAhead: number | null;
-  /** The nearest dated goal ticked for the course, for the pace line beside the yes button; null when there is none. */
+  /** The nearest day the user prepares for with the course, for the pace line beside the yes button; null when there is none. */
   goalDate?: GoalDate | null;
 }
 
@@ -252,8 +252,8 @@ function Facts({ children }: { children: ReactNode }) {
 }
 
 /**
- * The pace the course's nearest goal asks for, after the number of lessons: how many of them a day (or a week) bring the course to its
- * end before the goal's day. It is a fact the yes turns on, so it stays in view with the button, and it follows the boxes
+ * The pace the nearest day the user prepares for asks for, after the number of lessons: how many of them a day (or a week) bring the course to its
+ * end before that day. It is a fact the yes turns on, so it stays in view with the button, and it follows the boxes
  * the user ticks. The plan is never cut to fit a date (the user, 2026-12-12): the user reads the pace and drops what they choose.
  */
 function Pace({ lessons, goal }: { lessons: number; goal: GoalDate }) {
@@ -269,7 +269,7 @@ function Pace({ lessons, goal }: { lessons: number; goal: GoalDate }) {
         <HelpTip
           place="above-start"
           label="About: the pace"
-          tip={`The goal "${goal.name}" is on ${formatDay(goal.dueDate)}, ${goal.days === 1 ? "1 day" : `${goal.days} days`} from today. A lesson is counted at about ${LESSON_MINUTES} minutes.`}
+          tip={`"${goal.name}" is on ${formatDay(goal.dueDate)}, ${goal.days === 1 ? "1 day" : `${goal.days} days`} from today. A lesson is counted at about ${LESSON_MINUTES} minutes.`}
         />
       </span>
     </>
@@ -566,7 +566,7 @@ function ConceptRow({ subject, part, concept: c }: { subject: string; part: Plan
 
 // ---- The recommended additions --------------------------------------------------------------------
 
-/** The whole concepts an imported course's pages need but never teach: each unticked until the user ticks it, with why the course needs it. */
+/** The concepts the user may add: ones an imported course's pages need but never teach, and ones that only extra reading teaches. Each is unticked until the user ticks it. */
 function AdditionTable({ subject, part, additions }: { subject: string; part: PlanPart; additions: readonly AdditionView[] }) {
   return (
     <table className="plan-table">
@@ -575,12 +575,12 @@ function AdditionTable({ subject, part, additions }: { subject: string; part: Pl
           <th scope="col" className="plan-col-name">
             Concept
           </th>
-          <th scope="col">Why the course needs it</th>
+          <th scope="col">What it adds</th>
           <th scope="col" className="plan-col-depth">
             <ColumnName name="Depth" tip={DEPTH_TIP} />
           </th>
           <th scope="col" className="plan-col-tick">
-            <ColumnName name="Add?" about="About: Add" tip="Ideas your pages need but never teach. A ticked one is written from web research, before the notes that need it." />
+            <ColumnName name="Add?" about="About: Add" tip="Ideas your files need but never teach, and ideas that only your extra reading has. A ticked one becomes a concept of the course." />
           </th>
         </tr>
       </thead>

@@ -4,7 +4,7 @@ import type { BannerTarget } from "../banner-target.ts";
 import { ICON } from "../icons.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import type { Retry } from "./course-needs.ts";
-import "../goals/goals.css";
+import "../banners.css";
 
 export function retryLabel(retries: readonly Retry[]): string {
   const first = retries[0]!;
@@ -52,12 +52,12 @@ export function CourseRetry({ subject, retries }: { subject: string; retries: re
 /** The list keeps its individual retries too. The banner comes first so the same target finds it or the one remaining row. */
 export function RetryBanner({ target, text, children }: { target?: BannerTarget; text: string; children: ReactNode }) {
   return (
-    <section className="goal-banner is-trouble" data-destination={target} aria-label={text}>
-      <p className="goal-banner-question">
+    <section className="banner is-trouble" data-destination={target} aria-label={text}>
+      <p className="banner-question">
         <TriangleAlert {...ICON} size={15} className="banner-mark" />
         {text}
       </p>
-      <div className="goal-banner-actions">{children}</div>
+      <div className="banner-actions">{children}</div>
     </section>
   );
 }

@@ -14,7 +14,7 @@ import { systemClock, timestamp, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import type { LearnerContext, LearnerSubject } from "../learner.ts";
-import { goalLines, goalsForCourse } from "../librarian/sifting.ts";
+import { wantsLines } from "../librarian/sifting.ts";
 import { studyDayOf } from "../study-day.ts";
 import { kindOf } from "../../shared/first-run.ts";
 import type { CoursePlan } from "../../shared/courses.ts";
@@ -48,7 +48,7 @@ export function suggestPrompt(input: SuggestInput): string {
   lines.push(`Choose how the learner's course "${subject.name}" is practised. ${KIND_WORDS[kindOf(subject)]}`, "");
   lines.push("The learner, in their own words (About me):");
   lines.push(learner.aboutMe.trim() === "" ? "(They wrote nothing.)" : learner.aboutMe.trim());
-  lines.push("", ...goalLines(goalsForCourse(learner.goals, subject.code), studyDayOf(new Date())), "");
+  lines.push("", ...wantsLines(subject), "");
   lines.push("How the learner wants to practise this course (their words):");
   lines.push(input.words.trim() === "" ? "(They wrote nothing.)" : input.words.trim(), "");
   lines.push(`What the course covers: ${plan.summary}`, "");

@@ -3,6 +3,8 @@
 //   - then the newest good backup of each calendar day, for 30 days;
 //   - then the newest good backup of each calendar month, with no end;
 //   - always the newest good backup, whatever its age (it is the one to restore from);
+//   - every good backup taken just before a restore, with no end: it is the way back to the record the restore replaced, and
+//     without this line the restored record's own backups of that day would take its place after 2 days;
 //   - failed backups (kept aside for diagnosis): the newest 3, none older than 14 days.
 // Anything else may be deleted. Days and months are in the computer's local time.
 // The user kept this rule as it is (2026-11-27), at about 5 MB a backup.
@@ -14,6 +16,8 @@ export const KEEP_ALL_FOR = 2 * DAY;
 export const KEEP_DAILY_FOR = 30 * DAY;
 export const KEEP_FAILED_FOR = 14 * DAY;
 export const KEEP_FAILED_COUNT = 3;
+/** The reason of the backup taken just before a restore (src/core/study-record/transfer.ts). */
+export const BEFORE_RESTORE = "before-restore";
 
 /** The folder names of the backups the rule keeps. */
 export function selectBackupsToKeep(records: readonly BackupRecord[], now: Date): Set<string> {
@@ -24,6 +28,7 @@ export function selectBackupsToKeep(records: readonly BackupRecord[], now: Date)
 
   const newest = good[0];
   if (newest !== undefined) keep.add(newest.name);
+  for (const r of good) if (r.reason === BEFORE_RESTORE) keep.add(r.name);
 
   const seenDays = new Set<string>();
   const seenMonths = new Set<string>();

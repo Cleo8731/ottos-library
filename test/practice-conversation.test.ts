@@ -177,16 +177,16 @@ test("Too easy still passes a rung that needs two clean passes", async () => {
   }
 });
 
-test("the result's filled button, at the right end, is Find what went wrong on a miss, Teach me after Give up, and Next item after a pass with hints", async () => {
+test("the result's filled button, at the right end, is Find what went wrong on a miss, Teach me after Give up, and Next problem after a pass with hints", async () => {
   const m = await made({ judge: ["miss", "pass"] });
   const { r, d } = m;
   try {
     const missed = resultOf(m, await doItem(m, "two-pointers"));
     assert.deepEqual([missed.conversation.label, missed.conversation.first, missed.conversation.started], ["Find what went wrong", true, "none"]);
     const htmlMiss = rendering.html(createElement(ResultScreen, { result: missed, onNext: () => undefined, onBack: () => undefined, onChange: () => undefined, onConversation: () => undefined }));
-    assert.ok(htmlMiss.indexOf("Next item") < htmlMiss.indexOf("Find what went wrong"), "the conversation's button is last, at the right end");
+    assert.ok(htmlMiss.indexOf("Next problem") < htmlMiss.indexOf("Find what went wrong"), "the conversation's button is last, at the right end");
     assert.match(htmlMiss, /<button type="button" class="work-button primary"[^>]*>(<span class="work-face">)?Find what went wrong(<\/span>)?<\/button><\/div>/, "and it is the filled one");
-    assert.ok(htmlMiss.indexOf("Back to the lists") < htmlMiss.indexOf("Next item"), "the way back is at the left end");
+    assert.ok(htmlMiss.indexOf(">Done<") < htmlMiss.indexOf("Next problem"), "the way back is at the left end");
     await leave(m, "two-pointers");
 
     tick(r);
@@ -196,10 +196,10 @@ test("the result's filled button, at the right end, is Find what went wrong on a
     assert.deepEqual([gave.conversation.label, gave.conversation.first], ["Teach me", true]);
     assert.equal(gave.canContest, false, "nothing can be contested after Give up");
     const htmlGave = rendering.html(createElement(ResultScreen, { result: gave, onNext: () => undefined, onBack: () => undefined, onChange: () => undefined, onConversation: () => undefined }));
-    assert.ok(htmlGave.indexOf("Next item") < htmlGave.lastIndexOf("Teach me"));
+    assert.ok(htmlGave.indexOf("Next problem") < htmlGave.lastIndexOf("Teach me"));
     await leave(m, "two-pointers");
 
-    // A pass with hints: Next item first, Find what went wrong beside it.
+    // A pass with hints: Next problem first, Find what went wrong beside it.
     tick(r);
     const hinted = waitingItem(db(r), entry(r, "two-pointers").id)!;
     await d.hint(hinted.id, "I am not sure where to begin.");
@@ -208,8 +208,8 @@ test("the result's filled button, at the right end, is Find what went wrong on a
     const assisted = resultOf(m, (done as { ok: true; attemptId: number }).attemptId);
     assert.deepEqual([assisted.countedAs, assisted.conversation.label, assisted.conversation.first], ["assisted", "Find what went wrong", false]);
     const htmlAssisted = rendering.html(createElement(ResultScreen, { result: assisted, onNext: () => undefined, onBack: () => undefined, onChange: () => undefined, onConversation: () => undefined }));
-    assert.ok(htmlAssisted.indexOf("Find what went wrong") < htmlAssisted.indexOf("Next item"), "after a pass with hints Next item is last");
-    assert.match(htmlAssisted, /<button type="button" class="primary"[^>]*>Next item<\/button><\/div>/, "and it is the filled one");
+    assert.ok(htmlAssisted.indexOf("Find what went wrong") < htmlAssisted.indexOf("Next problem"), "after a pass with hints Next problem is last");
+    assert.match(htmlAssisted, /<button type="button" class="primary"[^>]*>Next problem<\/button><\/div>/, "and it is the filled one");
   } finally {
     await r.writer.idle();
     r.dispose();
@@ -380,7 +380,7 @@ test("a mastered skill's conversation: a slip changes nothing, and more than a s
     assert.equal(end.kind, "end");
     const offered = (end as { end: ConversationEnd }).end.back;
     assert.deepEqual([offered?.rung, offered?.rungCount, offered?.taken], [1, 2, false]);
-    // Next item (an upkeep item) is the same for a mastered skill that stays; Back to rung N sends it down.
+    // The next problem (an upkeep item) is the same for a mastered skill that stays; Back to rung N sends it down.
     tick(r);
     assert.deepEqual(c.takeBack(offered!.conversationId), { ok: true });
     const back = entry(r, "two-pointers");
@@ -457,6 +457,34 @@ test("a skill a result named weak has its own conversation about that skill, and
     assert.deepEqual([entry(r, "binary-search").phase, entry(r, "binary-search").rung], ["climbing", 1]);
     assert.equal(db(r).prepare("SELECT settled_how FROM practice_weak WHERE id = ?").get(finding.id)?.["settled_how"], "back_to_rung", "the user's word answers the finding");
     assert.equal(resultOf(m, effect.attemptId).weak[0]?.found, "ended");
+  } finally {
+    await r.writer.idle();
+    r.dispose();
+  }
+});
+
+test("a second conversation is refused while one about another skill is open, and the refusal says which and that it can be continued", async () => {
+  const m = await made({ judge: ["miss"], probe: () => writtenTurn() });
+  const { r, c } = m;
+  try {
+    const first = await doItem(m, "two-pointers");
+    await leave(m, "two-pointers");
+    const gaveUp = await m.d.giveUp(waitingItem(db(r), entry(r, "binary-search").id)!.id);
+    const second = (gaveUp as { ok: true; attemptId: number }).attemptId;
+    assert.equal(c.start(first, null).ok, true);
+    await c.idle();
+    assert.deepEqual(c.start(second, null), { ok: false, reason: "Your conversation about Two pointers is still open. Only one can be open at a time.", otherOpen: true });
+    const view = c.view();
+    assert.equal(view.kind === "conversation" && view.title, "Two pointers", "what Continue opens");
+
+    // On the result, Continue stands beside those words. Any other failure keeps Try again.
+    const store = await rendering.load<typeof import("../src/renderer/lasting.ts")>("src/renderer/lasting.ts");
+    const result = resultOf(m, second);
+    const draw = (): string => rendering.html(createElement(ResultScreen, { result, onNext: () => undefined, onBack: () => undefined, onChange: () => undefined, onConversation: () => undefined }));
+    store.setLasting(`practice-result/${second}/problem`, { at: "own", reason: "Another is open.", otherOpen: true }, null);
+    assert.match(draw(), /Another is open\.<\/span><button[^>]*>Continue<\/button>/);
+    store.setLasting(`practice-result/${second}/problem`, { at: "own", reason: "Claude is signed out." }, null);
+    assert.match(draw(), /Claude is signed out\.<\/span><button[^>]*>Try again<\/button>/);
   } finally {
     await r.writer.idle();
     r.dispose();
@@ -609,7 +637,7 @@ test("Practice's briefs are about a practice item, Review's briefs are as they w
 
 // ---- The screens --------------------------------------------------------------------------------------------------------------------
 
-test("Home's card says a Practice conversation is waiting and offers Continue; the end card offers Back to rung N and the next item", () => {
+test("Home's card says a Practice conversation is waiting and offers Continue; the end card offers Back to rung N and the next problem", () => {
   const practice = { any: true, fresh: 1, inProgress: 1, due: 0, top: null, writing: 0, held: null, saved: { step: "conversation" as const, title: "Two pointers" } };
   const html = rendering.html(createElement(PracticeCardView, { practice, onOpenPractice: () => undefined, onOpenConversation: () => undefined }));
   assert.match(html, /Your conversation on Two pointers is waiting/);
@@ -622,7 +650,7 @@ test("Home's card says a Practice conversation is waiting and offers Continue; t
   assert.match(card, /More than a slip\./);
   assert.match(card, /Binary search<\/strong>: Halving is shaky\./);
   assert.match(card, /class="page-message-title">Two pointers</);
-  assert.match(card, />Done<[\s\S]*>Next item</);
+  assert.match(card, />Done<[\s\S]*>Next problem</);
   const left = rendering.html(createElement(EndCard, { end: { ...end, how: "left", back: null, weak: [] }, onNext: () => undefined, onBack: () => undefined }));
   assert.match(left, /Conversation ended\./);
   assert.doesNotMatch(left, /Re-teach finished|Back to rung/);

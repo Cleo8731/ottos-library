@@ -8,7 +8,7 @@ import { finderApi } from "./finder.ts";
 import { figuresApi } from "./figures.ts";
 import { formulaPassApi } from "./formula-pass.ts";
 import { gitSetupApi } from "./git-setup.ts";
-import { goalsApi } from "./goals.ts";
+import { reviewSettingsApi } from "./review-settings.ts";
 import { inboxApi } from "./inbox.ts";
 import { librarianApi } from "./librarian.ts";
 import { materialsApi } from "./materials.ts";
@@ -54,7 +54,7 @@ const api: OttoApi = {
   ...lifetimeApi(ipcRenderer),
   ...finderApi(ipcRenderer),
   ...practiceApi(ipcRenderer),
-  ...goalsApi(ipcRenderer),
+  ...reviewSettingsApi(ipcRenderer),
   ...reviewApi(ipcRenderer),
   ...gitSetupApi(ipcRenderer),
   ...signInApi(ipcRenderer),

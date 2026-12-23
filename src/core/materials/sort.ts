@@ -1,10 +1,11 @@
 // Sorting a course's files (milestone 5b, step 4): a model says what each file is, in free words, and what the app may use it for
 // (the uses are in src/shared/materials.ts). The app proposes; the user corrects any file on the course's Materials page.
 //
-// A course's first plan sorts its files in the planner's own call, which reads them anyway: the planners' answers carry the same
-// `files` list (plannedFilesField). This file's own call is for what no planner reads: files given to a course that has its plan,
-// and the files of a course made before uses existed, when the user asks for them to be sorted. It is one call for all the files
-// of a drop, never one for each file, under the course planning job.
+// It is a call of its own, made before anything is planned from the files, so the user sees what each is used for first (the user,
+// 2026-12-23; courses/FilesStep.tsx). It is one call for all the files of a drop, never one for each file, under a job of its own.
+//
+// A planner still sorts the files nobody has sorted, in its own answer (plannedFilesField): the user may start a plan after a
+// sorting that failed.
 import { cleanText } from "../../shared/locate-quote.ts";
 import * as z from "zod/v4";
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
@@ -54,21 +55,23 @@ export function sortingLines(ids: readonly string[], roles: ReadonlyMap<string, 
 
 /** What each use means, for every prompt that asks a model to sort files. */
 export const USES_RULES = `What a file is used for. A file may have several uses: a lecture with exercises at its end is taught from and gives problems. Give every use that fits, and no use that does not.
-- teach: it teaches the subject and sets what the course covers; notes are written from its text. Lecture notes, slides, a textbook chapter, a reading.
-- gaps: extra reading that only fills what the course lacks or covers thinly, and never decides what the course contains. Give it in place of teach, never with it, and only when the learner's words or the file itself say the file is extra. For a whole book given beside lecture files, when neither the learner's words nor the file settle it, give teach, and say in the file's kind that it is a textbook.
+- teach: it teaches the subject and sets what the course covers; notes are written from its text. Lecture notes, slides, a textbook chapter, a reading. So does a sheet of problems (a discussion, homework, a past exam, a guide that works through problems by topic) whose worked solutions show a method, a technique, a proof or a use of an idea that the lecture files leave out: give it teach beside problems and solutions. Weigh what each mistake costs. A sheet marked teach that adds nothing new changes nothing in the course. An idea that only an unmarked sheet shows never reaches the course, and nobody is told. So give teach when you cannot tell, and leave it out only when you have seen that the sheet gives bare answers, or only repeats what the lecture files teach.
+- gaps: extra reading. It only adds to the ideas the course's other files teach, and never decides what the course contains: an idea that only it holds is offered to the learner as a suggestion. Give it in place of teach, never with it, and only when the learner's words or the file itself say the file is extra. For a whole book given beside lecture files, when neither the learner's words nor the file settle it, give teach, and say in the file's kind that it is a textbook.
 - problems: it holds problems to work: a problem set, homework, a worksheet, a past exam, a quiz, a textbook's exercises.
 - solutions: it holds the answers or worked solutions of problems, its own or another file's: an answer key, a solutions manual.
 - marking: it says how answers are marked: a marking scheme, a rubric.
 - needed: a problem cannot be done without it, and it is not the problem itself: a data set, starter code, a recording, a formula sheet handed out with an exam.
 - facts: it holds facts about the course itself: a syllabus, a schedule, a list of topics, the dates of exams and what each covers.
 - no use at all (an empty list): the app should leave the file alone: a form, a cover page, something that is not about the subject.
-A writer of notes reads only files marked teach or gaps, so it never reads an answer key or a marking scheme. Mark a file teach only when notes should be written from its text.`;
+A writer of notes reads only files marked teach or gaps, so it never reads a bare answer key or a marking scheme: those teach nothing by themselves.`;
 
 const SYSTEM = `You sort the files a learner gave to one course of a personal study app. The app builds the course from the files: it writes notes from what teaches, puts problems into a bank for practice, keeps solutions away from the writers of notes, and reads facts about the course from a syllabus. For each file you say what it is and what the app may use it for. The learner sees your answer beside each file and corrects it where it is wrong.
 
 ${USES_RULES}
 
-How you work: the request shows how each file starts. Where a file's start does not settle what it is, read more of it with read_source, or look for telling words with search_sources. A file the app could not read has no text: go by its name and by the files around it. Give your answer by calling the output tool, with every file of the request once.`;
+What the learner wants from the course leads your choice. Where their words say what a file or a kind of file is for ("the textbook is only extra reading", "I want the homework explained, not to do it"), follow them. Where they say nothing about a file, go by what the file is.
+
+How you work: the request shows how each file starts. Where a file's start does not settle what it is, read more of it with read_source, or look for telling words with search_sources. A start never shows whether the worked solutions of a sheet teach something the lecture files leave out: read on in such a sheet before you decide about teach. A file the app could not read has no text: go by its name and by the files around it. Give your answer by calling the output tool, with every file of the request once.`;
 
 /** How much of each file's start the request shows; the model reads further with read_source when that is not enough. */
 const START_CHARS = 1500;
@@ -95,6 +98,8 @@ export interface SortInput {
   sections: readonly string[];
   /** The files to sort. */
   files: readonly SortFile[];
+  /** What the learner wants from the course, as prompt lines (`wantsLines`, librarian/sifting.ts): it leads how the files are used. */
+  wants: readonly string[];
   /** The course's files that are sorted already, for comparison. */
   sorted: readonly { id: string; name: string; kind: string; uses: readonly MaterialUse[] }[];
 }
@@ -102,9 +107,10 @@ export interface SortInput {
 const COURSE_KINDS = { taught: "The app planned it from the web.", course: "It is made from the learner's own pages.", class: "The learner takes it in a class, and the app follows the class's own material." } as const;
 
 export function sortPrompt(input: SortInput): string {
-  const { subject, sections, files, sorted } = input;
+  const { subject, sections, files, sorted, wants } = input;
   const lines: string[] = [];
   lines.push(`Sort these files of the learner's ${subject.name} course (subject code ${subject.code}). ${COURSE_KINDS[kindOf(subject)]}`, "");
+  lines.push(...wants, "");
   if (sections.length > 0) lines.push("The course's sections, in order:", ...sections.map((s) => `- ${s}`), "");
   if (sorted.length > 0) {
     lines.push("The course's other files, which are sorted already (a file of answers often belongs to one of these):");

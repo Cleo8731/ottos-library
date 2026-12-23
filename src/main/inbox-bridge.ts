@@ -135,6 +135,8 @@ export function registerInboxBridge(db: StudyDb, sources: SourceStore, options: 
     }
     return result;
   });
-  handlePress(CH.clearInboxFinished, () => inbox.clearFinished());
+  handlePress(CH.clearInboxFinished, (_e, subject: unknown): void => {
+    if (typeof subject === "string") inbox.clearFinished(subject);
+  });
   return inbox;
 }

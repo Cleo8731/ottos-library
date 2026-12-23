@@ -11,7 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { ACTIVITIES, type Activity, type CalendarDay } from "../../shared/lifetime.ts";
-import { formatDays } from "../goals/format-day.ts";
+import { formatDays } from "../format-day.ts";
 import { useLasting } from "../lasting.ts";
 import { shadeBounds, shadeOf, shadeWords } from "./shades.ts";
 import { ACTIVITY_LABEL, dayIndex, dayOfIndex, duration, longDay, plural, shortMonth, weekdayOf } from "./words.ts";

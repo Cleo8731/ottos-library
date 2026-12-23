@@ -31,23 +31,23 @@ test("Home lists Needs you (the goal banners, then the course banners) first, th
 test("the grid's boxes are Review and Practice on the top row, Lessons and Explore under them", () => {
   assert.deepEqual([...HOME_BOXES], ["review", "practice", "learn", "explore"]);
   const none = (): void => undefined;
-  const html = r.html(createElement(HomeGrid, { onOpenReview: none, onKeepGoing: none, onOpenGoals: none, onOpenPractice: none, onOpenConversation: none, onStartLesson: none }));
+  const html = r.html(createElement(HomeGrid, { onOpenReview: none, onKeepGoing: none, onOpenPractice: none, onOpenConversation: none, onStartLesson: none }));
   const headings = [...html.matchAll(/<h2 class="home-box-title">([^<]*)<\/h2>/g)].map((m) => m[1]);
   assert.deepEqual(headings, ["Review", "Practice", "Lessons", "Explore"]);
 });
 
 test("the Explore box says only that Explore is not built, and has no button", () => {
   const none = (): void => undefined;
-  const html = r.html(createElement(HomeGrid, { onOpenReview: none, onKeepGoing: none, onOpenGoals: none, onOpenPractice: none, onOpenConversation: none, onStartLesson: none }));
+  const html = r.html(createElement(HomeGrid, { onOpenReview: none, onKeepGoing: none, onOpenPractice: none, onOpenConversation: none, onStartLesson: none }));
   const explore = html.slice(html.indexOf('aria-label="Explore"'));
   assert.match(explore, /Explore is not built yet\./);
   assert.ok(!/<button/.test(explore), "no button in the Explore box");
 });
 
-test("the side bar puts Home and the Library first, then Learn, Review, Practice and Explore, then Goals, Stats, Theme and Settings, and loses no place", () => {
+test("the side bar puts Home and the Library first, then Learn, Review, Practice and Explore, then Background, Stats, Theme and Settings, and loses no place", () => {
   assert.deepEqual([...SIDEBAR_UPPER], ["home", "library"]);
   assert.deepEqual([...SIDEBAR_MODES], ["learn", "review", "practice", "explore"]);
-  assert.deepEqual([...SIDEBAR_FOOT], ["goals", "lifetime", "theme", "settings"]);
+  assert.deepEqual([...SIDEBAR_FOOT], ["background", "lifetime", "theme", "settings"]);
   // Every place has exactly one button, in one of the three groups.
   assert.deepEqual([...SIDEBAR_UPPER, ...SIDEBAR_MODES, ...SIDEBAR_FOOT].sort(), [...VIEWS].sort());
 });

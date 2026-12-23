@@ -1,7 +1,7 @@
 // Review as the window shows it (RD-29 to RD-36, RD-43 to RD-45): what the quiz, the review screen and Home's
 // Review card are given, and what the window may ask of the main process. The main process and the window both
 // import these, so a change shows as a type error on both sides. Nothing here touches the disk or a model.
-import type { ConceptSkip } from "./goals.ts";
+import type { ConceptSkip } from "./review-settings.ts";
 import type { GoalLevel, Priority } from "./review.ts";
 import type { DayPlan, WrittenReviewQuestion } from "./review.ts";
 import type { Answers, Response } from "./lesson.ts";
@@ -268,7 +268,7 @@ export interface ReviewApi {
   writeReteach(sessionId: number): Promise<ReviewView>;
   /** Where the user is in the re-teach and what they answered in its practice questions, saved as they go (RD-40). */
   saveReteachProgress(reteachId: number, unitAt: number, answers: Record<number, Answers>): Promise<void>;
-  /** "Leave it for now", from a stopped step: the sitting ends and the ticked rows come back on the next review screen (RD-35, RD-48). */
+  /** "End conversation", or "Skip the re-teach", from a stopped step: the sitting ends; its ticked rows come back at the next review (RD-35, RD-48). */
   leaveConversation(sessionId: number): Promise<ReviewView>;
   /** Finish at the end of the re-teach: the rows it covers close, and the sitting ends (RD-40). */
   finishReteach(reteachId: number): Promise<ReviewView>;

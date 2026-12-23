@@ -1,16 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { DEFAULT_SCHEME, DEFAULT_THEME, SCHEMES, SCHEME_ORDER, THEMES, THEME_ORDER, parseScheme, parseTheme, schemeFor } from "../src/renderer/theme-prefs.ts";
+import { DEFAULT_SCHEME, DEFAULT_THEME, OFFERED_THEMES, SCHEMES, SCHEME_ORDER, THEMES, THEME_ORDER, parseScheme, parseTheme, schemeFor } from "../src/renderer/theme-prefs.ts";
 
-test("there are two themes, named as the user knows them, and Reading Room is the default and the first offered", () => {
+test("there are two themes, named as the user knows them; Reading Room is the default and the only one offered now", () => {
   assert.deepEqual(THEME_ORDER.map((t) => THEMES[t].label), ["Reading Room", "Glass Workbench"]);
   assert.equal(DEFAULT_THEME, "reading-room");
+  assert.deepEqual(OFFERED_THEMES, ["reading-room"]);
 });
 
-test("every theme reads back as itself and anything else is Reading Room", () => {
-  for (const t of THEME_ORDER) assert.equal(parseTheme(t), t);
-  for (const stored of [null, undefined, "", "dark", "Glass Workbench", "reading room", "constructor"]) assert.equal(parseTheme(stored), "reading-room");
+test("an offered theme reads back as itself; anything else, Glass Workbench included while it is set aside, is Reading Room", () => {
+  for (const t of OFFERED_THEMES) assert.equal(parseTheme(t), t);
+  for (const stored of [null, undefined, "", "workbench", "dark", "Glass Workbench", "reading room", "constructor"]) assert.equal(parseTheme(stored), "reading-room");
 });
 
 test("the stylesheet has a block of values for each theme, Glass Workbench also being the one with no attribute", async () => {

@@ -10,7 +10,12 @@ import { PracticeFiles } from "../../src/core/practice/files.ts";
 import { takeFile } from "../../src/core/sources/files.ts";
 import { SourceStore } from "../../src/core/sources/store.ts";
 import type { MaterialUse } from "../../src/shared/materials.ts";
+import type { StudyDb } from "../../src/core/db.ts";
 import { PracticePlanner } from "../../src/core/practice/planner.ts";
+import type { PracticeSchedules } from "../../src/core/practice/schedules.ts";
+import { updateGoal } from "../../src/core/review/goals.ts";
+import type { ScheduleResult } from "../../src/shared/practice-schedule.ts";
+import type { GoalLevel } from "../../src/shared/review.ts";
 import { PracticeWriter } from "../../src/core/practice/writer-queue.ts";
 import { PAGE_HTML, firstRun, fixture, type Fixture } from "./librarian-fixture.ts";
 import { assistantText, fakeQuery, rateLimitRejected, resultError, resultOk, type FakeQuery } from "./fake-query.ts";
@@ -218,6 +223,21 @@ export interface Behaviour {
   file?: (name: string, n: number, prompt: string) => Answer | "error" | "limit";
   /** The answer to the practice scheduler (give_schedule); by default `goodSchedule` of its prompt. */
   schedule?: (n: number, prompt: string) => Answer | "error" | "limit";
+  /** The answer to the call that reads what a schedule covers (give_scope); by default every section its prompt lists. */
+  covers?: (n: number, prompt: string) => Answer | "error" | "limit";
+}
+
+/** An answer to the call that reads what a schedule covers. */
+export const coversAnswer = (over: Answer): Answer => ({ summary: "It covers what is ticked.", sections: [], concepts: [], leftOut: [], onlyExplained: [], notInCourse: [], ...over });
+
+/** The schedule of a goal the test has saved: made as one described on a course's form is, looked at as it stands, and planned. */
+export async function scheduleFor(schedules: PracticeSchedules, db: StudyDb, goalId: number, level: GoalLevel): Promise<ScheduleResult> {
+  updateGoal(db, goalId, { level });
+  // The course's own fixture has a goal too; only the one the test is about gets a schedule.
+  db.prepare("UPDATE goals SET done_at = 'x' WHERE id <> ? AND done_at IS NULL AND id NOT IN (SELECT goal_id FROM practice_schedules)").run(goalId);
+  schedules.adopt();
+  await schedules.settle();
+  return schedules.planNow(goalId);
 }
 
 /**
@@ -333,6 +353,10 @@ export async function practiceRig(behaviour: Behaviour = {}, options: { usage?: 
       const name = /learner's file "(.*?)" \(titled/.exec(ctx.prompt)?.[1] ?? "?";
       calls.push(`file:${name}`);
       return respond(() => behaviour.file?.(name, bump(`file:${name}`), ctx.prompt) ?? "error");
+    }
+    if (tool.endsWith("give_scope")) {
+      calls.push("covers");
+      return respond(() => behaviour.covers?.(bump("covers"), ctx.prompt) ?? coversAnswer({ sections: [...ctx.prompt.matchAll(/^Section: (.*)$/gm)].map((m) => m[1] as string) }));
     }
     if (tool.endsWith("give_schedule")) {
       calls.push("schedule");

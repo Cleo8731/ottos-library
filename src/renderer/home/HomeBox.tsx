@@ -11,7 +11,7 @@ import "./home.css";
 /** The heading of each box. Learn's box is called Lessons because it lists lessons; the sidebar calls the place Learn. */
 export const HOME_BOX_TITLE: Record<HomeBoxMode, string> = { review: "Review", practice: "Practice", learn: "Lessons", explore: "Explore" };
 
-/** `aside` is small links at the header's right (Review's Goals and Why), so they do not trail under the box's content. */
+/** `aside` is small links at the header's right (Review's Why), so they do not trail under the box's content. */
 export function HomeBox({ mode, children, aside }: { mode: HomeBoxMode; children?: ReactNode; aside?: ReactNode }): ReactElement {
   const title = HOME_BOX_TITLE[mode];
   return (

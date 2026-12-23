@@ -5,7 +5,7 @@ import { listBackups } from "../src/core/backup/record.ts";
 import { restoreBackup } from "../src/core/backup/restore.ts";
 import { STUDY_DIR_ENV, studyDirPath } from "../src/core/study-folder.ts";
 
-const HELP = `Restore Otto's Library from a backup. Close the app first.
+const HELP = `Restore Otto's Library from a backup. Close the app first. While the app runs, Settings > Study record restores one too.
 
 Usage:
   npm run restore                  list the backups, newest first
@@ -17,10 +17,11 @@ Usage:
 The start of a name is enough when only one backup starts that way.
 
 What a restore does:
-  1. Checks the backup again (the database's integrity and the notes bundle).
+  1. Copies the backup into the study folder, beside the current data, and checks it.
   2. Moves the current study.db, notes/ and sources/ into a new folder inside the
      study folder named before-restore-<time>. Nothing is deleted.
-  3. Puts the backup's database, notes and sources into the study folder.
+  3. Moves the backup's database, notes and sources into their place.
+If a step fails, the study folder is left as it was.
 To undo a restore, close the app and move those three items back from that folder.
 
 Where things are (set the variables to use other folders):

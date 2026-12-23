@@ -49,6 +49,7 @@ export function FinishedTick(): ReactElement {
 
 const STUDIED_ABOUT = "You marked this concept Studied before. You can take the lesson as a refresher.";
 const CLASS_ABOUT = "Your class has covered this concept. The lesson is optional.";
+const EARLY_ABOUT = "You started this topic before your class. The lesson is optional.";
 
 /** The explanation must clear the edge of the scrolling outline. */
 function LessonTag({ about, children }: { about: string; children: string }) {
@@ -61,6 +62,7 @@ export function LessonTags({ startedBy, waitsForClass, buildsOn }: { startedBy: 
     <>
       {startedBy === "studied" && <LessonTag about={STUDIED_ABOUT}>Studied before</LessonTag>}
       {startedBy === "class" && <LessonTag about={CLASS_ABOUT}>Covered in class</LessonTag>}
+      {startedBy === "early" && <LessonTag about={EARLY_ABOUT}>Started</LessonTag>}
       {waitsForClass !== null && <LessonTag about={`Your class has not covered “${waitsForClass}” yet.`}>Optional</LessonTag>}
       {/* Prerequisites are pointed out, never enforced (R2). */}
       {buildsOn.length > 0 && <FloatTip label="About: what this lesson builds on" tip={`It builds on ${buildsOn.join(", ")}, which you have not started.`} />}

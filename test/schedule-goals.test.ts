@@ -16,6 +16,7 @@ import { goalProgress } from "../src/core/review/progress.ts";
 import { loadScheduleContext, schedulesOf } from "../src/core/review/schedule.ts";
 import { insertEntry as insertTopic, setTimetable, updateEntry } from "../src/core/timetable/store.ts";
 import type { Depth } from "../src/shared/courses.ts";
+import { scheduleFor } from "./helpers/practice-fixture.ts";
 import { addGoal, addSubject } from "./helpers/review-fixture.ts";
 import { startRenderer } from "./helpers/render.ts";
 
@@ -28,6 +29,7 @@ function library(t: TestContext) {
   t.after(() => db.close());
   addSubject(db, "mp");
   addSubject(db, "tr");
+  for (const code of ["mp", "tr"]) db.prepare("INSERT OR REPLACE INTO course_plans (subject_code, status) VALUES (?, 'approved')").run(code);
   return db;
 }
 
@@ -54,7 +56,7 @@ function finishLesson(db: StudyDb, noteId: string, subject: string, depth: Depth
 async function schedule(db: StudyDb, dueDate = tomorrow, subjects = ["mp", "tr"]) {
   const id = addGoal(db, { subjects, dueDate, level: "amazing" });
   const schedules = new PracticeSchedules({ db, clock, planSection: () => assert.fail("The ladders are ready"), onChange: () => {}, fakeWaitMs: 0 });
-  assert.deepEqual(schedules.make(id, "amazing"), { ok: true });
+  assert.deepEqual(await scheduleFor(schedules, db, id, "amazing"), { ok: true });
   await schedules.settle();
   const view = () => schedules.view().schedules.find((s) => s.goalId === id)!;
   const progress = () => goalProgress(db, today, clock).find((g) => g.goalId === id)!;
@@ -252,15 +254,15 @@ test("a class topic reached on the goal date cannot fit even with more minutes, 
     view: { ...schedules.view(), schedules: [{ ...view(), state: "failed", failure: "Planning stopped.", stale: true }] },
     openOn: id,
     startMaking: false,
-    blocked: () => null,
+    standing: () => ({ mark: null, blocked: false }),
   }));
   assert.equal(failed.match(/>Plan again</g)?.length, 1);
-  assert.match(failed, /goal-banner is-trouble/);
+  assert.match(failed, /banner is-trouble/);
   assert.match(renderer.html(createElement(ScheduleDeck, { view: { ...schedules.view(), shownGoalId: id, schedules: [{ ...view(), state: "failed" }] } })), /sched-card-plan is-failed/);
   const { ScheduleArchive } = await renderer.load<typeof import("../src/renderer/practice/Schedules.tsx")>("src/renderer/practice/Schedules.tsx");
   assert.match(renderer.html(createElement(ScheduleArchive, { view: schedules.view() })), /page-message-title">No schedule has ended yet/);
-  assert.match(html, /Joins New on .*once your class has covered “Contour lines”/);
-  assert.match(html, /Start the topic now/);
+  assert.match(html, /aria-label="Joins New on [^"]*once your class has covered “Contour lines”\."/);
+  assert.match(html, /<button[^>]*aria-label="Start this topic now, before your class covers it\."/);
   assert.match(html, /does not fit before/i);
   assert.doesNotMatch(html, /it all fits|24 h a day|>Start</);
   assert.match(card(), /Some work cannot fit before/);

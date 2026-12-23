@@ -76,9 +76,28 @@ test("what a course's files wait for is a banner each, and every one opens the c
   // Files not sorted yet are an offer; when the sorting itself went wrong, that is said in its place.
   assert.deepEqual(said(files({ unsorted: 3 })), [["Sort 3 files", "offer", "materials"]]);
   assert.deepEqual(said(files({ unsorted: 3, sortProblem: "Sorting these files did not work out." })), [["Files could not be sorted", "trouble", "materials"]]);
+  // What extra reading added to the notes is there to look over, and one that could not be written is said.
+  assert.deepEqual(said(files({ additions: 6 })), [["Look over the additions to 6 notes", "offer", "materials"]]);
+  assert.deepEqual(said(files({ additions: 1, failedAdditions: 1 })), [
+    ["1 addition to your notes could not be written", "trouble", "materials"],
+    ["Look over the additions to 1 note", "offer", "materials"],
+  ]);
+  assert.equal(banner(files({ additions: 6 }), null, null), null, "nobody has to look them over, so Home says nothing");
   // Home's banner takes the first of them, and an offer alone gets none.
   assert.deepEqual(banner(files({ copies: 2, unsorted: 1 }), null, null)?.[0].startsWith("Please confirm 2 changed files"), true);
   assert.equal(banner(files({ unsorted: 1 }), null, null), null);
+});
+
+test("files wait for the user's look before a plan is made from them, and only once they are sorted", () => {
+  const said = (c: SubjectCourse): [string, string, string, string][] => courseNeeds(c, null, null).map((n) => [n.text, n.kind, n.page, n.target]);
+  const files = (over: Partial<MaterialNeeds>): SubjectCourse => course({ stage: "files", materials: { ...NO_MATERIAL_NEEDS, ...over } });
+  assert.deepEqual(said(files({ sorting: true })), []);
+  assert.deepEqual(said(files({})), [["Please check the files", "yes", "plan", "files"]]);
+  assert.deepEqual(said(files({ unsorted: 4 })), [["Please check the files", "yes", "plan", "files"]], "the page itself has the button that sorts them");
+  assert.deepEqual(said(files({ unsorted: 4, sortProblem: "Stopped" })), [["Files could not be sorted", "trouble", "plan", "sort"]]);
+  // Files that came later wait on a page of their own, and only once the course has had its yes.
+  assert.deepEqual(said(course({ stage: "done", queue: queue(8, 0), more: more("files") })), [["Please check the new files", "yes", "more", "files"]]);
+  assert.deepEqual(said(course({ stage: "ready", more: more("files") })).filter(([, , page]) => page === "more"), []);
 });
 
 test("banners on the same page have separate destinations and only retryable failures get an action", () => {

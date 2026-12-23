@@ -88,9 +88,8 @@ test("migration 22 makes the Practice tables on a new database and on a migratio
   }
 });
 
-test("Practice planning is a Settings row in a new Practice group: Opus at high effort, with the course planner's two hours", () => {
+test("Practice planning is a Settings row in a new Practice group: Opus at high effort, with two hours", () => {
   assert.deepEqual({ model: JOBS.practice_planner.model, effort: JOBS.practice_planner.effort, timeoutMs: JOBS.practice_planner.timeoutMs }, { model: "claude-opus-5-5", effort: "high", timeoutMs: 7_200_000 });
-  assert.equal(JOBS.practice_planner.timeoutMs, JOBS.course_planner.timeoutMs);
   assert.ok((SETTINGS_JOBS as readonly string[]).includes("practice_planner"));
   assert.equal(groupOfJob("practice_planner"), "practice");
   assert.equal(JOB_INFO.practice_planner.label, "Practice planning");
@@ -364,6 +363,61 @@ test("a refine with words reworks the waiting plan, which stays as it was until 
     assert.match(r.model.seen[1]?.prompt ?? "", /propose capstones/);
     assert.match(r.model.seen[1]?.prompt ?? "", /The plan so far/);
     assert.deepEqual(r.planner.askForCapstones("cd"), { ok: false, reason: "The plan already has capstones." });
+  } finally {
+    r.dispose();
+  }
+});
+
+test("the words of a refine that failed come back to the user, and count once when they are sent again", async () => {
+  let fail = true;
+  const r = await practiceRig({ step1: (n) => (n > 1 && fail ? "error" : goodStep1()) });
+  const WORDS = "Use only free sites.";
+  const asked = (): string => r.model.seen.at(-1)?.prompt ?? "";
+  const refine = async (words: string): Promise<void> => {
+    assert.deepEqual(r.planner.refine("cd", words), { ok: true });
+    assert.deepEqual([subjectView(r).note, subjectView(r).refineFailed], [null, null], "nothing has failed while it runs");
+    await r.planner.idle();
+  };
+  try {
+    await planned(r);
+    await refine(WORDS);
+    assert.match(subjectView(r).note ?? "", /The plan is as it was\./);
+    assert.equal(subjectView(r).refineFailed, WORDS);
+    // The app's own words for capstones are not the user's, so they never come back; and they take the failed words' place.
+    assert.deepEqual(r.planner.askForCapstones("cd"), { ok: true });
+    await r.planner.idle();
+    assert.equal(subjectView(r).refineFailed, null);
+    await refine(WORDS);
+    fail = false;
+    await refine(WORDS);
+    assert.equal(asked().split(WORDS).length - 1, 1, "sent three times, told once");
+    assert.doesNotMatch(asked(), /propose capstones/);
+    assert.deepEqual([subjectView(r).note, subjectView(r).refineFailed], [null, null]);
+    assert.deepEqual(getPlan(r.f.study.db, "cd")?.refines, [WORDS]);
+    // A refine that worked out still counts in the next one and in a plan made again; words that wait in the box count in neither.
+    fail = true;
+    await refine("And paper.");
+    fail = false;
+    assert.deepEqual(r.planner.setUp("cd"), { ok: true });
+    await r.planner.idle();
+    assert.match(asked(), /Use only free sites\./);
+    assert.doesNotMatch(asked(), /And paper\./);
+  } finally {
+    r.dispose();
+  }
+});
+
+test("a refine that the app's closing ended says so at the next start, with its words", async () => {
+  const r = await practiceRig();
+  try {
+    await planned(r);
+    r.planner.refine("cd", "Use only free sites.");
+    // The record as the app's closing leaves it: another start reads it with nothing running.
+    const left = practiceView(r.f.study.db).subjects.find((s) => s.subject === "cd");
+    assert.match(left?.note ?? "", /The app was closed while the plan was being refined/);
+    assert.equal(left?.refineFailed, "Use only free sites.");
+    await r.planner.idle();
+    assert.equal(subjectView(r).note, null);
   } finally {
     r.dispose();
   }

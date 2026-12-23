@@ -7,8 +7,9 @@
 // the week's seventh day; otherwise it is the row's one day. A topic with no day follows the dated topic before it, and one with
 // none before it counts as covered: a timetable never holds back what it gives no day for.
 //
-// The user can say where the class really is. "Start now" on a topic covers that topic alone. "Covered through here" moves every
-// later day by one shift: a class that is a week behind stays a week behind, so the user says it once.
+// "Start now" starts a topic's notes and says nothing about the class: the topic stays one the class has not covered (the user,
+// 2026-12-22). "Covered through here" says where the class really is and moves every later day by one shift: a class that is a week
+// behind stays a week behind, so the user says it once.
 import type { StudyDb } from "../db.ts";
 import { addDays, daysBetween } from "../../shared/timetable.ts";
 import { dayRules, inOrder, shownDay } from "./days.ts";
@@ -24,7 +25,10 @@ export interface PacedTopic {
   baseDay: string | null;
   /** The day it counts as covered, with the class's shift; null when `baseDay` is. */
   coverDay: string | null;
+  /** True when the class has covered the topic. */
   covered: boolean;
+  /** True when the user started the topic's notes by "Start now", whether or not the class has covered it since. */
+  started: boolean;
   /** The keys of the plan's concepts the topic teaches. */
   concepts: string[];
 }
@@ -36,7 +40,8 @@ export interface Pace {
   topics: PacedTopic[];
   /**
    * The concepts that wait for the class, by key, each with the topic it waits for. A concept waits when the timetable places it
-   * on at least one topic and the class has covered none of them; of several, it waits for the one covered first.
+   * on at least one topic, the class has covered none of them and the user started none of them; of several, it waits for the one
+   * covered first.
    */
   waits: Map<string, PacedTopic>;
 }
@@ -72,13 +77,13 @@ export function timetablePace(db: StudyDb, subject: string, today: string): Pace
   const paced: PacedTopic[] = rows.map(({ entry, date, last }) => {
     if (last !== null) base = addDays(last, 1);
     const coverDay = base === null ? null : addDays(base, record.shift);
-    return { id: entry.id, title: entry.title, firstDay: date, baseDay: base, coverDay, covered: entry.startNow || coverDay === null || coverDay <= today, concepts: entry.concepts };
+    return { id: entry.id, title: entry.title, firstDay: date, baseDay: base, coverDay, covered: coverDay === null || coverDay <= today, started: entry.startNow, concepts: entry.concepts };
   });
   const placed = new Map<string, PacedTopic[]>();
   for (const topic of paced) for (const key of topic.concepts) placed.set(key, [...(placed.get(key) ?? []), topic]);
   const waits = new Map<string, PacedTopic>();
   for (const [key, on] of placed) {
-    if (on.some((t) => t.covered)) continue;
+    if (on.some((t) => t.covered || t.started)) continue;
     // Not covered, so each has a day; the concept starts with the first of them.
     waits.set(key, on.reduce((first, t) => ((t.coverDay as string) < (first.coverDay as string) ? t : first)));
   }

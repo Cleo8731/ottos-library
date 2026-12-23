@@ -39,7 +39,7 @@ import { buildOutline, chapterFoldOf, placeOf, placesOf, rowId, type Outline as 
 import { SearchBox } from "./SearchBox.tsx";
 import { KeptScroll } from "../KeptScroll.tsx";
 import "../courses/courses.css";
-import "../goals/goals.css";
+import "../banners.css";
 import "./library.css";
 
 interface Props {
@@ -229,6 +229,12 @@ export function LibraryScreen({ onCourseSettings }: Props) {
     setPage({ kind: "course", code, what });
   };
   const backToSplit = (): void => setPage({ kind: "split" });
+  // A course just added opens at the look at its files. A page of a course the screen has not read yet would close again, so it is read first.
+  const openAdded = async (code: string | undefined): Promise<void> => {
+    if (code === undefined) return backToSplit();
+    setCourses(await readForWork(window.otto.getCourses()));
+    showPage(code, "plan");
+  };
   // Open the file in the course the reader follows whenever that course holds it.
   const openSource = (noteId: string, sourceId: string, courseCodes: readonly string[]): void => {
     const available = courseCodes.filter((c) => courses?.subjects.some((s) => s.code === c));
@@ -365,7 +371,7 @@ export function LibraryScreen({ onCourseSettings }: Props) {
           </div>
         ) : page.kind === "add" ? (
           <KeptScroll place="library/add" className="library-body lib-page">
-            <AddCourse existing={courses.subjects.map((s) => ({ code: s.code, name: s.name }))} onDone={backToSplit} />
+            <AddCourse existing={courses.subjects.map((s) => ({ code: s.code, name: s.name }))} onDone={(toLook) => void openAdded(toLook)} />
           </KeptScroll>
         ) : page.kind === "course" ? (
           <KeptScroll place={`library/page/${page.code}/${page.what}`} className="library-body lib-page" key={`${page.code}/${page.what}`}>
@@ -377,6 +383,7 @@ export function LibraryScreen({ onCourseSettings }: Props) {
                   tools={tools?.subjects.find((t) => t.subject === page.code) ?? null}
                   docker={tools?.docker ?? null}
                   practice={practice?.subjects.find((p) => p.subject === page.code) ?? null}
+                  onPage={(what) => showPage(page.code, what)}
                   onDone={() => {
                     setAt({ kind: "course", code: page.code });
                     backToSplit();

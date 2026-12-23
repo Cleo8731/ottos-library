@@ -6,7 +6,7 @@ import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import { openCodeTool, withCodeRules } from "../containers/code-tool.ts";
 import type { LearnerContext, LearnerSubject } from "../learner.ts";
 import { studyDayOf } from "../study-day.ts";
-import { goalLines, goalsForCourse } from "../librarian/sifting.ts";
+import { wantsLines } from "../librarian/sifting.ts";
 import type { PageDeps } from "../sources/page.ts";
 import type { Allowed, PracticePlanAnswer } from "../../shared/practice.ts";
 import { readPageTool } from "./page-tool.ts";
@@ -71,7 +71,7 @@ export function step1Prompt(input: Step1Input): string {
   lines.push(`Plan how ${subject.name} is practised (subject code ${subject.code}).`, "");
   lines.push("The learner, in their own words (About me):");
   lines.push(learner.aboutMe.trim() === "" ? "(They wrote nothing; assume an adult who is new to this subject.)" : learner.aboutMe.trim());
-  lines.push("", ...goalLines(goalsForCourse(learner.goals, subject.code), studyDayOf(new Date())), "");
+  lines.push("", ...wantsLines(subject), "");
   lines.push("What the learner allows (their switches):");
   lines.push(`- Outside sites (work on a site and report back): ${allowed.outsideSites ? "allowed" : "NOT allowed; use no outside_site and no outside_verdict"}`);
   lines.push(`- The code box: ${allowed.codeBox ? `allowed, in these languages: ${allowed.languages.join(", ")}` : settings.codeBox ? "NOT possible: the subject has no checking container, so use no code_box and no tests" : "NOT allowed; use no code_box and no tests"}`);

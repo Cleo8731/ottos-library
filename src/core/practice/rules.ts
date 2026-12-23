@@ -263,8 +263,8 @@ export function recordResult(deps: RulesDeps, input: ResultInput): ResultEffect 
   const { db } = deps;
   const clock = deps.clock ?? systemClock;
   return atomically(db, () => {
-    const item = itemById(db, input.itemId) ?? refuse("That item is not there any more.");
-    if (item.state === "finished" || item.state === "set_aside" || item.state === "withdrawn") refuse("That item is finished already.");
+    const item = itemById(db, input.itemId) ?? refuse("That problem is not there any more.");
+    if (item.state === "finished" || item.state === "set_aside" || item.state === "withdrawn") refuse("That problem is finished already.");
     const entry = entryById(db, item.entryId) ?? refuse("That entry is not there any more.");
     if (!isListed(entry)) refuse("That entry has not joined the lists yet.");
     // An item kept as a spare when the user moved up (I already know this) counts only when its rung is the entry's again, so a judgement
@@ -499,8 +499,8 @@ export function chooseAfterHints(deps: RulesDeps, attemptId: number, choice: "sa
 /** "This problem is broken" (PD-24): the item is set aside with its reason and nothing counts. The replacement is written by the item writer. */
 export function setItemAside(deps: RulesDeps, itemId: number, reason: string): void {
   const { db } = deps;
-  const item = itemById(db, itemId) ?? refuse("That item is not there any more.");
-  if (item.state === "finished" || item.state === "set_aside" || item.state === "withdrawn") refuse("That item is finished already.");
+  const item = itemById(db, itemId) ?? refuse("That problem is not there any more.");
+  if (item.state === "finished" || item.state === "set_aside" || item.state === "withdrawn") refuse("That problem is finished already.");
   setItemState(db, itemId, "set_aside", reason.trim() === "" ? "marked broken" : reason.trim(), deps.clock ?? systemClock);
 }
 

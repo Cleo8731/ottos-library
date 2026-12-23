@@ -378,7 +378,7 @@ test("the note's size guards are code's alone: far above real notes, and a runaw
 test("the note writer reads each earlier note in full, and once", () => {
   const input = (over: Partial<WriterInput>): WriterInput => ({
     learner: { subjects: [], aboutMe: "" } as unknown as WriterInput["learner"],
-    goals: [], subjectName: "Coding", noteId: "cd-09", title: "Insertion sort", idea: "It grows a sorted part.", terms: ["insertion sort"], kind: "idea", keyInsight: null, depth: "Apply", depthReason: "It is used.",
+    subjectName: "Coding", noteId: "cd-09", title: "Insertion sort", idea: "It grows a sorted part.", terms: ["insertion sort"], kind: "idea", keyInsight: null, depth: "Apply", depthReason: "It is used.",
     prerequisites: [], kindOf: null, passages: [], setsUp: [], buildsOn: [], linkable: [], origin: "plan", ownPages: [], leftOut: [], chosen: [], ...over,
   });
   const long = `First paragraph. ${"word ".repeat(200)}\n\n**Example.** Sort [3, 1, 2].\n\n**Traps.**\n- Starting at 1. Correction: start at 0.`;

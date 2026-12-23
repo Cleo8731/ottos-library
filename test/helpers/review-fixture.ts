@@ -20,11 +20,11 @@ export function setPriority(db: StudyDb, code: string, priority: Priority, rank?
   if (rank !== undefined) db.prepare("UPDATE subjects SET rank = ? WHERE code = ?").run(rank, code);
 }
 
-export function addGoal(db: StudyDb, goal: { text?: string; dueDate: string | null; level?: GoalLevel; putFirst?: boolean; subjects?: string[]; done?: boolean }): number {
+export function addGoal(db: StudyDb, goal: { text?: string; dueDate: string | null; level?: GoalLevel; subjects?: string[]; done?: boolean }): number {
   const position = (db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS n FROM goals").get() as { n: number }).n;
   const saved = db
-    .prepare("INSERT INTO goals (position, name, due_date, created_at, level, put_first, done_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .run(position, goal.text ?? `Goal ${position}`, goal.dueDate, CREATED, goal.level ?? "strong", goal.putFirst === true ? 1 : 0, goal.done === true ? CREATED : null);
+    .prepare("INSERT INTO goals (position, name, due_date, created_at, level, done_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(position, goal.text ?? `Goal ${position}`, goal.dueDate, CREATED, goal.level ?? "strong", goal.done === true ? CREATED : null);
   const id = Number(saved.lastInsertRowid);
   const subjects = goal.subjects ?? (db.prepare("SELECT code FROM subjects").all() as { code: string }[]).map((s) => s.code);
   for (const code of subjects) db.prepare("INSERT INTO goal_subjects (goal_id, subject_code) VALUES (?, ?)").run(id, code);

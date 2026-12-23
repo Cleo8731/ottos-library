@@ -172,7 +172,12 @@ export function NoteFigure({ owner, figure, figures = [] }: Props): ReactElement
       </>
     );
   }
-  return <p className="note-figure-line">This figure is not drawn yet.</p>;
+  return (
+    <p className="note-figure-line" role="status">
+      {figure.state === "drawing" && <span className="spinner" aria-hidden="true" />}
+      {figure.state === "drawing" ? "Drawing this figure…" : "This figure is not drawn yet."}
+    </p>
+  );
 }
 
 function FailedFigures({ owner, count }: { owner: string; count: number }) {

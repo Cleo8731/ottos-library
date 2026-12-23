@@ -2,7 +2,7 @@
 // are in skill.ts). Code builds this, so the Teacher sees only what M33.2 allows: each
 // note with its unusable claims taken out.
 import { teacherText, usableClaimIds } from "../../shared/claims.ts";
-import type { LessonLearner } from "./learner-context.ts";
+import { learnerLines, type LessonLearner } from "./learner-context.ts";
 import type { EarlierLesson, LessonContext, LessonLens, NoteContext } from "./lesson-shape.ts";
 import type { Depth } from "../../shared/courses.ts";
 import { NO_FIGURES, figuresSection } from "../figures/asks.ts";
@@ -44,7 +44,7 @@ function lensSection(lens: LessonLens): string[] {
     `Course: ${lens.course}. Depth in this course: ${lens.depth}. ${lens.depthReason.trim()}`,
     `What this depth asks of the lesson's questions: ${LESSON_DEPTH[lens.depth]}`,
     lens.whyHere === null
-      ? "Why the idea matters in this course: no line was written for this course, so work from the goals below."
+      ? "Why the idea matters in this course: no line was written for this course, so work from what the user wants from it, below."
       : `Why the idea matters in this course (the course's own line; frame the lesson by it): ${lens.whyHere}`,
     "The note is written in a general form. Use this course's depth and its reason to choose the win, and teach the parts of the note that serve it; use this course to choose the setting, the examples and what to stress.",
     ...(lens.otherCourses.length === 0 ? [] : [`The same note is part of these courses too: ${lens.otherCourses.join(", ")}. Do not make the lesson fit only this one.`]),
@@ -91,9 +91,7 @@ export function lessonPrompt(ctx: LessonContext, learner: LessonLearner): string
   parts.push(
     "",
     "ABOUT THE USER",
-    learner.aboutMe.trim() === "" ? "About me: the user has not written it yet." : `About me (the user's words): ${learner.aboutMe.trim()}`,
-    learner.goal.trim() === "" ? "Goals: the user has not set any yet, so leave goalLine empty." : `Goals (the user's words, in their order):
-${learner.goal.trim()}`,
+    ...learnerLines(learner, "user", ", so leave goalLine empty"),
     "",
     figuresSection(ctx.figures ?? NO_FIGURES, "lesson", "FIGURES"),
     "",

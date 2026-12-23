@@ -322,7 +322,7 @@ test("unknown snapshots compare only titles and main terms, including the genera
   }
 });
 
-test("a saved plan shows only repairs, even when its saved report includes name comparisons", async () => {
+test("a plan saved with its repair lines alone shows only those that change what is taught, and no name comparison", async () => {
   const f = await fixture({}, options);
   try {
     firstRun(f, { sd: "taught" });
@@ -336,10 +336,11 @@ test("a saved plan shows only repairs, even when its saved report includes name 
     });
     assert.equal(view(f).repairs, null);
     assert.equal(view(f).sections[0]?.concepts.some((c) => c.fixed), false);
-    const repair = '"Rain" listed itself under Study first. The app removed the link.';
-    updatePlan(f.study.db, "sd", { repairs: { problems: [repair, ...warnings], fixed: ["rain"] } });
+    const repair = '"Rain" listed "cloud" under Study first, but nothing in the plan or your Library has that name. The app removed it.';
+    const own = '"Rainfall" listed itself under Study first. The app removed that.';
+    updatePlan(f.study.db, "sd", { repairs: { problems: [repair, own, ...warnings], fixed: ["rain", "rainfall"] } });
     assert.deepEqual(view(f).repairs, [repair]);
-    assert.equal(view(f).sections[0]?.concepts[0]?.fixed, true);
+    assert.deepEqual(view(f).sections[0]?.concepts.map((c) => c.fixed), [true, false]);
   } finally {
     f.dispose();
   }

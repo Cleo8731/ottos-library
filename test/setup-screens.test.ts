@@ -32,14 +32,13 @@ const none = (): void => undefined;
 const view = (change: Partial<SignInView> = {}): SignInView => ({ status: "signed_out", reason: "Claude isn't signed in.", run: "idle", url: null, notice: null, ...change });
 const controls = (v: SignInView) => createElement(SignInControls, { view: v, onStart: none, onSendCode: none, onCancel: none });
 
-test("Welcome protects an unfinished goal, a course typed and not added and an open import, and requires no goal", async () => {
+test("Welcome protects a course typed and not added and an open import, and requires no goal", async () => {
   const { firstRunGate } = await r.load<typeof import("../src/renderer/firstrun/FirstRun.tsx")>("src/renderer/firstrun/FirstRun.tsx");
-  const ready = { importPending: false, tooLong: null, unnamed: -1, count: 1, courseTyped: false };
+  const ready = { importPending: false, tooLong: null, count: 1, courseTyped: false };
   assert.equal(firstRunGate(ready), null);
   assert.match(firstRunGate({ ...ready, count: 0 })!, /at least one course/);
   assert.match(firstRunGate({ ...ready, courseTyped: true })!, /course you typed/);
   assert.match(firstRunGate({ ...ready, count: 0, courseTyped: true })!, /course you typed/, "the typed name comes before the count");
-  assert.match(firstRunGate({ ...ready, unnamed: 1 })!, /Goal 2 needs a name/);
   assert.match(firstRunGate({ ...ready, importPending: true })!, /study record/);
   assert.equal(firstRunGate({ ...ready, tooLong: "Too long." }), "Too long.");
 });
@@ -155,11 +154,13 @@ test("what a tool needs is asked only for a provider a job is set to: a sign-in,
   assert.equal(asks({ codex: null, gemini: null }, ["codex", "gemini"]), "", "nothing is asked before a tool has answered");
   const out = asks({ codex: info("signed_out"), gemini: info("not_installed") }, ["codex", "gemini"]);
   assert.match(out, /ChatGPT(<!-- -->)?&#x27;s models run through (<!-- -->)?Codex(<!-- -->)?\. Please sign in to it: open a terminal and run <code>codex login<\/code>\./);
-  assert.match(out, /through (<!-- -->)?Antigravity(<!-- -->)?, which isn&#x27;t installed on this computer\. Please install it, then open a terminal and run <code>agy login<\/code>\./);
+  assert.match(out, /through (<!-- -->)?<a class="link-button" href="https:\/\/antigravity\.google\/" target="_blank" rel="noreferrer">Antigravity<\/a>, which isn&#x27;t installed on this computer\. Please install it, then open a terminal and run <code>agy login<\/code>\./);
   assert.equal([...out.matchAll(/>Look again</g)].length, 2);
+  const missing = asks({ codex: info("not_installed"), gemini: null }, ["codex"]);
+  assert.match(missing, /<a class="link-button" href="https:\/\/developers\.openai\.com\/codex\/cli" target="_blank" rel="noreferrer">Codex<\/a>, which isn&#x27;t installed/);
   // A plan that leaves a model out: the jobs set to it cannot run, which is trouble and not an ask.
   const lacking = asks({ codex: info("ready"), gemini: info("ready", ["Gemini 4 Neon"]) }, ["gemini"]);
-  assert.match(lacking, /goal-banner is-trouble/);
+  assert.match(lacking, /banner is-trouble/);
   assert.match(lacking, /Your (<!-- -->)?Gemini(<!-- -->)? sign-in doesn&#x27;t offer (<!-- -->)?Gemini 4 Neon/);
   assert.match(lacking, /Please choose another model for it in Models by job\./);
   // Where the page can lead to those jobs, the banner has a button to them; Settings names it for a table on the same page.
@@ -202,7 +203,7 @@ test("every page asks for the same sign-ins, and only for a provider a job is se
 test("Home's first banners are the asks of the providers in use, not a card for Claude whatever the jobs run on", async () => {
   const { readFileSync } = await import("node:fs");
   const attention = readFileSync("src/renderer/home/HomeAttention.tsx", "utf8");
-  assert.ok(attention.includes("<HomeProviderAsks />") && attention.indexOf("<HomeProviderAsks") < attention.indexOf("<GoalDateCards"));
+  assert.ok(attention.includes("<HomeProviderAsks />") && attention.indexOf("<HomeProviderAsks") < attention.indexOf("<PassedSchedules"));
   const home = readFileSync("src/renderer/home/ProviderAsks.tsx", "utf8");
   assert.match(home, /<ProviderAsksView [^>]*inUse=\{providersInUse\(state\)\}/);
 });

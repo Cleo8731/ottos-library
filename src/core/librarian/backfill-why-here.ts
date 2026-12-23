@@ -1,7 +1,7 @@
 // One-time backfill of the "whyHere" line (SN-2) for the rows of plans made before lenses existed. For each
 // subject that has such rows it makes one model call on the course planner's job (its model and effort from
 // Settings, else the job table) and gives the model what the planner had: the course's name, the learner's
-// goals and About me, and for each concept its title, idea, depth and the reason for the depth. The model
+// words about the course and about themself, and for each concept its title, idea, depth and the reason for the depth. The model
 // returns one line for each concept; code checks the lines (every concept once, none blank), and the call layer
 // sends a refused answer back once with the problems listed, as it does for the planners. If the second answer
 // is refused too, nothing is changed for that subject.
@@ -16,12 +16,12 @@ import { resolveSetting } from "../calls/settings.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import * as z from "zod/v4";
 import type { StudyDb } from "../db.ts";
-import { learnerContext } from "../learner.ts";
+import { learnerContext, type LearnerSubject } from "../learner.ts";
 import { studyDayOf } from "../study-day.ts";
 import { WHY_HERE_RULE } from "./library-index.ts";
 import { WHY_HERE_DESCRIPTION, whyHereSchema } from "./plan.ts";
 import { conceptRows, type ConceptRow } from "./state.ts";
-import { goalLines, type PromptGoal } from "./sifting.ts";
+import { wantsLines } from "./sifting.ts";
 
 /** The job whose model and effort the backfill uses: the same kind of work as planning, and the user's choice for it holds. */
 export const BACKFILL_JOB = "course_planner";
@@ -31,7 +31,7 @@ const SYSTEM = `You are the course planner of a personal study app. A course was
 What a whyHere line is. ${WHY_HERE_RULE} As the planner's own instructions put it for the field: ${WHY_HERE_DESCRIPTION}
 
 How you write them:
-- Write each line from the concept's idea, its depth and the reason given for the depth, and from the learner's goals and what they said about themselves. The line says why this idea matters in this course, for this learner.
+- Write each line from the concept's idea, its depth and the reason given for the depth, and from what the learner wants from the course and what they said about themselves. The line says why this idea matters in this course, for this learner.
 - Write to the learner, as "you", in plain words, in one sentence.
 - Do not repeat the depth reason word for word, and do not name another concept by its key.
 - Give exactly one line for each concept the request lists as needing one, and use its key exactly as written. Give none for a concept that the request shows only as context.
@@ -56,8 +56,8 @@ export function backfillPrompt(input: {
   subjectName: string;
   subject: string;
   aboutMe: string;
-  goals: readonly PromptGoal[];
-  today: string;
+  /** What the learner wants from the course, and whether a class teaches it to them. */
+  wants: Pick<LearnerSubject, "purpose" | "inClass">;
   rows: SubjectRows;
 }): string {
   const { rows } = input;
@@ -67,8 +67,7 @@ export function backfillPrompt(input: {
   lines.push("The learner, in their own words (About me):");
   lines.push(input.aboutMe.trim() === "" ? "(They wrote nothing; assume an adult who is new to this subject.)" : input.aboutMe.trim());
   lines.push("");
-  lines.push(...goalLines(input.goals, input.today));
-  lines.push("The goals are the learner's own: the course was planned for what they want from this subject.");
+  lines.push(...wantsLines(input.wants));
   lines.push("");
   lines.push(`The ${rows.need.length} concepts that need a line, in the course's teaching order. Give one line for each, with its key exactly as written:`);
   for (const r of rows.need) {
@@ -212,13 +211,12 @@ function writeLines(db: StudyDb, subject: string, lines: readonly { key: string;
 export async function backfillWhyHere(deps: BackfillDeps, options: BackfillOptions): Promise<SubjectResult[]> {
   const { db } = deps;
   const learner = learnerContext(db);
-  if (learner === null) throw new BackfillRefused("The first run is not done in this study folder: there is no About me and no goals yet.");
+  if (learner === null) throw new BackfillRefused("The first run is not done in this study folder: there is no learner yet.");
   const all = subjectsWithRows(db);
   const chosen = options.subject === undefined ? all : all.filter((s) => s.code === options.subject);
   if (chosen.length === 0) {
     throw new BackfillRefused(options.subject === undefined ? "No subject has plan rows." : `The subject "${options.subject}" has no plan rows. Subjects with plan rows: ${all.map((s) => s.code).join(", ") || "none"}.`);
   }
-  const goals = learner.goals.map((g) => ({ name: g.name, description: g.description, dueDate: g.dueDate }));
   const results: SubjectResult[] = [];
   const report = (r: SubjectResult): void => {
     results.push(r);
@@ -249,7 +247,7 @@ export async function backfillWhyHere(deps: BackfillDeps, options: BackfillOptio
       {
         job: BACKFILL_JOB,
         system: SYSTEM,
-        prompt: backfillPrompt({ subjectName: s.name, subject: s.code, aboutMe: learner.aboutMe, goals, today: studyDayOf(new Date()), rows }),
+        prompt: backfillPrompt({ subjectName: s.name, subject: s.code, aboutMe: learner.aboutMe, wants: learner.subjects.find((x) => x.code === s.code) ?? { purpose: "" }, rows }),
         shape,
       },
     );

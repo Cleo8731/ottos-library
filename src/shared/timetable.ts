@@ -1,6 +1,6 @@
 // A course's timetable (milestone 5b, step 6): the topics its class teaches, in order, with the day or week of each, and its exams.
 // The app reads it from the files the course has as course facts (a syllabus, a schedule), and the user corrects it. An exam is
-// offered as a goal with its date and what it covers. In a course learned in class, a topic's notes start once the class has
+// offered as a practice schedule with its date and what it covers. In a course learned in class, a topic's notes start once the class has
 // covered the topic. This is what the window and the main process agree on.
 
 export type TimetableKind = "topic" | "exam";
@@ -24,6 +24,8 @@ export interface TimetableRow {
   dateEnd: string | null;
   /** True when the day was worked out from the row's week number and the day week 1 starts. */
   fromWeek: boolean;
+  /** The number of the row's week, when the file numbers its weeks; null otherwise. */
+  week: number | null;
   /** The file's own words for when ("Week 3", "TBD"); empty when it gave none. The page shows them for a row with no day. */
   when: string;
   /** The lines of the file the row was read from; empty for a row the user added. */
@@ -35,37 +37,43 @@ export interface TimetableRow {
 export interface TimetableTopic extends TimetableRow {
   /** True when the class has covered the topic, or the course does not follow its timetable's dates (`TimetableView.paced`). */
   covered: boolean;
+  /** True when the user started the topic's notes and the class has not covered it yet. */
+  started: boolean;
   /** How many notes of the course's plan the topic teaches: the notes that start when the class has covered it. */
   notes: number;
 }
 
-/** Where an exam stands as a goal. */
+/** Where an exam stands as a practice schedule. */
 export type ExamState =
-  /** It waits for the user's word: a goal, a link to a goal they have, or no goal. */
+  /** It waits for the user's word: a schedule, a link to one they have, or none. */
   | "ask"
-  /** It is linked to a goal. */
-  | "goal"
-  /** The user said it is no goal. */
+  /** It has a schedule. */
+  | "schedule"
+  /** The user wants no schedule for it. */
   | "none"
-  /** Its day passed before the user answered, so nothing is asked. */
+  /** An earlier exam is not over yet: exams are asked about one after the other (the user, 2026-12-23). */
+  | "later"
+  /** It covers no skill, so there is nothing to practise for it. */
+  | "no-skill"
+  /** Its day has come, so there is no day left to plan. */
   | "passed";
 
 export interface TimetableExam extends TimetableRow {
   /** What it covers, in the file's words; empty when the file does not say. */
   covers: string;
-  /** What a goal made from it covers of the course's plan: "The whole course", or the plan's sections by name ("part of" before one it covers in part). */
-  goalCovers: string;
+  /** What a schedule made from it covers of the course's plan: "The whole course", or the plan's sections by name ("part of" before one it covers in part). */
+  wouldCover: string;
   state: ExamState;
-  /** The goal it is linked to; null for an exam with none. */
-  goal: { id: number; name: string } | null;
-  /** For a linked exam: a day the files give that is not the goal's, until the user says which holds. */
+  /** Its schedule; null for an exam with none. */
+  schedule: { id: number; name: string } | null;
+  /** For an exam with a schedule: a day the files give that is not the schedule's, until the user says which holds. */
   fileDate: string | null;
-  /** A goal of this course on the exam's own day, which the exam most likely is already; null when there is none. */
+  /** A schedule of this course on the exam's own day, which is most likely for this exam already; null when there is none. */
   likely: number | null;
 }
 
-/** A goal an exam can be linked to: one of this course's goals that no other exam of the timetable is linked to. */
-export interface LinkableGoal {
+/** A schedule an exam can be linked to: one for this course that no other exam of the timetable is linked to. */
+export interface LinkableSchedule {
   id: number;
   name: string;
   dueDate: string | null;
@@ -104,16 +112,16 @@ export interface TimetableView {
   shift: number;
   topics: TimetableTopic[];
   exams: TimetableExam[];
-  goals: LinkableGoal[];
+  schedules: LinkableSchedule[];
 }
 
 /** What a course's timetable waits for, as the course's banners count it (course-needs.ts). */
 export interface TimetableNeeds {
   /** The user has not said whether the files' dates are their own class's, or which day week 1 starts. */
   confirm: boolean;
-  /** Exams that wait for the user's word on a goal. */
+  /** 1 while an exam waits for the user's word on a schedule: one is asked about at a time. */
   exams: number;
-  /** Linked exams whose files give another day than the goal has. */
+  /** Exams whose files give another day than their schedule has. */
   dates: number;
   /** Why the last read did not work out; null when it did, or none ran. */
   failure: string | null;
@@ -133,12 +141,13 @@ export interface TimetableRowInput {
 }
 
 /**
- * The user's word on an exam: make a goal from it, link it to a goal they have, it is no goal, or ask again (which takes back an
- * earlier "no goal", or unlinks a goal without removing the goal).
+ * The user's word on an exam: make a schedule for it, link it to one they have, none, or ask again (which takes back an earlier "none", or
+ * unlinks a schedule without removing it).
  */
 export type ExamAnswer = { kind: "make" } | { kind: "link"; goalId: number } | { kind: "none" } | { kind: "ask" };
 
-export type TimetableResult = { ok: true } | { ok: false; reason: string };
+/** `scheduleId`: the schedule an answer made, for the window to open. */
+export type TimetableResult = { ok: true; scheduleId?: number } | { ok: false; reason: string };
 
 /** The timetable's part of the bridge between the window and the main process. `OttoApi` extends this. */
 export interface TimetableApi {
@@ -152,7 +161,7 @@ export interface TimetableApi {
   saveTimetableRow(subject: string, row: TimetableRowInput): Promise<TimetableResult>;
   removeTimetableRow(subject: string, id: number): Promise<TimetableResult>;
   answerExam(subject: string, id: number, answer: ExamAnswer): Promise<TimetableResult>;
-  /** For a linked exam whose files give another day than its goal has: the goal takes the files' day, or keeps its own. */
+  /** For a linked exam whose files give another day than its schedule has: the schedule takes the files' day, or keeps its own. */
   answerExamDate(subject: string, id: number, useFileDate: boolean): Promise<TimetableResult>;
   /** Reads the files again, in one call. Rows the user added or changed stay. */
   readTimetableAgain(subject: string): Promise<TimetableResult>;

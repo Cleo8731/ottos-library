@@ -6,9 +6,8 @@
 // bar. It stands against its mark, above it when it fits, else below, else on the side with more room; inside the reading column;
 // and no taller than 24rem or half the visible page, whichever is less. Past that its body scrolls in a lane of its own, opened on
 // the quoted words. Placing it, keeping it, and closing it on Escape, a press outside or a scroll of the page are here; when it
-// opens is the mark's (Cites.tsx).
-import { Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
-import { createPortal } from "react-dom";
+// opens is the mark's (evidence-mark.ts).
+import { Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { plainClaimSentence } from "../../shared/claim-sentence.ts";
 import type { Citation } from "../../shared/lesson.ts";
 import { mathForScreens } from "../../shared/markdown-dollars.ts";
@@ -18,6 +17,7 @@ import { pointAt } from "../banner-target.ts";
 import { showLibraryPage } from "../library/library-state.ts";
 import { openView } from "../nav.ts";
 import type { Cite, CitePart, NumberedSource, SourceLink } from "../learn/citations.ts";
+import type { EvidenceAnchor } from "./evidence-mark.ts";
 import { EvidenceMarkdown } from "./EvidenceMarkdown.tsx";
 import { mergePassages, passageViews, withEllipses, type Passage } from "./passage.ts";
 import { referenceParts } from "./reference.ts";
@@ -261,14 +261,17 @@ interface HeadProps {
   pages?: readonly number[];
   /** The saved source whose reference stands under the name. */
   source?: SourceLink | undefined;
+  /** What the reader must know before the evidence, over the name: it stays in view while the body scrolls. */
+  notice?: ReactNode;
   onClose: () => void;
 }
 
 /** The head of what a citation opens, the same in a lesson and in a note: the number and the name, the pages, and the source's reference. */
-export function EvidenceHead({ headId, number, name, pages = [], source, onClose }: HeadProps): ReactElement {
+export function EvidenceHead({ headId, number, name, pages = [], source, notice, onClose }: HeadProps): ReactElement {
   return (
     <header className="evidence-head">
       <div className="evidence-heading">
+        {notice !== undefined && <p className="evidence-notice">{notice}</p>}
         <p className="evidence-title" id={headId}>
           {number !== undefined && <span className="evidence-number">{number} </span>}
           {name}
@@ -393,20 +396,8 @@ function place(panel: HTMLElement, body: HTMLElement, mark: HTMLElement, side: {
  */
 const SETTLE_MS = 250;
 
-interface PanelProps {
-  cite: Cite;
-  panelId: string;
-  mark: RefObject<HTMLElement | null>;
-  /** Puts the keyboard in the panel when it opens: it was opened with Enter or Space. */
-  takeFocus: boolean;
-  /** Closes the panel; `back` puts the keyboard back on the mark, when it was in the panel or on the mark. */
-  onClose: (back: boolean) => void;
-  onPointerEnter: () => void;
-  onPointerLeave: () => void;
-}
-
-/** A number in a lesson and a mark in a note open against the same line, including in a separate reading window. */
-export function useEvidencePopover(mark: PanelProps["mark"], takeFocus: boolean, onClose: PanelProps["onClose"]) {
+/** Shows the panel in the top layer against its mark, including in a separate reading window, and closes it. */
+function useEvidencePopover(mark: EvidenceAnchor["mark"], takeFocus: boolean, onClose: EvidenceAnchor["onClose"]) {
   const host = useHostWindow();
   const panel = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -466,11 +457,19 @@ export function useEvidencePopover(mark: PanelProps["mark"], takeFocus: boolean,
   return { panel, body };
 }
 
-export function EvidencePanel({ cite, panelId, mark, takeFocus, onClose, onPointerEnter, onPointerLeave }: PanelProps): ReactElement | null {
+interface WindowProps {
+  anchor: EvidenceAnchor;
+  /** Draws the head; the id is for the words that name the panel. */
+  head: (headId: string) => ReactNode;
+  children: ReactNode;
+}
+
+/** The panel's frame, the same for a lesson's mark and a note's: its head, and its body in a lane that scrolls. */
+export function EvidenceWindow({ anchor, head, children }: WindowProps): ReactElement {
+  const { panelId, mark, takeFocus, onClose, onPointerEnter, onPointerLeave } = anchor;
   const headId = useId();
-  const host = useHostWindow();
   const { panel, body } = useEvidencePopover(mark, takeFocus, onClose);
-  return createPortal(
+  return (
     <div
       ref={panel}
       id={panelId}
@@ -483,12 +482,20 @@ export function EvidencePanel({ cite, panelId, mark, takeFocus, onClose, onPoint
       onMouseEnter={onPointerEnter}
       onMouseLeave={onPointerLeave}
     >
-      <PanelHead cite={cite} headId={headId} onClose={() => onClose(true)} />
+      {head(headId)}
       <div ref={body} className="evidence-scroll">
-        <EvidenceContent cite={cite} />
+        {children}
       </div>
-    </div>,
-    host.document.body,
+    </div>
+  );
+}
+
+/** What a lesson's mark opens. */
+export function EvidencePanel({ cite, anchor }: { cite: Cite; anchor: EvidenceAnchor }): ReactElement {
+  return (
+    <EvidenceWindow anchor={anchor} head={(headId) => <PanelHead cite={cite} headId={headId} onClose={() => anchor.onClose(true)} />}>
+      <EvidenceContent cite={cite} />
+    </EvidenceWindow>
   );
 }
 

@@ -45,14 +45,17 @@ export function WorkButton({ working, workingLabel, doneLabel = "Done", tick = t
   );
 }
 
-/** A failure: its words on one line (longer words wrap) directly under the button that was pressed, with Try again beside them. A span, so it may stand inside a paragraph. */
-export function WorkError({ children, onRetry }: { children: ReactNode; onRetry?: (() => void) | undefined }): ReactElement {
+/**
+ * A failure: its words on one line (longer words wrap) directly under the button that was pressed, with Try again beside them, or the
+ * `action` that answers this one. A span, so it may stand inside a paragraph.
+ */
+export function WorkError({ children, action = "Try again", onRetry }: { children: ReactNode; action?: string; onRetry?: (() => void) | undefined }): ReactElement {
   return (
     <span className="work-error" role="alert">
       <span>{children}</span>
       {onRetry !== undefined && (
         <button type="button" className="quiet small" onClick={onRetry}>
-          Try again
+          {action}
         </button>
       )}
     </span>

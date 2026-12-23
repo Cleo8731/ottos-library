@@ -54,6 +54,8 @@ Exact figures
 - Write each given value once, as a macro (\def or \pgfmathsetmacro) at the top of the picture, and use it to construct and to label. Let TeX work out the values that follow from the given ones (tkz-euclide's \tkzFindAngle and \tkzCalcLength, or pgfmath). Print with \pgfmathprintnumber each worked-out value the learner should see. Never type a worked-out number by hand.
 - TeX swallows the space after a macro's name. Where a key needs that space, as in tkz-euclide's "two angles = 50 and 35", put each macro in braces: two angles = {\angA} and {\angB}.
 - A graph of a formula or a chart of data is a pgfplots axis.
+- A list of values is one macro, \def\heights{{4,1,7}}, and \pgfmathsetmacro{\h}{\heights[\i]} reads one of them. Add values that are worked out one after another to such a list: \xdef\sums{\sums,\s}, read as {\sums}[\i]. \csname is not allowed in a figure.
+- Give every style of your own a name of two words, such as step arrow or caption text. TikZ has settings named step, cap, pos, in, out, range, shape and many more, and a style with the name of a setting does not work.
 
 Placing labels
 - A label that must sit where a line passes gets the style halo (a white background).

@@ -14,6 +14,7 @@ import { FOLDER_RULE, ownPagesOf, savedPagesOf, type OwnPage } from "../src/core
 import { takeFile } from "../src/core/sources/files.ts";
 import { SourceStore } from "../src/core/sources/store.ts";
 import { factsRule } from "../src/core/librarian/gap-material.ts";
+import { GOALS_RULE } from "../src/core/librarian/concept-rules.ts";
 import { SHARED_RULES, importedPrompt, type ImportedInput } from "../src/core/librarian/imported.ts";
 import { SIFTING_RULES } from "../src/core/librarian/sifting.ts";
 import { plannerPrompt, type PlannerInput } from "../src/core/librarian/planner.ts";
@@ -279,7 +280,7 @@ test("a dropped zip, a dropped folder and a file dropped alone are taken through
     assert.deepEqual(savedPagesOf(store, "bi").map((p) => p.path).slice(-2), ["Extras/Week 1/extra.md", null]);
     assert.deepEqual(ownPagesOf(store, "bi").map((p) => p.path).slice(-2), ["Extras/Week 1/extra.md", null]);
 
-    inbox.clearFinished();
+    inbox.clearFinished("bi");
     assert.deepEqual(inbox.items(), []);
   } finally {
     study.dispose();
@@ -339,9 +340,8 @@ const page = (id: string, path: string | null): OwnPage => ({ id, short: id.toUp
 
 function importedInput(pages: OwnPage[]): ImportedInput {
   return {
-    learner: { aboutMe: "A student.", subjects: [], goals: [] } as unknown as ImportedInput["learner"],
+    learner: { aboutMe: "A student.", toward: "", subjects: [] } as unknown as ImportedInput["learner"],
     subject: { code: "bi", name: "Biology", mode: "course" } as ImportedInput["subject"],
-    goals: [],
     index: [],
     pages,
     size: { min: 1, max: 150 },
@@ -359,7 +359,7 @@ test("the course planner's prompt gives each page's file path and says the folde
   assert.ok(!none.includes(FOLDER_RULE));
   assert.ok(!none.includes("file path"));
   // The planner of a taught course that was given files sees the same.
-  const taught = plannerPrompt({ learner: { aboutMe: "x" }, subject: { code: "cd", name: "Coding", mode: "taught" }, goals: [], index: [], size: { min: 1, max: 150 }, ownPages: [page("yours-01", "Course/Part 1/a.md")] } as unknown as PlannerInput);
+  const taught = plannerPrompt({ learner: { aboutMe: "x" }, subject: { code: "cd", name: "Coding", mode: "taught" }, index: [], size: { min: 1, max: 150 }, ownPages: [page("yours-01", "Course/Part 1/a.md")] } as unknown as PlannerInput);
   assert.match(taught, /file path "Course\/Part 1\/a\.md"/);
   assert.ok(taught.includes(FOLDER_RULE));
 });
@@ -384,19 +384,24 @@ test("a course's first plan is built on its syllabus: the file is listed apart f
   assert.match(later, /The new pages \(read these\):\n- yours-01 [^\n]*\n- yours-02 /);
 
   // A course the app teaches plans such a topic from the web.
-  const taught = plannerPrompt({ learner: { aboutMe: "x" }, subject: { code: "cd", name: "Coding", mode: "taught" }, goals: [], index: [], size: { min: 1, max: 150 }, ownPages: [lecture, syllabus] } as unknown as PlannerInput);
+  const taught = plannerPrompt({ learner: { aboutMe: "x" }, subject: { code: "cd", name: "Coding", mode: "taught" }, index: [], size: { min: 1, max: 150 }, ownPages: [lecture, syllabus] } as unknown as PlannerInput);
   assert.match(taught, /read them before you search the web\):\n- yours-01 "YOURS-01" \(1,200 characters\)\n\n/);
   assert.match(taught, /These files hold facts about the learner's course itself[^\n]*\n- yours-02 /);
   assert.ok(taught.includes(factsRule(true)));
   assert.match(factsRule(true), /is planned from the web, like any other/);
 });
 
-test("a goal on part of a course made from the user's pages does not shrink the course: every idea is planned, at a depth set by the pages", () => {
-  const prompt = importedPrompt({ ...importedInput([page("yours-01", "Finance/Part 4/lecture.pdf")]), goals: [{ name: "Final exam", description: "The final only tests Part 4", dueDate: "2026-12-10" }] });
-  assert.match(prompt, /Their goal:\n1\. Final exam/);
-  assert.match(prompt, /The goals do not limit this course: plan the whole of what the pages teach/);
-  assert.match(SHARED_RULES, /does not make the rest padding and does not shrink the course: plan every idea the pages teach/);
-  assert.match(SHARED_RULES, /Give an idea the same depth whether or not a goal covers it/);
+test("words about part of a course made from the user's pages do not shrink the course: every idea is planned, at a depth their words set", () => {
+  const base = importedInput([page("yours-01", "Finance/Part 4/lecture.pdf")]);
+  const prompt = importedPrompt({ ...base, subject: { ...base.subject, purpose: "The final only tests Part 4, and I want to pass it." } });
+  assert.match(prompt, /What the learner wants from this course, in their own words:\nThe final only tests Part 4, and I want to pass it\./);
+  assert.match(prompt, /These words decide how deep each idea goes and what is stressed\. They leave nothing out: plan the whole of what the pages teach/);
+  assert.match(SHARED_RULES, /do not make the rest padding and do not shrink the course: plan every idea the pages teach/);
+  assert.ok(SHARED_RULES.includes(GOALS_RULE), "how the learner's words set the depths is the same rule in every planner");
+  // A class the learner takes now is a fact beside those words: only there are its homework and exams theirs to do.
+  assert.ok(!prompt.includes("in a class now"));
+  const inClass = importedInput([page("yours-01", "Finance/Part 4/lecture.pdf")]);
+  assert.match(importedPrompt({ ...inClass, subject: { ...inClass.subject, inClass: true } }), /taking this course in a class now, so its homework and exams are work they have to do there/);
   assert.match(SIFTING_RULES, /Padding is a kind of passage, never a matter of scope/);
 });
 
@@ -427,7 +432,7 @@ function biologyCourse(study: ReturnType<typeof tempStudy>, store: SourceStore, 
   for (const s of sections) {
     for (const c of s.concepts) {
       position += 1;
-      db.prepare("INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES ('bi', ?, ?, ?, ?, 'Understand', 'x', ?, 'shell', '2026-11-02T00:00:00Z')").run(c.key, `bi-0${position}`, position, c.title, JSON.stringify(c));
+      db.prepare("INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at) VALUES ('bi', ?, ?, ?, ?, 'Apply', 'x', ?, 'shell', '2026-11-02T00:00:00Z')").run(c.key, `bi-0${position}`, position, c.title, JSON.stringify(c));
     }
   }
   void store;
@@ -452,7 +457,7 @@ test("Describe it gives each concept the paths of the files its passages come fr
     });
 
     const model = fakeQuery(async (ctx) => {
-      await ctx.callTool({ summary: "Your test covers Part 4 of the course.", sections: [], concepts: ["nucleus", "dna"], leftOut: [], notInCourse: [] });
+      await ctx.callTool({ summary: "Your test covers Part 4 of the course.", sections: [], concepts: ["nucleus", "dna"], leftOut: [], onlyExplained: [], notInCourse: [] });
       return [resultOk()];
     });
     const before = (study.db.prepare("SELECT COUNT(*) AS n FROM goal_subjects").get() as { n: number }).n;
@@ -469,7 +474,7 @@ test("Describe it gives each concept the paths of the files its passages come fr
     assert.match(model.seen[0]?.options.systemPrompt?.toString() ?? "", /tick the concepts whose files are in it/);
 
     // Without the saved sources, or for a concept with no file path, the line has no Files part.
-    const plain = scopeReadPrompt({ subject: { code: "bi", name: "Biology" }, sections: [{ title: "S", concepts: [{ key: "k", title: "K", idea: "An idea." }] }], description: "x", file: null });
+    const plain = scopeReadPrompt({ subject: { code: "bi", name: "Biology" }, sections: [{ title: "S", concepts: [{ key: "k", title: "K", idea: "An idea." }] }], explained: [], description: "x", file: null });
     assert.ok(!plain.includes("Files:"));
   } finally {
     study.dispose();

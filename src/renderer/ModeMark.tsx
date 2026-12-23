@@ -1,6 +1,6 @@
 // A page's icon on a soft tile: it names where the user is (beside every page's title) or which mode a row belongs to
 // (Home). Reading Room draws the tile of a mode of study (Learn, Review, Practice, Explore) in the mode's colour and the tile
-// of every other page (Home, the Library, Goals, Theme, Settings) in a quiet grey; Glass Workbench gives the pages
+// of every other page (Home, the Library, Background, Theme, Settings) in a quiet grey; Glass Workbench gives the pages
 // no colour, so the tile is hidden there (theme-reading-room.css shows it). It is decoration: the page's name is always
 // written next to it.
 import type { ReactNode } from "react";

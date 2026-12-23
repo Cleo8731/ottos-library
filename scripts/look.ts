@@ -5,17 +5,21 @@
 //   OTTO_STUDY_DIR="$D/studies/courses" OTTO_BACKUP_DIR="$D/backups/courses" OTTO_NO_CALLS=1 OTTO_ENV_FILE="$D/no-key.env" \
 //     ./node_modules/electron/dist/electron.exe . --remote-debugging-port=9347 "--user-data-dir=$D/userdata/courses"
 //
-//   node scripts/look.ts <out-folder> <name> [--port 9347] [--reload] [--look workbench|reading-room] [--scheme light|dark|system] [--js "<code>"]
+//   node scripts/look.ts <out-folder> <name> [--port 9347] [--reload] [--look workbench|reading-room] [--scheme light|dark|system]
+//                        [--size small|default|large] [--js "<code>"]
 //                        [--check] [--hover "<selector>"] [--clip x,y,w,h] [--zoom 2] [--width 1280] [--height 800] [--jpeg]
 //
 //   --reload  loads the page again first, so the picture shows the code of the last `npm run build`
 //   --look    sets the app's look first (the page is loaded again when the look changes, which also undoes --js of an earlier call)
 //   --scheme  sets light or dark first (Theme's choice: system follows Windows), loading the page again as --look does
+//   --size    sets the app's size first (Theme's choice), loading the page again as --look does. The least room a page ever has is
+//             --size large --width 1000 --height 640: the smallest window at the size Large
 //   --js      runs in the page before the picture: an async body that may use sleep(ms), until(find) and go("Library"), which
 //             presses a place of the side bar; a string it returns is printed
 //   --check   checks the screen against the design rules as a tour step does (design-rules-check.ts): prints each text style
 //             outside the set and each fold inside a fold, in the parts of the page that follow the rules; and, on the whole
-//             screen, each kind of text that is too faint to read on what it is drawn on (text-contrast.ts)
+//             screen, what is too wide for the window, and each kind of text that is too faint to read on what it is drawn on
+//             (text-contrast.ts)
 //   --hover   draws that element as it is under the pointer
 //   --clip    the part of the window to draw, in the page's own pixels; --zoom draws that part larger
 //   --jpeg    saves a JPEG (<name>.jpg), a tenth the size of the PNG, for pictures gathered into one page
@@ -24,12 +28,12 @@
 // is loaded again.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FIND_NESTED_FOLDS, roleOf, styleInWords, type Look } from "./design-rules-check.ts";
+import { FIND_NESTED_FOLDS, FIND_SIDEWAYS, roleOf, styleInWords, type Look } from "./design-rules-check.ts";
 import { MEASURE_TEXT, type TextUse } from "./text-styles.ts";
 import { MEASURE_CONTRAST, type FaintText } from "./text-contrast.ts";
 
 const args = process.argv.slice(2);
-const WITH_VALUE = ["--port", "--look", "--scheme", "--js", "--hover", "--clip", "--zoom", "--width", "--height"];
+const WITH_VALUE = ["--port", "--look", "--scheme", "--size", "--js", "--hover", "--clip", "--zoom", "--width", "--height"];
 
 function flag(name: string): string | undefined {
   const at = args.indexOf(name);
@@ -118,6 +122,12 @@ if (scheme !== undefined && (await run(`return localStorage.getItem("otto.scheme
   await sleep(2500);
 }
 
+const size = flag("--size");
+if (size !== undefined && (await run(`return localStorage.getItem("otto.size") ?? "default";`)) !== size) {
+  await send("Runtime.evaluate", { expression: `localStorage.setItem("otto.size", ${JSON.stringify(size)}); location.reload();` });
+  await sleep(2500);
+}
+
 // The window is drawn at one size whatever its real size is, so two pictures of a screen can be compared. The window goes
 // back to its own size when this script lets go of it.
 const width = Number(flag("--width") ?? 1280);
@@ -138,10 +148,12 @@ if (args.includes("--check")) {
   const shown: Look = (await run(`return document.documentElement.dataset.theme ?? "";`)) === "reading-room" ? "reading-room" : "workbench";
   const uses = (await send<{ result?: { value?: TextUse[] } } | undefined>("Runtime.evaluate", { expression: MEASURE_TEXT, returnByValue: true }))?.result?.value ?? [];
   const folds = (await send<{ result?: { value?: string[] } } | undefined>("Runtime.evaluate", { expression: FIND_NESTED_FOLDS, returnByValue: true }))?.result?.value ?? [];
+  const wide = (await send<{ result?: { value?: string[] } } | undefined>("Runtime.evaluate", { expression: FIND_SIDEWAYS, returnByValue: true }))?.result?.value ?? [];
   const ruled = uses.filter((use) => use.ruled);
   const problems = [
     ...ruled.filter((use) => roleOf(use, shown) === null).map((use) => `a text style outside the set: ${styleInWords(use)} in ${use.where} ("${use.sample}")`),
     ...folds.map((fold) => `a fold inside a fold: ${fold}`),
+    ...wide.map((line) => `too wide for the window: ${line}`),
   ];
   const drawnScheme = await run(`return document.documentElement.dataset.scheme ?? "light";`);
   if (problems.length === 0) console.log(`design rules: nothing wrong (${ruled.length} text styles checked, ${shown}, ${String(drawnScheme)})`);

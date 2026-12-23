@@ -1,4 +1,4 @@
-/* The default provider: three named choices in a row (the look of a goal's kinds, goals.css), each a name with its state
+/* The default provider: three named choices in a row (the choice cards, styles.css), each a name with its state
    after it, and under them the banners for what the user has to do. */
 
 .provider-choice {
@@ -18,7 +18,7 @@
 }
 
 /* The banners stand under the choice they are about. */
-.provider-choice ~ .goal-banners {
+.provider-choice ~ .banners {
   margin: var(--s2) 0 0;
 }
 
@@ -29,17 +29,17 @@
 }
 
 /* A sentence too long for one line wraps beside its button, as Claude's own sign-in banner does (sign-in.css). */
-.provider-asks .goal-banner-question {
+.provider-asks .banner-question {
   flex: 1 1 0;
   min-width: 50%;
 }
 
-.provider-asks .goal-banner-actions {
+.provider-asks .banner-actions {
   flex: none;
 }
 
 /* A command to type, inside a banner's sentence. It is never split over two lines, so it can be read as it is typed. */
-.goal-banner-question code {
+.banner-question code {
   font: 400 var(--fs-1) / var(--lh-ui) var(--mono);
   white-space: nowrap;
 }

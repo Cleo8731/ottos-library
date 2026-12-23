@@ -47,7 +47,6 @@ export function dress(popOut: Window, title: string): () => void {
     root.style.setProperty("--title-bar-h", "0px");
   };
   copyRoot();
-  doc.body.classList.add("pop-out-body");
   const watch = new MutationObserver(copyRoot);
   watch.observe(document.documentElement, { attributes: true });
   return () => {

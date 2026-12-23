@@ -21,7 +21,7 @@ import { ModelMenu } from "../ModelMenu.tsx";
 import { PageMessage } from "../PageMessage.tsx";
 import { NoteWindow, openNoteWindow } from "../practice/NoteWindow.tsx";
 import { usePressed, WorkButton } from "../WorkButton.tsx";
-import { formatDay } from "../goals/format-day.ts";
+import { formatDay } from "../format-day.ts";
 import { questionFigures, withoutFigures } from "../../shared/figures.ts";
 import { FiguresOf } from "../figures/FiguresOf.tsx";
 import { Count } from "./ReviewParts.tsx";

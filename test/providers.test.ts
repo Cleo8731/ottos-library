@@ -47,7 +47,7 @@ test("each of Claude's models has a stand-in on the other providers: the newest 
   assert.deepEqual(on("pdf_reader"), ["claude-sonnet-5-5", "gpt-6.1-terra", "gemini-4-hydrogen"]);
   assert.deepEqual(on("goal_scope"), ["claude-haiku-5-5", "gpt-6.1-terra", "gemini-4-hydrogen"]);
   // The effort and the time limit are the job's own.
-  assert.deepEqual(defaultSetting("course_planner", "gemini"), { model: "gemini-4-neon", effort: "high", timeoutMs: 7_200_000 });
+  assert.deepEqual(defaultSetting("course_planner", "gemini"), { model: "gemini-4-neon", effort: "high", timeoutMs: 10_800_000 });
   assert.deepEqual(defaultSetting("goal_scope", "codex"), { model: "gpt-6.1-terra", effort: "high" });
   // A level the stand-in does not offer becomes the highest one below it.
   const neon = GEMINI_MODELS_KNOWN.find((m) => m.id === "gemini-4-neon");
@@ -66,7 +66,7 @@ test("the default provider moves every job; a job set to one of its models keeps
     setDefaultProvider(study.db, "codex");
     assert.equal(defaultProvider(study.db), "codex");
     // Every job without a choice runs on ChatGPT's model for it.
-    assert.deepEqual(resolveSetting(study.db, "course_planner"), { model: "gpt-6.2-astra", effort: "high", provider: "codex", timeoutMs: 7_200_000 });
+    assert.deepEqual(resolveSetting(study.db, "course_planner"), { model: "gpt-6.2-astra", effort: "high", provider: "codex", timeoutMs: 10_800_000 });
     // A choice of one of ChatGPT's models is kept; a choice of Claude's model moves with the rest.
     assert.equal(resolveSetting(study.db, "teacher").model, "gpt-6-luna");
     assert.equal(resolveSetting(study.db, "note_writer").model, "gpt-6.2-sol");

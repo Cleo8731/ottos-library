@@ -7,7 +7,7 @@
 // saved to disk: when the app starts every fold is closed, except one that `startsOpen` because
 // it holds what the user came to its page for (docs/design-rules.md, section 6).
 //
-// Folds that are peers (the goals on the Goals page) can share a group: opening one closes the others,
+// Folds that are peers (the entries of one list) can share a group: opening one closes the others,
 // so one is open at a time, and the opened one scrolls to the top of the page, where its body has the most room.
 import { ChevronRight } from "lucide-react";
 import { useEffect, useId, useRef, useSyncExternalStore, type ElementType, type ReactNode, type RefObject } from "react";
@@ -70,7 +70,7 @@ export function useFold(id: string): [open: boolean, toggle: () => void] {
 }
 
 /**
- * A fold that may belong to a group, for a screen that draws its own header (a goal, whose name is edited in place and so
+ * A fold that may belong to a group, for a screen that draws its own header (one whose name is edited in place and so
  * cannot sit inside the header's button). `press` opens or closes it as the header's button does; `ref` goes on the fold's
  * outer element, which is what glides to the top.
  */

@@ -24,7 +24,7 @@ import { weakCandidates } from "../src/core/practice/judge.ts";
 import { PageReads, step1Problems, step2Problems, type Step1Context, type Step2Context } from "../src/core/practice/shapes.ts";
 import { filterSectionKey } from "../src/shared/practice-lists.ts";
 import type { ItemSpec, PracticePlanAnswer, Recipe } from "../src/shared/practice.ts";
-import { approvePlan, goodStep1, goodStep2, practiceRig, recipe, startConcept, type PracticeRig } from "./helpers/practice-fixture.ts";
+import { scheduleFor, approvePlan, goodStep1, goodStep2, practiceRig, recipe, startConcept, type PracticeRig } from "./helpers/practice-fixture.ts";
 
 const deps = (r: PracticeRig) => ({ db: r.f.study.db, clock: () => r.f.now.value });
 const today = (r: PracticeRig) => studyDayOf(r.f.now.value);
@@ -289,9 +289,9 @@ test("a skill reused by the planner keeps one history, waiting row and ladder un
       ...deps(r), call: { query: r.model, tempRoot: r.f.study.dir }, onChange: () => {},
       planSection: (subject, section) => r.planner.planSection(subject, section, "missing"),
     });
-    const goal = addGoal(db, { name: "Trail check", description: "", level: "strong", dueDate: addDays(today(r), 10), subjects: ["cd", "tr"], kind: "exam", putFirst: false }, deps(r).clock);
+    const goal = addGoal(db, { name: "Trail check", description: "", level: "strong", dueDate: addDays(today(r), 10), subjects: ["cd", "tr"], kind: "exam" }, deps(r).clock);
     updateGoal(db, goal, { scopes: { cd: { kind: "part", sections: [], ticked: ["two-pointers"], unticked: [] } } }, deps(r).clock);
-    assert.deepEqual(schedules.make(goal, "strong"), { ok: true });
+    assert.deepEqual(await scheduleFor(schedules, db, goal, "strong"), { ok: true });
     await schedules.settle();
     const schedule = schedules.view().schedules[0]!;
     assert.deepEqual(schedule.entryIds, [id]);
@@ -413,8 +413,8 @@ test("two goals use one mastered skill, its strictest scoped target, one item an
     await approvePlan(r);
     const day = today(r);
     const target = () => entryTarget(loadTargetContext(db, day), entryByKey(db, "cd", "two-pointers")!);
-    const near = addGoal(db, { name: "Field walk", dueDate: addDays(day, 5), subjects: ["tr"], description: "", level: "good", kind: "exam", putFirst: false }, clock);
-    const far = addGoal(db, { name: "Trail test", dueDate: addDays(day, 8), subjects: ["cd"], description: "", level: "amazing", kind: "exam", putFirst: false }, clock);
+    const near = addGoal(db, { name: "Field walk", dueDate: addDays(day, 5), subjects: ["tr"], description: "", level: "good", kind: "exam" }, clock);
+    const far = addGoal(db, { name: "Trail test", dueDate: addDays(day, 8), subjects: ["cd"], description: "", level: "amazing", kind: "exam" }, clock);
     assert.equal(target(), 0.95);
     skipConcept(db, "cd-03", 0.95, clock);
     assert.equal(target(), 0.95);

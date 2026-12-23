@@ -172,6 +172,16 @@ test("a button that chose what a page shows asks nothing of it, and brings back 
   assert.equal(scrollOf("lesson/7"), undefined);
 });
 
+test("a button that opens something in the page already shown stays on it: the page shows what was chosen", () => {
+  press("library");
+  inPage("library", "materials:cd");
+  noteGesture();
+  openView("library", "target");
+  reportAt("library", "note:trees");
+  assert.deepEqual(list(), ["home", "library", "library:materials:cd", "[library:note:trees]"]);
+  assert.equal(wantedPlace(), null, "the page is not asked for its first screen");
+});
+
 test("each visit keeps where its boxes were scrolled to, so Back and Forward lead to the same passage of each", () => {
   press("library");
   inPage("library", "note:trees");

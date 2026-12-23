@@ -2,7 +2,7 @@
 // both go by these, so they never disagree.
 //
 // Which day a row shows:
-//   - an exam linked to a goal shows the goal's day, so the timetable and the Goals page never disagree;
+//   - an exam with a practice schedule shows the schedule's day, so the two never disagree;
 //   - a day the user typed always shows;
 //   - a day read from a file shows unless the user said the files are not their own class's for this term;
 //   - a row with a week number and no day shows the day its week starts. The app works that day out from a row of the files that

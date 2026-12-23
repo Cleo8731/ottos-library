@@ -14,6 +14,7 @@ import type { PracticeView, SubjectPracticeView } from "../../shared/practice.ts
 import { courseNeeds, failedNotes, waiting, WRITING_STAGES, type CoursePageKind, type Need } from "../courses/course-needs.ts";
 import { pointAt } from "../banner-target.ts";
 import { CourseRetry } from "../courses/RetryBanner.tsx";
+import { CoursePurpose } from "../courses/CoursePurpose.tsx";
 import { RenameCourse } from "../courses/RenameCourse.tsx";
 import { useFold } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
@@ -24,7 +25,7 @@ import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { REGION_COLOUR_COUNT } from "./graph/colors.ts";
 import type { Chosen, LeftAt } from "./library-state.ts";
 import { isUnwritten, rowId, STATE_WORDS, type Outline as OutlineData, type OutlineNote, type OutlineSection } from "./outline.ts";
-import "../goals/goals.css";
+import "../banners.css";
 
 /** What the courses' side can ask the page for. */
 export interface OutlineActions {
@@ -192,7 +193,7 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
               tools?.subjects.find((t) => t.subject === course.code) ?? null,
               practice?.subjects.find((p) => p.subject === course.code) ?? null,
             );
-            const working = writingNow(course, courses) || (!paused && (course.stage === "planning" || (course.stage !== "ready" && course.more?.stage === "planning")));
+            const working = writingNow(course, courses) || course.materials.sorting || (!paused && (course.stage === "planning" || (course.stage !== "ready" && course.more?.stage === "planning")));
             return (
               <li key={course.code} style={colourOf(course)}>
                 <button type="button" className="lib-course-line" data-course={course.code} data-drop-course={course.code} data-waits={waits?.kind} title={waits?.text} onClick={() => onAt({ kind: "course", code: course.code })}>
@@ -253,8 +254,9 @@ function CourseSide({ course, sections, tools, practice, pause, writing, chosen,
   // Pages added to a confirmed course are read for new concepts; until the course is confirmed they only wait, and its ask says so.
   const more = course.stage === "ready" ? null : (course.more ?? null);
   const working: { text: string; turns: boolean }[] = [];
+  if (course.materials.sorting) working.push({ text: "The app is sorting this course’s files.", turns: true });
   if (course.stage === "queued") working.push({ text: course.note ?? "Waiting to be planned.", turns: false });
-  if (course.stage === "planning") working.push({ text: "The app is planning this course. This takes a few minutes.", turns: !paused });
+  if (course.stage === "planning") working.push({ text: "The app is planning this course. This can take half an hour or more.", turns: !paused });
   if (more?.stage === "queued") working.push({ text: more.note ?? "New concepts for this course are waiting to be planned.", turns: false });
   if (more?.stage === "planning") working.push({ text: "The app is planning new concepts for this course.", turns: !paused });
   // The count after the name is of the notes written, so the rest are said here; the mark turns while the app writes them.
@@ -289,7 +291,7 @@ function CourseSide({ course, sections, tools, practice, pause, writing, chosen,
         {/* Why the app's work is paused is said here only while this course has work that waits for it. */}
         {pause !== null && working.length > 0 && <PauseNotice pause={pause} />}
         {(needs.length > 0 || failed !== null) && (
-          <div className="goal-banners lib-banners">
+          <div className="banners lib-banners">
             {needs.filter((n) => n.kind !== "offer").map(banner)}
             {/* The course's settings name each note that failed, with why and the button that tries it again. */}
             {failed !== null && (
@@ -339,12 +341,12 @@ function TreeScroll({ place, course, children }: { place: string; course?: strin
  */
 function Banner({ text, why, kind, button, retry, onOpen }: { text: string; why: string; kind: Need["kind"]; button: string; retry: React.ReactNode; onOpen: () => void }) {
   return (
-    <section className={`goal-banner course-banner${kind === "offer" ? " is-offer" : kind === "trouble" ? " is-trouble" : ""}`} aria-label={text} title={why === "" ? undefined : why}>
-      <p className="goal-banner-question">
+    <section className={`banner course-banner${kind === "offer" ? " is-offer" : kind === "trouble" ? " is-trouble" : ""}`} aria-label={text} title={why === "" ? undefined : why}>
+      <p className="banner-question">
         {kind === "trouble" && <TriangleAlert {...ICON} size={15} className="banner-mark" />}
         {text}
       </p>
-      <div className="goal-banner-actions">
+      <div className="banner-actions">
         {retry}
         <button type="button" className="quiet" aria-label={`${button}: ${text}`} onClick={onOpen}>
           {button}
@@ -462,11 +464,12 @@ export function NoteButtons({ title, onOpen, onWindow, tabIndex }: { title: stri
 
 /**
  * A course's three dots, at the end of its name's row: its Materials and its Timetable, once it has a plan its settings and
- * Refine the plan, and Rename.
+ * Refine the plan, what the user wants from it, and Rename.
  */
 function CourseMenu({ course, onPage, onCourseSettings }: { course: SubjectCourse; onPage: (code: string, what: CoursePageKind) => void; onCourseSettings: (code: string) => void }) {
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [wants, setWants] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   // The menu closes on a press anywhere outside it and on Escape, as a menu does.
   useEffect(() => {
@@ -535,6 +538,11 @@ function CourseMenu({ course, onPage, onCourseSettings }: { course: SubjectCours
             </li>
           )}
           <li role="none">
+            <button type="button" role="menuitem" onClick={() => pick(() => setWants(true))}>
+              What you want from it
+            </button>
+          </li>
+          <li role="none">
             <button type="button" role="menuitem" onClick={() => pick(() => setRenaming(true))}>
               Rename
             </button>
@@ -542,6 +550,7 @@ function CourseMenu({ course, onPage, onCourseSettings }: { course: SubjectCours
         </ul>
       )}
       {renaming && <RenameCourse course={course} onClose={() => setRenaming(false)} />}
+      {wants && <CoursePurpose course={course} onClose={() => setWants(false)} onRefining={() => onPage(course.code, "plan")} />}
     </span>
   );
 }

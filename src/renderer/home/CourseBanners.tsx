@@ -1,5 +1,5 @@
 // Home's banners for the courses that wait on the user (a plan to confirm, new concepts, checking tools, a failure to act on).
-// Each is one thin line in the goal banners' style: the course's name in bold with a colon, then what waits, with an Open button
+// Each is one thin line in the banners' style: the course's name in bold with a colon, then what waits, with an Open button
 // that shows the page that answers it (the plan's yes page, the checking tools, the Practice plan) in the Library. A banner for
 // something that went wrong (a plan that stopped) is red, with a warning mark before its words, as it is on the course's page.
 // What counts as waiting is `attention` in course-needs.ts. A course that only has an offer gets no banner; the offer waits on
@@ -16,20 +16,20 @@ import type { CoursePageKind } from "../courses/course-needs.ts";
 import { courseBanners, type CourseBanner } from "../courses/course-banners.ts";
 import { ICON } from "../icons.tsx";
 import { loadPractice } from "../practice/usePractice.ts";
-import "../goals/goals.css";
+import "../banners.css";
 
 /** The banners themselves, drawn from a list so a test can draw them without the main process. */
 export function CourseBannerList({ banners, onOpen }: { banners: readonly CourseBanner[]; onOpen: (code: string, page: CoursePageKind) => void }) {
   if (banners.length === 0) return null;
   return (
-    <div className="goal-banners">
+    <div className="banners">
       {banners.map((b) => (
-        <section key={b.code} className={`goal-banner course-banner${b.kind === "trouble" ? " is-trouble" : ""}`} aria-label={`${b.name}: ${b.text}`}>
-          <p className="goal-banner-question">
+        <section key={b.code} className={`banner course-banner${b.kind === "trouble" ? " is-trouble" : ""}`} aria-label={`${b.name}: ${b.text}`}>
+          <p className="banner-question">
             {b.kind === "trouble" && <TriangleAlert {...ICON} size={15} className="banner-mark" />}
             <b className="banner-name">{b.name}:</b> {b.text}
           </p>
-          <div className="goal-banner-actions">
+          <div className="banner-actions">
             {b.retries.length > 0 && <CourseRetry subject={b.code} retries={b.retries} />}
             <button type="button" className="quiet" onClick={() => {
               pointAt(`${b.page}/${b.code}`, b.target, b.target === "notes" ? b.retries[0]?.key : undefined);

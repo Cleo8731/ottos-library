@@ -237,7 +237,7 @@ export function resultView(db: StudyDb, attemptId: number): ResultView | null {
   let detail: string | null = null;
   if (gaveUp) detail = "It counts as not yet. The reference solution is below.";
   else if (regrade !== null) detail = "You contested the verdict and it was changed: this counts as shown here, and the skill's rung was worked out again from it.";
-  else if (ticks !== null) detail = "Your own ticks count for nothing: they only pick the next item. Type your answer or upload a photo or file of your work next time for a verdict that counts.";
+  else if (ticks !== null) detail = "Your own ticks count for nothing: they only pick the next problem. Type your answer or upload a photo or file of your work next time for a verdict that counts.";
   else if (slower) detail = tests !== null ? "Every test passed, but a faster approach exists, so this is not a pass yet." : "The site accepted it, but a faster approach exists, so this is not a pass yet.";
   else if (tests !== null && !tests.allPassed && attempt.countedAs === "miss") detail = `${tests.results.filter((r) => r.passed).length} of ${tests.results.length} tests passed. A test that fails is a "not yet" at once: no model was asked.`;
   else if (reported === "after_solution") detail = "You looked at the solution, so it counts as not yet.";
@@ -245,7 +245,7 @@ export function resultView(db: StudyDb, attemptId: number): ResultView | null {
   else if (keyMatched === false && judge === null) detail = "Your answer does not match the answer key, so it counts as not yet.";
   else if (keyMatched === false && judge?.wentWrong !== undefined) detail = "Your final answer does not match the answer key, so it counts as not yet. The judge read your work to find where it went wrong.";
   else if (keyMatched === false) detail = "Your answer does not match the answer key, so it counts as not yet, and the judge was not asked.";
-  else if (attempt.countedAs === "nothing") detail = attempt.verdict === "Counted for nothing" ? "The judge could not read your work, and you chose to count nothing. The next item follows." : "A site with no check, and no work to read: nothing counts, and the next item follows.";
+  else if (attempt.countedAs === "nothing") detail = attempt.verdict === "Counted for nothing" ? "The judge could not read your work, and you chose to count nothing. The next problem follows." : "A site with no check, and no work to read: nothing counts, and the next problem follows.";
   else if (attempt.countedAs === "study") detail = "A pass after reading the note counts as study, not as a pass. The skill stays on its rung.";
   else if (attempt.countedAs === "assisted" && attempt.phase === "mastered") detail = "A pass after hints. It keeps the skill, but it is not a clean pass.";
   else if (attempt.countedAs === "pass" && judge === null && reported === "site_pass") detail = "The site's verdict counts alone: the approach was not checked.";

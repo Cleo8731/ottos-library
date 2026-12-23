@@ -150,12 +150,12 @@ export function noteGesture(): void {
 /**
  * Opens a page of the side bar. A press on its entry (`return`) brings the page back to its last screen, which the page is asked to
  * show, with its boxes scrolled as they were then. A button that chose what the page shows (`target`) asks nothing of it: the page
- * shows that thing, at its top. A press on the entry of the page already shown leads to that page's own first screen, since that is
- * the one place the entry can still lead to.
+ * shows that thing, at its top. So a button that chose something in the page already shown needs nothing more. A press on the entry of
+ * the page already shown leads to that page's own first screen, since that is the one place the entry can still lead to.
  */
 export function openView(view: View, how: Opening): void {
   const now = here();
-  if (view === now.view && now.at === "") return;
+  if (view === now.view && (now.at === "" || how === "target")) return;
   if (view !== now.view && askToLeave(() => showView(view, how))) return;
   showView(view, how);
 }

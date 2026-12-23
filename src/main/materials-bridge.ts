@@ -7,6 +7,7 @@ import type { PlanUsage } from "../core/calls/plan-usage.ts";
 import type { StudyDb } from "../core/db.ts";
 import { Materials, type MaterialsRoutes } from "../core/materials/materials.ts";
 import { citingCounts, materialsView } from "../core/materials/view.ts";
+import type { Librarian } from "../core/librarian/librarian.ts";
 import type { NoteStore } from "../core/notes/store.ts";
 import type { Inbox } from "../core/sources/inbox.ts";
 import type { SourceStore } from "../core/sources/store.ts";
@@ -26,6 +27,8 @@ export interface MaterialsBridgeOptions {
   partOf: (practiceRow: number) => { at: number; of: number } | null;
   /** Picks a file for the course's next refine, or takes it off again (the Librarian). */
   setRefinePick: (subject: string, sourceId: string, picked: boolean) => void;
+  /** What extra reading adds to written notes is the Librarian's work. */
+  additions: Pick<Librarian, "strikeAddition" | "addAgain" | "additionsSeen">;
 }
 
 export interface MaterialsBridge {
@@ -103,6 +106,11 @@ export function registerMaterialsBridge(options: MaterialsBridgeOptions): Materi
     if (!isSubject(subject) || !isSourceId(sourceId) || sources.record(sourceId)?.subjects.includes(subject) !== true) return;
     const path = sources.originalPath(sourceId);
     if (path !== null) shell.showItemInFolder(path);
+  });
+  handlePress(CH.strikeAddition, (_e, subject: unknown, id: unknown) => (isSubject(subject) && isId(id) ? options.additions.strikeAddition(subject, id) : NOT_READ));
+  handlePress(CH.addAgain, (_e, subject: unknown, id: unknown) => (isSubject(subject) && isId(id) ? options.additions.addAgain(subject, id) : NOT_READ));
+  ipcMain.handle(CH.additionsSeen, (_e, subject: unknown): void => {
+    if (isSubject(subject)) options.additions.additionsSeen(subject);
   });
   handlePress(CH.setRefinePick, (_e, subject: unknown, sourceId: unknown, picked: unknown): void => {
     if (isSubject(subject) && isSourceId(sourceId) && typeof picked === "boolean") options.setRefinePick(subject, sourceId, picked);

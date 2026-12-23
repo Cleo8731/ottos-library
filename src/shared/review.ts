@@ -119,10 +119,12 @@ export interface ReviewWriterInput {
   assessment?: PastAssessment;
   /** Set when the user reported the key of the concept's last question as wrong and this question replaces it. */
   keyMistake?: KeyMistake;
-  /** About me, in the user's words; empty when not written. */
+  /** What the user knows already and how they like things explained, in their words; empty when not written. */
   aboutMe: string;
-  /** The goals, numbered in the user's order, each with its date if it has one; empty when none. */
+  /** What the user wants from the question's courses, one line for each; empty when they wrote nothing. */
   goal: string;
+  /** What the user is working toward beyond the courses. */
+  toward?: string | undefined;
 }
 
 /** A question as the writer made it and code built it: stored and shown as it is. */
@@ -220,8 +222,8 @@ export const priorityLabel = (priority: Priority, show: boolean): string => with
 export const SKIP_STEP = 0.03;
 export const TARGET_FLOOR = 0.7;
 
-/** The three parts of a day's quiz, in the order they are served (RD-16, RD-22). */
-export type PlanPart = "put_first" | "rest" | "very_low";
+/** The two parts of a day's quiz, in the order they are served (RD-16, RD-22). */
+export type PlanPart = "rest" | "very_low";
 
 /**
  * Why a due concept was cut from the day's quiz before packing, counted with its reason: it was answered or
@@ -276,9 +278,6 @@ export interface DayPlan {
   trace: PlanCandidate[];
   /** How many due concepts were cut before packing, by reason (RD-20). */
   cuts: Record<CutReason, number>;
-  /** The minutes the put-first part needs, and whether they alone pass the day's limit (recorded for the trace only). */
-  putFirstMinutes: number;
-  putFirstOverLimit: boolean;
   /** The fingerprint of each planned note when the plan was made, so a rewritten note makes a new plan (RD-17). */
   noteHashes: Record<string, string>;
 }

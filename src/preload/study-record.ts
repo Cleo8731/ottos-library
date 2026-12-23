@@ -11,5 +11,7 @@ export function studyRecordApi(ipc: IpcRenderer): StudyRecordApi {
     replaceStudyRecord: () => ipc.invoke(CH.replaceStudyRecord),
     cancelStudyRecordImport: () => ipc.invoke(CH.cancelStudyRecordImport),
     resetStudyRecord: () => ipc.invoke(CH.resetStudyRecord),
+    listStudyRecordBackups: () => ipc.invoke(CH.listStudyRecordBackups),
+    restoreStudyRecordBackup: (name) => ipc.invoke(CH.restoreStudyRecordBackup, name),
   };
 }

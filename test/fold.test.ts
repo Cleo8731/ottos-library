@@ -103,8 +103,8 @@ test("a course's page keeps the name of what it is while its plan waits, runs, f
   assert.match(failed, title);
   assert.match(failed, /<div class="failed" data-destination="plan-failure"[^>]*><p><b>Planning stopped<\/b><\/p><p>The model could not be reached\.<\/p>.*Plan again/);
   const later = (more: Record<string, unknown>) => draw("more", { stage: "done", more: { ...plan(), pages: ["Week 5", "Week 6"], text: "", note: null, ...more } });
-  assert.match(later({ stage: "planning" }), /<h1>New concepts: <span[^>]*>Botany<\/span><\/h1>.*class="spinner".*reading &quot;Week 5&quot; and &quot;Week 6&quot; for concepts/);
-  assert.match(later({ stage: "planning", pages: ["a", "b", "c", "d"] }), /reading your 4 new pages for concepts/, "many pages are a number, not a paragraph of names");
+  assert.match(later({ stage: "planning" }), /<h1>New concepts: <span[^>]*>Botany<\/span><\/h1>.*class="spinner".*reading &quot;Week 5&quot; and &quot;Week 6&quot; for what the course does not have/);
+  assert.match(later({ stage: "planning", pages: ["a", "b", "c", "d"] }), /reading your 4 new pages for what the course does not have/, "many pages are a number, not a paragraph of names");
   assert.match(later({ stage: "failed" }), /<b>&quot;Week 5&quot; and &quot;Week 6&quot; could not be planned<\/b>.*Leave them as sources/);
   assert.match(later({ stage: "queued" }), /<p class="working">Waiting to be planned\.<\/p>/);
   const refine = draw("refine", { stage: "done", refine: { stage: "idle", note: null, blocked: null, addsOnly: true, files: [] } });
@@ -115,7 +115,7 @@ test("a course's page keeps the name of what it is while its plan waits, runs, f
 test("Plan again on a plan that waits for the yes asks first and names what is lost", async () => {
   const { PlanAgainQuestion } = await r.load<{ PlanAgainQuestion: ComponentType<Record<string, unknown>> }>("src/renderer/courses/PlanAgainQuestion.tsx");
   const ask = r.html(createElement(PlanAgainQuestion, { title: "Plan this course again?", children: "This plan is lost.", onCancel: () => undefined, onPlanAgain: () => undefined }));
-  assert.match(ask, /Plan this course again\?.*This plan is lost\. A new plan takes a few minutes\..*>Cancel<.*class="primary">Plan again</);
+  assert.match(ask, /Plan this course again\?.*This plan is lost\. A new plan can take half an hour or more\..*>Cancel<.*class="primary">Plan again</);
   assert.doesNotMatch(html(), /your changes to it are lost/, "the question waits for the press");
 });
 

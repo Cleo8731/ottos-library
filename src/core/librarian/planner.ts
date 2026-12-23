@@ -2,7 +2,7 @@
 // author, using tables of contents and syllabi it finds on the web, saves the trusted
 // pages the notes will be written from, and returns the plan. Code checks the plan
 // inside the same call (plan.ts), so a bad plan goes back to the planner once.
-import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
+import { mapAnswer, runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import type { LearnerContext, LearnerSubject } from "../learner.ts";
 import { sortingLines } from "../materials/sort.ts";
 import type { MaterialRole } from "../../shared/materials.ts";
@@ -12,13 +12,13 @@ import type { PageDeps } from "../sources/page.ts";
 import { folderLines, pictureLines, splitFacts, type OwnPage } from "../sources/own-pages.ts";
 import type { SourceStore } from "../sources/store.ts";
 import type { CoursePlan } from "../../shared/courses.ts";
-import { factsLines, factsRule, roleLines } from "./gap-material.ts";
+import { factsLines, factsRule, gapChecks, roleLines } from "./gap-material.ts";
 import type { AppTool } from "../calls/app-tools.ts";
-import { MAX_CONCEPTS, libraryChecks, planShape, withoutLostPassages, type LibraryIndexEntry, type PlanCheckContext } from "./plan.ts";
-import { CONCEPT_RULES, planCheckRule } from "./concept-rules.ts";
+import { MAX_CONCEPTS, libraryChecks, planShape, taughtPlanOf, withoutLostPassages, type LibraryIndexEntry, type PlanCheckContext } from "./plan.ts";
+import { CONCEPT_RULES, GOALS_RULE, planCheckRule } from "./concept-rules.ts";
 import { MOVES_RULES, libraryLines } from "./library-index.ts";
 import { repairedPlan, settle, type PlanCallResult } from "./repair.ts";
-import { SIFTING_RULES, goalLines, type PromptGoal } from "./sifting.ts";
+import { SIFTING_RULES, wantsLines } from "./sifting.ts";
 
 /** The fewest and most concepts a plan may have (not counting recommended additions). */
 export interface PlanSize {
@@ -50,8 +50,6 @@ export type { LibraryIndexEntry };
 export interface PlannerInput {
   learner: LearnerContext;
   subject: LearnerSubject;
-  /** All the learner's goals, in their order, each marked when the user tied it to this subject (`goalsForCourse`). */
-  goals: PromptGoal[];
   index: LibraryIndexEntry[];
   /** The courses' chapters and sections, with their notes (`libraryLayout`); empty or absent while no course has a plan. */
   layout?: string;
@@ -73,7 +71,7 @@ export interface PlannerDeps {
 }
 
 /** The rule for the planner's "Studied before" marks on sections (M27), for every planner. */
-export const STUDIED_RULE = `Studied before. Mark each section the learner has already studied, judged from their own words: what they say about themselves, and their goals' names and descriptions. For example, a goal that says the final exam tests only the last part of a course means the learner studied the earlier parts for the earlier exams. A marked section gets one sentence to the learner, as "you", saying why; every other section gets null, and so does every section when nothing they said shows it. A marked section is still planned in full, at the same depths, and its notes are written: its ideas start as known instead of with a lesson, Review asks about them later, and Practice starts them partway up. The learner can change each mark. Where the material comes in parts (Part 1, Part 2, or the topics of one exam), keep each part's ideas in sections of their own, so a mark can name a part.`;
+export const STUDIED_RULE = `Studied before. Mark each section the learner has already studied, judged from their own words: what they want from this course and what they say about themselves. For example, words that say the final exam tests only the last part of a course means the learner studied the earlier parts for the earlier exams. A marked section gets one sentence to the learner, as "you", saying why; every other section gets null, and so does every section when nothing they said shows it. A marked section is still planned in full, at the same depths, and its notes are written: its ideas start as known instead of with a lesson, Review asks about them later, and Practice starts them partway up. The learner can change each mark. Where the material comes in parts (Part 1, Part 2, or the topics of one exam), keep each part's ideas in sections of their own, so a mark can name a part.`;
 
 /**
  * What a section and a chapter are for, for every planner. It gives purposes only: no number, no size and no rule to follow a
@@ -94,15 +92,16 @@ How you work:
 How you plan:
 - Notes are small: one idea each, linked by prerequisites. A big topic is several notes, not one. A concept is something the learner can be asked a question about.
 - List sections in teaching order, and concepts in teaching order inside them. Prerequisites never form a loop.
-- Suggest a depth for each concept and say why, from the goals and what the learner already knows: Recognize (say what it is, tell it from look-alikes), Understand (explain how and why), Apply (use it on unseen problems). Use Apply for what the goals use directly, Understand for what supports it, and Recognize for side topics.
+- Suggest a depth for each concept and say why, from the goals and what the learner already knows, as the rules on goals below say.
 - The learner reads the summary and each depth reason on the page where they say yes, so write them to the learner in plain words, as "you" ("You already read French daily, so..."), not as "the learner".
 - Where an earlier concept should deliberately set up a detail, example or notation that a later concept needs, list it as a forward link, in the words both notes will use.
 - Plan the whole course the learner asked for, as a full course on it teaches it. There is no fixed number of concepts.
-- What the course is comes from its name and from what the learner says they want it to hold, in their own words about themselves and in their goals (first the goals marked for this course when some are): its purpose, the field it leans toward, its level (high-school, first-year university, graduate), and topics they name to include or to leave out. Follow those words: they choose which ideas belong and which examples and uses are taught, and they may bring in an idea a standard course leaves out.
+- What the course is comes from its name and from what the learner says they want it to hold, in what they wrote that they want from this course and about themselves: its purpose, the field it leans toward, its level (high-school, first-year university, graduate), and topics they name to include or to leave out. Follow those words: they choose which ideas belong and which examples and uses are taught, and they may bring in an idea a standard course leaves out.
 - Two things never take an idea out. A date: a course too long for its date is still planned whole, and the app shows the learner the pace the date asks for. How well or how fast the learner wants to know it ("mastery", "proficient", "a strong grasp", "quickly"): that sets depth, never which ideas the course holds.
 - Never narrow the course on a guess. Leave an idea out only when the learner's own words about what they want to learn say so. When you cannot tell whether their words are about what to cover or about how well to know it, keep the idea: the learner drops what they do not want on the page where they say yes.
 - An idea the learner already knows is still planned; the "Studied before" marks below say what they know.
-- Serve the learner's goals, first the ones marked for this course when some are: they set each concept's depth and what is stressed, and where goals compete, the first goal wins.
+
+${GOALS_RULE}
 
 ${CONCEPT_RULES}
 
@@ -118,7 +117,7 @@ ${planCheckRule({ files: true, web: true })}`;
 export const PATTERN_RULE = `Patterns. Many subjects have repeatable patterns: problem-solving patterns, design patterns, proof techniques, and the like. Where this subject has them, give each pattern a concept of kind "pattern" with its key insight: the one thing the learner must notice to see that the pattern applies and why it works, in a sentence or two. Put the ideas a pattern needs before it, as concepts of kind "idea". Do not invent patterns for a subject that has none. A named practice problem or case study is not a concept: plan the ideas it uses.`;
 
 export function plannerPrompt(input: PlannerInput): string {
-  const { learner, subject, goals, index, size } = input;
+  const { learner, subject, index, size } = input;
   const tiny = size.max < MAX_CONCEPTS;
   const own = input.ownPages !== undefined && input.ownPages.length > 0;
   const lines: string[] = [];
@@ -127,14 +126,14 @@ export function plannerPrompt(input: PlannerInput): string {
   lines.push("The learner, in their own words (About me):");
   lines.push(learner.aboutMe.trim() === "" ? "(They wrote nothing; assume an adult who is new to this subject.)" : learner.aboutMe.trim());
   lines.push("");
-  lines.push(...goalLines(goals, studyDayOf(new Date())));
-  lines.push("The goals are the learner's own: plan this subject for what they want from it, not for a fixed purpose you assume.");
+  lines.push(...wantsLines(subject));
+  lines.push("Plan this course for what they want from it, not for a fixed purpose you assume.");
   lines.push("");
   if (tiny) {
     lines.push(`THIS IS A SMALL TEST RUN. Plan between ${size.min} and ${size.max} concepts only, with only the references and saved pages those need (one or two pages is enough). Keep the plan short but complete in every field.`);
   } else {
     lines.push(
-      "Size: there is no fixed number of concepts. Plan every idea the course the learner described needs, whatever the goals' dates and however well or fast the learner wants to know it. Their words about what to cover (a purpose, a field, a level, topics to include or leave out) shape the course; nothing else leaves an idea out. The learner sees the whole plan on the page where they say yes and drops what they do not want. State the number in the summary.",
+      "Size: there is no fixed number of concepts. Plan every idea the course the learner described needs, whatever dates they name and however well or fast the learner wants to know it. Their words about what to cover (a purpose, a field, a level, topics to include or leave out) shape the course; nothing else leaves an idea out. The learner sees the whole plan on the page where they say yes and drops what they do not want. State the number in the summary.",
     );
   }
   lines.push("", PATTERN_RULE, "");
@@ -157,12 +156,13 @@ export function plannerPrompt(input: PlannerInput): string {
 }
 
 /** The subject's rules for the plan's checks. */
-export function checkContext(input: Pick<PlannerInput, "subject" | "index" | "size">, sources: SourceStore): PlanCheckContext {
+export function checkContext(input: Pick<PlannerInput, "subject" | "index" | "size" | "ownPages">, sources: SourceStore): PlanCheckContext {
   return {
     subject: input.subject.code,
     ...libraryChecks(input.index, input.subject.code),
     sources,
     size: input.size,
+    ...gapChecks(input.ownPages ?? []),
   };
 }
 
@@ -180,7 +180,7 @@ export async function runPlanner(deps: PlannerDeps, input: PlannerInput): Promis
     webSearch: true,
     tools: [...sourceTools({ store: deps.sources, subject: input.subject.code, db: deps.call.db, reader: "planner", ...(deps.page === undefined ? {} : { page: deps.page }) }), ...(deps.readNote === undefined ? [] : [deps.readNote])],
   });
-  const settled = settle(result as CallResult<CoursePlan>, (answer) => {
+  const settled = settle(mapAnswer(result, taughtPlanOf), (answer) => {
     const fixed = repairedPlan(answer, ctx);
     return fixed === null ? null : { answer: fixed.plan, repairs: fixed.repairs };
   });

@@ -66,7 +66,7 @@ export function StudiedEnd({ run }: { run: NoteRunView }): ReactElement {
   const words = shared ? `Mark this concept as studied for ${course.name}?` : "Mark this concept as studied?";
   return (
     <div className="reader-study-end">
-      <section className="goal-banner reader-study-choice" aria-label="Studied before">
+      <section className="banner reader-study-choice" aria-label="Studied before">
         <label ref={choice}>
           <TickBox checked={studied} label={words} onChange={(checked) => saveTick(course.code, note.key, checked, `${note.title} in ${course.name}`, "end")} />
           <span>{words}</span>

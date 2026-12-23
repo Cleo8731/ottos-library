@@ -1,14 +1,22 @@
-// Practice schedules (M29.7): one for a goal with a date, made on the Practice page. Making one goes in two steps. First the goal's
-// sections that have no Practice ladders yet are planned by the Practice planner (the scheduler needs each ladder's rungs); then the
-// practice scheduler (schedule-call.ts) orders the goal's entries and sets the rung each should reach at each level. The days are not
-// stored: they are fitted by code (schedule-fit.ts) each time the page asks, from where the user stands now, so a new study day is
-// planned again from what they did. Today's list is kept as it was first shown, so it does not shift under the user during the day.
+// Practice schedules (M29.7): how the user prepares for an exam, for interviews, or for another day to know something by. Making one goes in
+// two parts, as a course does (the user, 2026-12-23), because the wrong skills would spoil the whole schedule:
 //
-// The level is the goal's own (Good, Strong, Amazing): picking one here changes the goal's level, as the Goals page would. The minutes a
-// day follow the level's recommendation (the fewest minutes that fit everything before the date) until the user sets their own.
+//   1. What it covers. The description is read into ticks on the skills of its courses (schedule-covers.ts), and the user looks them over.
+//      A schedule of a course whose plan is not confirmed yet waits for that first.
+//   2. The plan. The sections that have no Practice ladders yet are planned by the Practice planner (the scheduler needs each ladder's
+//      rungs); then the practice scheduler (schedule-call.ts) orders the skills and big problems and sets the rung each should reach at each
+//      level. It is not told the day, so the day never decides what is practised or how far.
 //
-// Each schedule has a colour (picked at random when it is made, changed on its page). Once the goal's day comes, no study days are
-// left: the schedule leaves the Practice page by itself and is listed in the archive, with how far it got.
+// The days are not stored: they are fitted by code (schedule-fit.ts) each time the page asks, from where the user stands now, so a new study
+// day is planned again from what they did. Today's list is kept as it was first shown, so it does not shift under the user during the day.
+// A schedule with no day has an order and a next skill, and no days or minutes.
+//
+// What a schedule is for, its day, its level and its ticks are kept as a row of the table goals, which Review reads too: until the day it
+// aims for the level (Good, Strong, Amazing) in what the schedule covers. The minutes a day follow the level's recommendation (the fewest
+// minutes that fit everything before the day) until the user sets their own.
+//
+// Each schedule has a colour (picked at random when it is made, changed on its page). Once its day comes, or the user ends it, the schedule
+// leaves the Practice page and is listed in the archive, with how far it got.
 import type { CallDeps } from "../calls/call.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
@@ -18,24 +26,34 @@ import { classCourses, learnerContext } from "../learner.ts";
 import { classPace } from "../librarian/in-class.ts";
 import { isDeeper } from "../librarian/lenses.ts";
 import { studiedConceptKeys, studiedSectionTitles } from "../librarian/studied.ts";
+import { skillSections } from "../librarian/sections.ts";
 import { conceptRows } from "../librarian/state.ts";
 import { dayNumber } from "../review/days.ts";
-import { goalCovers, readGoals, type GoalSetting } from "../review/inputs.ts";
-import { updateGoal } from "../review/goals.ts";
+import { goalCovers, readGoals, readSubjects, type GoalSetting } from "../review/inputs.ts";
+import { addGoal, bringBackGoal, finishGoal, GoalsRefused, passedSchedules, removeGoal, updateGoal } from "../review/goals.ts";
+import type { SourceStore } from "../sources/store.ts";
 import { studyDayOf } from "../study-day.ts";
 import { deepestTaught, skillOpenDay, startsOf } from "../teach/taught.ts";
 import { LESSON_MINUTES, type Depth } from "../../shared/courses.ts";
-import { KIND_PRESETS } from "../../shared/goals.ts";
+import { ALL_OF_IT, coveredKeysOf, scopeProblem, type SubjectScope } from "../../shared/goal-scope.ts";
+import { isGoalKind, KIND_PRESETS } from "../../shared/goals.ts";
 import {
   SCHEDULE_COLORS,
   SCHEDULE_MINUTES_MAX,
   SCHEDULE_MINUTES_MIN,
   type ArchivedSchedule,
+  type CoversRead,
   type PracticeScheduleView,
+  type PassedSchedule,
   type PracticeSchedulesView,
+  type ScheduleCourse,
+  type ScheduleCourseChoice,
+  type ScheduleFields,
+  type ScheduleMade,
   type ScheduleNext,
   type ScheduleColor,
   type ScheduleResult,
+  type ScheduleSheet,
   type ScheduleState,
   type ScheduleTopic,
   type ScheduleWait,
@@ -48,12 +66,15 @@ import { attemptsOf } from "./items.ts";
 import { syncTargets } from "./rules.ts";
 import { topRung } from "./ladder.ts";
 import { whereText, siteNames } from "./lists.ts";
+import { fakeCovers, hasWords, planned, readCovers, saveCovers, type CoversDeps } from "./schedule-covers.ts";
 import { fakeScheduleAnswer, runScheduleCall, type ScheduleAnswer, type SchedulerEntry, type SchedulerInput } from "./schedule-call.ts";
 import { fewestMinutes, fitDays, minutesDone, studyDaysBefore, unitsOf, wontFitLines, type FitEntry } from "./schedule-fit.ts";
 import { allEntries, courseNames, reached, rungsOf, sectionRun, workByKey, type EntryRow, type PracticeWork } from "./store.ts";
 
 /** The work of a schedule, as its failures name it. */
 const PLANNING = "Planning this schedule";
+const READING = "Reading what it covers";
+const GONE = "That schedule is not there any more.";
 
 /**
  * The minutes a lesson is counted at when the plan has no estimate for it (a concept that needed no lesson when the plan was made, such
@@ -67,6 +88,8 @@ export interface SchedulesDeps {
   /** The model-call settings; tests pass a fake `query`. The database and clock are set here. */
   call?: Omit<CallDeps, "db" | "clock" | "usage">;
   usage?: PlanUsage;
+  /** The saved files: a topic sheet's text, and the folders a course's files came in, which the user's words may name. */
+  sources?: SourceStore;
   /** Plans a section's missing ladders now: the Practice planner's "Plan it now". */
   planSection: (subject: string, section: string) => void;
   onChange: () => void;
@@ -90,6 +113,8 @@ interface ScheduleRow {
   minutes: number | null;
   shown: boolean;
   color: ScheduleColor;
+  read: CoversRead | null;
+  sheet: ScheduleSheet | null;
 }
 
 interface RawRow {
@@ -101,6 +126,8 @@ interface RawRow {
   minutes: number | null;
   shown: number;
   color: string;
+  covers_read: string | null;
+  sheet: string | null;
 }
 
 const rowOf = (r: RawRow): ScheduleRow => ({
@@ -112,10 +139,14 @@ const rowOf = (r: RawRow): ScheduleRow => ({
   minutes: r.minutes,
   shown: r.shown === 1,
   color: (SCHEDULE_COLORS as readonly string[]).includes(r.color) ? (r.color as ScheduleColor) : "blue",
+  read: r.covers_read === null ? null : (JSON.parse(r.covers_read) as CoversRead),
+  sheet: r.sheet === null ? null : (JSON.parse(r.sheet) as ScheduleSheet),
 });
 
-/** A schedule whose goal's day has come (or that lost its date): it has no study days left, so it belongs in the archive. */
-const ended = (goal: GoalSetting, today: string): boolean => goal.dueDate === null || goal.dueDate <= today;
+const NOTHING_READ: CoversRead = { summaries: [], notInCourse: [], onlyExplained: [], problem: null };
+
+/** A schedule whose day has come, or that the user ended: it belongs in the archive. */
+const ended = (goal: GoalSetting, today: string): boolean => goal.done || (goal.dueDate !== null && goal.dueDate <= today);
 
 const courseKey = (subject: string, key: string): string => `${subject}\u0000${key}`;
 
@@ -191,6 +222,12 @@ function recommendations(entries: readonly PlannedEntry[], dayCount: number): Pi
   return { recommended, unreachable };
 }
 
+/** A topic as what comes next: its lesson, or its skill to climb up to `rung`. */
+const nextOf = (t: ScheduleTopic, rung: number): ScheduleNext =>
+  t.kind === "lesson"
+    ? { kind: "lesson", entryId: t.entryId, noteId: t.noteId as string, title: t.title, subject: t.lessonSubject! }
+    : { kind: "practice", entryId: t.entryId, title: t.title, targetRung: rung };
+
 export class PracticeSchedules {
   private readonly clock: Clock;
   private stopped = false;
@@ -198,6 +235,8 @@ export class PracticeSchedules {
   /** Goals whose sections are being asked for now: the planner's change message must not start the call before every section was asked. */
   private readonly asking = new Set<number>();
   private readonly pending = new Set<Promise<void>>();
+  /** Schedules whose words or courses changed while a call of theirs ran: what they cover is read once that call has ended. */
+  private readonly after = new Set<number>();
 
   private readonly o: SchedulesDeps;
 
@@ -241,11 +280,6 @@ export class PracticeSchedules {
     });
   }
 
-  /** How many sections of the goal's entries have an entry with no ladder: the sections a schedule for it plans first. */
-  private sectionsToPlan(goal: GoalSetting): number {
-    return new Set(this.entriesOf(goal).flatMap((e) => (e.subject === null || e.section === null || rungsOf(this.o.db, e.id).length >= (e.target ?? 1) ? [] : [courseKey(e.subject, e.section)]))).size;
-  }
-
   /** The entries and the sizes of their ladders, to tell when a plan no longer matches the goal. */
   private entriesKey(entries: readonly EntryRow[]): string {
     return entries
@@ -271,41 +305,216 @@ export class PracticeSchedules {
 
   // ---- What the window asks ---------------------------------------------------------------------------------
 
-  /** Makes a goal's schedule at a level, which becomes the goal's level, and shows it. */
-  make(goalId: number, level: GoalLevel): ScheduleResult {
-    const goal = this.goal(goalId);
+  /** What is wrong with what the user says of a schedule, in plain words; null when it can be saved. The day is checked only when it changed. */
+  private fieldsProblem(fields: ScheduleFields, current: GoalSetting | null): string | null {
+    if (!isGoalKind(fields.kind)) return "Choose Exam, Interview or Other.";
+    if (!(GOAL_LEVELS as readonly unknown[]).includes(fields.level)) return "Choose how well prepared you want to be.";
+    if (fields.subjects.length === 0) return "Choose at least one course.";
     const today = studyDayOf(this.clock());
-    if (goal === null || goal.done) return { ok: false, reason: "That goal is not there any more." };
-    if (goal.dueDate === null) return { ok: false, reason: `"${goal.name}" has no date, so there are no days to plan. Give it a date on the Goals page first.` };
-    if (goal.dueDate <= today) return { ok: false, reason: `"${goal.name}" is today or has passed, so there are no days left to plan.` };
-    if (this.row(goalId) !== null) return { ok: false, reason: `"${goal.name}" already has a schedule.` };
-    if (!(GOAL_LEVELS as readonly unknown[]).includes(level)) return { ok: false, reason: "Choose how well prepared you want to be." };
-    if (this.entriesOf(goal).length === 0)
-      return { ok: false, reason: `"${goal.name}" covers no skills that Practice has. Set up Practice for its course first, in the Library.` };
-    if (goal.level !== level) updateGoal(this.o.db, goalId, { level }, this.clock);
-    const color = this.newColor(today);
-    this.o.db.prepare("UPDATE practice_schedules SET shown = 0").run();
-    this.o.db.prepare("INSERT INTO practice_schedules (goal_id, state, shown, made_at, color) VALUES (?, 'ladders', 1, ?, ?)").run(goalId, timestamp(this.clock()), color);
-    logEvent(this.o.db, "schedule_made", { goalId, level, color }, this.clock);
-    this.startPlanning(goalId);
+    if (fields.dueDate !== null && fields.dueDate !== (current?.dueDate ?? null) && fields.dueDate <= today) return "That day is today or has passed, so there are no days left to plan. Pick a later one.";
+    const without = readSubjects(this.o.db).find((s) => fields.subjects.includes(s.code) && this.blocked(s.code) !== null);
+    return without === undefined ? null : `${without.name}: ${this.blocked(without.code)}`;
+  }
+
+  /** Why no schedule can be made for a course; null when one can. A course whose plan is not confirmed can have one, which waits. */
+  private blocked(subject: string): string | null {
+    return planned(this.o.db, subject) && skillSections(this.o.db, subject).sections.length === 0 ? "No idea of this course is at Apply, so it has no skill to practise." : null;
+  }
+
+  /** Makes a schedule from what the user says of it, and starts its first part: what it covers. */
+  make(fields: ScheduleFields, scopes?: Record<string, SubjectScope>): ScheduleMade {
+    const problem = this.fieldsProblem(fields, null);
+    if (problem !== null) return { ok: false, reason: problem };
+    const { db } = this.o;
+    let goalId: number;
+    try {
+      goalId = addGoal(db, { name: fields.name, description: fields.description, kind: fields.kind, dueDate: fields.dueDate, level: fields.level, subjects: fields.subjects, scopes }, this.clock);
+    } catch (e) {
+      if (e instanceof GoalsRefused) return { ok: false, reason: e.message };
+      throw e;
+    }
+    const color = this.newColor(studyDayOf(this.clock()));
+    // What it covers is known already for an exam read from a course's own files: it goes straight to the user's look.
+    db.prepare("INSERT INTO practice_schedules (goal_id, state, shown, made_at, color, sheet) VALUES (?, ?, 0, ?, ?, ?)").run(
+      goalId, scopes === undefined ? "waiting" : "look", timestamp(this.clock()), color, fields.sheet === null ? null : JSON.stringify(fields.sheet),
+    );
+    logEvent(db, "schedule_made", { goalId, kind: fields.kind, level: fields.level, dated: fields.dueDate !== null, color }, this.clock);
+    if (scopes === undefined) this.begin(goalId);
+    else this.o.onChange();
+    return { ok: true, goalId };
+  }
+
+  /**
+   * Changes what the user said of a schedule. New words are read again for all its courses, and a course that is added is read for itself, so
+   * ticks the user set by hand in the others stay. A plan that was made stays in use until the user has the new skills planned.
+   */
+  change(goalId: number, fields: ScheduleFields): ScheduleResult {
+    const row = this.row(goalId);
+    const goal = this.goal(goalId);
+    if (row === null || goal === null) return { ok: false, reason: GONE };
+    const problem = this.fieldsProblem(fields, goal);
+    if (problem !== null) return { ok: false, reason: problem };
+    const words = fields.description.trim() !== goal.description.trim() || JSON.stringify(fields.sheet) !== JSON.stringify(row.sheet);
+    const added = fields.subjects.filter((s) => !goal.subjects.includes(s));
+    try {
+      updateGoal(this.o.db, goalId, { name: fields.name, description: fields.description, kind: fields.kind, dueDate: fields.dueDate, level: fields.level, subjects: fields.subjects }, this.clock);
+    } catch (e) {
+      if (e instanceof GoalsRefused) return { ok: false, reason: e.message };
+      throw e;
+    }
+    this.patch(goalId, { sheet: fields.sheet === null ? null : JSON.stringify(fields.sheet), ...(fields.level === goal.level ? {} : { minutes: null }) });
+    this.dropToday(goalId);
+    if (words || row.state === "waiting") this.begin(goalId);
+    else if (added.length > 0) this.begin(goalId, added);
+    else this.o.onChange();
     return { ok: true };
   }
 
-  /** Makes the plan again from the goal as it is now; the old plan stays shown until the new one is ready. */
-  planAgain(goalId: number): ScheduleResult {
+  /** The schedules whose day has passed and that the user has neither ended nor given a new day. */
+  passed(): PassedSchedule[] {
+    return passedSchedules(this.o.db, studyDayOf(this.clock()));
+  }
+
+  /** A new day, from Home's banner once the old one has passed. The plan stays and is fitted to the days before it. */
+  setDay(goalId: number, day: string): ScheduleResult {
     const row = this.row(goalId);
     const goal = this.goal(goalId);
-    if (row === null || goal === null) return { ok: false, reason: "That schedule is not there any more." };
+    if (row === null || goal === null) return { ok: false, reason: GONE };
+    return this.change(goalId, { name: goal.name, description: goal.description, kind: goal.kind, dueDate: day, level: goal.level, subjects: goal.subjects, sheet: row.sheet });
+  }
+
+  /** What the schedule covers in one of its courses, as the user ticked it. */
+  setCovers(goalId: number, subject: string, scope: SubjectScope): ScheduleResult {
+    const goal = this.goal(goalId);
+    if (this.row(goalId) === null || goal === null || !goal.subjects.includes(subject)) return { ok: false, reason: GONE };
+    const problem = scopeProblem(skillSections(this.o.db, subject).sections, scope);
+    if (problem !== null) return { ok: false, reason: problem };
+    saveCovers(this.o.db, goalId, subject, scope);
+    this.dropToday(goalId);
+    this.o.onChange();
+    return { ok: true };
+  }
+
+  /** Reads the description again, after a read that failed. */
+  readAgain(goalId: number): ScheduleResult {
+    const row = this.row(goalId);
+    if (row === null) return { ok: false, reason: GONE };
+    if (row.state === "look") this.begin(goalId);
+    return { ok: true };
+  }
+
+  /** Plans the skills as they are ticked now. A plan that was made stays shown until the new one is ready. */
+  planNow(goalId: number): ScheduleResult {
+    const row = this.row(goalId);
+    const goal = this.goal(goalId);
+    if (row === null || goal === null) return { ok: false, reason: GONE };
     if (row.state === "ladders" || row.state === "planning") return { ok: true };
-    if (goal.dueDate === null || goal.dueDate <= studyDayOf(this.clock())) return { ok: false, reason: `"${goal.name}" has no days left to plan.` };
+    if (row.state === "waiting" || row.state === "reading") return { ok: false, reason: "What this schedule covers is not read yet." };
+    if (ended(goal, studyDayOf(this.clock()))) return { ok: false, reason: `"${goal.name}" has no days left to plan.` };
+    const blocked = this.planBlocked(this.coursesOf(goal));
+    if (blocked !== null) return { ok: false, reason: blocked };
+    // The first plan brings the schedule onto the lists; one planned again is shown or hidden as the user left it.
+    if (row.plan === null) this.o.db.prepare("UPDATE practice_schedules SET shown = CASE WHEN goal_id = ? THEN 1 ELSE 0 END").run(goalId);
     this.patch(goalId, { state: "ladders", failure: null });
     this.startPlanning(goalId);
     return { ok: true };
   }
 
+  /** Ends a schedule: it goes to the archive. Or brings back one the user ended before its day. */
+  end(goalId: number, on: boolean): ScheduleResult {
+    if (this.row(goalId) === null || this.goal(goalId) === null) return { ok: false, reason: GONE };
+    if (on) finishGoal(this.o.db, goalId, this.clock);
+    else bringBackGoal(this.o.db, goalId);
+    logEvent(this.o.db, on ? "schedule_ended" : "schedule_brought_back", { goalId }, this.clock);
+    this.o.onChange();
+    return { ok: true };
+  }
+
+  // ---- The first part: what it covers ------------------------------------------------------------------------------------------
+
+  private coversDeps(): CoversDeps {
+    const { db, call, usage, sources } = this.o;
+    return { db, clock: this.clock, ...(call === undefined ? {} : { call }), ...(usage === undefined ? {} : { usage }), ...(sources === undefined ? {} : { sources }) };
+  }
+
+  /** Starts the first part, for every course of the schedule or for `only` some. It waits while a course has no confirmed plan. */
+  private begin(goalId: number, only?: readonly string[]): void {
+    const goal = this.goal(goalId);
+    const row = this.row(goalId);
+    if (goal === null || row === null) return;
+    const { db } = this.o;
+    const deps = this.coversDeps();
+    if (goal.subjects.some((s) => !planned(db, s))) this.patch(goalId, { state: "waiting" });
+    else {
+      const courses = (only ?? goal.subjects).filter((s) => this.blocked(s) === null);
+      if (!hasWords(deps, goal, row.sheet)) {
+        for (const s of courses) saveCovers(db, goalId, s, ALL_OF_IT);
+        this.patch(goalId, { state: "look", covers_read: null });
+      } else if (this.running.has(goalId)) this.after.add(goalId);
+      else {
+        this.patch(goalId, { state: "reading" });
+        this.run(goalId, READING, async () => {
+          const asked = { ...goal, subjects: courses };
+          const { scopes, read } = this.o.fakeWaitMs === undefined ? await readCovers(deps, asked, row.sheet) : await fakeCovers(db, asked, this.o.fakeWaitMs);
+          // The user may have removed it, or changed what they said, while it was read. Then the new words are read next.
+          const now = this.goal(goalId);
+          const nowRow = this.row(goalId);
+          if (now === null || nowRow === null || nowRow.state !== "reading") return;
+          if (this.after.has(goalId)) return;
+          for (const [s, scope] of scopes) if (now.subjects.includes(s)) saveCovers(db, goalId, s, scope);
+          this.patch(goalId, { state: "look", covers_read: JSON.stringify(read) });
+          this.dropToday(goalId);
+        });
+      }
+    }
+    this.o.onChange();
+  }
+
+  /** Something to prepare for that was described where a course is made: it gets its schedule, which waits for the course's plan. */
+  adopt(): void {
+    const { db } = this.o;
+    const today = studyDayOf(this.clock());
+    for (const goal of readGoals(db)) {
+      if (goal.done || this.row(goal.id) !== null) continue;
+      db.prepare("INSERT INTO practice_schedules (goal_id, state, shown, made_at, color) VALUES (?, 'waiting', 0, ?, ?)").run(goal.id, timestamp(this.clock()), this.newColor(today));
+      // One whose skills are ticked already has nothing to read.
+      if ([...goal.scopes.values()].some((s) => s.kind === "part")) this.patch(goal.id, { state: "look" });
+      else this.begin(goal.id);
+    }
+  }
+
+  /** A course's plan was confirmed: a schedule that waited for it goes on. */
+  coursesChanged(): void {
+    for (const r of this.rows()) if (r.state === "waiting" && (this.goal(r.goalId)?.subjects ?? []).every((s) => planned(this.o.db, s))) this.begin(r.goalId);
+  }
+
+  /** What the schedule covers in each of its courses, with the course's skills to tick. */
+  private coursesOf(goal: GoalSetting): ScheduleCourse[] {
+    const names = new Map(readSubjects(this.o.db).map((s) => [s.code, s.name]));
+    const practised = new Set(allEntries(this.o.db).flatMap((e) => e.courses.map((c) => c.subject)));
+    return goal.subjects.map((code) => ({
+      code,
+      name: names.get(code) ?? code,
+      sections: planned(this.o.db, code) ? skillSections(this.o.db, code).sections : [],
+      scope: goal.scopes.get(code) ?? ALL_OF_IT,
+      practice: practised.has(code),
+    }));
+  }
+
+  /** Why the skills cannot be planned yet, in plain words; null when they can. */
+  private planBlocked(courses: readonly ScheduleCourse[]): string | null {
+    const ticked = courses.filter((c) => coveredKeysOf(c.sections, c.scope).size > 0);
+    if (ticked.length === 0) return "Tick at least one skill.";
+    const without = ticked.filter((c) => !c.practice).map((c) => c.name);
+    if (without.length > 0) return `Set up Practice for ${without.join(" and ")} first.`;
+    return null;
+  }
+
+  // ---- The plan's settings ---------------------------------------------------------------------------------------------------
+
   /** Changes how well prepared the user wants to be (the goal's level too); the minutes go back to the level's recommendation. */
   setLevel(goalId: number, level: GoalLevel): ScheduleResult {
-    if (this.row(goalId) === null || this.goal(goalId) === null) return { ok: false, reason: "That schedule is not there any more." };
+    if (this.row(goalId) === null || this.goal(goalId) === null) return { ok: false, reason: GONE };
     if (!(GOAL_LEVELS as readonly unknown[]).includes(level)) return { ok: false, reason: "Choose how well prepared you want to be." };
     updateGoal(this.o.db, goalId, { level }, this.clock);
     this.patch(goalId, { minutes: null });
@@ -316,7 +525,7 @@ export class PracticeSchedules {
 
   /** The user's own minutes a day; null goes back to the recommendation. */
   setMinutes(goalId: number, minutes: number | null): ScheduleResult {
-    if (this.row(goalId) === null) return { ok: false, reason: "That schedule is not there any more." };
+    if (this.row(goalId) === null) return { ok: false, reason: GONE };
     if (minutes !== null && (!Number.isInteger(minutes) || minutes < SCHEDULE_MINUTES_MIN || minutes > SCHEDULE_MINUTES_MAX))
       return { ok: false, reason: `Type a whole number of minutes from ${SCHEDULE_MINUTES_MIN} to ${SCHEDULE_MINUTES_MAX}.` };
     this.patch(goalId, { minutes });
@@ -344,7 +553,7 @@ export class PracticeSchedules {
 
   /** The schedule's colour, chosen on its page. */
   setColor(goalId: number, color: ScheduleColor): ScheduleResult {
-    if (this.row(goalId) === null) return { ok: false, reason: "That schedule is not there any more." };
+    if (this.row(goalId) === null) return { ok: false, reason: GONE };
     if (!(SCHEDULE_COLORS as readonly string[]).includes(color)) return { ok: false, reason: "Choose one of the colours." };
     this.patch(goalId, { color });
     this.o.onChange();
@@ -353,17 +562,18 @@ export class PracticeSchedules {
 
   /** Shows one schedule on the Practice page, or none. A schedule whose day has come is in the archive, and is not shown. */
   show(goalId: number | null): ScheduleResult {
-    if (goalId !== null && this.row(goalId) === null) return { ok: false, reason: "That schedule is not there any more." };
+    if (goalId !== null && this.row(goalId) === null) return { ok: false, reason: GONE };
     const goal = goalId === null ? null : this.goal(goalId);
-    if (goal !== null && ended(goal, studyDayOf(this.clock()))) return { ok: false, reason: `The day of "${goal.name}" has come, so its schedule is in the archive.` };
+    if (goal !== null && ended(goal, studyDayOf(this.clock()))) return { ok: false, reason: `"${goal.name}" has ended, so its schedule is in the archive.` };
     this.o.db.prepare("UPDATE practice_schedules SET shown = CASE WHEN goal_id = ? THEN 1 ELSE 0 END").run(goalId ?? -1);
     this.o.onChange();
     return { ok: true };
   }
 
+  /** Removes a schedule for good, with what it was for. The skills and what the user did on them stay. */
   remove(goalId: number): ScheduleResult {
-    this.o.db.prepare("DELETE FROM practice_schedules WHERE goal_id = ?").run(goalId);
-    this.dropToday(goalId);
+    if (this.goal(goalId) === null) return { ok: false, reason: GONE };
+    removeGoal(this.o.db, goalId);
     logEvent(this.o.db, "schedule_removed", { goalId }, this.clock);
     this.o.onChange();
     return { ok: true };
@@ -406,17 +616,24 @@ export class PracticeSchedules {
     if (this.sectionsWaiting(this.entriesOf(goal)).length > 0) return;
     this.patch(goalId, { state: "planning" });
     this.o.onChange();
+    this.run(goalId, PLANNING, () => this.plan(goalId));
+  }
+
+  /** Runs one call of a schedule. A program error is shown on the schedule with a way to try again; the app goes on. */
+  private run(goalId: number, what: string, work: () => Promise<void>): void {
     this.running.add(goalId);
-    const job = this.plan(goalId)
+    const job = work()
       .catch((e: unknown) => {
-        // A program error is shown on the schedule with a way to try again; the app goes on.
         const reason = e instanceof Error ? e.message : String(e);
-        if (this.row(goalId) !== null) this.patch(goalId, { state: "failed", failure: programErrorText(e, PLANNING) });
+        const problem = programErrorText(e, what);
+        if (this.row(goalId) !== null)
+          this.patch(goalId, what === READING ? { state: "look", covers_read: JSON.stringify({ ...NOTHING_READ, problem }) } : { state: "failed", failure: problem });
         logEvent(this.o.db, "schedule_failed", { goalId, error: reason }, this.clock);
       })
       .finally(() => {
         this.running.delete(goalId);
         this.pending.delete(job);
+        if (this.after.delete(goalId) && !this.stopped) this.begin(goalId);
         this.o.onChange();
       });
     this.pending.add(job);
@@ -481,9 +698,7 @@ export class PracticeSchedules {
       };
     });
     return {
-      today,
-      days: studyDaysBefore(today, goal.dueDate as string),
-      goal: { name: goal.name, description: goal.description, kind: KIND_PRESETS[goal.kind].label, dueDate: goal.dueDate as string, level: goal.level },
+      goal: { name: goal.name, description: goal.description, kind: KIND_PRESETS[goal.kind].label, level: goal.level },
       aboutMe: learner?.aboutMe ?? "",
       files: goal.subjects.flatMap((code) => fileSourcesOf(db, code).filter((f) => f.ticked).map((f) => f.fileName)),
       entries: out,
@@ -493,7 +708,7 @@ export class PracticeSchedules {
   private async plan(goalId: number): Promise<void> {
     const db = this.o.db;
     const goal = this.goal(goalId);
-    if (goal === null || goal.dueDate === null) return;
+    if (goal === null) return;
     const entries = this.entriesOf(goal);
     const input = this.input(goal, entries);
     if (input.entries.length === 0) {
@@ -605,10 +820,19 @@ export class PracticeSchedules {
   private viewOf(row: ScheduleRow, goal: GoalSetting, today: string): PracticeScheduleView {
     const entries = this.entriesOf(goal);
     const days = goal.dueDate === null ? [] : studyDaysBefore(today, goal.dueDate);
+    const courses = this.coursesOf(goal);
     const base: PracticeScheduleView = {
       goalId: goal.id,
       goalName: goal.name,
       dueDate: goal.dueDate ?? "",
+      kind: goal.kind,
+      description: goal.description,
+      sheet: row.sheet,
+      courses,
+      skillCount: courses.reduce((n, c) => n + coveredKeysOf(c.sections, c.scope).size, 0),
+      read: row.read,
+      waitingCourses: row.state === "waiting" ? courses.filter((c) => !planned(this.o.db, c.code)).map(({ code, name }) => ({ code, name })) : [],
+      planBlocked: this.planBlocked(courses),
       color: row.color,
       state: row.state,
       waitingSections: row.state === "ladders" ? this.sectionsWaiting(entries).map((s) => s.section) : [],
@@ -622,6 +846,7 @@ export class PracticeSchedules {
       minutesChanged: row.minutes !== null,
       summary: row.plan?.summary ?? "",
       days: [],
+      order: [],
       todayDone: false,
       todayProgress: null,
       next: null,
@@ -635,6 +860,15 @@ export class PracticeSchedules {
     const plan = row.plan;
     const fit = this.fitEntries(plan, goal, today, entries);
     const current = new Map(fit.map((e) => [e.entryId, e]));
+    const waitingForClass = fit.flatMap((e) => (e.wait && e.at <= e.target ? [{ entryId: e.entryId, title: e.title, topic: e.wait }] : []));
+    const leftOut = row.state === "ladders" ? [] : this.leftOut(entries);
+    const stale = row.state === "ready" && row.entriesKey !== this.entriesKey(entries);
+    const entryIds = fit.map((e) => e.entryId);
+    if (goal.dueDate === null) {
+      // No day to be ready by: everything still to do, in order, and the first of it is next.
+      const order = fitDays(fit, [today], Number.POSITIVE_INFINITY, null).days[0]?.topics ?? [];
+      return { ...base, order, next: order[0] === undefined ? null : nextOf(order[0], order[0].fromRung), waitingForClass, leftOut, stale, entryIds };
+    }
     // A class moving or starting early can change today's work and all three recommendations.
     // Passing a rung or taking the scheduled lesson still just ticks off today's list.
     const basis = JSON.stringify([goal.level, row.minutes, goal.dueDate, fit.map((e) => [e.entryId, e.availableFrom, e.target])]);
@@ -662,26 +896,21 @@ export class PracticeSchedules {
         ? null
         : { minutesDone: todayDone ? todayMinutes : minutesDone(todayTopics, current), minutes: todayMinutes };
     const nextTopic = todayTopics.find((t) => !t.done) ?? fitted.days.slice(1).flatMap((d) => d.topics).find((t) => !current.get(t.entryId)?.availableFrom);
-    const next: ScheduleNext | null =
-      nextTopic === undefined
-        ? null
-        : nextTopic.kind === "lesson"
-          ? { kind: "lesson", entryId: nextTopic.entryId, noteId: nextTopic.noteId as string, title: nextTopic.title, subject: nextTopic.lessonSubject! }
-          : { kind: "practice", entryId: nextTopic.entryId, title: nextTopic.title, targetRung: nextTopic.toRung };
+    const next = nextTopic === undefined ? null : nextOf(nextTopic, nextTopic.toRung);
     return {
       ...base,
       recommended,
       unreachable: kept.unreachable,
-      waitingForClass: fit.flatMap((e) => e.wait && e.at <= e.target ? [{ entryId: e.entryId, title: e.title, topic: e.wait }] : []),
+      waitingForClass,
       minutesPerDay,
       days: fitted.days,
       todayDone,
       todayProgress,
       next,
       wontFit: wontFitLines(fitted.left),
-      leftOut: row.state === "ladders" ? [] : this.leftOut(entries),
-      stale: row.state === "ready" && row.entriesKey !== this.entriesKey(entries),
-      entryIds: fit.map((e) => e.entryId),
+      leftOut,
+      stale,
+      entryIds,
     };
   }
 
@@ -694,9 +923,20 @@ export class PracticeSchedules {
       dueDate: goal.dueDate ?? "",
       color: row.color,
       level: goal.level,
+      canBringBack: goal.done && (goal.dueDate === null || goal.dueDate > today),
       reached: asked.filter((e) => e.lesson === null && e.at > e.target).length,
       total: asked.length,
     };
+  }
+
+  /** The courses a schedule can be for, each with its files for the one that says what an exam covers. */
+  private courseChoices(): ScheduleCourseChoice[] {
+    return readSubjects(this.o.db).map((s) => ({
+      code: s.code,
+      name: s.name,
+      files: (this.o.sources?.forSubject(s.code) ?? []).filter((f) => f.kind === "yours").map((f) => ({ id: f.id, name: f.fileName ?? f.title })),
+      blocked: this.blocked(s.code),
+    }));
   }
 
   view(): PracticeSchedulesView {
@@ -717,10 +957,7 @@ export class PracticeSchedules {
       if (r.shown) shownGoalId = r.goalId;
     }
     archived.sort((a, b) => b.dueDate.localeCompare(a.dueDate) || a.goalName.localeCompare(b.goalName));
-    const goalsWithout = goals
-      .filter((g) => g.dueDate !== null && !g.done && g.dueDate > today && !rows.some((r) => r.goalId === g.id) && this.entriesOf(g).length > 0)
-      .map((g) => ({ id: g.id, name: g.name, dueDate: g.dueDate as string, level: g.level, daysLeft: studyDaysBefore(today, g.dueDate as string).length, sectionsToPlan: this.sectionsToPlan(g) }));
-    return { today, schedules, archived, goalsWithout, shownGoalId };
+    return { today, schedules, archived, courses: this.courseChoices(), shownGoalId };
   }
 
   // ---- The app's start and end ---------------------------------------------------------------------------------------
@@ -730,7 +967,9 @@ export class PracticeSchedules {
     for (const r of this.rows()) {
       if (r.state === "planning" || r.state === "ladders")
         this.patch(r.goalId, { state: "failed", failure: "The app was closed while this schedule was being planned, so it stopped." });
+      else if (r.state === "reading") this.patch(r.goalId, { state: "look", covers_read: JSON.stringify({ ...NOTHING_READ, problem: "The app was closed while it read what this schedule covers." }) });
     }
+    this.coursesChanged();
   }
 
   stop(): void {

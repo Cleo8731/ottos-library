@@ -5,7 +5,7 @@ import { ipcMain } from "electron";
 import { handlePress, notifier } from "./press-bridge.ts";
 import type { PlanUsage } from "../core/calls/plan-usage.ts";
 import type { StudyDb } from "../core/db.ts";
-import { aboutMe, addSubject, completeFirstRun, firstRunDone, firstRunGoalOf, firstRunProblem, renameSubject, setAboutMe } from "../core/learner.ts";
+import { addSubject, background, completeFirstRun, firstRunDone, firstRunGoalOf, firstRunProblem, renameSubject, setBackground, setPurpose } from "../core/learner.ts";
 import { claimDetail, noteClaimsView } from "../core/librarian/claim-view.ts";
 import { isAtOnce } from "../core/librarian/at-once.ts";
 import { Librarian, type LibrarianOptions } from "../core/librarian/librarian.ts";
@@ -17,40 +17,45 @@ import type { NoteStore } from "../core/notes/store.ts";
 import type { SourceStore } from "../core/sources/store.ts";
 import { studyDayOf } from "../core/study-day.ts";
 import { DEPTHS, type Depth, type NoteLensView, type PlanPart } from "../shared/courses.ts";
-import type { FirstRunGoal, FirstRunInput, FirstRunState, NewSubject, SubjectGoals } from "../shared/first-run.ts";
+import { purposeProblem, type FirstRunGoal, type FirstRunInput, type FirstRunState, type NewSubject } from "../shared/first-run.ts";
+import type { Background } from "../shared/background.ts";
+import { isGoalKind, type GoalFields } from "../shared/goals.ts";
 import { GOAL_LEVELS, type GoalLevel } from "../shared/review.ts";
-import { aboutMeTooLong, firstRunTooLong, refineTooLong } from "../shared/input-caps.ts";
+import { backgroundTooLong, firstRunTooLong, refineTooLong } from "../shared/input-caps.ts";
 import { LIBRARIAN_CHANNELS as CH, type ApprovePlanResult, type CompleteFirstRunResult, type RefinePlanResult } from "../shared/librarian-api.ts";
 import { isNoteId } from "../shared/notes.ts";
 
 const isText = (v: unknown, max = 200): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
 /** A subject as the window sent it; the learner module checks the rest (a name of more than 60 characters is refused there, not cut). */
-const subjectOf = (v: Partial<NewSubject> | null): NewSubject => ({ code: String(v?.code ?? ""), name: String(v?.name ?? ""), mode: v?.mode as NewSubject["mode"], inClass: v?.inClass === true });
-/** The goals a subject serves as the window sent them (RD-53): the ids of ticked goals and the fields of each "New goal"; the learner module checks what they hold. */
-const subjectGoalsOf = (v: unknown): SubjectGoals => {
-  const g = (v ?? {}) as { goalIds?: unknown; newGoals?: unknown };
-  const fields = (n: unknown): SubjectGoals["newGoals"][number] => {
+const subjectOf = (v: Partial<NewSubject> | null): NewSubject => ({ code: String(v?.code ?? ""), name: String(v?.name ?? ""), mode: v?.mode as NewSubject["mode"], inClass: v?.inClass === true, purpose: String(v?.purpose ?? "") });
+/** What the user prepares for in a new course, as the window sent it; the learner module checks what each holds. */
+const preparesOf = (v: unknown): GoalFields[] =>
+  (Array.isArray(v) ? v : []).map((n: unknown): GoalFields => {
     const f = (n ?? {}) as Record<string, unknown>;
     return {
       name: String(f["name"] ?? ""),
       description: String(f["description"] ?? ""),
       dueDate: typeof f["dueDate"] === "string" && f["dueDate"] !== "" ? f["dueDate"] : null,
       level: (GOAL_LEVELS as readonly unknown[]).includes(f["level"]) ? (f["level"] as GoalLevel) : "strong",
-      putFirst: f["putFirst"] === true,
+      ...(isGoalKind(f["kind"]) ? { kind: f["kind"] } : {}),
     };
-  };
-  return {
-    goalIds: Array.isArray(g.goalIds) ? g.goalIds.filter((id): id is number => typeof id === "number") : [],
-    newGoals: Array.isArray(g.newGoals) ? g.newGoals.map(fields) : [],
-  };
+  });
+/** The three boxes of Background, as the window sent them; null when they are not three texts. */
+const backgroundOf = (v: unknown): Background | null => {
+  const b = (v ?? {}) as Partial<Record<keyof Background, unknown>>;
+  return typeof b.known === "string" && typeof b.style === "string" && typeof b.toward === "string" ? { known: b.known, style: b.style, toward: b.toward } : null;
 };
 /** Which plan a click is about: the course's own, unless the window says the plan for pages added later. */
 const partOf = (v: unknown): PlanPart => (v === "more" ? "more" : "course");
 
 /** What the rest of the app does when the Librarian reaches a point (see LibrarianOptions for each). */
-export type LibrarianHooks = Pick<LibrarianOptions, "onPlanReady" | "onCourseApproved" | "onConceptsAdded" | "onConceptsStarted" | "onNoteCommitted"> & {
+export type LibrarianHooks = Pick<LibrarianOptions, "sortFiles" | "onPlanReady" | "onCourseApproved" | "onConceptsAdded" | "onConceptsStarted" | "onNoteCommitted"> & {
   /** Whether a course's files are being sorted now, and why the last sorting did not work out: for what each course's materials wait for. */
   sorting?: SortingNow;
+  /** Courses were made, with what the user prepares for in them: each gets its schedule. */
+  onGoalsAdded?: () => void;
+  /** What the user wants from a course has changed: its files that wait for the user's look are sorted by it again. */
+  onWantsChanged?: (subject: string) => void;
 };
 
 export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: SourceStore, studyDir: string, usage?: PlanUsage, hooks: LibrarianHooks = {}): Librarian {
@@ -76,50 +81,64 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
   // The window is not trusted to send only what the bridge promises.
   handlePress(CH.completeFirstRun, (_event, input: unknown): CompleteFirstRunResult => {
     const i = input as Partial<FirstRunInput> | null;
-    if (i === null || typeof i !== "object" || typeof i.aboutMe !== "string" || !Array.isArray(i.goals) || !Array.isArray(i.subjects)) {
-      return { ok: false, reason: "The first-run form is not complete." };
-    }
+    if (i === null || typeof i !== "object" || !Array.isArray(i.goals) || !Array.isArray(i.subjects)) return { ok: false, reason: "The first-run form is not complete." };
+    const said = backgroundOf(i.background);
+    if (said === null) return { ok: false, reason: "The first-run form is not complete." };
     // Too much text is refused with a plain message, never cut.
-    const tooLong = firstRunTooLong({ aboutMe: i.aboutMe, goals: i.goals, subjects: i.subjects });
+    const tooLong = firstRunTooLong({ background: said, goals: i.goals, subjects: i.subjects });
     if (tooLong !== null) return { ok: false, reason: tooLong };
     const checked: FirstRunInput = {
-      aboutMe: i.aboutMe,
+      background: said,
       goals: i.goals.map((g: Partial<FirstRunGoal> | null) => firstRunGoalOf(g)),
       subjects: i.subjects.map(subjectOf),
       minutes: i.minutes ?? null,
     };
     if (firstRunDone(db)) return { ok: false, reason: "The first run is already done." };
     // A subject made from the user's pages needs at least one page taken before the yes.
-    const problem = firstRunProblem(checked, studyDayOf(new Date()), (code) => ownPagesOf(sources, code).length);
+    const problem = firstRunProblem(checked, studyDayOf(new Date()), (code) => ownPagesOf(sources, code).length) ?? checked.subjects.map(purposeProblem).find((p) => p !== null) ?? null;
     if (problem !== null) return { ok: false, reason: problem };
     completeFirstRun(db, checked);
-    librarian.kick();
-    coursesChanged();
+    hooks.onGoalsAdded?.();
+    librarian.coursesAdded(checked.subjects.map((s) => s.code));
     return { ok: true };
   });
 
-  ipcMain.handle(CH.getAboutMe, (): string => aboutMe(db));
-  ipcMain.handle(CH.setAboutMe, (_event, text: unknown): CompleteFirstRunResult => {
-    if (typeof text !== "string") return { ok: false, reason: "About you was not sent as text." };
-    const tooLong = aboutMeTooLong(text);
+  ipcMain.handle(CH.getBackground, (): Background => background(db));
+  ipcMain.handle(CH.setBackground, (_event, sent: unknown): CompleteFirstRunResult => {
+    const said = backgroundOf(sent);
+    if (said === null) return { ok: false, reason: "Your background was not sent as text." };
+    const tooLong = backgroundTooLong(said);
     if (tooLong !== null) return { ok: false, reason: tooLong };
-    setAboutMe(db, text);
+    setBackground(db, said);
     return { ok: true };
   });
 
   // Home's "Add a subject": the same rules as at the first run.
-  handlePress(CH.addSubject, (_event, input: unknown, goals: unknown): CompleteFirstRunResult => {
+  handlePress(CH.addSubject, (_event, input: unknown, prepares: unknown): CompleteFirstRunResult => {
     if (!firstRunDone(db)) return { ok: false, reason: "Finish the first run first." };
     const subject = subjectOf(input as Partial<NewSubject> | null);
+    const unsaid = purposeProblem(subject);
+    if (unsaid !== null) return { ok: false, reason: unsaid };
     try {
       if (subject.mode === "course" && ownPagesOf(sources, subject.code).length === 0) return { ok: false, reason: `Give ${subject.name.trim()} at least one of your pages, or let the app plan it.` };
-      addSubject(db, subject, subjectGoalsOf(goals));
+      addSubject(db, subject, preparesOf(prepares));
     } catch (e) {
       return { ok: false, reason: e instanceof Error ? e.message : String(e) };
     }
-    librarian.kick();
-    coursesChanged();
+    hooks.onGoalsAdded?.();
+    librarian.coursesAdded([subject.code]);
     return { ok: true };
+  });
+
+  // A course's three dots, "What you want from it".
+  handlePress(CH.setCoursePurpose, (_event, subject: unknown, words: unknown): CompleteFirstRunResult => {
+    if (!isText(subject, 4) || typeof words !== "string") return { ok: false, reason: "Your words were not sent as text." };
+    const result = setPurpose(db, subject, words);
+    if (result.ok) {
+      hooks.onWantsChanged?.(subject);
+      coursesChanged();
+    }
+    return result;
   });
 
   // A course's three dots, Rename. The notes' files stay as they are (notes/store.ts), so the search index is filled again
@@ -203,6 +222,9 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
   };
   handlePress(CH.planAgain, (_e, subject: unknown, part: unknown) => {
     if (isText(subject, 4)) start(() => librarian.planAgain(subject, partOf(part)));
+  });
+  handlePress(CH.planFiles, (_e, subject: unknown, part: unknown) => {
+    if (isText(subject, 4)) start(() => librarian.planFiles(subject, partOf(part)));
   });
   handlePress(CH.dismissMore, (_e, subject: unknown) => {
     if (isText(subject, 4)) guarded(() => librarian.dismissMore(subject));

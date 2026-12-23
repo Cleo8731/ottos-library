@@ -790,17 +790,17 @@
   font: 500 var(--fs-2) / var(--lh-ui) var(--sans);
 }
 
-.goal-banner.reader-study-choice {
+.banner.reader-study-choice {
   flex-wrap: nowrap;
   gap: var(--s3);
 }
 
 .reader-study-choice label {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--s2);
   min-width: 0;
-  min-height: 28px;
+  padding-block: calc((28px - 1lh) / 2);
   cursor: pointer;
 }
 
@@ -817,6 +817,11 @@
 .reader-course,
 .reader-section-name {
   color: var(--ink);
+}
+
+/* The place gives way to the column, so a long course name in it is cut there and not at the edge of the page. */
+.reader-place > span {
+  min-width: 0;
 }
 
 /* On a note several courses hold, the course is a small choice in the line, as tall as the line's tag, and never wider than the
@@ -1559,7 +1564,8 @@ select.reader-course-choice {
   --lib-end: 192px;
   container: lib-bar / inline-size;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  /* The search is in the middle of the page for as long as the title and the buttons leave it room there; each of them is always whole. */
+  grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
   column-gap: var(--s5);
   min-height: 0;
   padding: var(--s6) var(--page-pad-x) var(--s5);
@@ -2076,13 +2082,13 @@ select.reader-course-choice {
   flex: none;
 }
 
-/* What waits for the user: banners in the look of Home's (goals.css), in line with the course's name. */
+/* What waits for the user: banners in the look of Home's (banners.css), in line with the course's name. */
 .lib-banners {
   margin: 0 0 var(--s4) var(--s3);
 }
 
 /* An offer may be left, so its banner is a plain box with no colour of its own. */
-.goal-banner.is-offer {
+.banner.is-offer {
   border-color: var(--hair-strong);
   background: transparent;
 }

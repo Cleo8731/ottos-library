@@ -30,20 +30,19 @@ export const JOBS = {
   // Course planning. Opus 5.6 made the better plan than Fable 5.2 for each of three courses, both at extra-high effort
   // (docs/reviews/model-comparison, 2026-12-21); `defaultSetting` takes the newest Opus the sign-in offers. Other providers were not in
   // that test: there the job keeps the largest family.
-  // Two hours (the user's no-size-range rule of 2026-11-27 lets a plan run longer than before): the
-  // largest real plan, 202 concepts from 42 pages, took 1,465 seconds (2026-11-26), and a refine
-  // rewrites the whole plan.
-  course_planner: { model: "claude-opus-5-5", effort: "high", timeoutMs: 7_200_000, elsewhere: "fable" },
+  // Three hours (the user, 2026-12-22): the longest plan call measured took 52 minutes at extra-high effort
+  // (2026-12-22), and a refine rewrites the whole plan.
+  course_planner: { model: "claude-opus-5-5", effort: "high", timeoutMs: 10_800_000, elsewhere: "fable" },
   // Sorting a course's files (materials/sort.ts): says what each file is and what the app may use it for. It ran on the course
-  // planner's setting before it had its own, so it keeps the model, effort and time limit it ran on then; no sorting call has been
-  // timed with a real model yet.
+  // planner's setting before it had its own, so it keeps the model, effort and two-hour guard it ran on then. The longest of five sorts
+  // took 4 minutes, for 71 files (Opus 5.6 at extra-high effort, 2026-12-23).
   file_sorter: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
   // Reading a course's timetable (timetable/read.ts): its topics and exams, from its files of course facts. As the file sorter, it
-  // keeps the course planner's model, effort and time limit, which it ran on before; no read has been timed with a real model yet.
+  // keeps the model, effort and two-hour guard of the course planner's setting, which it ran on before; no read has been timed with a real model yet.
   timetable_reader: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
   // Practice planning (PD-32): the Practice planner's step 1 (a course's sites, problem bank, recipes and capstones), its refines,
   // and the first choice of a course's ways to practise (suggest.ts), on the course planner's model because it is the same kind of
-  // work (R12); Opus 5.6 made the better Practice plan than Fable 5.2 too (2026-12-21). Two hours, the course planner's guard: the
+  // work (R12); Opus 5.6 made the better Practice plan than Fable 5.2 too (2026-12-21). Two hours: the
   // longest of seven step 1 runs took 14 minutes at extra-high effort (2026-12-21).
   practice_planner: { model: "claude-opus-5-5", effort: "high", timeoutMs: 7_200_000, elsewhere: "fable" },
   // Ladder planning (PD-44): step 2, one section's ladders. A kind of task of its own (the user, 2026-12-16): it decides how each
@@ -70,7 +69,7 @@ export const JOBS = {
   // Practice judging (PD-5, PD-25, PD-32): reads the user's work beside the key points and scores it; for a pasted problem it also writes
   // the reference. Opus 5.5 at high effort, the call layer's default time limit, past the usage stop (PD-33).
   practice_judge: { model: "claude-opus-5-5", effort: "high" },
-  // The practice scheduler (M29.7): orders a goal's skills and capstones and sets the rung each should reach at each level. Opus 5.5 at
+  // The practice scheduler (M29.7): orders a schedule's skills and capstones and sets the rung each should reach at each level. Opus 5.5 at
   // high effort (the user, 2026-12-06). The call layer's default time limit: no schedule has been made by a real
   // model yet.
   practice_scheduler: { model: "claude-opus-5-5", effort: "high" },
@@ -180,7 +179,7 @@ export const JOB_INFO: Record<SettingsJob, { label: string; blurb: string }> = {
   review_writer: { label: "Review question writing", blurb: "Writes each concept's next Review question and its feedback." },
   probe: { label: "Probing conversation", blurb: "Talks with you about the Review answers you marked unclear, to find what went wrong." },
   reteach: { label: "Re-teaching", blurb: "Writes the short re-teach after a conversation, one unit for each cause found." },
-  goal_scope: { label: "Reading a goal's scope", blurb: "Reads what a test covers (your words or a topic sheet) against a course plan and ticks the sections and concepts, on the Goals page. You check the ticks before they are saved." },
+  goal_scope: { label: "What a schedule covers", blurb: "Reads what a test or interview covers (your words or a topic sheet) against a course and ticks its skills. You check the ticks before the schedule is planned." },
   practice_planner: { label: "Practice planning", blurb: "Plans how a course is practised: the sites and problems to use, how each skill is practised and how your work is checked, and the capstones." },
   practice_ladder_planner: { label: "Ladder planning", blurb: "Plans each skill's ladder of problems, from the plainest to the hardest, one section at a time, and the rung you start on." },
   problem_reader: { label: "Reading problems from files", blurb: "Reads the problems of a file you gave a course, and their solutions when the file has them, word for word into the course's problem bank." },
@@ -188,7 +187,7 @@ export const JOB_INFO: Record<SettingsJob, { label: string; blurb: string }> = {
   parts_maker: { label: "Parts for drawings", blurb: "Makes the parts a drawn answer is built from (circuit symbols, a chess board and its pieces) when a problem needs a kind the app does not have yet, then looks at them once and mends them." },
   practice_hints: { label: "Practice hints", blurb: "Gives a hint aimed at where you are stuck, and the first nudge for a problem you pasted." },
   practice_judge: { label: "Practice judging", blurb: "Reads your work beside the key points and scores it; for a problem you pasted, it also writes the reference solution." },
-  practice_scheduler: { label: "Practice schedules", blurb: "Plans a goal's practice: the order of its skills and capstones, and the rung each should reach at each level of preparation." },
+  practice_scheduler: { label: "Practice schedules", blurb: "Plans your practice for an exam, an interview or another day: the order of its skills and capstones, and the rung each should reach at each level of preparation." },
 };
 
 /** The group a Settings job sits under. */

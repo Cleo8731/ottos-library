@@ -140,7 +140,7 @@ function WritingStatus({ shell, link, run }: { shell: ShellView; link: (id: stri
   if (shell.status === "failed") {
     return (
       <div className="shell-status failed" role="alert" data-destination="prerequisite">
-        <p className="goal-banner-question">
+        <p className="banner-question">
           <TriangleAlert className="banner-mark" size={15} aria-hidden="true" />
           <b>This note could not be written.</b>
         </p>

@@ -1,25 +1,32 @@
 // After the planner's rewrite, mend structural problems and show the changes on Repairs. A similar name alone
 // cannot establish reuse or a prerequisite.
 import type { CallResult } from "../calls/call.ts";
-import type { CoursePlan, PlanAddition, PlanConcept, PlanPassage, PlanRepairs, PlanSection } from "../../shared/courses.ts";
+import type { CoursePlan, PlanAddition, PlanConcept, PlanImprovement, PlanPassage, PlanRepairs, PlanSection } from "../../shared/courses.ts";
 import { copyKey } from "../../shared/locate-quote.ts";
 import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
-import { conceptsOf, dependencyLoop, planProblems, type PlanCheckContext } from "./plan.ts";
+import { conceptsOf, dependencyLoop, onlyFromGaps, planProblems, type PlanCheckContext } from "./plan.ts";
+import { CHANGES_TEACHING, type RepairKind } from "./repair-kinds.ts";
 
-/** What code changed in a plan, as it goes: one plain sentence for each change, and the concepts it touched. */
+/** One change code made in a plan: its kind, one plain sentence about it, and the concepts it touched. */
+interface Repair {
+  kind: RepairKind;
+  line: string;
+  keys: readonly string[];
+}
+
+/** What code changed in a plan, as it goes. */
 export class RepairLog {
-  readonly lines: string[] = [];
-  private readonly touched = new Set<string>();
+  readonly made: Repair[] = [];
 
-  say(line: string, ...keys: string[]): void {
-    this.lines.push(line);
-    for (const k of keys) this.touched.add(k);
+  say(kind: RepairKind, line: string, ...keys: string[]): void {
+    this.made.push({ kind, line, keys });
   }
 
-  /** The list for the yes page; only concepts that are still in `plan` are marked. */
+  /** Every change, and those the yes page shows (repair-kinds.ts); only concepts that are still in `plan` are marked. */
   repairs(plan: CoursePlan): PlanRepairs {
     const present = new Set(everything(plan).map((c) => c.key));
-    return { problems: [...this.lines], fixed: [...this.touched].filter((k) => present.has(k)) };
+    const listOf = (made: readonly Repair[]) => ({ problems: made.map((r) => r.line), fixed: [...new Set(made.flatMap((r) => r.keys))].filter((k) => present.has(k)) });
+    return { ...listOf(this.made), told: listOf(this.made.filter((r) => CHANGES_TEACHING[r.kind])) };
   }
 }
 
@@ -47,13 +54,14 @@ export function repairPlan(input: CoursePlan, ctx: PlanCheckContext, log: Repair
   fixSectionTitles(plan, log);
   fixKeys(plan, ctx, log);
   fixConcepts(plan, ctx, log);
-  if (ctx.pages !== undefined) moveUnsourced(plan, log);
+  moveUnsourced(plan, ctx, log);
   fixForwardLinks(plan, log);
   breakLoops(plan, log);
   fixSifting(plan, ctx, log);
+  fixImproves(plan, ctx, log);
   noteSize(plan, ctx, log);
   // The size line above is all the app says about the count, so the count is not checked again.
-  const left = planProblems(plan, { ...ctx, size: { min: 0, max: Number.POSITIVE_INFINITY } }, ctx.pages === undefined, (line, ...keys) => log.say(line, ...keys));
+  const left = planProblems(plan, { ...ctx, size: { min: 0, max: Number.POSITIVE_INFINITY } }, ctx.pages === undefined, (line, ...keys) => log.say("title_of_the_course", line, ...keys));
   return left.length === 0 ? plan : null;
 }
 
@@ -99,7 +107,7 @@ function fixSectionTitles(plan: CoursePlan, log: RepairLog): void {
     } else if (earlier === last && norm(earlier.chapter ?? "") === norm(s.chapter ?? "")) {
       earlier.concepts.push(...s.concepts);
       earlier.studiedBefore = earlier.studiedBefore ?? s.studiedBefore;
-      log.say(`The plan listed the section ${quote(s.title)} twice in a row. The app joined the two.`);
+      log.say("section_joined", `The plan listed the section ${quote(s.title)} twice in a row. The app joined the two.`);
     } else {
       const old = s.title;
       const chapter = (s.chapter ?? "").trim();
@@ -110,7 +118,7 @@ function fixSectionTitles(plan: CoursePlan, log: RepairLog): void {
       taken.add(norm(title));
       first.set(norm(title), s);
       kept.push(s);
-      log.say(`Two sections were both named ${quote(old)}. The app named the second one ${quote(title)}, so the two can be told apart.`);
+      log.say("section_renamed", `Two sections were both named ${quote(old)}. The app named the second one ${quote(title)}, so the two can be told apart.`);
     }
   }
   plan.sections = kept;
@@ -141,13 +149,14 @@ function fixKeys(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): void 
       earlier.passages.push(...c.passages.filter((p: PlanPassage) => !seen.has(`${p.source}|${copyKey(p.startsWith)}`)));
       earlier.prerequisites = [...new Set([...earlier.prerequisites, ...c.prerequisites.filter((p) => p !== earlier.key)])];
       gone.add(c);
-      log.say(`The plan listed ${quote(c.title)} twice, under the same key. The app joined the two into one.`, earlier.key);
+      log.say("concept_joined", `The plan listed ${quote(c.title)} twice, under the same key. The app joined the two into one.`, earlier.key);
     } else {
       const old = c.key;
       c.key = freshKey(old, used);
       used.add(c.key);
       first.set(c.key, c);
       log.say(
+        earlier !== undefined ? "key_of_another_concept" : "key_of_the_course",
         earlier !== undefined
           ? `${quote(earlier.title)} and ${quote(c.title)} had the same key. The app gave ${quote(c.title)} its own.`
           : `${quote(c.title)} had the key of ${quote(course as string)}, which your course already has. The app gave it its own key.`,
@@ -167,15 +176,17 @@ function fixConcepts(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): v
   for (const c of everything(plan)) {
     const here = quote(c.title);
     if (additions.has(c)) {
-      if (c.existingNote !== null || c.passages.length > 0) {
+      // What the user's other files teach is not an addition. The passage goes, and the addition stays theirs to tick.
+      const own = c.passages.filter((p) => p.source.startsWith("yours-") && ctx.gaps?.has(p.source) !== true);
+      if (c.existingNote !== null || own.length > 0) {
         c.existingNote = null;
         c.needs = null;
-        c.passages = [];
-        log.say(`${here} is a recommended addition, which has no existing note and no passages. The app cleared them.`, c.key);
+        c.passages = c.passages.filter((p) => !own.includes(p));
+        log.say("addition_cleared", `${here} is a recommended addition, which has no existing note and no passages of the files your course is made from. The app cleared them.`, c.key);
       }
     } else {
       if (c.existingNote !== null && !ctx.existing.has(c.existingNote)) {
-        log.say(`${here} named the note ${quote(c.existingNote)} as already in your Library, but the Library has no such note. The app cleared that.`, c.key);
+        log.say("note_unknown", `${here} named the note ${quote(c.existingNote)} as already in your Library, but the Library has no such note. The app cleared that.`, c.key);
         c.existingNote = null;
         c.needs = null;
       }
@@ -185,11 +196,11 @@ function fixConcepts(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): v
     // idea there, so the plan is not lost for one missing line; a line kept on a concept with no note is cleared.
     if (c.existingNote !== null && !c.needs?.trim()) {
       c.needs = c.idea;
-      log.say(`${here} reuses the note ${quote(c.existingNote)} without saying what this course needs from it. The app used the concept's own idea for that.`, c.key);
+      log.say("needs_filled", `${here} reuses the note ${quote(c.existingNote)} without saying what this course needs from it. The app used the concept's own idea for that.`, c.key);
     } else if (c.existingNote === null && c.needs != null) c.needs = null;
     if (c.kind === "pattern" && (c.keyInsight ?? "").trim().length < 20) {
       c.kind = "idea";
-      log.say(`${here} was marked as a pattern but has no key insight. The app made it a plain idea.`, c.key);
+      log.say("pattern_to_idea", `${here} was marked as a pattern but has no key insight. The app made it a plain idea.`, c.key);
     }
     if (ctx.pages !== undefined || c.passages.length > 0) {
       const bad = c.passages.filter((p) => !passageUsable(p, ctx));
@@ -197,6 +208,7 @@ function fixConcepts(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): v
         c.passages = c.passages.filter((p) => !bad.includes(p));
         const sources = [...new Set(bad.map((p) => p.source))];
         log.say(
+          "passages_removed",
           ctx.pages !== undefined
             ? `${here} named ${bad.length === 1 ? "a passage" : `${bad.length} passages`} of ${list(sources)}, which ${sources.length === 1 ? "is" : "are"} not one of your pages. The app removed ${bad.length === 1 ? "it" : "them"}.`
             : `${here} named ${bad.length === 1 ? "a passage" : `${bad.length} passages`} of ${list(sources)}, which was never saved. The app removed ${bad.length === 1 ? "it" : "them"}.`,
@@ -215,12 +227,12 @@ function fixConcepts(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): v
       else if (kept.includes(p)) twice = true;
       else kept.push(p);
     }
-    if (itself) log.say(`${here} listed itself under Study first. The app removed that.`, c.key);
-    if (unknown.length > 0) log.say(`${here} listed ${list(unknown)} under Study first, but nothing in the plan or your Library has ${unknown.length === 1 ? "that name" : "those names"}. The app removed ${unknown.length === 1 ? "it" : "them"}.`, c.key);
-    if (twice) log.say(`${here} listed the same concept twice under Study first. The app kept one.`, c.key);
+    if (itself) log.say("study_first_itself", `${here} listed itself under Study first. The app removed that.`, c.key);
+    if (unknown.length > 0) log.say("study_first_unknown", `${here} listed ${list(unknown)} under Study first, but nothing in the plan or your Library has ${unknown.length === 1 ? "that name" : "those names"}. The app removed ${unknown.length === 1 ? "it" : "them"}.`, c.key);
+    if (twice) log.say("study_first_twice", `${here} listed the same concept twice under Study first. The app kept one.`, c.key);
     c.prerequisites = kept;
     if (c.kindOf !== null && (c.kindOf === c.key || !known(c.kindOf))) {
-      log.say(`${here} was said to be a kind of ${quote(c.kindOf)}, which is not another concept of the plan or a note in your Library. The app cleared that.`, c.key);
+      log.say("parent_unknown", `${here} was said to be a kind of ${quote(c.kindOf)}, which is not another concept of the plan or a note in your Library. The app cleared that.`, c.key);
       c.kindOf = null;
     }
   }
@@ -249,7 +261,7 @@ function fixSplit(c: PlanConcept, here: string, isAddition: boolean, ctx: PlanCh
     return;
   }
   c.splitFrom = null;
-  log.say(`${here} was to be split from ${quote(from)}, but ${why}. The app cleared the split.`, c.key);
+  log.say("split_cleared", `${here} was to be split from ${quote(from)}, but ${why}. The app cleared the split.`, c.key);
 }
 
 /** A passage is usable when its source is one of the user's pages (an imported course) or a saved source (a Taught course). */
@@ -261,16 +273,22 @@ function passageUsable(p: { source: string }, ctx: PlanCheckContext): boolean {
 /**
  * A concept of an imported course that names no passage of the user's pages cannot be written from
  * them. It is not dropped: it becomes a recommended addition, which the user ticks if they want it
- * and which is written from web research.
+ * and which is written from web research. So does a concept that only extra reading teaches, with its passages.
  */
-function moveUnsourced(plan: CoursePlan, log: RepairLog): void {
+function moveUnsourced(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): void {
   const moved = new Set<PlanConcept>();
   const additions: PlanAddition[] = [...(plan.additions ?? [])];
   for (const c of conceptsOf(plan)) {
-    if (c.existingNote !== null || c.passages.length > 0 || (c.splitFrom ?? null) !== null) continue;
+    if (onlyFromGaps(c, ctx)) {
+      moved.add(c);
+      additions.push({ ...c, reason: "Only your extra reading teaches this. Tick it if you want it in the course." });
+      log.say("concept_to_additions", `Only your extra reading teaches ${quote(c.title)}. The app moved it to the recommended additions.`, c.key);
+      continue;
+    }
+    if (ctx.pages === undefined || c.existingNote !== null || c.passages.length > 0 || (c.splitFrom ?? null) !== null) continue;
     moved.add(c);
     additions.push({ ...c, passages: [], existingNote: null, reason: "Your pages do not show where this is taught, so it is offered here instead. Tick it if you want it written from web research." });
-    log.say(`${quote(c.title)} named no passage of your pages. The app moved it to the recommended additions, where you can tick it to have it written from web research.`, c.key);
+    log.say("concept_to_additions", `${quote(c.title)} named no passage of your pages. The app moved it to the recommended additions, where you can tick it to have it written from web research.`, c.key);
   }
   if (moved.size === 0) return;
   removeConcepts(plan, moved);
@@ -288,13 +306,13 @@ function breakLoops(plan: CoursePlan, log: RepairLog): void {
     const path = loop.map((k) => byKey.get(k)?.title ?? k).join(" -> ");
     if (from.prerequisites.some(names)) {
       from.prerequisites = from.prerequisites.filter((p) => !names(p));
-      log.say(`The Study first links formed a loop (${path}). The app removed ${quote(to.title)} from the Study first list of ${quote(from.title)}.`, from.key);
+      log.say("study_first_loop", `The Study first links formed a loop (${path}). The app removed ${quote(to.title)} from the Study first list of ${quote(from.title)}.`, from.key);
     } else if (from.kindOf !== null && names(from.kindOf)) {
       from.kindOf = null;
-      log.say(`The link to the parent idea ${quote(to.title)} formed a loop (${path}). The app removed that link.`, from.key);
+      log.say("parent_loop", `The link to the parent idea ${quote(to.title)} formed a loop (${path}). The app removed that link.`, from.key);
     } else {
       plan.forwardLinks = plan.forwardLinks.filter((f) => !(f.later === from.key && f.earlier === to.key));
-      log.say(`The forward link from ${quote(to.title)} to ${quote(from.title)} formed a loop (${path}). The app removed that link.`, from.key);
+      log.say("forward_link_loop", `The forward link from ${quote(to.title)} to ${quote(from.title)} formed a loop (${path}). The app removed that link.`, from.key);
     }
   }
 }
@@ -311,9 +329,29 @@ function fixForwardLinks(plan: CoursePlan, log: RepairLog): void {
     const id = `${f.earlier}>${f.later}`;
     const why = a === undefined || b === undefined ? "names a concept that is not in the plan" : a >= b ? "does not go from an earlier concept to a later one" : seen.has(id) ? "is listed twice" : null;
     seen.add(id);
-    if (why !== null) log.say(`The forward link from ${name(f.earlier)} to ${name(f.later)} ${why}. The app removed it.`);
+    if (why !== null) log.say("forward_link_removed", `The forward link from ${name(f.earlier)} to ${name(f.later)} ${why}. The app removed it.`);
     return why === null;
   });
+}
+
+/** What extra reading adds to the course's notes must name a concept the course has, once, and passages of extra reading. */
+function fixImproves(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): void {
+  if (plan.improves === undefined) return;
+  const kept = new Map<string, PlanImprovement>();
+  for (const i of plan.improves) {
+    const passages = i.passages.filter((p) => ctx.gaps?.has(p.source) === true);
+    if (ctx.taken?.has(i.concept) !== true || passages.length === 0) {
+      log.say("improvement_removed", `What the extra reading adds to "${i.concept}" names no concept of the course, or no extra reading. The app left it out.`);
+      continue;
+    }
+    const earlier = kept.get(i.concept);
+    if (earlier === undefined) kept.set(i.concept, { ...i, passages });
+    else {
+      earlier.passages.push(...passages);
+      log.say("improvement_joined", `The extra reading's additions to "${i.concept}" came twice. The app put them together.`);
+    }
+  }
+  plan.improves = [...kept.values()];
 }
 
 /** Padding and unsure passages must name one of the user's files, and an unsure one a concept of the plan. */
@@ -323,7 +361,7 @@ function fixSifting(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): vo
     const before = plan.padding.length;
     plan.padding = plan.padding.filter((p) => isOwnFile(p.source));
     const lost = before - plan.padding.length;
-    if (lost > 0) log.say(`${lost === 1 ? "A passage" : `${lost} passages`} listed as padding named a source that is not one of your files. The app removed ${lost === 1 ? "it" : "them"} from that list.`);
+    if (lost > 0) log.say("padding_removed", `${lost === 1 ? "A passage" : `${lost} passages`} listed as padding named a source that is not one of your files. The app removed ${lost === 1 ? "it" : "them"} from that list.`);
   }
   if (plan.unsure === undefined) return;
   const conceptKeys = new Set(conceptsOf(plan).map((c) => c.key));
@@ -332,11 +370,11 @@ function fixSifting(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): vo
   const seen = new Set<string>();
   plan.unsure = plan.unsure.flatMap((u) => {
     if (!isOwnFile(u.source)) {
-      log.say(`The "Not sure: teach these?" passage ${quote(u.summary)} named a source that is not one of your files. The app removed it.`);
+      log.say("unsure_not_a_file", `The "Not sure: teach these?" passage ${quote(u.summary)} named a source that is not one of your files. The app removed it.`);
       return [];
     }
     if (!conceptKeys.has(u.concept)) {
-      log.say(`The "Not sure: teach these?" passage ${quote(u.summary)} named ${quote(titleOf.get(u.concept) ?? u.concept)}, which is not a concept of this plan. The app removed it.`);
+      log.say("unsure_not_a_concept", `The "Not sure: teach these?" passage ${quote(u.summary)} named ${quote(titleOf.get(u.concept) ?? u.concept)}, which is not a concept of this plan. The app removed it.`);
       return [];
     }
     if (!seen.has(u.key)) {
@@ -346,7 +384,7 @@ function fixSifting(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): vo
     const key = freshKey(u.key, used);
     used.add(key);
     seen.add(key);
-    log.say(`Two "Not sure: teach these?" passages had the same key. The app gave ${quote(u.summary)} its own.`);
+    log.say("unsure_key", `Two "Not sure: teach these?" passages had the same key. The app gave ${quote(u.summary)} its own.`);
     return [{ ...u, key }];
   });
 }
@@ -354,6 +392,6 @@ function fixSifting(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): vo
 /** A plan outside the size the check allows is kept whole; one line says so. */
 function noteSize(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): void {
   const count = conceptsOf(plan).length;
-  if (count > ctx.size.max) log.say(`The plan has ${count} concepts, more than the ${ctx.size.max} the app's check allows. The app kept all of them: nothing was dropped.`);
-  else if (count < ctx.size.min) log.say(`The plan has ${count} concepts, fewer than the ${ctx.size.min} the app's check expects. The app kept it as it is.`);
+  if (count > ctx.size.max) log.say("size_kept", `The plan has ${count} concepts, more than the ${ctx.size.max} the app's check allows. The app kept all of them: nothing was dropped.`);
+  else if (count < ctx.size.min) log.say("size_kept", `The plan has ${count} concepts, fewer than the ${ctx.size.min} the app's check expects. The app kept it as it is.`);
 }

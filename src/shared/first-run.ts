@@ -1,5 +1,7 @@
 // What the first-run screen, Home's "Add a subject" and the main process agree on (M2, M3, M5, M6, M27).
-import type { GoalFields, GoalKind } from "./goals.ts";
+import { purposeTooLong } from "./input-caps.ts";
+import type { Background } from "./background.ts";
+import type { GoalKind } from "./goals.ts";
 import type { MaterialRole } from "./materials.ts";
 import type { GoalLevel } from "./review.ts";
 
@@ -24,21 +26,19 @@ export const kindOf = (s: { mode: SubjectMode; inClass?: boolean | undefined }):
 /** How a subject of a kind is made, and whether its class teaches it. */
 export const kindFields = (kind: CourseKind): { mode: CourseMode; inClass: boolean } => ({ mode: kind === "taught" ? "taught" : "course", inClass: kind === "class" });
 
-/** One goal as the first-run screen sends it: its name, an optional date, the subjects it serves, and the Goals page's other fields. */
+/** Something to prepare for, as the first-run screen sends it: each becomes a practice schedule of the courses it names. */
 export interface FirstRunGoal {
   name: string;
-  /** The goal's date, "YYYY-MM-DD"; an empty string for none. */
+  /** Its day, "YYYY-MM-DD"; an empty string for none. */
   dueDate: string;
-  /** The codes of the subjects the user ticked for this goal (RD-53); none when left out. */
+  /** The codes of the subjects it is for; none when left out. */
   subjects?: string[];
-  /** What the goal is for or what it covers, as on the Goals page; empty or left out for none. The course planners read it. */
+  /** What it covers, in the user's words; empty or left out for none. */
   description?: string;
   /** Exam, Interview or Other (PD-40); left out, Other. */
   kind?: GoalKind;
-  /** How well the user wants to know it by its date; left out, Strong (RD-46). */
+  /** How well prepared the user wants to be; left out, Strong (RD-46). */
   level?: GoalLevel;
-  /** "Put it first each day"; left out, no. */
-  putFirst?: boolean;
 }
 
 /** A subject the user adds, at the first run or later. */
@@ -49,13 +49,10 @@ export interface NewSubject {
   mode: CourseMode;
   /** True for a course made from the user's pages that their class teaches (kind "class"); left out or false otherwise. */
   inClass?: boolean;
+  /** What the user wants from the course, in their own words. The forms ask for it and the main process refuses a course without it. */
+  purpose?: string;
 }
 
-/** The goals a subject added after the first run serves (RD-53): ticked goals of the user's, and goals made with "New goal" that are saved only when the subject is. */
-export interface SubjectGoals {
-  goalIds: number[];
-  newGoals: GoalFields[];
-}
 
 /** One of the user's own pages already saved for a subject, as the first-run screen lists it. */
 export interface SavedPage {
@@ -76,13 +73,19 @@ export interface SavedPage {
   role: MaterialRole | null;
 }
 
-/** The example shown in the empty About you box, at the first run and in Settings > About you. */
-export const ABOUT_ME_EXAMPLE = "For example: I am a nurse with a biology degree. I have never programmed, and I last did maths at school.";
+/**
+ * Why a new course's words on what the user wants from it cannot be taken, in plain words; null when they can. Every course says it
+ * (the user, 2026-12-22): its planner follows these words first, and without them it would have to guess.
+ */
+export function purposeProblem(subject: Pick<NewSubject, "name" | "purpose">): string | null {
+  const words = typeof subject.purpose === "string" ? subject.purpose.trim() : "";
+  return words === "" ? `Please say what you want from ${subject.name.trim()}.` : purposeTooLong(subject.name.trim(), words);
+}
 
 export interface FirstRunInput {
   /** The user's own words about themselves. */
-  aboutMe: string;
-  /** The goals in the user's order; the order breaks ties (M3.1). */
+  background: Background;
+  /** What the user prepares for in these courses. */
   goals: FirstRunGoal[];
   subjects: NewSubject[];
   /** The daily review time in minutes, the same for every day; null or left out when the user typed none, and Home's Review box then asks for it. */

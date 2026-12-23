@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
 import type { Question, Response } from "../src/shared/lesson.ts";
-import type { ConceptSkip } from "../src/shared/goals.ts";
+import type { ConceptSkip } from "../src/shared/review-settings.ts";
 import type { EndSummary, GoalProgress, HomeReview, QuizQuestion, ReviewedAnswer, ReviewRow, ReviewScreen } from "../src/shared/review-session.ts";
 import { active, choice, course, end, home } from "./helpers/review-page.ts";
 import { pickQuestion } from "./helpers/review-fixture.ts";
@@ -135,7 +135,7 @@ test("a concept skipped before comes up with the corner notice and its two butto
   assert.match(plain, />See it more often again<\/button>/);
   assert.doesNotMatch(plain, /84%/);
   const targets = r.html(createElement(QuizView, quizProps({ corner: skip, showTargets: true })));
-  assert.match(targets, /Its target is 84%; the goal&#x27;s is 90%\./);
+  assert.match(targets, /Its target is 84%; the schedule&#x27;s is 90%\./);
 });
 
 test("the notice after a Skip names the concept and offers Undo; with targets on it gives the new target", () => {
@@ -353,7 +353,7 @@ test("an answered match question draws its pairs and the right partner where the
 // ---- The end card --------------------------------------------------------------------------------
 
 const endHtml = (e: EndSummary) => r.html(createElement(EndCard, { end: e, openFailure: none }));
-const cardHtml = (review: HomeReview) => r.html(createElement(ReviewCardView, { review, onOpenGoals: none, whyButton: null }));
+const cardHtml = (review: HomeReview) => r.html(createElement(ReviewCardView, { review, whyButton: null }));
 const page = (day: HomeReview) => r.html(createElement(ReviewOverview, { day, refresh: none, onFinish: none, openFailure: none }));
 const words = (html: string) => html.replace(/<[^>]*>/g, "").replaceAll("&#x27;", "'").replaceAll("\u00a0", " ");
 const failure = { ids: ["ab-01", "ab-02"], reason: null, retrying: false };
@@ -429,7 +429,6 @@ test("course groups, the paused quiz and the writing wait", () => {
 test("Home opens the day's choices, except for a named resume", () => {
   const start = cardHtml(home());
   assert.match(words(start), /Questions left \(23\)About 9 minutesOpen Review/);
-  assert.match(start, />Goals<\/button>/);
   assert.match(words(cardHtml(home({ active: active() }))), /ABQuestion 2 of 4Resume quiz/);
   assert.match(words(cardHtml(home({ mixed: choice({ left: { questions: 1, minutes: 0.3 } }) }))), /Questions left \(1\)About 1 minute/);
 });
@@ -470,8 +469,6 @@ test("Why shows the day's plan with its numbers", () => {
       { noteId: "cd-01", title: "Array", subject: "cd", dueDay: "2026-12-15", recall: 0.8, target: 0.85, minutes: 0.5, minutesFromQuestion: true, relearn: false, part: "rest", share: null, place: null, fit: false },
     ],
     cuts: { answered_today: 0, skipped_today: 0, taught_today: 0, no_question: 0 },
-    putFirstMinutes: 0,
-    putFirstOverLimit: false,
     noteHashes: {},
   };
   const html = r.html(createElement(WhyPlan, { plan }));
@@ -497,8 +494,8 @@ test("each course's next lesson is on Home, with Start, and Continue for one beg
 const dated: GoalProgress = { goalId: 1, name: "Interviews", readyToday: 0.24, lessonsToTake: 6, practiceToReach: 4, dated: { date: "2027-01-14", level: "strong", target: 0.9, ready: 18, needReviews: 42, notStarted: 142 }, undated: null };
 const undated: GoalProgress = { goalId: 2, name: "Understand databases", readyToday: 0.5, lessonsToTake: 0, practiceToReach: 0, dated: null, undated: { started: 62, notStarted: 140 } };
 
-test("each goal shows recall on Home and only the work still outstanding, and nothing when there are no goals", () => {
-  const html = r.html(createElement(ProgressLinesView, { lines: [dated, undated], today: "2026-12-15", showTargets: false, onOpenGoals: none }));
+test("each schedule shows recall on Home and only the work still outstanding, and nothing when there is none", () => {
+  const html = r.html(createElement(ProgressLinesView, { lines: [dated, undated], today: "2026-12-15", showTargets: false }));
   assert.match(html, /Interviews/);
   assert.match(html, /Ready today: 24%/);
   assert.match(html, /Lessons to take \(6\)/);
@@ -507,12 +504,12 @@ test("each goal shows recall on Home and only the work still outstanding, and no
   assert.match(html, /Ready today: 50%/);
   assert.doesNotMatch(html.split("Understand databases")[1]!, /Lessons to take|Practice to reach/);
   assert.doesNotMatch(html, /overdue|on track/i);
-  assert.match(html, /<h2 id="home-goals-title" class="home-goals-title">Your goals<\/h2>/);
+  assert.match(html, /<h2 id="home-schedules-title" class="home-schedules-title">Your schedules<\/h2>/);
   assert.doesNotMatch(html, />Why</, "no Why (the user, 2026-12-04)");
-  assert.equal(r.html(createElement(ProgressLinesView, { lines: [], today: "2026-12-15", showTargets: false, onOpenGoals: none })), "");
+  assert.equal(r.html(createElement(ProgressLinesView, { lines: [], today: "2026-12-15", showTargets: false })), "");
 });
 
-test("the counts in a progress line's tooltip: three for a dated goal, two for an undated one, with the target when targets are on", () => {
+test("the counts in a progress line's tooltip: three for a schedule with a day, two for one without, with the target when targets are on", () => {
   assert.match(progress.countsOf(dated, "2026-12-15", false), /^For .*14.*: 18 ready, 42 need reviews before then, 142 not started$/);
   assert.match(progress.countsOf(dated, "2026-12-15", true), /18 already at 90%, 42 need reviews before then, 142 not started/);
   assert.equal(progress.countsOf(undated, "2026-12-15", false), "62 started, 140 not started");

@@ -329,8 +329,23 @@ test("the inbox takes dropped files one after another, shows each file's state, 
     const events = study.db.prepare("SELECT data FROM events WHERE kind = 'source_file_taken'").all() as { data: string }[];
     assert.equal(events.length, 3);
 
-    inbox.clearFinished();
+    inbox.clearFinished("cd");
     assert.deepEqual(inbox.items(), []);
+  } finally {
+    study.dispose();
+  }
+});
+
+test("clearing the finished files of one subject leaves the other subjects' files on the list", async () => {
+  const { study, store } = setup();
+  try {
+    const inbox = new Inbox({ store, call: { db: study.db } });
+    const file = (name: string) => ({ name, read: async () => enc(`${name} has words in it.`) });
+    inbox.add("cd", [file("first.md"), file("second.pages")]);
+    inbox.add("bi", [file("third.md"), file("fourth.pages")]);
+    await inbox.idle();
+    inbox.clearFinished("cd");
+    assert.deepEqual(inbox.items().map((i) => [i.subject, i.name]), [["bi", "third.md"], ["bi", "fourth.pages"]]);
   } finally {
     study.dispose();
   }

@@ -6,7 +6,7 @@ import { CourseFromSettings } from "./courses/course-links.ts";
 import type { CoursePageKind } from "./courses/course-needs.ts";
 import { DockerStartNotice } from "./DockerStart.tsx";
 import { FirstRun } from "./firstrun/FirstRun.tsx";
-import { GoalsScreen } from "./goals/GoalsScreen.tsx";
+import { BackgroundScreen } from "./background/BackgroundScreen.tsx";
 import { LibraryScreen } from "./library/LibraryScreen.tsx";
 import { LibrarySettings } from "./library/LibrarySettings.tsx";
 import { pointSettingsAt, showLibraryPage } from "./library/library-state.ts";
@@ -142,11 +142,6 @@ export function App() {
     open("learn");
   }
 
-  /** Opens the Goals page. Review's and Home's "Goals" links call it. */
-  function openGoals(): void {
-    open("goals");
-  }
-
   /** Home's course banner: opens the Library on the page of the course that answers what waits (its plan's yes, its tools). */
   function openCourse(code: string, page: CoursePageKind): void {
     if (page === "writing") return openCourseSettings(code);
@@ -162,7 +157,7 @@ export function App() {
 
   const current = VIEW_INFO[view];
   const Settings = settingsFor === null ? undefined : PAGE_SETTINGS[settingsFor];
-  // The first time the app opens, nothing else shows until About me and the first goal are saved.
+  // The first time the app opens, nothing else shows until the welcome page is answered.
   if (firstRun === undefined) return null;
   if (!firstRun.done) return <FirstRun state={firstRun} onDone={() => setFirstRun({ ...firstRun, done: true })} />;
   return (
@@ -182,7 +177,7 @@ export function App() {
         <ul className="nav-group">{navItems(SIDEBAR_UPPER, false, view, collapsed, goTo, setSettingsFor)}</ul>
         {/* The four modes, Learn first: their group stands in the middle, halfway between the Library and the foot (styles.css). */}
         <ul className="nav-group nav-modes">{navItems(SIDEBAR_MODES, true, view, collapsed, goTo, setSettingsFor)}</ul>
-        {/* The foot: Goals, Theme and Settings. */}
+        {/* The foot: Background, Stats, Theme and Settings. */}
         <ul className="nav-group">{navItems(SIDEBAR_FOOT, false, view, collapsed, goTo, setSettingsFor)}</ul>
       </nav>
       <DockerStartNotice />
@@ -191,11 +186,11 @@ export function App() {
       ) : view === "learn" ? (
         <LearnScreen start={lessonStart} />
       ) : view === "review" ? (
-        <ReviewScreen onOpenGoals={openGoals} />
+        <ReviewScreen />
       ) : view === "practice" ? (
         <PracticeScreen open={practiceEntry} onStartLesson={startLesson} />
-      ) : view === "goals" ? (
-        <GoalsScreen />
+      ) : view === "background" ? (
+        <BackgroundScreen />
       ) : view === "lifetime" ? (
         <LifetimeScreen />
       ) : view === "theme" ? (
@@ -206,17 +201,16 @@ export function App() {
         <main className="screen">
           <KeptScroll place={view} className="panel panel-pad glass" key={view} data-design-rules="">
             <PageTitle mode={view}>{current.label}</PageTitle>
-            {/* Home, top to bottom: "Needs you", with the questions about goals whose date has passed and a banner for each course that needs the user (they ask something, so they come first), the four boxes (HOME_BOXES' order), then the rest. */}
+            {/* Home, top to bottom: "Needs you", with the schedules whose day has passed and a banner for each course that needs the user (they ask something, so they come first), the four boxes (HOME_BOXES' order), then the rest. */}
             {view === "home" && <HomeAttention onOpenCourse={openCourse} />}
             {view === "home" && (
               <HomeGrid
-                onOpenGoals={openGoals}
                 onOpenPractice={openPractice}
                 onOpenConversation={openPracticeConversation}
                 onStartLesson={startLesson}
               />
             )}
-            {view === "home" && <ProgressLines onOpenGoals={openGoals} />}
+            {view === "home" && <ProgressLines />}
             {view !== "home" && (
               <PageMessage title={`${current.label} is not built yet.`}>
                 <p>{current.blurb}</p>

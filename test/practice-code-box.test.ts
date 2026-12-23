@@ -458,7 +458,7 @@ test("the test results show every example test with what was expected and what c
     assert.match(html, /debug line/);
     assert.doesNotMatch(html, /Two large numbers/, "a hidden test that passed is only counted");
     assert.doesNotMatch(html, /Expected/, "no example test failed, so no expected value is shown");
-    // The result screen: Try again stands where Next item did.
+    // The result screen: Try again stands where Next problem did.
     const screen = rendering.html(createElement(ResultScreen as never, { result: view, onNext: () => undefined, onBack: () => undefined, onChange: () => undefined, onConversation: () => undefined }));
     assert.match(screen, /Try again/);
     assert.match(screen, /Find what went wrong/);

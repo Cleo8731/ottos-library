@@ -23,7 +23,7 @@ export interface SavedSection {
 /**
  * A part scope as the course plan stands now. A section ticked whole that the plan no longer has (a refine renamed or removed it) is
  * replaced by the concepts it held when last saved that are still in the plan and not unticked, ticked one by one; its title goes in
- * `missing`, so the Goals page can say so. A concept the plan no longer has is dropped. The result is tidied, so a renamed section whose
+ * `missing`, so the schedule's page can say so. A concept the plan no longer has is dropped. The result is tidied, so a renamed section whose
  * concepts are all still together is ticked whole again under its new title. With no plan to read, the scope is kept as saved.
  */
 export function repairScope(plan: readonly CourseSection[], saved: readonly SavedSection[], ticked: readonly string[], unticked: readonly string[]): SubjectScope {
@@ -112,38 +112,5 @@ export function dropScopes(db: StudyDb, goalId: number, keep: readonly string[] 
 export function coveredByPart(db: StudyDb, scopes: ReadonlyMap<string, SubjectScope>): Map<string, ReadonlySet<string>> {
   const out = new Map<string, ReadonlySet<string>>();
   for (const [subject, scope] of scopes) if (scope.kind === "part") out.set(subject, coveredKeysOf(courseSections(db, subject), scope));
-  return out;
-}
-
-/** The titles of a course's concepts by key, for words. */
-function titlesOf(sections: readonly CourseSection[]): Map<string, string> {
-  return new Map(sections.flatMap((s) => s.concepts.map((c) => [c.key, c.title] as const)));
-}
-
-const quoted = (list: readonly string[]): string => list.map((x) => `"${x}"`).join(", ");
-
-/**
- * What each goal that covers only part of a subject covers, in words for the writers (PD-40: "the writers are also given each goal's
- * kind"; PD-41: what the planner and the writers are told about the goal). A goal that covers every subject it serves whole has no entry.
- */
-export function coverageWords(db: StudyDb): Map<number, string> {
-  const names = new Map((db.prepare("SELECT code, name FROM subjects").all() as { code: string; name: string }[]).map((s) => [s.code, s.name]));
-  const out = new Map<number, string>();
-  for (const [goalId, scopes] of readScopes(db)) {
-    const parts: string[] = [];
-    for (const [subject, scope] of scopes) {
-      if (scope.kind !== "part") continue;
-      const titles = titlesOf(courseSections(db, subject));
-      const name = names.get(subject) ?? subject;
-      const named = (keys: readonly string[]): string[] => keys.map((k) => titles.get(k) ?? k);
-      const what = [
-        scope.sections.length > 0 ? `the sections ${quoted(scope.sections)}` : "",
-        scope.ticked.length > 0 ? `the concepts ${quoted(named(scope.ticked))}` : "",
-        scope.unticked.length > 0 ? `without the concepts ${quoted(named(scope.unticked))}` : "",
-      ].filter((x) => x !== "");
-      parts.push(what.length === 0 ? `covers none of ${name} yet` : `covers only part of ${name}: ${what.join(", ")}`);
-    }
-    if (parts.length > 0) out.set(goalId, parts.join("; "));
-  }
   return out;
 }

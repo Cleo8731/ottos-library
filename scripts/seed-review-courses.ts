@@ -55,7 +55,7 @@ if (firstRunDone(db)) {
   process.exit(1);
 }
 completeFirstRun(db, {
-  aboutMe: "A sample learner for screenshots.",
+  background: { known: "A sample learner for screenshots.", style: "", toward: "" },
   goals: [{ name: "Pass the spring exams", dueDate: addDays(today, 60), subjects: courses.slice(0, 2).map((c) => c.code) }],
   subjects: courses.map((c) => ({ code: c.code, name: c.name, mode: "taught" as const })),
 });

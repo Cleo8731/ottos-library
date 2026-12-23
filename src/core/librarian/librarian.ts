@@ -31,9 +31,12 @@ import { locateQuote } from "../sources/quote.ts";
 import type { SourceRecord, SourceStore } from "../sources/store.ts";
 import { CLAIM_ANCHOR } from "../../shared/claims.ts";
 import { withoutFigures } from "../../shared/figures.ts";
-import type { CoursePlan, Depth, PlanAddition, PlanConcept, PlanEdits, PlanPart, PlanPassage } from "../../shared/courses.ts";
+import type { CoursePlan, Depth, PlanAddition, PlanConcept, PlanEdits, PlanImprovement, PlanPart, PlanPassage } from "../../shared/courses.ts";
 import { DEPTHS } from "../../shared/courses.ts";
+import type { MaterialsResult } from "../../shared/materials.ts";
 import { nextToAsk, notesAhead, notesForMarks, notesNeeded, pendingNotes, shellsQueuedNotesNeed, waitingFor, type CourseRows } from "./ahead.ts";
+import { improvedNote, runImprove, type ImproveInput } from "./improve-note.ts";
+import { additionRow, additionRows, insertAddition, markAdditionsSeen, putIn, setAddition, takeOut, type AdditionRow } from "./note-additions.ts";
 import { importedSize, runImportedPlanner, runMorePlanner, type CourseSoFar } from "./imported.ts";
 import { libraryIndex, libraryLayout, readNoteTool } from "./library-index.ts";
 import { lensesOf } from "./lenses.ts";
@@ -42,7 +45,7 @@ import { proposal, type Proposal } from "./at-yes.ts";
 import { comparisonRequest, libraryChange } from "./compare.ts";
 import { runPlanner, planSize, type PlanSize } from "./planner.ts";
 import { carriedEdits, mergedPlan, refineMarks, runRefine as runRefinePlanner, runTaughtMore } from "./refine.ts";
-import { choicesOf, goalsForCourse, type PassageNote, type PromptGoal } from "./sifting.ts";
+import { choicesOf, type PassageNote } from "./sifting.ts";
 import { OTHER_SECTION, conceptPlaces, courseSections, plannedSections } from "./sections.ts";
 import { markConceptStudied, markStudied, startIfStudied, studiedConceptKeys } from "./studied.ts";
 import { setInClass, startClassNotes, startIfInClass, type ClassEffect } from "./in-class.ts";
@@ -131,6 +134,11 @@ export interface LibrarianOptions {
   usage?: PlanUsage;
   /** A course size that replaces the usual one (for development runs). */
   planSize?: PlanSize;
+  /**
+   * Sorts the files of a course that nobody has sorted yet (Materials), so the user sees what each is used for before the course is
+   * planned from them. Without it a course is planned at once, and the planner sorts its files in its own call.
+   */
+  sortFiles?: (subject: string) => void;
   /** Called when a course's first plan arrives, before its yes: the plan says what each of the user's files is used for, and the course's Materials keeps that. */
   onPlanReady?: (subject: string, plan: CoursePlan) => void;
   /** Called after a course's own plan has had its yes (not a plan for pages added later): the tool finder starts then (RD-61). */
@@ -156,7 +164,7 @@ const defaultSchedule: NonNullable<LibrarianOptions["schedule"]> = (run, ms) => 
   return { cancel: () => clearTimeout(timer) };
 };
 
-type Job = { kind: "plan"; subject: string } | { kind: "more"; id: number; subject: string } | { kind: "refine"; id: number } | { kind: "write"; row: ConceptRow };
+type Job = { kind: "plan"; subject: string } | { kind: "more"; id: number; subject: string } | { kind: "refine"; id: number } | { kind: "write"; row: ConceptRow } | { kind: "improve"; row: AdditionRow };
 
 /** Shared by writers launched in one synchronous pass, never across a wait for a model or a user action. */
 interface WriteBatch {
@@ -183,6 +191,8 @@ export class Librarian {
   private readonly planRetries = new Set<string | number>();
   private readonly runningRefines = new Set<number>();
   private readonly runningWrites = new Set<string>();
+  /** The additions from extra reading that are being written now, by their ids. */
+  private readonly runningImproves = new Set<number>();
 
   constructor(options: LibrarianOptions) {
     this.o = options;
@@ -215,6 +225,7 @@ export class Librarian {
     for (const row of conceptRows(this.o.db)) {
       if (row.status === "writing") setConceptState(this.o.db, row.subject, row.key, { status: "queued" }, now);
     }
+    for (const row of additionRows(this.o.db)) if (row.status === "writing") setAddition(this.o.db, row.id, { status: "waiting" }, now);
     this.kick();
   }
 
@@ -247,6 +258,42 @@ export class Librarian {
   }
 
   // ---- What the user can do ----------------------------------------------------------
+
+  /** Courses were just added. One with files of the user's own waits for their look at how the files are used; the others are planned at once. */
+  coursesAdded(subjects: readonly string[]): void {
+    for (const subject of subjects) if (planRow(this.o.db, subject)?.status === "queued") this.waitForLook(subject);
+    this.changed();
+    this.kick();
+  }
+
+  /** Has a course's unsorted files sorted before it is planned. False when there are none, so nothing has to be waited for. */
+  private waitForLook(subject: string): boolean {
+    if (this.o.sortFiles === undefined) return false;
+    const rows = materialRows(this.o.db, subject);
+    if (!this.o.sources.forSubject(subject).some((r) => r.kind === "yours" && isUnsorted(rows.get(r.id) ?? null))) return false;
+    updatePlan(this.o.db, subject, { status: "files", note: null, plan: null, edits: noEdits(), marks: null, repairs: null });
+    this.o.sortFiles(subject);
+    return true;
+  }
+
+  /** The user has looked at how the files are used: the course is planned from them, or the files that came later are. */
+  planFiles(subject: string, part: PlanPart = "course"): void {
+    if (part === "more") {
+      const open = openMore(this.o.db, subject);
+      if (open === null || open.status !== "files") return;
+      const pages = this.unplannedPages(subject).filter((id) => open.pages.includes(id));
+      const read = this.ownPages(subject).some((p) => pages.includes(p.id) && p.facts !== true);
+      // Extra reading is read too, for what it adds to the course's notes. With neither that nor a file to teach from there is nothing
+      // to plan: the files stay in the course for what they are used for, and one that is set to teach later is still new.
+      if (read || open.text.trim() !== "") updateMore(this.o.db, open.id, { status: "queued", pages });
+      else updateMore(this.o.db, open.id, { status: "dismissed", pages: [] });
+    } else {
+      if (planRow(this.o.db, subject)?.status !== "files") return;
+      updatePlan(this.o.db, subject, { status: "queued" });
+    }
+    this.changed();
+    this.kick();
+  }
 
   /** Changes a concept's (or a recommended addition's) suggested depth before the yes. */
   setDepth(subject: string, key: string, depth: Depth, part: PlanPart = "course"): void {
@@ -502,7 +549,11 @@ export class Librarian {
     this.kick();
     // A later part of a course does not look for tools again; "Find tools again" on the card does.
     if (part === "course") this.o.onCourseApproved?.(subject);
-    else if (kept.some((c) => !c.splitFrom)) this.o.onConceptsAdded?.(subject);
+    else {
+      if (kept.some((c) => !c.splitFrom)) this.o.onConceptsAdded?.(subject);
+      // Files that came while this plan was made or waited for its yes.
+      this.pagesAdded(subject);
+    }
   }
 
   /**
@@ -550,8 +601,10 @@ export class Librarian {
     } else {
       const row = planRow(this.o.db, subject);
       if (row === null || (row.status !== "failed" && row.status !== "ready")) return;
-      if (row.status === "failed") this.planRetries.add(subject);
-      updatePlan(this.o.db, subject, { status: "queued", note: null, plan: null, edits: noEdits(), marks: null, repairs: null });
+      if (!this.waitForLook(subject)) {
+        if (row.status === "failed") this.planRetries.add(subject);
+        updatePlan(this.o.db, subject, { status: "queued", note: null, plan: null, edits: noEdits(), marks: null, repairs: null });
+      }
     }
     this.dismissFailedRefine(subject, part);
     this.changed();
@@ -564,36 +617,37 @@ export class Librarian {
     if (row === null || (row.status !== "nothing" && row.status !== "failed")) return;
     updateMore(this.o.db, row.id, { status: "dismissed" });
     this.changed();
+    // Files that came while that plan was open have waited for it.
+    if (row.status === "nothing") this.pagesAdded(subject);
   }
 
   // ---- Pages added to an imported course -----------------------------------------------
 
   /**
-   * The inbox took pages for a subject. Only an imported course reacts: pages no plan has read
-   * yet get a plan of their own, which waits for the user's yes (a planned course just keeps the
-   * pages as sources that later notes read). The plan waits until the course's own plan has had
-   * its yes, so it can be told which concepts the course has.
+   * A subject got files it is taught from. Only an imported course reacts: files no plan has read yet get a plan of their
+   * own (a planned course just keeps them as sources that later notes read). It is made once the user has looked at how the
+   * files are used and started it (planFiles), and once the course's own plan has had its yes, so it can be told which
+   * concepts the course has. `files` are all the files that came together, whatever they are used for: the look shows them all.
    */
-  pagesAdded(subject: string): void {
+  pagesAdded(subject: string, files: readonly string[] = []): void {
     const info = learnerContext(this.o.db)?.subjects.find((s) => s.code === subject);
     const plan = planRow(this.o.db, subject);
     if (info?.mode !== "course" || plan === null) return;
     // The course's first plan has not read its pages yet, or failed: planning again reads them all.
-    if (plan.status === "queued" || plan.status === "failed") return;
+    if (plan.status === "files" || plan.status === "queued" || plan.status === "failed") return;
     const fresh = this.unplannedPages(subject);
     if (fresh.length === 0) return;
     const open = openMore(this.o.db, subject);
-    if (open === null) insertMore(this.o.db, subject, fresh);
+    // A plan for earlier files that is being made or waits for its yes is kept, and so is a refine that waits its turn. The new files
+    // wait until it is settled (confirm and dismissMore look again).
+    if (open !== null && (open.status === "planning" || open.status === "ready" || (open.status === "queued" && open.text !== ""))) return;
+    const pages = [...new Set([...fresh, ...files])];
+    if (open === null) insertMore(this.o.db, subject, pages, "", "files");
     else if (open.status === "nothing") {
       updateMore(this.o.db, open.id, { status: "dismissed" });
-      insertMore(this.o.db, subject, fresh);
-    } else if (open.status !== "planning") {
-      // Not yet given its yes: it is planned again over every page not yet read, which now includes the new ones.
-      updateMore(this.o.db, open.id, { status: "queued", pages: [...new Set([...open.pages, ...fresh])], plan: null, edits: noEdits(), note: null, marks: null, repairs: null });
-    }
-    // A plan being made now checks for pages that came meanwhile when its call ends.
+      insertMore(this.o.db, subject, pages, "", "files");
+    } else updateMore(this.o.db, open.id, { status: "files", pages: [...new Set([...open.pages, ...pages])], plan: null, edits: noEdits(), note: null, marks: null, repairs: null });
     this.changed();
-    this.kick();
   }
 
   // ---- Refining a plan -------------------------------------------------------------------------
@@ -730,6 +784,47 @@ export class Librarian {
     for (const id of refineFiles(this.o.db, subject)) covered.add(id);
     // Only a file a planner may read can bring new concepts: a file of problems or solutions is not planned from.
     return ownPageIds(this.o.sources, subject, readableBy(this.o.db, subject, "planner")).filter((id) => !covered.has(id));
+  }
+
+  // ---- What extra reading adds to written notes: the user strikes one, or puts it back ----
+
+  /** Leaves an addition out, or takes it out of its note when it is in it. */
+  async strikeAddition(subject: string, id: number): Promise<MaterialsResult> {
+    const row = additionRow(this.o.db, id);
+    if (row === null || row.subject !== subject || row.status === "struck") return { ok: true };
+    if (row.status === "done" && row.change !== null) {
+      const trouble = await takeOut(this.o.notes, row.noteId, row.change);
+      if (trouble !== null) return { ok: false, reason: trouble };
+      this.o.onNoteCommitted?.(row.noteId);
+    }
+    setAddition(this.o.db, id, { status: "struck", problem: null }, this.clock());
+    this.changed();
+    return { ok: true };
+  }
+
+  /**
+   * Puts a struck addition back as it was. One that was never written, or whose place in the note is gone, is written for the note as it
+   * is now; so is one that failed. The user pressed for it, so it passes the usage stop.
+   */
+  async addAgain(subject: string, id: number): Promise<MaterialsResult> {
+    const row = additionRow(this.o.db, id);
+    if (row === null || row.subject !== subject || (row.status !== "struck" && row.status !== "failed")) return { ok: true };
+    const change = row.change === null ? null : await putIn(this.o.notes, row.noteId, row.change);
+    if (change !== null) {
+      setAddition(this.o.db, id, { status: "done", change }, this.clock());
+      this.o.onNoteCommitted?.(row.noteId);
+    } else {
+      setAddition(this.o.db, id, { status: "waiting", change: null, problem: null, attempts: 0 }, this.clock());
+      this.planRetries.add(`improve/${id}`);
+      this.kick();
+    }
+    this.changed();
+    return { ok: true };
+  }
+
+  /** The user has the list of additions on the screen. */
+  additionsSeen(subject: string): void {
+    if (markAdditionsSeen(this.o.db, subject)) this.changed();
   }
 
   /** Sends a note that failed back for another try. The user pressed for it, so it passes the usage stop. */
@@ -973,7 +1068,7 @@ export class Librarian {
 
   /** The job name a piece of work calls the model by, which settles the model and so the provider. */
   private jobNameOf(job: Job): JobName {
-    return job.kind === "write" ? "note_writer" : "course_planner";
+    return job.kind === "write" || job.kind === "improve" ? "note_writer" : "course_planner";
   }
 
   /**
@@ -1004,6 +1099,7 @@ export class Librarian {
     if (job.kind === "plan") return this.planRetries.has(job.subject);
     if (job.kind === "more") return this.planRetries.has(job.id);
     if (job.kind === "refine") return this.planRetries.has(`refine/${job.id}`);
+    if (job.kind === "improve") return this.planRetries.has(`improve/${job.row.id}`);
     return job.row.asked;
   }
 
@@ -1050,7 +1146,7 @@ export class Librarian {
     this.wake = (this.o.schedule ?? defaultSchedule)(() => this.kick(), wait);
   }
 
-  /** The pieces of work that could start now, most urgent first: plans, then notes in teaching order. Nothing is marked as running. */
+  /** The pieces of work that could start now, most urgent first: plans, notes in teaching order, then additions to written notes. Nothing is marked as running. */
   private *candidates(): Generator<Job> {
     const db = this.o.db;
     const plannerFree = () => this.runningPlans.size + this.runningMore.size + this.runningRefines.size < 2;
@@ -1065,6 +1161,27 @@ export class Librarian {
         WHERE m.status = 'queued' AND p.status = 'approved' ORDER BY m.id`).all() as { id: number; subject_code: string }[];
       for (const more of later) if (plannerFree() && !this.runningMore.has(more.id)) yield { kind: "more", id: more.id, subject: more.subject_code };
     }
+    yield* this.writes();
+    yield* this.improves();
+  }
+
+  /** What extra reading adds to written notes, one at a time for a note, in the app's own number of writers that new notes leave free. */
+  private *improves(): Generator<Job> {
+    const waiting = additionRows(this.o.db).filter((a) => a.status === "waiting" && !this.runningImproves.has(a.id));
+    if (waiting.length === 0) return;
+    const busy = new Set(conceptRows(this.o.db).flatMap((r) => (r.status === "writing" ? [r.noteId, r.entry.splitFrom] : [])));
+    for (const a of additionRows(this.o.db)) if (this.runningImproves.has(a.id)) busy.add(a.noteId);
+    for (const row of waiting) {
+      if (this.runningWrites.size + this.runningImproves.size >= this.concurrency) return;
+      if (busy.has(row.noteId) || this.o.notes.read(row.noteId) === null) continue;
+      yield { kind: "improve", row };
+      if (this.runningImproves.has(row.id)) busy.add(row.noteId);
+    }
+  }
+
+  /** The notes that could be written now, in each course's own number of writers. */
+  private *writes(): Generator<Job> {
+    const db = this.o.db;
     const queued = db.prepare(`SELECT s.code FROM subjects s JOIN course_plans p ON s.code = p.subject_code
       WHERE p.status = 'approved' AND EXISTS (SELECT 1 FROM plan_concepts c WHERE c.subject_code = s.code AND c.status = 'queued')
       ORDER BY s.position`).all() as { code: string }[];
@@ -1122,6 +1239,9 @@ export class Librarian {
       } else if (job.kind === "refine") {
         this.planRetries.delete(`refine/${job.id}`);
         this.runningRefines.add(job.id);
+      } else if (job.kind === "improve") {
+        this.planRetries.delete(`improve/${job.row.id}`);
+        this.runningImproves.add(job.row.id);
       } else this.runningWrites.add(`${job.row.subject}/${job.row.key}`);
       yield job;
     }
@@ -1132,6 +1252,7 @@ export class Librarian {
       if (job.kind === "plan") await this.runPlan(job.subject);
       else if (job.kind === "more") await this.runMore(job.id);
       else if (job.kind === "refine") await this.runRefine(job.id);
+      else if (job.kind === "improve") await this.runImprove(job.row);
       else await this.runWrite(job.row, batch);
     } catch (e) {
       // A bug or a full disk: the work is marked failed with the reason, and the Librarian goes on.
@@ -1141,6 +1262,7 @@ export class Librarian {
         if (job.kind === "plan") updatePlan(this.o.db, job.subject, { status: "failed", note: programErrorText(e, "Planning") });
         else if (job.kind === "more") updateMore(this.o.db, job.id, { status: "failed", note: programErrorText(e, "Planning") });
         else if (job.kind === "refine") updateRefine(this.o.db, job.id, { status: "failed", note: programErrorText(e, "The refine"), finishedAt: this.clock() });
+        else if (job.kind === "improve") setAddition(this.o.db, job.row.id, { status: "failed", problem: programErrorText(e, "Adding to this note") }, this.clock());
         else setConceptState(this.o.db, job.row.subject, job.row.key, { status: "failed", problem: programErrorText(e, "Writing this note") }, this.clock());
         logEvent(this.o.db, "librarian_error", { job: job.kind, reason }, this.clock);
       } catch (inner) {
@@ -1150,6 +1272,7 @@ export class Librarian {
       if (job.kind === "plan") this.runningPlans.delete(job.subject);
       else if (job.kind === "more") this.runningMore.delete(job.id);
       else if (job.kind === "refine") this.runningRefines.delete(job.id);
+      else if (job.kind === "improve") this.runningImproves.delete(job.row.id);
       else this.runningWrites.delete(`${job.row.subject}/${job.row.key}`);
       if (!this.stopped) {
         if (job.kind === "write") forgetAtOnceWhenDone(this.o.db);
@@ -1217,7 +1340,6 @@ export class Librarian {
     if (learner === null) throw new Error("the first run is not done");
     const subjectInfo = learner.subjects.find((s) => s.code === subject);
     if (subjectInfo === undefined) throw new Error(`no subject ${subject}`);
-    const goals = this.goalsOf(learner, subject);
     const own = this.ownPages(subject);
     const imported = subjectInfo.mode === "course";
     // Gap files only fill gaps and a syllabus only lists topics, so an imported course needs course material of its own to be made from.
@@ -1237,10 +1359,10 @@ export class Librarian {
     const sortFiles = own.filter((p) => isUnsorted(rows.get(p.id) ?? null)).map((p) => p.id);
     const sortRoles = settledRoles(this.o.db, subject, rows);
     const result = imported
-      ? await runImportedPlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, goals, index, layout, pages: own, size: importedSize(this.o.planSize), sortFiles, sortRoles })
+      ? await runImportedPlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, index, layout, pages: own, size: importedSize(this.o.planSize), sortFiles, sortRoles })
       : await runPlanner(
           { call: this.callDeps(), sources: this.o.sources, readNote, ...(this.o.page === undefined ? {} : { page: this.o.page }) },
-          { learner, subject: subjectInfo, goals, index, layout, size: planSize(this.o.planSize), ownPages: own, sortFiles, sortRoles },
+          { learner, subject: subjectInfo, index, layout, size: planSize(this.o.planSize), ownPages: own, sortFiles, sortRoles },
         );
     if (result.ok) {
       // The files this plan read are the ones given to it; a file that comes later is for a refine, or (an imported course) a plan of its own.
@@ -1279,32 +1401,54 @@ export class Librarian {
     const layout = libraryLayout(this.o.db);
     const readNote = readNoteTool(this.o.db, this.o.notes);
     const otherPages = own.filter((p) => !pages.some((q) => q.id === p.id));
-    const goals = this.goalsOf(learner, subject);
     const soFar = this.courseSoFar(subject);
     const result = imported
-      ? await runMorePlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, goals, index, layout, pages, size: importedSize(this.o.planSize), soFar, text: row.text, otherPages })
+      ? await runMorePlanner({ call: this.callDeps(), sources: this.o.sources, readNote }, { learner, subject: subjectInfo, index, layout, pages, size: importedSize(this.o.planSize), soFar, text: row.text, otherPages })
       : await runTaughtMore(
           { call: this.callDeps(), sources: this.o.sources, readNote, ...(this.o.page === undefined ? {} : { page: this.o.page }) },
-          { learner, subject: subjectInfo, goals, index, layout, text: row.text, newPages: pages, otherPages, soFar, maxConcepts: planSize(this.o.planSize).max, ...(this.o.planSize === undefined ? {} : { tiny: true }) },
+          { learner, subject: subjectInfo, index, layout, text: row.text, newPages: pages, otherPages, soFar, maxConcepts: planSize(this.o.planSize).max, ...(this.o.planSize === undefined ? {} : { tiny: true }) },
         );
     if (result.ok) {
-      // A page that came while the planner was reading is planned in the same round: planned again over all of them.
-      // Only an imported course reacts to pages given later; a Taught course keeps them as sources.
-      const meanwhile = imported ? this.unplannedPages(subject).filter((p) => !row.pages.includes(p)) : [];
-      if (meanwhile.length > 0) {
-        updateMore(this.o.db, id, { status: "queued", pages: [...row.pages, ...meanwhile] });
-        return;
-      }
       // Nothing new means no concept, no addition and (as each unsure passage names a concept) nothing to ask.
       // A new concept may join a section the course has: that section keeps the title and the chapter the user said yes to.
       const plan = tidySections(result.value, knownSections(plannedSections(this.o.db, subject)));
       const nothing = conceptsOf(plan).length === 0 && (plan.additions ?? []).length === 0;
-      updateMore(this.o.db, id, { status: nothing ? "nothing" : "ready", plan, callId: result.callId, plannedAt: this.clock(), note: null, repairs: repairsOrNull(result.repairs) });
-      logEvent(this.o.db, "course_more_ready", { subject, concepts: conceptsOf(plan).length, additions: (plan.additions ?? []).length, repaired: result.repairs?.problems.length ?? 0 }, this.clock);
+      // What the extra reading adds to the course's notes waits for no yes. When that is all the files bring, there is no plan to show:
+      // the course says that its notes were added to.
+      const improved = this.takeImprovements(subject, plan.improves);
+      updateMore(this.o.db, id, { status: !nothing ? "ready" : improved > 0 ? "dismissed" : "nothing", plan, callId: result.callId, plannedAt: this.clock(), note: null, repairs: repairsOrNull(result.repairs) });
+      logEvent(this.o.db, "course_more_ready", { subject, concepts: conceptsOf(plan).length, additions: (plan.additions ?? []).length, improves: plan.improves?.length ?? 0, repaired: result.repairs?.problems.length ?? 0 }, this.clock);
       return;
     }
     const plain = row.text.trim() === "";
     updateMore(this.o.db, id, { status: "failed", note: `${plain ? "The new pages" : "Your refine"} could not be planned. ${this.longJobFailure(result)} ${plain ? "They stay as sources." : row.pages.length === 0 ? "Nothing was added to the course." : "Your files stay as sources."}` });
+  }
+
+  /**
+   * Takes up what new extra reading adds to ideas the course has. A written note gets it from the note writer, with no yes. An idea whose
+   * note is not written yet gets the passages with its own, so its writer has them from the start. Gives how many written notes are added to.
+   */
+  private takeImprovements(subject: string, found: readonly PlanImprovement[] = []): number {
+    if (found.length === 0) return 0;
+    const { db, notes } = this.o;
+    const now = this.clock();
+    const all = conceptRows(db);
+    const byKey = new Map(all.filter((r) => r.subject === subject && r.status !== "dropped").map((r) => [r.key, r]));
+    const writing = new Set(all.filter((r) => r.status === "writing").map((r) => r.noteId));
+    let taken = 0;
+    for (const i of found) {
+      const row = byKey.get(i.concept);
+      if (row === undefined) continue;
+      if (writing.has(row.noteId) || notes.read(row.noteId) !== null) {
+        insertAddition(db, subject, row.noteId, i, now);
+        taken++;
+        continue;
+      }
+      const id = (p: PlanPassage): string => `${p.source}|${copyKey(p.startsWith)}`;
+      const has = new Set(row.entry.passages.map(id));
+      setConceptState(db, subject, row.key, { entry: { ...row.entry, passages: [...row.entry.passages, ...i.passages.filter((p) => !has.has(id(p)))] } }, now);
+    }
+    return taken;
   }
 
   /** The plan a refine works on, if it still waits for its yes: the course's own plan, or the open plan for later concepts. */
@@ -1351,7 +1495,6 @@ export class Librarian {
       {
         learner,
         subject: subjectInfo,
-        goals: this.goalsOf(learner, subject),
         index,
         layout: libraryLayout(this.o.db),
         text,
@@ -1370,6 +1513,7 @@ export class Librarian {
         updateRefine(this.o.db, id, { status: "failed", note: "The plan changed while the refine ran, so nothing was changed. Your files stay as sources.", finishedAt: this.clock() });
         return;
       }
+      if (refine.target === "more") this.takeImprovements(subject, result.value.improves);
       const plan = tidySections(mergedPlan(now.plan, result.value.plan), refine.target === "more" ? knownSections(plannedSections(this.o.db, subject)) : undefined);
       const edits = carriedEdits(now.edits, plan, comparing ? [] : result.value.putBack, now.plan);
       const marks = refineMarks({ plan: now.plan, edits: now.edits }, plan, result.value.whatChanged);
@@ -1416,11 +1560,6 @@ export class Librarian {
         .map((s) => ({ title: s.title, chapter: s.chapter, keys: s.concepts.map((c) => c.key) })),
       leftOut,
     };
-  }
-
-  /** All the learner's goals, in their order, each marked when the user tied it to this subject (`goalsForCourse`). */
-  private goalsOf(learner: LearnerContext, subject: string): PromptGoal[] {
-    return goalsForCourse(learner.goals, subject);
   }
 
   // ---- Writing -----------------------------------------------------------------------
@@ -1479,6 +1618,80 @@ export class Librarian {
       for (const subject of new Set(holders.map((h) => h.subject))) this.o.onConceptsAdded?.(subject);
     }
     if (splitStarted || studied !== null || inClass !== null) this.o.onConceptsStarted?.([row.noteId]);
+  }
+
+  /** Writes what extra reading adds to one written note, and puts it in. The note's own text is never written again (improve-note.ts). */
+  private async runImprove(row: AdditionRow): Promise<void> {
+    const { db, notes, sources } = this.o;
+    const starts = row.attempts + 1;
+    setAddition(db, row.id, { status: "writing", attempts: starts, problem: null }, this.clock());
+    this.changed();
+    const note = notes.read(row.noteId);
+    if (note === null) throw new Error(`the note ${row.noteId} is gone`);
+    const { mayRead, mayCite } = this.writerSources(row.subject, [row.noteId]);
+    const passages = this.passageTexts(row.passages, mayRead);
+    // The user set the file to another use in the meantime: nothing of it goes into a note.
+    if (passages.length === 0) {
+      setAddition(db, row.id, { status: "nothing" }, this.clock());
+      return;
+    }
+    const subjects = learnerContext(db)?.subjects ?? [];
+    const all = notes.list().map(({ id, title }) => ({ id, title }));
+    const claims = notes.claimsOf(row.noteId);
+    const input: ImproveInput = {
+      note,
+      claims,
+      figures: notes.figuresOf(row.noteId),
+      adds: row.adds,
+      passages,
+      courses: lensesOf(db, row.noteId),
+      builtOn: this.builtOn(conceptRows(db).filter((r) => r.noteId === row.noteId && r.status !== "dropped"), subjects),
+      linkable: all.filter((n) => n.id !== row.noteId),
+    };
+    const ctx: WriterCheckContext = {
+      noteId: row.noteId,
+      notes,
+      sources,
+      mayCite,
+      plannedPrerequisites: note.prerequisites,
+      subjectCodes: new Set([...subjects.map((s) => s.code), ...all.map((n) => n.id.slice(0, n.id.indexOf("-")))]),
+      subjectName: note.subject,
+      title: note.title,
+      subjectCode: row.subject,
+    };
+    const result = await runImprove({ call: this.callDeps(), sources, readNote: readNoteTool(db, notes, "writer") }, input, ctx);
+    // The user struck it while it was being written.
+    if (additionRow(db, row.id)?.status === "struck") return;
+    if (!result.ok) {
+      const f = this.failure(result, starts);
+      if (f.kind === "failed") setAddition(db, row.id, { status: "failed", problem: f.text }, this.clock());
+      else setAddition(db, row.id, { status: "waiting", attempts: f.kind === "paused" ? row.attempts : starts }, this.clock());
+      return;
+    }
+    if (result.value.pieces.length === 0) {
+      setAddition(db, row.id, { status: "nothing" }, this.clock());
+      logEvent(db, "note_addition_not_needed", { id: row.noteId, addition: row.id, why: result.value.said }, this.clock);
+      return;
+    }
+    // The pieces were written for the note as it was read. If it changed meanwhile, they are written again for the note there is now.
+    if (notes.read(row.noteId)?.body !== note.body) {
+      if (starts < AUTOMATIC_STARTS) setAddition(db, row.id, { status: "waiting" }, this.clock());
+      else setAddition(db, row.id, { status: "failed", problem: "The note changed while this was being written." }, this.clock());
+      return;
+    }
+    const made = improvedNote(result.value, note, claims, sources);
+    const written = await notes.write({
+      draft: made.draft,
+      by: modelWriter(result.author),
+      what: `Add to the note on ${note.title} from extra reading`,
+      why: result.value.said,
+      // What the note taught, it still teaches: the lessons, questions and problems made from it stay as they are.
+      meaningChanged: false,
+      claims: made.claims,
+    });
+    setAddition(db, row.id, { status: "done", change: made.change }, this.clock());
+    logEvent(db, "note_addition_written", { id: row.noteId, addition: row.id, commit: written.commit, pieces: made.change.pieces.length, claims: made.change.claims.length }, this.clock);
+    this.o.onNoteCommitted?.(row.noteId);
   }
 
   /**
@@ -1547,6 +1760,31 @@ export class Librarian {
     return { mayRead, mayCite: (source: SourceRecord) => mayRead(source) || cited.has(source.id) };
   }
 
+  /** The planned passages with their text from the saved files, as a writer reads them. Those of a file it may not read are left out. */
+  private passageTexts(planned: readonly PlanPassage[], may: (s: SourceRecord) => boolean, course: string | null = null) {
+    const { sources } = this.o;
+    return planned.flatMap((p) => {
+      const record = sources.record(p.source);
+      if (record === null || !may(record)) return [];
+      const text = sources.text(p.source);
+      if (text === null) return [];
+      // Best effort: the passage's first words are the planner's, and may not be in the text word for word.
+      // Then the writer gets them as given, with the source's name, and looks the passage up itself.
+      const at = locateQuote(text, p.startsWith);
+      const about = course === null ? p.about : `${course}: ${p.about}`;
+      return [{ source: p.source, short: record.short, about, text: cleanText(at === null ? p.startsWith : text.slice(at.start, Math.max(at.end, at.start + PASSAGE_CHARS))) }];
+    });
+  }
+
+  /** The concepts that build on a note, in every course that holds it, so that the note leaves each one's material to it. */
+  private builtOn(holders: readonly ConceptRow[], subjects: readonly { code: string; name: string }[]): { title: string; course: string }[] {
+    return holders.flatMap((holder) =>
+      conceptRows(this.o.db, holder.subject)
+        .filter((r) => r.status !== "dropped" && r.noteId !== holder.noteId && [...r.entry.prerequisites, r.entry.kindOf].some((ref) => ref === holder.key || ref === holder.noteId))
+        .map((r) => ({ title: r.title, course: subjects.find((s) => s.code === r.subject)?.name ?? r.subject })),
+    );
+  }
+
   /** What the writer is given, and what code checks its note against. */
   private gather(row: ConceptRow, plan: CoursePlan, batch: WriteBatch): { input: WriterInput; ctx: WriterCheckContext } {
     const { db, notes, sources } = this.o;
@@ -1581,21 +1819,9 @@ export class Librarian {
     const holders = otherHolders(db, row.noteId, row.subject)
       .map((r) => ({ row: r, name: learner.subjects.find((s) => s.code === r.subject)?.name ?? r.subject, ...this.writerSources(r.subject, noteIds) }));
     const mayCite = (source: SourceRecord): boolean => ownMayCite(source) || holders.some((h) => h.mayRead(source));
-    const readPassages = (planned: readonly PlanPassage[], may: (s: SourceRecord) => boolean, course: string | null) =>
-      planned.flatMap((p) => {
-        const record = sources.record(p.source);
-        if (record === null || !may(record)) return [];
-        const text = sources.text(p.source);
-        if (text === null) return [];
-        // Best effort: the passage's first words are the planner's, and may not be in the text word for word.
-        // Then the writer gets them as given, with the source's name, and looks the passage up itself.
-        const at = locateQuote(text, p.startsWith);
-        const about = course === null ? p.about : `${course}: ${p.about}`;
-        return [{ source: p.source, short: record.short, about, text: cleanText(at === null ? p.startsWith : text.slice(at.start, Math.max(at.end, at.start + PASSAGE_CHARS))) }];
-      });
     const passages = [
       ...new Map(
-        [...readPassages(entry.passages, mayRead, null), ...holders.flatMap((h) => readPassages(h.row.entry.passages, h.mayRead, h.name))].map((p) => [`${p.source}|${copyKey(p.text)}`, p]),
+        [...this.passageTexts(entry.passages, mayRead), ...holders.flatMap((h) => this.passageTexts(h.row.entry.passages, h.mayRead, h.name))].map((p) => [`${p.source}|${copyKey(p.text)}`, p]),
       ).values(),
     ];
     // What the yes pages decided about the user's own passages: left out for every note, or material for this one.
@@ -1607,10 +1833,12 @@ export class Librarian {
     const all = (batch.library ??= notes.list().map(({ id, title }) => ({ id, title })));
     const pages = course?.pages ?? ownPagesOf(sources, row.subject, gapFileIds(db, row.subject), mayRead);
     if (!course) batch.courses.set(row.subject, { plan, rows, pages });
-    const subjectName = learner.subjects.find((s) => s.code === row.subject)?.name ?? row.subject;
+    const subject = learner.subjects.find((s) => s.code === row.subject);
+    const subjectName = subject?.name ?? row.subject;
+    const wants = (subject?.purpose ?? "").trim();
     const input: WriterInput = {
       learner,
-      goals: this.goalsOf(learner, row.subject),
+      wants,
       subjectName,
       noteId: row.noteId,
       title: row.title,
@@ -1627,11 +1855,7 @@ export class Librarian {
       kindOf: parent === null ? null : { id: parent.id, title: parent.title, text: parent.body },
       passages,
       // What builds on this note in every course that holds it, so the note leaves each later concept's material to that concept.
-      builtOn: [row, ...holders.map((h) => h.row)].flatMap((holder) =>
-        (holder.subject === row.subject ? rows : conceptRows(db, holder.subject))
-          .filter((r) => r.status !== "dropped" && r.noteId !== row.noteId && [...r.entry.prerequisites, r.entry.kindOf].some((ref) => ref === holder.key || ref === row.noteId))
-          .map((r) => ({ title: r.title, course: learner.subjects.find((s) => s.code === r.subject)?.name ?? r.subject })),
-      ),
+      builtOn: this.builtOn([row, ...holders.map((h) => h.row)], learner.subjects),
       setsUp: forward.filter((f) => f.earlier === row.key && byKey.has(f.later) && byKey.get(f.later)?.status !== "dropped").map((f) => ({ laterTitle: concepts.get(f.later)?.title ?? f.later, detail: f.detail })),
       buildsOn: forward.flatMap((f) => {
         if (f.later !== row.key) return [];

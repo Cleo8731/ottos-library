@@ -113,7 +113,7 @@ test("the yes page is tabs over one box: every skill with its menu by section, t
     assert.match(page, />Yes, set up Practice</);
     // A plan or a refine that failed is a red banner over the tabs, as every failure of a course is.
     assert.doesNotMatch(page, /is-trouble/);
-    assert.match(r.html(createElement(PracticeCard, { practice: { ...view(rig), note: "The planner took too long." } })), /<section class="goal-banner is-trouble" role="alert">.*The planner took too long\./);
+    assert.match(r.html(createElement(PracticeCard, { practice: { ...view(rig), note: "The planner took too long." } })), /<section class="banner is-trouble" role="alert">.*The planner took too long\./);
     assert.match(page, /What should change\?/);
     assert.match(page, /Nothing is made until you confirm/);
     // The settings the plan was made from are on the page, without the files, which have a tab of their own.
@@ -135,6 +135,31 @@ test("the yes page is tabs over one box: every skill with its menu by section, t
     assert.ok(!page.includes("This course has no capstones"));
   } finally {
     caps.dispose();
+  }
+});
+
+test("the words of a refine that failed stand in its box again, once, before anything typed since", async () => {
+  const { giveBack } = await r.load<typeof import("../src/renderer/courses/RefineArea.tsx")>("src/renderer/courses/RefineArea.tsx");
+  const { setLasting, forgetLastingUnder } = await r.load<typeof import("../src/renderer/lasting.ts")>("src/renderer/lasting.ts");
+  const rig = await practiceRig();
+  const fold = "refine/cd/practice";
+  const type = (text: string): void => setLasting(`${fold}/text`, text, "");
+  try {
+    rig.planner.setUp("cd");
+    await rig.planner.idle();
+    const box = (): string | undefined => /<textarea id="refine-text-cd[^>]*>([^<]*)<\/textarea>/.exec(html(rig))?.[1];
+    assert.equal(box(), "");
+    giveBack(fold, "Free sites only.");
+    assert.equal(box(), "Free sites only.");
+    type("");
+    giveBack(fold, "Free sites only.");
+    assert.equal(box(), "", "words the user has cleared stay cleared");
+    type("And paper.");
+    giveBack(fold, "No LeetCode.");
+    assert.equal(box(), "No LeetCode.\n\nAnd paper.");
+  } finally {
+    forgetLastingUnder(fold);
+    rig.dispose();
   }
 });
 

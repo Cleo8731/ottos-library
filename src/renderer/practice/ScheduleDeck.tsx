@@ -1,6 +1,6 @@
 // The schedule cards in Practice's title row, between the title and Filter (the user, 2026-12-07 and 2026-12-08). The first card shows no
 // schedule ("Currently showing: All cards"), with Create new schedule and View schedule archive; after it comes one card for each practice
-// schedule whose goal's day is still ahead. The card in view is the schedule shown on the lists: its next skill glows in its colour. The
+// schedule that has not ended. The card in view is the schedule shown on the lists: its next skill glows in its colour. The
 // arrows at either side, the dots, a swipe (a sideways trackpad scroll, or a drag) and the arrow keys move to the next or the previous
 // card, and the cycle loops. A card is two short lines (the user, 2026-12-08): a schedule's card names its goal and date, then has
 // today's practice as a bar with one figure at its end, which fades between three ways of saying it. The dots sit inside the card,
@@ -216,7 +216,7 @@ function ScheduleFace({ schedule: s, dir, onOpen }: { schedule: PracticeSchedule
         </span>
       )}
       {failed && (
-        <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.planScheduleAgain(s.goalId))}>
+        <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.planPracticeSchedule(s.goalId))}>
           Plan again
         </WorkButton>
       )}
@@ -231,6 +231,10 @@ function todayOf(s: PracticeScheduleView): Today {
   const line = (text: string, how: { warn?: boolean; busy?: boolean } = {}): Today => ({ kind: "line", text, warn: how.warn ?? false, busy: how.busy ?? false });
   if ((s.state === "ladders" || s.state === "planning") && s.days.length === 0) return line(s.state === "ladders" ? "Planning the Practice ladders it needs first…" : "Planning your schedule…", { busy: true });
   if (s.state === "failed") return line("This schedule could not be planned.", { warn: true });
+  if (s.state === "waiting") return line(`Please confirm the course plan of ${s.waitingCourses.map((c) => c.name).join(" and ")} first.`);
+  if (s.state === "reading") return line("Reading what it covers…", { busy: true });
+  if (s.state === "look") return line("Please check the skills it covers.");
+  if (s.dueDate === "" && s.state === "ready") return line(s.next === null ? "Everything on this schedule is done." : `Next: ${s.next.kind === "lesson" ? "the lesson on " : ""}${s.next.title}`);
   const p = s.todayProgress;
   const topics = s.days[0]?.topics ?? [];
   if (s.wontFit.length > 0 && s.unreachable.includes(s.level)) return line(`Some work cannot fit before ${dayName(s.dueDate)}.`, { warn: true });

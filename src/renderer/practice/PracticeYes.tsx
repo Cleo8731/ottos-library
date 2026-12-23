@@ -125,6 +125,7 @@ export function PracticeYes({ subject, practice, yes }: Props) {
               setSource("refine");
               return window.otto.refinePractice(subject, text);
             },
+            failed: practice.refineFailed,
             help: "The app reworks this plan with your words and keeps the changes you made where they still apply. Nothing is made until you confirm.",
             placeholder: "For example: use only free sites, or practise everything in the app",
           }}
@@ -149,8 +150,8 @@ export function PracticeYes({ subject, practice, yes }: Props) {
     <div className="plan practice-yes">
       {practice.note !== null && !practice.refining && (
         // The banner has no button of its own: Plan again stands under the tabs, and Refine and Ask for capstones on theirs.
-        <section className="goal-banner is-trouble" role="alert">
-          <p className="goal-banner-question">
+        <section className="banner is-trouble" role="alert">
+          <p className="banner-question">
             <TriangleAlert {...ICON} size={15} className="banner-mark" />
             {practice.note}
           </p>

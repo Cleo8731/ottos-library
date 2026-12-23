@@ -1,15 +1,18 @@
-// The study record's export, import and reset as the Settings tab uses them, with everything that touches Electron passed in:
+// The study record's export, import, reset and restore as the Settings tab uses them, with everything that touches Electron passed in:
 // the two file dialogs, Explorer, the backup, closing the app's work, and the restart. A test drives it with plain functions.
-// One thing happens at a time: an export or a replace or a reset that is running makes a second request wait for the first to end.
+// One thing happens at a time: an export, a replace, a reset or a restore that is running makes a second request wait for the first to end.
 import { basename } from "node:path";
-import type { BackupRecord } from "../backup/record.ts";
+import { listBackups, type BackupRecord } from "../backup/record.ts";
+import { restoreBackup } from "../backup/restore.ts";
+import { BEFORE_RESTORE } from "../backup/retention.ts";
 import { systemClock, type Clock } from "../clock.ts";
-import type { ChooseImportResult, ExportResult, ReplaceResult, ResetResult } from "../../shared/study-record.ts";
+import type { BackupLine, ChooseImportResult, ExportResult, ReplaceResult, ResetResult, RestoreResult } from "../../shared/study-record.ts";
 import { exportStudyRecord } from "./export.ts";
 import { discardImport, prepareImport, replaceStudyFolder, type PreparedImport } from "./import.ts";
 
 export interface TransferDeps {
   studyDir: string;
+  backupDir: string;
   appVersion: string;
   /** Opens the save dialog with this suggested file name; the path the user chose, or null for cancel. */
   chooseSavePath(suggestedName: string): Promise<string | null>;
@@ -17,7 +20,7 @@ export interface TransferDeps {
   chooseOpenPath(): Promise<string | null>;
   /** Shows a file in Explorer. */
   showInFolder(path: string): void;
-  /** Takes a backup of the current study folder now, for this reason ("before-import", "before-reset"); it never throws for a failed copy, but gives a record with ok = false. */
+  /** Takes a backup of the current study folder now, for this reason ("before-import", "before-reset", "before-restore"); it never throws for a failed copy, but gives a record with ok = false. */
   backup(reason: string): Promise<BackupRecord>;
   /** Closes the database and everything that holds a file of the study folder (the backups, the librarian, the queues). */
   stopEverything(): void | Promise<void>;
@@ -151,6 +154,45 @@ export class StudyRecordTransfer {
       } catch (e) {
         this.deps.restart();
         return { state: "failed", reason: `The record could not be reset (${e instanceof Error ? e.message : String(e)}). The app is restarting on the record you had; the backup ${backup.name} is also kept.`, restarting: true };
+      }
+      this.deps.restart();
+      return { state: "restarting" };
+    });
+  }
+
+  /** Every backup, the newest first. */
+  async backups(): Promise<BackupLine[]> {
+    return (await listBackups(this.deps.backupDir)).map(({ name, at, reason, ok, error }) => ({ name, at, reason, ok, error }));
+  }
+
+  /**
+   * The user's Restore: the study record goes back to a backup. The backup is copied and checked first, then the current record is
+   * backed up, so that the restore can be undone from the same list; until both are good, nothing closes or changes. From there on the
+   * app cannot go on, so every outcome restarts it: on the backup when the swap worked, on the record it had when it did not.
+   */
+  restore(name: string): Promise<RestoreResult> {
+    return this.alone(async () => {
+      let closed = false;
+      try {
+        // Only the backup the user pressed: restoreBackup would also take the start of a name, for the command line.
+        if (!(await this.backups()).some((b) => b.name === name)) throw new Error("This backup is no longer in the backups folder. Nothing was changed.");
+        await restoreBackup({
+          studyDir: this.deps.studyDir,
+          backupDir: this.deps.backupDir,
+          query: name,
+          clock: this.clock,
+          beforeSwap: async () => {
+            const backup = await this.deps.backup(BEFORE_RESTORE);
+            if (!backup.ok) throw new Error(`The record as it is now could not be backed up (${backup.error ?? "unknown problem"}), so nothing was changed. With the app closed, "npm run restore" in the app's folder can still put a backup back.`);
+            closed = true;
+            await this.deps.stopEverything();
+          },
+        });
+      } catch (e) {
+        const reason = e instanceof Error ? e.message : String(e);
+        if (!closed) return { state: "failed", reason, restarting: false };
+        this.deps.restart();
+        return { state: "failed", reason: `${reason} The app is restarting.`, restarting: true };
       }
       this.deps.restart();
       return { state: "restarting" };

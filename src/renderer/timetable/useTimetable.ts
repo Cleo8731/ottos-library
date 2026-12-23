@@ -1,5 +1,5 @@
 // A course's timetable as the window shows it, kept fresh while the main process reads the course's files and while the course's
-// plan moves on (a confirmed plan starts the reading). A goal changed on the Goals page is read when this page is opened again.
+// plan moves on (a confirmed plan starts the reading). A schedule changed on Practice is read when this page is opened again.
 import { readForWork } from "../lasting.ts";
 import { useEffect, useState } from "react";
 import type { TimetableView } from "../../shared/timetable.ts";

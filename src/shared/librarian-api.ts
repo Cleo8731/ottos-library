@@ -2,9 +2,11 @@
 // run, the course plans and their yes page, the writing progress, and the claims the
 // note reader shows. `OttoApi` (api.ts) extends this, so both sides share the types.
 import type { ClaimDetail, CoursesView, Depth, NoteClaimsView, NoteLensView, PlanPart } from "./courses.ts";
-import type { FirstRunInput, FirstRunState, NewSubject, SubjectGoals } from "./first-run.ts";
+import type { Background } from "./background.ts";
+import type { FirstRunInput, FirstRunState, NewSubject } from "./first-run.ts";
+import type { GoalFields } from "./goals.ts";
 
-/** The answer to saving the first run, or to adding a subject: done, or why not in plain words. */
+/** The answer to saving the first run, a new course or what the user wrote: done, or why not in plain words. */
 export type CompleteFirstRunResult = { ok: true } | { ok: false; reason: string };
 
 /** The answer to starting a refine: started, or why not in plain words. */
@@ -14,17 +16,19 @@ export type ApprovePlanResult = { ok: true } | { ok: false; reason: string };
 
 export interface LibrarianApi {
   getFirstRun(): Promise<FirstRunState>;
-  /** Saves About me, the goals and the subjects, and starts planning the courses. */
+  /** Saves the background, the subjects and what the user prepares for in them, and starts planning the courses. */
   completeFirstRun(input: FirstRunInput): Promise<CompleteFirstRunResult>;
-  /** The user's About me as saved (Settings > About you). */
-  getAboutMe(): Promise<string>;
-  /** Saves new words for About me; refused with a plain reason when they are too long, never cut. */
-  setAboutMe(text: string): Promise<CompleteFirstRunResult>;
+  /** What the user wrote on the page Background. */
+  getBackground(): Promise<Background>;
+  /** Saves it; refused with a plain reason when a box is too long, never cut. */
+  setBackground(background: Background): Promise<CompleteFirstRunResult>;
   /**
-   * Adds a subject after the first run (Home's "Add a subject") and starts planning its course. A subject made from the
-   * user's pages needs one taken page first. `goals` are the goals it serves (RD-53); a goal made with "New goal" is saved only with the subject.
+   * Adds a subject after the first run (Home's "Add a subject") and starts planning its course, or sorting its files first. A subject made from the
+   * user's pages needs one taken page first. `prepares` is what the user prepares for in it: each gets a practice schedule once the course's plan is confirmed.
    */
-  addSubject(subject: NewSubject, goals: SubjectGoals): Promise<CompleteFirstRunResult>;
+  addSubject(subject: NewSubject, prepares: GoalFields[]): Promise<CompleteFirstRunResult>;
+  /** Saves new words on what the user wants from a course; refused with a plain reason when there are none or they are too long. */
+  setCoursePurpose(subject: string, words: string): Promise<CompleteFirstRunResult>;
   /** Gives a course a new name; its code and its notes' ids stay. Refused, with the reason, for an empty name, one too long, or one another course has. */
   renameCourse(subject: string, name: string): Promise<CompleteFirstRunResult>;
   /** Each subject's course: its plan to say yes to, or its writing progress. */
@@ -53,6 +57,8 @@ export interface LibrarianApi {
   /** Confirm the plan, or say why the proposal still needs attention. */
   approvePlan(subject: string, part?: PlanPart): Promise<ApprovePlanResult>;
   planAgain(subject: string, part?: PlanPart): Promise<void>;
+  /** The user has looked at how the course's files are used: it is planned from them. `part` "more": the files that came later are. */
+  planFiles(subject: string, part?: PlanPart): Promise<void>;
   /** Clears the line that says pages added to an imported course brought nothing new. */
   dismissMore(subject: string): Promise<void>;
   /**
@@ -95,8 +101,9 @@ export interface LibrarianApi {
 export const LIBRARIAN_CHANNELS = {
   getFirstRun: "otto:get-first-run",
   completeFirstRun: "otto:complete-first-run",
-  getAboutMe: "otto:get-about-me",
-  setAboutMe: "otto:set-about-me",
+  getBackground: "otto:get-background",
+  setBackground: "otto:set-background",
+  setCoursePurpose: "otto:set-course-purpose",
   addSubject: "otto:add-subject",
   renameCourse: "otto:rename-course",
   getCourses: "otto:get-courses",
@@ -117,6 +124,7 @@ export const LIBRARIAN_CHANNELS = {
   dismissRefine: "otto:dismiss-refine",
   approvePlan: "otto:approve-plan",
   planAgain: "otto:plan-again",
+  planFiles: "otto:plan-files",
   retryNote: "otto:retry-note",
   retryFailedNotes: "otto:retry-failed-notes",
   retryPrerequisites: "otto:retry-prerequisites",

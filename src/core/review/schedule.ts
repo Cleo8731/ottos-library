@@ -155,11 +155,7 @@ export function reviewTarget(ctx: TargetInputs, info: ConceptInfo) {
     const base = baseTarget(course.priority, goals);
     return base === null ? [] : [{ course, goals, base }];
   });
-  const best = held.reduce<(typeof held)[number] | undefined>((best, h) => {
-    if (best === undefined || h.base > best.base) return h;
-    if (h.base === best.base && !best.goals.some((g) => g.putFirst) && h.goals.some((g) => g.putFirst)) return h;
-    return best;
-  }, undefined);
+  const best = held.reduce<(typeof held)[number] | undefined>((best, h) => (best === undefined || h.base > best.base ? h : best), undefined);
   if (best === undefined) return null;
   const { course, base } = best;
   const goals = [...new Map(held.flatMap((h) => h.goals).map((g) => [g.id, g] as const)).values()];
@@ -175,8 +171,6 @@ export interface ConceptSchedule extends ConceptInfo {
   memory: ConceptMemory;
   /** The target before the skip offset: the subject's, lifted by a dated goal that covers the concept. */
   baseTarget: number;
-  /** A put-first goal that covers the concept is running (RD-16, PD-41): its review is packed in the first part of a full day. */
-  putFirst: boolean;
   skipOffset: number;
   /** The effective target (RD-11). */
   target: number;
@@ -204,7 +198,6 @@ interface Pending {
   offset: number;
   target: number;
   goalDates: string[];
-  putFirst: boolean;
   basis: string;
   stored: StoredDue | null;
 }
@@ -224,7 +217,7 @@ export function schedulesOf(ctx: ScheduleContext): Map<string, ConceptSchedule> 
     const { course: subject, base, goals, offset, target } = merged;
     const info: ConceptInfo = { ...found, subject: subject.code };
     const goalDates = goals.map((g) => g.dueDate as string);
-    pendings.push({ info, priority: subject.priority, history, memory: memoryOf(history), base, offset, target, goalDates, putFirst: goals.some((g) => g.putFirst), basis: basisOf(target, goalDates, ctx.skills.has(history.noteId)), stored: moverOf(history).due });
+    pendings.push({ info, priority: subject.priority, history, memory: memoryOf(history), base, offset, target, goalDates, basis: basisOf(target, goalDates, ctx.skills.has(history.noteId)), stored: moverOf(history).due });
   }
   pendings.sort((a, b) => a.info.teachingRank - b.info.teachingRank || (a.info.noteId < b.info.noteId ? -1 : 1));
 
@@ -271,7 +264,6 @@ export function schedulesOf(ctx: ScheduleContext): Map<string, ConceptSchedule> 
       priority: p.priority,
       memory: p.memory,
       baseTarget: p.base,
-      putFirst: p.putFirst,
       skipOffset: p.offset,
       target: p.target,
       dueDay: stored.day,

@@ -17,7 +17,7 @@ after(async () => {
 const radios = (html: string, name: string): string[] =>
   [...html.matchAll(new RegExp(`<input type="radio" name="${name}"([^>]*)/>`, "g"))].map((m) => `${/value="([^"]*)"/.exec(m[1] ?? "")?.[1]}${m[1]?.includes("checked") === true ? ":checked" : ""}`);
 
-test("the Theme page has the title Theme, with the page's mark, over the themes, and two more sections, Light or dark and Size", () => {
+test("the Theme page has the title Theme, with the page's mark, and two sections, Light or dark and Size", () => {
   const html = r.html(createElement(ThemeScreen));
   assert.match(html, /<h1 class="mode-title"><span class="mode-tile large" data-mode="theme" aria-hidden="true"><svg[^>]*>.*?<\/svg><\/span><span class="mode-title-words">Theme<\/span><\/h1>/);
   const headings = [...html.matchAll(/<h2 class="tray-head">([^<]*)</g)].map((m) => m[1]);
@@ -32,11 +32,10 @@ test("the Light or dark section offers Same as Windows, Light and Dark with Same
   assert.ok(!section.includes("theme-choice-blurb"));
 });
 
-test("the Theme section offers the two themes with Reading Room chosen when nothing is stored", () => {
+test("with one theme offered there is no choice of a theme", () => {
   const html = r.html(createElement(ThemeScreen));
-  assert.deepEqual(radios(html, "theme"), ["reading-room:checked", "workbench"]);
-  assert.match(html, /Glass Workbench/);
-  assert.match(html, /Reading Room/);
+  assert.deepEqual(radios(html, "theme"), []);
+  assert.doesNotMatch(html, /Glass Workbench|Reading Room/);
 });
 
 test("the Size section offers Small, Default and Large with Default chosen when nothing is stored", () => {

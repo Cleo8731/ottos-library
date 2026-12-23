@@ -2,23 +2,25 @@
 // All mastered skills. The Practice settings are in a window of their own, which the three dots beside Practice in the side bar open
 // (PracticeSettings.tsx); the page has no button to them. Opening a row shows the item screen (ItemView), and finishing an item shows the result screen (ResultScreen)
 // at once. From a result, Find what went wrong or Teach me opens the probing conversation and the re-teach (PracticeConversationScreen);
-// one left waiting is marked on its skill's row, and pressing the row opens it again. The schedule cards (ScheduleDeck.tsx) sit in the
+// one left waiting is marked on its skill's row, and pressing the row opens it again. A row says its state, and offers its one action, with
+// an icon (CardMarks.tsx). The schedule cards (ScheduleDeck.tsx) sit in the
 // title row: the card in view picks the schedule shown on the lists, which lifts its next skill to the top of its list with a soft glow in
 // the schedule's colour (Schedules.tsx). The lists keep one order, the best next first (the Sort menu is set aside for now, the user
 // 2026-12-07).
 import { readForWork, useLasting, WorkView } from "../lasting.ts";
-import { ChevronDown, ChevronRight, CirclePause, Hourglass, ListFilter, LoaderCircle, MessageCircle, TriangleAlert } from "lucide-react";
+import { NOTHING_OPEN, SCHEDULES_OPEN, useOpenedSchedule } from "./open-schedule.ts";
+import { ChevronDown, ChevronRight, CirclePause, GraduationCap, ListFilter, ListPlus, RotateCw } from "lucide-react";
 import { chapterRuns } from "../../shared/courses.ts";
 import { ICON } from "../icons.tsx";
 import { PageTitle } from "../ModeMark.tsx";
 import { placeIsOver, usePlace } from "../nav.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { FloatTip } from "../HoverNote.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
-import { classWaitText, StartTopic } from "./ClassWait.tsx";
-import { filterState, hasNoLadder, heldLine, notOpenReason, rowOpens, tickFilter, type GoalGroup, type PracticeFilter, type PracticeList, type PracticePageView, type PracticeRow, type RowState } from "../../shared/practice-lists.ts";
+import { CAPSTONE, CardMarks, CHECKING, nextOn, OPENING, stateMark, waitMark, type Act, type Standing } from "./CardMarks.tsx";
+import { useClassWait } from "./ClassWait.tsx";
+import { filterState, hasNoLadder, heldLine, rowOpens, tickFilter, type GoalGroup, type PracticeFilter, type PracticeList, type PracticePageView, type PracticeRow, type PracticeWaitingRow, type RowState } from "../../shared/practice-lists.ts";
 import type { ItemScreen, ResultView } from "../../shared/practice-item.ts";
 import type { PracticeConversationView } from "../../shared/practice-conversation.ts";
 import { ItemView } from "./ItemView.tsx";
@@ -27,7 +29,7 @@ import { ScheduleDeck } from "./ScheduleDeck.tsx";
 import { useJudgedAway } from "./judged.ts";
 import { PracticeConversationScreen } from "./PracticeConversation.tsx";
 import { RetryBanner } from "../courses/RetryBanner.tsx";
-import { FailedSections, PLAN_IT_NOW_ABOUT } from "./PracticeLadders.tsx";
+import { FailedSections } from "./PracticeLadders.tsx";
 import { ResultScreen } from "./ResultScreen.tsx";
 import { ResumeNowButton } from "../ResumeNow.tsx";
 import { KeptScroll } from "../KeptScroll.tsx";
@@ -85,6 +87,7 @@ interface Props {
 interface NextUp {
   entryId: number;
   targetRung: number;
+  goalName: string;
 }
 
 /** What the page shows under its head. */
@@ -109,7 +112,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
   /** What the page shows under its head: the three lists, All mastered skills, those waiting to join New, the schedules or their archive. */
   const [page, setPage] = useState<Page>("lists");
   /** How the schedules page was opened: on the card pressed, or with the form for a new one. */
-  const [schedulesOpen, setSchedulesOpen] = useLasting<{ goalId: number | null; making: boolean }>("practice/schedules", { goalId: null, making: false });
+  const [schedulesOpen, setSchedulesOpen] = useLasting(SCHEDULES_OPEN, NOTHING_OPEN);
   // A schedule may include a skill hidden by the columns' filter. Its Start needs that skill's actual state.
   const query = page === "schedules" && isFiltered(filter) ? ALL_COURSES : filter;
   const view = loaded?.view ?? null;
@@ -161,8 +164,8 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
   }, [load, query]);
 
   // Every row's state, for a press that names an entry (the schedule's Start, Home's card): a row that does not open is not opened.
-  const states = useRef(new Map<number, RowState>());
-  states.current = rowStates(view);
+  const rows = useRef(new Map<number, PracticeRow>());
+  rows.current = rowsById(view);
   // A row whose item is not written (or is held by the usage stop) does not open: the press does nothing. Before the rows are read (Home's
   // card opened Practice on an entry), a press may still wait for its item; the item then opens only while the user still waits for it:
   // another row, the schedules, a conversation or leaving Practice drops the wait (the item is still written, for later).
@@ -174,11 +177,11 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
     [],
   );
   /**
-   * Opens a row's item, and says whether it opened. `waits` is for the result's Next item: the next item is written only once the result
+   * Opens a row's item, and says whether it opened. `waits` is for the result's Next problem: the next item is written only once the result
    * is left, so the row is not ready yet, and the press waits for it (the main process writes it, past the usage stop, as for any press).
    */
   const openRow = useCallback(async (entryId: number, waits = false): Promise<boolean> => {
-    const state = states.current.get(entryId);
+    const state = rows.current.get(entryId)?.state;
     if (!waits && state !== undefined && !rowOpens(state)) return false;
     const ticket = ++openTicket.current;
     setProblem(null);
@@ -205,6 +208,14 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
     setSchedulesOpen({ goalId, making });
     goPage("schedules");
   }
+
+  // Another page asked for a schedule: it opens over whatever Practice was left on.
+  useOpenedSchedule(() => {
+    setOpened(null);
+    setResult(null);
+    setTalking(null);
+    goPage("schedules");
+  });
 
   /** An item was finished: its result opens at once (PD-28). */
   const showResult = useCallback(async (attemptId: number): Promise<void> => {
@@ -292,8 +303,8 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
       // A side bar press that comes back to an item asks before the rows are read: they are read first, so a row whose item is not
       // written is not opened (opening it would ask for one to be written).
       return (async () => {
-        const state = view === null ? rowStates(await window.otto.getPracticePage(pageQuery(latest.current))).get(entryId) : states.current.get(entryId);
-        return state !== undefined && rowOpens(state) && openRow(entryId);
+        const row = (view === null ? rowsById(await window.otto.getPracticePage(pageQuery(latest.current))) : rows.current).get(entryId);
+        return row !== undefined && rowOpens(row.state) && openRow(entryId);
       })();
     }
     goPage(to === "" ? "lists" : (to.slice(PAGE_PLACE.length) as Page));
@@ -388,16 +399,16 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
       setOpening(null);
       setTalking({});
     },
-    talkTag: view?.saved?.step === "reteach" ? "Re-teach waiting" : "Conversation waiting",
+    reteach: view?.saved?.step === "reteach",
   };
-  const nextUp: NextUp | null = shown?.next?.kind === "practice" ? { entryId: shown.next.entryId, targetRung: shown.next.targetRung } : null;
+  const nextUp: NextUp | null = shown?.next?.kind === "practice" ? { entryId: shown.next.entryId, targetRung: shown.next.targetRung, goalName: shown.goalName } : null;
   const lesson = (noteId: string, title: string, courseCode?: string): void => onStartLesson?.(noteId, title, courseCode);
-  // Why a schedule's Start is off for an entry: its problem is being written, or the usage stop holds it.
-  const blocked = (entryId: number): string | null => {
-    if (loaded?.filter !== query) return "Checking availability…";
-    if (opening === entryId) return "Opening the problem…";
-    const state = states.current.get(entryId);
-    return state === undefined ? null : notOpenReason(state);
+  // How a schedule's next skill stands, as its card on the lists says it, and whether its Start is off for that.
+  const standing = (entryId: number): Standing => {
+    if (loaded?.filter !== query) return { mark: CHECKING, blocked: true };
+    if (opening === entryId) return { mark: OPENING, blocked: true };
+    const row = rows.current.get(entryId);
+    return row === undefined ? { mark: null, blocked: false } : { mark: stateMark(row, { reteach: rowActions.reteach }), blocked: !rowOpens(row.state) };
   };
   const schedulePlace = schedulesOpen.making ? "make" : schedulesOpen.goalId ?? schedules.view?.schedules[0]?.goalId;
   const place = page === "schedules" ? `practice/schedules/${schedulePlace}` : `practice/${page}`;
@@ -408,7 +419,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
         {/* The title at the left, the filter at the right, and on the lists the schedule cards between them (the user, 2026-12-08). */}
         <header className="practice-head">
           <PageTitle mode="practice">Practice</PageTitle>
-          {view !== null && page === "lists" && schedules.view !== null && (schedules.view.schedules.length > 0 || schedules.view.goalsWithout.length > 0 || schedules.view.archived.length > 0) && (
+          {view !== null && page === "lists" && schedules.view !== null && (schedules.view.schedules.length > 0 || schedules.view.courses.some((c) => c.blocked === null) || schedules.view.archived.length > 0) && (
             <ScheduleDeck view={schedules.view} onOpen={(goalId) => openSchedules(goalId, false)} onCreate={() => openSchedules(null, true)} onArchive={() => goPage("archive")} />
           )}
           {view !== null && page !== "schedules" && page !== "archive" && (
@@ -465,7 +476,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
                   startMaking={schedulesOpen.making}
                   onSelect={openSchedules}
                   onPractise={(id) => void openRow(id)}
-                  blocked={blocked}
+                  standing={standing}
                   onLesson={lesson}
                 />
               </WorkView>
@@ -609,8 +620,8 @@ const COLUMNS: readonly { id: "progress" | "due" | "new"; label: string; empty: 
 interface RowActions {
   opening: number | null;
   onOpen: (row: PracticeRow) => void;
-  /** The tag on the row of a skill whose conversation waits: "Conversation waiting", or "Re-teach waiting" once the talk is over. */
-  talkTag: string;
+  /** The conversation that waits is over but for its re-teach. */
+  reteach: boolean;
 }
 
 /**
@@ -694,7 +705,7 @@ function ColumnBody({ empty, list, footer, actions, next }: { empty: string; lis
       {list.count === 0 && <p className="practice-empty muted">{empty}</p>}
       {lifted !== undefined && next !== null && (
         <ul className="practice-rows">
-          <Row row={lifted} actions={actions} aim={next.targetRung} />
+          <Row row={lifted} actions={actions} next={next} />
         </ul>
       )}
       {tier1.map((g) => (
@@ -732,9 +743,6 @@ function RowList({ rows, actions }: { rows: readonly PracticeRow[]; actions: Row
     </ul>
   );
 }
-
-/** What a capstone is: the capstone tag's tooltip. */
-const CAPSTONE_MEANING = "Pulls several skills together.";
 
 /**
  * A bar of segments, one for each rung, with the rungs reached filled in. It has no words on the page; its label is for a screen reader. A
@@ -779,173 +787,84 @@ export function PracticeFailures({ view, mastered }: { view: PracticePageView; m
   );
 }
 
-/** Every row's state on the page, by entry. */
-function rowStates(view: PracticePageView | null): Map<number, RowState> {
-  const out = new Map<number, RowState>();
+/** Every row on the page, by entry. */
+function rowsById(view: PracticePageView | null): Map<number, PracticeRow> {
+  const out = new Map<number, PracticeRow>();
   if (view === null) return out;
   for (const list of [view.inProgress, view.due, view.fresh]) {
-    for (const g of list.tier1) for (const r of g.rows) out.set(r.entryId, r.state);
-    for (const r of list.tier2) out.set(r.entryId, r.state);
+    for (const g of list.tier1) for (const r of g.rows) out.set(r.entryId, r);
+    for (const r of list.tier2) out.set(r.entryId, r);
   }
-  for (const r of view.mastered) out.set(r.entryId, r.state);
+  for (const r of view.mastered) out.set(r.entryId, r);
   return out;
 }
 
 /**
- * A row: line one is the title with its small tags, across the whole width so it rarely wraps. Line two is the subject, small and grey, and at
- * its right the rung bar and the time estimate (an estimate, not a timer). A mastered skill in upkeep has every rung passed, so it shows only
- * its time. The whole row is one button; "I know this" is only inside the opened item, not on the list. A row that cannot start keeps its course and explains the wait beside the action.
+ * A row: line one is the skill's name, with its marks and its one action at the line's right end (CardMarks.tsx). Line two is the subject,
+ * small and grey, and at its right the rung bar and the time estimate (an estimate, not a timer). It has these two lines in every state;
+ * only a name too long for the row adds one. A mastered skill in upkeep has every rung passed, so it shows only its time. The whole row is
+ * one button; "I know this" is only inside the opened item, not on the list. A row that cannot open (its problem or its ladder is missing)
+ * is no button: pressing it would only wait (the user, 2026-12-07).
  */
-export function Row({ row, actions, aim, upkeep }: { row: PracticeRow; upkeep?: string; actions: RowActions; /** Set on the shown schedule's next skill: the rung to climb to. */ aim?: number }) {
-  const noLadder = hasNoLadder(row.state);
-  const mastered = row.phase === "mastered";
+export function Row({ row, actions, next, upkeep }: { row: PracticeRow; upkeep?: string; actions: RowActions; /** Set on the shown schedule's next skill. */ next?: NextUp }) {
   const plan = useWork(`plan-ladder/${row.entryId}`);
-  const planIt = (): void => void plan.run(() => window.otto.planPracticeSection(row.subject, row.section, "missing"));
-  const planLabel = plan.error === null && !row.ladderFailed ? "Plan it now" : "Try again";
-  // The shown schedule's next skill glows; its goal's heading already marks the schedule's other rows.
-  const rowClass = `practice-row${row.kind === "capstone" ? " capstone" : ""}${aim !== undefined ? " is-next" : ""}`;
-  const title = (
-    <span className="practice-row-title">
-      <span className="practice-row-heading">
-        <span className="practice-row-name">{row.title}</span>
-        {row.kind === "capstone" && (
-          <span className="chip" title={CAPSTONE_MEANING}>
-            capstone
-          </span>
-        )}
-        {aim !== undefined && <span className="schedule-next-label">Next on your schedule</span>}
-        {row.state === "being_written" && (
-          <span className="tag" data-tone="wait" title={notOpenReason("being_written") ?? undefined}>
-            <LoaderCircle {...ICON} size={13} className="spin" />
-            Being written
-          </span>
-        )}
-        {row.state === "waiting_for_skill" && (
-          <span className="tag" data-tone="wait" title={row.note ?? notOpenReason("waiting_for_skill") ?? undefined}>
-            <Hourglass {...ICON} size={13} />
-            Waits for a skill
-          </span>
-        )}
-        {row.state === "paused" && (
-          <span className="tag" data-tone="due" title={notOpenReason("paused") ?? undefined}>
-            <CirclePause {...ICON} size={13} />
-            Paused
-          </span>
-        )}
-        {row.state === "in_conversation" && (
-          <span className="tag" data-tone="due" title="You left this partway.">
-            <MessageCircle {...ICON} size={13} />
-            {actions.talkTag}
-          </span>
-        )}
-        {actions.opening === row.entryId && row.state !== "write_failed" && (
-          <span className="practice-row-opening" role="status">
-            <span className="work-spinner" aria-hidden="true" />
-            Opening the problem…
-          </span>
-        )}
-      </span>
-    </span>
-  );
+  const opening = actions.opening === row.entryId;
+  // A press that has the problem written holds the button at work until the problem opens, also once the row's own state says so.
+  const writing = opening && row.state !== "ready";
+  const state = writing || plan.working ? null : opening ? OPENING : stateMark(row, { error: plan.error, reteach: actions.reteach });
+  let act: Act | null = null;
+  if (writing || row.state === "write_failed") {
+    act = { icon: RotateCw, tip: writing ? "This problem is being written. It opens when it is ready." : "Try writing this problem again.", working: writing, onPress: () => actions.onOpen(row) };
+  } else if (hasNoLadder(row.state) && row.state !== "ladder_planning") {
+    const again = plan.error !== null || row.ladderFailed === true;
+    act = {
+      icon: again ? RotateCw : ListPlus,
+      tip: plan.working ? "Its ladder is being planned." : `${again ? "Try planning its ladder again" : "Plan its ladder now"}, with any other missing ladder in this section. This can take a few minutes.`,
+      working: plan.working,
+      onPress: () => void plan.run(() => window.otto.planPracticeSection(row.subject, row.section, "missing")),
+    };
+  }
+  const opens = !writing && row.state !== "write_failed" && rowOpens(row.state);
+  const mastered = row.phase === "mastered";
+  // The ladder the shown courses need: a skill another course needs higher has rungs above, which this view leaves out.
   const shownRungs = row.target != null && row.target < row.rungCount ? row.target : row.rungCount;
-  const meta = upkeep !== undefined ? (
-    <span className="practice-row-meta">{row.subjectName} · {upkeep}</span>
-  ) : (
-    <span className="practice-row-meta">
-      <span className="practice-row-subject" title={row.subjectName}>{row.subjectName}</span>
-      <span className="practice-row-gauge">
-        {/* The ladder the shown courses need: a skill another course needs higher has rungs above, which this view leaves out. */}
-        {row.rungCount > 0 && !mastered && <Ladder rung={Math.min(row.rung, shownRungs)} of={shownRungs} mastered={false} aim={aim === undefined ? undefined : Math.min(aim, shownRungs)} />}
-        {/* The time's place is kept when there is none, so the bars of a column end at one line. */}
-        <span className="practice-row-time">{row.minutes === null ? "" : `~${row.minutes} min`}</span>
-      </span>
-    </span>
-  );
-  if (noLadder) {
-    return (
-      <li className={rowClass}>
-        <div className="practice-row-line">
-          <div className="practice-row-body">
-            <span className="practice-row-text">
-              {title}
-              <span className="practice-row-meta">{row.subjectName}{upkeep && ` · ${upkeep}`}</span>
-              <span className="practice-row-meta practice-row-fix">
-                {plan.error !== null ? (
-                  <WorkError>{plan.error}</WorkError>
-                ) : row.state === "ladder_planning" ? (
-                  <span className="tag" data-tone="wait" title={notOpenReason("ladder_planning") ?? undefined}>
-                    <LoaderCircle {...ICON} size={13} className="spin" />
-                    Ladder being planned
-                  </span>
-                ) : row.state === "ladder_paused" ? (
-                  <span className="tag" data-tone="due" title={row.note ?? notOpenReason("ladder_paused") ?? undefined}>
-                    <CirclePause {...ICON} size={13} />
-                    Ladder paused
-                  </span>
-                ) : (
-                  <span className="tag" data-tone={row.ladderFailed ? "bad" : "wait"}>
-                    {row.ladderFailed && <TriangleAlert {...ICON} size={13} />}
-                    {row.ladderFailed ? "Ladder planning failed" : "Ladder not planned yet"}
-                  </span>
-                )}
-                {row.state !== "ladder_planning" && (
-                  <span className="practice-row-fix-act">
-                    <WorkButton className="quiet small" data-arrow-item="" working={plan.working} workingLabel="Planning the ladder…" tick={false} onClick={planIt}>
-                      {planLabel}
-                    </WorkButton>
-                    <FloatTip label={`About: ${planLabel}`} tip={PLAN_IT_NOW_ABOUT} />
-                  </span>
-                )}
-              </span>
-              {plan.error === null && row.ladderFailed && row.note && <WorkError>{row.note}</WorkError>}
-            </span>
-          </div>
-        </div>
-      </li>
-    );
-  }
-  // A row whose problem is being written, or paused, is not a button: pressing it would only wait (the user, 2026-12-07). A row whose
-  // problem could not be written says so in the shape of a ladder that failed: the state, the button that writes it, then the reason.
-  const failed = row.state === "write_failed";
-  if (failed || !rowOpens(row.state)) {
-    return (
-      <li className={rowClass}>
-        <div className="practice-row-line">
-          <div className="practice-row-body">
-            <span className="practice-row-text">
-              {title}
-              {meta}
-              {row.state === "waiting_for_skill" && row.note && <span className="practice-row-meta">{row.note}</span>}
-              {failed && (
-                <span className="practice-row-meta practice-row-fix">
-                  <span className="tag" data-tone="bad">
-                    <TriangleAlert {...ICON} size={13} />
-                    Problem not written
-                  </span>
-                  <WorkButton className="quiet small" data-arrow-item="" working={actions.opening === row.entryId} workingLabel="Writing the problem…" tick={false} onClick={() => actions.onOpen(row)}>
-                    Try again
-                  </WorkButton>
-                </span>
-              )}
-              {failed && <WorkError>{row.note ?? "The problem could not be written."}</WorkError>}
-            </span>
-            {/* The chevron's place is kept, so the bars of a column end at one line. */}
-            <ChevronRight {...ICON} size={16} className="practice-row-chevron" aria-hidden="true" />
-          </div>
-        </div>
-      </li>
-    );
-  }
-  return (
-    <li className={rowClass}>
-      <div className="practice-row-line">
-        <button type="button" className="practice-row-open" data-arrow-item="" disabled={actions.opening === row.entryId} onClick={() => actions.onOpen(row)}>
-          <span className="practice-row-text">
-            {title}
-            {meta}
+  const text = (
+    <>
+      <span className="practice-row-text">
+        <span className="practice-row-name">{row.title}</span>
+        <span className="practice-row-meta">
+          <span className="practice-row-subject" title={row.subjectName}>
+            {row.subjectName}
           </span>
-          <ChevronRight {...ICON} size={16} className="practice-row-chevron" />
-        </button>
+          {upkeep !== undefined ? (
+            <span className="practice-row-upkeep" title={upkeep}>
+              · {upkeep}
+            </span>
+          ) : (
+            <span className="practice-row-gauge">
+              {row.rungCount > 0 && !mastered && <Ladder rung={Math.min(row.rung, shownRungs)} of={shownRungs} mastered={false} aim={next === undefined ? undefined : Math.min(next.targetRung, shownRungs)} />}
+              {/* The time's place is kept when there is none, so the bars of a column end at one line. */}
+              <span className="practice-row-time">{row.minutes === null ? "" : `~${row.minutes} min`}</span>
+            </span>
+          )}
+        </span>
+      </span>
+      {/* The chevron's place is kept on every row, so the bars of a column end at one line; a row's button stands over it. */}
+      <ChevronRight {...ICON} size={16} className="practice-row-chevron" />
+    </>
+  );
+  return (
+    // The shown schedule's next skill glows; its goal's heading already marks the schedule's other rows.
+    <li className={`practice-row${next === undefined ? "" : " is-next"}`}>
+      <div className="practice-row-line">
+        {opens ? (
+          <button type="button" className="practice-row-open" data-arrow-item="" disabled={opening} onClick={() => actions.onOpen(row)}>
+            {text}
+          </button>
+        ) : (
+          <div className="practice-row-body">{text}</div>
+        )}
+        <CardMarks marks={{ next: next === undefined ? null : nextOn(next.goalName), kind: row.kind === "capstone" ? CAPSTONE : null, state }} act={act} />
       </div>
     </li>
   );
@@ -989,9 +908,9 @@ function waitingCount(view: PracticePageView): number {
 
 /**
  * The skills and capstones of the Practice plans that have not joined New, by section. A skill of a course the app teaches waits for its
- * lesson, so its row offers Take the lesson; a skill of a course learned in class waits only for its note, or for its class to cover its
- * topic, which the row can start now; a capstone names the skills it still waits for. The page says how a section studied before skips
- * its lessons.
+ * lesson, so its row has the button that takes it; a skill of a course learned in class waits only for its note, or for its class to cover
+ * its topic, which the row can start now; a capstone waits for skills, which its mark names. The page says how a section studied before
+ * skips its lessons. The section names the course, so a row is its name with its marks.
  */
 function WaitingList({ view, filtered, onLesson }: { filtered: boolean; view: PracticePageView; onLesson: (noteId: string, title: string) => void }) {
   const count = waitingCount(view);
@@ -1000,7 +919,7 @@ function WaitingList({ view, filtered, onLesson }: { filtered: boolean; view: Pr
     <section className="practice-list" aria-label="Waiting to join New">
       <h2 className="practice-list-title">
         Waiting to join New <span className="count practice-count">({count})</span>
-        {/* Each row says what it waits for; the tip holds only what no row says. */}
+        {/* Each row's mark says what it waits for; the tip holds only what no row says. */}
         <HelpTip label="About: Waiting to join New" tip="Skills marked Studied before skip their lessons and appear under In progress." />
       </h2>
       {count === 0 ? (
@@ -1016,46 +935,28 @@ function WaitingList({ view, filtered, onLesson }: { filtered: boolean; view: Pr
             </h3>
             <ul className="practice-rows practice-well" data-arrow-nav="vertical">
               {g.rows.map((r) => (
-                <li key={r.entryId} className={`practice-row practice-waiting-row${r.kind === "capstone" ? " capstone" : ""}`}>
-                  <div className="practice-row-line">
-                    <div className="practice-row-body">
-                      <span className="practice-row-text">
-                        <span className="practice-row-title">
-                          <span className="practice-row-name">{r.title}</span>
-                          {r.kind === "capstone" && (
-                            <span className="chip" title={CAPSTONE_MEANING}>
-                              capstone
-                            </span>
-                          )}
-                        </span>
-                        {(r.waitsFor !== "lesson" || r.noteId === null) && (
-                          <span className="practice-row-meta">
-                            {r.waitsFor === "lesson"
-                              ? "Waiting for its lesson"
-                              : r.waitsFor === "note"
-                                ? "Waiting for its note"
-                                : r.waitsFor === "class" && r.topic !== null
-                                  ? classWaitText(r.topic)
-                                  : r.needs.length === 0
-                                    ? "Waiting for mastery of its skills"
-                                    : `Skills to master: ${r.needs.join(", ")}`}
-                          </span>
-                        )}
-                      </span>
-                      {r.waitsFor === "lesson" && r.noteId !== null && (
-                        <button type="button" className="quiet small" data-arrow-item="" onClick={() => onLesson(r.noteId as string, r.title)}>
-                          Take the lesson
-                        </button>
-                      )}
-                      {r.waitsFor === "class" && r.topic !== null && <StartTopic subject={r.topic.subject} topicId={r.topic.id} />}
-                    </div>
-                  </div>
-                </li>
+                <WaitingRow key={r.entryId} row={r} onLesson={onLesson} />
               ))}
             </ul>
           </div>
         ))
       )}
     </section>
+  );
+}
+
+function WaitingRow({ row, onLesson }: { row: PracticeWaitingRow; onLesson: (noteId: string, title: string) => void }) {
+  const { noteId, title } = row;
+  const forClass = useClassWait(row.waitsFor === "class" ? row.topic : null);
+  const lesson: Act | null = row.waitsFor === "lesson" && noteId !== null ? { icon: GraduationCap, tip: "Take its lesson. It joins New once the lesson is done.", onPress: () => onLesson(noteId, title) } : null;
+  return (
+    <li className="practice-row">
+      <div className="practice-row-line">
+        <div className="practice-row-body practice-waiting-body">
+          <span className="practice-row-name">{title}</span>
+        </div>
+        <CardMarks marks={{ kind: row.kind === "capstone" ? CAPSTONE : null, state: forClass.mark ?? waitMark(row) }} act={lesson ?? forClass.act} />
+      </div>
+    </li>
   );
 }

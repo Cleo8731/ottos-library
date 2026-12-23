@@ -2,14 +2,14 @@
 // small "why" detail that names who wrote it.
 import { readForWork, WorkView } from "../lasting.ts";
 import { SquareArrowOutUpRight } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import type { ClaimDetail, ClaimMark, NoteClaimsView, NoteLensView, ShellView } from "../../shared/courses.ts";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
+import type { ClaimMark, NoteClaimsView, NoteLensView, ShellView } from "../../shared/courses.ts";
 import type { FigureView } from "../../shared/figures.ts";
 import { modelName, noteByline } from "../../shared/byline.ts";
 import { EFFORT_LABEL, type EffortLevel } from "../../shared/settings.ts";
 import { incomingLinks, textWriter, type GraphArgument, type Note, type NoteAuthor, type NoteGraph } from "../../shared/notes.ts";
 import { Byline } from "../Byline.tsx";
-import { SkipLine } from "../goals/SkipLine.tsx";
+import { SkipLine } from "../review/SkipLine.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { ICON } from "../icons.tsx";
 import { useActivity } from "../lifetime/time-count.ts";
@@ -49,34 +49,11 @@ const CONNECTIONS_ANCHOR = "note-section-connections";
 
 export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, onCourse, onOpenWindow }: Props) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const mark = useRef<HTMLButtonElement>(null);
-  const text = useRef<HTMLDivElement>(null);
-  const returnTo = useRef<string | null>(null);
-  const [claim, setClaim] = useState<{ id: string; detail?: ClaimDetail | null } | null>(null);
-  // Changing the highlight redraws the Markdown, including the button that opened the panel.
-  useLayoutEffect(() => {
-    if (returnTo.current === null) return;
-    text.current?.querySelector<HTMLButtonElement>(`[data-claim-id="${CSS.escape(returnTo.current)}"]`)?.focus({ preventScroll: true });
-    returnTo.current = null;
-  }, [claim]);
-  function closeClaim(restoreFocus: boolean): void {
-    if (restoreFocus && claim) returnTo.current = claim.id;
-    setClaim(null);
-  }
-  function openClaim(claimId: string): void {
-    if (claim?.id === claimId) return closeClaim(true);
-    const request = { id: claimId };
-    setClaim(request);
-    // A lookup can finish after Escape or after another mark has taken its place.
-    const show = (detail: ClaimDetail | null) => setClaim((current) => current === request ? { ...request, detail } : current);
-    void window.otto.getClaimDetail(id, claimId).then(show, () => show(null));
-  }
   /** Counts the reloads of a shell: its writing moves on (queued, writing, written) while it is open. */
   const [reloads, setReloads] = useState(0);
   const isShell = loaded?.id === id && loaded.shell !== null;
   useEffect(() => {
     let current = true;
-    setClaim(null);
     const read = () => Promise.all([window.otto.getNote(id), window.otto.getNoteClaims(id), window.otto.getNoteLenses(id), window.otto.getFiguresOf(id)]);
     void read().then(async (first) => {
       let [note, claims, lenses, figures] = first;
@@ -221,7 +198,7 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
         <Terms terms={note.terms} title={note.title} />
       </header>
 
-      <div className="reader-main" ref={text} data-evidence-column>
+      <div className="reader-main" data-evidence-column>
         {fold}
         <SkipLine noteId={note.id} />
         <NoteMarkdown
@@ -229,27 +206,17 @@ export function NoteReader({ id, graph, run = null, onOpenNote, onOpenSource, on
           parts={parts}
           known={known}
           onOpenNote={onOpenNote}
-          marks={loaded.claims?.marks ?? []}
+          marks={loaded.claims?.marks}
           sourceNumbers={sourceNumbers}
-          activeClaim={claim?.id ?? null}
-          activeMark={mark}
+          evidence={{
+            read: (claimId) => window.otto.getClaimDetail(id, claimId),
+            panel: (detail, anchor) => (
+              <ClaimPanel detail={detail} anchor={anchor} numberOf={(sourceId) => sourceNumbers.get(sourceId)} openerOf={openerOf} known={known} onOpenNote={onOpenNote} />
+            ),
+          }}
           figures={loaded.figures}
           noteId={note.id}
-          onClaim={openClaim}
         />
-        {/* Choose the side of the mark again when the full passage replaces the short waiting line. */}
-        {claim !== null && (
-          <ClaimPanel
-            key={claim.detail === undefined ? "pending" : claim.id}
-            mark={mark}
-            detail={claim.detail}
-            onClose={closeClaim}
-            numberOf={(sourceId) => sourceNumbers.get(sourceId)}
-            openerOf={openerOf}
-            known={known}
-            onOpenNote={onOpenNote}
-          />
-        )}
 
         {run !== null && <StudiedEnd run={run} />}
 

@@ -50,7 +50,10 @@ export type PracticeConversationView =
   /** A conversation just ended; the end card is shown once. */
   | { kind: "end"; end: ConversationEnd };
 
-export type PracticeConversationResult = { ok: true; view: PracticeConversationView } | { ok: false; reason: string };
+export type PracticeConversationResult =
+  | { ok: true; view: PracticeConversationView }
+  /** `otherOpen`: a conversation about another skill is open, so the refusal offers the way to that one. */
+  | { ok: false; reason: string; otherOpen?: true };
 
 /** The answer to a contest: the verdict stood or changed, why, and the result screen as it is now. */
 export type ContestResult = { ok: true; outcome: "kept" | "changed"; reason: string; result: ResultView } | { ok: false; reason: string };
@@ -71,7 +74,7 @@ export interface PracticeConversationApi {
   continuePracticeConversation(sessionId: number): Promise<PracticeConversationView>;
   teachMeNowPractice(sessionId: number): Promise<PracticeConversationView>;
   writePracticeReteach(sessionId: number): Promise<PracticeConversationView>;
-  /** "Leave it for now": the conversation ends, and the entry's next item is written. */
+  /** "End conversation", or "Skip the re-teach": the conversation ends, and the entry's next item is written. */
   leavePracticeConversation(sessionId: number): Promise<PracticeConversationView>;
   /** The end of the re-teach: the conversation ends and the entry's next item is written with the assessment. */
   finishPracticeReteach(reteachId: number): Promise<PracticeConversationView>;

@@ -20,8 +20,9 @@ import { useDraft } from "../applying.tsx";
 import { PROVIDER_DRAFT, saveDefaultProvider, takeModelSettings, useModelSettings } from "../model-settings.ts";
 import { ConnectedSignInControls, useSignIn } from "../signin/SignInControls.tsx";
 import { RowState } from "../TableParts.tsx";
+import { ToolLink } from "../ToolLink.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
-import "../goals/goals.css";
+import "../banners.css";
 import "./providers.css";
 
 export const PROVIDER_ABOUT =
@@ -57,11 +58,11 @@ interface ChoiceProps {
 /** The three choices in a row. A provider that cannot run yet says why in a tag after its name. */
 export function ProviderChoiceView({ value, states, inUse, onPick }: ChoiceProps): ReactElement {
   return (
-    <div className="goal-kind-choice provider-choice" role="radiogroup" aria-label="Default provider">
+    <div className="choice-cards provider-choice" role="radiogroup" aria-label="Default provider">
       {PROVIDERS.map((p) => {
         const word = STATE_WORD[states[p]];
         return (
-          <label key={p} className={`goal-level provider-option${value === p ? " chosen" : ""}`}>
+          <label key={p} className={`choice-card provider-option${value === p ? " chosen" : ""}`}>
             <input type="radio" name="default-provider" value={p} checked={value === p} onChange={() => onPick(p)} />
             <span className="provider-name">
               <b>{PROVIDER_LABEL[p]}</b>
@@ -98,11 +99,11 @@ export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models 
     if (info === null || !inUse.includes(tool)) continue;
     if (info.state === "signed_out" || info.state === "not_installed") {
       asks.push(
-        <section key={tool} className="goal-banner" aria-label={`${TOOL_LABEL[tool]} cannot run yet`}>
-          <p className="goal-banner-question">
+        <section key={tool} className="banner" aria-label={`${TOOL_LABEL[tool]} cannot run yet`}>
+          <p className="banner-question">
             {info.state === "not_installed" ? (
               <>
-                {PROVIDER_LABEL[tool]}'s models run through {TOOL_LABEL[tool]}, which isn't installed on this computer. Please install it, then open a terminal and run <code>{TOOL_SIGN_IN[tool]}</code>.
+                {PROVIDER_LABEL[tool]}'s models run through <ToolLink tool={tool} />, which isn't installed on this computer. Please install it, then open a terminal and run <code>{TOOL_SIGN_IN[tool]}</code>.
               </>
             ) : (
               <>
@@ -110,7 +111,7 @@ export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models 
               </>
             )}
           </p>
-          <div className="goal-banner-actions">
+          <div className="banner-actions">
             <WorkButton className="quiet" working={check.working} workingLabel="Checking…" doneLabel="Checked" failed={check.failed} onClick={() => void check.run(onLookAgain)}>
               Look again
             </WorkButton>
@@ -119,13 +120,13 @@ export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models 
       );
     } else if (info.notOffered.length > 0) {
       asks.push(
-        <section key={tool} className="goal-banner is-trouble" aria-label={`Models your ${PROVIDER_LABEL[tool]} sign-in does not offer`}>
-          <p className="goal-banner-question">
+        <section key={tool} className="banner is-trouble" aria-label={`Models your ${PROVIDER_LABEL[tool]} sign-in does not offer`}>
+          <p className="banner-question">
             <TriangleAlert {...ICON} size={15} className="banner-mark" />
             Your {PROVIDER_LABEL[tool]} sign-in doesn't offer {listOf(info.notOffered)}. A job set to {info.notOffered.length === 1 ? "it" : "one of them"} can't run. Please choose another model for it in {modelsWhere}.
           </p>
           {onOpenModels && (
-            <div className="goal-banner-actions">
+            <div className="banner-actions">
               <button type="button" className="quiet" onClick={() => onOpenModels(tool)}>{modelsButton}</button>
             </div>
           )}
@@ -134,7 +135,7 @@ export function ToolAsksView({ tools, inUse, onLookAgain, modelsWhere = "Models 
     }
   }
   return asks.length === 0 ? null : (
-    <div className="goal-banners provider-asks">
+    <div className="banners provider-asks">
       {asks}
       {check.error && <WorkError>{check.error}</WorkError>}
     </div>

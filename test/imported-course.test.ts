@@ -208,7 +208,7 @@ test("an imported subject is planned from its pages alone, its plan lists additi
       assert.match(rules, /breadth-first search and BFS.*stable marriage and stable matching.*merge sort and mergesort/);
       assert.match(rules, /two meanings.*distinct titles.*heap memory and a binary heap/);
       assert.match(rules, /passages from each source.*proof, variant or analysis.*indexing from 0 or 1.*conventions/);
-      assert.match(rules, /Running an algorithm and proving it correct may both be Apply/);
+      assert.match(rules, /Running an algorithm and proving it correct are two concepts, whatever the depth of each/);
       assert.match(rules, /Move A.*only if it holds everything.*requirements in needs/);
       assert.match(rules, /Move B.*implementation in a particular language.*prerequisites/);
     }
@@ -365,8 +365,12 @@ test("pages added to an imported course get a plan of their own, shown for a yes
     f.librarian.pagesAdded("sd");
     await f.librarian.idle();
     assert.equal(moreRows(f.study.db).length, 1);
-    assert.equal(course(f, "sd").more?.stage, "queued");
+    assert.equal(course(f, "sd").more?.stage, "files", "the user looks at how the file is used first");
     assert.deepEqual(course(f, "sd").more?.pages, ["Monitoring"]);
+    assert.deepEqual(course(f, "sd").more?.files, ["yours-03"]);
+    f.librarian.planFiles("sd", "more");
+    await f.librarian.idle();
+    assert.equal(course(f, "sd").more?.stage, "queued");
     assert.ok(!f.calls.includes("more:sd"), "the plan for new pages is made after the course's own yes");
 
     f.librarian.setAdded("sd", "hashing", true);
@@ -409,6 +413,7 @@ test("pages added to an imported course get a plan of their own, shown for a yes
     // Pages that bring nothing new: Home says so in one line, and the pages stay sources.
     await givePages(f, "sd", { "monitoring-again.md": `${MONITORING}\n\nThe same metric can be looked at over a day or over a week.` });
     f.librarian.pagesAdded("sd");
+    f.librarian.planFiles("sd", "more");
     await f.librarian.idle();
     const nothing = course(f, "sd").more;
     assert.equal(nothing?.stage, "nothing");
@@ -426,7 +431,7 @@ test("pages added to an imported course get a plan of their own, shown for a yes
   }
 });
 
-test("a page that comes while the new pages are being planned is planned in the same round", async () => {
+test("a page that comes while the new pages are being planned waits, and the plan being made is kept", async () => {
   let f!: Fixture;
   let extra = false;
   f = await fixture({
@@ -439,7 +444,7 @@ test("a page that comes while the new pages are being planned is planned in the 
         assert.equal(added.record.id, "yours-04");
         f.librarian.pagesAdded("sd");
       }
-      const pages = n === 1 ? ["yours-03"] : ["yours-03", "yours-04"];
+      const pages = n === 1 ? ["yours-03"] : ["yours-04"];
       return { summary: "The new pages bring one concept.", sections: [{ title: "Monitoring", concepts: [concept({ key: `metrics-${n}`, title: `Metrics ${n}`, source: pages[0] as string, startsWith: "A metric is a number" })] }], additions: [] };
     },
   }, { planSize: USUAL_SIZE });
@@ -452,13 +457,21 @@ test("a page that comes while the new pages are being planned is planned in the 
     await f.librarian.idle();
     await givePages(f, "sd", { "monitoring.md": MONITORING });
     f.librarian.pagesAdded("sd");
+    f.librarian.planFiles("sd", "more");
     await f.librarian.idle();
-    // The first plan was set aside because a page came meanwhile; the second reads both pages.
-    assert.deepEqual(f.calls.filter((c) => c.startsWith("more:")), ["more:sd", "more:sd"]);
     const open = course(f, "sd").more;
     assert.equal(open?.stage, "ready");
-    assert.deepEqual(open?.pages, ["Monitoring", "Alerts"]);
-    assert.deepEqual(open?.sections.flatMap((s) => s.concepts.map((c) => c.key)), ["metrics-2"]);
+    assert.deepEqual(open?.pages, ["Monitoring"]);
+    assert.deepEqual(open?.sections.flatMap((s) => s.concepts.map((c) => c.key)), ["metrics-1"]);
+    // The page that came meanwhile gets its look once that plan has had its yes.
+    f.librarian.approve("sd", "more");
+    await f.librarian.idle();
+    assert.equal(course(f, "sd").more?.stage, "files");
+    assert.deepEqual(course(f, "sd").more?.pages, ["Alerts"]);
+    f.librarian.planFiles("sd", "more");
+    await f.librarian.idle();
+    assert.deepEqual(f.calls.filter((c) => c.startsWith("more:")), ["more:sd", "more:sd"]);
+    assert.deepEqual(course(f, "sd").more?.sections.flatMap((s) => s.concepts.map((c) => c.key)), ["metrics-2"]);
   } finally {
     f.dispose();
   }
@@ -500,7 +513,7 @@ test("the pages saved for a subject are counted again after a restart, and the f
     const after = new SourceStore(study.dir);
     assert.deepEqual(savedPagesOf(after, "sd").map((p) => [p.id, p.short, p.fileName]), [["yours-01", "Caching", "caching.md"], ["yours-02", "Load balancing", "load-balancing.md"]]);
     assert.equal(savedPagesOf(after, "cd").length, 1);
-    const input: FirstRunInput = { aboutMe: "", goals: [{ name: "g", dueDate: "" }], subjects: [{ code: "cd", name: "Coding", mode: "taught" }, { code: "sd", name: "System design", mode: "course" }] };
+    const input: FirstRunInput = { background: { known: "", style: "", toward: "" }, goals: [{ name: "g", dueDate: "" }], subjects: [{ code: "cd", name: "Coding", mode: "taught" }, { code: "sd", name: "System design", mode: "course" }] };
     assert.equal(firstRunProblem(input, "2026-11-24", (code) => savedPagesOf(after, code).length), null);
     const empty = tempStudy();
     try {

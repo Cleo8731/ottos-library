@@ -119,7 +119,7 @@ test("a refine tells the planner the plan stands and the gap files only fill wha
     const prompt = promptsOf(f, "Refine the Coding course plan")[0] ?? "";
     assert.match(prompt, /The new gap files \(read these in full, first\):\n- yours-02 "Heaps"/);
     assert.doesNotMatch(prompt, /The new files \(read these/, "no new file is course material");
-    assert.match(prompt, /Gap material\. The learner dropped the gap files on this plan's Refine area[^\n]*The plan stands as it is\./);
+    assert.match(prompt, /Gap material\. The learner picked the gap files on this plan's Refine area[^\n]*The plan stands as it is\./);
     assert.match(prompt, /Do not reorganise, resize or reorder the plan around a gap file, and do not drop a concept because a gap file leaves it out\./);
     assert.match(prompt, /their words win/);
     assert.match(prompt, /earlier files[^\n]*\n- yours-01 "Search notes"/, "the course file the plan was made from is an earlier file");
@@ -138,8 +138,10 @@ test("a refine after the yes tells the planner the course stands and the gap fil
     await f.librarian.idle();
     const prompt = promptsOf(f, "Extend the Coding course")[0] ?? "";
     assert.match(prompt, /The new gap files \(read these in full, first\):\n- yours-02 "Heaps"/);
-    assert.match(prompt, /Gap material\. The learner dropped the gap files on this course's Refine area[^\n]*The course stands as it is\./);
-    assert.match(prompt, /plan new concepts for that/);
+    assert.match(prompt, /Gap material\. The gap files are extra reading for this course[^\n]*The course stands as it is\. Read them for two things:/);
+    assert.match(prompt, /1\. What a gap file adds to an idea the course has\.[^\n]*under "improves"/);
+    assert.match(prompt, /2\. An idea the course lacks and a gap file teaches is a suggestion/);
+    assert.match(prompt, /what they ask for is a concept, not a suggestion/);
   } finally {
     f.dispose();
   }
@@ -182,7 +184,7 @@ test("Plan again of an imported course is made from its pages; gap files come af
     const prompt = promptsOf(f, "from the learner's own pages").at(-1) ?? "";
     assert.match(prompt, /Their pages \(the only sources you read\):\n- yours-01 "Search notes"[^\n]*\n[^\n]*\n\n/, "the course pages are listed alone");
     assert.match(prompt, new RegExp(`Their gap files \\([^\\n]*\\n- ${gap} "Heaps"`));
-    assert.match(prompt, /A concept that only a gap file teaches is a concept of the course, not a recommended addition/);
+    assert.match(prompt, /An idea the course lacks and a gap file teaches is a suggestion: give it under "additions", with its passages from the gap file/);
 
     // With no course material left, an imported course has nothing to be made from.
     markGapFiles(f.study.db, "sd", ["yours-01"]);

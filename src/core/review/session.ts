@@ -554,8 +554,8 @@ export class ReviewSessions {
   }
 
   /**
-   * "Leave it for now", offered only while a call has stopped the step (RD-48): the sitting ends and its ticked rows stay open,
-   * so they come back on the next review screen, ticked, with their notes (RD-35). A conversation left this way starts over then;
+   * "End conversation", and "Skip the re-teach", offered only while a call has stopped the step (RD-48): the sitting ends and its ticked
+   * rows stay open, so they come back on the next review screen, ticked, with their notes (RD-35). A conversation left this way starts over then;
    * a re-teach that is already written is never left (it is kept until finished, RD-40).
    */
   leaveConversation(sessionId: number): ReviewView {

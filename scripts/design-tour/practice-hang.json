@@ -7,8 +7,8 @@
  },
  {
   "name": "practice-hang-plan-it-now",
-  "about": "Plan it now pressed on a skill with no ladder yet (Binary search tree) while the model never answers: the button shows its spinner and says Planning the ladder…",
-  "js": "const b=[...document.querySelectorAll('button')].filter(shown).find((x)=>x.textContent.trim()==='Plan it now'); toMiddle(b); b.click(); await sleep(2500)",
+  "about": "Try again (the round arrow) pressed on Binary search tree, whose ladder failed, while the model never answers: its card has two lines like every other, with a turning mark; the keyboard is at the mark, so its tip says that its ladder is being planned",
+  "js": "cardAct('Binary search tree').click(); await sleep(2500); const m=document.querySelector('[aria-label^=\"Its ladder is being planned\"]'); toMiddle(m); await sleep(300); m.focus(); await sleep(1200)",
   "wait": 1000
  },
  {

@@ -114,9 +114,9 @@ export function ToolsCard({ tools, docker, missing = false, page = false }: Prop
         <Container key={c.language} container={c} replaced={replaced} />
       ))}
       {waiting.length > 1 && (
-        <section className="goal-banner" data-destination="libraries">
-          <p className="goal-banner-question">Please confirm {waiting.length} libraries</p>
-          <div className="goal-banner-actions">
+        <section className="banner" data-destination="libraries">
+          <p className="banner-question">Please confirm {waiting.length} libraries</p>
+          <div className="banner-actions">
             <WorkButton className="quiet" working={confirm.working} workingLabel="Starting…" tick={false}
               disabled={!canGoOn(docker) || waiting.length !== tools.requests.length}
               onClick={() => void confirm.run(() => window.otto.confirmLibraries(tools.subject, waiting.map((r) => r.id)))}>

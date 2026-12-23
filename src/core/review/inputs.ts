@@ -1,7 +1,6 @@
-// What the plan reads that the user sets: each subject's priority and rank, the goals with the subjects they
-// serve, and the minutes for each weekday (RD-8, RD-11, RD-13, RD-46). The Goals page edits
-// these; this reads them with the design's defaults (Medium priority, no goals, no
-// minutes), so the plan works from the start.
+// What the plan reads that the user sets: each course's priority and rank and the minutes for each weekday, from Review's settings, and
+// what the user prepares for (RD-8, RD-11, RD-13): the practice schedules, whose name, day, level and ticks are rows of the table goals.
+// This reads them with defaults (Medium priority, no schedule, no minutes), so the plan works from the start.
 import type { StudyDb } from "../db.ts";
 import { PRIORITIES, type GoalLevel, type Priority } from "../../shared/review.ts";
 import type { SubjectScope } from "../../shared/goal-scope.ts";
@@ -30,8 +29,7 @@ export interface GoalSetting {
   /** The goal's day, "YYYY-MM-DD"; null for an undated goal, which has no level and lifts nothing. */
   dueDate: string | null;
   level: GoalLevel;
-  putFirst: boolean;
-  /** The goal was marked Done: it stops shaping plans. */
+  /** The user ended it: it stops shaping plans. */
   done: boolean;
   /** The codes of the subjects the goal serves. */
   subjects: string[];
@@ -47,13 +45,12 @@ export interface GoalSetting {
 }
 
 export function readGoals(db: StudyDb): GoalSetting[] {
-  const rows = db.prepare("SELECT id, name, description, due_date, level, put_first, kind, done_at FROM goals ORDER BY position").all() as {
+  const rows = db.prepare("SELECT id, name, description, due_date, level, kind, done_at FROM goals ORDER BY position").all() as {
     id: number;
     name: string;
     description: string;
     due_date: string | null;
     level: GoalLevel;
-    put_first: number;
     kind: GoalKind;
     done_at: string | null;
   }[];
@@ -67,7 +64,6 @@ export function readGoals(db: StudyDb): GoalSetting[] {
       description: g.description,
       dueDate: g.due_date,
       level: g.level,
-      putFirst: g.put_first === 1,
       done: g.done_at !== null,
       subjects: links.filter((l) => l.goal_id === g.id).map((l) => l.subject_code),
       kind: g.kind,

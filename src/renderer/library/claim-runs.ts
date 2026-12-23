@@ -1,6 +1,6 @@
 // Sets each sentence of a note apart by who stands behind it. The text the reader gets has
 // every claim's sentence fenced (`withClaimRuns` in shared/claim-marks.ts). This Markdown
-// plugin turns the fences into spans: a claim's sentence becomes `<span class="claim">`,
+// plugin turns the fences into spans: a claim's sentence becomes `<span class="claim">` (CLAIM_RUN, below),
 // and every other stretch of a paragraph, the note writer's own words, becomes
 // `<span class="own">`. Both are drawn in ink: a claim is told apart by the number after it,
 // not by a colour.
@@ -32,11 +32,12 @@ const FENCES = new RegExp(`(${RUN_START}c\\d+${RUN_ID_END}|${RUN_END})`);
 const START = new RegExp(`^${RUN_START}(c\\d+)${RUN_ID_END}$`);
 const ANY_FENCE = new RegExp(`${RUN_START}c\\d+${RUN_ID_END}|${RUN_END}`, "g");
 
+/** The element of a claim's run, which NoteMarkdown.tsx draws as a span: it is marked while the sentence's evidence is open. */
+export const CLAIM_RUN = "claim-run";
+
 export interface RunOptions {
   /** The mark's tone for each claim id; a "doubt" claim is drawn apart from the cited ones. */
   tones: ReadonlyMap<string, string>;
-  /** The claim whose source panel is open, if any. */
-  active: string | null;
 }
 
 /** Which run a wrapper holds: a claim's id, or "own". */
@@ -54,10 +55,9 @@ function stripFences(node: AnyNode): void {
 }
 
 function makeRun(key: string, child: AnyNode, options: RunOptions): AnyNode {
-  const classes = key === "own" ? ["own"] : ["claim", ...(options.tones.get(key) === "doubt" ? ["doubt"] : []), ...(options.active === key ? ["active"] : [])];
   const run: AnyNode = {
     type: "claimRun",
-    data: { hName: "span", hProperties: key === "own" ? { className: classes } : { className: classes, dataClaim: key } },
+    data: key === "own" ? { hName: "span", hProperties: { className: ["own"] } } : { hName: CLAIM_RUN, hProperties: { claim: key, doubt: options.tones.get(key) === "doubt" } },
     children: [child],
   };
   runKeys.set(run, key);

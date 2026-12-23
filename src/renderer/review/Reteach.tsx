@@ -106,7 +106,7 @@ interface Props {
   busy: boolean;
   onWrite: () => void;
   onFinish: (reteachId: number) => void;
-  /** "Leave it for now", offered when a call has stopped the re-teach. */
+  /** "Skip the re-teach", offered when a call has stopped it. The conversation before it is over by then, so the button does not offer to end that. */
   onLeave: () => void;
   /** What the end of the re-teach says, in place of Review's (Practice's words). */
   finishNote?: string | undefined;
@@ -148,11 +148,11 @@ export function ReteachScreen({ name, mode, footer, problem = null, reteach, bus
                 <p><TriangleAlert size={15} className="banner-mark" aria-hidden="true" /> {reteach.notice}</p>
               </div>
             )}
-            {reteach.notice !== null && <p>{reteach.leaveNote ?? "If you leave it, the answers you marked unclear come back at your next review."}</p>}
+            {reteach.notice !== null && <p>{reteach.leaveNote ?? "If you skip it, the answers you marked unclear come back at your next review."}</p>}
             <div className="review-actions action-row">
               {reteach.notice !== null && (
                 <button type="button" className="quiet row-start" disabled={busy} onClick={onLeave}>
-                  Leave it for now
+                  Skip the re-teach
                 </button>
               )}
               <WorkButton

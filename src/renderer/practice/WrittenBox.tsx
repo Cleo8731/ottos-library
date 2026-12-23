@@ -24,7 +24,7 @@
 // or a formula: AnswerBox.tsx), Final answer holds that box instead of the plain one, and the answer is kept as its parts (answer-record.ts).
 // On the Text box tab of an item with a final answer, Use as final answer puts the answer reached in the work into Final answer, read into
 // the box's parts where the box has them (final-from-work.ts), and opens that tab.
-import { Goal } from "lucide-react";
+import { Goal, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { CheckFailure } from "./CheckFailure.tsx";
 import { InBottomBar } from "../BottomBar.tsx";
@@ -52,6 +52,7 @@ import { TypedDrawing } from "./TypedDrawing.tsx";
 import { NOTATIONS } from "../../shared/notations.ts";
 import { useKept } from "./use-kept.ts";
 import { useSaveBeforeRead } from "./flush.ts";
+import { useOneLine } from "./one-line.ts";
 import { FormulaText } from "./FormulaText.tsx";
 import { WritingTools, type WritingActions, type WritingField } from "./WritingTools.tsx";
 import { holdsFormula, holdsTable, mapTables } from "../../shared/markdown-dollars.ts";
@@ -442,6 +443,10 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
     { id: "upload", name: "Upload", holds: count(photos.images.length) },
   ];
 
+  const uploadFailed = photos.problem !== null && tab !== "upload";
+  const tabRow = useRef<HTMLDivElement>(null);
+  useOneLine(tabRow, [finalGiven, uploadFailed, ...tabs.map((t) => t.holds)].join("/"));
+
   function moveTab(e: KeyboardEvent<HTMLDivElement>): void {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
@@ -454,27 +459,31 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
   }
 
   return (
-    <section className={`item-answer item-written ${paper ? "on-paper" : "typed"}`} aria-label={paper || asks ? "Your work" : "Your answer"} onPaste={busy ? undefined : photos.onPaste} onDrop={busy ? undefined : photos.onDrop} onDragOver={(e) => e.preventDefault()}>
-      <div className="item-work-tabs" role="tablist" onKeyDown={moveTab} aria-label={`How you hand in your ${paper || asks ? "work" : "answer"}`}>
+    <KeptScroll as="section" keep place={`practice/work/${id}/${tab}`} className={`item-answer item-written ${paper ? "on-paper" : "typed"}`} aria-label={paper || asks ? "Your work" : "Your answer"} onPaste={busy ? undefined : photos.onPaste} onDrop={busy ? undefined : photos.onDrop} onDragOver={(e) => e.preventDefault()}>
+      <div ref={tabRow} className="item-work-tabs" role="tablist" onKeyDown={moveTab} aria-label={`How you hand in your ${paper || asks ? "work" : "answer"}`}>
         {asks && (
           <button type="button" role="tab" id="item-tab-final" aria-controls="item-panel-final" aria-selected={tab === "final"} tabIndex={tab === "final" ? 0 : -1} className="item-work-tab item-final-tab" onClick={() => setTab("final")}>
             <Goal {...ICON} size={16} />
-            Final answer
-            {!finalGiven && <RowState tone="wait">Empty</RowState>}
+            <span className="item-work-name">Final answer</span>
+            {!finalGiven && <RowState tone="wait" about="No final answer yet">Empty</RowState>}
           </button>
         )}
         {tabs.map((t) => (
           <button key={t.id} type="button" role="tab" id={`item-tab-${t.id}`} aria-controls={`item-panel-${t.id}`} aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} className="item-work-tab" onClick={() => setTab(t.id)}>
-            {t.name} {t.holds && <span className="item-work-count">{t.holds}</span>}
-            {t.id === "upload" && photos.problem !== null && tab !== "upload" && <span className="plan-tab-failed">failed</span>}
+            <span className="item-work-name">{t.name}</span> {t.holds && <span className="item-work-count">{t.holds}</span>}
+            {t.id === "upload" && uploadFailed && (
+              <span className="plan-tab-failed" role="img" aria-label="An upload failed" title="An upload failed">
+                <TriangleAlert {...ICON} size={15} />
+              </span>
+            )}
           </button>
         ))}
       </div>
       {asks && tab !== "final" && <p className="item-work-line muted">{workLine}</p>}
       {asks && (
-        <KeptScroll keep place={tab === "final" ? `practice/work/${id}/final` : null} role="tabpanel" id="item-panel-final" aria-labelledby="item-tab-final" className="item-tab-panel item-tab-final" hidden={tab !== "final"}>
+        <div role="tabpanel" id="item-panel-final" aria-labelledby="item-tab-final" className="item-tab-panel item-tab-final" hidden={tab !== "final"}>
           {finalPanel}
-        </KeptScroll>
+        </div>
       )}
       <div role="tabpanel" id="item-panel-text" aria-labelledby="item-tab-text" className="item-tab-panel item-tab-text" hidden={tab !== "text"}>
         {textBox}
@@ -482,7 +491,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
       <div role="tabpanel" id="item-panel-write" aria-labelledby="item-tab-write" className="item-tab-panel" hidden={tab !== "write"}>
         <InkPad initial={ink} pageKey={`practice-box/${id}/sheet`} disabled={busy} onChange={setInk} figures={padFigures} partSet={item.partSet} pictures={partPictures} onUseAsFinal={drawingRecord !== null ? takePageAsFinal : undefined} />
       </div>
-      <KeptScroll keep place={tab === "upload" ? `practice/work/${id}/upload` : null} role="tabpanel" id="item-panel-upload" aria-labelledby="item-tab-upload" className="item-tab-panel item-tab-upload" hidden={tab !== "upload"}>
+      <div role="tabpanel" id="item-panel-upload" aria-labelledby="item-tab-upload" className="item-tab-panel item-tab-upload" hidden={tab !== "upload"}>
         <PhotoList
           itemId={id}
           photos={photos}
@@ -501,7 +510,7 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
           }
           finalId={drawingRecord?.upload ?? null}
         />
-      </KeptScroll>
+      </div>
       {/* At the right end of the bar at the bottom: the final answer given, while another tab is open (pressed, it opens Final answer),
           then the one button. */}
       <InBottomBar>
@@ -537,6 +546,6 @@ export function WrittenBox({ item, onFinished, onRevealed }: Props): ReactElemen
           </CheckFailure>
         )}
       </InBottomBar>
-    </section>
+    </KeptScroll>
   );
 }

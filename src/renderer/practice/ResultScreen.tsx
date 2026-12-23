@@ -4,7 +4,7 @@
 // capstone, the skills the judge named as used badly are listed, and a mastered one offers "Back to rung N" (PD-39). After Give up there is no
 // verdict or score: "You gave up on this one" stands above the reference solution. After a pass with hints the screen asks "another item on
 // this rung, or move up". The conversation's button comes first on a miss ("Find what went wrong") and after Give up ("Teach me"), and after
-// a pass with hints Next item comes first (PD-30, P-5, P-14); a capstone's weak skills offer it too (PD-39). A "not yet" from the judge or the
+// a pass with hints Next problem comes first (PD-30, P-5, P-14); a capstone's weak skills offer it too (PD-39). A "not yet" from the judge or the
 // answer key may be contested with one message and one live call (PD-28). A code box item shows the result of its tests (a hidden test by its
 // kind of case, never its input); after a failed test the second button is Try again, which opens the next problem on the same idea (PD-26).
 import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
@@ -146,8 +146,17 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
     };
   }, []);
   /** Why the last press failed, and where (the key names the button), so the words stand directly under that button. */
-  const [problem, setProblem] = useUntilSeen<{ at: string; reason: string } | null>(`${kept}/problem`, null);
-  const failure = (at: string, retry?: () => void): ReactElement | null => (problem?.at === at ? <WorkError onRetry={retry}>{problem.reason}</WorkError> : null);
+  const [problem, setProblem] = useUntilSeen<{ at: string; reason: string; otherOpen?: boolean } | null>(`${kept}/problem`, null);
+  const failure = (at: string, retry?: () => void): ReactElement | null => {
+    if (problem?.at !== at) return null;
+    return problem.otherOpen === true ? (
+      <WorkError action="Continue" onRetry={() => void openOther()}>
+        {problem.reason}
+      </WorkError>
+    ) : (
+      <WorkError onRetry={retry}>{problem.reason}</WorkError>
+    );
+  };
   const [writing, setWriting] = useLasting(`${kept}/writing`, false);
   const [pasted, setPasted] = useLasting(`${kept}/pasted`, "");
   const [choosing, setChoosing] = useState(false);
@@ -204,12 +213,19 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
     const started = await window.otto.startPracticeConversation(result.attemptId, findingId);
     if (!started.ok) {
       setStarting(null);
-      setProblem({ at: findingId === null ? "own" : `find-${findingId}`, reason: started.reason });
+      setProblem({ at: findingId === null ? "own" : `find-${findingId}`, reason: started.reason, otherOpen: started.otherOpen === true });
       return;
     }
     // A conversation that started after the user left this result does not pull them to it: its row on the Practice page opens it.
     if (shown.current) flushSync(() => onConversation(started.view));
     setStarting(null);
+  }
+
+  /** Continue, beside the words that another conversation is open: that one opens. With none open any more, this result's own can start. */
+  async function openOther(): Promise<void> {
+    const other = await window.otto.getPracticeConversation();
+    if (other.kind === "none") setProblem(null);
+    else if (shown.current) onConversation(other);
   }
 
   async function contest(): Promise<void> {
@@ -698,7 +714,7 @@ export function ResultScreen({ result, onNext, onDone, onChange, onConversation 
           </button>
         ) : (
           <button type="button" className={conversationFirst && conversationButton !== null ? "quiet" : "primary"} disabled={result.needsChoice || choosing} onClick={onNext}>
-            {retry ? "Try again" : "Next item"}
+            {retry ? "Try again" : "Next problem"}
           </button>
         )}
         {conversationFirst && conversationButton !== null && teacherModel("up")}

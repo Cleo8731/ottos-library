@@ -28,7 +28,7 @@ import { describeOutage, type Outage } from "../calls/outage.ts";
 import { defineShape, prose } from "../calls/output-shape.ts";
 import type { AuthorTag } from "../calls/author.ts";
 import type { NoteStore } from "../notes/store.ts";
-import { lessonLearner, type LessonLearner } from "../teach/learner-context.ts";
+import { learnerLines, lessonLearner, type LessonLearner } from "../teach/learner-context.ts";
 import { citationFor, looksLike, seededRandom, shuffled, sourceChecker, type NoteContext } from "../teach/lesson-shape.ts";
 import { noteSection } from "../teach/prompt.ts";
 import { describePastQuestion } from "./past.ts";
@@ -48,7 +48,7 @@ export interface ProbeDeps {
   clock?: Clock;
   /** The model-call settings (a test passes a fake `query`, the app passes the plan usage); the database and clock are set here. */
   call?: Omit<CallDeps, "db" | "clock">;
-  /** About me and the goals; by default the ones saved at the first run. */
+  /** What the conversation is told of the learner; by default what they saved. */
   learner?: () => LessonLearner;
   /** Told, once the assessment is kept, which concepts it names (the causes and the ticked concepts they cover), so their waiting questions can be written again with it (RD-24). */
   onAssessed?: (noteIds: string[]) => void;
@@ -235,7 +235,7 @@ export function assessmentText(a: Pick<StoredAssessment, "title" | "knows" | "br
 
 /**
  * What the Teacher is given for a conversation (RD-37): the ticked rows with their questions, answers and notes, the
- * ticked concepts' notes and their prerequisites' notes, what is known from before, and About me and the goals. `more`
+ * ticked concepts' notes and their prerequisites' notes, what is known from before, and what the user wrote about themselves. `more`
  * names concepts whose notes are also given in full (the re-teach's causes). Null when the sitting has no ticked rows.
  */
 export function loadConversation(deps: ProbeDeps, sessionId: number, more: Iterable<string> = []): ConversationContext | null {
@@ -395,7 +395,7 @@ export const PROBE_BRIEF = `You are the Teacher in a personal study app. The use
 - Notes linked to a ticked concept, as short summaries. You cannot cite them.
 - What is known from before about each ticked concept: how its lesson taught it, what earlier conversations found (the assessments, each with its date) and how earlier re-teaches taught it. They are background, never a source of facts. When the same trouble comes back, look for it from a different side than before.
 - The conversation so far: each of your turns, and what the user answered, with the user's own thinking when they gave it.
-- About me and the goals, when the user has written them. They are the user's own words, for choosing examples only.
+- About me and what the user wants from the course, when they have written them. They are the user's own words, for choosing examples and for how they like things explained.
 - You never see disputed claims, so never teach what they would have said.
 
 ${PROBE_TURN_RULES}## How long, and what to cover
@@ -419,7 +419,7 @@ export const PRACTICE_PROBE_BRIEF = `You are the Teacher in a personal study app
 - Notes linked to one of those concepts, as short summaries. You cannot cite them.
 - What is known from before about each concept: how its lesson taught it, what earlier conversations found (the assessments, each with its date, from Review or from Practice) and how earlier re-teaches taught it. They are background, never a source of facts. When the same trouble comes back, look for it from a different side than before.
 - The conversation so far: each of your turns, and what the learner answered, with their own thinking when they gave it.
-- About me and the goals, when the learner has written them. They are the learner's own words, for choosing examples only.
+- About me and what the learner wants from the course, when they have written them. They are the learner's own words, for choosing examples and for how they like things explained.
 - You never see disputed claims, so never teach what they would have said.
 - The reference solution and the key points are for you. Use them to see where the work went wrong, never to read the answer out: the learner will see the reference on their result screen already, and the point of a turn is to find the idea that failed.
 
@@ -463,7 +463,7 @@ export function probePrompt(ctx: ConversationContext, turns: readonly StoredTurn
     for (const a of e.assessments) parts.push(`An earlier conversation (${a.day}) found: ${a.text}`);
     for (const r of e.reteaches) parts.push(`An earlier re-teach (${r.day}) taught it like this: ${r.taught}`);
   }
-  parts.push("", "ABOUT THE USER", ctx.learner.aboutMe.trim() === "" ? "About me: the user has not written it yet." : `About me (the user's words): ${ctx.learner.aboutMe.trim()}`, ctx.learner.goal.trim() === "" ? "Goals: the user has not set any." : `Goals (the user's words, in their order):\n${ctx.learner.goal.trim()}`);
+  parts.push("", "ABOUT THE USER", ...learnerLines(ctx.learner, "user"));
 
   if (turns.length === 0) parts.push("", "THE CONVERSATION SO FAR", "Nothing yet: this is your first turn.");
   else {

@@ -71,7 +71,7 @@ function stampOf(ctx: ScheduleContext, failed: Iterable<string>, taught: Iterabl
   const touchedToday = (db.prepare("SELECT DISTINCT note_id FROM review_answers WHERE study_day = ?").all(ctx.today) as { note_id: string }[]).map((r) => r.note_id);
   const data = {
     subjects: [...ctx.subjects.values()].map((s) => [s.code, s.priority, s.rank]).sort(),
-    goals: ctx.goals.map((g) => [g.id, g.dueDate, g.level, g.putFirst, g.done, [...g.subjects].sort(), [...g.partOf].map(([subject, keys]) => [subject, [...keys].sort()]).sort()]),
+    goals: ctx.goals.map((g) => [g.id, g.dueDate, g.level, g.done, [...g.subjects].sort(), [...g.partOf].map(([subject, keys]) => [subject, [...keys].sort()]).sort()]),
     limit: limitFor(ctx.studyTime, ctx.today),
     concepts: [...ctx.concepts.values()].map((c) => [c.noteId, c.subject, [...c.subjects].sort(), c.depth]).sort(),
     targetsMax,
@@ -119,8 +119,6 @@ export function buildDayPlan(deps: PlanDeps, ctx: ScheduleContext, schedules: Re
 
   const subjects = new Map<string, PackSubject>();
   for (const s of ctx.subjects.values()) subjects.set(s.code, { weight: PRIORITY_INFO[s.priority].weight ?? 0, rank: s.rank });
-  // Put-first is worked out for each concept: a put-first goal that covers only part of a subject puts only that part first (PD-41).
-  const putFirst = new Set<string>([...schedules.values()].filter((c) => c.putFirst).map((c) => c.noteId));
 
   const cuts: Record<CutReason, number> = { answered_today: 0, skipped_today: 0, taught_today: 0, no_question: 0 };
   const candidates: PackCandidate[] = [];
@@ -156,7 +154,7 @@ export function buildDayPlan(deps: PlanDeps, ctx: ScheduleContext, schedules: Re
     candidates.push({ noteId: c.noteId, subject: c.subject, relearn: c.relearn, recall: c.recall, target: c.target, minutes, teachingRank: c.teachingRank });
   }
 
-  const packed = packDay({ candidates, subjects, putFirst, room });
+  const packed = packDay({ candidates, subjects, room });
   const asked = new Set(packed.order);
   packed.order.forEach((id, i) => {
     const t = traced.get(id) as PlanCandidate;
@@ -164,11 +162,10 @@ export function buildDayPlan(deps: PlanDeps, ctx: ScheduleContext, schedules: Re
     t.fit = true;
   });
   for (const t of traced.values()) {
-    t.part = packed.parts.get(t.noteId) ?? ((subjects.get(t.subject)?.weight ?? 0) === 0 ? "very_low" : putFirst.has(t.noteId) ? "put_first" : "rest");
+    t.part = packed.parts.get(t.noteId) ?? ((subjects.get(t.subject)?.weight ?? 0) === 0 ? "very_low" : "rest");
     t.share = packed.shares.has(t.subject) && t.part !== "very_low" ? round3(packed.shares.get(t.subject) as number) : null;
   }
 
-  const putFirstMinutes = [...traced.values()].filter((t) => t.cut === undefined && putFirst.has(t.noteId)).reduce((n, t) => n + t.minutes, 0);
   const noteHashes: Record<string, string> = {};
   for (const id of [...carried, ...asked]) noteHashes[id] = noteHash(deps.studyDir, id);
   return {
@@ -182,8 +179,6 @@ export function buildDayPlan(deps: PlanDeps, ctx: ScheduleContext, schedules: Re
     leftOut: packed.leftOut,
     trace: [...traced.values()],
     cuts,
-    putFirstMinutes: round3(putFirstMinutes),
-    putFirstOverLimit: putFirstMinutes > limit,
     noteHashes,
   };
 }
@@ -218,7 +213,7 @@ export function dayPlanFor(deps: PlanDeps, day: string): DayPlanResult {
     db.prepare("UPDATE review_plans SET state = 'replaced' WHERE study_day = ? AND state = 'current'").run(day);
     const saved = db.prepare("INSERT INTO review_plans (study_day, made_at, stamp, plan, state) VALUES (?, ?, ?, ?, 'current')").run(day, plan.madeAt, stamp, JSON.stringify(plan));
     db.exec("COMMIT");
-    logEvent(db, "review_plan_made", { planId: Number(saved.lastInsertRowid), asked: plan.order.length, leftOut: plan.leftOut.length, putFirstOverLimit: plan.putFirstOverLimit }, clock);
+    logEvent(db, "review_plan_made", { planId: Number(saved.lastInsertRowid), asked: plan.order.length, leftOut: plan.leftOut.length }, clock);
     return { ready: true, planId: Number(saved.lastInsertRowid), plan };
   } catch (e) {
     db.exec("ROLLBACK");

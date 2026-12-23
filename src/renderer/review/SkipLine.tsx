@@ -1,16 +1,16 @@
 // The skip line on a concept's note page (RD-57, Q-5): shown only while Skip has lowered the concept's target, with
 // "Back to normal schedule". The words name no target; with "Show retention targets" on they give the numbers too.
 import { useEffect, useState } from "react";
-import type { ConceptSkip } from "../../shared/goals.ts";
+import type { ConceptSkip } from "../../shared/review-settings.ts";
 import { percentOf } from "../../shared/review.ts";
 import { useShowTargets } from "../retention-targets.ts";
-import "./goals.css";
+import "./skip-line.css";
 
-/** The line's words. With targets on, the target now and the one it returns to ("the goal's", when a dated goal sets it). */
+/** The line's words. With targets on, the target now and the one it returns to ("the schedule's", when one sets it). */
 export function skipWords(skip: ConceptSkip, showTargets: boolean): string {
   const base = `You skipped this before, so it comes up less often than the rest of ${skip.subjectName}.`;
   if (!showTargets) return base;
-  return `${base} Its target is ${percentOf(skip.target)}; ${skip.liftedByGoal ? "the goal's" : "the course's"} is ${percentOf(skip.normalTarget)}.`;
+  return `${base} Its target is ${percentOf(skip.target)}; ${skip.liftedByGoal ? "the schedule's" : "the course's"} is ${percentOf(skip.normalTarget)}.`;
 }
 
 export function SkipLineView({ skip, showTargets, onBack }: { skip: ConceptSkip; showTargets: boolean; onBack: () => void }) {

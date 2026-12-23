@@ -1,7 +1,7 @@
 // The courses the user adds (M27, M28): one component for the first run and for the Library's
 // "Create new course". The user types a name and picks how the course is made, then the course
-// is listed with a place to drop its own files, and with the question of what each whole book
-// among them is for. The course's code (its note ids' prefix) is made from the name when it is
+// is listed with what the user wants from it, its exams and interviews, a place to drop its own files, and the
+// question of what each whole book among them is for. The course's code (its note ids' prefix) is made from the name when it is
 // added and never changes. The code calls a course a subject; the user only ever reads "course".
 import { ChevronRight, Plus, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -11,10 +11,14 @@ import { MATERIAL_ROLES, type MaterialRole } from "../../shared/materials.ts";
 import { subjectCodeFor } from "../../shared/subject-codes.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { DropCounts, DropList } from "../inbox/DropList.tsx";
+import { nameOfPath } from "../inbox/useInbox.ts";
 import { RemoveAsk, useRemoveAsk } from "../RemoveAsk.tsx";
 import { ICON } from "../icons.tsx";
 import { useLastingIfNamed } from "../lasting.ts";
-import { pickerHasContent, SubjectGoalPicker, type GoalPicker } from "./SubjectGoalPicker.tsx";
+import { WAITING_FILES } from "./new-courses.ts";
+import type { CoursePrepares } from "./course-prepares.ts";
+import { CourseWants, WANTS_ABOUT } from "./CourseWants.tsx";
+import { PreparesPart } from "./CoursePrepares.tsx";
 import { booksToAsk, pageName } from "./useSubjectPages.ts";
 import "./subjects.css";
 
@@ -28,6 +32,9 @@ export const KIND_INFO: Record<CourseKind, { title: string; text: string }> = {
   },
 };
 
+/** Opens the form again under the courses listed: the page is called "Create new course", so the button says that this one is one more. */
+const ADD_ANOTHER = "Add another course";
+
 interface Props {
   subjects: NewSubject[];
   onChange: (next: NewSubject[]) => void;
@@ -37,8 +44,8 @@ interface Props {
   items: readonly InboxItem[];
   /** Subjects the learner already has (on Home): a new subject gets a code and a name of its own. */
   existing?: readonly { code: string; name: string }[];
-  /** The goals each subject can serve (RD-53). Left out, no goal is asked about. */
-  goals?: GoalPicker | undefined;
+  /** What the user prepares for in each course. */
+  prepares: CoursePrepares;
   /** Prefix for a draft that can be left and reopened in the Library. */
   keep?: string;
   /** Whether the add form is open, for a page that hides its own buttons while a course is being added (the Library's Add a
@@ -52,7 +59,7 @@ interface Props {
   onCancel?: () => void;
 }
 
-export function SubjectsEditor({ subjects, onChange, saved, items, existing = [], goals, keep, adding: shownAdding, onAddingChange, onTyped, onCancel }: Props) {
+export function SubjectsEditor({ subjects, onChange, saved, items, existing = [], prepares, keep, adding: shownAdding, onAddingChange, onTyped, onCancel }: Props) {
   const [ownAdding, setOwnAdding] = useState(subjects.length === 0);
   const adding = shownAdding ?? ownAdding;
   function setAdding(open: boolean): void {
@@ -64,8 +71,10 @@ export function SubjectsEditor({ subjects, onChange, saved, items, existing = []
   const [problem, setProblem] = useState<string | null>(null);
   const typed = adding && name.trim() !== "";
   useEffect(() => onTyped?.(typed), [onTyped, typed]);
-  // A removed course's files and goals must not turn up under a later course, even after a return.
+  // A removed course's files and what was written for it must not turn up under a later course, even after a return.
   const [issued, setIssued] = useLastingIfNamed<string[]>(keep && `${keep}issued`, []);
+  // Files the user gave to the course in the add form before it was added (new-courses.ts).
+  const [waiting, setWaiting] = useLastingIfNamed<string[]>(keep && `${keep}${WAITING_FILES}`, []);
   const field = useRef<HTMLInputElement>(null);
   const editor = useRef<HTMLDivElement>(null);
   const wasAdding = useRef(adding);
@@ -73,8 +82,8 @@ export function SubjectsEditor({ subjects, onChange, saved, items, existing = []
   useLayoutEffect(() => {
     if (adding && !wasAdding.current) field.current?.focus();
     if (!adding && wasAdding.current) {
-      // Start at the new course so Tab reaches its choices. Cancel goes back to the opener.
-      const target = subjects.length > previousCount.current ? ".subject:last-of-type h3" : ".add-button";
+      // A new course starts at its first question. Cancel goes back to the opener.
+      const target = subjects.length > previousCount.current ? ".subject:last-of-type .course-wants" : ".add-button";
       editor.current?.querySelector<HTMLElement>(target)?.focus();
     }
     wasAdding.current = adding;
@@ -85,6 +94,7 @@ export function SubjectsEditor({ subjects, onChange, saved, items, existing = []
     setName("");
     setKind("taught");
     setProblem(null);
+    setWaiting([]);
     setAdding(false);
   }
 
@@ -100,6 +110,7 @@ export function SubjectsEditor({ subjects, onChange, saved, items, existing = []
     const code = subjectCodeFor(trimmed, [...existing.map((s) => s.code), ...subjects.map((s) => s.code), ...issued]);
     setIssued([...issued, code]);
     onChange([...subjects, { code, name: trimmed, ...kindFields(kind) }]);
+    if (waiting.length > 0) void window.otto.giveFiles(code, waiting);
     clearQuestion();
   }
 
@@ -107,6 +118,7 @@ export function SubjectsEditor({ subjects, onChange, saved, items, existing = []
   function remove(code: string): void {
     const rest = subjects.filter((o) => o.code !== code);
     onChange(rest);
+    prepares.courseGone(code);
     if (rest.length === 0) setAdding(true);
   }
 
@@ -120,11 +132,11 @@ export function SubjectsEditor({ subjects, onChange, saved, items, existing = []
   return (
     <div className="subjects-editor" ref={editor}>
       {subjects.map((s) => (
-        <SubjectCard key={s.code} subject={s} saved={saved[s.code] ?? []} items={items} goals={goals} keep={keep} onRemove={() => remove(s.code)} />
+        <SubjectCard key={s.code} subject={s} saved={saved[s.code] ?? []} items={items} prepares={prepares} keep={keep} onWants={(purpose) => onChange(subjects.map((o) => (o.code === s.code ? { ...o, purpose } : o)))} onRemove={() => remove(s.code)} />
       ))}
       {adding ? (
         // Not a form of its own: on the first run this sits inside the first-run form, and forms do not nest.
-        <div className="subject-add" role="group" aria-label="Create new course">
+        <div className="subject-add" role="group" aria-label={subjects.length > 0 ? ADD_ANOTHER : "Create new course"}>
           <label className="field-label" htmlFor="subject-name">
             Course name
           </label>
@@ -156,6 +168,18 @@ export function SubjectsEditor({ subjects, onChange, saved, items, existing = []
               </label>
             ))}
           </div>
+          {waiting.length > 0 && (
+            <div className="subject-add-files" role="status">
+              <p className="field-label">Files to add with this course</p>
+              <ul>
+                {waiting.map((path, index) => (
+                  <li key={index} title={path}>
+                    {nameOfPath(path)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="subject-add-actions action-row">
             {(subjects.length > 0 || onCancel) && (
               <button type="button" className="quiet" onClick={subjects.length > 0 ? clearQuestion : onCancel}>
@@ -170,7 +194,7 @@ export function SubjectsEditor({ subjects, onChange, saved, items, existing = []
       ) : (
         <button type="button" className="quiet add-button" onClick={() => setAdding(true)}>
           <Plus {...ICON} size={16} aria-hidden="true" />
-          Create new course
+          {ADD_ANOTHER}
         </button>
       )}
     </div>
@@ -207,7 +231,7 @@ function Textbooks({ subject, books }: { subject: string; books: readonly SavedP
             </span>
             <span className="book-choices">
               {MATERIAL_ROLES.map((role) => (
-                <label key={role} className="goal-tick">
+                <label key={role} className="tick-row">
                   <input type="radio" name={`book-${subject}-${book.id}`} value={role} defaultChecked={book.role === role} onChange={() => void choose(book, role)} />
                   {ROLE_WORDS[role]}
                 </label>
@@ -225,18 +249,23 @@ function Textbooks({ subject, books }: { subject: string; books: readonly SavedP
   );
 }
 
-/** One added subject: its name and kind, a way to remove it, and the drop area for its own files (needed for a course made from the user's pages, optional for a taught one). The files taken so far are listed in the drop list, folded; the whole books among them, beside other files, ask what each is for. */
-function SubjectCard({ subject, saved, items, goals, keep, onRemove }: { subject: NewSubject; saved: readonly SavedPage[]; items: readonly InboxItem[]; goals: GoalPicker | undefined; keep: string | undefined; onRemove: () => void }) {
+/** One added subject: its name and kind, a way to remove it, what the user wants from it, its exams and interviews, and the drop area for its own files (needed for a course made from the user's pages, optional for a taught one). The files taken so far are listed in the drop list, folded; the whole books among them, beside other files, ask what each is for. */
+function SubjectCard({ subject, saved, items, prepares, keep, onWants, onRemove }: { subject: NewSubject; saved: readonly SavedPage[]; items: readonly InboxItem[]; prepares: CoursePrepares; keep: string | undefined; onWants: (words: string) => void; onRemove: () => void }) {
   const books = booksToAsk(subject, saved);
   const [filesOpen, setFilesOpen] = useLastingIfNamed(keep && `${keep}files/${subject.code}`, false);
   const removal = useRemoveAsk();
-  // A course with files or a goal written for it asks before it goes; a bare name goes at once.
-  const holdsWork = saved.length > 0 || items.some((i) => i.subject === subject.code) || (goals?.newGoals?.drafts[subject.code] ?? []).length > 0;
+  // A course with words, files or something to prepare for written for it asks before it goes; a bare name goes at once.
+  const holdsWork =
+    (subject.purpose ?? "").trim() !== "" ||
+    saved.length > 0 ||
+    items.some((i) => i.subject === subject.code) ||
+    prepares.written.some((p) => p.course === subject.code) ||
+    (prepares.words[subject.code] ?? "").trim() !== "";
   return (
     // A file dropped anywhere on the subject's block is this subject's, as one dropped on its area is (DropHost.tsx).
     <div className="subject" data-drop-course={subject.code}>
       <header>
-        <h3 tabIndex={-1}>{subject.name}</h3>
+        <h3>{subject.name}</h3>
         <span className="chip" title={KIND_INFO[kindOf(subject)].text}>
           {KIND_INFO[kindOf(subject)].title}
         </span>
@@ -248,7 +277,14 @@ function SubjectCard({ subject, saved, items, goals, keep, onRemove }: { subject
         )}
       </header>
       {removal.asking && <RemoveAsk question="Remove this course and what you gave it?" onKeep={removal.keep} onRemove={onRemove} />}
-      {pickerHasContent(goals) && <SubjectGoalPicker code={subject.code} picker={goals} />}
+      <div className="subject-wants">
+        <h4 className="with-tip">
+          <label htmlFor={`wants-${subject.code}`}>What do you want from this course?</label>
+          <HelpTip label="About: what you want from this course" tip={WANTS_ABOUT} />
+        </h4>
+        <CourseWants id={`wants-${subject.code}`} words={subject.purpose ?? ""} onChange={onWants} />
+      </div>
+      <PreparesPart code={subject.code} prepares={prepares} />
       {subject.mode === "course" ? (
         <>
           <div className="subject-pages">

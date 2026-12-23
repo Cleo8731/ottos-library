@@ -8,7 +8,8 @@ import { timestamp } from "../clock.ts";
 import type { CoursePlan, Depth, PlanConcept, PlanEdits, PlanRepairs, RefineMarks } from "../../shared/courses.ts";
 import type { PassageChoice } from "./sifting.ts";
 
-export type PlanStatus = "queued" | "planning" | "ready" | "approved" | "failed";
+/** "files": the course's own files are sorted before anything is planned, and wait for the user to look at how they are used and start the plan. */
+export type PlanStatus = "files" | "queued" | "planning" | "ready" | "approved" | "failed";
 
 export interface PlanRow {
   subject: string;
@@ -124,7 +125,8 @@ export function savePlanReady(db: StudyDb, subject: string, ready: { plan: Cours
 
 // ---- The plan for pages added later ------------------------------------------------------
 
-export type MoreStatus = "queued" | "planning" | "ready" | "nothing" | "failed" | "approved" | "dismissed";
+/** "files": new files are sorted and wait for the user's look, as a course's first ones do (PlanStatus). */
+export type MoreStatus = "files" | "queued" | "planning" | "ready" | "nothing" | "failed" | "approved" | "dismissed";
 
 /** The plan for the concepts that pages added to an imported course later bring. */
 export interface MoreRow {
@@ -132,7 +134,7 @@ export interface MoreRow {
   libraryIds: string[] | null;
   subject: string;
   status: MoreStatus;
-  /** The ids of the pages it reads. */
+  /** The ids of the pages it reads. While it waits for the user's look at the files ("files"): every file that came, whatever it is used for. */
   pages: string[];
   plan: CoursePlan | null;
   edits: PlanEdits;
@@ -194,9 +196,9 @@ export function openMore(db: StudyDb, subject: string): MoreRow | null {
   return raw === undefined ? null : moreFromRaw(raw);
 }
 
-/** Starts a plan for pages added later; it is queued until the Librarian plans it. */
-export function insertMore(db: StudyDb, subject: string, pages: string[], text = ""): number {
-  const r = db.prepare("INSERT INTO course_more (subject_code, status, pages, text) VALUES (?, 'queued', ?, ?)").run(subject, JSON.stringify(pages), text);
+/** Starts a plan for pages added later: queued until the Librarian plans it, or waiting for the user's look at the files. */
+export function insertMore(db: StudyDb, subject: string, pages: string[], text = "", status: Extract<MoreStatus, "files" | "queued"> = "queued"): number {
+  const r = db.prepare("INSERT INTO course_more (subject_code, status, pages, text) VALUES (?, ?, ?, ?)").run(subject, status, JSON.stringify(pages), text);
   return Number(r.lastInsertRowid);
 }
 
@@ -296,7 +298,7 @@ export function updateRefine(db: StudyDb, id: number, patch: { status?: RefineSt
 /** The ids of the files a subject's plans and refines have read or been given. */
 export function filesRead(db: StudyDb, subject: string): Set<string> {
   const rows = db.prepare(`SELECT pages FROM course_plans WHERE subject_code = ?
-    UNION ALL SELECT pages FROM course_more WHERE subject_code = ? AND status NOT IN ('dismissed', 'failed')
+    UNION ALL SELECT pages FROM course_more WHERE subject_code = ? AND status NOT IN ('dismissed', 'failed', 'files')
     UNION ALL SELECT sources FROM course_refines WHERE subject_code = ?`).all(subject, subject, subject);
   return new Set(rows.flatMap((r) => JSON.parse(String(r.pages)) as string[]));
 }

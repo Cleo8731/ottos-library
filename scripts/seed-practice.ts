@@ -77,7 +77,7 @@ const at = (days: number): string => `${ago(days)}T10:00:00Z`;
 
 if (!firstRunDone(db)) {
   completeFirstRun(db, {
-    aboutMe: "A sample learner for screenshots.",
+    background: { known: "A sample learner for screenshots.", style: "", toward: "" },
     goals: [{ name: "Test 2 on search and sorting", dueDate: addDays(today, 9), subjects: ["cd"] }],
     subjects: [
       { code: "cd", name: "Coding", mode: "taught" },
@@ -277,11 +277,11 @@ updateGoal(db, test2, {
   kind: "exam",
   scopes: { cd: { kind: "part", sections: ["Searching"], ticked: ["tree-traversal"], unticked: ["arrays"] } },
 });
-const seedGoal = (name: string, dueDate: string | null, kind: GoalKind, subjects: string[], putFirst = false): number =>
-  insertGoal(db, { name, description: "", dueDate, level: "strong", putFirst, kind }, subjects, at(30));
+const seedGoal = (name: string, dueDate: string | null, kind: GoalKind, subjects: string[]): number =>
+  insertGoal(db, { name, description: "", dueDate, level: "strong", kind }, subjects, at(30));
 seedGoal("Test 1 on arrays", ago(1), "exam", ["cd"]);
 seedGoal("Phone screens", ago(3), "interview", ["cd", "sd"]);
-seedGoal("Interviews at a big company", addDays(today, 40), "interview", ["sd"], true);
+seedGoal("Interviews at a big company", addDays(today, 40), "interview", ["sd"]);
 seedGoal("Talk at the meetup", addDays(today, 20), "other", ["cd"]);
 seedGoal("Understand caching", null, "other", ["sd"]);
 

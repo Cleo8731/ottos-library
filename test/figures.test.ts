@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { JOBS, JOB_INFO, SETTINGS_JOBS } from "../src/core/calls/jobs.ts";
+import type { PlanUsage } from "../src/core/calls/plan-usage.ts";
 import { DockerCli } from "../src/core/containers/docker.ts";
 import { sealedCompiler, TEX_RUN } from "../src/core/figures/compile.ts";
 import { FIGURE_JOB, FIGURE_SYSTEM, figurePrompt } from "../src/core/figures/draw.ts";
@@ -22,7 +23,7 @@ import { teacherText } from "../src/shared/claims.ts";
 import { FIGURE_LOOK_COLOURS, figureMarks, inLookColours, withoutFigures, type FiguresFile, type FiguresView, type NoteFigure } from "../src/shared/figures.ts";
 import type { NoteDraft } from "../src/shared/notes.ts";
 import { FakeRunner } from "./helpers/fake-docker.ts";
-import { SVG, TIKZ, model, picture, rig } from "./helpers/figures-rig.ts";
+import { SVG, TIKZ, model, picture, rig, type Rig } from "./helpers/figures-rig.ts";
 import { addSubject } from "./helpers/review-fixture.ts";
 import { PAGE_TEXT, goodNote } from "./helpers/librarian-fixture.ts";
 import { tempStudy, type TempStudy } from "./helpers/temp.ts";
@@ -171,11 +172,19 @@ test("a figure's text is one picture of drawing commands; a command that reads, 
   assert.match(all(TIKZ.replace("\\draw", "\\input{secrets}\\draw")), /The command \\input is not allowed/);
   assert.match(all(TIKZ.replace("\\draw", "\\immediate\\write18{ls}\\draw")), /is not allowed in a figure/);
   assert.match(all(TIKZ.replace("\\draw", "\\usepackage{x}\\draw")), /\\usepackage line goes before the picture/);
+  // A new line before a word is no command, and a figure may name a value of its own as it likes, from the place where it gives the name on.
+  assert.equal(all(TIKZ.replace("\\draw", "\\node[align=left] {free\\\\already read\\\\input order kept};\\draw")), "");
+  assert.equal(all(TIKZ.replace("\\draw", "\\pgfmathsetmacro{\\areaD}{3}\\def\\writedrop{1}\\node at (0,\\writedrop) {\\areaD};\\draw")), "");
+  assert.match(all(TIKZ.replace("\\draw", "\\pgfplotstableread{x}\\def\\pgfplotstableread{1}\\draw")), /The command \\pgfplotstableread is not allowed/);
+  assert.match(all(TIKZ.replace("\\draw", "\\def\\input{1}\\draw")), /The command \\input is not allowed/);
+  assert.match(all(TIKZ.replace("\\draw", "\\node {a\\\\\\input{x}};\\draw")), /The command \\input is not allowed/);
   assert.match(all(TIKZ.replace("\\draw[flow]", "\\addplot table {data.csv};\\draw")), /never read from a file/);
   assert.match(all(TIKZ.replace("[flow]", "[remember picture]")), /remember picture/);
   assert.match(all(`${TIKZ.replace("\\end{tikzpicture}", "")}\\begin{tikzpicture}\\end{tikzpicture}`), /exactly one tikzpicture/);
 
   assert.match(texProblem(`${TEX_FAILED_LINE}\n! Undefined control sequence.\nl.74   \\drew\n   [flow] (0,0)`), /did not compile with LaTeX\. ! Undefined control sequence\. \\drew/);
+  const taken = texProblem(`${TEX_FAILED_LINE}\n! Package pgfkeys Error: The key '/tikz/cap' requires a value. I am going to ignore this key.\nl.90   \\node[cap]\n    {a};`);
+  assert.match(taken, /TikZ has a setting of its own named "cap", so no style of yours can have that name\. Rename it/);
 });
 
 test("a figure may load a package or a library on lines before its picture; a loaded package's environment may be the picture", () => {
@@ -561,6 +570,67 @@ test("figures that wait are drawn, looked at once, and saved beside their note",
     r.figures.kick();
     await r.figures.idle();
     assert.equal(r.docker.looks + r.docker.starts, looksBefore);
+  } finally {
+    s.dispose();
+  }
+});
+
+/** The state of every figure, read each time the window is told that something changed, as an open page reads it. */
+function statesAtChanges(r: Rig, notes: NoteStore): { now: () => string[]; read: string[][] } {
+  const now = (): string[] => notes.idsWithFigures().flatMap((id) => r.figures.figuresOf(id).map((f) => f.state));
+  const read: string[][] = [];
+  const push = r.views.push.bind(r.views);
+  r.views.push = (...views) => {
+    read.push(now());
+    return push(...views);
+  };
+  return { now, read };
+}
+
+test("a figure is being drawn once its drawing has begun, and one that waits its turn is not drawn yet", async () => {
+  const { s, notes } = await library();
+  try {
+    // Five notes of two figures each: eight are drawn at a time, so two wait their turn.
+    for (const id of ["cd-02", "cd-03", "cd-04", "cd-05"]) {
+      await notes.write({ draft: draft(id), by: modelWriter({ model: "test", effort: "none" }), what: `Add ${id}`, why: "A test note.", claims: { claims: [{ id: "c1", basis: { kind: "computed", detail: "2^3 = 8" }, status: "cited" }] }, figures: FIGURES });
+    }
+    const r = rig(s, notes, model((figure) => picture(figure)));
+    const states = statesAtChanges(r, notes);
+    // No drawing is compiled until all eight have come to it.
+    let open = 0;
+    let during: string[] = [];
+    let go = (): void => undefined;
+    const eightOpen = new Promise<void>((done) => (go = done));
+    const compile = r.compiler.compile;
+    r.compiler.compile = async (tikz) => {
+      if (++open === 8) {
+        during = states.now();
+        go();
+      }
+      await eightOpen;
+      return compile(tikz);
+    };
+    r.figures.kick();
+    await r.figures.idle();
+    const count = (of: string[], state: string): number => of.filter((x) => x === state).length;
+    assert.deepEqual([count(during, "drawing"), count(during, "waiting")], [8, 2]);
+    assert.ok(states.read.some((x) => count(x, "drawing") === 8), "the window was told as each began");
+    assert.equal(count(states.now(), "drawn"), 10);
+  } finally {
+    s.dispose();
+  }
+});
+
+test("a figure that the usage stop holds is not drawn yet, never being drawn", async () => {
+  const { s, notes } = await library();
+  try {
+    const usage = { stopFor: () => Promise.resolve({ until: "2099-01-01T00:00:00.000Z" }) } as unknown as PlanUsage;
+    const r = rig(s, notes, model((figure) => picture(figure)), {}, usage);
+    const states = statesAtChanges(r, notes);
+    r.figures.kick();
+    await r.figures.idle();
+    assert.ok(states.read.length > 0);
+    assert.deepEqual([...new Set(states.read.flat())], ["waiting"]);
   } finally {
     s.dispose();
   }

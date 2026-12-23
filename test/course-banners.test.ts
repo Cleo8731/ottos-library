@@ -96,13 +96,13 @@ test("only the courses that need the user get a banner, each with its tools and 
 
 test("a banner is one thin line in the goal banners' style: the course's name in bold, what waits, and one quiet Open button", () => {
   const html = r.html(createElement(CourseBannerList, { banners: [{ code: "sd", name: "System design", text: "Please confirm the course plan", kind: "yes", page: "plan", target: "proposal", retries: [] }], onOpen: () => undefined }));
-  assert.match(html, /<div class="goal-banners"><section class="goal-banner course-banner" aria-label="System design: Please confirm the course plan">/);
-  assert.match(html, /<p class="goal-banner-question"><b class="banner-name">System design:<\/b> Please confirm the course plan<\/p>/);
+  assert.match(html, /<div class="banners"><section class="banner course-banner" aria-label="System design: Please confirm the course plan">/);
+  assert.match(html, /<p class="banner-question"><b class="banner-name">System design:<\/b> Please confirm the course plan<\/p>/);
   assert.deepEqual([...html.matchAll(/<button type="button" class="quiet">([^<]*)<\/button>/g)].map((m) => m[1]), ["Open"]);
   assert.equal(r.html(createElement(CourseBannerList, { banners: [], onOpen: () => undefined })), "");
   // A banner for something that went wrong is red, as a goal's banner is once its date has passed.
   const stopped = r.html(createElement(CourseBannerList, { banners: [{ code: "sd", name: "System design", text: "Planning stopped", kind: "trouble", page: "plan", target: "plan-failure", retries: [{ action: "plan", count: 1, text: "Planning stopped" }] }], onOpen: () => undefined }));
-  assert.match(stopped, /<section class="goal-banner course-banner is-trouble" aria-label="System design: Planning stopped">/);
+  assert.match(stopped, /<section class="banner course-banner is-trouble" aria-label="System design: Planning stopped">/);
   assert.match(stopped, />Plan again<\/button>/);
 });
 

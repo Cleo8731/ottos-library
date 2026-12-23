@@ -85,7 +85,7 @@ if (!firstRunDone(db)) {
       console.log(`took ${path} as ${taken.record.id} for ${code}`);
     }
   }
-  completeFirstRun(db, { aboutMe, goals: goals.map((name) => ({ name, dueDate: "" })), subjects });
+  completeFirstRun(db, { background: { known: aboutMe, style: "", toward: "" }, goals: goals.map((name) => ({ name, dueDate: "" })), subjects });
   if (only.length > 0) db.prepare(`DELETE FROM course_plans WHERE subject_code NOT IN (${only.map(() => "?").join(",")})`).run(...only);
 }
 

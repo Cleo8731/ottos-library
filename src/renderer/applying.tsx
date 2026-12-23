@@ -11,6 +11,7 @@
 // What a button does at once stays a button: installing, signing in, writing notes, saving the record as a zip. A button whose work
 // reads the waiting settings (Set up Practice) applies them first (`useApplyFirst`).
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { setLeaveCheck } from "./nav.ts";
 import { SettingsWindow } from "./SettingsWindow.tsx";
 
 /** A change that waits for Apply. */
@@ -265,6 +266,20 @@ function LeaveQuestion({ name, changes, onAnswer }: { name: string; changes: rea
       </div>
     </SettingsWindow>
   );
+}
+
+/** For a page: leaving it by the side bar, Back or Forward asks first while a change waits for Apply. */
+export function useAskBeforeLeaving(): void {
+  const scope = useApplyScope();
+  const holds = (scope?.changes.length ?? 0) > 0;
+  const leave = scope?.leave;
+  useEffect(() => {
+    if (!holds || leave === undefined) return undefined;
+    return setLeaveCheck((go) => {
+      leave(go);
+      return true;
+    });
+  }, [holds, leave]);
 }
 
 /**

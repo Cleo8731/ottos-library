@@ -1,5 +1,4 @@
-// Settings: a row of tabs, each a section of the app's settings. About you holds the user's paragraph about themselves (M2),
-// which every plan and every written text is shaped by. LLM holds every choice about the models: the default provider with each
+// Settings: a row of tabs, each a section of the app's settings. LLM holds every choice about the models: the default provider with each
 // provider's state and sign-in, which model, at what effort, does each job (R12), whether a text names the model that wrote it, and
 // the usage stop. Checking code, Microphone, Advanced, Study record (save and replace the whole study record as a zip) and
 // Installation (the app's version and its updates) are the other tabs. A change on any tab waits for Apply, at the page's foot
@@ -7,8 +6,7 @@
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import { TriangleAlert } from "lucide-react";
 import { PROVIDER_LABEL, type ProviderName, type UsageCostView, type UsageState } from "../../shared/settings.ts";
-import { Applying, ApplyBar, useApplyScope, useDraft } from "../applying.tsx";
-import { setLeaveCheck } from "../nav.ts";
+import { Applying, ApplyBar, useApplyScope, useAskBeforeLeaving, useDraft } from "../applying.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { useActions, useLasting } from "../lasting.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
@@ -17,7 +15,6 @@ import { useUpdates } from "../updates/Updates.tsx";
 import { destinationOf, pointAt } from "../banner-target.ts";
 import { effortAfterModelChange, useModelSettings } from "../model-settings.ts";
 import { ProviderPart, providersInUse } from "../providers/Providers.tsx";
-import { AboutYouSection } from "./AboutYouSection.tsx";
 import { AdvancedSection } from "./AdvancedSection.tsx";
 import { CheckingSection, useCheckingBusy } from "./CheckingSection.tsx";
 import { DictationSection } from "./DictationSection.tsx";
@@ -202,7 +199,6 @@ function UsageSection() {
 
 /** The tabs of Settings, in the row's order. */
 export const SETTINGS_TABS = [
-  { id: "about", label: "About you" },
   { id: "llm", label: "LLM" },
   { id: "checking", label: "Checking code" },
   { id: "microphone", label: "Microphone" },
@@ -226,7 +222,6 @@ export function tabAfterKey(current: SettingsTab, key: string): SettingsTab | nu
 export function SettingsTabRow({ tab, onPick, busy = {} }: { tab: SettingsTab; onPick: (tab: SettingsTab) => void; busy?: Partial<Record<SettingsTab, boolean>> }) {
   const scope = useApplyScope();
   const invalid: Partial<Record<SettingsTab, boolean>> = {
-    about: !!scope?.draft("about")?.invalid,
     llm: !!scope?.draft("llm/usage")?.invalid,
     advanced: !!(scope?.draft("advanced/ahead")?.invalid || scope?.draft("advanced/class-ahead")?.invalid),
   };
@@ -264,7 +259,7 @@ export function SettingsTabRow({ tab, onPick, busy = {} }: { tab: SettingsTab; o
 }
 
 // The tab open when Settings was left, so coming back opens it again (for as long as the app runs).
-let lastTab: SettingsTab = "about";
+let lastTab: SettingsTab = "llm";
 
 export function SettingsScreen() {
   return (
@@ -272,20 +267,6 @@ export function SettingsScreen() {
       <SettingsPage />
     </Applying>
   );
-}
-
-/** Leaving the page by the side bar, Back or Forward asks first while a change waits for Apply. */
-function useAskBeforeLeaving(): void {
-  const scope = useApplyScope();
-  const holds = (scope?.changes.length ?? 0) > 0;
-  const leave = scope?.leave;
-  useEffect(() => {
-    if (!holds || leave === undefined) return undefined;
-    return setLeaveCheck((go) => {
-      leave(go);
-      return true;
-    });
-  }, [holds, leave]);
 }
 
 /** Use the running operations themselves so a tab switch never starts a second check. */
@@ -326,7 +307,6 @@ function SettingsPage() {
         <SettingsTabRow tab={tab} onPick={pick} busy={busy} />
         {/* Only the open tab is drawn; each section reads what it shows when it opens. */}
         <div className="settings-tabpanel" role="tabpanel" id="settings-tabpanel" aria-labelledby={`settings-tab-${tab}`}>
-          {tab === "about" && <AboutYouSection />}
           {tab === "llm" && (
             <>
               <ProviderPart headingClass="settings-heading first" onShowJobs={(tool) => pointAt("settings", "models", tool)} />

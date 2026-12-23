@@ -202,7 +202,7 @@ async function fixture(): Promise<Fixture> {
   insertConcept(study.db, { subject: "cd", key: "bit-tricks", noteId: "cd-07", position: 7, title: "Bit tricks", depth: "Understand", depthReason: "r", entry, status: "shell" }, NOW);
   insertConcept(study.db, { subject: "cd", key: "binary-search", noteId: "cd-05", position: 5, title: "Binary search", depth: "Recognize", depthReason: "r", entry: { ...entry, key: "binary-search", title: "Binary search", idea: "i" }, status: "done" }, NOW);
   study.db.prepare("INSERT INTO learner (id, about_me, created_at) VALUES (1, 'I code in Python.', ?)").run(NOW.toISOString());
-  study.db.prepare("INSERT INTO goals (position, name, due_date, created_at) VALUES (1, 'Pass the interview', '2027-01-14', ?)").run(NOW.toISOString());
+  study.db.prepare("UPDATE subjects SET purpose = 'I want to pass the interview.' WHERE code = 'cd'").run();
   return { study, store };
 }
 
@@ -307,10 +307,10 @@ test("the brief and the request carry the design's own lines, keep the history a
   assert.match(later, /How it taught the concept: Told as guessing a number\.[\s\S]*THE USER'S LAST QUESTIONS ON THIS CONCEPT/);
   assert.doesNotMatch(later, /THE LESSON'S PRACTICE QUESTIONS/);
   assert.match(reviewWriterPrompt(plainInput()), /The user has no earlier questions on this concept\./);
-  assert.match(reviewWriterPrompt(plainInput({ aboutMe: "", goal: "" })), /About me: the user has not written it yet\.[\s\S]*Goals: the user has not set any\./);
+  assert.match(reviewWriterPrompt(plainInput({ aboutMe: "", goal: "" })), /About me: the user has not written it yet\.[\s\S]*What they want from the course: the user has not written it\./);
 });
 
-test("the writer's input is gathered from the database and the notes: prerequisites and links in full, a shell from its plan entry, the lesson's practice, About me and the goals", async () => {
+test("the writer's input is gathered from the database and the notes: prerequisites and links in full, a shell from its plan entry, the lesson's practice, About me and what is wanted from the course", async () => {
   const f = await fixture();
   try {
     // A finished lesson on cd-05, with one practice question answered wrongly.
@@ -332,7 +332,7 @@ test("the writer's input is gathered from the database and the notes: prerequisi
     assert.deepEqual(input.justTaught?.practice.map((p) => [p.stem, p.grade, p.given]), [["What must be true of the array?", "wrong", "It has no repeats"], ["Which are true?", "idk", null], ["Order the steps.", "wrong", null]]);
     assert.equal(input.assessment?.text, "Found a gap.");
     assert.equal(input.aboutMe, "I code in Python.");
-    assert.equal(input.goal, "Pass the interview (by 2027-01-14)");
+    assert.match(input.goal, /^[^:]+: I want to pass the interview\.$/);
 
     // With a Review history, the lesson's win and "taught" line are still given, its practice is not.
     const history = [describePastQuestion(questionsOf(lesson)[0] as Question, { kind: "pick", choice: "o1" }, "2026-11-27")];

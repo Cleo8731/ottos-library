@@ -150,7 +150,7 @@ export function timetableReadProblems(answer: TimetableReadAnswer, input: ReadIn
   answer.exams.forEach((e, i) => {
     row(`exams.${i}`, "exam", e);
     if (e.coverage !== "part") return;
-    for (const p of scopeReadProblems({ summary: "", sections: e.sections, concepts: e.concepts, leftOut: e.leftOut, notInCourse: [] }, sections)) problems.push(`exams.${i}.${p}`);
+    for (const p of scopeReadProblems({ summary: "", sections: e.sections, concepts: e.concepts, leftOut: e.leftOut, onlyExplained: [], notInCourse: [] }, sections)) problems.push(`exams.${i}.${p}`);
   });
   return problems;
 }

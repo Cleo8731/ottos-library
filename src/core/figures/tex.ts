@@ -161,7 +161,32 @@ export function figureDocument(tikz: string): string {
 // more TeX, changes how TeX reads its input, or writes raw output, so it is refused before the figure is compiled. The
 // container the figure is compiled in holds nothing of the user's and reaches nothing; this check tells the model plainly
 // what to change, and keeps raw SVG out of a drawing.
-const FORBIDDEN = /input|include|openin|openout|read|write|file|catcode|csname|makeat|explsyntax|scantokens|special|lua|immediate|package|documentclass|loadclass|shell|pdf|verbatim|listing/i;
+const FORBIDDEN_WORDS = "input|include|openin|openout|read|write|file|catcode|csname|makeat|explsyntax|scantokens|special|lua|immediate|package|documentclass|loadclass|shell|pdf|verbatim|listing";
+const FORBIDDEN = new RegExp(FORBIDDEN_WORDS, "i");
+const TEX_OWN = new RegExp(`^\\\\(?:${FORBIDDEN_WORDS})$`);
+/** A command as TeX reads it: a backslash with letters, or with the one character after it. So "\\read" is a new line and the word "read". */
+const COMMAND = /\\(?:[A-Za-z@]+|[^A-Za-z@])/g;
+/** The places where a figure gives a name to a value or a command of its own. */
+const NAMING = /\\(?:[egx]?def|newcommand|pgfmathsetmacro|pgfmathtruncatemacro|pgfmathsetlengthmacro)\*?\s*\{?\s*(\\[A-Za-z]+)/g;
+
+/**
+ * The first command of a picture that a figure may not use. A name the figure gives to a value of its own ("\areaD", which holds "read") is no
+ * such command, from the place where it is given on, unless it is TeX's own name.
+ */
+function forbiddenCommand(picture: string): string | undefined {
+  const own = new Map<string, number>();
+  for (const m of picture.matchAll(NAMING)) {
+    const name = m[1] as string;
+    if (!own.has(name)) own.set(name, m.index);
+  }
+  for (const m of picture.matchAll(COMMAND)) {
+    const [name] = m;
+    if (!FORBIDDEN.test(name)) continue;
+    const given = own.get(name);
+    if (given === undefined || given > m.index || TEX_OWN.test(name)) return name;
+  }
+  return undefined;
+}
 const DATA_FILE = /\b(table|file)\s*(\[[^\]]*\])?\s*\{\s*[^\s{}\\]*[A-Za-z:/.][^\s{}\\]*\s*\}/;
 
 /** What is wrong with a figure's text before it is compiled, one plain sentence each; empty when it may be compiled. */
@@ -175,7 +200,7 @@ export function figureTextProblems(tikz: string): string[] {
   } else if (t.split(`\\begin{${environment}}`).length !== 2) {
     problems.push(`tikz must hold exactly one ${environment} environment.`);
   }
-  const bad = (t.match(/\\[A-Za-z@]+/g) ?? []).find((command) => FORBIDDEN.test(command));
+  const bad = forbiddenCommand(t);
   if (bad !== undefined) problems.push(bad === "\\usepackage" ? "A \\usepackage line goes before the picture, never inside it." : `The command ${bad} is not allowed in a figure.`);
   if (DATA_FILE.test(t)) problems.push("Data must be written in the figure itself, never read from a file.");
   if (/remember picture/.test(t)) problems.push('"remember picture" is not allowed: the figure is compiled once.');
@@ -217,5 +242,8 @@ export function texProblem(output: string): string {
         .slice(0, 400),
     );
   }
-  return `The figure did not compile with LaTeX. ${errors.length > 0 ? errors.join(" | ") : "No error line was found in the log."}`;
+  // LaTeX's own words for this one do not say that the name is the fault, and a second style of the figure may have the same fault.
+  const taken = [...new Set([...errors.join(" ").matchAll(/The key '\/tikz\/([^']+)' requires a value/g)].map((m) => m[1] as string))];
+  const rename = taken.length === 0 ? "" : ` TikZ has a setting of its own named ${taken.map((name) => `"${name}"`).join(" and ")}, so no style of yours can have that name. Rename it, and every other style of yours whose name is a setting of TikZ.`;
+  return `The figure did not compile with LaTeX. ${errors.length > 0 ? errors.join(" | ") : "No error line was found in the log."}${rename}`;
 }

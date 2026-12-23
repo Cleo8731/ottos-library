@@ -6,7 +6,7 @@ import type { FormulaPassApi } from "./formula-pass.ts";
 import type { WindowAction } from "./title-bar.ts";
 import type { SchemeChoice } from "./scheme.ts";
 import type { ShellView } from "./courses.ts";
-import type { GoalsApi } from "./goals.ts";
+import type { ReviewSettingsApi } from "./review-settings.ts";
 import type { InboxApi } from "./inbox.ts";
 import type { MaterialsApi } from "./materials.ts";
 import type { LibrarianApi } from "./librarian-api.ts";
@@ -35,9 +35,9 @@ import type { UpdatesApi } from "./updates.ts";
 export const MODES = ["review", "practice", "learn", "explore", "library"] as const;
 export type Mode = (typeof MODES)[number];
 
-/** Everything the sidebar can open: Home, the five modes, Goals, Stats, Theme and Settings. The courses are in the Library. */
-export type View = "home" | Mode | "goals" | "lifetime" | "theme" | "settings";
-export const VIEWS: readonly View[] = ["home", ...MODES, "goals", "lifetime", "theme", "settings"];
+/** Everything the sidebar can open: Home, the five modes, Background, Stats, Theme and Settings. The courses are in the Library. */
+export type View = "home" | Mode | "background" | "lifetime" | "theme" | "settings";
+export const VIEWS: readonly View[] = ["home", ...MODES, "background", "lifetime", "theme", "settings"];
 
 export interface AppInfo {
   /** Today's study day, "YYYY-MM-DD" (the day turns at 4 a.m.). */
@@ -54,7 +54,7 @@ export interface BackupStatus {
 }
 
 /** What the window can call, as `window.otto`. */
-export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, TimetableApi, SettingsApi, CheckingApi, FinderApi, PracticeApi, PracticeListsApi, PracticeItemApi, PracticeConversationApi, PracticeScheduleApi, GoalsApi, ReviewApi, DictationApi, StudyRecordApi, ProblemsApi, LifetimeApi, GitSetupApi, SignInApi, UpdatesApi, FormulaPassApi, FiguresApi {
+export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, TimetableApi, SettingsApi, CheckingApi, FinderApi, PracticeApi, PracticeListsApi, PracticeItemApi, PracticeConversationApi, PracticeScheduleApi, ReviewSettingsApi, ReviewApi, DictationApi, StudyRecordApi, ProblemsApi, LifetimeApi, GitSetupApi, SignInApi, UpdatesApi, FormulaPassApi, FiguresApi {
   getAppInfo(): Promise<AppInfo>;
   /** Zooms the whole page (Electron's page zoom, as Ctrl and plus does): 1 is normal size. The Theme page's size choice calls it. */
   setPageZoom(factor: number): void;

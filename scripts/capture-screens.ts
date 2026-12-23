@@ -5,6 +5,7 @@
 //
 //   OTTO_NO_CALLS=1 OTTO_STUDY_DIR=C:\temp\otto-dev OTTO_BACKUP_DIR=C:\temp\otto-dev-backups \
 //     node scripts/capture-screens.ts <out-dir> [steps.json] [--width 1280 --height 800] [--zoom 3] [--dark] [--look workbench|reading-room]
+//       [--size small|default|large]
 //
 // Without a steps file it takes the default tour below. A steps file is a JSON list of
 // { "name": "home", "js": "<code run in the page first>", "wait": 1500 }; the code may
@@ -24,7 +25,7 @@ import { join } from "node:path";
 import { SHOTS_ENV } from "../src/main/shots-mode.ts";
 import { callsSwitchedOff, NO_CALLS_ENV } from "../src/core/calls/no-calls.ts";
 import { STUDY_DIR_ENV } from "../src/core/study-folder.ts";
-import { FIND_NESTED_FOLDS, roleOf, styleInWords, type Look } from "./design-rules-check.ts";
+import { FIND_NESTED_FOLDS, FIND_SIDEWAYS, roleOf, styleInWords, type Look } from "./design-rules-check.ts";
 import { MEASURE_TEXT, type StepText, type TextUse } from "./text-styles.ts";
 
 interface Step {
@@ -142,7 +143,7 @@ const flag = (name: string, fallback: number): number => {
   const i = args.indexOf(name);
   return i >= 0 ? Number(args[i + 1]) : fallback;
 };
-const positional = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && (args[i - 1] === "--width" || args[i - 1] === "--height" || args[i - 1] === "--zoom" || args[i - 1] === "--report" || args[i - 1] === "--helpers" || args[i - 1] === "--look")));
+const positional = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && (args[i - 1] === "--width" || args[i - 1] === "--height" || args[i - 1] === "--zoom" || args[i - 1] === "--report" || args[i - 1] === "--helpers" || args[i - 1] === "--look" || args[i - 1] === "--size")));
 const outDir = positional[0];
 if (outDir === undefined) {
   console.error("Name the output folder: node scripts/capture-screens.ts <out-dir> [steps.json]");
@@ -151,10 +152,12 @@ if (outDir === undefined) {
 const outFolder: string = outDir;
 const steps: Step[] = positional[1] === undefined ? DEFAULT_TOUR : (JSON.parse(readFileSync(positional[1], "utf8")) as Step[]);
 const dark = args.includes("--dark");
-/** The theme the window wears (the Theme place); without it the window starts on whatever its own storage holds, the default Glass Workbench for a new folder. */
+/** The theme the window wears (the Theme place); without it the window wears Reading Room. Glass Workbench is set aside (src/renderer/theme-prefs.ts), so asking for it changes nothing until it is offered again. */
 const look = args.includes("--look") ? args[args.indexOf("--look") + 1] : undefined;
+/** The app's size, as Theme sets it: "large" with --width 1000 --height 640 is the least room a page ever has. Without it the size stays as the window's data folder holds it. */
+const size = args.includes("--size") ? args[args.indexOf("--size") + 1] : undefined;
 /** The theme whose set of text styles the pages are checked against: the one asked for, or the default a new folder starts on. */
-const checkedLook: Look = look === "reading-room" ? "reading-room" : "workbench";
+const checkedLook: Look = "reading-room";
 const width = flag("--width", 1280);
 const height = flag("--height", 800);
 const zoom = flag("--zoom", 3);
@@ -307,6 +310,11 @@ try {
     await send("Runtime.evaluate", { expression: `localStorage.setItem("otto.theme", ${JSON.stringify(look)})` });
     await send("Page.reload");
   }
+  if (size !== undefined) {
+    // The size is kept there too (src/renderer/size-store.ts).
+    await send("Runtime.evaluate", { expression: `localStorage.setItem("otto.size", ${JSON.stringify(size)})` });
+    await send("Page.reload");
+  }
   await sleep(2500);
   for (const step of steps) {
     if (step.press !== undefined) await press(step.press);
@@ -407,12 +415,15 @@ try {
     const measured = (await send("Runtime.evaluate", { expression: MEASURE_TEXT, returnByValue: true })) as { result?: { result?: { value?: TextUse[] } } };
     const uses = measured.result?.result?.value ?? [];
     text.push({ step: step.name, uses });
-    // The design rules, on the parts of the page that follow them: every text style is one of the set, and no fold sits in a fold.
+    // The design rules. On the parts of the page that follow them: every text style is one of the set, and no fold sits in a fold. On the
+    // whole page: it fits the window's width.
     for (const use of uses) {
       if (use.ruled && roleOf(use, checkedLook) === null) problem(step.name, `a text style outside the set: ${styleInWords(use)} in ${use.where} ("${use.sample}")`);
     }
     const nested = (await send("Runtime.evaluate", { expression: FIND_NESTED_FOLDS, returnByValue: true })) as { result?: { result?: { value?: string[] } } };
     for (const fold of nested.result?.result?.value ?? []) problem(step.name, `a fold inside a fold: ${fold}`);
+    const wide = (await send("Runtime.evaluate", { expression: FIND_SIDEWAYS, returnByValue: true })) as { result?: { result?: { value?: string[] } } };
+    for (const line of wide.result?.result?.value ?? []) problem(step.name, `too wide for the window: ${line}`);
     if (step.otherWindow === true) {
       await shootOtherWindow(step.name);
       continue;

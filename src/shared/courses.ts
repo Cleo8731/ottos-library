@@ -174,6 +174,18 @@ export interface CoursePlan {
   unsure?: UnsurePassage[];
   /** What the planner said each of the user's files is and may be used for; absent when it sorted none. The course's Materials keeps the uses in force. */
   files?: SortedFile[];
+  /** A plan for later material: what the new extra reading adds to ideas the course has. Taken up when the plan arrives; it waits for no yes. */
+  improves?: PlanImprovement[];
+}
+
+/** What extra reading adds to an idea the course has already (the user, 2026-12-23). The app adds it to that idea's note. */
+export interface PlanImprovement {
+  /** The key of the course's concept. */
+  concept: string;
+  /** Where the extra reading has it. */
+  passages: PlanPassage[];
+  /** One sentence to the user: what the passage has that the note does not. */
+  adds: string;
 }
 
 /** The user's changes to a plan before the yes (M28.1). */
@@ -212,6 +224,11 @@ export interface PlanRepairs {
   problems: string[];
   /** The keys of the concepts and additions the app changed. */
   fixed: string[];
+  /**
+   * Those of the two lists that change what is taught or in what order, which is all the yes page shows
+   * (repair-kinds.ts). A plan saved before the app told them apart has none.
+   */
+  told?: { problems: string[]; fixed: string[] };
 }
 
 /** Which plan of a subject a click on the yes page is about: the course, or the plan for pages added later. */
@@ -220,11 +237,12 @@ export type PlanPart = "course" | "more";
 // ---- What the window shows -----------------------------------------------------------
 
 /**
- * Where a subject's course stands: planning, waiting for the yes, writing its notes ("writing": a note is
+ * Where a subject's course stands: its files waiting for the user's look before anything is planned from them ("files"), planning,
+ * waiting for the yes, writing its notes ("writing": a note is
  * being written or waits its turn), resting with the rest written as the user gets close to them ("ahead":
  * nothing is being written, and some notes are not written yet), or done (every note is written).
  */
-export type CourseStage = "queued" | "planning" | "ready" | "writing" | "ahead" | "done" | "failed";
+export type CourseStage = "files" | "queued" | "planning" | "ready" | "writing" | "ahead" | "done" | "failed";
 
 export interface ConceptView {
   key: string;
@@ -252,7 +270,7 @@ export interface ConceptView {
   whyHere: string | null;
   /** What the latest refine did to it: "new" or "changed"; null when it left it alone. */
   mark: ConceptMark | null;
-  /** True when the app repaired this concept after the planner's answer failed its checks. */
+  /** True when a repair the yes page shows changed this concept. */
   fixed: boolean;
 }
 
@@ -275,7 +293,7 @@ export interface AdditionView {
   /** Titles of the ticked concepts that need this one. */
   neededBy: string[];
   mark: ConceptMark | null;
-  /** True when the app repaired this addition after the planner's answer failed its checks. */
+  /** True when a repair the yes page shows changed this addition. */
   fixed: boolean;
 }
 
@@ -373,8 +391,8 @@ export function writingCounts(course: Pick<SubjectCourse, "queue">) {
   return counts;
 }
 
-/** Where the plan for pages added later stands. "nothing": the pages bring no new concept, which Home says in one line. */
-export type MoreStage = "queued" | "planning" | "ready" | "failed" | "nothing";
+/** Where the plan for pages added later stands. "files": the new files wait for the user's look. "nothing": the pages bring no new concept, which Home says in one line. */
+export type MoreStage = "files" | "queued" | "planning" | "ready" | "failed" | "nothing";
 
 /**
  * The "Refine the plan" area of a plan (M28.1): where it stands and what the user may do.
@@ -409,7 +427,7 @@ export interface RefineView {
   addsOnly: boolean;
 }
 
-/** A goal's date as a course's yes page reads it: the goal's name, its day and how many days are left before it. */
+/** A day the user prepares for, as a course's yes page reads it: its name, its day and how many days are left before it. */
 export interface GoalDate {
   name: string;
   dueDate: string;
@@ -454,7 +472,7 @@ export interface PlanPartView {
   unsure: UnsureView[];
   /** What the latest refine did (its one line, and the concepts it dropped); null when the plan was not refined. */
   refined: { summary: string; dropped: string[] } | null;
-  /** What the app repaired in the planner's answer, as plain sentences; null when the answer passed as it was. */
+  /** The repairs of the planner's answer that change what is taught or in what order, as plain sentences; null when there are none. */
   repairs: string[] | null;
   /** What the yes sets writing at once; null when no plan waits for its yes. */
   atYes: AtYesView | null;
@@ -469,6 +487,8 @@ export interface MoreCourse extends PlanPartView {
   note: string | null;
   /** The names of the pages it reads. */
   pages: string[];
+  /** The ids of those pages; while they wait for the user's look, of every file that came. */
+  files: string[];
   /** What the user wrote in a refine that asked for it; empty for pages added later. */
   text: string;
 }
@@ -482,6 +502,8 @@ export interface SubjectCourse extends PlanPartView {
   mode: SubjectMode;
   /** True for a course made from the user's pages and learned in their class (M27): no lessons unless asked, every note written at once. */
   inClass: boolean;
+  /** What the user wants from the course, in their own words; empty for a course made before the app asked for them. */
+  purpose: string;
   stage: CourseStage;
   /** Plain words: why planning failed, or what it is waiting for. */
   note: string | null;
@@ -499,7 +521,7 @@ export interface SubjectCourse extends PlanPartView {
   /** True while the course writes in a pool of its own, at the user's number; false while it shares the app's pool. */
   atOnceOwn: boolean;
   /**
-   * The nearest goal with a date ahead that is ticked for this course, with the days from today to the day before it, for the
+   * The nearest day ahead that the user prepares for with this course, with the days from today to the day before it, for the
    * pace line beside the yes button; null when there is none, or the course is learned in class and needs no lessons.
    */
   goalDate: GoalDate | null;

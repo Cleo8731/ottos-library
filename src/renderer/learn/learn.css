@@ -60,7 +60,7 @@
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
-  min-height: min(24rem, 100%);
+  min-height: min(22rem, 100%);
 }
 
 .learn-body > * {
@@ -113,6 +113,7 @@
   flex-direction: column;
   min-width: 0;
   max-height: 100%;
+  container: learn-lessons / inline-size;
 }
 
 .learn-right > .learn-cards {
@@ -236,6 +237,20 @@
   left: var(--s7);
   border-top: 1px solid var(--hair);
   content: "";
+}
+
+/* Beside the list on a narrow page (the smallest window at the size Large) the set-in and the gap before the button give way, so a
+   lesson's name takes two lines there and not four. */
+@container learn-lessons (width < 440px) {
+  .learn-row {
+    gap: var(--s2);
+    padding-left: var(--s6);
+  }
+
+  .learn-rows > .learn-row + .learn-row::before,
+  .learn-rows > li + li > .learn-row::before {
+    left: var(--s6);
+  }
 }
 
 .learn-row-name {
@@ -1286,7 +1301,7 @@
 }
 
 /* ---- Where a line comes from ----
-   Citation marks ([1], [calc], [?]) follow the text they back; their look is shared with the Library's note reader (.cite-ref
+   Citation marks ([1], [calc], [writer]) follow the text they back; their look is shared with the Library's note reader (.cite-ref
    in styles.css). What a mark opens is the evidence panel (evidence/evidence.css). */
 
 .cite-ref {

@@ -753,7 +753,6 @@ body,
 
 body {
   position: relative;
-  min-width: 1000px;
   background: var(--field);
   color: var(--ink);
   caret-color: var(--blue);
@@ -1117,7 +1116,7 @@ body::before {
   padding: 0 var(--s2);
 }
 
-/* The side bar's three groups of places: Home and the Library at the top, the four modes in the middle, and Goals, the
+/* The side bar's three groups of places: Home and the Library at the top, the four modes in the middle, and Background, the
    Inbox, Theme and Settings at the foot. */
 .sidebar .nav-group {
   display: flex;
@@ -1132,7 +1131,7 @@ body::before {
   margin-top: var(--s6);
 }
 
-/* The modes stand halfway between the Library and Goals at any height of the window: the two auto margins share the room
+/* The modes stand halfway between the Library and Background at any height of the window: the two auto margins share the room
    that is left. Their rows are a little further apart than the plain rows, because a mode's tile (Reading Room) nearly
    fills its row and would look crowded at the plain rows' spacing. The padding keeps the group clear of its neighbours in
    a short window. */
@@ -1140,6 +1139,15 @@ body::before {
   gap: var(--s2);
   margin-block: auto;
   padding-block: var(--s4);
+}
+
+/* Only the smallest window at the size Large is this short. The rows then stand as close as they can, so Settings, the last one, is
+   whole. */
+@media (height < 580px) {
+  .sidebar .nav-modes {
+    gap: var(--s1);
+    padding-block: var(--s2);
+  }
 }
 
 .nav-item {
@@ -1810,7 +1818,7 @@ details[open] > .fold-summary > .fold-chevron,
   padding: 0 var(--s3);
 }
 
-/* The main step row at the end of a page, a form or a step: the one forward button (Submit, Continue, Send, Next item, Yes)
+/* The main step row at the end of a page, a form or a step: the one forward button (Submit, Continue, Send, Next problem, Yes)
    sits at the right end, the actions that step aside (Skip, I don't know, Cancel) to its left, in that order in the page.
    Whatever must stay at the left end (the way back, or a plain note about the buttons) carries .row-start and takes the
    free space. Every other row of buttons (inside a card, a notice, a panel) is a .button-row. */
@@ -2035,9 +2043,100 @@ input[type="radio"] {
   border-radius: 50%;
 }
 
-/* A choice drawn as a card (a quiz option, a goal's kind or level, a theme) shows the keyboard outline on the whole card
+/* Answers to one question, set out side by side as cards: what a schedule is for, how well prepared, which provider. */
+.choice-set {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice-set legend {
+  margin-bottom: var(--s2);
+  padding: 0;
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+
+.choice-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--s2);
+}
+
+.choice-card {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s2);
+  padding: 10px 12px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--well);
+  cursor: pointer;
+}
+
+.choice-card:hover {
+  border-color: var(--blue-edge);
+}
+
+.choice-card:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.choice-card.chosen {
+  border-color: var(--blue-edge);
+  background: var(--blue-wash);
+}
+
+.choice-card b,
+.choice-card .muted {
+  display: block;
+}
+
+.choice-card .muted {
+  margin-top: 2px;
+  font-size: var(--fs-1);
+  line-height: 1.4;
+}
+
+/* A tick box or a round one with its name beside it. */
+.tick-row {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.tick-row:has(input:disabled) {
+  cursor: default;
+}
+
+/* A name beside its box may wrap. The box then stands in the middle of the name's first line, where it stands beside a name of one line,
+   so it is as far from the box above as ever and only the room under it grows (the user, 2026-12-22). The box takes its label's font, so
+   that `1lh` is the height of a line of the name; 18px is the box's own height. */
+:is(
+  .tick-row,
+  .choice-card,
+  .mode-option,
+  .addition-tick,
+  .practice-filter-choice,
+  .item-outcomes label,
+  .item-ticks label,
+  .tools-language > label,
+  .tools-libraries label,
+  .reader-study-choice label
+) > input:is([type="radio"], [type="checkbox"]) {
+  align-self: start;
+  margin-top: calc((1lh - 18px) / 2);
+  font: inherit;
+}
+
+/* A choice drawn as a card (a quiz option, a schedule's kind or level, a theme) shows the keyboard outline on the whole card
    instead of on its small round or square mark. */
-:is(.choice, .goal-level, .theme-choice) > input:is([type="radio"], [type="checkbox"]):focus-visible {
+:is(.choice, .choice-card, .theme-choice) > input:is([type="radio"], [type="checkbox"]):focus-visible {
   outline: none;
 }
 
@@ -2362,9 +2461,8 @@ input[type="radio"]:disabled:checked {
 
 /* ---- Citation numbers: the reading cue ----
    A small number after the text a source backs: the Library's superscript (a note's source number,
-   .claim-ref) and a lesson's [1], [2], [calc] and [?] (.cite-ref) look the same. The number is a button; the
-   note reader opens a claim panel on a press and a lesson's mark opens its evidence panel. A sentence with no
-   number is the writer's own; a disputed claim carries a visible mark (.disputed-mark, in the reader). */
+   .claim-ref) and a lesson's [1], [2], [calc] and [writer] (.cite-ref) look the same. The number is a button that
+   opens its evidence (evidence/evidence-mark.ts). A note's sentence with no number is the writer's own; a disputed claim carries a visible mark (.disputed-mark, in the reader). */
 .cite-ref,
 .claim-ref {
   position: relative;
@@ -2396,7 +2494,8 @@ input[type="radio"]:disabled:checked {
 .cite-ref button:focus-visible,
 .cite-ref button[aria-expanded="true"],
 .claim-ref button:hover,
-.claim-ref button[aria-pressed="true"] {
+.claim-ref button:focus-visible,
+.claim-ref button[aria-expanded="true"] {
   /* The number's own colour at 16%, so the number keeps 4.5 to 1 contrast or better on it in both themes. */
   background: color-mix(in srgb, var(--cite-ink) 16%, transparent);
 }

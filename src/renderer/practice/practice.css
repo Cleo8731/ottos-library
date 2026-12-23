@@ -40,7 +40,7 @@
   margin-top: var(--s2);
 }
 
-.practice .goal-banner p,
+.practice .banner p,
 .practice .practice-state p {
   margin: 0;
 }
@@ -201,7 +201,7 @@
 /* ---- The Practice plan's yes page ---- */
 
 /* A note about the whole plan, above the tabs. */
-.practice-yes > :is(.practice-yes-note, .goal-banner) {
+.practice-yes > :is(.practice-yes-note, .banner) {
   margin: 0 0 var(--s3);
 }
 
@@ -226,6 +226,34 @@
 
 .practice-sites .plan-col-name {
   width: 24%;
+}
+
+/* On a narrow page the heads of the short facts take two lines and the cells stand closer, so the names of the sites and what they
+   offer have the room. A table of sites has no chevrons, so a name starts where the cell does. */
+.plan-panel:has(> .practice-sites) {
+  container: practice-sites / inline-size;
+}
+
+@container practice-sites (width < 700px) {
+  .practice-sites :is(th, td) {
+    padding-inline: var(--s2);
+  }
+
+  .practice-sites thead .practice-col-fact {
+    white-space: normal;
+  }
+
+  .practice-sites :is(.plan-col-name, .plan-name) {
+    padding-left: var(--s3);
+  }
+
+  .practice-sites thead .practice-col-fact:has(.help-tip-button) {
+    min-width: 6.4rem;
+  }
+
+  .practice-sites .plan-col-name {
+    min-width: 8rem;
+  }
 }
 
 .practice-files .plan-col-name {

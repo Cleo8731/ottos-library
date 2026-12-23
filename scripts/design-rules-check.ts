@@ -2,7 +2,8 @@
 // audit (capture-screens.ts, where a tour step fails). A part of a page that follows the rules carries data-design-rules; the
 // check reports when such a part
 //   - draws text in a style no role has: each role is a kind of text with one look in each theme (a font, a size, the weights it may take);
-//   - holds a fold inside another fold.
+//   - holds a fold inside another fold;
+//   - does not fit the window's width (this one is asked of every part of the page, converted or not).
 // Pages not yet converted are measured but not judged, so each step of the conversion can be released.
 //
 // The sizes are worked out from the same numbers the style files hold (src/renderer/styles.css: the scale --fs-1 to --fs-7, the reading
@@ -116,4 +117,32 @@ export const FIND_NESTED_FOLDS = `(() => {
   const name = (el) => el.tagName.toLowerCase() + [...el.classList].slice(0, 2).map((c) => "." + c).join("");
   const outer = (el) => (el.parentElement ? el.parentElement.closest("details, .fold") : null);
   return [...document.querySelectorAll("[data-design-rules] details, [data-design-rules] .fold")].filter((el) => outer(el) !== null).map((el) => name(el) + " inside " + name(outer(el)));
+})()`;
+
+/**
+ * What may scroll sideways in a box of its own: lines that cannot be made shorter (code, a formula, a terminal's), a table that a model or
+ * the user made, and the row of schedules, which grows with their number. Everything else wraps, stacks or gives up room as the page
+ * grows narrower.
+ */
+export const SIDEWAYS_BY_DESIGN = "pre, .codebox-editor, .term, .katex-display, :is(.lesson-prose, .prose) table, .table-lane, .typed-table-lane, .answer-matrix-lane, .schedule-tabs";
+
+/**
+ * Page code that lists what does not fit the window's width: the page when it scrolls sideways, a box in it that does and is not one of
+ * those above, and a box that hides what passes its edge. A name cut with three dots on purpose is not one: its whole words are at the
+ * pointer. Each is named with the pixels it is short of. The narrowest case is the smallest window at the size Large.
+ */
+export const FIND_SIDEWAYS = `(() => {
+  const name = (el) => el.tagName.toLowerCase() + [...el.classList].slice(0, 2).map((c) => "." + c).join("");
+  const page = document.documentElement;
+  const found = [];
+  if (page.scrollWidth > page.clientWidth + 1) found.push("the page scrolls sideways by " + (page.scrollWidth - page.clientWidth) + " pixels");
+  for (const el of document.body.querySelectorAll("*")) {
+    const over = el.scrollWidth - el.clientWidth;
+    // A box of a few pixels is how a page hides words that only a screen reader hears. Words typed into a one-line field move with the caret.
+    if (over <= 1 || el.clientWidth < 24 || el.tagName === "INPUT" || el.closest(${JSON.stringify(SIDEWAYS_BY_DESIGN)}) || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+    const style = getComputedStyle(el);
+    if (style.overflowX === "auto" || style.overflowX === "scroll") found.push(name(el) + " scrolls sideways by " + over + " pixels");
+    else if (style.overflowX !== "visible" && style.textOverflow !== "ellipsis") found.push(name(el) + " hides " + over + " pixels at its right");
+  }
+  return found;
 })()`;

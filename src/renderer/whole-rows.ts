@@ -22,7 +22,7 @@ import { useEffect, type RefObject } from "react";
 const FREE_STEP = 2;
 
 /** The nearest box round `from` (or `from` itself) that scrolls up and down. */
-function scrollerOf(from: HTMLElement): HTMLElement | null {
+export function scrollerOf(from: HTMLElement): HTMLElement | null {
   for (let el: HTMLElement | null = from; el !== null; el = el.parentElement) {
     const overflow = getComputedStyle(el).overflowY;
     if (overflow === "auto" || overflow === "scroll") return el;
@@ -30,17 +30,23 @@ function scrollerOf(from: HTMLElement): HTMLElement | null {
   return null;
 }
 
-/** Where a sticky cell stands while it is held, from the top of the box's view; null when the cell is not sticky. */
-function heldAt(cell: Element | null): number | null {
+/**
+ * Where a sticky cell stands while it is held, from the top of the box's view; null when the cell is not sticky. The browser counts
+ * a cell's `top` from the inner edge of the box's padding, `padding` pixels down from the view's top.
+ */
+function heldAt(cell: Element | null, padding: number): number | null {
   if (cell === null) return null;
   const style = getComputedStyle(cell);
-  return style.position === "sticky" ? parseFloat(style.top) || 0 : null;
+  return style.position === "sticky" ? padding + (parseFloat(style.top) || 0) : null;
 }
 
-/** The scroll places of one table, from the top of the box's content: where each row stands whole under what is held, and the end. */
-function tableStops(table: HTMLTableElement, origin: number): number[] {
+/**
+ * The scroll places of one table, from the top of the box's content: where each row stands whole under what is held, and the end.
+ * `padding` is the box's own, over its content.
+ */
+function tableStops(table: HTMLTableElement, origin: number, padding: number): number[] {
   const head = table.querySelector(":scope > thead th");
-  const headAt = heldAt(head);
+  const headAt = heldAt(head, padding);
   if (head === null || headAt === null) return [];
   const headBottom = headAt + head.getBoundingClientRect().height;
   // The bottom of what is held over the rows that follow: the head, then the latest chapter's or section's row under it.
@@ -52,7 +58,7 @@ function tableStops(table: HTMLTableElement, origin: number): number[] {
     if (rect.height === 0) continue;
     const top = rect.top - origin;
     const cell = row.firstElementChild;
-    const at = heldAt(cell);
+    const at = heldAt(cell, padding);
     if (cell !== null && at !== null) {
       // A row that is held itself is whole twice: when it comes up under what is held (the rows before it have all gone under),
       // and when it stands in its held place, over the row it takes over from.
@@ -74,7 +80,8 @@ function restingPlaces(box: HTMLElement, room: number): { places: number[]; room
   const origin = rect.top + box.clientTop - box.scrollTop;
   const last = box.scrollHeight - box.clientHeight - room;
   if (last <= 0) return { places: [], room: 0 };
-  const tables = [...box.querySelectorAll<HTMLTableElement>(".plan-table")].map((t) => tableStops(t, origin)).filter((s) => s.length > 0);
+  const padding = parseFloat(getComputedStyle(box).paddingTop) || 0;
+  const tables = [...box.querySelectorAll<HTMLTableElement>(".plan-table")].map((t) => tableStops(t, origin, padding)).filter((s) => s.length > 0);
   // When the end of the box falls among a table's rows, the room that brings it to the next whole row.
   let added = 0;
   for (const stops of tables) {
@@ -98,8 +105,11 @@ function restingPlaces(box: HTMLElement, room: number): { places: number[]; room
   return { places, room: added };
 }
 
-/** Keeps the rows of the tables in the box round `inside` (or in `inside` itself, when it scrolls) whole at the top. */
-export function useWholeRows(inside: RefObject<HTMLElement | null>): void {
+/**
+ * Keeps the rows of the tables in the box round `inside` (or in `inside` itself, when it scrolls) whole at the top. `inPage` tells
+ * of a tab whose page scrolls in its stead (tab-room.ts): when it changes, the box that scrolls is another one.
+ */
+export function useWholeRows(inside: RefObject<HTMLElement | null>, inPage = false): void {
   useEffect(() => {
     const from = inside.current;
     const box = from === null ? null : scrollerOf(from);
@@ -167,5 +177,5 @@ export function useWholeRows(inside: RefObject<HTMLElement | null>): void {
       layer.remove();
       box.style.removeProperty("--rows-end");
     };
-  }, [inside]);
+  }, [inside, inPage]);
 }

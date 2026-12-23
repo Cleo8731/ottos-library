@@ -8,8 +8,8 @@
 //
 // What the user did stays through a later read: a row they added or changed is left as it is, and so is their word on an exam.
 // Dates come only from the user's own files, and are used only after the user said the files are their own class's, for this
-// term (the plan, step 6). An exam is offered as a goal: the user makes one from it, links it to a goal they have, or says it is
-// none. A linked exam's day is the goal's day, so the two never disagree; when a later read finds another day in the files, the
+// term (the plan, step 6). An exam is offered as a practice schedule: the user makes one from it, links it to one they
+// have, or wants none. The exam's day is then the schedule's day, so the two never disagree; when a later read finds another day in the files, the
 // user says which holds.
 //
 // In a course learned in class the notes follow the class's pace on the timetable (pace.ts, librarian/in-class.ts). Whatever
@@ -26,13 +26,14 @@ import { courseSections } from "../librarian/sections.ts";
 import { conceptRows } from "../librarian/state.ts";
 import { failureText, programErrorText } from "../calls/failure.ts";
 import { filePathsOfConcepts } from "../review/describe-scope.ts";
-import { addGoal, GoalsRefused, updateGoal } from "../review/goals.ts";
+import { GoalsRefused, updateGoal } from "../review/goals.ts";
 import { readGoals } from "../review/inputs.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { studyDayOf } from "../study-day.ts";
-import { ALL_OF_IT } from "../../shared/goal-scope.ts";
+import { ALL_OF_IT, type SubjectScope } from "../../shared/goal-scope.ts";
 import { KIND_PRESETS } from "../../shared/goals.ts";
-import { GOAL_MAX } from "../../shared/input-caps.ts";
+import { GOAL_DESCRIPTION_MAX, GOAL_MAX } from "../../shared/input-caps.ts";
+import type { ScheduleFields, ScheduleMade } from "../../shared/practice-schedule.ts";
 import { addDays, daysBetween, isDay, type ExamAnswer, type TimetableResult, type TimetableRowInput } from "../../shared/timetable.ts";
 import { dayRules, shownDay } from "./days.ts";
 import { shiftForMark } from "./pace.ts";
@@ -51,6 +52,8 @@ export interface TimetablesOptions {
   onChange?: () => void;
   /** Called with the notes a class's pace started, for Review to write their questions and Practice to list their skills. */
   onConceptsStarted?: (noteIds: string[]) => void;
+  /** Makes a practice schedule whose skills are ticked already (PracticeSchedules.make). */
+  makeSchedule?: (fields: ScheduleFields, scopes: Record<string, SubjectScope>) => ScheduleMade;
 }
 
 const NO = (reason: string): TimetableResult => ({ ok: false, reason });
@@ -70,8 +73,8 @@ function atomically(db: StudyDb, change: () => void): void {
 
 /**
  * Writes one read of the files into the study record. A row the read continues keeps its id, the user's word on it and, when the
- * user added or changed it, its own words. A row no read row continues goes, unless it is the user's own or is linked to a goal.
- * `goalDay` gives the day of the goal a row is linked to.
+ * user added or changed it, its own words. A row no read row continues goes, unless it is the user's own or has a schedule.
+ * `goalDay` gives the day of the schedule a row is linked to.
  */
 export function applyRead(db: StudyDb, subject: string, rows: readonly ReadRow[], goalDay: (goalId: number) => string | null | undefined): void {
   const existing = new Map(entriesOf(db, subject).map((e) => [e.id, e]));
@@ -86,14 +89,14 @@ export function applyRead(db: StudyDb, subject: string, rows: readonly ReadRow[]
     }
     continued.add(was.id);
     const linkedDay = was.answer === "goal" && was.goalId !== null ? goalDay(was.goalId) : undefined;
-    // The file gives another day than at the last read, for an exam that is a goal: the goal keeps its day until the user says.
+    // The file gives another day than at the last read, for an exam with a schedule: the schedule keeps its day until the user says.
     const fileDate = linkedDay === undefined ? null : r.date !== null && r.date !== was.readDate && r.date !== linkedDay ? r.date : r.date === linkedDay ? null : was.fileDate;
     if (was.byUser) updateEntry(db, was.id, { position: at, readDate: r.date, fileDate });
     else
       updateEntry(db, was.id, {
         position: at,
         title: r.title,
-        // A linked exam shows its goal's day, so the day kept here only moves with the user's word.
+        // Such an exam shows its schedule's day, so the day kept here only moves with the user's word.
         ...(linkedDay === undefined ? { date: r.date, dateEnd: r.dateEnd } : {}),
         week: r.week,
         when: r.when,
@@ -113,8 +116,8 @@ export function applyRead(db: StudyDb, subject: string, rows: readonly ReadRow[]
   }
 }
 
-/** A goal's name for an exam: the course's name before the exam's own, unless the exam's name has it already. */
-export function examGoalName(course: string, exam: string): string {
+/** A schedule's name for an exam: the course's name before the exam's own, unless the exam's name has it already. */
+export function examScheduleName(course: string, exam: string): string {
   return exam.toLowerCase().includes(course.toLowerCase()) ? exam : `${course} ${exam}`;
 }
 
@@ -191,7 +194,7 @@ export class Timetables {
     const files = factsFiles(db, this.o.sources, subject);
     if (files.length === 0) {
       if (record === null) return;
-      // What was read goes with the files; what the user added, changed or linked to a goal stays.
+      // What was read goes with the files; what the user added, changed or made a schedule for stays.
       atomically(db, () => {
         applyRead(db, subject, [], () => undefined);
         if (entriesOf(db, subject).length === 0) forgetTimetable(db, subject);
@@ -295,14 +298,14 @@ export class Timetables {
     return { ok: true };
   }
 
-  /** The linked goal of an exam, with the day it has now; null for a row with none. */
+  /** An exam's schedule, with the day it has now; null for a row with none. */
   private goalOf(entry: Entry): { id: number; dueDate: string | null } | null {
     if (entry.answer !== "goal" || entry.goalId === null) return null;
     const goal = readGoals(this.o.db).find((g) => g.id === entry.goalId);
     return goal === undefined ? null : { id: goal.id, dueDate: goal.dueDate };
   }
 
-  /** Runs a change to a goal; a refusal by the Goals rules is an answer with its reason. */
+  /** Changes a schedule's day; a refusal is an answer with its reason. */
   private withGoals(run: () => void): TimetableResult {
     try {
       run();
@@ -313,12 +316,12 @@ export class Timetables {
     return { ok: true };
   }
 
-  /** Adds a row or changes one. The row is the user's from then on. A linked exam's new day is its goal's new day. */
+  /** Adds a row or changes one. The row is the user's from then on. An exam's new day is its schedule's new day too. */
   saveRow(subject: string, input: TimetableRowInput): TimetableResult {
     const { db } = this.o;
     const title = input.title.trim();
     if (title === "") return NO(input.kind === "exam" ? "An exam needs a name." : "A topic needs a name.");
-    // An exam's name can become a goal's name, so a row's name is no longer than a goal's. Too much text is refused, never cut.
+    // An exam's name can become a schedule's name, so a row's name is no longer than one of those. Too much text is refused, never cut.
     if (title.length > GOAL_MAX) return NO(`That name is ${title.length} characters long; it can have at most ${GOAL_MAX}. Please shorten it.`);
     if (input.date !== null && !isDay(input.date)) return NO("Pick a real day, or clear it.");
     if (input.id === null) {
@@ -345,7 +348,7 @@ export class Timetables {
     return { ok: true };
   }
 
-  /** Takes a row off the timetable. A goal an exam was linked to stays: it is the user's goal. */
+  /** Takes a row off the timetable. The exam's schedule stays: it is the user's. */
   removeRow(subject: string, id: number): TimetableResult {
     const entry = entryById(this.o.db, subject, id);
     if (entry === null) return NO(NO_ROW);
@@ -400,52 +403,51 @@ export class Timetables {
     return { ok: true };
   }
 
-  /** The user's word on an exam as a goal. */
+  /** The user's word on an exam as a practice schedule. */
   answerExam(subject: string, id: number, answer: ExamAnswer): TimetableResult {
     const { db } = this.o;
     const entry = entryById(db, subject, id);
     const record = timetableOf(db, subject);
     if (entry === null || entry.kind !== "exam" || record === null) return NO(NO_ROW);
     const day = shownDay(entry, dayRules(record, entriesOf(db, subject)), null).date;
+    let scheduleId: number | null = null;
     if (answer.kind === "none" || answer.kind === "ask") {
       updateEntry(db, id, { answer: answer.kind === "none" ? "none" : null, goalId: null, fileDate: null });
     } else if (answer.kind === "link") {
       const goal = readGoals(db).find((g) => g.id === answer.goalId);
-      if (goal === undefined || goal.done) return NO("That goal is not there any more.");
-      if (!goal.subjects.includes(subject)) return NO("That goal is not one of this course's goals.");
-      if (entriesOf(db, subject).some((e) => e.id !== id && e.answer === "goal" && e.goalId === goal.id)) return NO("Another exam of this timetable is linked to that goal.");
-      // The goal keeps its own day. When the files give another one, the user says which holds.
+      if (goal === undefined || goal.done) return NO("That schedule is not there any more.");
+      if (!goal.subjects.includes(subject)) return NO("That schedule is not for this course.");
+      if (entriesOf(db, subject).some((e) => e.id !== id && e.answer === "goal" && e.goalId === goal.id)) return NO("Another exam of this timetable is linked to that schedule.");
+      // The schedule keeps its own day. When the files give another one, the user says which holds.
       updateEntry(db, id, { answer: "goal", goalId: goal.id, fileDate: day !== null && day !== goal.dueDate ? day : null });
     } else {
       const course = (db.prepare("SELECT name FROM subjects WHERE code = ?").get(subject) as { name: string } | undefined)?.name ?? subject;
       const scope = usableScope(entry.scope, courseSections(db, subject));
-      let goalId = 0;
-      const made = this.withGoals(() => {
-        goalId = addGoal(
-          db,
-          {
-            name: examGoalName(course, entry.title),
-            // The file's words on what the exam covers, when they fit a goal's description.
-            description: entry.covers.length <= GOAL_MAX ? entry.covers : "",
-            dueDate: day,
-            level: KIND_PRESETS.exam.level,
-            putFirst: false,
-            kind: "exam",
-            subjects: [subject],
-            scopes: { [subject]: scope ?? ALL_OF_IT },
-          },
-          this.clock,
-        );
-      });
+      const { makeSchedule } = this.o;
+      if (makeSchedule === undefined) return NO("Practice is not ready yet. Please try again.");
+      const made = makeSchedule(
+        {
+          name: examScheduleName(course, entry.title),
+          // The file's words on what the exam covers, when they fit a schedule's description. They are read into ticks already.
+          description: entry.covers.length <= GOAL_DESCRIPTION_MAX ? entry.covers : "",
+          kind: "exam",
+          dueDate: day,
+          level: KIND_PRESETS.exam.level,
+          subjects: [subject],
+          sheet: null,
+        },
+        { [subject]: scope ?? ALL_OF_IT },
+      );
       if (!made.ok) return made;
-      updateEntry(db, id, { answer: "goal", goalId, fileDate: null });
+      scheduleId = made.goalId;
+      updateEntry(db, id, { answer: "goal", goalId: made.goalId, fileDate: null });
     }
     logEvent(db, "timetable_exam_answered", { subject, answer: answer.kind }, this.clock);
     this.changed();
-    return { ok: true };
+    return { ok: true, ...(scheduleId === null ? {} : { scheduleId }) };
   }
 
-  /** For a linked exam whose files give another day than its goal has: the goal takes the files' day, or keeps its own. */
+  /** For an exam whose files give another day than its schedule has: the schedule takes the files' day, or keeps its own. */
   answerExamDate(subject: string, id: number, useFileDate: boolean): TimetableResult {
     const { db } = this.o;
     const entry = entryById(db, subject, id);

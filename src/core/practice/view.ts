@@ -22,7 +22,7 @@ import {
 } from "../../shared/practice.ts";
 import { fileSourcesOf, unfinishedFiles, whereInFile } from "./files-store.ts";
 import { presetOf, presetRecipes, PLANNED } from "./presets.ts";
-import { recipeFor, tickedUrls } from "./planner.ts";
+import { failedWords, recipeFor, tickedUrls } from "./planner.ts";
 import { effectiveStart, ladderStarts, suggestedStart } from "./start.ts";
 import { recipeShort, recipeText } from "./step2.ts";
 import { suggestStatus } from "./suggest.ts";
@@ -219,7 +219,7 @@ export function practiceView(db: StudyDb, planner?: PlannerState): PracticeView 
     return {
       subject: s.code,
       stage,
-      note: plan?.note ?? null,
+      note: refining ? null : plan?.note ?? null,
       settings: {
         on: wanted,
         outsideSites: settings.outsideSites,
@@ -237,6 +237,7 @@ export function practiceView(db: StudyDb, planner?: PlannerState): PracticeView 
       yes: plan !== null && plan.status === "ready" ? yesView(db, s.code, plan) : null,
       sections: laddersView(db, s.code, entries, bank, ladders, starts),
       refining,
+      refineFailed: plan === null || refining ? null : failedWords(plan),
       files: filesView(files, bank, new Map(concepts.map((c) => [c.key, c.title])), plan),
     };
   });

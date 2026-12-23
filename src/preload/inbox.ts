@@ -7,7 +7,7 @@ export function inboxApi(ipc: IpcRenderer): InboxApi {
     getInbox: () => ipc.invoke(CH.getInbox),
     getDropView: (codes) => ipc.invoke(CH.getDropView, codes),
     removeSource: (subject, sourceId) => ipc.invoke(CH.removeSource, subject, sourceId),
-    clearInboxFinished: () => ipc.invoke(CH.clearInboxFinished),
+    clearInboxFinished: (subject) => ipc.invoke(CH.clearInboxFinished, subject),
     onInboxChanged: (callback) => {
       const handler = (): void => callback();
       ipc.on(CH.inboxChanged, handler);

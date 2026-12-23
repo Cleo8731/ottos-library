@@ -310,10 +310,10 @@ export interface FigureView {
   id: string;
   shows: string;
   /**
-   * "drawn": the drawing is there. "waiting": not drawn yet. "failed": the figure writer could not draw it, and Draw again
-   * starts it over.
+   * "drawn": the drawing is there. "waiting": its drawing has not begun. "drawing": it is being drawn for the first time.
+   * "failed": the figure writer could not draw it, and Draw again starts it over.
    */
-  state: "drawn" | "waiting" | "failed";
+  state: "drawn" | "waiting" | "drawing" | "failed";
   /** The drawing, a cleaned SVG document; only when drawn. */
   svg?: string;
   /** Why it could not be drawn, in a plain sentence; only when failed. */

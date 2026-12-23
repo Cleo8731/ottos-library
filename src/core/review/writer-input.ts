@@ -3,7 +3,7 @@
 // summaries when the Saving usage option is on), a linked concept whose note is not written yet
 // from its plan entry, the finished lesson's win and "taught" line, the last questions on the concept
 // (or, for a concept just out of its lesson, the lesson's practice questions), the latest probing
-// assessment, and About me and the goals.
+// assessment, and what the user wrote about themselves and the course.
 //
 // This reads the database and the notes and returns plain data (`ReviewWriterInput`); the writer
 // itself (questions.ts) never reads either, so a test script can hand it made-up histories.
@@ -28,7 +28,7 @@ export interface WriterInputDeps {
   db: StudyDb;
   studyDir: string;
   notes: NoteStore;
-  /** About me and the goals; by default the ones saved at the first run. */
+  /** What the writer is told of the learner; by default what they saved. */
   learner?: () => LessonLearner;
 }
 
@@ -113,8 +113,8 @@ export function gatherWriterInput(deps: WriterInputDeps, noteId: string, extras:
 
   const history = extras.history ?? [];
   const lesson = finishedLesson(deps.db, noteId, history.length === 0);
-  const learner = (deps.learner ?? ((): LessonLearner => lessonLearner(deps.db)))();
   const { depth, subjects } = reviewPlacement(deps.db, noteId);
+  const learner = (deps.learner ?? ((): LessonLearner => lessonLearner(deps.db, subjects)))();
   const lenses = lensesOf(deps.db, noteId).filter((l) => subjects.includes(l.subject));
   return {
     concept,
@@ -130,5 +130,6 @@ export function gatherWriterInput(deps: WriterInputDeps, noteId: string, extras:
     ...(extras.keyMistake === undefined ? {} : { keyMistake: extras.keyMistake }),
     aboutMe: learner.aboutMe,
     goal: learner.goal,
+    toward: learner.toward,
   };
 }

@@ -14,21 +14,32 @@ import { REFINE_MAX } from "../../shared/input-caps.ts";
 import { Fold, setFolds } from "../Fold.tsx";
 import { FloatTip } from "../HoverNote.tsx";
 import { useInbox } from "../inbox/useInbox.ts";
-import { useLasting } from "../lasting.ts";
+import { lasting, setLasting, useLasting } from "../lasting.ts";
 import { useCourseLink } from "./course-links.ts";
 import { FailedBox } from "./FailedBox.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
+import { useEffect } from "react";
 
 interface Props {
   subject: string;
   part: PlanPart;
   refine: RefineView;
-  /** The practice plan's refine: words only, no files, sent through this function. */
-  practice?: { send: (text: string) => Promise<RefinePlanResult>; help: string; placeholder: string };
+  /** The practice plan's refine: words only, no files, sent through this function. `failed`: the words of the refine that failed last. */
+  practice?: { send: (text: string) => Promise<RefinePlanResult>; failed: string | null; help: string; placeholder: string };
   /** The area is the whole of a page: open, with no heading, since the page's title names it. */
   page?: boolean;
   /** The area is a tab of the plan's yes page: open, with no heading, since the tab names it. */
   tab?: boolean;
+}
+
+/**
+ * Puts the words of a failed refine back into the box they were sent from, before anything written there since. Once for each failure: words
+ * the user then changes or clears stay as they made them. A send that is taken makes the next failure a new one (`send`, below).
+ */
+export function giveBack(foldId: string, words: string): void {
+  if (lasting<string | null>(`${foldId}/given-back`, null) === words) return;
+  setLasting<string | null>(`${foldId}/given-back`, words, null);
+  setLasting(`${foldId}/text`, (now) => (now.trim() === "" || now === words ? words : `${words}\n\n${now}`), "");
 }
 
 export function RefineArea({ subject, part, refine, practice, page = false, tab = false }: Props) {
@@ -53,12 +64,18 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
         ? "The course keeps its existing concepts and notes. You’ll see the new concepts for confirmation."
         : "The app reworks the plan with your words and the files you tick, keeps the changes you made, and marks what it changed. Nothing is written until you confirm.";
   const refining = sending.working || refine.stage === "refining";
+  const failed = practice?.failed ?? null;
+  // Not while a send is on its way: until the plan is read again, `failed` is of the refine before it.
+  useEffect(() => {
+    if (failed !== null && !refining) giveBack(foldId, failed);
+  }, [failed, refining, foldId]);
 
   const send = (): void => {
     void sending.run(async () => {
       const result = practice === undefined ? await window.otto.refinePlan(subject, part, text) : await practice.send(text);
       if (result.ok) {
         setText((current) => current === text ? "" : current);
+        setLasting<string | null>(`${foldId}/given-back`, null, null);
         setFolds([foldId], false);
       }
       return result;
@@ -102,7 +119,7 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
       {practice === undefined && <RefineFiles subject={subject} files={refine.files} />}
       <div className={page ? "refine-foot action-row" : "refine-foot button-row"}>
         {page && !refining && why && <p className="gate row-start" role="status">{why}</p>}
-        <WorkButton className={tab ? "quiet" : "primary"} working={refining} workingLabel="Refining the plan…" failed={problem !== null || refine.stage === "failed"} disabled={nothing || why !== null} onClick={send}>
+        <WorkButton className={tab ? "quiet" : "primary"} working={refining} workingLabel="Refining the plan…" failed={problem !== null || refine.stage === "failed" || failed !== null} disabled={nothing || why !== null} onClick={send}>
           Refine
         </WorkButton>
         {!page && !refining && why && <p className="gate" role="status">{why}</p>}

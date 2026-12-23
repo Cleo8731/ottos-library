@@ -73,6 +73,7 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
     list.push(need);
   }
   if (course.more?.stage === "ready" && course.stage !== "ready") add(yes, "yes", "more", "proposal", "Please confirm the new concepts", planSize(course.more.sections));
+  if (writing && course.more?.stage === "files" && !course.materials.sorting) add(yes, "yes", "more", "files", "Please check the new files", "What each is used for, before new concepts are planned from them");
   if (writing && tools !== null) {
     if (tools.stage === "pick") add(yes, "yes", "tools", "tools", "Please confirm the checking tools", pickLine(tools));
     const requests = tools.requests.filter((r) => !r.adding);
@@ -89,21 +90,25 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
   // What the course's timetable waits for is answered on its Timetable.
   const table = course.timetable;
   if (table.confirm) add(yes, "yes", "timetable", "timetable", "Please confirm the timetable", "Whether its dates are your own class's, for this term");
-  if (table.exams > 0) add(yes, "yes", "timetable", "exam", table.exams === 1 ? "Please confirm an exam" : `Please confirm ${table.exams} exams`, "An exam of the timetable can be one of your goals");
-  if (table.dates > 0) add(yes, "yes", "timetable", "date", table.dates === 1 ? "Please confirm an exam's new date" : `Please confirm ${table.dates} exams' new dates`, "Your files give another day than the exam's goal has");
+  if (table.exams > 0) add(yes, "yes", "timetable", "exam", table.exams === 1 ? "Please confirm an exam" : `Please confirm ${table.exams} exams`, "The app can plan your practice for an exam of the timetable");
+  if (table.dates > 0) add(yes, "yes", "timetable", "date", table.dates === 1 ? "Please confirm an exam's new date" : `Please confirm ${table.dates} exams' new dates`, "Your files give another day than the exam's schedule has");
   if (table.failure !== null) add(trouble, "trouble", "timetable", "timetable-failure", "Timetable could not be read", table.failure, "timetable");
-  if (files.sortProblem !== null) add(trouble, "trouble", "materials", "sort", "Files could not be sorted", files.sortProblem, "sort");
+  // Before a plan is made from them, the files are sorted and looked at on the plan's own page.
+  const looking = course.stage === "files";
+  if (files.sortProblem !== null) add(trouble, "trouble", looking ? "plan" : "materials", "sort", "Files could not be sorted", files.sortProblem, "sort");
   if (files.failedFiles > 0) add(trouble, "trouble", "materials", "intake", intakeText(files.failedFiles), "", "intake", files.retryableFiles);
   if (files.failedReads > 0) add(trouble, "trouble", "materials", "read", readText(files.failedReads), "", "read", files.failedReads);
+  if (files.failedAdditions > 0) add(trouble, "trouble", "materials", "additions", `${count(files.failedAdditions, "addition", "additions")} to your notes could not be written`, "What your extra reading adds to them");
   if (course.more?.stage === "failed") add(trouble, "trouble", "more", "plan-failure", course.more.text ? "New concepts could not be planned" : "New pages could not be planned", course.more.note ?? "", "more");
   if (course.refine?.stage === "failed") add(trouble, "trouble", writing ? "refine" : "plan", "refine", "Refine failed", course.refine.note ?? "", "refine");
   if (course.more?.refine?.stage === "failed") add(trouble, "trouble", "more", "refine", "Refine failed", course.more.refine.note ?? "", "refine-more");
   if (writing && practice?.stage === "failed") add(trouble, "trouble", "practice", "practice", "Practice plan did not work out", practice.note ?? "", "practice");
   // A completed request has a result to read and dismiss, without a new decision on Home.
   if (writing && course.more?.stage === "nothing") add(offers, "offer", "more", "proposal", "No new concepts");
+  if (writing && files.additions > 0) add(offers, "offer", "materials", "additions", `Look over the additions to ${count(files.additions, "note", "notes")}`, "They come from your extra reading");
   if (writing && tools?.stage === "offer") add(offers, "offer", "tools", "tools", "Look for checking tools", "They check answers that are code");
   if (writing && practice?.stage === "offer") add(offers, "offer", "practice", "practice", "Set up Practice", "The app plans how this course is practised");
-  if (files.sortProblem === null && files.unsorted > 0) add(offers, "offer", "materials", "sort", `Sort ${count(files.unsorted, "file", "files")}`, "The app says what each file is and what it may be used for");
+  if (!looking && files.sortProblem === null && files.unsorted > 0) add(offers, "offer", "materials", "sort", `Sort ${count(files.unsorted, "file", "files")}`, "The app says what each file is and what it may be used for");
   return [...yes, ...trouble, ...offers];
 }
 
@@ -114,6 +119,8 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
 export function courseNeeds(course: SubjectCourse, tools: SubjectToolsView | null, practice: SubjectPracticeView | null): Need[] {
   const list = needs(course, tools, practice);
   if (course.stage === "ready") list.unshift({ text: "Please confirm the course plan", kind: "yes", page: "plan", target: "proposal", why: planSize(course.sections) });
+  else if (course.stage === "files" && !course.materials.sorting && course.materials.sortProblem === null)
+    list.unshift({ text: "Please check the files", kind: "yes", page: "plan", target: "files", why: "What each is used for, before the course is planned from them" });
   else if (course.stage === "failed") list.unshift({ text: "Planning stopped", kind: "trouble", page: "plan", target: "plan-failure", retry: { action: "plan", count: 1, text: "Planning stopped" }, why: course.note ?? "The plan did not work out." });
   return list;
 }

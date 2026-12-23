@@ -2062,4 +2062,89 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE materials ADD COLUMN role TEXT CHECK (role IN ('teach', 'gaps'));
     `,
   },
+  {
+    version: 73,
+    name: "What the user wants from each course",
+    sql: `
+      -- The user's own words on what they want from the course (the user, 2026-12-22), asked when a course is made. Its planners follow
+      -- them before its goals. Empty for a course made before the app asked: its planners then read every goal, as they did.
+      ALTER TABLE subjects ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
+    `,
+  },
+  {
+    version: 74,
+    name: "Goals are practice schedules",
+    sql: `
+      -- What the user prepares for is a practice schedule (the user, 2026-12-23): the row in goals says what it is for, its day, its level and
+      -- what it covers, and its row here holds the plan. A schedule is made in two parts, so a row now starts before there is a plan:
+      -- state 'waiting' while a course of it has no confirmed plan, 'reading' while its description is read into ticks, 'look' while the
+      -- ticks wait for the user. covers_read is what that read said beside the ticks, as JSON. sheet is the course file that says what
+      -- the exam covers, when the user picked one, as JSON (its course and its id).
+      ALTER TABLE practice_schedules ADD COLUMN covers_read TEXT;
+      ALTER TABLE practice_schedules ADD COLUMN sheet TEXT;
+    `,
+    convert: goalsToSchedules,
+  },
+  {
+    version: 75,
+    name: "Background: three short texts",
+    sql: `
+      -- What the user says about themselves is a page of three boxes (the user, 2026-12-23). about_me holds what they know already, as it did.
+      -- style is how they like things explained, and toward is what they are working toward beyond any one course.
+      ALTER TABLE learner ADD COLUMN style TEXT NOT NULL DEFAULT '';
+      ALTER TABLE learner ADD COLUMN toward TEXT NOT NULL DEFAULT '';
+    `,
+  },
+  {
+    version: 76,
+    name: "Written notes: what extra reading adds to them",
+    sql: `
+      -- What a course's extra reading adds to a note that is written (the user, 2026-12-23): found by the planner that read the files,
+      -- written by the note writer with no yes, and taken out or left out when the user says so (src/core/librarian/note-additions.ts).
+      CREATE TABLE note_additions (
+        id           INTEGER PRIMARY KEY,
+        subject_code TEXT NOT NULL REFERENCES subjects(code),
+        note_id      TEXT NOT NULL,
+        adds         TEXT NOT NULL,            -- what the passages have that the note does not, in a sentence to the user
+        passages     TEXT NOT NULL,            -- JSON: the passages of the extra reading
+        status       TEXT NOT NULL,            -- waiting, writing, done, nothing (the note says it already), failed or struck (the user took it out)
+        change       TEXT,                     -- JSON: what was put into the note, so that it can be taken out and put back; null until it is written
+        problem      TEXT,                     -- plain words: why it failed
+        attempts     INTEGER NOT NULL DEFAULT 0,
+        seen         INTEGER NOT NULL DEFAULT 0, -- 1 once the list has been on the user's screen with it written
+        updated_at   TEXT NOT NULL             -- real time, ISO 8601 in UTC
+      );
+      CREATE INDEX note_additions_by_subject ON note_additions (subject_code);
+    `,
+  },
 ];
+
+/**
+ * The goals from before: one with a day, an exam or an interview gets a schedule, whose skills wait for the user's look. Any other one only
+ * said what the user wants from its courses, so its words go to those courses (after the user's own words there) and it is set aside as done.
+ * A course with no words of its own was planned from its goals, so it takes the words of all of them.
+ */
+function goalsToSchedules(db: DatabaseSync): void {
+  const goals = db.prepare("SELECT id, name, description, due_date, kind FROM goals WHERE done_at IS NULL ORDER BY position, id").all() as { id: number; name: string; description: string; due_date: string | null; kind: string }[];
+  const colors = ["blue", "purple", "teal", "orange", "pink", "gold"];
+  const now = new Date().toISOString();
+  // A course whose plan has no yes yet has no skills to look at: its schedule waits for that.
+  const waits = db.prepare("SELECT 1 FROM goal_subjects l LEFT JOIN course_plans p ON p.subject_code = l.subject_code WHERE l.goal_id = ? AND COALESCE(p.status, '') <> 'approved' LIMIT 1");
+  const wordless = new Set((db.prepare("SELECT code FROM subjects WHERE trim(purpose) = ''").all() as { code: string }[]).map((s) => s.code));
+  let made = 0;
+  for (const g of goals) {
+    const words = g.description.trim() === "" ? g.name.trim() : `${g.name.trim()}: ${g.description.trim()}`;
+    const scheduled = g.due_date !== null || g.kind !== "other";
+    const courses = db.prepare("SELECT s.code, s.purpose FROM goal_subjects l JOIN subjects s ON s.code = l.subject_code WHERE l.goal_id = ?").all(g.id) as { code: string; purpose: string }[];
+    for (const c of courses) {
+      if ((scheduled && !wordless.has(c.code)) || c.purpose.includes(words)) continue;
+      db.prepare("UPDATE subjects SET purpose = ? WHERE code = ?").run([c.purpose.trim(), words].filter((x) => x !== "").join("\n"), c.code);
+    }
+    if (scheduled) {
+      const added = db.prepare("INSERT OR IGNORE INTO practice_schedules (goal_id, state, shown, made_at, color) VALUES (?, ?, 0, ?, ?)").run(g.id, waits.get(g.id) === undefined ? "look" : "waiting", now, colors[made % colors.length] as string);
+      made += Number(added.changes);
+      continue;
+    }
+    db.prepare("UPDATE goals SET done_at = ? WHERE id = ?").run(now, g.id);
+  }
+}

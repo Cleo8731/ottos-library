@@ -2,13 +2,13 @@
 // changed and no model is called. Which day a row shows, and the rows' order, is days.ts.
 import type { StudyDb } from "../db.ts";
 import { classPace } from "../librarian/in-class.ts";
-import { courseSections } from "../librarian/sections.ts";
+import { courseSections, skillSections } from "../librarian/sections.ts";
 import { conceptRows, planRow } from "../librarian/state.ts";
 import { materialRows, usesInForce } from "../materials/uses.ts";
 import { readGoals, type GoalSetting } from "../review/inputs.ts";
 import type { SourceRecord, SourceStore } from "../sources/store.ts";
-import { sectionState, tidyScope, type ScopeSection, type SubjectScope } from "../../shared/goal-scope.ts";
-import { NO_TIMETABLE_NEEDS, type ExamState, type LinkableGoal, type TimetableExam, type TimetableNeeds, type TimetableRow, type TimetableTopic, type TimetableView } from "../../shared/timetable.ts";
+import { coveredKeysOf, sectionState, tidyScope, type ScopeSection, type SubjectScope } from "../../shared/goal-scope.ts";
+import { NO_TIMETABLE_NEEDS, type ExamState, type LinkableSchedule, type TimetableExam, type TimetableNeeds, type TimetableRow, type TimetableTopic, type TimetableView } from "../../shared/timetable.ts";
 import { dayRules, inOrder, shownDay, type DayRules } from "./days.ts";
 import { entriesOf, timetableOf, type Entry } from "./store.ts";
 
@@ -34,7 +34,7 @@ export function planConfirmed(db: StudyDb, subject: string): boolean {
   return planRow(db, subject)?.status === "approved";
 }
 
-/** The goal an exam is linked to; null for a row with none, or whose goal is gone. */
+/** What the exam's schedule is for (its row in goals); null for a row with none, or whose goal is gone. */
 function goalOf(entry: Entry, goals: ReadonlyMap<number, GoalSetting>): GoalSetting | null {
   return entry.answer === "goal" && entry.goalId !== null ? (goals.get(entry.goalId) ?? null) : null;
 }
@@ -58,8 +58,8 @@ export function usableScope(scope: SubjectScope | null, sections: readonly Scope
   return kept.sections.length === 0 && kept.ticked.length === 0 ? null : kept;
 }
 
-/** What a goal made from an exam covers, in words: the plan's sections by name, "part of" before one it covers in part. */
-function goalCoversWords(scope: SubjectScope | null, sections: readonly ScopeSection[]): string {
+/** What a schedule made from an exam covers, in words: the plan's sections by name, "part of" before one it covers in part. */
+function coversWords(scope: SubjectScope | null, sections: readonly ScopeSection[]): string {
   const part = usableScope(scope, sections);
   if (part === null) return "The whole course";
   const names = sections.flatMap((s) => {
@@ -69,10 +69,26 @@ function goalCoversWords(scope: SubjectScope | null, sections: readonly ScopeSec
   return names.length === 0 ? "The whole course" : names.join(", ");
 }
 
-function examState(entry: Entry, day: string | null, goal: GoalSetting | null, today: string): ExamState {
-  if (goal !== null) return "goal";
-  if (entry.answer !== null) return "none";
-  return day !== null && day < today ? "passed" : "ask";
+/**
+ * Where each exam of a course stands. Exams are asked about one after the other: the next one only once the day of the one before it has
+ * passed, whatever the user said about that one (the user, 2026-12-23). One with no day is over once the user wants no schedule for it, or
+ * has ended the one it has.
+ */
+function examStates(db: StudyDb, subject: string, entries: readonly Entry[], rules: DayRules, goals: ReadonlyMap<number, GoalSetting>, today: string): Map<number, ExamState> {
+  const { sections } = skillSections(db, subject);
+  const whole = courseSections(db, subject);
+  const skills = new Set(sections.flatMap((s) => s.concepts.map((c) => c.key)));
+  const out = new Map<number, ExamState>();
+  let waits = false;
+  for (const { e, date } of inOrder(entries.filter((e) => e.kind === "exam").map((e) => ({ e, date: shownDay(e, rules, goalOf(e, goals)).date })))) {
+    const goal = goalOf(e, goals);
+    const scope = usableScope(e.scope, whole);
+    const practised = scope === null ? skills.size > 0 : [...coveredKeysOf(whole, scope)].some((k) => skills.has(k));
+    out.set(e.id, goal !== null ? "schedule" : e.answer !== null ? "none" : date !== null && date <= today ? "passed" : !practised ? "no-skill" : waits ? "later" : "ask");
+    const over = date !== null ? date < today : goal !== null ? goal.done : e.answer !== null || !practised;
+    if (!over) waits = true;
+  }
+  return out;
 }
 
 export interface ViewDeps {
@@ -97,19 +113,25 @@ export function timetableView(deps: ViewDeps, subject: string, today: string): T
   const sections = courseSections(db, subject);
   // In a course learned in class the topics say whether the class has covered them, and how many notes each starts.
   const pace = classPace(db, subject, today);
-  const covered = new Map((pace?.topics ?? []).map((t) => [t.id, t.covered]));
+  const paced = new Map((pace?.topics ?? []).map((t) => [t.id, t]));
   const inPlan = new Set(conceptRows(db, subject).filter((c) => c.status !== "dropped").map((c) => c.key));
   const linked = new Set(entries.flatMap((e) => (goalOf(e, goals) === null ? [] : [e.goalId as number])));
-  const linkable: LinkableGoal[] = allGoals.filter((g) => !g.done && g.subjects.includes(subject) && !linked.has(g.id)).map((g) => ({ id: g.id, name: g.name, dueDate: g.dueDate }));
+  const linkable: LinkableSchedule[] = allGoals.filter((g) => !g.done && g.subjects.includes(subject) && !linked.has(g.id)).map((g) => ({ id: g.id, name: g.name, dueDate: g.dueDate }));
   const fileName = (id: string | null): string | null => {
     const r = id === null ? null : sources.record(id, subject);
     return r === null ? null : (r.fileName ?? r.title);
   };
   const row = (e: Entry): TimetableRow => {
     const day = shownDay(e, state, goalOf(e, goals));
-    return { id: e.id, title: e.title, ...day, when: e.when, passage: e.passage, file: fileName(e.sourceId) };
+    // A day the user or a goal gave can be in another week than the one the file numbers.
+    const week = day.date === null || day.fromWeek || day.date === e.readDate ? e.week : null;
+    return { id: e.id, title: e.title, ...day, week, when: e.when, passage: e.passage, file: fileName(e.sourceId) };
   };
-  const topic = (e: Entry): TimetableTopic => ({ ...row(e), covered: covered.get(e.id) ?? true, notes: e.concepts.filter((k) => inPlan.has(k)).length });
+  const topic = (e: Entry): TimetableTopic => {
+    const at = paced.get(e.id);
+    return { ...row(e), covered: at?.covered ?? true, started: at?.covered === false && at.started, notes: e.concepts.filter((k) => inPlan.has(k)).length };
+  };
+  const states = examStates(db, subject, entries, state, goals, today);
   const exams: TimetableExam[] = entries
     .filter((e) => e.kind === "exam")
     .map((e) => {
@@ -118,9 +140,9 @@ export function timetableView(deps: ViewDeps, subject: string, today: string): T
       return {
         ...base,
         covers: e.covers,
-        goalCovers: goalCoversWords(e.scope, sections),
-        state: examState(e, base.date, goal, today),
-        goal: goal === null ? null : { id: goal.id, name: goal.name },
+        wouldCover: coversWords(e.scope, sections),
+        state: states.get(e.id) as ExamState,
+        schedule: goal === null ? null : { id: goal.id, name: goal.name },
         fileDate: goal === null ? null : e.fileDate,
         likely: base.date === null ? null : (linkable.find((g) => g.dueDate === base.date)?.id ?? null),
       };
@@ -142,7 +164,7 @@ export function timetableView(deps: ViewDeps, subject: string, today: string): T
     shift: pace?.shift ?? 0,
     topics: inOrder(entries.filter((e) => e.kind === "topic").map(topic)),
     exams: inOrder(exams),
-    goals: linkable,
+    schedules: linkable,
   };
 }
 
@@ -157,7 +179,7 @@ export function timetableNeeds(db: StudyDb, subject: string, today: string): Tim
   const exams = entries.filter((e) => e.kind === "exam");
   return {
     confirm,
-    exams: confirm ? 0 : exams.filter((e) => examState(e, shownDay(e, rules, goalOf(e, goals)).date, goalOf(e, goals), today) === "ask").length,
+    exams: confirm ? 0 : [...examStates(db, subject, entries, rules, goals, today).values()].filter((s) => s === "ask").length,
     dates: exams.filter((e) => goalOf(e, goals) !== null && e.fileDate !== null).length,
     failure: record.state === "failed" ? (record.failure ?? "The timetable could not be read.") : null,
   };

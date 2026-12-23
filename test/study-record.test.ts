@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { crc32 } from "node:zlib";
@@ -105,10 +105,11 @@ interface Spies {
 }
 
 /** A transfer with the dialogs, backup, stop and restart replaced by plain functions. The backup is a real one, into the work area's backups folder. */
-function transferFor(a: ReturnType<typeof area>, studyDir: string, opts: { save?: string | null; open?: string | null; backup?: TransferDeps["backup"]; stop?: () => void } = {}) {
+function transferFor(a: ReturnType<typeof area>, studyDir: string, opts: { save?: string | null; open?: string | null; backup?: TransferDeps["backup"]; stop?: () => void; clock?: TransferDeps["clock"] } = {}) {
   const spies: Spies = { restarts: 0, stops: 0, backups: [], shown: [] };
   const transfer = new StudyRecordTransfer({
     studyDir,
+    backupDir: a.backups,
     appVersion: "9.9.9-test",
     chooseSavePath: async () => opts.save ?? null,
     chooseOpenPath: async () => opts.open ?? null,
@@ -123,6 +124,7 @@ function transferFor(a: ReturnType<typeof area>, studyDir: string, opts: { save?
     stopEverything: opts.stop ?? (() => void spies.stops++),
     restart: () => void spies.restarts++,
     tempRoot: a.work,
+    ...(opts.clock === undefined ? {} : { clock: opts.clock }),
   });
   return { transfer, spies };
 }
@@ -281,6 +283,7 @@ test("a failed export leaves an existing file as it was and no temporary copy", 
     const { transfer } = transferFor(a, a.a, { save: zip });
     const broken = new StudyRecordTransfer({
       studyDir: a.a,
+      backupDir: a.backups,
       appVersion: "1",
       chooseSavePath: async () => zip,
       chooseOpenPath: async () => null,
@@ -614,6 +617,155 @@ test("a reset that cannot move everything puts the old record back and restarts 
     assert.deepEqual(listTree(a.b), before);
     assert.deepEqual(eventTags(join(a.b, DB_FILE_NAME)), tags);
     assert.equal(readdirSync(a.b).filter((n) => n.startsWith("before-reset")).length, 0);
+  } finally {
+    db.close();
+    a.remove();
+  }
+});
+
+// ---- Restoring a backup ----
+
+/** A study folder with a backup of it, and work done after that backup: an event, a committed note and a new source. The database is open, as in the app. */
+async function studiedSinceBackup(a: ReturnType<typeof area>): Promise<{ db: StudyDb; backup: BackupRecord; atBackup: string[]; now: string[] }> {
+  const db = fill(a.b, "before the backup");
+  const atBackup = listTree(join(a.b, "sources"));
+  const backup = await takeBackup({ studyDir: a.b, backupDir: a.backups, reason: "daily", clock: () => new Date(Date.now() - 3600_000) });
+  assert.ok(backup.ok, backup.error ?? "");
+  logEvent(db, "test_event", { tag: "after the backup" });
+  writeFileSync(join(a.b, "notes", "three.md"), "# Three\n");
+  gitIn(join(a.b, "notes"), "add", "-A");
+  gitIn(join(a.b, "notes"), "commit", "-q", "-m", "third");
+  writeFileSync(join(a.b, "sources", "later.html"), "<p>later</p>");
+  return { db, backup, atBackup, now: listTree(a.b) };
+}
+
+const commits = (dir: string): string[] => gitIn(join(dir, "notes"), "log", "--format=%s").trim().split("\n");
+const studied = (dir: string): number => eventTags(join(dir, DB_FILE_NAME)).length;
+const restoreFolders = (dir: string): string[] => readdirSync(dir).filter((n) => n.startsWith("before-restore-") || n.startsWith("restoring-"));
+
+test("a restore puts the record back to the backup, and a second restore from the same list undoes it", async () => {
+  const a = area();
+  const { db, backup, atBackup } = await studiedSinceBackup(a);
+  try {
+    const { transfer, spies } = transferFor(a, a.b, { stop: () => db.close() });
+    assert.deepEqual((await transfer.backups()).map((b) => [b.name, b.reason, b.ok]), [[backup.name, "daily", true]]);
+    assert.deepEqual(await transfer.restore(backup.name), { state: "restarting" });
+    assert.equal(spies.restarts, 1);
+    assert.equal(studied(a.b), 5);
+    assert.deepEqual(commits(a.b), ["second", "first"]);
+    assert.deepEqual(listTree(join(a.b, "sources")), atBackup);
+    assert.equal(readFileSync(join(a.b, "notes", "one.md"), "utf8"), "# One before the backup\n", "the notes' line ends are as they were");
+    openStudyDb({ [STUDY_DIR_ENV]: a.b }).close();
+
+    // The record it replaced is in the list, and is kept in the study folder too.
+    const list = await transfer.backups();
+    assert.deepEqual(list.map((b) => b.reason), ["before-restore", "daily"]);
+    assert.equal(restoreFolders(a.b).length, 1);
+    assert.equal(studied(join(a.b, restoreFolders(a.b)[0]!)), 6);
+
+    // The undo runs a moment later, as after the restart: two restores in one second would share a folder's name.
+    const later = transferFor(a, a.b, { clock: () => new Date(Date.now() + 5000) });
+    assert.deepEqual(await later.transfer.restore(list[0]!.name), { state: "restarting" });
+    assert.equal(studied(a.b), 6);
+    assert.deepEqual(commits(a.b), ["third", "second", "first"]);
+    assert.ok(existsSync(join(a.b, "sources", "later.html")));
+    assert.equal(restoreFolders(a.b).length, 2);
+  } finally {
+    if (db.isOpen) db.close();
+    a.remove();
+  }
+});
+
+test("a bad backup is refused before anything closes: damaged, incomplete, from a newer app, failed, or gone", async () => {
+  const a = area();
+  const { db, backup, now } = await studiedSinceBackup(a);
+  try {
+    const { transfer, spies } = transferFor(a, a.b);
+    const kept = join(a.backups, backup.name);
+    const refused = async (name: string, reason: RegExp): Promise<void> => {
+      const result = await transfer.restore(name);
+      assert.equal(result.state, "failed");
+      if (result.state !== "failed") return;
+      assert.match(result.reason, reason);
+      assert.equal(result.restarting, false);
+      assert.deepEqual(listTree(a.b), now);
+      assert.equal(studied(a.b), 6);
+      assert.deepEqual([spies.stops, spies.restarts, spies.backups.length], [0, 0, 0]);
+    };
+    // A name that is only the start of the backup's name is not the backup the user pressed.
+    await refused(backup.name.slice(0, 10), /no longer in the backups folder/);
+    rmSync(join(kept, "sources", "page.html"));
+    await refused(backup.name, /only 1 of its 2 source files; nothing was changed/);
+    rmSync(join(kept, "notes.bundle"));
+    await refused(backup.name, /notes are missing; nothing was changed/);
+    const newer = openDbFile(join(kept, DB_FILE_NAME), [...MIGRATIONS, { version: newestKnownSchema() + 1, name: "from the future", sql: "CREATE TABLE future (id INTEGER)" }]);
+    newer.close();
+    await refused(backup.name, /newer version of Otto's Library/);
+    writeFileSync(join(kept, DB_FILE_NAME), "not a database ".repeat(1000));
+    await refused(backup.name, /database failed its check .*nothing was changed/);
+    const record = JSON.parse(readFileSync(join(kept, "backup.json"), "utf8")) as BackupRecord;
+    writeFileSync(join(kept, "backup.json"), JSON.stringify({ ...record, ok: false, error: "the disk was full" }));
+    await refused(backup.name, /failed its checks \(the disk was full\)/);
+  } finally {
+    db.close();
+    a.remove();
+  }
+});
+
+test("a restore changes nothing when the current record cannot be backed up first", async () => {
+  const a = area();
+  const { db, backup, now } = await studiedSinceBackup(a);
+  try {
+    const { transfer, spies } = transferFor(a, a.b, { backup: async (reason) => ({ ...backup, reason, ok: false, error: "the disk is full" }) });
+    const result = await transfer.restore(backup.name);
+    assert.equal(result.state, "failed");
+    if (result.state === "failed") {
+      assert.match(result.reason, /could not be backed up \(the disk is full\), so nothing was changed/);
+      assert.equal(result.restarting, false);
+    }
+    assert.deepEqual(listTree(a.b), now);
+    assert.equal(spies.stops + spies.restarts, 0);
+  } finally {
+    db.close();
+    a.remove();
+  }
+});
+
+test("a restore that is stopped half way leaves the record as it was, and the app restarts on it", { skip: process.platform === "win32" ? false : "a folder with an open file can be moved on this system" }, async () => {
+  const a = area();
+  const { db, backup, now } = await studiedSinceBackup(a);
+  // Another program reads a source: Windows refuses to move the sources, after the database and the notes have moved.
+  const held = openSync(join(a.b, "sources", "page.html"), "r");
+  try {
+    const { transfer, spies } = transferFor(a, a.b, { stop: () => db.close() });
+    const result = await transfer.restore(backup.name);
+    assert.equal(result.state, "failed");
+    if (result.state === "failed") {
+      assert.match(result.reason, /could not be moved .*sources.*Nothing was changed\. The app is restarting\./s);
+      assert.equal(result.restarting, true);
+    }
+    assert.equal(spies.restarts, 1);
+    assert.deepEqual(listTree(a.b), now);
+    assert.equal(studied(a.b), 6);
+    assert.deepEqual(spies.backups.map((b) => b.reason), ["before-restore"]);
+  } finally {
+    closeSync(held);
+    if (db.isOpen) db.close();
+    a.remove();
+  }
+});
+
+test("the zip leaves out the records that restores kept in the study folder", { skip }, async () => {
+  const a = area();
+  const db = fill(a.a, "x");
+  try {
+    for (const name of ["before-restore-2026-12-05T10-00-00Z", "restoring-2026-12-05T10-00-00Z"]) {
+      mkdirSync(join(a.a, name));
+      writeFileSync(join(a.a, name, DB_FILE_NAME), "an earlier record");
+    }
+    const zip = join(a.zips, "r.zip");
+    await exportStudyRecord({ studyDir: a.a, zipPath: zip, appVersion: "1", tempRoot: a.work });
+    assert.deepEqual([...new Set(zipEntries(zip).map((e) => e.split("/")[0]))].sort(), [EXPORT_MANIFEST, "notes", "sources", DB_FILE_NAME].sort());
   } finally {
     db.close();
     a.remove();

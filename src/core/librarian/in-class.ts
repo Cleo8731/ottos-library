@@ -53,6 +53,25 @@ export function classWaits(db: StudyDb, today: string): Map<string, ClassWait> {
   return waits;
 }
 
+/**
+ * The notes the user started by "Start now" while no class has covered them yet, by note id. They are started as if the class had
+ * covered them, and Learn says which of the two it was.
+ */
+export function startedEarly(db: StudyDb, today: string): Set<string> {
+  const early = new Set<string>();
+  const covered = new Set<string>();
+  for (const { code } of db.prepare("SELECT code FROM subjects WHERE in_class = 1").all() as { code: string }[]) {
+    const topics = timetablePace(db, code, today)?.topics ?? [];
+    for (const row of conceptRows(db, code)) {
+      if (row.status === "dropped") continue;
+      const on = topics.filter((t) => t.concepts.includes(row.key));
+      if (on.length === 0 || on.some((t) => t.covered)) covered.add(row.noteId);
+      else if (on.some((t) => t.started)) early.add(row.noteId);
+    }
+  }
+  return new Set([...early].filter((id) => !covered.has(id)));
+}
+
 /** Record the course's own day even when another course already started Review. */
 function startInClass(db: StudyDb, subject: string, key: string, noteId: string, at: Date, day: string): boolean {
   db.prepare("UPDATE plan_concepts SET class_day = ? WHERE subject_code = ? AND key = ? AND class_day IS NULL").run(day, subject, key);

@@ -45,12 +45,12 @@ test("a study folder with nothing stored wears Reading Room", () => {
   assert.equal(fakes.root.dataset["theme"], "reading-room");
 });
 
-test("choosing Glass Workbench applies it at once, tells the graph, and is remembered for the next start", () => {
+test("a chosen theme applies at once and tells the graph; Glass Workbench, set aside now, stays stored but the next start wears Reading Room", () => {
   saveTheme("workbench");
   assert.equal(fakes.root.dataset["theme"], "workbench");
   assert.deepEqual(fakes.events, ["otto-theme-changed:workbench"]);
   assert.equal(fakes.stored.get("otto.theme"), "workbench");
-  assert.equal(loadTheme(), "workbench");
+  assert.equal(loadTheme(), "reading-room");
 });
 
 test("a stored value that is not a theme falls back to Reading Room", () => {

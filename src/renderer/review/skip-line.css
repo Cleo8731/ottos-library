@@ -1,0 +1,22 @@
+/* ---- Skip line on a note page (RD-57) ---- */
+
+.skip-line {
+  display: flex;
+  font-family: var(--sans);
+  font-size: var(--fs-3);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  max-width: var(--read-measure);
+  margin: 0 0 24px;
+  padding: 12px 16px;
+  border: 1px solid var(--warn-edge);
+  border-radius: var(--r-bar);
+  background: var(--warn-wash);
+}
+
+.skip-line p {
+  margin: 0;
+  flex: 1 1 280px;
+}

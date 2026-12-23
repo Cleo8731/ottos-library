@@ -23,16 +23,16 @@ import type { PageDeps } from "../sources/page.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { sourceTools } from "../sources/tools.ts";
 import { studyDayOf } from "../study-day.ts";
-import type { CoursePlan, PlanAddition, PlanConcept, PlanEdits, PlanRepairs, RefineMarks } from "../../shared/courses.ts";
-import { gapLines, type GapSetting } from "./gap-material.ts";
+import type { CoursePlan, PlanAddition, PlanConcept, PlanEdits, PlanImprovement, PlanRepairs, RefineMarks } from "../../shared/courses.ts";
+import { gapChecks, gapLines, IMPROVE_RULE, type GapSetting } from "./gap-material.ts";
 import { LATER_MATERIAL_RULE, PLACING_RULE, SHARED_RULES, soFarConceptLines, type CourseSoFar } from "./imported.ts";
-import { importedPlanOf, importedPlanSchema, libraryChecks, planProblems, planRunawayProblems, planSchema, taughtMoreSchema, conceptsOf, withDepthChoice, type PlanCheckContext } from "./plan.ts";
+import { additionsOf, improvesField, importedPlanOf, importedPlanSchema, libraryChecks, planProblems, planRunawayProblems, planSchema, taughtMoreSchema, conceptsOf, withDepthChoice, type PlanCheckContext } from "./plan.ts";
 import type { AppTool } from "../calls/app-tools.ts";
-import { CONCEPT_RULES } from "./concept-rules.ts";
+import { CONCEPT_RULES, GOALS_RULE } from "./concept-rules.ts";
 import { MOVES_RULES, libraryLines } from "./library-index.ts";
 import { PATTERN_RULE, SECTIONS_RULE, type LibraryIndexEntry } from "./planner.ts";
 import { RepairLog, repairPlan, repairedPlan, settle, type PlanCallResult } from "./repair.ts";
-import { SIFTING_RULES, goalLines, type PromptGoal } from "./sifting.ts";
+import { SIFTING_RULES, wantsLines } from "./sifting.ts";
 
 /** The note reader a refine's planner is given, when there is one. */
 const readNoteTools = (deps: { readNote?: AppTool }): AppTool[] => (deps.readNote === undefined ? [] : [deps.readNote]);
@@ -55,7 +55,6 @@ export interface CurrentPlan {
 export interface RefineInput {
   learner: LearnerContext;
   subject: LearnerSubject;
-  goals: PromptGoal[];
   index: LibraryIndexEntry[];
   /** The courses' chapters and sections, with their notes (`libraryLayout`); empty or absent while no course has a plan. */
   layout?: string;
@@ -81,12 +80,14 @@ export interface RefineAnswer {
   whatChanged: string;
   /** The keys of concepts the user had dropped that their words ask for back. */
   putBack: string[];
+  /** A plan for later concepts: what the new extra reading adds to the notes the course has. */
+  improves?: PlanImprovement[];
 }
 
 // ---- What the planner is told ---------------------------------------------------------------
 
 const CHANGE_RULES = `How you refine:
-- Start from the current plan and keep it as it is, except where the learner's input calls for a change. Fill gaps in it from the new files; add the concepts the input calls for; merge concepts the input says overlap; reorder, change a depth or remove a concept only when the learner's words ask for it, or new course files (never gap files) clearly make it right.
+- Start from the current plan and keep it as it is, except where the learner's input calls for a change. Fill gaps in it from the new files; add the concepts the input calls for; merge concepts the input says overlap; reorder or remove a concept only when the learner's words ask for it, or new course files (never gap files) clearly make it right. Change a depth when the learner's words ask for it; an exercise in a new file is not a reason by itself.
 - A concept the plan already has is never planned twice. When a new file also teaches a concept the plan has, give the concept the new passage as well (add it to its passages) and keep the concept. Never add a second concept for the same idea, even under another name.
 - Copy every concept you do not change exactly as it is in the current plan: the same key, title, idea, terms, kind, key insight, depth, depth reason, prerequisites, parent idea, existing note, needs, whyHere, splitFrom and passages. For a reuse missing needs, supply it after checking the note. The app marks each concept you change, so rewording one for no reason marks it falsely.
 - A concept you change keeps its key. When you merge two, keep one of their keys. A new concept gets a new key, never the key of a concept you removed. Everything that names a removed concept (a prerequisite, a parent idea, a forward link) must be fixed.
@@ -97,7 +98,7 @@ const CHANGE_RULES = `How you refine:
 - "summary" describes the plan as it now stands. "whatChanged" is one or two plain sentences to the learner, as "you": what you did with their input (what you added or filled in from their files, what you merged, changed or removed, and what you left alone because the plan already had it).`;
 
 const ADD_RULES = `How you add:
-- The notes of the course are written or being written, so you never change or remove a concept. You only add new ones, which join after the course's concepts.
+- The notes of the course are written or being written, so you never change or remove a concept. You only add new ones, which join after the course's concepts, and name what gap files add to the notes there are ("improves"), when the request lists gap files.
 - Plan a concept only when the learner's request or the new files call for it and the course does not have it yet. The request lists what the course has. ${LATER_MATERIAL_RULE}
 - Give a new concept a key the course does not use.
 - If the input brings nothing the course lacks, say so in the summary and leave the sections empty. That is a good answer, not a failure.`;
@@ -143,12 +144,12 @@ export function currentPlanJson({ plan, edits }: CurrentPlan): string {
 }
 
 /** What the learner gave a refine, as prompt lines: their words, the new files by role (gap files come with their rule), and the earlier files. */
-function requestLines(input: Pick<RefineInput, "learner" | "goals" | "text" | "newPages" | "otherPages" | "index">, otherNote: string, setting: Exclude<GapSetting, "plan">): string[] {
+function requestLines(input: Pick<RefineInput, "learner" | "subject" | "text" | "newPages" | "otherPages" | "index">, otherNote: string, setting: Exclude<GapSetting, "plan">): string[] {
   const asked = input.text.trim();
   const lines: string[] = [];
   lines.push("The learner, in their own words (About me):");
   lines.push(input.learner.aboutMe.trim() === "" ? "(They wrote nothing; assume an adult who is new to this subject.)" : input.learner.aboutMe.trim());
-  lines.push("", ...goalLines(input.goals, studyDayOf(new Date())));
+  lines.push("", ...wantsLines(input.subject));
   lines.push("", "What the learner asked for, in their own words:", asked === "" ? "(They wrote nothing: they only gave new files.)" : asked);
   lines.push("");
   const fresh = splitByRole(input.newPages);
@@ -189,7 +190,9 @@ export function refinePrompt(input: RefineInput): string {
     lines.push(`THIS IS A SMALL TEST RUN. The plan may have up to ${input.maxConcepts} concepts after your refine (it has ${conceptsOf(input.current.plan).length} now): add only the few concepts the input needs. Keep the plan short but complete in every field.`, "");
   }
   if (input.soFar !== undefined) {
-    lines.push("This plan is for later concepts, which join a course that is already approved.", LATER_MATERIAL_RULE, PLACING_RULE, "", ...soFarLines(input.soFar));
+    lines.push("This plan is for later concepts, which join a course that is already approved.", LATER_MATERIAL_RULE, PLACING_RULE);
+    if (input.newPages.some((p) => p.forGaps)) lines.push(IMPROVE_RULE);
+    lines.push("", ...soFarLines(input.soFar));
   }
   lines.push(...libraryLines(input.index, input.layout), "");
   lines.push("The current plan, with the learner's own changes to it applied (JSON):", currentPlanJson(input.current));
@@ -209,7 +212,7 @@ function systemChange(imported: boolean, newFiles: boolean): string {
 1. Read the learner's request with care. If they gave new files, read each in full with search_sources and read_source: they are the learner's own material, so use their passages for every concept they cover, and use the web only for what they leave out. Files the request calls gap files are the exception: the request says how to use them.
 2. Compare what the files and the request teach with the current plan, and refine it. You may use WebSearch and save_page, as the first planner did, for what you add; save only pages you need.
 3. Give the refined plan by calling the output tool.`;
-  const rest = imported ? `${SHARED_RULES.replace(/^How you plan:/, "How you plan the concepts and the gaps:")}` : `${CONCEPT_RULES}\n\n${SECTIONS_RULE}\n\n${PATTERN_RULE}\n\n${MOVES_RULES}`;
+  const rest = imported ? `${SHARED_RULES.replace(/^How you plan:/, "How you plan the concepts and the gaps:")}` : `${GOALS_RULE}\n\n${CONCEPT_RULES}\n\n${SECTIONS_RULE}\n\n${PATTERN_RULE}\n\n${MOVES_RULES}`;
   const sifting = newFiles ? `\n\n${SIFTING_RULES}\n- In a refine, "padding" and "unsure" are only for the new files. Do not list passages of the earlier files; the app keeps what was found in them. An unsure passage names a concept of your refined plan.` : "";
   return `${intro}\n\n${how}\n\n${CHANGE_RULES}\n\n${rest}${sifting}`;
 }
@@ -224,6 +227,7 @@ export const refinedTaughtSchema = z.object({
   whatChanged,
   sections: planSchema.shape.sections,
   forwardLinks: planSchema.shape.forwardLinks,
+  additions: planSchema.shape.additions,
   putBack,
   newReferences: z.array(z.object({ title: prose.min(2), url: z.string().min(8) })).describe("Syllabi or contents pages you used for this refine that the plan did not list before. Usually empty."),
   padding: planSchema.shape.padding,
@@ -241,8 +245,12 @@ export const refinedImportedSchema = z.object({
   unsure: importedPlanSchema.shape.unsure,
 });
 
-type RefinedTaught = z.infer<typeof refinedTaughtSchema>;
-type RefinedImported = z.infer<typeof refinedImportedSchema>;
+/** The same answers for a refine of a plan for later concepts: the course has notes that new extra reading may add to. */
+const laterTaughtSchema = refinedTaughtSchema.extend({ improves: improvesField });
+const laterImportedSchema = refinedImportedSchema.extend({ improves: improvesField });
+
+type RefinedTaught = z.infer<typeof laterTaughtSchema>;
+type RefinedImported = z.infer<typeof laterImportedSchema>;
 
 /** What code checks in a refined plan: the planners' own checks, and that a "new" concept is not an old one under another key. */
 function checkContext(input: RefineInput, sources: SourceStore): PlanCheckContext {
@@ -252,6 +260,9 @@ function checkContext(input: RefineInput, sources: SourceStore): PlanCheckContex
     ...libraryChecks(input.index, input.subject.code),
     sources,
     size: { min: 1, max: input.maxConcepts },
+    // A plan made before extra reading only suggested may hold concepts that only it teaches: they stay.
+    ...gapChecks([...input.newPages, ...input.otherPages]),
+    gapsMayAdd: true,
     ...(imported ? { pages: new Set([...input.newPages, ...input.otherPages].map((p) => p.id)) } : {}),
     ...(input.soFar === undefined ? {} : { taken: new Map(input.soFar.concepts.map((c) => [c.key, c.title])) }),
   };
@@ -268,7 +279,7 @@ function refineProblems(answer: RefineAnswer, input: RefineInput, log?: RepairLo
   for (const c of [...conceptsOf(answer.plan), ...(answer.plan.additions ?? [])]) {
     const same = oldTitles.get(norm(c.title));
     if (oldKeys.has(c.key) || same === undefined) continue;
-    if (log) log.say(`"${c.title}" has the title of an earlier concept in this plan. It remains a separate concept.`, c.key);
+    if (log) log.say("title_of_the_plan", `"${c.title}" has the title of an earlier concept in this plan. It remains a separate concept.`, c.key);
     else problems.push(`The new concept "${c.key}" has the title of the plan's concept "${same}". Keep the key "${same}" for the same idea. Give different ideas distinct titles and main terms.`);
   }
   const droppedKeys = new Set(input.current.edits.dropped);
@@ -279,10 +290,19 @@ function refineProblems(answer: RefineAnswer, input: RefineInput, log?: RepairLo
 /** The answer's plan, and the pieces the planner does not repeat. */
 function answerOf(out: RefinedTaught | RefinedImported): RefineAnswer {
   const plan: CoursePlan =
-    "additions" in out
-      ? importedPlanOf(out)
-      : { summary: out.summary, references: out.newReferences, sections: out.sections, forwardLinks: out.forwardLinks, padding: out.padding ?? [], unsure: out.unsure ?? [] };
-  return { plan, whatChanged: out.whatChanged, putBack: out.putBack };
+    "newReferences" in out
+      ? {
+          summary: out.summary,
+          references: out.newReferences,
+          sections: out.sections,
+          forwardLinks: out.forwardLinks,
+          ...(out.additions === undefined ? {} : { additions: additionsOf(out.additions) }),
+          padding: out.padding ?? [],
+          unsure: out.unsure ?? [],
+          ...(out.improves === undefined ? {} : { improves: out.improves }),
+        }
+      : importedPlanOf(out);
+  return { plan, whatChanged: out.whatChanged, putBack: out.putBack, ...(plan.improves === undefined ? {} : { improves: plan.improves }) };
 }
 
 /** Keep new keys distinct after a refused rewrite. A matching title alone cannot tell us which edits belong to a concept. */
@@ -292,8 +312,8 @@ function repairedRefine(answer: RefineAnswer, input: RefineInput, ctx: PlanCheck
   if (repaired === null) return null;
   const dropped = new Set(input.current.edits.dropped);
   const putBack = answer.putBack.filter((k) => dropped.has(k));
-  if (putBack.length < answer.putBack.length) log.say("The refine asked to put back a concept you had not dropped. The app ignored that.");
-  const fixed: RefineAnswer = { ...answer, plan: repaired, putBack };
+  if (putBack.length < answer.putBack.length) log.say("put_back_ignored", "The refine asked to put back a concept you had not dropped. The app ignored that.");
+  const fixed: RefineAnswer = { ...answer, plan: repaired, putBack, ...(repaired.improves === undefined ? {} : { improves: repaired.improves }) };
   return refineProblems(fixed, input, log).length === 0 ? { answer: fixed, repairs: log.repairs(repaired) } : null;
 }
 
@@ -312,10 +332,10 @@ export async function runRefine(deps: RefineDeps, input: RefineInput): Promise<P
   const common = { job: "course_planner" as const, system: systemChange(imported, input.newPages.length > 0), prompt: refinePrompt(input) };
   const description = "Give the refined plan: all its sections in teaching order, the forward links, what you did, and the keys of any dropped concept the learner asks back.";
   const result = imported
-    ? await runModelCall(deps.call, { ...common, shape: defineShape({ name: "give_refined_plan", description, schema: refinedImportedSchema, extraChecks: check }), tools: [...sourceTools({ store: deps.sources, subject: input.subject.code, db: deps.call.db, reader: "planner", pagesOnly: true }), ...readNoteTools(deps)] })
+    ? await runModelCall(deps.call, { ...common, shape: defineShape({ name: "give_refined_plan", description, schema: input.soFar === undefined ? refinedImportedSchema : laterImportedSchema, extraChecks: check }), tools: [...sourceTools({ store: deps.sources, subject: input.subject.code, db: deps.call.db, reader: "planner", pagesOnly: true }), ...readNoteTools(deps)] })
     : await runModelCall(deps.call, {
         ...common,
-        shape: defineShape({ name: "give_refined_plan", description, schema: refinedTaughtSchema, extraChecks: check }),
+        shape: defineShape({ name: "give_refined_plan", description, schema: input.soFar === undefined ? refinedTaughtSchema : laterTaughtSchema, extraChecks: check }),
         webSearch: true,
         tools: [...sourceTools({ store: deps.sources, subject: input.subject.code, db: deps.call.db, reader: "planner", ...(deps.page === undefined ? {} : { page: deps.page }) }), ...readNoteTools(deps)],
       });
@@ -327,7 +347,6 @@ export async function runRefine(deps: RefineDeps, input: RefineInput): Promise<P
 export interface TaughtMoreInput {
   learner: LearnerContext;
   subject: LearnerSubject;
-  goals: PromptGoal[];
   index: LibraryIndexEntry[];
   /** The courses' chapters and sections, with their notes (`libraryLayout`); empty or absent while no course has a plan. */
   layout?: string;
@@ -345,12 +364,14 @@ function systemAdd(newFiles: boolean): string {
 
 How you work:
 1. Read the learner's request with care. If they gave new files, read each in full with search_sources and read_source: they are the learner's own material, so use their passages for every concept they cover, and use the web only for what they leave out. Files the request calls gap files are the exception: the request says how to use them.
-2. Plan only the new concepts the request or the files call for. You may use WebSearch and save_page, as the first planner did, to find and save the pages a new concept's note is written from. Every new concept names saved passages.
+2. Plan only the new concepts the request or the files call for. You may use WebSearch and save_page, as the first planner did, to find and save the pages a new concept's note is written from. Every new concept names saved passages, a suggestion from a gap file too.
 3. Give the result by calling the output tool.
 
 ${ADD_RULES}
 
 ${PLACING_RULE}
+
+${GOALS_RULE}
 
 ${CONCEPT_RULES}
 
@@ -378,10 +399,11 @@ export async function runTaughtMore(deps: RefineDeps, input: TaughtMoreInput): P
     ...libraryChecks(input.index, input.subject.code),
     sources: deps.sources,
     size: { min: 0, max: input.maxConcepts },
+    ...gapChecks([...input.newPages, ...input.otherPages], input.text),
     taken: new Map(input.soFar.concepts.map((c) => [c.key, c.title])),
   };
   let tries = 0;
-  const planOf = (out: z.infer<typeof taughtMoreSchema>): CoursePlan => importedPlanOf({ ...out, forwardLinks: [], additions: [] });
+  const planOf = (out: z.infer<typeof taughtMoreSchema>): CoursePlan => importedPlanOf({ ...out, forwardLinks: [], additions: out.additions ?? [] });
   const result = await runModelCall(deps.call, {
     job: "course_planner",
     system: systemAdd(input.newPages.length > 0),

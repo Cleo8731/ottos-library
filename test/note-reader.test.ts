@@ -29,7 +29,7 @@ test("a sentence a source backs is set apart from the writer's own, and its supe
   });
   assert.match(html, /<span class="own">Intro by the writer\. <\/span><span class="claim" data-claim="c1">A <span class="cite-keep">fact\.<sup/);
   assert.match(html, /<span class="own"> More of the writer&#x27;s words\. <\/span>/);
-  assert.match(html, /<sup class="claim-ref tone-source"><button[^>]*title="Docs"[^>]*>2<\/button><\/sup>/);
+  assert.match(html, /<sup class="claim-ref tone-source"><button[^>]*aria-label="Source 2: Docs"[^>]*>2<\/button><\/sup>/);
   assert.match(html, /<span class="claim" data-claim="c2">Another <span class="cite-keep">fact\.<sup[^>]*><button[^>]*>1<\/button><\/sup><\/span><\/span>/);
   assert.doesNotMatch(html, /\uE000|\uE001|\uE002/, "no fence is left in the text");
 });
@@ -71,10 +71,11 @@ test("a claim's number is held on one line with the last word of its sentence", 
 });
 
 test("a figure's line is drawn as the figure in a note with sourced sentences too, and in one without", (t) => {
-  const body = "A fact.⟦c1⟧ The writer's words.\n\n![a ring of servers](figure:f1)\n\nMore words. Another fact.⟦c2⟧\n\n![what waits](figure:f2)";
+  const body = "A fact.⟦c1⟧ The writer's words.\n\n![a ring of servers](figure:f1)\n\nMore words. Another fact.⟦c2⟧\n\n![what waits](figure:f2)\n\n![what is being drawn](figure:f3)";
   const figures = [
     { id: "f1", shows: "a ring of servers", state: "drawn", svg: "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='50pt' viewBox='0 0 100 50'></svg>" },
     { id: "f2", shows: "what waits", state: "waiting" },
+    { id: "f3", shows: "what is being drawn", state: "drawing" },
   ];
   const marks = [mark("c1", "(web: Docs)", "source", "web-01"), mark("c2", "(web: Docs)", "source", "web-01")];
   // A drawn figure reads the look's colours from the page; this page has none, so the figure keeps its own.
@@ -88,7 +89,8 @@ test("a figure's line is drawn as the figure in a note with sourced sentences to
   for (const html of [render({ body, marks, sourceNumbers: new Map([["web-01", 1]]), figures, noteId: "sd-03" }), render({ body: body.replace(/⟦c\d⟧/g, ""), figures, noteId: "sd-03" })]) {
     assert.match(html, /<figure class="note-figure"[^>]*><img[^>]*alt="a ring of servers"/, "the drawn figure is there");
     assert.match(html, /<button[^>]*class="note-figure-ask"[^>]*title="Draw again"/, "with its button to have it drawn again");
-    assert.match(html, /This figure is not drawn yet\./, "the waiting figure says so");
+    assert.equal(html.match(/This figure is not drawn yet\./g)?.length, 1, "the waiting figure says so");
+    assert.match(html, /<p class="note-figure-line" role="status"><span class="spinner" aria-hidden="true"><\/span>Drawing this figure…<\/p>/, "and so does the one whose drawing has begun");
     assert.doesNotMatch(html, /<span class="own"><\/span>/, "no empty run stands where a figure goes");
   }
 });
@@ -98,11 +100,14 @@ test("a note with no claims is plain ink, with no runs", () => {
   assert.doesNotMatch(html, /class="own"|class="claim/);
 });
 
-test("the active source mark identifies a dialog, and the dialog has a way out even when no evidence was returned", async () => {
-  const html = render({ body: "A fact.⟦c1⟧", marks: [mark("c1", "(web: Primer)", "source", "web-01")], activeClaim: "c1" });
-  assert.match(html, /data-claim-id="c1"[^>]*aria-pressed="true"[^>]*aria-haspopup="dialog"/);
+/** What an open panel is given by its mark (evidence-mark.ts). */
+const ANCHOR = { panelId: "panel", mark: { current: null }, takeFocus: false, onClose() {}, onPointerEnter() {}, onPointerLeave() {} };
+
+test("a source's mark says whether its panel is open, and the panel has a way out even when no evidence was returned", async () => {
+  const html = render({ body: "A fact.⟦c1⟧", marks: [mark("c1", "(web: Primer)", "source", "web-01")] });
+  assert.match(html, /<sup class="claim-ref tone-source"><button[^>]*aria-expanded="false"/);
   const { ClaimPanel } = await r.load<typeof import("../src/renderer/library/ClaimPanel.tsx")>("src/renderer/library/ClaimPanel.tsx");
-  const missing = r.html(createElement(ClaimPanel, { detail: null, mark: { current: null }, onClose() {}, numberOf: () => undefined, openerOf: () => undefined, known: new Set<string>(), onOpenNote() {} }));
+  const missing = r.html(createElement(ClaimPanel, { detail: null, anchor: ANCHOR, numberOf: () => undefined, openerOf: () => undefined, known: new Set<string>(), onOpenNote() {} }));
   assert.match(missing, /popover="manual".*role="dialog".*>Close<.*could not be opened/);
 });
 
@@ -126,8 +131,7 @@ const openPanel = async (detail: Record<string, unknown>, more: Record<string, u
   const html = r.html(
     createElement(ClaimPanel, {
       detail: { id: "c1", mark: "(a mark)", basisMark: "(a mark)", disputed: false, sentence: "The pressed sentence.", ...detail },
-      mark: { current: null },
-      onClose: () => undefined,
+      anchor: ANCHOR,
       numberOf: () => 2,
       openerOf: () => undefined,
       known: new Set(["bf-02"]),
@@ -175,11 +179,13 @@ test("a sentence with no source says in words what it rests on, and shows the wo
 
 test("a sentence in doubt says so first, and tells its own dispute from one it rests on", async () => {
   const basis = { kind: "reasoned", from: [{ id: "c2", sentence: "An earlier fact." }] };
+  // In the head, over the name: the body opens scrolled to the quoted words.
   const own = await openPanel({ mark: "(disputed)", disputed: true, basis });
-  assert.match(own.body, /<b>Disputed\.<\/b> Trustworthy sources disagree about this, so the app does not teach or test it\..*An earlier fact/);
+  assert.match(own.head, /<b>Disputed\.<\/b> Trustworthy sources disagree about this, so the app does not teach or test it\..*Follows from other statements/);
+  assert.match(own.body, /An earlier fact/);
   const rests = await openPanel({ mark: "(disputed)", disputed: false, basis });
-  assert.match(rests.body, /<b>Disputed\.<\/b> This rests on a statement that trustworthy sources disagree about/);
-  assert.doesNotMatch((await openPanel({ basis })).body, /Disputed/);
+  assert.match(rests.head, /<b>Disputed\.<\/b> This rests on a statement that trustworthy sources disagree about/);
+  assert.doesNotMatch((await openPanel({ basis })).html, /Disputed/);
 });
 
 test("a redraw of the page keeps every link and number of the note, so the keyboard keeps its place", async (t) => {
@@ -205,7 +211,7 @@ test("a redraw of the page keeps every link and number of the note, so the keybo
           body: "A link to [another note](cd-02) and a fact.⟦c1⟧",
           known: new Set(["cd-02"]),
           onOpenNote: () => undefined,
-          onClaim: () => undefined,
+          evidence: { read: () => Promise.resolve(null), panel: () => null },
           marks: [mark("c1", "(web: Docs)", "source", "web-01")],
           sourceNumbers: new Map([["web-01", 1]]),
         }),

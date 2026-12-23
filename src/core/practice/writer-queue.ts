@@ -199,7 +199,7 @@ export class PracticeWriter {
       if (!outcome.ok) return { ok: false, message: outcome.message };
       item = waitingItem(db, entryId);
     }
-    if (item === null) return { ok: false, message: "The item could not be found after it was written." };
+    if (item === null) return { ok: false, message: "The problem could not be found after it was written." };
     setItemState(db, item.id, "served", null, this.clock);
     this.o.onChange?.();
     return { ok: true, item: waitingItem(db, entryId) ?? item };

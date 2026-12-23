@@ -29,6 +29,9 @@ export const PROVIDER_LABEL: Record<ProviderName, string> = { claude: "Claude", 
 /** The tool that reaches each of the two providers the app does not carry itself, as its maker names it. */
 export const TOOL_LABEL: Record<ToolProvider, string> = { codex: "Codex", gemini: "Antigravity" };
 
+/** The page of its maker where each tool is found and installed. */
+export const TOOL_SITE: Record<ToolProvider, string> = { codex: "https://developers.openai.com/codex/cli", gemini: "https://antigravity.google/" };
+
 /** The command that signs each tool in, typed in a terminal. */
 export const TOOL_SIGN_IN: Record<ToolProvider, string> = { codex: "codex login", gemini: "agy login" };
 
@@ -176,7 +179,7 @@ export interface AdvancedOptions {
   lessonsAhead: number;
   /** The same in courses learned in class (0 by default): their class teaches them, so their lessons are written only when asked. */
   classLessonsAhead: number;
-  /** Adds the number beside each goal level, subject priority and skip notice (RD-56). "Why" always shows the numbers. */
+  /** Adds the number beside each level of preparation, course priority and skip notice (RD-56). "Why" always shows the numbers. */
   showRetentionTargets: boolean;
   /** Whether a section's Practice ladders are planned in the background as the user studies (on by default). Off, only when asked. */
   autoLadders: boolean;

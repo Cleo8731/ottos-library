@@ -118,3 +118,17 @@ export function courseSections(db: StudyDb, subject: string, rows = conceptPlace
   }
   return sections;
 }
+
+/**
+ * The part of a course that can be practised: its sections with only their skills (the concepts learned to Apply), and beside them the
+ * concepts it only explains. A section with no skill is left out.
+ */
+export function skillSections(db: StudyDb, subject: string): { sections: CourseSection[]; explained: { key: string; title: string }[] } {
+  const rows = conceptPlaces(db, subject);
+  const skills = new Set(rows.filter((c) => c.depth === "Apply").map((c) => c.key));
+  const all = courseSections(db, subject, rows);
+  return {
+    sections: all.map((s) => ({ ...s, concepts: s.concepts.filter((c) => skills.has(c.key)) })).filter((s) => s.concepts.length > 0),
+    explained: all.flatMap((s) => s.concepts.filter((c) => !skills.has(c.key))),
+  };
+}

@@ -157,6 +157,8 @@ export interface Behaviour {
   writerReads?: (noteId: string) => string[];
   /** The answer to the call that trims an older note after a split: the note id, how many times it was called, and the prompt. */
   trim?: (noteId: string, n: number, prompt: string) => Record<string, unknown> | "limit" | "error" | undefined;
+  /** The answer to the call that adds to a written note from extra reading: the note id, how many times it was called, and the prompt. */
+  improve?: (noteId: string, n: number, prompt: string) => Record<string, unknown> | "limit" | "error" | Promise<Record<string, unknown>>;
   /** The Codex a job set to Codex runs on; none by default, so a test never reaches the real one. */
   codex?: CodexBackend;
 }
@@ -254,6 +256,18 @@ export async function fixture(behaviour: Behaviour = {}, options: Partial<Librar
       if (reply.isError) await ctx.callTool(answer);
       return [resultOk({ "claude-opus-5-5": { inputTokens: 100, outputTokens: 50, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } })];
     }
+    if (tool.endsWith("give_additions")) {
+      const noteId = /Add to the note (\w+-\d+)/.exec(ctx.prompt)?.[1] ?? "??";
+      calls.push(`improve:${noteId}`);
+      if (behaviour.improve === undefined) throw new Error("the test gave no answer for an addition");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const answer = await behaviour.improve(noteId, bump(`improve:${noteId}`), ctx.prompt);
+        if (answer === "limit") return limit();
+        if (answer === "error") return [resultError("something odd")];
+        if (!(await ctx.callTool(answer)).isError) break;
+      }
+      return [resultOk({ "claude-opus-5-5": { inputTokens: 100, outputTokens: 50, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } })];
+    }
     if (tool.endsWith("give_note")) {
       const noteId = /Write the note (\w+-\d+)/.exec(ctx.prompt)?.[1] ?? "??";
       calls.push(`write:${noteId}`);
@@ -318,7 +332,7 @@ export function firstRun(f: Fixture, modes: Record<string, CourseKind> = { cd: "
   completeFirstRun(
     f.study.db,
     {
-      aboutMe: "I know Python.",
+      background: { known: "I know Python.", style: "", toward: "" },
       goals: [
         { name: "Get ready for interviews", dueDate: "2026-12-24" },
         { name: "Understand how large systems are built", dueDate: "" },

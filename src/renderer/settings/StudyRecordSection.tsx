@@ -1,14 +1,15 @@
 // Settings > Study record: save the whole study record (the database, the notes with their history, the sources) as one zip
-// file, and replace this computer's record with one from such a zip. This is how the record moves to another computer; each
+// file, replace this computer's record with one from such a zip, and put a backup back (Backups.tsx). This is how the record moves to another computer; each
 // computer keeps its own. Import asks first, in this tab, and the app restarts when the record is replaced.
 // Reset (the user, 2026-12-06) empties the record after a backup, so the app starts again at its welcome screen. Its window asks the
 // user to type "Otto's Library" first, so one stray click can never delete a record.
 import { useEffect, useRef, useState } from "react";
-import { formatFileSize, importConfirmText, isResetConfirmation, RESET_CONFIRMATION_PHRASE, type ImportOffer } from "../../shared/study-record.ts";
+import { formatFileSize, importConfirmText, isResetConfirmation, RESET_CONFIRMATION_PHRASE, type BackupLine, type ImportOffer } from "../../shared/study-record.ts";
 import { HelpTip } from "../HelpTip.tsx";
 import { forgetLasting, lasting, useLasting, useUntilSeen, whenLeft } from "../lasting.ts";
 import { SettingsWindow } from "../SettingsWindow.tsx";
 import { useWork } from "../WorkButton.tsx";
+import { BackupsView, useBackups, type RestoreState } from "./Backups.tsx";
 
 export type ExportState =
   | { kind: "idle" }
@@ -49,6 +50,14 @@ interface ViewProps {
   onOpenReset: () => void;
   onCloseReset: () => void;
   onReset: () => void;
+  /** The backups, the newest first; null while they are being read. */
+  backups: readonly BackupLine[] | null;
+  /** Why the backups could not be read. */
+  backupsProblem: string | null;
+  restoring: RestoreState;
+  onAskRestore: (name: string) => void;
+  onCancelRestore: () => void;
+  onRestore: (name: string) => void;
 }
 
 /** The window that asks for "Otto's Library" before the record is deleted. */
@@ -60,10 +69,10 @@ function ResetWindow({ state, onClose, onReset }: { state: ResetState; onClose: 
     <SettingsWindow title="Reset the study record" size="small" onClose={working ? null : onClose}>
       <div className="record-reset">
         <p className="record-reset-warning">
-          <strong>This deletes your whole study record:</strong> every course and its plan, every note and source, every lesson and goal, and all your Review and Practice history. The app
+          <strong>This deletes your whole study record:</strong> every course and its plan, every note and source, every lesson and practice schedule, and all your Review and Practice history. The app
           then restarts at its welcome screen, as on a new computer.
         </p>
-        <p>A backup of the record is taken first and kept in the backups folder. To keep a copy you can open again, close this and use Save as zip first.</p>
+        <p>A backup of the record is taken first, and Backups on this tab can restore it. To keep a copy for good, close this and use Save as zip first.</p>
         <p className="record-reset-kept">
           The settings kept in the record go back to their defaults: each job&apos;s model and effort, the Advanced switches and the usage stop. This computer&apos;s own settings stay, such as
           the Deepgram key and the look.
@@ -102,7 +111,7 @@ function ResetWindow({ state, onClose, onReset }: { state: ResetState; onClose: 
 }
 
 /** The tab's content for a given state; the section below holds the state and calls the bridge. */
-export function StudyRecordView({ folder, exporting, importing, onExport, onShowExport, onChooseImport, onReplace, onCancelImport, resetting, onOpenReset, onCloseReset, onReset }: ViewProps) {
+export function StudyRecordView({ folder, exporting, importing, onExport, onShowExport, onChooseImport, onReplace, onCancelImport, resetting, onOpenReset, onCloseReset, onReset, backups, backupsProblem, restoring, onAskRestore, onCancelRestore, onRestore }: ViewProps) {
   const chooser = useRef<HTMLButtonElement>(null);
   const cancelImport = (): void => {
     onCancelImport();
@@ -111,6 +120,9 @@ export function StudyRecordView({ folder, exporting, importing, onExport, onShow
   const resetBusy = resetting.kind !== "idle";
   const importBusy = importing.kind === "choosing" || importing.kind === "confirm" || importing.kind === "replacing" ||
     importing.kind === "restarting" || (importing.kind === "failed" && importing.restarting) || resetBusy;
+  const restoreBusy = restoring.kind !== "idle" && (restoring.kind !== "failed" || restoring.restarting);
+  /** One piece of work on the record at a time: while one asks or runs, no other can begin. */
+  const busy = exporting.kind === "working" || importBusy || restoreBusy;
   return (
     <>
       <p className="settings-record-folder">
@@ -125,7 +137,7 @@ export function StudyRecordView({ folder, exporting, importing, onExport, onShow
         />
       </h2>
       <div className="settings-key-buttons">
-        <button type="button" className="primary" disabled={exporting.kind === "working" || importBusy} onClick={onExport}>
+        <button type="button" className="primary" disabled={busy} onClick={onExport}>
           {exporting.kind === "working" ? "Saving…" : "Save as zip…"}
         </button>
       </div>
@@ -147,7 +159,7 @@ export function StudyRecordView({ folder, exporting, importing, onExport, onShow
         <HelpTip label="About: replacing the study record" tip="It takes a zip that Save as zip made. Nothing changes until you press Replace." />
       </h2>
       <div className="settings-key-buttons">
-        <button ref={chooser} type="button" className="quiet" disabled={exporting.kind === "working" || importBusy} onClick={onChooseImport}>
+        <button ref={chooser} type="button" className="quiet" disabled={busy} onClick={onChooseImport}>
           {importing.kind === "choosing" ? "Checking…" : "Choose a zip…"}
         </button>
       </div>
@@ -182,29 +194,45 @@ export function StudyRecordView({ folder, exporting, importing, onExport, onShow
       <h2 className="settings-heading">Reset the study record</h2>
       <p className="settings-lead">Delete the whole record and start again from the welcome screen. A backup is taken first.</p>
       <div className="settings-key-buttons">
-        <button type="button" className="quiet danger-quiet" disabled={exporting.kind === "working" || importBusy} onClick={onOpenReset}>
+        <button type="button" className="quiet danger-quiet" disabled={busy} onClick={onOpenReset}>
           Reset the study record…
         </button>
       </div>
       {resetBusy && <ResetWindow state={resetting} onClose={onCloseReset} onReset={onReset} />}
+
+      <BackupsView
+        backups={backups}
+        problem={backupsProblem}
+        restoring={restoring}
+        busy={exporting.kind === "working" || importBusy}
+        onAsk={onAskRestore}
+        onCancel={onCancelRestore}
+        onRestore={onRestore}
+      />
     </>
   );
 }
 
-/** The names the three pieces of work are kept under. */
+/** The names the four pieces of work are kept under. */
 const EXPORT = "study-record/export";
 const IMPORT = "study-record/import";
 const RESET = "study-record/reset";
+const RESTORE = "study-record/restore";
 const IDLE = { kind: "idle" } as const;
 
 export function StudyRecordSection() {
   const [folder, setFolder] = useState<string | null>(null);
   const work = useWork("settings/record");
-  // Saving, opening and resetting go on when Settings is closed, so the app keeps how each stands (lasting.ts). What a save ended with
-  // is kept until this tab has shown it; the reset's question ends with the tab.
+  // Saving, opening, resetting and restoring go on when Settings is closed, so the app keeps how each stands (lasting.ts). What a save
+  // or a restore ended with is kept until this tab has shown it; the reset's and the restore's question end with the tab.
   const [exporting, setExporting] = useUntilSeen<ExportState>(EXPORT, IDLE, (s) => s.kind === "working");
   const [importing, setImporting] = useLasting<ImportState>(IMPORT, IDLE);
   const [resetting, setResetting] = useUntilSeen<ResetState>(RESET, IDLE, (s) => s.kind === "resetting" || s.kind === "restarting");
+  const [restore, setRestore] = useUntilSeen<RestoreState>(RESTORE, IDLE, (s) => s.kind === "restoring" || s.kind === "restarting");
+  // A restore that failed may have left a new backup, so the list is read again each time a restore moves on.
+  const { backups, problem: backupsProblem } = useBackups(restore.kind);
+  // The question goes when its backup has left the list (an old one, deleted by the rule of what is kept).
+  const restoring = restore.kind === "asking" && backups?.every((b) => b.name !== restore.name) === true ? IDLE : restore;
   useEffect(() => {
     void window.otto.getStudyRecordInfo().then((info) => setFolder(info.folder));
     // A file chosen earlier and never confirmed is not kept when the tab is left; one still being checked, or being put in, goes on.
@@ -246,6 +274,12 @@ export function StudyRecordSection() {
     setResetting(result.state === "restarting" ? { kind: "restarting" } : { kind: "failed", reason: result.reason, restarting: result.restarting });
   }
 
+  async function putBack(name: string): Promise<void> {
+    setRestore({ kind: "restoring", name });
+    const result = await window.otto.restoreStudyRecordBackup(name);
+    setRestore(result.state === "restarting" ? { kind: "restarting", name } : { kind: "failed", name, reason: result.reason, restarting: result.restarting });
+  }
+
   return (
     <StudyRecordView
       folder={folder}
@@ -263,6 +297,12 @@ export function StudyRecordSection() {
       onOpenReset={() => setResetting({ kind: "asking" })}
       onCloseReset={() => setResetting({ kind: "idle" })}
       onReset={() => void reset()}
+      backups={backups}
+      backupsProblem={backupsProblem}
+      restoring={restoring}
+      onAskRestore={(name) => setRestore({ kind: "asking", name })}
+      onCancelRestore={() => setRestore({ kind: "idle" })}
+      onRestore={(name) => void work.run(() => putBack(name))}
     />
   );
 }

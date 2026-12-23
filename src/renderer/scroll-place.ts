@@ -34,6 +34,11 @@ interface Options {
   anchors?: string | undefined;
   /** Where the box starts when no place is kept for it: an unfinished lesson's first passage not yet read. */
   start?: (() => ScrollPos | null) | undefined;
+  /**
+   * Where the thing whose place is kept begins in the box, when other things stand over it: a tab under its page's title and banners.
+   * Its place is counted from there, and its top is wherever the box shows it whole.
+   */
+  from?: (() => number) | undefined;
 }
 
 /**
@@ -69,10 +74,10 @@ function lineOf(box: HTMLElement): number {
 
 /**
  * Where the box is scrolled to now. The block is the innermost one the box's top line crosses, or, in a gap between blocks, the
- * nearest one below the line.
+ * nearest one below the line. `from` is where the thing whose place this is begins in the box.
  */
-export function readPlace(box: HTMLElement, anchors: string | undefined): ScrollPos {
-  const top = box.scrollTop;
+export function readPlace(box: HTMLElement, anchors: string | undefined, from = 0): ScrollPos {
+  const top = box.scrollTop - from;
   if (top <= 0) return { top: 0 };
   if (anchors === undefined) return { top };
   const line = lineOf(box);
@@ -90,7 +95,7 @@ export function readPlace(box: HTMLElement, anchors: string | undefined): Scroll
 }
 
 /** Scrolls the box to a place: its block back where it stood under the line, or its pixels when the block is not there. */
-export function putPlace(box: HTMLElement, pos: ScrollPos, anchors: string | undefined): void {
+export function putPlace(box: HTMLElement, pos: ScrollPos, anchors: string | undefined, from = 0): void {
   if (pos.anchor !== undefined && anchors !== undefined) {
     const block = namedBlocks(box, anchors).find((b) => b.name === pos.anchor);
     if (block !== undefined) {
@@ -99,7 +104,8 @@ export function putPlace(box: HTMLElement, pos: ScrollPos, anchors: string | und
       return;
     }
   }
-  box.scrollTop = Math.max(0, pos.top);
+  // At its top, the thing is left where it is while what stands over it is in view.
+  box.scrollTop = pos.top > 0 ? from + pos.top : Math.min(box.scrollTop, from);
 }
 
 /**
@@ -110,6 +116,8 @@ export function useScrollPlace(box: RefObject<HTMLElement | null>, name: string 
   const { keep, anchors } = options;
   const start = useRef(options.start);
   start.current = options.start;
+  const from = useRef(options.from);
+  from.current = options.from;
   /** The scroll position the hook last set, so the scroll event that follows is not taken for the user's. */
   const setTo = useRef<number | null>(null);
   /** Ends the hold on a place that was put back, while one runs. */
@@ -124,7 +132,7 @@ export function useScrollPlace(box: RefObject<HTMLElement | null>, name: string 
     const kept = keep === undefined ? undefined : lasting<ScrollPos | undefined>(keep, undefined);
     const pos = (inMain && isReturn() ? scrollOf(name) : undefined) ?? kept ?? start.current?.() ?? { top: 0 };
     const put = (): void => {
-      putPlace(el, pos, anchors);
+      putPlace(el, pos, anchors, from.current?.());
       setTo.current = el.scrollTop;
     };
     put();
@@ -162,7 +170,7 @@ export function useScrollPlace(box: RefObject<HTMLElement | null>, name: string 
       if (setTo.current !== null && Math.abs(el.scrollTop - setTo.current) < 1) return;
       setTo.current = null;
       endHold.current?.();
-      const pos = readPlace(el, anchors);
+      const pos = readPlace(el, anchors, from.current?.());
       if (inMain) keepScroll(name, pos);
       if (keep !== undefined) setLasting<ScrollPos | undefined>(keep, pos, undefined);
     };

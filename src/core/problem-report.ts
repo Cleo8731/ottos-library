@@ -44,7 +44,6 @@ const PLACE_OF: Record<string, string> = {
   docker: "Checking code",
   tool: "Checking code",
   figure: "Figures",
-  goal: "Goals",
   lesson: "Learn",
   librarian: "Library",
   library: "Library",

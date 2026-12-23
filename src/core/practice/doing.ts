@@ -41,7 +41,7 @@ export interface DoingOptions extends DoingDeps {
 }
 
 const failed = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
-const gone = "That item is not there any more.";
+const gone = "That problem is not there any more.";
 /** The verdict of an answer that does not match the key. */
 const KEY_MISS = "Not yet: the answer does not match the key";
 /** The verdicts of a final answer the judge decided (fair judging, the user, 2026-12-18). */
@@ -283,7 +283,7 @@ export class PracticeDoing {
     const ctx = this.open(itemId);
     if (ctx === null) return failed(gone);
     const c = ctx.item.content;
-    if (!hasTests(c) || c.code === null) return failed("This item has no tests to run.");
+    if (!hasTests(c) || c.code === null) return failed("This problem has no tests to run.");
     const code = ctx.work?.code ?? "";
     if (code.trim() === "") return failed("Write your code first.");
     const out = await runItemTests(this.codeDeps(), checkingHolders(this.o.db, ctx.entry), c.code, code, "examples");
@@ -392,7 +392,7 @@ export class PracticeDoing {
   async report(itemId: number): Promise<ReportResult> {
     const ctx = this.open(itemId);
     if (ctx === null) return { ...failed(gone), saved: false };
-    if (ctx.item.content.workspace !== "outside_site") return { ...failed("This item is answered in the app, not reported back."), saved: false };
+    if (ctx.item.content.workspace !== "outside_site") return { ...failed("This problem is answered in the app, not reported back."), saved: false };
     const w = ctx.work;
     if (w === null || w.outcome === null) return { ...failed("Say how it went first."), saved: false };
     // The work and the report are saved before any call, so the judge can run later after an outage (PD-33).
@@ -412,9 +412,9 @@ export class PracticeDoing {
     const ctx = this.open(itemId);
     if (ctx === null) return { ...failed(gone), saved: false };
     const c = ctx.item.content;
-    if (c.workspace === "outside_site") return { ...failed("This item is reported back from its site."), saved: false };
+    if (c.workspace === "outside_site") return { ...failed("This problem is reported back from its site."), saved: false };
     const w = ctx.work;
-    if (w?.revealedAt != null) return { ...failed("You have seen the reference, so a verdict cannot be given on this item. Finish your ticks."), saved: false };
+    if (w?.revealedAt != null) return { ...failed("You have seen the reference, so a verdict cannot be given on this problem. Finish your ticks."), saved: false };
     const typed = (w?.code ?? "").trim() !== "";
     const photos = isWritten(c.workspace) && (w?.images.length ?? 0) > 0;
     if (asksFinalAnswer(c)) {
@@ -440,7 +440,7 @@ export class PracticeDoing {
   reveal(itemId: number): RevealResult {
     const ctx = this.open(itemId);
     if (ctx === null) return failed(gone);
-    if (!offersTicks(ctx.item)) return failed("This item is checked by a verdict, not by your own ticks.");
+    if (!offersTicks(ctx.item)) return failed("This problem is checked by a verdict, not by your own ticks.");
     const w = ctx.work;
     if (w !== null && ((w.code ?? "").trim() !== "" || w.finalAnswer.trim() !== "" || w.images.length > 0)) return failed("You added work, so Submit it for a verdict that counts. Take it off to check your work against the reference yourself.");
     if (w?.revealedAt == null) patchWork(this.o.db, itemId, { revealedAt: timestamp(this.clock()), ticks: [] }, this.o.clock);

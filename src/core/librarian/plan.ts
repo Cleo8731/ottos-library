@@ -93,7 +93,7 @@ const conceptSchemaFor = (sourceHint: string, passagesRule: string) =>
     kind: z.enum(["idea", "pattern"]).describe('"pattern" for a repeatable problem-solving or design pattern that has a key insight; "idea" for everything else.'),
     keyInsight: prose.optional().describe("For a pattern: the key insight, the one thing that makes the pattern work, in two sentences at most."),
     depth: z.enum(DEPTHS).describe("The suggested depth: Recognize (say what it is and tell it from look-alikes), Understand (explain how and why), Apply (use it on unseen problems). Reference only for what is only looked up."),
-    depthReason: prose.min(8).describe("Why this depth, in one sentence, from the goal and what the learner already knows."),
+    depthReason: prose.min(8).describe("Why this depth, in one sentence: what the learner wants to do with the idea, from their goals and what they already know."),
     prerequisites: z.array(z.string()).describe("Concepts to study before this one: plan keys, or ids of notes the Library already has. Only what the learner could not learn this one without."),
     kindOf: z.string().nullable().describe("The parent idea this is a kind of (a plan key or an existing note id), or null."),
     existingNote: z.string().nullable().describe("The id of a note the Library already has for this same concept (nothing will be written), or null. Name it for a reused note too: the note is then part of this course, with its own depth and reason."),
@@ -153,7 +153,7 @@ export const studiedBeforeField = prose
   .nullable()
   .optional()
   .describe(
-    'Give this for every section. Whether the learner has studied this section before, judged from their own words (what they say about themselves, and the names and descriptions of their goals): one sentence to them, as "you", saying why you think so ("Your goal says the final tests only Part 4, so you studied Parts 1 to 3 for the earlier exams."), or null when nothing they said shows it.',
+    'Give this for every section. Whether the learner has studied this section before, judged from their own words (what they want from this course, and what they say about themselves): one sentence to them, as "you", saying why you think so ("You say the final tests only Part 4, so you studied Parts 1 to 3 for the earlier exams."), or null when nothing they said shows it.',
   );
 
 /**
@@ -171,8 +171,39 @@ export const chapterField = prose
 /** One section of a planner's answer; `concept` is the kind of concept it holds. */
 const sectionSchema = <C extends z.ZodType>(concept: C) => z.object({ title: prose.min(2), chapter: chapterField, concepts: z.array(concept).min(1), studiedBefore: studiedBeforeField });
 
+/**
+ * A concept the user ticks if they want it (a recommended addition): one the pages need but never teach, written from the web, or one
+ * that only their extra reading teaches, written from there.
+ */
+const additionSchema = conceptSchema.omit({ existingNote: true, needs: true, splitFrom: true }).extend({
+  passages: conceptSchema.shape.passages.optional().describe("Only for an idea that a gap file teaches: where it does. Left out for an idea that none of the learner's files teach."),
+  reason: prose
+    .min(10)
+    .describe('One sentence to the user, in plain words, saying why their course needs it ("Your pages use the quadratic formula in every example but never explain it.") or what it would add ("Your textbook proves why this always ends, which your lectures leave out."). Address them as "you"; never write "the learner".'),
+});
+
+/** The same list for a course planned from the web: such a planner fills every gap itself, so only extra reading brings suggestions. */
+const suggestionsField = z
+  .array(additionSchema)
+  .optional()
+  .describe("Only when the request lists gap files: the ideas that only they teach, as suggestions the learner may tick. When you refine a plan that has suggestions, give the ones that still stand too.");
+
+/** What new extra reading adds to the notes the course has. Only a plan for later material has it: a first plan gives the passages to its concepts. */
+export const improvesField = z
+  .array(
+    z.object({
+      concept: z.string().describe("The key of a concept the course has, exactly as the request lists it."),
+      passages: z.array(passageSchema("The id of a gap file, for example yours-02.")).min(1).describe("Where the gap file has it."),
+      adds: prose
+        .min(10)
+        .describe('One sentence to the learner, in plain words: what the passage has that the note does not ("It proves why the loop always ends, which your note only states."). Address them as "you"; never write "the learner" or "the user".'),
+    }),
+  )
+  .optional()
+  .describe("Only when the request lists gap files: the ideas the course has whose notes a gap file makes better, each once. Empty when there are none.");
+
 export const planSchema = z.object({
-  summary: prose.min(20).describe("What the course covers and how many concepts it has, in plain words to the learner."),
+  summary: prose.min(20).describe("What the course covers, how many concepts it has, and how you read the learner's goals, in plain words to the learner."),
   references: z.array(z.object({ title: prose.min(2), url: z.string().min(8) })).min(1).describe("The tables of contents and syllabi you used as references."),
   sections: z
     .array(sectionSchema(conceptSchema))
@@ -182,6 +213,7 @@ export const planSchema = z.object({
     .array(z.object({ earlier: z.string(), later: z.string(), detail: prose.min(8) }))
     .describe('Each place where an earlier concept should deliberately set up a detail a later one needs: the earlier concept\'s key, the later concept\'s key, and the exact detail, example or notation. Empty if none.'),
   // Only when the learner gave this subject files of their own.
+  additions: suggestionsField,
   padding: ownFileSifting.padding,
   unsure: ownFileSifting.unsure,
   files: plannedFilesField,
@@ -195,13 +227,6 @@ const pageConceptSchema = conceptSchemaFor(
   "Where in the user's pages this concept is taught: at least one passage, so the writer can write it from the pages first. For a reused note, where the pages teach the idea, when they do. Required unless existingNote or splitFrom is set.",
 );
 
-/** A concept the pages need but never teach (a recommended addition): written from the web if the user ticks it. */
-const additionSchema = conceptSchema.omit({ passages: true, existingNote: true, needs: true, splitFrom: true }).extend({
-  reason: prose
-    .min(10)
-    .describe('One sentence to the user, in plain words, saying why their course needs it ("Your pages use the quadratic formula in every example but never explain it."). Address them as "you"; never write "the learner".'),
-});
-
 const pageSections = (min: number) =>
   z
     .array(sectionSchema(pageConceptSchema))
@@ -213,12 +238,12 @@ const pageSifting = siftingSchemas("The id of one of the user's pages that the p
 const additionsField = z
   .array(additionSchema)
   .describe(
-    "Recommended additions: whole concepts the pages assume or clearly need but never teach (a missing prerequisite, for example). Only major gaps; a term or a detail that the pages use without explaining is not an addition. Usually none or a few. Empty if none.",
+    "Recommended additions: whole concepts the pages assume or clearly need but never teach (a missing prerequisite, for example), and suggestions from gap files, when the request lists any. Of what the pages need: only major gaps; a term or a detail that the pages use without explaining is not an addition. Empty if none.",
   );
 
 /** The plan of an imported course: the concepts the pages teach, the recommended additions, and any forward links. */
 export const importedPlanSchema = z.object({
-  summary: prose.min(20).describe("What the user's pages teach and how many concepts that makes, in plain words to the user."),
+  summary: prose.min(20).describe("What the user's pages teach, how many concepts that makes, and how you read the user's goals, in plain words to the user."),
   sections: pageSections(1),
   forwardLinks: planSchema.shape.forwardLinks,
   additions: additionsField,
@@ -231,6 +256,7 @@ export const moreConceptsSchema = z.object({
   summary: prose.min(10).describe("What the new pages bring that the course does not have yet, in plain words to the user; or that they bring nothing new."),
   sections: pageSections(0),
   additions: additionsField,
+  improves: improvesField,
   ...pageSifting,
 });
 
@@ -240,31 +266,42 @@ export const taughtMoreSchema = z.object({
   sections: z
     .array(sectionSchema(conceptSchema))
     .describe("The new concepts, in sections in teaching order. Empty when the input brings nothing new."),
+  additions: suggestionsField,
+  improves: improvesField,
   padding: ownFileSifting.padding,
   unsure: ownFileSifting.unsure,
 });
+
+/** A recommended addition as a planner gives it. */
+type SuggestedConcept = Omit<PlanAddition, "passages" | "existingNote" | "needs" | "splitFrom"> & { passages?: PlanAddition["passages"] | undefined };
+
+/** The additions of a planner's answer as the plan keeps them: such a concept is always a new note. */
+export const additionsOf = (additions: readonly SuggestedConcept[]): PlanAddition[] =>
+  additions.map((a) => ({ ...a, passages: a.passages ?? [], existingNote: null, needs: null, splitFrom: null }));
 
 interface ImportedOutput {
   summary: string;
   sections: CoursePlan["sections"];
   forwardLinks?: CoursePlan["forwardLinks"];
-  additions: Omit<PlanAddition, "passages" | "existingNote" | "needs" | "splitFrom">[];
+  additions: SuggestedConcept[];
   padding?: CoursePlan["padding"];
   unsure?: CoursePlan["unsure"];
   files?: CoursePlan["files"];
+  improves?: CoursePlan["improves"];
 }
 
-/** The stored plan from an imported planner's answer: no web references, and additions with no passages. */
+/** The stored plan from an imported planner's answer: no web references. */
 export function importedPlanOf(out: ImportedOutput): CoursePlan {
   return {
     summary: out.summary,
     references: [],
     sections: out.sections,
     forwardLinks: out.forwardLinks ?? [],
-    additions: out.additions.map((a) => ({ ...a, passages: [], existingNote: null, needs: null, splitFrom: null })),
+    additions: additionsOf(out.additions),
     padding: out.padding ?? [],
     unsure: out.unsure ?? [],
     ...(out.files === undefined ? {} : { files: out.files }),
+    ...(out.improves === undefined ? {} : { improves: out.improves }),
   };
 }
 
@@ -306,9 +343,17 @@ export interface PlanCheckContext {
   size: { min: number; max: number };
   /** An imported course: the ids of the user's pages; every concept's passages must name these and no other source. Absent for a planned course. */
   pages?: ReadonlySet<string>;
+  /** The ids of the user's files that are extra reading (gap-material.ts): only these may be a recommended addition's passages. */
+  gaps?: ReadonlySet<string>;
+  /** The user's own words asked for something, which may be what a gap file has: then an idea that only gap files teach may be a concept of the plan. */
+  gapsMayAdd?: boolean;
   /** Concepts the subject already has, plan key to title: not planned again, but a prerequisite may name them. */
   taken?: ReadonlyMap<string, string>;
 }
+
+/** Whether only extra reading teaches a new concept, so it is a suggestion for the user and not a concept of the plan. */
+export const onlyFromGaps = (c: PlanConcept, ctx: Pick<PlanCheckContext, "gaps" | "gapsMayAdd">): boolean =>
+  ctx.gapsMayAdd !== true && c.existingNote === null && (c.splitFrom ?? null) === null && c.passages.length > 0 && c.passages.every((p) => ctx.gaps?.has(p.source) === true);
 
 /** Every concept of a plan in teaching order. */
 export function conceptsOf(plan: Pick<CoursePlan, "sections">): PlanConcept[] {
@@ -561,7 +606,12 @@ export function planProblems(plan: CoursePlan, ctx: PlanCheckContext, lenient = 
     }
   });
   for (const a of additions) {
-    if (a.existingNote !== null || a.passages.length > 0) problems.push(`The recommended addition "${a.key}" must have no existing note and no passages.`);
+    if (a.existingNote !== null) problems.push(`The recommended addition "${a.key}" must have no existing note.`);
+    const taught = a.passages.find((p) => ctx.pages?.has(p.source) !== false && p.source.startsWith("yours-") && ctx.gaps?.has(p.source) !== true);
+    if (taught !== undefined) problems.push(`The recommended addition "${a.key}" names a passage of "${taught.source}", which is not a gap file: what the learner's other files teach is a concept of the course. Put it among the concepts, or leave that passage out.`);
+  }
+  for (const c of concepts) {
+    if (onlyFromGaps(c, ctx)) problems.push(`Concept "${c.key}" names passages of gap files only. An idea that only extra reading teaches is a suggestion: give it under "additions", with those passages and a reason, or name where the course material teaches it.`);
   }
 
   for (const c of everything) {
@@ -588,6 +638,7 @@ export function planProblems(plan: CoursePlan, ctx: PlanCheckContext, lenient = 
   }
 
   problems.push(...siftingProblems(plan, ctx, new Set(concepts.map((c) => c.key))));
+  problems.push(...improvesProblems(plan, ctx));
 
   for (const id of ctx.existing.keys()) if (!NOTE_ID_PATTERN.test(id)) problems.push(`The Library note id "${id}" is malformed.`);
   return problems;
@@ -611,10 +662,32 @@ function siftingProblems(plan: CoursePlan, ctx: PlanCheckContext, conceptKeys: R
   return problems;
 }
 
+/** What is wrong with what the plan adds to the course's own notes: each names a concept the course has, once, and passages of extra reading. */
+function improvesProblems(plan: CoursePlan, ctx: PlanCheckContext): string[] {
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const i of plan.improves ?? []) {
+    if (ctx.taken?.has(i.concept) !== true) problems.push(`"improves" names "${i.concept}", which is not a concept the course has. Name one by its key from the request's list; a concept you plan now takes the passage among its own.`);
+    if (seen.has(i.concept)) problems.push(`"improves" names "${i.concept}" twice. Name each concept once, with all its passages.`);
+    seen.add(i.concept);
+    for (const p of i.passages) {
+      if (ctx.gaps?.has(p.source) !== true) problems.push(`"improves" gives "${i.concept}" a passage of "${p.source}", which is not a gap file. Only extra reading adds to a note the course has; what other material teaches beyond a note is a concept of its own.`);
+    }
+  }
+  return problems;
+}
+
 /** The plan without the passages whose source was never saved. */
 export function withoutLostPassages(plan: CoursePlan, sources: SourceStore): CoursePlan {
   const saved = (p: { source: string }): boolean => sources.text(p.source) !== null;
-  return { ...plan, sections: plan.sections.map((s) => ({ ...s, concepts: s.concepts.map((c) => ({ ...c, passages: c.passages.filter(saved) })) })) };
+  const kept = <C extends PlanConcept>(c: C): C => ({ ...c, passages: c.passages.filter(saved) });
+  return { ...plan, sections: plan.sections.map((s) => ({ ...s, concepts: s.concepts.map(kept) })), ...(plan.additions === undefined ? {} : { additions: plan.additions.map(kept) }) };
+}
+
+/** The stored plan from the answer of a planner that plans a course from the web. */
+export function taughtPlanOf(out: z.infer<typeof planSchema>): CoursePlan {
+  const { additions, ...plan } = out;
+  return { ...plan, ...(additions === undefined ? {} : { additions: additionsOf(additions) }) } as CoursePlan;
 }
 
 /** The planner's output shape, with the checks for one subject's call (made new for each call). */
@@ -625,7 +698,7 @@ export function planShape(ctx: PlanCheckContext) {
     description: "Give the finished course plan: its sections in teaching order, each concept with its depth, prerequisites and passages, and the forward links.",
     schema: planSchema,
     // The first try is held to every rule; the rewrite after it is lenient about passages.
-    extraChecks: (plan) => planProblems(plan as CoursePlan, ctx, ++tries > 1),
+    extraChecks: (plan) => planProblems(taughtPlanOf(plan), ctx, ++tries > 1),
   });
 }
 

@@ -1,4 +1,4 @@
-// The question before something is removed for good: a goal, a schedule, a checking container, an idea of a course. It stands in the place
+// The question before something is removed for good: a schedule, a checking container, an idea of a course. It stands in the place
 // of the button that was pressed. Keep comes first and has the keyboard, so a second press in the same place never removes the thing, and
 // Escape keeps it too. Keeping it gives the keyboard back to the Remove button.
 import { useRef, useState, type ReactNode, type RefObject } from "react";

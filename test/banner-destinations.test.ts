@@ -37,9 +37,9 @@ test("a destination waits for its own page, scrolls and marks once, then loses t
 });
 
 test("a named row supersedes an earlier request for the same page", () => {
-  pointAt("goals", "goal", "2");
-  pointAt("goals", "goal", "7");
-  assert.deepEqual(destinationOf("goals"), { kind: "goal", id: "7" });
+  pointAt("practice", "schedule", "2");
+  pointAt("practice", "schedule", "7");
+  assert.deepEqual(destinationOf("practice"), { kind: "schedule", id: "7" });
 });
 
 test("only the checking tools page confirms a group of library requests", async () => {
@@ -91,7 +91,7 @@ test("Materials groups failed intakes separately from problem reads and leaves p
     problems: 0, read: { state: "failed", reason: "Stopped" }, practiceRow: id, unread: false, copyOf: null, replacedBy: null, sorting: false, removable: true, takenAt: "2026-01-01",
   });
   const html = (intakes: MaterialIntake[], files: MaterialFile[]) => {
-    const view: MaterialsView = { subject: "xy", name: "Navigation", intakes, files, taking: [], pages: [], sites: [], sorting: false, sortProblem: null, solutionAsks: [] };
+    const view: MaterialsView = { subject: "xy", name: "Navigation", intakes, files, taking: [], pages: [], sites: [], sorting: false, sortProblem: null, additions: [], solutionAsks: [] };
     return renderer.html(createElement(MaterialsContent, { subject: "xy", view }));
   };
   const single = html([intake(1, false)], [file(1)]);

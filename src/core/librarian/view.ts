@@ -35,6 +35,7 @@ import { timetableNeeds } from "../timetable/view.ts";
 import { ownPageIds } from "../sources/own-pages.ts";
 import { countProposal, proposal } from "./at-yes.ts";
 import { conceptsOf, withDepthChoice } from "./plan.ts";
+import { toldRepairs } from "./repair-kinds.ts";
 import { dependenciesOf, NOTES_AHEAD, pendingNotes, waitingFor } from "./ahead.ts";
 import { courseNumbers, WRITE_CONCURRENCY } from "./at-once.ts";
 import { courseSections } from "./sections.ts";
@@ -87,12 +88,8 @@ function planPartView(
   // A prerequisite is a concept of this plan, or (for pages added later) one the course already has.
   const titles = new Map([...course, ...[...all, ...additions].map((c): [string, string] => [c.key, c.title])]);
   const dropped = new Set(edits.dropped);
-  // Saved plans keep their repair lines as text. Leave out name comparisons without rewriting the saved plan.
-  const problems = (repairs?.problems ?? []).filter((line) =>
-    !line.endsWith(" in your Library. It remains a new concept.") &&
-    !line.endsWith(" have a matching title or main term. If they are different ideas, give each a distinct title and main term."),
-  );
-  const fixed = new Set(problems.length > 0 ? repairs?.fixed : []);
+  const told = toldRepairs(repairs, (key) => titles.get(key));
+  const fixed = new Set(told.fixed);
   const withEditsOf = <C extends PlanConcept>(c: C): C => withDepthChoice(c, edits);
   return {
     atYes,
@@ -142,7 +139,7 @@ function planPartView(
       fixed: fixed.has(a.key),
     })),
     refined: marks === null ? null : { summary: marks.summary, dropped: marks.dropped },
-    repairs: problems.length > 0 ? problems : null,
+    repairs: told.problems.length > 0 ? told.problems : null,
     unsure: (plan.unsure ?? []).map(
       (u): UnsureView => ({
         key: u.key,
@@ -156,7 +153,7 @@ function planPartView(
   };
 }
 
-/** The nearest goal with a date ahead that is ticked for the course; a goal whose day is today leaves no day to study in. */
+/** The nearest day ahead that the user prepares for with the course; one that is today leaves no day to study in. */
 function nearestGoalDate(goals: readonly GoalSetting[], subject: string, today: string): GoalDate | null {
   const dated = goals.filter((g) => !g.done && g.dueDate !== null && g.dueDate > today && g.subjects.includes(subject));
   const nearest = dated.sort((a, b) => (a.dueDate as string).localeCompare(b.dueDate as string))[0];
@@ -195,6 +192,7 @@ function moreView(db: StudyDb, more: MoreRow, sources: Sources | undefined, unwr
     summary: more.plan?.summary ?? null,
     references: [],
     pages: more.pages.map((id) => sources?.record(id)?.short ?? id),
+    files: more.pages,
     text: more.text,
     ...part,
     refine,
@@ -216,11 +214,14 @@ function blockedBy(part: PlanPart, plan: PlanRow | null, more: MoreRow | null, o
   if (plan === null) return "This course has no plan yet.";
   if (part === "more") {
     if (more === null || more.status !== "ready") return "No new concepts are waiting to be confirmed.";
+  } else if (plan.status === "files") {
+    return "The course is not planned yet.";
   } else if (plan.status === "queued" || plan.status === "planning") {
     return "The course is still being planned. Refining works once the plan is ready.";
   } else if (plan.status === "failed") {
     return "The course plan did not work out. Plan it again first.";
   } else if (plan.status === "approved" && more !== null) {
+    if (more.status === "files") return "Your new files are not planned yet. Look at them first.";
     if (more.status === "queued" || more.status === "planning") return "The app is still planning the new concepts from your earlier input. Refining works once they are ready.";
     if (more.status === "ready") return "Your new concepts are waiting to be confirmed. Refine them there, or confirm them first.";
   }
@@ -300,7 +301,7 @@ export type SortingNow = Parameters<typeof materialNeeds>[3];
 export function coursesView(db: StudyDb, store?: SourceStore, notes?: NoteStore, sorting?: SortingNow): CoursesView {
   const plans = planRows(db);
   const sources = plans.length === 0 ? undefined : store?.index();
-  const subjectRows = db.prepare("SELECT code, name, mode, in_class FROM subjects ORDER BY position").all() as { code: string; name: string; mode: SubjectMode; in_class: number }[];
+  const subjectRows = db.prepare("SELECT code, name, mode, in_class, purpose FROM subjects ORDER BY position").all() as { code: string; name: string; mode: SubjectMode; in_class: number; purpose: string }[];
   const info = new Map(subjectRows.map((s, order) => [s.code, { ...s, order }]));
   const all = conceptRows(db);
   const pending = pendingNotes(all);
@@ -325,7 +326,9 @@ export function coursesView(db: StudyDb, store?: SourceStore, notes?: NoteStore,
     const part = planPartView(db, plan, "course", sources, unwritten, inClass);
     const queue = plan.status === "approved" ? queueView(rows, forward, pending, writers, sharedFailures) : [];
     const unstarted = queue.filter((r) => !started.has(r.noteId)).map(writingStatus);
-    const more = openMore(db, plan.subject);
+    const open = openMore(db, plan.subject);
+    // New files that were all taken out again leave nothing to look at.
+    const more = open?.status === "files" && sources !== undefined && !open.pages.some((id) => sources.record(id)?.subjects.includes(plan.subject)) ? null : open;
     const materials = materialRows(db, plan.subject);
     const files = availableFiles(db, sources, plan.subject, materials);
     return {
@@ -334,6 +337,7 @@ export function coursesView(db: StudyDb, store?: SourceStore, notes?: NoteStore,
       order: info.get(plan.subject)?.order ?? subjectRows.length,
       mode: info.get(plan.subject)?.mode ?? "taught",
       inClass,
+      purpose: info.get(plan.subject)?.purpose ?? "",
       stage: stageOf(plan, queue),
       note: plan.status === "queued" && plan.note === null ? plannerWaitNote(db) : plan.note,
       summary: plan.plan?.summary ?? null,

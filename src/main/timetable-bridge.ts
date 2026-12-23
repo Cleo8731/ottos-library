@@ -8,10 +8,11 @@ import type { PlanUsage } from "../core/calls/plan-usage.ts";
 import type { StudyDb } from "../core/db.ts";
 import type { SourceStore } from "../core/sources/store.ts";
 import { studyDayOf } from "../core/study-day.ts";
-import { Timetables } from "../core/timetable/timetables.ts";
+import { Timetables, type TimetablesOptions } from "../core/timetable/timetables.ts";
 import { timetableView } from "../core/timetable/view.ts";
 import { LIBRARIAN_CHANNELS } from "../shared/librarian-api.ts";
 import { PRACTICE_LIST_CHANNELS } from "../shared/practice-lists.ts";
+import { PRACTICE_SCHEDULE_CHANNELS } from "../shared/practice-schedule.ts";
 import { SUBJECT_CODE } from "../shared/subject-codes.ts";
 import { TIMETABLE_CHANNELS as CH, type ExamAnswer, type TimetableResult, type TimetableRowInput, type TimetableView } from "../shared/timetable.ts";
 
@@ -37,17 +38,20 @@ function answerOf(v: unknown): ExamAnswer | null {
 /** How often the bridge looks whether the study day has turned while the app stayed open. */
 const DAY_CHECK_MS = 10 * 60_000;
 
-/** `onConceptsStarted` gets the notes a class's pace started, for Review and Practice. */
-export function registerTimetableBridge(db: StudyDb, sources: SourceStore, usage: PlanUsage | undefined, onConceptsStarted: (noteIds: string[]) => void): Timetables {
+/** `onConceptsStarted` gets the notes a class's pace started, for Review and Practice. `makeSchedule` makes an exam's practice schedule. */
+export function registerTimetableBridge(db: StudyDb, sources: SourceStore, usage: PlanUsage | undefined, onConceptsStarted: (noteIds: string[]) => void, makeSchedule: NonNullable<TimetablesOptions["makeSchedule"]>): Timetables {
   const timetableChanged = notifier(CH.timetableChanged);
   const coursesChanged = notifier(LIBRARIAN_CHANNELS.coursesChanged);
   const practiceChanged = notifier(PRACTICE_LIST_CHANNELS.practiceChanged);
+  // An exam's new day is its schedule's new day too.
+  const schedulesChanged = notifier(PRACTICE_SCHEDULE_CHANNELS.practiceSchedulesChanged);
   const changed = (): void => {
     timetableChanged();
     coursesChanged();
     practiceChanged();
+    schedulesChanged();
   };
-  const timetables = new Timetables({ db, sources, ...(usage === undefined ? {} : { usage }), onChange: changed, onConceptsStarted });
+  const timetables = new Timetables({ db, sources, ...(usage === undefined ? {} : { usage }), onChange: changed, onConceptsStarted, makeSchedule });
   // A class's pace moves with the days: when the study day turns while the app is open, the notes of the topics covered since start.
   let day = studyDayOf(new Date());
   setInterval(() => {

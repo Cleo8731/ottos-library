@@ -1,0 +1,38 @@
+/* Background: three boxes under each other, each with its name over it. A box starts a few lines tall and grows with what is written. */
+
+.background-boxes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+}
+
+/* The page's buttons stand clear of the last box. */
+.background-boxes:has(+ .apply-bar) {
+  margin-bottom: var(--s5);
+}
+
+.background-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.background-box label {
+  font: var(--sub-heading);
+}
+
+.background-box textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(3lh + 22px);
+  padding: 10px 14px;
+  field-sizing: content;
+  resize: vertical;
+}
+
+.background-box .problem {
+  margin: 0;
+  color: var(--bad);
+  font-size: var(--fs-2);
+  font-weight: 600;
+}

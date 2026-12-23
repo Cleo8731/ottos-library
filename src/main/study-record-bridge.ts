@@ -1,10 +1,12 @@
-// The study record's side of the bridge: saving the whole study record as a zip, replacing it from one, and resetting it. The file dialogs open
-// here, in the main process, so the window never holds a file's path. The work is in src/core/study-record/.
+// The study record's side of the bridge: saving the whole study record as a zip, replacing it from one, resetting it, and putting a backup
+// back. The file dialogs open here, in the main process, so the window never holds a file's path. The work is in src/core/study-record/.
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { join } from "node:path";
 import { logEvent } from "../core/events.ts";
+import { backupDirPath } from "../core/backup/backup-folder.ts";
 import type { StudyDb } from "../core/db.ts";
 import { StudyRecordTransfer } from "../core/study-record/transfer.ts";
-import { STUDY_RECORD_CHANNELS as CH, type ChooseImportResult, type ExportResult, type ReplaceResult, type ResetResult, type StudyRecordInfo } from "../shared/study-record.ts";
+import { STUDY_RECORD_CHANNELS as CH, type BackupLine, type ChooseImportResult, type ExportResult, type ReplaceResult, type ResetResult, type RestoreResult, type StudyRecordInfo } from "../shared/study-record.ts";
 import { backupNow } from "./backups.ts";
 
 /** How long the window shows its last words ("Restarting...") before the app restarts. */
@@ -13,7 +15,7 @@ const RESTART_AFTER_MS = 1500;
 export interface StudyRecordBridgeOptions {
   studyDir: string;
   /** Closes the database and everything that holds a file of the study folder. */
-  stopEverything(): void;
+  stopEverything(): Promise<void>;
 }
 
 export function registerStudyRecordBridge(db: StudyDb, options: StudyRecordBridgeOptions): void {
@@ -21,9 +23,10 @@ export function registerStudyRecordBridge(db: StudyDb, options: StudyRecordBridg
   const owner = (): BrowserWindow | undefined => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
   const transfer = new StudyRecordTransfer({
     studyDir,
+    backupDir: backupDirPath(),
     appVersion: app.getVersion(),
     chooseSavePath: async (suggestedName) => {
-      const options = { title: "Save the study record", defaultPath: `${app.getPath("documents")}\${suggestedName}`, filters: [{ name: "Zip file", extensions: ["zip"] }] };
+      const options = { title: "Save the study record", defaultPath: join(app.getPath("documents"), suggestedName), filters: [{ name: "Zip file", extensions: ["zip"] }] };
       const win = owner();
       const result = win === undefined ? await dialog.showSaveDialog(options) : await dialog.showSaveDialog(win, options);
       return result.canceled || result.filePath === "" ? null : result.filePath;
@@ -35,7 +38,7 @@ export function registerStudyRecordBridge(db: StudyDb, options: StudyRecordBridg
       return result.canceled ? null : (result.filePaths[0] ?? null);
     },
     showInFolder: (path) => shell.showItemInFolder(path),
-    // The reason is written into the backup's record, so it shows in the backups folder as "before-import" or "before-reset".
+    // The reason is written into the backup's record, so the list of backups can say why it was made.
     backup: (reason) => backupNow(reason),
     stopEverything: options.stopEverything,
     // The window gets the answer first and says the app is restarting. app.exit does not run the quit handlers; the work is
@@ -62,5 +65,7 @@ export function registerStudyRecordBridge(db: StudyDb, options: StudyRecordBridg
   });
   ipcMain.handle(CH.replaceStudyRecord, (): Promise<ReplaceResult> => transfer.replace());
   ipcMain.handle(CH.resetStudyRecord, (): Promise<ResetResult> => transfer.reset());
+  ipcMain.handle(CH.listStudyRecordBackups, (): Promise<BackupLine[]> => transfer.backups());
+  ipcMain.handle(CH.restoreStudyRecordBackup, (_event, name: unknown): Promise<RestoreResult> => transfer.restore(String(name)));
   ipcMain.handle(CH.cancelStudyRecordImport, (): Promise<void> => transfer.cancelImport());
 }

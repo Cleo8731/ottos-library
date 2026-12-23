@@ -104,7 +104,7 @@ test("every conversation page has one head: where the user is, one title that na
     mode: "practice",
     activity: "Find what went wrong",
     title: "Sliding window",
-    footer: createElement("p", { className: "way-out" }, "Leave it for now"),
+    footer: createElement("p", { className: "way-out" }, "End conversation"),
   });
   assert.doesNotMatch(practice, /class="back|Back to the lists/, "Practice's conversation has no way back of its own either");
   assert.match(practice, /<span class="task-activity">Find what went wrong<\/span>/);
@@ -236,12 +236,12 @@ test("a stopped call tells why and that the conversation is saved, with Try agai
   assert.match(stopped, /Claude is signed out\./);
   assert.match(stopped, /Your conversation is saved\./);
   assert.match(stopped, />Try again<\/button>/);
-  assert.match(stopped, />Leave it for now<\/button>/);
-  const practice = { mode: "practice", footer: createElement("button", null, "Leave it for now") };
+  assert.match(stopped, />End conversation<\/button>/);
+  const practice = { mode: "practice", footer: createElement("button", null, "End conversation") };
   const stoppedPractice = screen(conversation({ now: { state: "stopped", notice: "The connection stopped." } }), false, practice);
-  assert.equal(stoppedPractice.match(/Leave it for now/g)?.length, 1);
-  assert.match(screen(conversation(), false, practice), /Leave it for now/);
-  assert.match(stopped, /the conversation ends here, and the answers you marked unclear come back at your next review/);
+  assert.equal(stoppedPractice.match(/End conversation/g)?.length, 1);
+  assert.match(screen(conversation(), false, practice), /End conversation/);
+  assert.match(stopped, /If you end it, the answers you marked unclear come back at your next review/);
   assert.match(stopped, /<p class="turn-said">I don&#x27;t know<\/p>/);
   const paused = screen(conversation({ now: { state: "paused" }, turns: [turn({ reply: { kind: "choice", optionId: "o2" } })] }));
   assert.match(paused, /Your conversation is saved/);
@@ -298,11 +298,11 @@ test("Writing your re-teach, and Write my re-teach with the reason it stopped", 
   assert.match(write, /Your conversation is finished/);
   assert.match(write, /Claude could not be reached\./);
   assert.match(write, />Write my re-teach<\/button>/);
-  assert.match(write, />Leave it for now<\/button>/);
-  assert.ok(write.indexOf(">Leave it for now<") < write.indexOf(">Write my re-teach<"));
+  assert.match(write, />Skip the re-teach<\/button>/, "the conversation is over already, so the button does not offer to end it");
+  assert.ok(write.indexOf(">Skip the re-teach<") < write.indexOf(">Write my re-teach<"));
   assert.match(write, /answers you marked unclear come back at your next review/);
   assert.match(reteach({ state: "write", notice: null }), />Write my re-teach<\/button>/);
-  assert.doesNotMatch(reteach({ state: "write", notice: null }), /Leave it for now/, "nothing has stopped, so there is nothing to leave");
+  assert.doesNotMatch(reteach({ state: "write", notice: null }), /Skip the re-teach/, "nothing has stopped, so there is nothing to skip");
 });
 
 test("a re-teach opens at the unit the user stopped on, drawn as a lesson, and stops at its practice question until it is answered", () => {
@@ -360,7 +360,7 @@ test("a finished re-teach leaves the result, remaining quiz and extras on the fi
 });
 
 test("Home has a single action for the actual place in a conversation or a re-teach", () => {
-  const card = (over: Parameters<typeof active>[0]) => r.html(createElement(ReviewCardView, { review: home({ active: active(over) }), onOpenGoals: none }));
+  const card = (over: Parameters<typeof active>[0]) => r.html(createElement(ReviewCardView, { review: home({ active: active(over) }) }));
   const talking = card({ step: "conversation", state: "stopped", problem: "The connection stopped." });
   assert.match(talking, /Your conversation is saved\..*Resume conversation.*The connection stopped\./);
   assert.doesNotMatch(talking, /home-notice waiting|>Continue</);

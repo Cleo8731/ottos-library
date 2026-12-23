@@ -207,6 +207,10 @@ test("retention keeps the last 2 days, one per day for 30 days, one per month af
     records.filter((r) => keep.has(r.name)).map((r) => r.name).sort(),
     ["day5-evening", "fail-1", "fail-2", "fail-3", "oct-late", "recent-1", "recent-2", "recent-3", "sep-only"].sort(),
   );
+  // A backup made before a restore is kept with no end, beside its day's or its month's newest.
+  const before = (name: string, when: Date): BackupRecord => ({ ...rec(name, when), reason: "before-restore" });
+  const restored = [rec("day5-evening", at(2026, 11, 19, 20)), before("day5-restore", at(2026, 11, 19, 8)), rec("sep-only", at(2026, 9, 28, 9)), before("sep-restore", at(2026, 9, 2, 9)), rec("now", hoursAgo(1))];
+  assert.equal(selectBackupsToKeep(restored, now).size, 5);
   // The newest good backup is always kept, however old.
   const onlyOld = [rec("old-b", at(2025, 3, 2, 9)), rec("old-a", at(2025, 3, 1, 9))];
   assert.deepEqual([...selectBackupsToKeep(onlyOld, now)], ["old-b"]);
@@ -225,11 +229,30 @@ test("the daily check backs up only when the newest good backup is over 24 hours
     const due = await service.runDailyCheck();
     assert.equal(due?.reason, "daily");
 
-    // Two requests at once (the start-up backup and a session ending) each get their own backup.
-    const [one, two] = await Promise.all([service.backupNow("start"), service.backupNow("session-ended")]);
-    assert.ok(one.ok && two.ok);
-    assert.notEqual(one.name, two.name);
+    // Requests at once (the start-up backup, a session ending, a restore) each get their own backup, with their own reason; two with
+    // one reason that wait together share one.
+    const [one, two, three, four] = await Promise.all(["start", "session-ended", "before-restore", "session-ended"].map((r) => service.backupNow(r)));
+    assert.deepEqual([one, two, three].map((r) => [r?.ok, r?.reason]), [[true, "start"], [true, "session-ended"], [true, "before-restore"]]);
+    assert.equal(new Set([one, two, three].map((r) => r?.name)).size, 3);
+    assert.equal(four?.name, two?.name);
     assert.equal((await service.getStatus()).state, "ok");
+  } finally {
+    db.close();
+    s.remove();
+  }
+});
+
+test("stopping the service waits for the backup that runs, and begins none of those that wait", async () => {
+  const s = setup();
+  const db = openStudyDb({ [STUDY_DIR_ENV]: s.studyDir });
+  try {
+    const service = createBackupService({ studyDir: s.studyDir, backupDir: s.backupDir });
+    const running = service.backupNow("start");
+    const waiting = service.backupNow("session-ended");
+    await service.stop();
+    assert.deepEqual((await listBackups(s.backupDir)).map((r) => r.reason), ["start"]);
+    assert.ok((await running).ok);
+    assert.equal((await waiting).ok, false);
   } finally {
     db.close();
     s.remove();

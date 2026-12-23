@@ -6,7 +6,7 @@
 }
 
 /* Amber: worth knowing, with nothing for the user to do, unlike the red banners beside it. */
-.goal-banner.backup-failed {
+.banner.backup-failed {
   border-color: var(--warn-edge);
   background: var(--warn-wash);
 }

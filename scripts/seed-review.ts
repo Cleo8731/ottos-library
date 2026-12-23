@@ -32,7 +32,7 @@ const today = studyDayOf(new Date());
 
 if (!firstRunDone(db)) {
   completeFirstRun(db, {
-    aboutMe: "A sample learner for screenshots.",
+    background: { known: "A sample learner for screenshots.", style: "", toward: "" },
     goals: [
       { name: "Get ready for interviews", dueDate: addDays(today, 40), subjects: ["cd", "sd"] },
       { name: "Understand how databases work", dueDate: "", subjects: ["sd"] },

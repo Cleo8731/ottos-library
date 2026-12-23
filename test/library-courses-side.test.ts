@@ -91,7 +91,7 @@ test("the list has one line for each course: its name, its count of written note
   assert.match(lines[3]![0]!, /data-loose/);
   assert.equal(lines[3]![1], "Notes in no course(1)");
   // What waits is said on the course's own page, not in the list.
-  assert.doesNotMatch(html, /goal-banner/);
+  assert.doesNotMatch(html, /banner/);
 });
 
 test("a course's page has its name and count, what is still to write, a banner for each thing that waits, and its sections", () => {
@@ -104,7 +104,7 @@ test("a course's page has its name and count, what is still to write, a banner f
   assert.match(html, />Try again<\/button><button [^>]*>See why<\/button>/);
   // An ask first, then what went wrong, then an offer, which is a plain box.
   assert.deepEqual(
-    [...html.matchAll(/<section class="goal-banner course-banner([^"]*)" aria-label="([^"]*)"/g)].map((m) => [m[2], m[1]!.trim()]),
+    [...html.matchAll(/<section class="banner course-banner([^"]*)" aria-label="([^"]*)"/g)].map((m) => [m[2], m[1]!.trim()]),
     [
       ["Please confirm the checking tools", ""],
       ["1 note could not be written", "is-trouble"],
@@ -132,7 +132,7 @@ test("a course's page has its name and count, what is still to write, a banner f
 test("a course whose plan waits to be confirmed shows its ask alone", () => {
   const html = draw({ kind: "course", code: "sd" });
   assert.match(html, /<span class="name">System design<\/span><\/h2>/);
-  assert.deepEqual([...html.matchAll(/<section class="goal-banner course-banner[^"]*" aria-label="([^"]*)"/g)].map((m) => m[1]), ["Please confirm the course plan"]);
+  assert.deepEqual([...html.matchAll(/<section class="banner course-banner[^"]*" aria-label="([^"]*)"/g)].map((m) => m[1]), ["Please confirm the course plan"]);
   assert.doesNotMatch(html, /class="tree lib-tree"|lib-working|lib-count/);
 });
 

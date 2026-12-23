@@ -396,6 +396,8 @@ export interface SubjectPracticeView {
   sections: SectionLaddersView[];
   /** The refine area's state: "refining" while the planner works on a refine. */
   refining: boolean;
+  /** The user's words of the refine that failed last, for the box they were typed in; null when none did. */
+  refineFailed: string | null;
   /** The course's files that hold problems (their uses say so, on the course's Materials), with the problems read from each (PD-14). */
   files: PracticeFileView[];
 }

@@ -5,10 +5,10 @@ import { forgetLasting, lasting, setLasting, useUntilSeen } from "./lasting.ts";
 
 export type BannerTarget =
   | "proposal" | "plan-failure" | "refine" | "tools" | "libraries" | "skills" | "practice" | "notes"
-  | "copy" | "solution" | "sort" | "intake" | "read" | "files" | "source"
+  | "copy" | "solution" | "sort" | "intake" | "read" | "files" | "source" | "additions"
   | "timetable" | "exam" | "date" | "timetable-failure"
   | "checking" | "models" | "questions"
-  | "goal" | "schedule" | "schedule-failure" | "wont-fit" | "today" | "prerequisite" | "note" | "minutes";
+  | "schedule" | "schedule-failure" | "wont-fit" | "today" | "prerequisite" | "note" | "minutes";
 
 interface Destination {
   kind: BannerTarget;

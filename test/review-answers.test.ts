@@ -93,7 +93,7 @@ test("a question shown holds its minutes whether it is answered or not; a skip m
 
 // ---- Migration 16 -----------------------------------------------------------------------------------
 
-test("a database at migration 15 gets migration 16 with the design's defaults: Medium priority, subjects ranked in their order, every goal serving every subject", () => {
+test("a database at migration 15 gets migration 16 with the design's defaults: Medium priority, subjects ranked in their order; and its goals become what the app has today", () => {
   const dir = tempStudyDir();
   try {
     const path = join(dir.dir, "study.db");
@@ -110,10 +110,11 @@ test("a database at migration 15 gets migration 16 with the design's defaults: M
       [{ code: "lip", priority: "medium", rank: 1 }, { code: "ssd", priority: "medium", rank: 2 }],
     );
     assert.deepEqual(
-      db.prepare("SELECT level, put_first, done_at FROM goals ORDER BY position").all().map((r) => ({ ...r })),
-      [{ level: "strong", put_first: 0, done_at: null }, { level: "strong", put_first: 0, done_at: null }],
-      "a goal's level starts at Strong",
+      db.prepare("SELECT level, done_at IS NULL AS open FROM goals ORDER BY position").all().map((r) => ({ ...r })),
+      [{ level: "strong", open: 1 }, { level: "strong", open: 0 }],
+      "the dated goal is a schedule at Strong; the other only said what is wanted from the courses",
     );
+    assert.deepEqual(db.prepare("SELECT purpose FROM subjects ORDER BY position").all().map((r) => r["purpose"]), ["Pass the interview\nLearn more", "Pass the interview\nLearn more"]);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM goal_subjects").get()?.["n"], 4, "the current goals cover both subjects (2 goals x 2 subjects)");
     assert.deepEqual({ ...db.prepare("SELECT due_day, due_spread, due_basis FROM concept_starts").get() }, { due_day: null, due_spread: null, due_basis: null });
     for (const table of ["study_time", "memory_fit", "concept_targets", "review_answers", "review_plans", "review_question_failures"]) {
@@ -135,7 +136,7 @@ test("a database at migration 15 gets migration 16 with the design's defaults: M
 test("the first run and \"Add a subject\" start a subject at Medium, ranked in order, serving only the goals the user ticked (none here)", () => {
   const s = tempStudy();
   try {
-    completeFirstRun(s.db, { aboutMe: "me", goals: [{ name: "One", dueDate: "" }, { name: "Two", dueDate: "2999-01-01" }], subjects: [{ code: "cd", name: "Coding", mode: "taught" }] });
+    completeFirstRun(s.db, { background: { known: "me", style: "", toward: "" }, goals: [{ name: "One", dueDate: "" }, { name: "Two", dueDate: "2999-01-01" }], subjects: [{ code: "cd", name: "Coding", mode: "taught" }] });
     addLearnerSubject(s.db, { code: "sd", name: "System design", mode: "taught" });
     assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM goal_subjects").get()?.["n"], 0, "no tick, no link");
     assert.deepEqual(

@@ -7,13 +7,14 @@ import { markStudied, studiedMarks, studiedStartRung } from "../src/core/librari
 import { placeEntry } from "../src/core/practice/start.ts";
 import { scheduleProblems, type ScheduleAnswer, type SchedulerEntry } from "../src/core/practice/schedule-call.ts";
 import { capacityOf, fewestMinutes, fitDays, minutesDone, place, studyDaysBefore, topicsOf, unitsOf, wontFitLines, type FitEntry } from "../src/core/practice/schedule-fit.ts";
-import type { ScheduleTopic } from "../src/shared/practice-schedule.ts";
+import type { ScheduleFields, ScheduleTopic } from "../src/shared/practice-schedule.ts";
 import { replayEntry } from "../src/core/practice/replay.ts";
 import { PracticeSchedules } from "../src/core/practice/schedules.ts";
 import { entriesOf, replaceRungs, rungsOf } from "../src/core/practice/store.ts";
 import { addGoal, removeGoal } from "../src/core/review/goals.ts";
 import { readGoals } from "../src/core/review/inputs.ts";
-import { approvePlan, goodSchedule, practiceRig, startConcept, type Behaviour, type PracticeRig } from "./helpers/practice-fixture.ts";
+import { coveredKeysOf, NOTHING_TICKED } from "../src/shared/goal-scope.ts";
+import { approvePlan, coversAnswer, goodSchedule, practiceRig, scheduleFor, startConcept, type Behaviour, type PracticeRig } from "./helpers/practice-fixture.ts";
 
 // ---- Fitting a plan into days ------------------------------------------------------------------------------------------------
 
@@ -219,7 +220,7 @@ async function scheduleRig(behaviour: Behaviour = {}): Promise<ScheduleRig> {
   await approvePlan(rig);
   const changes = { count: 0 };
   const schedules = newSchedules(rig, changes);
-  const goalId = addGoal(rig.f.study.db, { name: "Final exam", description: "Covers searching.", dueDate: DUE, level: "strong", putFirst: false, kind: "exam", subjects: ["cd"] }, () => rig.f.now.value);
+  const goalId = addGoal(rig.f.study.db, { name: "Final exam", description: "Covers searching.", dueDate: DUE, level: "strong", kind: "exam", subjects: ["cd"] }, () => rig.f.now.value);
   return { rig, schedules, goalId, changes };
 }
 
@@ -229,6 +230,7 @@ function newSchedules(rig: PracticeRig, changes = { count: 0 }, random?: () => n
     db: rig.f.study.db,
     clock: () => rig.f.now.value,
     call: { query: rig.model, tempRoot: rig.f.study.dir },
+    sources: rig.f.sources,
     planSection: (subject, section) => rig.planner.planSection(subject, section, "missing"),
     onChange: () => void (changes.count += 1),
     ...(random === undefined ? {} : { random }),
@@ -244,7 +246,7 @@ async function settled(s: ScheduleRig): Promise<void> {
 
 /** Makes the goal's schedule at Good and waits until it is planned. */
 async function planned(s: ScheduleRig): Promise<void> {
-  assert.deepEqual(s.schedules.make(s.goalId, "good"), { ok: true });
+  assert.deepEqual(await scheduleFor(s.schedules, s.rig.f.study.db, s.goalId, "good"), { ok: true });
   await settled(s);
 }
 
@@ -257,9 +259,7 @@ const mine = (s: ScheduleRig) => {
 test("making a schedule plans the goal's missing ladders first, then calls the scheduler, and fits today and each day to the goal", async () => {
   const s = await scheduleRig();
   try {
-    const before = s.schedules.view();
-    assert.deepEqual(before.goalsWithout.map((g) => [g.name, g.dueDate, g.daysLeft]), [["Final exam", DUE, 4]]);
-    assert.deepEqual(s.schedules.make(s.goalId, "good"), { ok: true });
+    assert.deepEqual(await scheduleFor(s.schedules, s.rig.f.study.db, s.goalId, "good"), { ok: true });
     const waiting = mine(s);
     assert.equal(waiting.state, "ladders");
     assert.deepEqual(waiting.entryIds, [], "no plan yet, so no row carries the schedule's bar");
@@ -290,11 +290,10 @@ test("making a schedule plans the goal's missing ladders first, then calls the s
     // Neither skill's concept is started, so the first thing to do is a lesson.
     assert.equal(view.next?.kind, "lesson");
     assert.equal(view.days[0]?.topics[0]?.kind, "lesson");
-    assert.deepEqual(s.schedules.view().goalsWithout, [], "a goal has at most one schedule");
     const prompt = s.rig.model.seen.at(-1)?.prompt ?? "";
-    assert.match(prompt, /Plan the practice for the goal "Final exam" \(Exam\), on 2026-11-28\./);
+    assert.match(prompt, /Plan the practice for "Final exam" \(Exam\)\./);
     assert.match(prompt, /What the learner says about it: Covers searching\./);
-    assert.match(prompt, /Study days left before the goal: 4/);
+    assert.doesNotMatch(prompt, /2026-11|days left/, "the scheduler is not told the day, so it cannot plan less for want of time");
     assert.match(prompt, /lesson first: its concept is not started/);
   } finally {
     s.rig.dispose();
@@ -386,7 +385,7 @@ test("a failed call says why on the schedule, and Plan again plans it", async ()
     assert.match(failed.failure ?? "", /did not work out \(something odd\)/);
     assert.equal(failed.days.length, 0);
     fail = false;
-    assert.deepEqual(s.schedules.planAgain(s.goalId), { ok: true });
+    assert.deepEqual(s.schedules.planNow(s.goalId), { ok: true });
     await settled(s);
     assert.equal(mine(s).state, "ready");
   } finally {
@@ -407,19 +406,13 @@ test("a schedule shows as stale once a ladder of its goal changes", async () => 
   }
 });
 
-test("a schedule is refused for a goal with no date, and a goal has one schedule; one schedule is shown at a time", async () => {
+test("one schedule is shown at a time, and the first plan of a new one brings it onto the lists", async () => {
   const s = await scheduleRig();
   try {
     const db = s.rig.f.study.db;
-    const undated = addGoal(db, { name: "Someday", description: "", dueDate: null, level: "good", putFirst: false, subjects: ["cd"] }, () => s.rig.f.now.value);
-    const refused = s.schedules.make(undated, "good");
-    assert.equal(refused.ok, false);
-    assert.match(refused.ok ? "" : refused.reason, /has no date/);
-    assert.ok(!s.schedules.view().goalsWithout.some((g) => g.id === undated), "an undated goal is not offered");
-    const other = addGoal(db, { name: "Quiz", description: "", dueDate: "2026-11-27", level: "good", putFirst: false, kind: "exam", subjects: ["cd"] }, () => s.rig.f.now.value);
     await planned(s);
-    assert.match(String((s.schedules.make(s.goalId, "good") as { reason?: string }).reason), /already has a schedule/);
-    assert.deepEqual(s.schedules.make(other, "strong"), { ok: true });
+    const other = addGoal(db, { name: "Quiz", description: "", dueDate: "2026-11-27", level: "good", kind: "exam", subjects: ["cd"] }, () => s.rig.f.now.value);
+    assert.deepEqual(await scheduleFor(s.schedules, db, other, "strong"), { ok: true });
     await settled(s);
     assert.equal(s.schedules.view().shownGoalId, other);
     assert.deepEqual(s.schedules.show(s.goalId), { ok: true });
@@ -427,6 +420,194 @@ test("a schedule is refused for a goal with no date, and a goal has one schedule
     assert.deepEqual(s.schedules.view().schedules.filter((x) => x.shown).map((x) => x.goalId), [s.goalId]);
     assert.deepEqual(s.schedules.show(null), { ok: true });
     assert.equal(s.schedules.view().shownGoalId, null);
+    // Planned again, it stays as the user left it.
+    assert.deepEqual(s.schedules.planNow(s.goalId), { ok: true });
+    await settled(s);
+    assert.equal(s.schedules.view().shownGoalId, null);
+  } finally {
+    s.rig.dispose();
+  }
+});
+
+// ---- The first part: what it covers ------------------------------------------------------------------------------------------
+
+const FIELDS: ScheduleFields = { name: "Midterm", kind: "exam", description: "", dueDate: DUE, level: "strong", subjects: ["cd"], sheet: null };
+/** Makes a schedule and waits until its description is read. */
+async function made(s: ScheduleRig, over: Partial<ScheduleFields> = {}): Promise<void> {
+  const result = s.schedules.make({ ...FIELDS, ...over });
+  assert.ok(result.ok, result.ok ? "" : result.reason);
+  s.goalId = result.goalId;
+  await s.schedules.settle();
+}
+/** The skills of the course ticked, by key. */
+const ticked = (s: ScheduleRig): string[] => {
+  const course = mine(s).courses[0]!;
+  return [...coveredKeysOf(course.sections, course.scope)];
+};
+
+test("a schedule is made in two parts: its description is read into ticks, and nothing is planned until the user has looked", async () => {
+  const s = await scheduleRig({
+    covers: () => coversAnswer({ summary: "Your midterm covers the basics.", sections: ["Basics"], onlyExplained: [], notInCourse: ["graph colouring"] }),
+  });
+  try {
+    await made(s, { description: "The basics, and graph colouring." });
+    const look = mine(s);
+    assert.equal(look.state, "look");
+    assert.deepEqual(look.read, { summaries: [{ subject: "cd", text: "Your midterm covers the basics." }], notInCourse: ["graph colouring"], onlyExplained: [], problem: null });
+    assert.equal(look.planBlocked, null);
+    assert.deepEqual(look.courses[0]?.scope.sections, ["Basics"]);
+    const all = look.courses[0]!.sections.flatMap((x) => x.concepts.map((c) => c.key));
+    assert.ok(look.skillCount > 0 && look.skillCount < all.length, "part of the course's skills");
+    assert.ok(!s.rig.calls.includes("schedule") && !s.rig.calls.some((c) => c.startsWith("step2")), "nothing is planned yet");
+    assert.equal(s.schedules.view().shownGoalId, null, "and nothing stands on the lists");
+    const prompt = s.rig.model.seen.find((m) => /Tick what the test covers/.test(m.prompt))?.prompt ?? "";
+    assert.match(prompt, /Midterm: The basics, and graph colouring\./);
+    assert.doesNotMatch(prompt, /2026-11/, "the day does not go to the call that ticks the skills");
+
+    // The user unticks the last one: there is nothing to plan. Then everything.
+    assert.deepEqual(s.schedules.setCovers(s.goalId, "cd", NOTHING_TICKED), { ok: true });
+    assert.equal(mine(s).planBlocked, "Tick at least one skill.");
+    assert.deepEqual(s.schedules.planNow(s.goalId), { ok: false, reason: "Tick at least one skill." });
+    assert.equal(s.schedules.setCovers(s.goalId, "cd", { kind: "part", sections: ["No such section"], ticked: [], unticked: [] }).ok, false);
+    assert.deepEqual(s.schedules.setCovers(s.goalId, "cd", { kind: "part", sections: ["Basics"], ticked: [], unticked: [] }), { ok: true });
+
+    assert.deepEqual(s.schedules.planNow(s.goalId), { ok: true });
+    await settled(s);
+    const ready = mine(s);
+    assert.equal(ready.state, "ready", ready.failure ?? "");
+    assert.deepEqual(s.rig.calls.filter((c) => c.startsWith("step2")), ["step2:Basics"], "only the ticked section's ladders are planned");
+    assert.equal(s.schedules.view().shownGoalId, s.goalId);
+  } finally {
+    s.rig.dispose();
+  }
+});
+
+test("with no words a schedule covers every skill and no call is made; an idea the course only explains is never one", async () => {
+  const s = await scheduleRig();
+  try {
+    s.rig.f.study.db.prepare("UPDATE plan_concepts SET depth = 'Understand' WHERE subject_code = 'cd' AND key = 'hash-map'").run();
+    await made(s);
+    assert.equal(mine(s).state, "look");
+    assert.equal(mine(s).read, null);
+    assert.ok(!s.rig.calls.includes("covers"));
+    assert.ok(ticked(s).length > 0 && !ticked(s).includes("hash-map"));
+    // With words, the reader is told of it apart, so it can say why it is not in the schedule.
+    s.rig.model.seen.length = 0;
+    await made(s, { name: "Second", description: "Hash maps." });
+    assert.match(s.rig.model.seen[0]?.prompt ?? "", /CONCEPTS THE COURSE ONLY EXPLAINS[^\n]*\n- hash-map: /);
+  } finally {
+    s.rig.dispose();
+  }
+});
+
+test("a read that fails ticks everything and says why, and can be tried again", async () => {
+  let fail = true;
+  const s = await scheduleRig({ covers: () => (fail ? "error" : coversAnswer({ sections: ["Basics"] })) });
+  try {
+    await made(s, { description: "The basics." });
+    assert.equal(mine(s).state, "look");
+    assert.match(mine(s).read?.problem ?? "", /Reading what it covers did not work out/);
+    assert.equal(mine(s).courses[0]?.scope.kind, "all");
+    fail = false;
+    assert.deepEqual(s.schedules.readAgain(s.goalId), { ok: true });
+    await s.schedules.settle();
+    assert.equal(mine(s).read?.problem, null);
+    assert.deepEqual(mine(s).courses[0]?.scope.sections, ["Basics"]);
+  } finally {
+    s.rig.dispose();
+  }
+});
+
+test("new words are read again and the old plan stays until the new skills are planned; a new day or level is not", async () => {
+  const s = await scheduleRig();
+  try {
+    await made(s);
+    s.schedules.planNow(s.goalId);
+    await settled(s);
+    assert.equal(mine(s).days.length, 4);
+    assert.deepEqual(s.schedules.change(s.goalId, { ...FIELDS, dueDate: "2026-11-30", level: "good" }), { ok: true });
+    await s.schedules.settle();
+    assert.equal(mine(s).state, "ready");
+    assert.equal(mine(s).days.length, 6);
+    assert.equal(mine(s).level, "good");
+    assert.ok(!s.rig.calls.includes("covers"));
+    assert.equal(s.schedules.change(s.goalId, { ...FIELDS, dueDate: "2026-11-01" }).ok, false, "a day that has passed");
+
+    assert.deepEqual(s.schedules.change(s.goalId, { ...FIELDS, description: "Only the basics." }), { ok: true });
+    await s.schedules.settle();
+    assert.equal(mine(s).state, "look");
+    assert.ok(mine(s).days.length > 0, "the plan made before is still followed");
+    assert.equal(s.rig.calls.filter((c) => c === "schedule").length, 1);
+  } finally {
+    s.rig.dispose();
+  }
+});
+
+test("a schedule whose day has passed is on Home until it gets a new day, which plans its days again with no call", async () => {
+  const s = await scheduleRig();
+  const passed = () => s.schedules.passed().filter((p) => p.goalId === s.goalId).map((p) => p.dueDate);
+  try {
+    await made(s);
+    s.schedules.planNow(s.goalId);
+    await settled(s);
+    assert.deepEqual(passed(), []);
+    s.rig.f.now.value = new Date("2026-11-29T12:00:00Z");
+    assert.deepEqual(passed(), [DUE]);
+    assert.equal(s.schedules.setDay(s.goalId, "2026-11-27").ok, false, "a day that has passed");
+    const calls = s.rig.calls.length;
+    assert.deepEqual(s.schedules.setDay(s.goalId, "2026-12-03"), { ok: true });
+    await s.schedules.settle();
+    assert.deepEqual(passed(), []);
+    assert.deepEqual([mine(s).state, mine(s).days.length], ["ready", 4]);
+    assert.equal(s.rig.calls.length, calls);
+  } finally {
+    s.rig.dispose();
+  }
+});
+
+test("a schedule with no day has an order and a next skill, and no days, no minutes and no work that does not fit", async () => {
+  const s = await scheduleRig();
+  try {
+    await made(s, { name: "Interviews", kind: "interview", dueDate: null });
+    assert.deepEqual(s.schedules.planNow(s.goalId), { ok: true });
+    await settled(s);
+    const view = mine(s);
+    assert.equal(view.state, "ready");
+    assert.deepEqual([view.days, view.recommended, view.minutesPerDay, view.wontFit, view.todayProgress], [[], null, null, [], null]);
+    assert.equal(view.order[0]?.kind, "lesson");
+    assert.equal(view.next?.kind, "lesson");
+    startConcept(s.rig, view.order[0]!.noteId as string);
+    const next = mine(s).next;
+    assert.ok(next?.kind === "practice" && next.targetRung === 1, "one rung at a time");
+    // It ends when the user says so, and can be brought back.
+    assert.deepEqual(s.schedules.end(s.goalId, true), { ok: true });
+    assert.deepEqual(s.schedules.view().schedules, []);
+    assert.deepEqual(s.schedules.view().archived.map((a) => [a.goalName, a.canBringBack]), [["Interviews", true]]);
+    assert.deepEqual(s.schedules.end(s.goalId, false), { ok: true });
+    assert.equal(mine(s).state, "ready");
+  } finally {
+    s.rig.dispose();
+  }
+});
+
+test("a schedule of a course whose plan is not confirmed waits for it; a course with no skill gets none", async () => {
+  const s = await scheduleRig();
+  try {
+    const db = s.rig.f.study.db;
+    db.prepare("UPDATE course_plans SET status = 'ready' WHERE subject_code = 'cd'").run();
+    await made(s, { description: "The basics." });
+    assert.equal(mine(s).state, "waiting");
+    assert.deepEqual(mine(s).waitingCourses, [{ code: "cd", name: "Coding" }]);
+    assert.equal(s.schedules.planNow(s.goalId).ok, false);
+    db.prepare("UPDATE course_plans SET status = 'approved' WHERE subject_code = 'cd'").run();
+    s.schedules.coursesChanged();
+    await s.schedules.settle();
+    assert.equal(mine(s).state, "look");
+
+    db.prepare("UPDATE plan_concepts SET depth = 'Understand' WHERE subject_code = 'cd'").run();
+    const none = s.schedules.make({ ...FIELDS, name: "Another" });
+    assert.match(none.ok ? "" : none.reason, /Coding: No idea of this course is at Apply/);
+    assert.match(s.schedules.view().courses.find((c) => c.code === "cd")?.blocked ?? "", /no skill to practise/);
   } finally {
     s.rig.dispose();
   }
@@ -436,7 +617,7 @@ test("a schedule being planned when the app closed shows as stopped at the next 
   const s = await scheduleRig();
   try {
     const db = s.rig.f.study.db;
-    assert.deepEqual(s.schedules.make(s.goalId, "good"), { ok: true });
+    assert.deepEqual(await scheduleFor(s.schedules, db, s.goalId, "good"), { ok: true });
     await s.rig.planner.idle();
     const next = newSchedules(s.rig);
     next.start();
@@ -456,10 +637,10 @@ test("a new schedule gets a colour no current schedule has, the user can change 
   try {
     const db = s.rig.f.study.db;
     s.schedules = newSchedules(s.rig, s.changes, () => 0);
-    const quiz = addGoal(db, { name: "Quiz", description: "", dueDate: "2026-11-27", level: "good", putFirst: false, kind: "exam", subjects: ["cd"] }, () => s.rig.f.now.value);
     await planned(s);
+    const quiz = addGoal(db, { name: "Quiz", description: "", dueDate: "2026-11-27", level: "good", kind: "exam", subjects: ["cd"] }, () => s.rig.f.now.value);
     assert.equal(mine(s).color, "blue", "the first colour, all six being free");
-    assert.deepEqual(s.schedules.make(quiz, "good"), { ok: true });
+    assert.deepEqual(await scheduleFor(s.schedules, db, quiz, "good"), { ok: true });
     await settled(s);
     const colourOf = (goalId: number) => s.schedules.view().schedules.find((x) => x.goalId === goalId)?.color;
     assert.equal(colourOf(quiz), "purple", "blue is taken, so the first free colour");

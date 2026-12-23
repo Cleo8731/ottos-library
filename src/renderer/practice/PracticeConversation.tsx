@@ -15,7 +15,7 @@ import "../review/review.css";
 import "./item.css";
 
 interface Props {
-  /** Opens the entry's next item (the end card's Next item). */
+  /** Opens the entry's next item (the end card's Next problem). */
   onNext: (entryId: number) => void;
   /** The end card's Done: to the Practice lists. */
   onDone: () => void;
@@ -131,9 +131,9 @@ function LeaveLine({ busy, onLeave }: { busy: boolean; onLeave: () => void }): R
   return (
     <p className="practice-conv-leave">
       <button type="button" className="lesson-button quiet" disabled={busy} onClick={onLeave}>
-        Leave it for now
+        End conversation
       </button>
-      <span className="muted">This ends the conversation. You won’t be able to resume it.</span>
+      <span className="muted">You won’t be able to resume it.</span>
     </p>
   );
 }
@@ -194,7 +194,7 @@ export function EndCard({ end, onNext, onDone, onTaken }: { end: ConversationEnd
           Done
         </button>
         <button type="button" className="primary" onClick={onNext}>
-          Next item
+          Next problem
         </button>
       </div>
     </PageMessage>

@@ -1,0 +1,98 @@
+/* Course priorities, in Review's settings: one tray, each group a name with its courses under it as cards. The groups are parted by space alone. */
+
+.course-priorities {
+  gap: var(--s4);
+}
+
+.course-priority-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.course-priority-group > .tray-group-title {
+  margin: 0;
+  font-size: var(--fs-2);
+}
+
+.course-priority-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One course: its grip, its name and its priority. */
+.course-priority {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.course-priority-name {
+  font: var(--card-name);
+  overflow-wrap: anywhere;
+}
+
+.course-priority select {
+  min-width: 130px;
+  padding: 6px 12px;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.course-priority.is-dragging {
+  opacity: 0.45;
+}
+
+/* Where a dragged row would land: a blue line in the gap above or below the row it is over. */
+.course-priority.drop-before::before,
+.course-priority.drop-after::after {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: var(--blue);
+  content: "";
+}
+
+.course-priority.drop-before::before {
+  top: calc(var(--s2) / -2 - 2px);
+}
+
+.course-priority.drop-after::after {
+  bottom: calc(var(--s2) / -2 - 2px);
+}
+
+.grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-small);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: grab;
+}
+
+.grip:hover:not(:disabled) {
+  background: var(--blue-wash);
+  color: var(--ink);
+}
+
+.grip:active:not(:disabled) {
+  cursor: grabbing;
+}
+
+.grip:disabled {
+  opacity: 0.3;
+  cursor: default;
+}

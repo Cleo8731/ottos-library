@@ -21,6 +21,7 @@ import { runModelCall } from "../calls/call.ts";
 import { defineShape } from "../calls/output-shape.ts";
 import { buildLesson, checkLesson, lessonBlockSchema, lessonBlockSchemaWithCode, lessonSchema } from "../teach/lesson-shape.ts";
 import { openCodeTool, withCodeRules, type CodeRuns } from "../containers/code-tool.ts";
+import { learnerLines } from "../teach/learner-context.ts";
 import { noteSection } from "../teach/prompt.ts";
 import { SKILL_HARD_RULES, SKILL_LAYOUT, SKILL_QUESTIONS } from "../teach/skill.ts";
 import { closeRows, openDifficulties } from "./difficulties.ts";
@@ -104,7 +105,7 @@ export const RETEACH_BRIEF = `You are the Teacher in a personal study app. The u
 - The ticked rows (the Review questions the user missed, with their key and what they gave, and the line they wrote), and the conversation itself: what you said, what they answered and what they thought.
 - The notes of the causes' concepts, of the ticked concepts and of their prerequisites, in full. Each is shown with its unusable claims already removed. A sentence that a saved source (or a computation, or reasoning from other claims) backs ends with an anchor such as ⟦c3⟧; the anchor names the claim the sentence states. You may cite only claims whose anchors you see. A sentence with no anchor is the note writer's own explanation, link or example: you may use it to teach, and you may rest a line, or an answer key, on it with the source "note-text" (the note's id).
 - What is known from before about each concept involved: how its lesson taught it, what earlier conversations found (with their dates), and the earlier re-teaches themselves. They are background, never a source of facts. When a concept has been re-taught before and the user missed it again, teach it another way: smaller steps, a contrast, a worked example, or a weaker prerequisite. Do not repeat what did not work.
-- About me and the goals, when the user has written them. They are the user's own words, for choosing examples and for pitching the unit.
+- About me and what the user wants from the course, when they have written them. They are the user's own words, for choosing examples, for pitching the unit and for how they like things explained.
 - You never see disputed claims, and you must not teach what they would have said.
 
 ## One unit for each cause
@@ -137,7 +138,7 @@ export const PRACTICE_RETEACH_BRIEF = RETEACH_BRIEF.replace(
   .replace("Do not talk about \"the conversation\" or \"the assessment\" or \"your ticked rows\" in the unit; teach the idea.", "Do not talk about \"the conversation\" or \"the assessment\" or \"the item\" in the unit; teach the idea.");
 
 const WHAT_TO_WRITE = `## What to write in each field
-- units: one for each cause. In each: cause (its number), win (one sentence, "You will be able to ..."), goalLine (one line tying the concept to one of the user's goals when the tie is real, otherwise an empty string), taught (a short record for later teaching: what the unit explained and showed how to do, saying what was given and what was found from it, then the example in a few words; a record, never a source), and blocks (the unit, in order; kinds: heading, text with an optional role and title, example, reveal, question, excerpt).
+- units: one for each cause. In each: cause (its number), win (one sentence, "You will be able to ..."), goalLine (one line tying the concept to what the user wants from the course when the tie is real, otherwise an empty string), taught (a short record for later teaching: what the unit explained and showed how to do, saying what was given and what was found from it, then the example in a few words; a record, never a source), and blocks (the unit, in order; kinds: heading, text with an optional role and title, example, reveal, question, excerpt).
 `;
 
 export const RETEACH_SYSTEM = `${RETEACH_BRIEF}${SKILL_HARD_RULES}${SKILL_LAYOUT}${SKILL_QUESTIONS}${WHAT_TO_WRITE}`;
@@ -172,7 +173,7 @@ export function reteachPrompt(ctx: ReteachContext, turnsSoFar: ReturnType<typeof
     for (const a of e.assessments) parts.push(`An earlier conversation (${a.day}) found: ${a.text}`);
     for (const r of e.reteaches) parts.push(`An earlier re-teach (${r.day}), in full:\n${r.text}`);
   }
-  parts.push("", "ABOUT THE USER", ctx.learner.aboutMe.trim() === "" ? "About me: the user has not written it yet." : `About me (the user's words): ${ctx.learner.aboutMe.trim()}`, ctx.learner.goal.trim() === "" ? "Goals: the user has not set any, so leave goalLine empty." : `Goals (the user's words, in their order):\n${ctx.learner.goal.trim()}`);
+  parts.push("", "ABOUT THE USER", ...learnerLines(ctx.learner, "user", ", so leave goalLine empty"));
   parts.push("", "THE CONVERSATION", turnsSoFar.length === 0 ? "The user pressed \"Teach me now\" before any turn was answered." : "");
   for (const t of turnsSoFar) parts.push("", turnSection(t));
   parts.push("", "Give the finished re-teach by calling write_reteach once.");

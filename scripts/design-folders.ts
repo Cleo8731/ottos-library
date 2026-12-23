@@ -182,6 +182,12 @@ export const DESIGN_FOLDERS: readonly DesignFolder[] = [
     steps: [own("first-run-all"), own("zip-intake"), own("materials"), own("timetable")],
   },
   {
+    name: "files-look",
+    about: "Files looked at before a plan is made from them: Cell biology, a new course with a term's files sorted, and Coding with three files added later",
+    calls: "1",
+    steps: [own("first-run-all"), own("zip-intake"), own("materials"), own("files-look")],
+  },
+  {
     name: "timetable-class",
     about: "Coding as a course learned in class that follows its class's timetable: the Timetable's topics in two groups (covered in class, not covered yet) with Start now, a skill on Practice's Waiting to join New that waits for the class, and Learn's line for it",
     calls: "1",

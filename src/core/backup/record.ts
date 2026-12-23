@@ -71,7 +71,8 @@ export async function writeManifest(backupDir: string, records: readonly BackupR
       "Backups of Otto's Library, newest first. Each folder holds study.db (the database), notes.bundle " +
       "(the notes repository: restore it with `git clone notes.bundle notes`) or notes/ (a plain copy, used when " +
       "the repository had no commits yet), and sources/. A backup with ok=false failed its checks and is kept " +
-      "aside for diagnosis only. To restore with the app closed, run `npm run restore` in the app's folder.",
+      "aside for diagnosis only. To restore one, use Settings > Study record in the app or, with the app closed, run " +
+      "`npm run restore` in the app's folder.",
     backups: records,
   };
   // Written to a side file and renamed so a crash never leaves half a manifest.

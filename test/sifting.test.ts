@@ -110,12 +110,12 @@ test("an imported course: padding is left out silently, unsure passages are aske
     f.librarian.start();
     await f.librarian.idle();
 
-    // The planner was told every goal, the sifting rules and that it reads only the user's pages.
+    // The planner was told what is wanted from the course, the sifting rules and that it reads only the user's pages.
     const call = f.model.seen.find((c) => c.prompt.includes("from the learner's own pages"));
     assert.ok(call);
     const asked = call.prompt;
     const rules = String(call.options.systemPrompt);
-    assert.match(asked, /Their goals, in their order[^\n]*\n1\. Get ready for interviews \(their date: 2026-12-24\)\n2\. Understand how large systems are built\n/);
+    assert.match(asked, /What the learner wants from this course, in their own words:\n/);
     assert.match(rules, /Sifting the learner's files/);
     assert.match(rules, /Padding: marketing and course promotion/);
     assert.match(rules, /really cannot judge/);
@@ -242,6 +242,7 @@ test("pages added later are sifted too: the plan for them asks about its unsure 
 
     await takeFile(f.sources, "sd", "monitoring.md", enc(MORE_PAGE));
     f.librarian.pagesAdded("sd");
+    f.librarian.planFiles("sd", "more");
     await f.librarian.idle();
     const more = course(f, "sd").more;
     assert.equal(more?.stage, "ready");
@@ -263,7 +264,7 @@ test("pages added later are sifted too: the plan for them asks about its unsure 
 test("nothing the model is told is tailored to one user: the planner's and the writer's instructions name no interview and no fixed subject", async () => {
   const f = await fixture({ note: notesFrom, savesPage: true });
   try {
-    completeFirstRun(f.study.db, { aboutMe: "", goals: [{ name: "Pass my chemistry exam", dueDate: "" }], subjects: [{ code: "oc", name: "Organic chemistry", mode: "taught" }] }, () => f.now.value);
+    completeFirstRun(f.study.db, { background: { known: "", style: "", toward: "" }, goals: [], subjects: [{ code: "oc", name: "Organic chemistry", mode: "taught", purpose: "I want to pass my chemistry exam." }] }, () => f.now.value);
     f.librarian.start();
     await f.librarian.idle();
     f.librarian.approve("oc");
@@ -273,7 +274,7 @@ test("nothing the model is told is tailored to one user: the planner's and the w
     assert.ok(planner);
     assert.match(planner.prompt, /Plan the Organic chemistry course/);
     assert.match(planner.prompt, /\(They wrote nothing; assume an adult who is new to this subject\.\)/);
-    assert.match(planner.prompt, /Their goal:\n1\. Pass my chemistry exam/);
+    assert.match(planner.prompt, /What the learner wants from this course, in their own words:\nI want to pass my chemistry exam\./);
     assert.ok(f.model.seen.length >= 2, "a plan and at least one note were written");
     // The instructions of every call, and the planner's request; the writer's request holds the fake plan's own wording, which is test data.
     const told = [planner.prompt, ...f.model.seen.map((c) => String(c.options.systemPrompt))];

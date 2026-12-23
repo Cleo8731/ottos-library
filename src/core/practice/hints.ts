@@ -89,8 +89,8 @@ function keep(deps: DoingDeps, ctx: ItemContext, hint: HintRecord): void {
 /** "Where are you stuck?" (PD-24): one live call for each ask. */
 export async function askHint(deps: DoingDeps, itemId: number, stuck: string): Promise<HintOutcome> {
   const ctx = itemContext(deps.db, itemId);
-  if (ctx === null) return { ok: false, reason: "That item is not there any more." };
-  if (ctx.item.state === "finished" || ctx.item.state === "set_aside" || ctx.item.state === "withdrawn") return { ok: false, reason: "That item is finished." };
+  if (ctx === null) return { ok: false, reason: "That problem is not there any more." };
+  if (ctx.item.state === "finished" || ctx.item.state === "set_aside" || ctx.item.state === "withdrawn") return { ok: false, reason: "That problem is finished." };
   if (stuck.trim() === "") return { ok: false, reason: 'Write where you are stuck first. If you have nothing to say yet, press "No idea where to start".' };
   if (ctx.item.content.statement === null) return { ok: false, reason: "Paste the problem's statement first, so the hint can be aimed at it." };
   return callForHint(deps, ctx, "stuck", stuck.trim());
@@ -99,8 +99,8 @@ export async function askHint(deps: DoingDeps, itemId: number, stuck: string): P
 /** "Get a pre-written hint" (PD-24): the item's first nudge at once, with no call, or one live call for a problem that has none. */
 export async function showNudge(deps: DoingDeps, itemId: number): Promise<HintOutcome> {
   const ctx = itemContext(deps.db, itemId);
-  if (ctx === null) return { ok: false, reason: "That item is not there any more." };
-  if (ctx.item.state === "finished" || ctx.item.state === "set_aside" || ctx.item.state === "withdrawn") return { ok: false, reason: "That item is finished." };
+  if (ctx === null) return { ok: false, reason: "That problem is not there any more." };
+  if (ctx.item.state === "finished" || ctx.item.state === "set_aside" || ctx.item.state === "withdrawn") return { ok: false, reason: "That problem is finished." };
   const clock = deps.clock ?? systemClock;
   const written = ctx.item.content.nudge;
   if (written !== null) {

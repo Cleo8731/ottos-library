@@ -12,7 +12,7 @@ import { ownPagesOf } from "../sources/own-pages.ts";
 import { readableBy } from "../materials/uses.ts";
 import type { SourceStore } from "../sources/store.ts";
 import { importedCheckContext, importedSize } from "./imported.ts";
-import { conceptsOf, importedPlanOf, importedPlanSchema, planSchema, tidySections, withoutLostPassages } from "./plan.ts";
+import { conceptsOf, importedPlanOf, importedPlanSchema, planSchema, taughtPlanOf, tidySections, withoutLostPassages } from "./plan.ts";
 import { checkContext, planSize } from "./planner.ts";
 import { repairedPlan } from "./repair.ts";
 import { gapFileIds, noEdits, planRow, savePlanReady, updatePlan } from "./state.ts";
@@ -64,8 +64,8 @@ export function recoverPlan(deps: RecoverDeps, subject: string, callId: number):
   // The subject's own pages, in the order the planner is given them, as the Librarian plans from them.
   const own = ownPagesOf(sources, subject, gapFileIds(db, subject), readableBy(db, subject, "planner"));
   const index = deps.notes.list().map((n) => ({ id: n.id, title: n.title, terms: n.terms }));
-  const ctx = imported ? importedCheckContext({ subject: info, index, size: importedSize(), pages: own }, sources) : checkContext({ subject: info, index, size: planSize() }, sources);
-  const plan = (imported ? importedPlanOf(parsed.data as Parameters<typeof importedPlanOf>[0]) : parsed.data) as CoursePlan;
+  const ctx = imported ? importedCheckContext({ subject: info, index, size: importedSize(), pages: own }, sources) : checkContext({ subject: info, index, size: planSize(), ownPages: own }, sources);
+  const plan = imported ? importedPlanOf(parsed.data as Parameters<typeof importedPlanOf>[0]) : taughtPlanOf(parsed.data as Parameters<typeof taughtPlanOf>[0]);
   const fixed = repairedPlan(plan, ctx);
   if (fixed === null) return refuse(`The answer kept in model call ${callId} has the shape of a plan, but the app could not repair it so that it passes its checks.`);
 

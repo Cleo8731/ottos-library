@@ -1,12 +1,12 @@
-// The Theme place (the user, 2026-12-05): how the whole app looks. Three choices, each a row of round-button boxes: the theme
-// (Glass Workbench or Reading Room), light or dark (or the same as Windows), and the size (Small, Default or Large, which zooms
+// The Theme place (the user, 2026-12-05): how the whole app looks. Its choices are rows of round-button boxes: the theme (only
+// while the app offers more than one, theme-prefs.ts), light or dark (or the same as Windows), and the size (Small, Default or Large, which zooms
 // every font, space and box together and sets the reading column's width). A choice applies at once and is kept on this
 // computer (theme-store.ts, size-store.ts).
 import { useState } from "react";
 import { HelpTip } from "../HelpTip.tsx";
 import { SIZES, SIZE_ORDER, type SizeId } from "../size-prefs.ts";
 import { loadSize, saveSize } from "../size-store.ts";
-import { SCHEMES, SCHEME_ORDER, THEMES, THEME_ORDER, type SchemeChoice, type ThemeId } from "../theme-prefs.ts";
+import { OFFERED_THEMES, SCHEMES, SCHEME_ORDER, THEMES, THEME_ORDER, type SchemeChoice, type ThemeId } from "../theme-prefs.ts";
 import { loadScheme, loadTheme, saveScheme, saveTheme } from "../theme-store.ts";
 import { KeptScroll } from "../KeptScroll.tsx";
 import "./theme.css";
@@ -43,22 +43,24 @@ export function ThemeScreen() {
       <KeptScroll place="theme" className="panel panel-pad glass" data-design-rules="">
         <PageTitle mode="theme">Theme</PageTitle>
         {/* The page's title names this first group, so the group has no heading of its own. */}
-        <section className="tray-section" aria-label="Theme">
-          <div className="tray">
-            <ChoiceBoxes
-              name="theme"
-              legend="Theme"
-              ids={THEME_ORDER}
-              labels={THEME_LABELS}
-              blurbs={THEME_BLURBS}
-              value={theme}
-              onChoose={(next) => {
-                setTheme(next);
-                saveTheme(next);
-              }}
-            />
-          </div>
-        </section>
+        {OFFERED_THEMES.length > 1 && (
+          <section className="tray-section" aria-label="Theme">
+            <div className="tray">
+              <ChoiceBoxes
+                name="theme"
+                legend="Theme"
+                ids={OFFERED_THEMES}
+                labels={THEME_LABELS}
+                blurbs={THEME_BLURBS}
+                value={theme}
+                onChoose={(next) => {
+                  setTheme(next);
+                  saveTheme(next);
+                }}
+              />
+            </div>
+          </section>
+        )}
         <section className="tray-section" aria-label="Light or dark">
           <h2 className="tray-head">Light or dark</h2>
           <div className="tray">

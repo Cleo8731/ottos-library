@@ -61,11 +61,12 @@ export interface LearnEntry {
   /** That concept's id, so a row that waits can offer the lesson it waits for; null when it waits for none. */
   waitsForId: string | null;
   /**
-   * How the concept is started already with no lesson, or null when it is not started: "class" when its course is learned in class,
+   * How the concept is started already with no lesson, or null when it is not started: "class" when its course is learned in class
+   * and the class has covered it, "early" when the user started its topic before the class reached it,
    * "studied" when its section is marked Studied before (M27). Its reviews and practice do not wait for the lesson, which is there for
    * the user who wants one, so Home does not offer it as a next lesson.
    */
-  startedBy: "class" | "studied" | null;
+  startedBy: "class" | "early" | "studied" | null;
   /**
    * For a concept of a course learned in class that follows its timetable: the topic the class has not covered yet, by title. Its
    * reviews and practice wait for the class, its lesson is there for the user who wants it sooner, and Home does not offer it as a
@@ -130,8 +131,8 @@ export interface OutlineLesson {
   finished: { lessonId: number; at: string; day: string } | null;
   /** For a concept Learn lists: its entry, as the Learn list has it. */
   entry: LearnEntry | null;
-  /** How a concept with no finished lesson was started without one: its class, a Studied before mark, or a split; null when it is not. */
-  startedBy: "class" | "studied" | "split" | null;
+  /** How a concept with no finished lesson was started without one: its class, the user before the class, a Studied before mark, or a split; null when it is not. */
+  startedBy: "class" | "early" | "studied" | "split" | null;
   /** True when the concept is started, whichever way: an unlisted one that is started is not waiting for its note. */
   started: boolean;
 }

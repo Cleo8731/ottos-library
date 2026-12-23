@@ -33,19 +33,17 @@ function cand(noteId: string, over: Partial<PackCandidate> = {}): PackCandidate 
 }
 
 const many = (subject: string, n: number, over: Partial<PackCandidate> = {}): PackCandidate[] => Array.from({ length: n }, (_, i) => cand(`${subject}-${i + 1}`, over));
-/** The note ids of the first `n` candidates of each subject: what a put-first goal that covers all of those subjects gives the packer. */
-const firstOf = (n: number, ...subjects: string[]): Set<string> => new Set(subjects.flatMap((s) => many(s, n).map((c) => c.noteId)));
 const countOf = (ids: readonly string[], subject: string): number => ids.filter((id) => id.startsWith(`${subject}-`)).length;
 
 test("when everything fits, everything is asked", () => {
-  const r = packDay({ candidates: [...many("a", 3), ...many("b", 2), ...many("v", 1)], subjects: SUBJECTS, putFirst: new Set(), room: 6 });
+  const r = packDay({ candidates: [...many("a", 3), ...many("b", 2), ...many("v", 1)], subjects: SUBJECTS, room: 6 });
   assert.equal(r.order.length, 6);
   assert.deepEqual(r.leftOut, []);
   assert.equal(r.shares.size, 0, "a day that holds everything has no shares");
 });
 
 test("on a full day the minutes are shared between subjects by their weight", () => {
-  const r = packDay({ candidates: [...many("a", 10), ...many("b", 10), ...many("c", 10)], subjects: SUBJECTS, putFirst: new Set(), room: 12 });
+  const r = packDay({ candidates: [...many("a", 10), ...many("b", 10), ...many("c", 10)], subjects: SUBJECTS, room: 12 });
   assert.equal(r.order.length, 12);
   assert.deepEqual([countOf(r.order, "a"), countOf(r.order, "b"), countOf(r.order, "c")], [6, 4, 2], "3:2:1 of 12 minutes");
   assert.deepEqual([...r.shares], [["a", 6], ["b", 4], ["c", 2]]);
@@ -55,59 +53,42 @@ test("on a full day the minutes are shared between subjects by their weight", ()
 test("a share a subject does not use passes to the others, by weight", () => {
   // b has only one candidate: the 11 minutes it leaves go to a and c, 3:1 (8.25 and 2.75), and the minute that is left, which neither
   // holds in its share, goes to the heavier a.
-  const r = packDay({ candidates: [...many("a", 10), ...many("b", 1), ...many("c", 10)], subjects: SUBJECTS, putFirst: new Set(), room: 12 });
+  const r = packDay({ candidates: [...many("a", 10), ...many("b", 1), ...many("c", 10)], subjects: SUBJECTS, room: 12 });
   assert.equal(countOf(r.order, "b"), 1);
   assert.equal(countOf(r.order, "a"), 9);
   assert.equal(countOf(r.order, "c"), 2);
   assert.equal(r.order.length, 12, "no minute is wasted");
   // With one subject alone, all the room is its.
-  const alone = packDay({ candidates: many("c", 10), subjects: SUBJECTS, putFirst: new Set(), room: 7 });
+  const alone = packDay({ candidates: many("c", 10), subjects: SUBJECTS, room: 7 });
   assert.equal(alone.order.length, 7);
 });
 
 test("a candidate that does not fit is passed over and the next one tried; a room that fits no one asks no one", () => {
-  const r = packDay({ candidates: [cand("a-1", { minutes: 5, recall: 0.1 }), cand("a-2", { minutes: 1, recall: 0.5 }), cand("a-3", { minutes: 1, recall: 0.6 })], subjects: SUBJECTS, putFirst: new Set(), room: 3 });
+  const r = packDay({ candidates: [cand("a-1", { minutes: 5, recall: 0.1 }), cand("a-2", { minutes: 1, recall: 0.5 }), cand("a-3", { minutes: 1, recall: 0.6 })], subjects: SUBJECTS, room: 3 });
   assert.deepEqual(r.order, ["a-2", "a-3"].sort((x, y) => (x === "a-2" ? -1 : y === "a-2" ? 1 : 0)), "the 5-minute one is passed over");
   assert.deepEqual(r.leftOut, ["a-1"]);
-  assert.deepEqual(packDay({ candidates: many("a", 3, { minutes: 2 }), subjects: SUBJECTS, putFirst: new Set(), room: 1 }).order, []);
-  assert.deepEqual(packDay({ candidates: many("a", 3), subjects: SUBJECTS, putFirst: new Set(), room: 0 }).order, []);
+  assert.deepEqual(packDay({ candidates: many("a", 3, { minutes: 2 }), subjects: SUBJECTS, room: 1 }).order, []);
+  assert.deepEqual(packDay({ candidates: many("a", 3), subjects: SUBJECTS, room: 0 }).order, []);
 });
 
 test("a day with minutes left that no single share holds still asks what fits in them", () => {
-  const r = packDay({ candidates: [cand("a-1", { minutes: 6 }), cand("b-1", { minutes: 6 })], subjects: SUBJECTS, putFirst: new Set(), room: 10 });
+  const r = packDay({ candidates: [cand("a-1", { minutes: 6 }), cand("b-1", { minutes: 6 })], subjects: SUBJECTS, room: 10 });
   assert.deepEqual(r.order, ["a-1"], "the higher-weighted subject takes the room that neither share held");
   assert.deepEqual(r.leftOut, ["b-1"]);
 });
 
-test("Very Low is asked only when everything else fits, in the put-first part too", () => {
+test("Very Low is asked only when everything else fits", () => {
   const vl = (n: number, minutes = 1): PackCandidate[] => many("v", n, { minutes });
   // Room 8, a needs 8: Very Low gets nothing, though it is more urgent.
-  const full = packDay({ candidates: [...many("a", 4, { minutes: 2 }), ...vl(1, 2).map((c) => ({ ...c, recall: 0.1 }))], subjects: SUBJECTS, putFirst: new Set(), room: 8 });
+  const full = packDay({ candidates: [...many("a", 4, { minutes: 2 }), ...vl(1, 2).map((c) => ({ ...c, recall: 0.1 }))], subjects: SUBJECTS, room: 8 });
   assert.equal(countOf(full.order, "v"), 0);
   assert.equal(full.order.length, 4);
   // Room 7 after a's three: 1 minute is left, so a 1-minute Very Low fits and a 2-minute one does not.
-  assert.equal(countOf(packDay({ candidates: [...many("a", 3, { minutes: 2 }), ...vl(1, 1)], subjects: SUBJECTS, putFirst: new Set(), room: 7 }).order, "v"), 1);
-  assert.equal(countOf(packDay({ candidates: [...many("a", 3, { minutes: 2 }), ...vl(1, 2)], subjects: SUBJECTS, putFirst: new Set(), room: 7 }).order, "v"), 0);
+  assert.equal(countOf(packDay({ candidates: [...many("a", 3, { minutes: 2 }), ...vl(1, 1)], subjects: SUBJECTS, room: 7 }).order, "v"), 1);
+  assert.equal(countOf(packDay({ candidates: [...many("a", 3, { minutes: 2 }), ...vl(1, 2)], subjects: SUBJECTS, room: 7 }).order, "v"), 0);
   // Everything fits: Very Low is asked, last.
-  const all = packDay({ candidates: [...many("a", 2), ...vl(2)], subjects: SUBJECTS, putFirst: new Set(), room: 4 });
+  const all = packDay({ candidates: [...many("a", 2), ...vl(2)], subjects: SUBJECTS, room: 4 });
   assert.deepEqual(all.order, ["a-1", "a-2", "v-1", "v-2"]);
-  // A Very Low subject under a put-first goal still waits for the weighted subjects of both parts.
-  const first = packDay({ candidates: [...many("v", 3), ...many("a", 3)], subjects: SUBJECTS, putFirst: firstOf(3, "v"), room: 3 });
-  assert.deepEqual(first.order, ["a-1", "a-2", "a-3"], "a takes the room before the put-first Very Low");
-  assert.deepEqual(first.leftOut, ["v-1", "v-2", "v-3"]);
-});
-
-test("the put-first part is packed first, the rest takes what is left, and what the part leaves is the rest's", () => {
-  // p's goal is put first: 3 of its 5 candidates take the 3 minutes, though a is the heavier subject.
-  const r = packDay({ candidates: [...many("p", 5), ...many("a", 5)], subjects: SUBJECTS, putFirst: firstOf(5, "p"), room: 3 });
-  assert.deepEqual(r.order, ["p-1", "p-2", "p-3"]);
-  assert.deepEqual(r.leftOut.slice(0, 2), ["p-4", "p-5"], "the put-first leftovers are the most urgent leftovers");
-  // The put-first part has only 2 candidates: the rest takes the other minutes.
-  const spare = packDay({ candidates: [...many("p", 2), ...many("a", 5)], subjects: SUBJECTS, putFirst: firstOf(2, "p"), room: 5 });
-  assert.deepEqual(spare.order, ["p-1", "p-2", "a-1", "a-2", "a-3"]);
-  // Two put-first subjects share the part by weight; the quiz serves the whole part first.
-  const two = packDay({ candidates: [...many("a", 5), ...many("b", 5), ...many("c", 5)], subjects: SUBJECTS, putFirst: firstOf(5, "a", "b"), room: 5 });
-  assert.deepEqual([countOf(two.order, "a"), countOf(two.order, "b"), countOf(two.order, "c")], [3, 2, 0]);
 });
 
 test("inside a subject's share yesterday's misses come first, then the furthest below target, then teaching order", () => {
@@ -120,11 +101,11 @@ test("inside a subject's share yesterday's misses come first, then the furthest 
       cand("a-5", { recall: 0.7, relearn: true, target: 0.95 }),
     ],
     subjects: SUBJECTS,
-    putFirst: new Set(),
+   
     room: 5,
   });
   assert.deepEqual(r.order, ["a-5", "a-3", "a-4", "a-2", "a-1"]);
-  const cut = packDay({ candidates: [cand("a-1", { recall: 0.5 }), cand("a-2", { relearn: true, recall: 0.84 })], subjects: SUBJECTS, putFirst: new Set(), room: 1 });
+  const cut = packDay({ candidates: [cand("a-1", { recall: 0.5 }), cand("a-2", { relearn: true, recall: 0.84 })], subjects: SUBJECTS, room: 1 });
   assert.deepEqual(cut.order, ["a-2"], "a miss beats a concept that has fallen further");
 });
 
@@ -240,7 +221,6 @@ test("the day's plan packs the due concepts into the minutes by weight, with a t
     assert.ok(first?.dueDay !== undefined && first.dueDay <= TODAY);
     assert.equal(plan.trace.find((t) => t.noteId === plan.leftOut[0])?.fit, false);
     assert.equal(plan.trace.find((t) => t.noteId === plan.leftOut[0])?.place, null);
-    assert.equal(plan.putFirstOverLimit, false);
 
     // A written question's own length is held instead of the average: 160 words of stem take 15 + 0.3 × 162 seconds.
     addQuestion(s.db, "sd-01", { stem: Array.from({ length: 160 }, () => "w").join(" ") });
@@ -428,26 +408,6 @@ test("a concept taught today, one whose question could not be written, and one i
     assert.equal(r.plan.trace.some((t) => t.noteId === "cd-04" || t.noteId.startsWith("sd-")), false, "Reference and Off have no place in the plan");
     assert.equal(r.plan.leftOut.length, 0);
     assert.deepEqual(remainingOf(s.db, r.plan).unusable, [], "the plan was made after the failure, so it is not in the quiz at all");
-  } finally {
-    s.dispose();
-  }
-});
-
-test("a put-first goal's subjects are asked first, and the plan records when that part alone passes the limit", () => {
-  const { s, deps } = planStudy(3);
-  try {
-    addGoal(s.db, { dueDate: addDays(TODAY, 20), level: "strong", putFirst: true, subjects: ["cd"] });
-    const r = dayPlanFor(deps, TODAY);
-    assert.ok(r.ready);
-    assert.deepEqual(r.plan.order.map((id) => id.slice(0, 2)), ["cd", "cd", "cd", "cd"], "the put-first subject takes the whole room though sd weighs more");
-    assert.equal(r.plan.putFirstMinutes, 4.5);
-    assert.equal(r.plan.putFirstOverLimit, true, "6 questions of 0.75 minutes pass a 3-minute limit");
-    assert.ok(r.plan.trace.filter((t) => t.subject === "cd").every((t) => t.part === "put_first"));
-    // The goal's day passes: the part is gone, and the subjects share by weight again.
-    const later = dayPlanFor({ ...deps, clock: () => new Date(`${addDays(TODAY, 21)}T12:00:00Z`) }, addDays(TODAY, 21));
-    assert.ok(later.ready);
-    assert.equal(later.plan.putFirstOverLimit, false);
-    assert.ok(later.plan.trace.every((t) => t.part !== "put_first"));
   } finally {
     s.dispose();
   }

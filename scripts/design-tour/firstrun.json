@@ -1,7 +1,7 @@
 [
  {
   "name": "firstrun-empty",
-  "about": "The first run, as a brand-new study folder opens it: Welcome, the line for opening a study record saved on another computer, About you, one empty goal row, no subject yet, and the disabled yes button with its reason",
+  "about": "The first run, as a brand-new study folder opens it: Welcome, the line for opening a study record saved on another computer, About you, no course yet, and the disabled yes button with its reason",
   "wait": 2500,
   "scrollAll": true,
   "expect": [
@@ -11,15 +11,9 @@
   ]
  },
  {
-  "name": "firstrun-about-and-goal-typed",
-  "about": "About you and the first goal filled in: its name, a description that says what it covers and what was studied before, the Exam kind (which opens the date) and a date",
-  "js": "fill('#about-me','I am a nurse with a biology degree. I have never programmed, and I last did maths at school.'); fill('#first-goal-1-name','Certification exam'); fill('#first-goal-1-description','The exam covers the whole syllabus; I passed the first module last year.'); tick('Exam'); await sleep(300); fill('#first-goal-1-date','2027-02-15'); await sleep(500)",
-  "wait": 800
- },
- {
-  "name": "firstrun-second-goal",
-  "about": "A second goal row added with Add a goal, showing the move up, move down and remove buttons",
-  "js": "await press('Add a goal', 500); fill('#first-goal-2-name','Understand how databases work'); toMiddle(document.querySelector('#first-goal-2-name')); await sleep(300)",
+  "name": "firstrun-about-typed",
+  "about": "About you filled in",
+  "js": "fill('#about-me','I am a nurse with a biology degree. I have never programmed, and I last did maths at school.'); await sleep(300)",
   "wait": 800
  },
  {
@@ -39,8 +33,8 @@
  },
  {
   "name": "firstrun-subject-imported-needs-pages",
-  "about": "A course learned in class added: its card shows its kind, asks for pages (a drop area), asks which goals it serves, and the yes button explains that it needs a page first",
-  "js": "await press('Add this course', 900); scrollPage('end')",
+  "about": "A course learned in class added: its card shows its kind, asks what the user wants from it and for its goals, and asks for pages (a drop area); the yes button explains what is missing",
+  "js": "await press('Add this course', 900); fill('.course-wants','I want to pass the anatomy exam and know the name of every bone.'); await sleep(300); scrollPage('end')",
   "wait": 1000,
   "scrollAll": true,
   "expect": [
@@ -65,8 +59,8 @@
  },
  {
   "name": "firstrun-subject-taught-added",
-  "about": "A taught subject added as well: its goal tick boxes, and the fold 'Add files of your own (optional)'",
-  "js": "scrollPage('end'); await press('Create new course', 500); fill('#subject-name','Biology'); await press('Add this course', 900); scrollPage('end')",
+  "about": "A taught course added as well: what the user wants from it, and the fold 'Add files of your own (optional)'",
+  "js": "scrollPage('end'); await press('Add another course', 500); fill('#subject-name','Biology'); await press('Add this course', 900); const w=[...document.querySelectorAll('.course-wants')].at(-1); w.id='tour-wants'; fill('#tour-wants','I want to understand how a cell works.'); await sleep(300); scrollPage('end')",
   "wait": 1000,
   "scrollAll": true
  },
@@ -77,18 +71,18 @@
   "wait": 800
  },
  {
-  "name": "firstrun-goal-ticked",
-  "about": "A goal ticked for a subject (Which goals does this serve?), and the yes button now ready",
-  "js": "for (const l of document.querySelectorAll('.subject-goal-list .goal-tick')) { const i=l.querySelector('input'); if(!i.checked) i.click(); } await sleep(500); scrollPage('end')",
+  "name": "firstrun-goal-added",
+  "about": "A goal described for a course and added: it stands under the box, ticked, with its name, kind and date filled in, the other course can tick it, and the yes button is ready",
+  "js": "fill('.subject-goals > textarea','The certification exam is on May 6 and covers the whole syllabus.'); await sleep(200); await press('Add goal', 600); toMiddle(document.querySelector('.subject-new-goal')); await sleep(400)",
   "wait": 1000,
   "expect": [
-   "Yes, plan my courses"
+   "Yes, start my courses"
   ]
  },
  {
   "name": "firstrun-after-yes-error",
   "about": "After the yes with model calls off, in the Library: each course's line in the list is washed red, since its planning stopped; the course's own page says so in a banner",
-  "js": "await press('Yes, plan my courses', 5000); await go('Library'); await waitForText('Create new course', 12000)",
+  "js": "await press('Yes, start my courses', 5000); await go('Library'); await waitForText('Create new course', 12000)",
   "wait": 3000
  },
  {

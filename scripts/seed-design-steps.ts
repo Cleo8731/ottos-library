@@ -4,7 +4,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openStudyDb } from "../src/core/db.ts";
-import { completeFirstRun, firstRunDone } from "../src/core/learner.ts";
+import { addSubject, completeFirstRun, firstRunDone } from "../src/core/learner.ts";
+import { insertMore } from "../src/core/librarian/state.ts";
 import { addDays } from "../src/core/review/days.ts";
 import { STUDY_DIR_ENV, studyDirPath } from "../src/core/study-folder.ts";
 import { studyDayOf } from "../src/core/study-day.ts";
@@ -58,7 +59,7 @@ function firstRunAll(): void {
   const db = openDummy();
   if (!firstRunDone(db)) {
     completeFirstRun(db, {
-      aboutMe: "A sample learner for screenshots.",
+      background: { known: "A sample learner for screenshots.", style: "", toward: "" },
       goals: [{ name: "Test 2 on search and sorting", dueDate: addDays(today, 9), subjects: ["cd"] }],
       subjects: [
         { code: "cd", name: "Coding", mode: "taught" },
@@ -76,7 +77,7 @@ function firstRunAll(): void {
 function firstRunBlank(): void {
   const db = openDummy();
   completeFirstRun(db, {
-    aboutMe: "A sample learner for screenshots.",
+    background: { known: "A sample learner for screenshots.", style: "", toward: "" },
     goals: [{ name: "Get ready for coding interviews", dueDate: "", subjects: ["cd"] }],
     subjects: [{ code: "cd", name: "Coding", mode: "taught" }],
   });
@@ -203,7 +204,7 @@ function approvedCourse(db: StudyDb, subject: string, plan: CoursePlan, statuses
 function courses(): void {
   const db = openDummy();
   completeFirstRun(db, {
-    aboutMe: "A sample learner for screenshots.",
+    background: { known: "A sample learner for screenshots.", style: "", toward: "" },
     goals: [{ name: "Get ready for coding interviews", dueDate: addDays(today, 30), subjects: ["cd", "sd"] }],
     subjects: [
       { code: "cd", name: "Coding", mode: "taught" },
@@ -230,11 +231,13 @@ function courses(): void {
     at(0),
   );
 
-  // System design: the plan waits for the yes, and the app repaired the planner's answer.
+  // System design: the plan waits for the yes, and the app repaired the planner's answer: one repair changes the order, so the page
+  // shows it, and one is the app's own correction, which it does not (repair-kinds.ts).
   const sd = planOf("sd", "This course covers 5 concepts in 2 sections.");
+  const orderRepair = 'The Study first links formed a loop (Database sharding -> Replication -> Database sharding). The app removed "Database sharding" from the Study first list of "Replication".';
   db.prepare("UPDATE course_plans SET status = 'ready', plan = ?, repairs = ?, planned_at = ? WHERE subject_code = 'sd'").run(
     JSON.stringify(sd),
-    JSON.stringify({ problems: ["Two concepts named the same prerequisite twice, so the app kept it once.", "One concept's key was not in the plan's own format, so the app wrote it again."], fixed: ["cache", "sharding"] }),
+    JSON.stringify({ problems: [orderRepair, '"Cache" listed the same concept twice under Study first. The app kept one.'], fixed: ["replication", "cache"], told: { problems: [orderRepair], fixed: ["replication"] } }),
     at(0),
   );
 
@@ -853,7 +856,7 @@ function timetableClass(): void {
 async function formulaNotes(): Promise<void> {
   const db = openDummy();
   completeFirstRun(db, {
-    aboutMe: "A sample learner for screenshots.",
+    background: { known: "A sample learner for screenshots.", style: "", toward: "" },
     goals: [{ name: "Finance midterm", dueDate: "", subjects: ["fi"] }],
     subjects: [{ code: "fi", name: "Finance", mode: "taught" }],
   });
@@ -1085,6 +1088,57 @@ function statsHistory(): void {
   db.close();
 }
 
+/**
+ * Two looks at files before a plan is made from them (FilesStep.tsx). Biology is a new course whose files are sorted: a term of lectures,
+ * sheets with and without solutions, a textbook, a syllabus and a form. Coding got three files later. Run after "materials".
+ */
+function filesLook(): void {
+  const db = openDummy();
+  const store = new SourceStore(studyDirPath(), () => new Date(at(0)));
+  const give = (subject: string, fileName: string, path?: string): string => {
+    const words = `# ${fileName.replace(/\.[a-z]+$/, "")}\n\nWhat this file of the ${subject} course says, in a sentence of its own.`;
+    const bytes = new TextEncoder().encode(words);
+    const title = fileName.replace(/\.[a-z]+$/, "");
+    return store.add({ kind: "yours", text: words, original: bytes, originalExtension: "pdf", url: "", fileName, ...(path === undefined ? {} : { path }), title, short: title, subject, contentType: "application/pdf" }).record.id;
+  };
+  addSubject(db, { code: "bi", name: "Cell biology", mode: "course", purpose: "I want to understand how a cell works well enough to follow a first course in medicine. The textbook is only there to look things up." });
+  db.prepare("UPDATE course_plans SET status = 'files' WHERE subject_code = 'bi'").run();
+  const zip = "Cell biology, autumn";
+  const topics = ["The cell and its parts", "Membranes", "Proteins and enzymes", "Energy and respiration", "Photosynthesis", "The cell cycle", "DNA and its copying", "From gene to protein", "Gene control", "Cell signals", "Movement and shape", "Review"];
+  topics.forEach((topic, i) => {
+    const n = String(i + 1).padStart(2, "0");
+    const id = give("bi", `lecture-${n}-${topic.toLowerCase().replaceAll(" ", "-")}.pdf`, `${zip}/Lectures/lecture-${n}.pdf`);
+    setMaterial(db, "bi", id, { uses: i % 3 === 2 ? ["teach", "problems"] : ["teach"], kind: `Lecture slides ${i + 1}: ${topic.toLowerCase()}${i % 3 === 2 ? ", with questions" : ""}`, sortedBy: "app" });
+  });
+  for (let week = 1; week <= 6; week++) {
+    const id = give("bi", `discussion-week-${week}-solutions.pdf`, `${zip}/Discussions/discussion-week-${week}-solutions.pdf`);
+    setMaterial(db, "bi", id, { uses: ["teach", "problems", "solutions"], kind: `Discussion sheet, week ${week}, with worked solutions`, sortedBy: "app" });
+  }
+  const rest: [string, string, MaterialUse[]][] = [
+    ["Essential Cell Biology.pdf", "Textbook, with exercises at the end of each chapter", ["gaps", "problems"]],
+    ["homework-1.pdf", "Homework 1, no solutions", ["problems"]],
+    ["homework-1-key.pdf", "Answer key to homework 1, answers only", ["solutions"]],
+    ["midterm-2025.pdf", "Past midterm, 2025", ["problems"]],
+    ["midterm-2025-marking.pdf", "Marking scheme of the 2025 midterm", ["solutions", "marking"]],
+    ["syllabus.pdf", "Syllabus, with the exam dates and what each covers", ["facts"]],
+    ["photo-consent-form.pdf", "A consent form for photos in class", []],
+  ];
+  for (const [name, kind, uses] of rest) setMaterial(db, "bi", give("bi", name), { uses, kind, sortedBy: "app" });
+  const later: [string, string, MaterialUse[]][] = [
+    ["lecture-heaps.pdf", "Lecture notes: heaps and priority queues", ["teach"]],
+    ["heaps-worksheet.pdf", "Worksheet on heaps", ["problems"]],
+    ["competitive-programming-notes.pdf", "Notes on contest problems, beyond the course", ["gaps"]],
+  ];
+  const ids = later.map(([name, kind, uses]) => {
+    const id = give("cd", name);
+    setMaterial(db, "cd", id, { uses, kind, sortedBy: "app" });
+    return id;
+  });
+  db.prepare("UPDATE subjects SET mode = 'course' WHERE code = 'cd'").run();
+  insertMore(db, "cd", ids, "", "files");
+  db.close();
+}
+
 export const ownSteps: Record<string, () => void | Promise<void>> = {
   "stats-history": statsHistory,
   "formula-notes": formulaNotes,
@@ -1094,6 +1148,7 @@ export const ownSteps: Record<string, () => void | Promise<void>> = {
   "schedule-archived": scheduleArchived,
   "zip-intake": zipIntake,
   materials,
+  "files-look": filesLook,
   timetable,
   "timetable-class": timetableClass,
   "first-run-all": firstRunAll,

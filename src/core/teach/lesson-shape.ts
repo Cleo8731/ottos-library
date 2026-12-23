@@ -217,7 +217,7 @@ function buildSchemas(withChecked: boolean) {
 
   const lessonSchema = z.object({
     win: text.describe('The one clear win, one sentence: "You will be able to ...".'),
-    goalLine: z.string().describe("One line tying this concept to one of the user's goals when the tie is real, otherwise an empty string."),
+    goalLine: z.string().describe("One line tying this concept to what the user wants from the course when the tie is real, otherwise an empty string."),
     taught: text.describe("A short record of what the lesson explained and showed how to do (what was given, what was found from it), and the example it used."),
     blocks: z
       .array(lessonBlockSchema)
@@ -292,7 +292,7 @@ export interface LessonLens {
   subject: string;
   depth: Depth;
   depthReason: string;
-  /** Why the idea matters in this course; null for a course planned before this line existed (the lesson then works from the goals). */
+  /** Why the idea matters in this course; null for a course planned before this line existed (the lesson then works from what the user wants from the course). */
   whyHere: string | null;
   /** The names of the other courses that hold the note. */
   otherCourses: string[];

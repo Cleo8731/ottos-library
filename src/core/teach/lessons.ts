@@ -11,6 +11,7 @@ import { systemClock, timestamp } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { studyDayOf } from "../study-day.ts";
+import { startedEarly } from "../librarian/in-class.ts";
 import { noAnswerWords, runModelCall, type QueryFn } from "../calls/call.ts";
 import { describeOutage } from "../calls/outage.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
@@ -64,7 +65,7 @@ export interface LessonServiceDeps {
   usage?: PlanUsage;
   /** Decides whether a lesson's call gets the `run_code` tool (RD-60); without it no lesson does. */
   codeChecking?: CodeChecking;
-  /** About me and the goal; by default the ones saved at the first run. */
+  /** What the lesson is told of the learner; by default what they saved. */
   learner?: () => LessonLearner;
   /** Told about progress while a lesson is written, and when the list changes. */
   onEvent?: (event: LearnEvent) => void;
@@ -461,9 +462,10 @@ export class LessonService {
   }
 
   /** The concepts started with no lesson, by their class or by a Studied before mark, with which of the two. */
-  private startedWithoutLesson(): Map<string, "class" | "studied"> {
+  private startedWithoutLesson(): Map<string, "class" | "early" | "studied"> {
+    const early = startedEarly(this.deps.db, studyDayOf(this.clock()));
     const rows = this.deps.db.prepare("SELECT note_id, how FROM concept_starts WHERE how IN ('class', 'studied')").all() as { note_id: string; how: "class" | "studied" }[];
-    return new Map(rows.map((r) => [r.note_id, r.how] as const));
+    return new Map(rows.map((r) => [r.note_id, r.how === "class" && early.has(r.note_id) ? "early" : r.how] as const));
   }
 
   private startedIds(): Set<string> {
@@ -603,7 +605,7 @@ export class LessonService {
     // Which figures the lesson may use is looked at once, before the call: a new one only while one can be drawn.
     const figures = this.deps.figures;
     const ctx: LessonContext = figures === undefined ? read : { ...read, figures: { canDraw: await figures.ready(), offers: figures.offers([...read.notes.keys()]) } };
-    const learner = (this.deps.learner ?? ((): LessonLearner => lessonLearner(db)))();
+    const learner = (this.deps.learner ?? ((): LessonLearner => lessonLearner(db, ctx.lens === undefined ? [] : [ctx.lens.subject])))();
 
     emit({ kind: "stage", noteId, stage: "writing" });
     // The deepest lens sets the depth. A shared lesson may also check an example for another holder.

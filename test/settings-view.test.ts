@@ -75,7 +75,7 @@ test("the jobs are the rows of one table, in view under the group names Library,
   const names = (title: string): string[] => [...(groups.find((g) => g.includes(`<span class="name">${title}</span>`)) ?? "").matchAll(/<span class="hover-note-name name"[^>]*>([^<]*)<\/span>/g)].map((m) => m[1] as string);
   assert.deepEqual(names("Library"), ["Course planning", "File sorting", "Timetable reading", "Note writing", "Figure drawing", "Formula rewriting", "Scanned page reading", "Tool finder"]);
   assert.deepEqual(names("Learn"), ["Lesson writing"]);
-  assert.deepEqual(names("Review"), ["Review question writing", "Probing conversation", "Re-teaching", "Reading a goal&#x27;s scope"]);
+  assert.deepEqual(names("Review"), ["Review question writing", "Probing conversation", "Re-teaching", "What a schedule covers"]);
   assert.deepEqual(names("Practice"), ["Practice planning", "Ladder planning", "Reading problems from files", "Practice item writing", "Parts for drawings", "Practice hints", "Practice judging", "Practice schedules"]);
   // Reading a goal's scope (Describe it) starts on Haiku 5.5 at high effort (the user, 2026-12-11).
   assert.match(html, /<select id="model-goal_scope"[^>]*>[\s\S]*?<option value="claude-haiku-5-5" selected="">Haiku 5\.5<\/option>/);
@@ -197,7 +197,7 @@ test("The byline switch is the one reading choice left: no font, text size or li
   for (const gone of ["Font", "Text size", "Line width", "sample"]) assert.ok(!html.includes(gone), `no ${gone}`);
 });
 
-test("Settings is a row of tabs: About you, LLM (the provider, models, the byline switch, usage), Checking code, Microphone, Advanced, Study record", async () => {
+test("Settings is a row of tabs: LLM (the provider, models, the byline switch, usage), Checking code, Microphone, Advanced, Study record", async () => {
   const mod = await r.load<{
     SettingsTabRow: ComponentType<Record<string, unknown>>;
     tabAfterKey: (tab: string, key: string) => string | null;
@@ -206,19 +206,18 @@ test("Settings is a row of tabs: About you, LLM (the provider, models, the bylin
   assert.match(html, /role="tablist"/);
   const busy = r.html(createElement(mod.SettingsTabRow, { tab: "llm", busy: { checking: true }, onPick: () => undefined }));
   assert.match(busy, /Checking code<span class="work-spinner" role="img" aria-label="In progress"/);
-  assert.deepEqual([...html.matchAll(/role="tab"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]), ["About you", "LLM", "Checking code", "Microphone", "Advanced", "Study record", "Installation", "Log"]);
+  assert.deepEqual([...html.matchAll(/role="tab"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]), ["LLM", "Checking code", "Microphone", "Advanced", "Study record", "Installation", "Log"]);
   // Only the open tab is in the Tab order, and it says it is selected.
   assert.match(html, /aria-selected="true" aria-controls="settings-tabpanel" tabindex="0">LLM</);
-  assert.equal([...html.matchAll(/tabindex="-1"/g)].length, 7);
+  assert.equal([...html.matchAll(/tabindex="-1"/g)].length, 6);
   // The arrow keys step along the row and wrap round; Home and End go to the ends; other keys do nothing.
   assert.equal(mod.tabAfterKey("llm", "ArrowRight"), "checking");
-  assert.equal(mod.tabAfterKey("llm", "ArrowLeft"), "about");
-  assert.equal(mod.tabAfterKey("about", "ArrowLeft"), "log");
+  assert.equal(mod.tabAfterKey("llm", "ArrowLeft"), "log");
   assert.equal(mod.tabAfterKey("advanced", "ArrowRight"), "record");
   assert.equal(mod.tabAfterKey("record", "ArrowRight"), "installation");
   assert.equal(mod.tabAfterKey("installation", "ArrowRight"), "log");
-  assert.equal(mod.tabAfterKey("log", "ArrowRight"), "about");
-  assert.equal(mod.tabAfterKey("microphone", "Home"), "about");
+  assert.equal(mod.tabAfterKey("log", "ArrowRight"), "llm");
+  assert.equal(mod.tabAfterKey("microphone", "Home"), "llm");
   assert.equal(mod.tabAfterKey("llm", "End"), "log");
   assert.equal(mod.tabAfterKey("llm", "Enter"), null);
   // The LLM tab holds the provider, the models, the byline switch and the usage stop; Reading and Appearance are gone.
@@ -277,18 +276,17 @@ test("the model menu names the model a job runs on, from the app's one copy of t
   }
 });
 
-test("Settings > About you is one question over a box with the user's words; what they are used for is behind the question mark, and words too long say so", async () => {
-  const mod = await r.load<{ AboutYouView: ComponentType<Record<string, unknown>> }>("src/renderer/settings/AboutYouSection.tsx");
-  const html = r.html(createElement(mod.AboutYouView, { text: "I am a nurse." }));
-  assert.match(html, /<label for="about-you">What should the app know about you\?<\/label>/);
-  assert.match(html, /<textarea id="about-you"[^>]*>I am a nurse\.<\/textarea>/);
-  assert.match(html, /role="tooltip"[^>]*>The app reads this each time/);
-  // A change waits for the page's Apply: the tab has no button of its own, and nothing says it was saved.
-  assert.ok(!/<button[^>]*class="primary"/.test(html));
+test("Background is three boxes with the user's words; what each is for is behind its question mark, and words too long say so", async () => {
+  const { BackgroundBoxes } = await r.load<{ BackgroundBoxes: ComponentType<Record<string, unknown>> }>("src/renderer/background/BackgroundBoxes.tsx");
+  const draw = (known: string): string => r.html(createElement(BackgroundBoxes, { value: { known, style: "", toward: "Research" }, onBox: () => undefined }));
+  const html = draw("I am a nurse.");
+  assert.deepEqual([...html.matchAll(/<label for="[^"]*">([^<]*)<\/label>/g)].map((m) => m[1]), ["What I already know", "How I like things explained", "What I&#x27;m working toward"]);
+  assert.match(html, /<textarea[^>]*>I am a nurse\.<\/textarea>[\s\S]*<textarea[^>]*><\/textarea>[\s\S]*<textarea[^>]*>Research<\/textarea>/);
+  assert.equal([...html.matchAll(/role="tooltip"/g)].length, 3);
   assert.ok(!html.includes('role="alert"'));
-  const long = r.html(createElement(mod.AboutYouView, { text: "a".repeat(5001) }));
+  const long = draw("a".repeat(5001));
   assert.match(long, /aria-invalid="true"/);
-  assert.match(long, /role="alert">About you is 5,001 characters long; it can have at most 5,000\. Please shorten it\./);
+  assert.match(long, /role="alert">[^<]*5,001 characters long[^<]*5,000/);
 });
 
 test("Settings > Log is a terminal's log: oldest at the top, each line the time, the part of the app and what happened, with its details under it", async () => {

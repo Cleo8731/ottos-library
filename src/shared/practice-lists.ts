@@ -184,7 +184,7 @@ export type PracticeSort = (typeof PRACTICE_SORTS)[number];
 
 export const PRACTICE_SORT_LABEL: Record<PracticeSort, string> = {
   best: "Best order",
-  goal: "Goal date",
+  goal: "Schedule date",
   untouched: "Days untouched",
   trouble: "Recent trouble",
 };

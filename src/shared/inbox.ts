@@ -120,8 +120,8 @@ export interface InboxApi {
   getDropView(codes: string[]): Promise<DropView>;
   /** Removes one of the user's own files from a subject while nothing has used it yet; see src/core/sources/remove.ts. */
   removeSource(subject: string, sourceId: string): Promise<RemoveSourceResult>;
-  /** Removes the files that are finished (taken or refused) from the list. */
-  clearInboxFinished(): Promise<void>;
+  /** Removes the files of one subject that are finished (taken or refused) from the list. */
+  clearInboxFinished(subject: string): Promise<void>;
   /** Calls back when a file's state changes; returns a function that stops the calls. */
   onInboxChanged(callback: () => void): () => void;
   /** The path of a file the user dropped or chose in the window. Answered by the window's own bridge, with no round trip. */

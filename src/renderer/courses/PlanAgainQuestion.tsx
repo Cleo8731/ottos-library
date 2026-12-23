@@ -14,7 +14,7 @@ export function PlanAgainQuestion({ title, children, onCancel, onPlanAgain }: Pr
   return (
     <SettingsWindow title={title} size="small" onClose={onCancel}>
       <div className="leave-question">
-        <p>{children} A new plan takes a few minutes.</p>
+        <p>{children} A new plan can take half an hour or more.</p>
         <div className="action-row">
           <button type="button" className="quiet" onClick={onCancel}>
             Cancel

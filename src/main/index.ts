@@ -26,7 +26,7 @@ import { registerFinderBridge } from "./finder-bridge.ts";
 import { registerDictationBridge } from "./dictation-bridge.ts";
 import { registerPracticeBridge } from "./practice-bridge.ts";
 import { dockerCodeChecking } from "../core/containers/code-tool.ts";
-import { registerGoalsBridge } from "./goals-bridge.ts";
+import { registerReviewSettingsBridge } from "./review-settings-bridge.ts";
 import { registerGitSetupBridge } from "./git-setup-bridge.ts";
 import { registerSignInBridge } from "./sign-in-bridge.ts";
 import { fakeGit, fakeSignIn, fakeSwitches, fakeUsageReader, refusingStarter, type Fakes } from "./fakes.ts";
@@ -100,7 +100,8 @@ function openWindow(): void {
   const win = new BrowserWindow({
     width: 1240,
     height: 820,
-    // The layout is made for 1,000 pixels wide and up; there is no phone layout.
+    // The least window the layout is made for, at each of the three sizes (at Large a page has 869 by 557 pixels of its own here);
+    // there is no phone layout.
     minWidth: 1000,
     minHeight: 640,
     title: "Otto's Library",
@@ -249,11 +250,11 @@ async function startApp(fakes: Fakes): Promise<void> {
   let materials: Materials | null = null;
   let materialsChanged: () => void = () => undefined;
   // A course's timetable is read from its files of course facts, after the course plan's yes (milestone 5b, step 6).
-  const timetables = registerTimetableBridge(db, sources, usage, (noteIds) => conceptsStarted(noteIds));
+  const timetables = registerTimetableBridge(db, sources, usage, (noteIds) => conceptsStarted(noteIds), (fields, scopes) => practice.schedules.make(fields, scopes));
   const practice = registerPracticeBridge(db, studyDirPath(), notes, usage, codeChecking, fakes.scheduler ? fakes.waitMs : undefined, {
     onFileTicked: (subject, sourceId, ticked) => void materials?.setProblemsUse(subject, sourceId, ticked),
     onFilesChanged: () => materialsChanged(),
-  }, figures);
+  }, figures, sources);
   practiceStop = () => practice.stop();
   // Concepts started with no lesson (a "Studied before" mark, a note written in a course learned in class, a topic the class has
   // covered): their Review questions are written ahead, and Practice lists their skills.
@@ -267,13 +268,19 @@ async function startApp(fakes: Fakes): Promise<void> {
   librarian = registerLibrarianBridge(db, notes, sources, studyDirPath(), usage, {
     // A note saved with figures asked for: they are drawn now.
     onNoteCommitted: () => drawFigures(),
-    // The course's first plan says what each of the user's files is used for.
+    // A course's own files are sorted before it is planned, for the user to look at.
+    sortFiles: (subject) => void materials?.sortCourse(subject),
+    onWantsChanged: (subject) => materials?.wantsChanged(subject),
+    onGoalsAdded: () => practice.schedules.adopt(),
+    // The course's first plan says what the files are used for that nobody has sorted.
     onPlanReady: (subject, plan) => materials?.planSorted(subject, plan),
     sorting: { sorting: (subject, id) => materials?.sorting(subject, id) ?? false, sortProblem: (subject) => materials?.sortProblem(subject) ?? null },
     onCourseApproved: (subject) => {
       // The files that hold problems are read from now on: the course has the concepts their problems are sorted by.
       materials?.courseConfirmed(subject);
       timetables.sync(subject);
+      // A schedule made with the course reads what it covers now that the course's skills are known.
+      practice.schedules.coursesChanged();
       // Practice is planned beside the first notes, unless the user switched it off on the plan's yes page.
       const plan = (): void => {
         if (practice.wanted(subject)) planPractice(subject);
@@ -296,13 +303,18 @@ async function startApp(fakes: Fakes): Promise<void> {
     usage,
     routes: {
       // Pages given to a course made from the user's pages get a plan of their own, for the user's yes.
-      pagesAdded: (subject) => librarian?.pagesAdded(subject),
+      pagesAdded: (subject, files) => librarian?.pagesAdded(subject, files),
       pickForRefine: (subject, ids) => librarian?.pickForRefine(subject, ids),
       unpickForRefine: (subject, id) => librarian?.unpickForRefine(subject, id),
       problemFilesChanged: (subject) => practice.files.syncCourse(subject),
       factsFilesChanged: (subject) => timetables.sync(subject),
     },
     partOf: (row) => practice.files.partOf(row),
+    additions: {
+      strikeAddition: async (subject, id) => (await librarian?.strikeAddition(subject, id)) ?? { ok: true },
+      addAgain: async (subject, id) => (await librarian?.addAgain(subject, id)) ?? { ok: true },
+      additionsSeen: (subject) => librarian?.additionsSeen(subject),
+    },
     setRefinePick: (subject, sourceId, picked) => (picked ? librarian?.pickForRefine(subject, [sourceId]) : librarian?.unpickForRefine(subject, sourceId)),
   });
   materials = materialsBridge.materials;
@@ -352,7 +364,7 @@ async function startApp(fakes: Fakes): Promise<void> {
   registerStudyRecordBridge(db, { studyDir: studyDirPath(), stopEverything: shutDown });
   registerProblemsBridge(db);
   registerLifetimeBridge(db);
-  registerGoalsBridge(db, usage, sources);
+  registerReviewSettingsBridge(db);
   // The one-time pass that rewrites the maths of older notes as formulas, when the user says yes on the Library's card.
   const formulaPass = registerFormulaPassBridge(db, notes, usage);
   formulaPassStop = () => void formulaPass.stop();
@@ -459,10 +471,13 @@ app.on("window-all-closed", () => {
   app.quit();
 });
 
-/** Stops the backups and the background work, then closes the database. It runs once: a second call finds nothing open. */
-function shutDown(): void {
-  if (db === undefined) return;
-  stopBackups();
+/**
+ * Stops the backups and the background work, then closes the database. It runs once: a second call finds nothing open. All of it is done
+ * when the function returns, except a backup already running: the promise resolves when that has ended.
+ */
+function shutDown(): Promise<void> {
+  if (db === undefined) return Promise.resolve();
+  const backupsEnded = stopBackups();
   librarian?.stop();
   practiceStop?.();
   formulaPassStop?.();
@@ -472,6 +487,7 @@ function shutDown(): void {
   logEvent(db, "app_quit");
   db.close();
   db = undefined;
+  return backupsEnded;
 }
 
-app.on("before-quit", shutDown);
+app.on("before-quit", () => void shutDown());
