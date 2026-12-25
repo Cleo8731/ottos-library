@@ -4,6 +4,10 @@
 // It is a call of its own, made before anything is planned from the files, so the user sees what each is used for first (the user,
 // 2026-12-23; courses/FilesStep.tsx). It is one call for all the files of a drop, never one for each file, under a job of its own.
 //
+// The model is told what each use does in the app, and nothing about which kind of file gets which use: that is its own judgement
+// (the user, 2026-12-24). Without rules it sorted a real course's sheets of problems and its textbooks as the user had by hand, and with
+// the rules of before it did not (docs/reviews/sorting-step/README.md).
+//
 // A planner still sorts the files nobody has sorted, in its own answer (plannedFilesField): the user may start a plan after a
 // sorting that failed.
 import { cleanText } from "../../shared/locate-quote.ts";
@@ -45,33 +49,30 @@ export function sortingLines(ids: readonly string[], roles: ReadonlyMap<string, 
     return role === undefined ? [] : [`${id} ${role}`];
   });
   return [
-    `Sort the learner's files. Not every file a learner gives is material to teach from: there may be a past exam, an answer key or a syllabus among them. In the answer's "files" list, say for each of these files what it is and what the app may use it for: ${ids.join(", ")}.`,
-    USES_RULES,
+    `Sort the learner's files. In the answer's "files" list, say for each of these files what it is and what the app may use it for: ${ids.join(", ")}.`,
+    USES_IN_THE_APP,
     ...(settled.length === 0 ? [] : [`The learner has already chosen teach or gaps for some of these files: ${settled.join(", ")}. Keep that use for each of them, and add the other uses that fit.`]),
     "Plan concepts only from the files that teach: a concept's passages never name a file that only holds problems, answers or facts about the course.",
     "",
   ];
 }
 
-/** What each use means, for every prompt that asks a model to sort files. */
-export const USES_RULES = `What a file is used for. A file may have several uses: a lecture with exercises at its end is taught from and gives problems. Give every use that fits, and no use that does not.
-- teach: it explains the subject, and it sets what the course covers; notes are written from its text. Lecture notes, slides, a lecture's handout, a textbook chapter, a reading, a guide that explains a topic. Go by what the file is for, not by what could be learned from it: a sheet whose job is to ask questions (a problem set, homework, a discussion sheet, a worksheet, a quiz, a past exam) does not teach, with worked solutions or without. A file that explains and also has exercises teaches, and gives problems too.
-- gaps: extra reading. It only adds to the ideas the course's other files teach, and never decides what the course contains: an idea that only it holds is offered to the learner as a suggestion. Give it in place of teach, never with it. It is for two kinds of file. One is a file that the learner's words or the file itself call extra. The other is a sheet of problems whose worked solutions explain something: a method, a technique, a proof or a use of an idea. Give such a sheet gaps beside problems and solutions, so that what only its solutions show is offered to the learner and not lost. A sheet with no solutions, or with bare answers, gets no gaps. For a whole book given beside lecture files, when neither the learner's words nor the file settle it, give teach, and say in the file's kind that it is a textbook.
-- problems: it holds problems to work: a problem set, homework, a worksheet, a past exam, a quiz, a textbook's exercises.
-- solutions: it holds the answers or worked solutions of problems, its own or another file's: an answer key, a solutions manual.
-- marking: it says how answers are marked: a marking scheme, a rubric.
-- needed: a problem cannot be done without it, and it is not the problem itself: a data set, starter code, a recording, a formula sheet handed out with an exam.
-- facts: it holds facts about the course itself: a syllabus, a schedule, a list of topics, the dates of exams and what each covers.
-- no use at all (an empty list): the app should leave the file alone: a form, a cover page, something that is not about the subject.
-A writer of notes reads only files marked teach or gaps, so it never reads a bare answer key or a marking scheme: those teach nothing by themselves.`;
+/** What each use does in the app, for every prompt that asks a model to sort files. It says no more than that: which file gets which uses is the model's judgement. */
+export const USES_IN_THE_APP = `What each use does in the app. A file may have several uses, or none.
+- teach: the file sets what the course covers, and notes are written from it.
+- gaps: extra reading. The file adds to the ideas that the teach files have, and notes are written with it. An idea that only it has is offered to the learner as a suggestion. A file has teach or gaps, never both.
+- problems: the file's problems go into the bank that the learner practises from.
+- solutions: the file's solutions are matched to problems, and the learner's answers are checked against them.
+- marking: answers are marked by it.
+- needed: the file is handed out with a problem that cannot be done without it.
+- facts: the app reads the class's own schedule from it: what is covered when, the dates, and the exams with what each covers.
+Which file gets which uses is your own judgement.`;
 
-const SYSTEM = `You sort the files a learner gave to one course of a personal study app. The app builds the course from the files: it writes notes from what teaches, puts problems into a bank for practice, keeps solutions away from the writers of notes, and reads facts about the course from a syllabus. For each file you say what it is and what the app may use it for. The learner sees your answer beside each file and corrects it where it is wrong.
+const SYSTEM = `You sort the files a learner gave to one course of a personal study app. For each file, say what it is and what the app should use it for. The learner sees your answer beside each file and can change it.
 
-${USES_RULES}
+${USES_IN_THE_APP}
 
-What the learner wants from the course leads your choice. Where their words say what a file or a kind of file is for ("the textbook is only extra reading", "I want the homework explained, not to do it"), follow them. Where they say nothing about a file, go by what the file is.
-
-How you work: the request shows how each file starts. Where a file's start does not settle what it is, read more of it with read_source, or look for telling words with search_sources. A start seldom shows whether a sheet's solutions explain their steps or only give the answers: read on in such a sheet before you decide about gaps. A file the app could not read has no text: go by its name and by the files around it. Give your answer by calling the output tool, with every file of the request once.`;
+The request shows how each file starts. You can read more of a file with read_source and look for words with search_sources. Give your answer by calling the output tool, with every file of the request once.`;
 
 /** How much of each file's start the request shows; the model reads further with read_source when that is not enough. */
 const START_CHARS = 1500;

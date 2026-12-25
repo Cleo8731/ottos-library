@@ -33,11 +33,12 @@ export const JOBS = {
   // Three hours (the user, 2026-12-22): the longest plan call measured took 52 minutes at extra-high effort
   // (2026-12-22), and a refine rewrites the whole plan.
   course_planner: { model: "claude-opus-5-5", effort: "high", timeoutMs: 10_800_000, elsewhere: "fable" },
-  // Sorting a course's files (materials/sort.ts): says what each file is and what the app may use it for. It ran on the course
-  // planner's setting before it had its own, so it keeps the model, effort and two-hour guard it ran on then. The longest of five sorts
-  // took 4 minutes, for 71 files (Opus 5.6 at extra-high effort, 2026-12-23).
-  file_sorter: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
-  // Reading a course's timetable (timetable/read.ts): its topics and exams, from its files of course facts. As the file sorter, it
+  // Sorting a course's files (materials/sort.ts): says what each file is and what the app may use it for. On three real courses Opus 5.6
+  // at extra-high effort read further into the files than Opus 5.5 at high effort: it found the problems in two exams that begin with
+  // their marks, which the other missed every time (docs/reviews/sorting-step, 2026-12-24). The longest of 14 sorts took 4 minutes, for
+  // 71 files (2026-12-23), far below the guard of two hours.
+  file_sorter: { model: "claude-opus-5-5", effort: "xhigh", timeoutMs: 7_200_000, elsewhere: "fable" },
+  // Reading a course's timetable (timetable/read.ts): its topics and exams, from its files of course facts. It
   // keeps the model, effort and two-hour guard of the course planner's setting, which it ran on before; no read has been timed with a real model yet.
   timetable_reader: { model: "claude-fable-5-2", effort: "high", timeoutMs: 7_200_000 },
   // Practice planning (PD-32): the Practice planner's step 1 (a course's sites, problem bank, recipes and capstones), its refines,

@@ -135,19 +135,19 @@ test("the job table still holds each job's default", () => {
 
 // A call that does its own kind of task has its own setting (the user, 2026-12-10). Four calls that shared a job's setting got one.
 const OWN_JOBS = [
-  { job: "file_sorter", ranOn: "claude-fable-5-2", group: "library", label: "File sorting" },
-  { job: "timetable_reader", ranOn: "claude-fable-5-2", group: "library", label: "Timetable reading" },
-  { job: "problem_reader", ranOn: "claude-fable-5-2", group: "practice", label: "Reading problems from files" },
-  { job: "formula_writer", ranOn: "claude-opus-5-5", group: "library", label: "Formula rewriting" },
-  { job: "practice_ladder_planner", ranOn: "claude-fable-5-2", group: "practice", label: "Ladder planning" },
+  { job: "file_sorter", model: "claude-opus-5-5", effort: "xhigh", group: "library", label: "File sorting" },
+  { job: "timetable_reader", model: "claude-fable-5-2", effort: "high", group: "library", label: "Timetable reading" },
+  { job: "problem_reader", model: "claude-fable-5-2", effort: "high", group: "practice", label: "Reading problems from files" },
+  { job: "formula_writer", model: "claude-opus-5-5", effort: "high", group: "library", label: "Formula rewriting" },
+  { job: "practice_ladder_planner", model: "claude-fable-5-2", effort: "high", group: "practice", label: "Ladder planning" },
 ] as const;
 
-test("file sorting, timetable reading, problem reading, the formula rewrite and ladder planning each have a Settings row, on the model they ran on before", () => {
-  for (const { job, ranOn, group, label } of OWN_JOBS) {
+test("file sorting, timetable reading, problem reading, the formula rewrite and ladder planning each have a Settings row and a default", () => {
+  for (const { job, model, effort, group, label } of OWN_JOBS) {
     assert.ok((SETTINGS_JOBS as readonly string[]).includes(job), `${job} is a job the user can choose a model for`);
     assert.equal(groupOfJob(job), group);
     assert.equal(JOB_INFO[job].label, label);
-    assert.deepEqual([JOBS[job].model, JOBS[job].effort], [ranOn, "high"], `${job} starts on the model it ran on before`);
+    assert.deepEqual([JOBS[job].model, JOBS[job].effort], [model, effort], `${job} starts on its own default`);
   }
   // A group's rows are together, each new row after the job it shared.
   assert.deepEqual(SETTINGS_JOBS.slice(0, 6), ["course_planner", "file_sorter", "timetable_reader", "note_writer", "figure_writer", "formula_writer"]);
@@ -176,6 +176,28 @@ test("a choice made for Practice planning is copied once to ladder planning, whi
   }
 });
 
+test("a choice of Opus 5.5 made for the file sorter gives way to its new default; any other choice stays", () => {
+  for (const [model, effort, after] of [["claude-opus-5-5", "high", 0], ["claude-fable-5-2", "high", 1]] as const) {
+    const { dir, remove } = tempStudyDir();
+    const path = join(dir, DB_FILE_NAME);
+    try {
+      const before = openDbFile(path, MIGRATIONS.filter((m) => m.version < 79));
+      saveSetting(before, "file_sorter", model, effort);
+      saveSetting(before, "note_writer", "claude-opus-5-5", "xhigh");
+      before.close();
+      const db = openDbFile(path);
+      try {
+        const kept = (job: string): number => (db.prepare("SELECT COUNT(*) AS n FROM model_settings WHERE job = ?").get(job) as { n: number }).n;
+        assert.deepEqual([kept("file_sorter"), kept("note_writer")], [after, 1], model);
+      } finally {
+        db.close();
+      }
+    } finally {
+      remove();
+    }
+  }
+});
+
 test("a choice made for a job is copied once to the calls that used to share it, and each is then chosen by itself", () => {
   const { dir, remove } = tempStudyDir();
   const path = join(dir, DB_FILE_NAME);
@@ -188,7 +210,6 @@ test("a choice made for a job is copied once to the calls that used to share it,
     const db = openDbFile(path);
     try {
       const chosen = (job: (typeof SETTINGS_JOBS)[number]): [string, string] => [resolveSetting(db, job).model, resolveSetting(db, job).effort];
-      assert.deepEqual(chosen("file_sorter"), ["claude-opus-5-5", "xhigh"]);
       assert.deepEqual(chosen("timetable_reader"), ["claude-opus-5-5", "xhigh"]);
       assert.deepEqual(chosen("formula_writer"), ["gpt-6.1-terra", "high"]);
       assert.deepEqual(chosen("problem_reader"), ["claude-fable-5-2", "high"], "no choice was made for Practice planning: the default");
@@ -196,7 +217,6 @@ test("a choice made for a job is copied once to the calls that used to share it,
       saveSetting(db, "timetable_reader", "claude-haiku-5-5", "medium");
       assert.deepEqual(chosen("timetable_reader"), ["claude-haiku-5-5", "medium"]);
       assert.deepEqual(chosen("course_planner"), ["claude-opus-5-5", "xhigh"]);
-      assert.deepEqual(chosen("file_sorter"), ["claude-opus-5-5", "xhigh"]);
     } finally {
       db.close();
     }

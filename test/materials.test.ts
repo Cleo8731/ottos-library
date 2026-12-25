@@ -8,7 +8,7 @@ import { gapFileIds, planRow, refineFiles } from "../src/core/librarian/state.ts
 import { coursesView } from "../src/core/librarian/view.ts";
 import { intakesOf, recordIntake } from "../src/core/materials/intakes.ts";
 import { Materials, type MaterialsRoutes } from "../src/core/materials/materials.ts";
-import { SORT_BATCH, sortingLines, USES_RULES } from "../src/core/materials/sort.ts";
+import { SORT_BATCH, sortingLines, USES_IN_THE_APP } from "../src/core/materials/sort.ts";
 import { materialRow, readableBy, settledRoles, usesInForce } from "../src/core/materials/uses.ts";
 import { materialNeeds, materialsView } from "../src/core/materials/view.ts";
 import { Inbox } from "../src/core/sources/inbox.ts";
@@ -327,7 +327,7 @@ test("a course's first plan sorts its files in the planner's own call: no row an
     await f.librarian.idle();
     const prompt = f.model.seen.find((s) => s.prompt.includes("Plan the Coding course"))?.prompt ?? "";
     assert.match(prompt, /Sort the learner's files\.[^\n]*: yours-01, yours-02, yours-03\./);
-    assert.match(prompt, /- solutions: it holds the answers or worked solutions/);
+    assert.match(prompt, /- solutions: the file's solutions are matched to problems/);
     assert.deepEqual(["yours-01", "yours-02", "yours-03"].map((id) => [materialRow(f.study.db, "cd", id)?.sortedBy ?? null, [...usesInForce(materialRow(f.study.db, "cd", id))]]), [
       ["app", ["teach"]],
       ["app", ["solutions"]],
@@ -357,11 +357,10 @@ test("the planner is told which files' teach or gaps the learner has chosen, and
   assert.match(lines, /The learner has already chosen teach or gaps for some of these files: yours-02 teach, yours-03 gaps\. Keep that use for each of them, and add the other uses that fit\./);
   assert.doesNotMatch(lines, /yours-09/, "a file the planner is not asked to sort is not named");
   assert.doesNotMatch(sortingLines(["yours-01"]).join("\n"), /already chosen/);
-  // A book nobody asked about: teach, unless the learner's words or the file say it is extra.
-  assert.match(USES_RULES, /For a whole book given beside lecture files, when neither the learner's words nor the file settle it, give teach, and say in the file's kind that it is a textbook\./);
-  // A sheet that asks questions never teaches (the user, 2026-12-24); what only its worked solutions show is offered as a suggestion.
-  assert.match(USES_RULES, /a sheet whose job is to ask questions \(.*homework.*a past exam\) does not teach, with worked solutions or without\./);
-  assert.match(USES_RULES, /a sheet of problems whose worked solutions explain something: .* Give such a sheet gaps beside problems and solutions/);
+  // What a use does in the app is said, and never which kind of file gets it (the user, 2026-12-24).
+  assert.ok(lines.includes(USES_IN_THE_APP));
+  assert.match(USES_IN_THE_APP, /Which file gets which uses is your own judgement\./);
+  assert.doesNotMatch(USES_IN_THE_APP, /homework|lecture|slides|textbook|past exam|syllabus/i);
 });
 
 test("a whole book's answer, said before the course is planned, holds through the planner's sorting", async () => {

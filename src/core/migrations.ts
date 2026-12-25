@@ -2157,6 +2157,15 @@ export const MIGRATIONS: readonly Migration[] = [
       WHERE json_type(plan, '$.bank') = 'text' AND json_valid(json_extract(plan, '$.bank'));
     `,
   },
+  {
+    version: 79,
+    name: "The files are sorted by the newest Opus",
+    sql: `
+      -- The sorter now goes by its own judgement and reads further into the files, on the newest Opus at extra-high effort (the user,
+      -- 2026-12-24; calls/jobs.ts). A choice of Opus 5.5 made for the sorter before gives way to that default. Any other choice stays.
+      DELETE FROM model_settings WHERE job = 'file_sorter' AND model = 'claude-opus-5-5';
+    `,
+  },
 ];
 
 /**
