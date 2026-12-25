@@ -4,10 +4,10 @@
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { ExamAnswer, LinkableSchedule, TimetableExam, TimetableView } from "../../shared/timetable.ts";
+import { DayField } from "../DayField.tsx";
 import { formatDay } from "../format-day.ts";
 import { FloatTip, HoverNote } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
-import { useLasting } from "../lasting.ts";
 import { onePress } from "../next-question.ts";
 import { openSchedule } from "../practice/open-schedule.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
@@ -127,7 +127,6 @@ function OwnAsk({ subject, files, inClass }: { subject: string; files: readonly 
 /** The day week 1 starts, for files that number their weeks and give no days. */
 function WeekOneAsk({ subject }: { subject: string }) {
   const answer = useWork(`timetable-week-one/${subject}`);
-  const [day, setDay] = useLasting(`timetable/${subject}/week-one`, "");
   return (
     <Ask
       about="the day week 1 starts"
@@ -137,10 +136,7 @@ function WeekOneAsk({ subject }: { subject: string }) {
       error={answer.error}
     >
       <div className="tt-buttons">
-        <input id={`week-one-${subject}`} type="date" value={day} onChange={(e) => setDay(e.target.value)} />
-        <button type="button" className="quiet small" disabled={day === "" || answer.working} onClick={() => void answer.run(() => window.otto.setTimetableWeekOne(subject, day))}>
-          Save
-        </button>
+        <DayField id={`week-one-${subject}`} day="" disabled={answer.working} onDay={(day) => void answer.run(() => window.otto.setTimetableWeekOne(subject, day))} />
       </div>
     </Ask>
   );

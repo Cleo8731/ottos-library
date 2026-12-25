@@ -94,20 +94,6 @@ test("the banner says when the day was, in one line, and offers a new date and a
   assert.doesNotMatch(html, /<h2/);
 });
 
-test("Set new date shows a date box that keeps what was typed, and nothing to save until a day is picked", async () => {
-  const kept = await r.load<typeof import("../src/renderer/lasting.ts")>("src/renderer/lasting.ts");
-  try {
-    kept.setLasting<string | null>("expired/7/2027-01-14", "", null);
-    const html = banner();
-    assert.match(html, /<input id="new-date-7" type="date" min="2027-01-15" autofocus=""/i);
-    assert.match(html, /<button type="submit"[^>]*disabled=""[^>]*>Save the date/);
-    kept.setLasting<string | null>("expired/7/2027-01-14", "2027-02-01", null);
-    assert.doesNotMatch(banner(), /<button type="submit"[^>]*disabled=""/);
-  } finally {
-    kept.forgetLasting("expired/7/2027-01-14");
-  }
-});
-
 // ---- The exams and interviews of a course being made ------------------------------------------------------
 
 /** What the form holds, with nothing written (useCoursePrepares). */

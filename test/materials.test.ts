@@ -261,16 +261,15 @@ test("the user's own choice of a file's uses stands, and says what taking a use 
     const [extra, exam] = [idOf(r, "extra.md"), idOf(r, "exam.md")];
     r.sent.length = 0;
 
-    assert.deepEqual(r.materials.setUses("cd", extra, ["teach", "gaps"]), { ok: false, reason: "A file is taught from, or it is extra reading. Choose one of the two." });
+    assert.deepEqual(r.materials.setUses("cd", [{ id: extra, uses: ["teach", "gaps"] }]), { ok: false, reason: "A file is taught from, or it is extra reading. Choose one of the two." });
     // Marking the gap file as not used takes it off the next refine; the confirm would have said so.
-    assert.deepEqual(r.materials.touch("cd", extra, []), { notes: 0, problems: 0, refine: true });
-    assert.deepEqual(r.materials.setUses("cd", extra, []), { ok: true });
+    assert.deepEqual(r.materials.setUses("cd", [{ id: extra, uses: [] }]), { ok: true });
     assert.deepEqual([[...r.uses(extra)], materialRow(r.f.study.db, "cd", extra)?.sortedBy, materialRow(r.f.study.db, "cd", extra)?.kind], [[], "user", "Further reading"]);
     assert.deepEqual(r.sent, [`unpick cd ${extra}`]);
     assert.deepEqual(refineFiles(r.f.study.db, "cd"), []);
 
     // The tick on Practice's yes page is the use "Problems": the file's other uses stay.
-    assert.deepEqual(r.materials.setUses("cd", exam, ["problems", "solutions"]), { ok: true });
+    assert.deepEqual(r.materials.setUses("cd", [{ id: exam, uses: ["problems", "solutions"] }]), { ok: true });
     assert.deepEqual(r.materials.setProblemsUse("cd", exam, false), { ok: true });
     assert.deepEqual([...r.uses(exam)], ["solutions"]);
     assert.deepEqual(r.materials.setProblemsUse("cd", exam, true), { ok: true });
@@ -279,7 +278,7 @@ test("the user's own choice of a file's uses stands, and says what taking a use 
     // A later sorting never changes what the user chose.
     r.materials.planSorted("cd", { ...planFor(), files: [{ source: extra, kind: "Reading", uses: ["teach"] }] });
     assert.deepEqual([...r.uses(extra)], []);
-    assert.deepEqual(r.materials.setUses("cd", "yours-99", ["teach"]), { ok: false, reason: "That file is not one of this course's files." });
+    assert.deepEqual(r.materials.setUses("cd", [{ id: "yours-99", uses: ["teach"] }]), { ok: false, reason: "That file is not one of this course's files." });
   } finally {
     r.f.dispose();
   }
@@ -360,8 +359,9 @@ test("the planner is told which files' teach or gaps the learner has chosen, and
   assert.doesNotMatch(sortingLines(["yours-01"]).join("\n"), /already chosen/);
   // A book nobody asked about: teach, unless the learner's words or the file say it is extra.
   assert.match(USES_RULES, /For a whole book given beside lecture files, when neither the learner's words nor the file settle it, give teach, and say in the file's kind that it is a textbook\./);
-  assert.match(USES_RULES, /a sheet of problems .* whose worked solutions show a method, a technique, a proof or a use of an idea that the lecture files leave out: give it teach beside problems and solutions\./);
-  assert.match(USES_RULES, /give teach when you cannot tell/, "an idea in a sheet nobody plans from is lost without a word, so the doubt goes to teach");
+  // A sheet that asks questions never teaches (the user, 2026-12-24); what only its worked solutions show is offered as a suggestion.
+  assert.match(USES_RULES, /a sheet whose job is to ask questions \(.*homework.*a past exam\) does not teach, with worked solutions or without\./);
+  assert.match(USES_RULES, /a sheet of problems whose worked solutions explain something: .* Give such a sheet gaps beside problems and solutions/);
 });
 
 test("a whole book's answer, said before the course is planned, holds through the planner's sorting", async () => {
@@ -421,9 +421,9 @@ test("a whole book's answer, said before the course is planned, holds through th
     ]);
 
     // The learner's own choice on Materials later wins, and sets the role to match.
-    assert.deepEqual(materials.setUses("cd", reader, ["teach"]), { ok: true });
+    assert.deepEqual(materials.setUses("cd", [{ id: reader, uses: ["teach"] }]), { ok: true });
     assert.deepEqual(row(reader), [["teach"], "user", "teach"]);
-    assert.deepEqual(materials.setUses("cd", reader, ["problems"]), { ok: true });
+    assert.deepEqual(materials.setUses("cd", [{ id: reader, uses: ["problems"] }]), { ok: true });
     assert.deepEqual(row(reader), [["problems"], "user", null]);
     assert.deepEqual(materials.setBookRole("cd", "yours-99", "teach"), { ok: false, reason: "That file is not one of this course's files." });
   } finally {
@@ -462,5 +462,36 @@ test("a file given to a course that has its plan is sorted as any other: its rol
     assert.deepEqual([[...r.uses(id)], materialRow(r.f.study.db, "cd", id)?.role], [["teach"], null]);
   } finally {
     r.f.dispose();
+  }
+});
+
+test("files changed together are kept together: one plan for what they teach, and none changes when one cannot", async () => {
+  const f = await fixture();
+  try {
+    const sent: string[][] = [];
+    const materials = new Materials({
+      db: f.study.db,
+      sources: f.sources,
+      clock: () => f.now.value,
+      call: { query: fakeQuery(async () => assert.fail("no file is sorted here")), tempRoot: f.study.dir },
+      routes: { pagesAdded: (_s, ids) => void sent.push([...ids]), pickForRefine: () => undefined, unpickForRefine: () => undefined, problemFilesChanged: () => undefined, factsFilesChanged: () => undefined },
+    });
+    const inbox = new Inbox({ store: f.sources, call: { db: f.study.db, clock: () => f.now.value } });
+    inbox.add("cd", [
+      { name: "sheet-1.md", read: async () => enc(LECTURE) },
+      { name: "sheet-2.md", read: async () => enc(EXTRA) },
+    ]);
+    await inbox.idle();
+    const ids = f.sources.forSubject("cd").filter((r) => r.kind === "yours").map((r) => r.id).slice(0, 2);
+    assert.equal(ids.length, 2);
+    assert.deepEqual(materials.setUses("cd", ids.map((id) => ({ id, uses: ["problems"] }))), { ok: true });
+    sent.length = 0;
+    assert.equal(materials.setUses("cd", [{ id: ids[0]!, uses: ["teach"] }, { id: "yours-99", uses: ["teach"] }]).ok, false);
+    assert.deepEqual(materialRow(f.study.db, "cd", ids[0]!)?.uses, ["problems"]);
+    assert.deepEqual(materials.setUses("cd", ids.map((id) => ({ id, uses: ["teach", "problems"] }))), { ok: true });
+    assert.deepEqual(sent, [ids], "the course is planned further once, from both");
+    for (const id of ids) assert.deepEqual([materialRow(f.study.db, "cd", id)?.uses, materialRow(f.study.db, "cd", id)?.sortedBy], [["teach", "problems"], "user"]);
+  } finally {
+    f.dispose();
   }
 });

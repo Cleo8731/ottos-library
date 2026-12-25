@@ -33,19 +33,19 @@ export interface LibrarianApi {
   renameCourse(subject: string, name: string): Promise<CompleteFirstRunResult>;
   /** Each subject's course: its plan to say yes to, or its writing progress. */
   getCourses(): Promise<CoursesView>;
-  /** `part` says which plan of the subject: its course (the default), or the plan for pages added later. */
-  setConceptDepth(subject: string, key: string, depth: Depth, part?: PlanPart): Promise<void>;
-  setConceptDropped(subject: string, key: string, dropped: boolean, part?: PlanPart): Promise<void>;
+  /** `part` says which plan of the subject: its course (the default), or the plan for pages added later. `keys` are the concepts a change is for: one row, or every row the user has picked. */
+  setConceptDepth(subject: string, keys: string[], depth: Depth, part?: PlanPart): Promise<void>;
+  setConceptDropped(subject: string, keys: string[], dropped: boolean, part?: PlanPart): Promise<void>;
   /** Drops every concept of a section on the yes page, or puts them all back. */
   setSectionDropped(subject: string, section: string, dropped: boolean, part?: PlanPart): Promise<void>;
-  /** Ticks or unticks a recommended addition of an imported course; only ticked ones are written. */
-  setAdditionTicked(subject: string, key: string, ticked: boolean, part?: PlanPart): Promise<void>;
+  /** Ticks or unticks recommended additions of an imported course; only ticked ones are written. */
+  setAdditionTicked(subject: string, keys: string[], ticked: boolean, part?: PlanPart): Promise<void>;
   /** Ticks or unticks a passage of the user's files the planner was unsure about; only ticked ones are taught. */
   setUnsureTicked(subject: string, key: string, ticked: boolean, part?: PlanPart): Promise<void>;
   /** Ticks or unticks a section's "Studied before" on the yes page, and with it every concept of the section; the yes applies it. */
   setStudiedTicked(subject: string, section: string, ticked: boolean, part?: PlanPart): Promise<void>;
-  /** Ticks or unticks one concept's "Studied before" on the yes page. */
-  setConceptStudiedTicked(subject: string, key: string, ticked: boolean, part?: PlanPart): Promise<void>;
+  /** Ticks or unticks "Studied before" of single concepts on the yes page. */
+  setConceptStudiedTicked(subject: string, keys: string[], ticked: boolean, part?: PlanPart): Promise<void>;
   /** Ticks "Studied before" on every section of the plan on the yes page, or unticks them all. */
   setAllStudiedTicked(subject: string, ticked: boolean, part?: PlanPart): Promise<void>;
   /** Marks a section of a course after its yes as studied before, or takes the mark back (studied.ts). */

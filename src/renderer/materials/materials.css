@@ -88,17 +88,8 @@
   text-align: left;
 }
 
-/* The names get the most room, then the two columns of words; a column of numbers or buttons is as wide as what it holds. */
+/* The names get the most room; a column of numbers or buttons is as wide as what it holds. */
 .materials-table .plan-col-name {
-  width: 36%;
-}
-
-.materials-table .mat-col-kind {
-  width: 24%;
-}
-
-/* The files looked at before a plan is made from them have no counts, so what each file is takes that room. */
-.materials-table.files-step:not(.is-narrow) .mat-col-kind {
   width: 36%;
 }
 
@@ -136,52 +127,9 @@
   color: var(--ink-2);
 }
 
-/* A narrow window: no column of kinds. A file's kind stands under its name, and the names take the room. */
-.materials-table.is-narrow .plan-col-name {
-  width: 52%;
-}
-
-.materials-table.is-narrow .mat-col-uses {
-  width: 24%;
-}
-
-/* Where a read stands may take two lines there, so the names keep their room. */
-.materials-table.is-narrow .mat-count {
-  white-space: normal;
-}
-
-/* A file's kind takes two lines at most (KindWords). */
-.mat-kind-words {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-
-.hover-note-name:has(> .mat-kind-words) {
-  display: block;
-}
-
-.mat-kind-under {
-  color: var(--ink-2);
-  font-size: var(--fs-1);
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.materials-table.is-narrow .plan-name:has(.mat-kind-under) {
-  padding-top: var(--s2);
-  padding-bottom: var(--s2);
-}
-
 /* A table of pages or sites has one column of words beside the names, so the names, which are long titles, get most of the room. */
 .materials-table.is-links .plan-col-name {
   width: 60%;
-}
-
-.materials-table .mat-col-uses {
-  width: 22%;
 }
 
 .materials-table :is(.mat-col-count, .mat-count, .mat-col-menu, .mat-menu) {
@@ -205,15 +153,6 @@
   margin-left: auto;
 }
 
-/* The uses' cell holds a button that fills it, so the cell keeps only a little room of its own. */
-.materials-table .mat-uses {
-  padding: 0 var(--s1);
-}
-
-.materials-table .mat-kind {
-  overflow-wrap: anywhere;
-}
-
 /* The box's own edge ends the table. */
 .materials-table tbody:last-child tr:last-child > * {
   border-bottom: 0;
@@ -223,16 +162,6 @@
 .mat-quiet,
 .materials-table .mat-quiet {
   color: var(--ink-2);
-}
-
-.materials-table .mat-uses > .mat-quiet {
-  display: block;
-  padding: var(--s1) var(--s2);
-  overflow-wrap: anywhere;
-}
-
-.materials-table .mat-uses > .mat-state {
-  padding: 0 var(--s2);
 }
 
 /* Words with a turning mark beside them, on the line of the row's name. */
@@ -263,6 +192,13 @@
   max-width: 12rem;
 }
 
+/* A failed file's tag and the "?" that says why go to the next line together. */
+.mat-failed {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
 /* The row that expands onto the files a zip or folder left out: set inside its group, with its own chevron. */
 .plan-table.grouped .mat-sub-row > .plan-name {
   padding-left: calc(var(--s3) + var(--s6));
@@ -284,7 +220,7 @@
 
 /* Narrower still (the smallest window at the size Large): the cells stand closer, two buttons in a cell stand one under the other, and a
    file that was left out is set in less, so the names keep the room that these took. */
-.table-box:has(> .materials-table) {
+.table-box:has(> .materials-table:not(.uses-table)) {
   container: materials-table / inline-size;
 }
 
@@ -297,17 +233,8 @@
     padding-inline: var(--s1);
   }
 
-  .materials-table .mat-uses {
-    padding: 0;
-  }
-
   .materials-table .plan-name {
     padding-right: var(--s1);
-  }
-
-  /* "Teach from it" and "Not sorted yet" on one line. */
-  .materials-table.is-narrow .mat-col-uses {
-    min-width: 6.6rem;
   }
 
   .materials-table .mat-row-buttons {
@@ -328,41 +255,147 @@
   }
 }
 
-/* ---- What a file is used for: the button in its row ---- */
+/* ---- The files, with a column of tick boxes for each use (UsesTable.tsx) ---- */
 
-.uses-button {
-  display: flex;
-  align-items: center;
-  gap: var(--s1);
-  width: 100%;
-  min-height: 30px;
-  padding: 2px var(--s2);
-  border: 1px solid transparent;
-  border-radius: var(--r-small);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+/* Every column has its width, so the names take what is left. At a window 1,280 pixels wide that is enough for them (1,036 pixels in a
+   course's Materials, the widest). In a narrower one the table is wider than its page and scrolls sideways under the names, which stand
+   still. */
+.uses-table {
+  --name-least: 220px;
+  --use-w: 88px;
+  --head-h: 64px;
+  --counts-w: 0px;
+  table-layout: fixed;
+  min-width: calc(var(--name-least) + 7 * var(--use-w) + var(--counts-w) + 44px);
 }
 
-.uses-button:is(:hover, [aria-expanded="true"]) {
-  border-color: var(--edge);
-  background: var(--well);
+.uses-table.has-counts {
+  --counts-w: 156px;
 }
 
-.uses-button.is-none .uses-words {
-  color: var(--ink-2);
+.materials-table.uses-table .plan-col-name {
+  width: auto;
 }
 
-.uses-words {
-  flex: 1;
+.materials-table.uses-table .mat-col-use {
+  width: var(--use-w);
+}
+
+.materials-table.uses-table .mat-col-count {
+  width: 60px;
+}
+
+/* "Problems found" and, in a row, "Read again". */
+.materials-table.uses-table .mat-col-count ~ .mat-col-count {
+  width: 96px;
+}
+
+.materials-table.uses-table .mat-col-menu {
+  width: 44px;
+}
+
+/* A head of two lines or three: "Needed for a problem". */
+.materials-table.uses-table thead th {
+  padding-inline: var(--s1);
+  line-height: 1.2;
+  white-space: normal;
+}
+
+.uses-table thead .plan-col-title {
+  gap: 1px;
+}
+
+/* The dots stand on the name's first line, as the boxes do. */
+.materials-table.uses-table tr:has(.tick-box) > .mat-menu {
+  padding-block: 5px;
+  vertical-align: top;
+}
+
+.uses-table :is(.mat-col-use, .mat-use) {
+  padding-inline: 2px;
+  text-align: center;
+}
+
+/* The names stay at the left edge, solid, with a stronger line where the rest goes under them. They are held a pixel past the edge, and the
+   heads a second one, so nothing shows through where the edge falls inside a pixel. */
+.uses-table :is(.plan-col-name, .plan-name) {
+  position: sticky;
+  left: -1px;
+  border-right: 1px solid var(--hair-strong);
+}
+
+.plan-box .uses-table thead th {
+  top: -2px;
+}
+
+/* The files page's table has no groups that set the names in. So it fits a window 1,280 pixels wide at the size Large too, which leaves it 872
+   pixels. */
+.plan-box .uses-table {
+  --name-least: 200px;
+}
+
+/* The line over a name is drawn by the name's own cell. A solid cell may reach part of a pixel over the one above it, and would hide the
+   line at that one's foot. */
+.uses-table tbody .plan-name {
+  z-index: 1;
+  border-bottom-color: transparent;
+  background-color: var(--pop);
+  box-shadow: 0 -1px 0 var(--hair);
+}
+
+.uses-table .plan-section-row > .plan-name {
+  z-index: 3;
+  border-bottom-color: var(--hair);
+  background-color: var(--band-fill);
+}
+
+.uses-table thead .plan-col-name {
+  z-index: 4;
+}
+
+.uses-table :is(.plan-col-name, .plan-name) + :is(th, td) {
+  border-left: 0;
+}
+
+.materials-table.uses-table .mat-count {
+  padding-inline: var(--s1) var(--s2);
+  white-space: normal;
+}
+
+.uses-table .mat-count .mat-row-buttons {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* The box round the table is as wide as the table, and what stands over it stays in view when it scrolls sideways. */
+.table-box:has(> .uses-table) {
+  min-width: calc(220px + 7 * 88px + 156px + 44px);
+}
+
+.materials-drop {
+  position: sticky;
+  left: 0;
+}
+
+/* Where the page scrolls in the tab's stead (tab-room.ts) and is too narrow for every column, only the table goes sideways, in its own box.
+   A box that scrolls holds what is in it, so there the heads go up with their rows. */
+.in-page .table-box:has(> .uses-table.goes-sideways) {
   min-width: 0;
+  overflow-x: auto;
 }
 
-.uses-chev {
-  flex: none;
-  color: var(--ink-2);
+.in-page .uses-table.goes-sideways :is(thead th, .plan-section-row > *) {
+  top: auto;
+}
+
+/* In Practice's settings the table has four uses, no counts and no dots, and its own box scrolls sideways. */
+.setup-table:has(> .uses-table) {
+  overflow-x: auto;
+}
+
+.setup-table .uses-table {
+  --name-least: 180px;
+  min-width: calc(var(--name-least) + 4 * var(--use-w));
 }
 
 /* ---- A box of choices drawn against the window (Popover.tsx) ---- */
@@ -402,90 +435,10 @@
   background: var(--hover);
 }
 
-/* The menu of a file's uses: a tick box for each use, with the one line that says what the use does. */
-.uses-menu {
-  /* Wide enough that most of the lines under the names stay on one line, which keeps the menu short. */
-  width: min(510px, 100vw - 12px);
-  padding: var(--s2) var(--s2) var(--s3);
-  display: flex;
-  flex-direction: column;
-}
-
-.uses-file {
-  margin: 0 var(--s2) var(--s1);
-  padding: var(--s1) 0 var(--s2);
-  border-bottom: 1px solid var(--hair);
-  font: var(--card-name);
-  overflow-wrap: anywhere;
-}
-
-.uses-list {
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-
-.uses-list label {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0 var(--s2);
-  align-items: center;
-  padding: 6px var(--s2);
-  border-radius: var(--r-small);
-  cursor: pointer;
-}
-
-.uses-list label:is(:hover, :focus-within) {
-  background: var(--hover);
-}
-
-.uses-name {
-  font-weight: 600;
-}
-
-.uses-line {
-  grid-column: 2;
-  color: var(--ink-2);
-  font-size: var(--fs-1);
-  line-height: 1.35;
-}
-
-/* What the change would touch: said before it is saved. */
-.uses-touch {
-  margin: var(--s2) var(--s2) 0;
-  padding: var(--s2) var(--s3);
-  border: 1px solid var(--blue-edge);
-  border-radius: var(--r-small);
-  background: var(--blue-wash);
-  font-size: var(--fs-1);
-  line-height: 1.4;
-}
-
-.uses-touch p {
-  margin: 0;
-}
-
-.uses-touch p + p {
-  margin-top: var(--s1);
-}
-
+/* Why an action of a menu was refused, in the menu. */
 .uses-problem {
   margin: var(--s2) var(--s2) 0;
   color: var(--bad);
   font-size: var(--fs-1);
 }
 
-.uses-buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--s2);
-  margin: var(--s3) var(--s2) 0;
-}
-
-/* The menu's two buttons are one height. */
-.uses-buttons .primary.small {
-  min-height: 28px;
-  padding: 0 var(--s3);
-  font-size: var(--fs-1);
-}

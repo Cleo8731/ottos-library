@@ -248,7 +248,8 @@ test("the list of new depths shows each concept's depth now, its new one and why
 test("after the yes the window with the user's words has the depths gone over again; before it, the plan", async () => {
   const { CoursePurposeView } = await r.load<{ CoursePurposeView: ComponentType<Record<string, unknown>> }>("src/renderer/courses/CoursePurpose.tsx");
   const drawn = (again: "plan" | "depths" | null): string => r.html(createElement(CoursePurposeView, { course: { code: "cd", name: "Coding", purpose: "Solve problems" }, again, words: "Solve problems" }));
-  assert.match(drawn("depths"), /Save and go over the depths again/);
-  assert.match(drawn("plan"), /Save and go over the plan again/);
-  assert.doesNotMatch(drawn(null), /go over/);
+  assert.match(drawn("depths"), /Go over the depths again/);
+  assert.match(drawn("plan"), /Go over the plan again/);
+  assert.doesNotMatch(drawn(null), /go over/i);
+  for (const again of ["depths", "plan", null] as const) assert.doesNotMatch(drawn(again), /Save/, "the words are kept as the window closes (the user, 2026-12-24)");
 });

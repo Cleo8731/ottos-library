@@ -23,14 +23,14 @@ import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { learnerContext } from "../learner.ts";
 import { wantsLines } from "../librarian/sifting.ts";
-import { planRow, refineFiles } from "../librarian/state.ts";
+import { planRow } from "../librarian/state.ts";
 import { failureText } from "../calls/failure.ts";
-import { attachSolution, bankOfFile, fileSourceByFileId, keptSolution, setKeptState } from "../practice/files-store.ts";
+import { attachSolution, keptSolution, setKeptState } from "../practice/files-store.ts";
 import type { EntryOutcome } from "../sources/inbox.ts";
 import { removeOwnSource } from "../sources/remove.ts";
 import type { SourceRecord, SourceStore } from "../sources/store.ts";
 import type { CoursePlan } from "../../shared/courses.ts";
-import { mayRead, roleOfUses, type CopyAnswer, type MaterialRole, type MaterialsResult, type MaterialUse, type UsesTouch } from "../../shared/materials.ts";
+import { mayRead, roleOfUses, type CopyAnswer, type MaterialRole, type MaterialsResult, type MaterialUse, type UsesChange } from "../../shared/materials.ts";
 import { studyDayOf } from "../study-day.ts";
 import { deleteIntake, intakeById, intakesOf, recordIntake } from "./intakes.ts";
 import { applySorted, runSort, SORT_BATCH, type SortFile } from "./sort.ts";
@@ -58,8 +58,6 @@ export interface MaterialsOptions {
   /** The model-call settings; tests pass a fake `query`. The database and clock are set here. */
   call?: Omit<CallDeps, "db" | "clock" | "usage">;
   usage?: PlanUsage;
-  /** How many notes of a course cite a saved source; the Library knows (view.ts). */
-  citingNotes?: (subject: string, sourceId: string) => number;
   /** Called after what the window shows has changed. */
   onChange?: () => void;
 }
@@ -299,33 +297,33 @@ export class Materials {
 
   // ---- The user's own word ------------------------------------------------------------------------------------------
 
-  /** What setting a file's uses to these would touch. Nothing of it is undone by the change: notes and attempts stay. */
-  touch(subject: string, sourceId: string, uses: readonly MaterialUse[]): UsesTouch {
-    const none: UsesTouch = { notes: 0, problems: 0, refine: false };
-    if (this.file(subject, sourceId) === null) return none;
-    const was = usesInForce(materialRow(this.o.db, subject, sourceId));
-    const now = tidyUses(uses);
-    const practiceRow = fileSourceByFileId(this.o.db, subject, sourceId);
-    return {
-      notes: mayRead(was, "writer") && !mayRead(now, "writer") ? (this.o.citingNotes?.(subject, sourceId) ?? 0) : 0,
-      problems: was.includes("problems") && !now.includes("problems") && practiceRow !== null ? bankOfFile(this.o.db, subject, practiceRow.id).length : 0,
-      refine: !mayRead(now, "planner") && refineFiles(this.o.db, subject).includes(sourceId),
-    };
-  }
-
-  /** The user's own choice of a file's uses. It stands: no later sorting changes it. Its teach or gaps becomes the file's role. */
-  setUses(subject: string, sourceId: string, uses: readonly MaterialUse[]): MaterialsResult {
-    if (this.file(subject, sourceId) === null) return NO(NOT_A_FILE);
-    const now = tidyUses(uses);
-    if (now.includes("teach") && now.includes("gaps")) return NO("A file is taught from, or it is extra reading. Choose one of the two.");
-    const row = materialRow(this.o.db, subject, sourceId);
-    if (row?.replacedBy != null) return NO("A newer version replaced this file, so it is used for no new work.");
-    const was = usesInForce(row);
-    setMaterial(this.o.db, subject, sourceId, { uses: now, sortedBy: "user", role: roleOfUses(now) }, this.clock);
-    // Setting its uses also answers whether it is a file of its own: it is.
-    if (row?.copyOf != null) setCopyOf(this.o.db, subject, sourceId, null);
-    logEvent(this.o.db, "material_uses_set", { subject, source: sourceId, before: was, after: now }, this.clock);
-    this.route(subject, [sourceId], new Map([[sourceId, was]]));
+  /**
+   * The user's own choice of what files are used for. It stands: no later sorting changes it. A file's teach or gaps becomes its
+   * role. Files changed together are sent on together, so the course is planned further once and not once for each. When one of them
+   * cannot be changed, none is.
+   */
+  setUses(subject: string, changes: readonly UsesChange[]): MaterialsResult {
+    if (changes.some((c) => this.file(subject, c.id) === null)) return NO(NOT_A_FILE);
+    const next = changes.map((c) => ({ id: c.id, now: tidyUses(c.uses), row: materialRow(this.o.db, subject, c.id) }));
+    if (next.some(({ now }) => now.includes("teach") && now.includes("gaps"))) return NO("A file is taught from, or it is extra reading. Choose one of the two.");
+    if (next.some(({ row }) => row?.replacedBy != null)) return NO("A newer version replaced this file, so it is used for no new work.");
+    const before = new Map<string, readonly MaterialUse[]>();
+    this.o.db.exec("BEGIN");
+    try {
+      for (const { id, now, row } of next) {
+        const was = usesInForce(row);
+        before.set(id, was);
+        setMaterial(this.o.db, subject, id, { uses: now, sortedBy: "user", role: roleOfUses(now) }, this.clock);
+        // Setting its uses also answers whether it is a file of its own: it is.
+        if (row?.copyOf != null) setCopyOf(this.o.db, subject, id, null);
+        logEvent(this.o.db, "material_uses_set", { subject, source: id, before: was, after: now }, this.clock);
+      }
+      this.o.db.exec("COMMIT");
+    } catch (e) {
+      this.o.db.exec("ROLLBACK");
+      throw e;
+    }
+    this.route(subject, [...before.keys()], before);
     this.changed();
     return { ok: true };
   }
@@ -349,7 +347,7 @@ export class Materials {
   setProblemsUse(subject: string, sourceId: string, on: boolean): MaterialsResult {
     const now = usesInForce(materialRow(this.o.db, subject, sourceId));
     if (now.includes("problems") === on) return { ok: true };
-    return this.setUses(subject, sourceId, on ? [...now, "problems"] : now.filter((u) => u !== "problems"));
+    return this.setUses(subject, [{ id: sourceId, uses: on ? [...now, "problems"] : now.filter((u) => u !== "problems") }]);
   }
 
   /** The user's answer for a file that looks like a changed copy of another: it is that file's new version, or both are kept. */

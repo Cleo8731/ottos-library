@@ -1,7 +1,7 @@
 // A small box of choices that opens at a button and is drawn against the window, not inside the page, so the box around a table
 // never cuts it off. It opens under its button, or over it when there is too little room below (held by its lower edge then, so a
 // box that grows or shrinks, such as a search's results, stays against the button); a press outside it, Escape, or a scroll that
-// moves the button puts it away. A box that puts text in a field (the symbol picker, the formula window) is placed so the field stays in
+// takes the button away from it puts it away. A box that puts text in a field (the symbol picker, the formula window) is placed so the field stays in
 // view: under it, or beside it, before it would fall back to covering it (the agent, 2026-12-18). A file's "Used for" menu and its three dots use it, and so does the symbol picker over a Practice
 // item's text box. It is drawn in, and listens to, the window its button is in: the app's own, or a pop-out (host-window.ts).
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
@@ -10,6 +10,8 @@ import { useHostWindow } from "../host-window.ts";
 
 /** The gap between the button and the box, and between the box and the window's edge, in pixels. */
 const GAP = 6;
+/** How far a scroll may move the button before the box is put away, in pixels: a box that comes to rest on a whole row moves by one or two. */
+const SCROLL_SLACK = 4;
 /** The room a form in a row keeps under itself for the lines a choice in it can add (what a file's change of uses touches), in pixels. */
 const ROOM_TO_GROW = 110;
 
@@ -111,9 +113,12 @@ export function Popover({ anchor, align = "start", onClose, className, label, ro
     };
     // Only a scroll that moves the button would leave the box behind: the page's, or that of a pane the button is in. A scroll inside
     // the box, or in a text box beside the button, is not that.
+    const opened = anchor.current?.getBoundingClientRect();
     const onScroll = (e: Event): void => {
       const at = e.target as Node | null;
-      if (anchor.current !== null && typeof at?.contains === "function" && at.contains(anchor.current)) onClose();
+      if (anchor.current === null || typeof at?.contains !== "function" || !at.contains(anchor.current)) return;
+      const is = anchor.current.getBoundingClientRect();
+      if (opened === undefined || Math.abs(is.top - opened.top) > SCROLL_SLACK || Math.abs(is.left - opened.left) > SCROLL_SLACK) onClose();
     };
     // A press is read as it starts, before anything under it can act: a menu inside the box (a formula editor's) takes its item away as
     // it is pressed, and a later "mouse down" would then land on the page behind, as if pressed outside.

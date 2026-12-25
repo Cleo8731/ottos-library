@@ -1,9 +1,8 @@
 // "What you want from it" in a course's three dots: a small window with the user's own words on what they want from the course, open to
-// change at any time (the user, 2026-12-22). Before the course is planned from its files, saving also sorts them again by the new words,
-// apart from the ones the user has set by hand. While the course's plan waits for the yes, a second button also has the plan gone over
-// again from the new words, as a refine, with what it changes marked for the yes. After the yes that button has the depths gone over again:
-// the ones that would change are a list for the user (DepthsPage.tsx), and saving alone starts nothing. Words typed and not saved are kept
-// for the next time the window opens.
+// change at any time (the user, 2026-12-22). It has no Save (the user, 2026-12-24): the words are kept as the window closes. Before the
+// course is planned from its files, new words also have the files sorted again, apart from the ones the user has set by hand. While the
+// course's plan waits for the yes, the button has the plan gone over again from the words, as a refine, with what it changes marked for the
+// yes. After the yes it has the depths gone over again: the ones that would change are a list for the user (DepthsPage.tsx).
 import { useRef, useState, type ReactElement } from "react";
 import type { SubjectCourse } from "../../shared/courses.ts";
 import { FloatTip } from "../HoverNote.tsx";
@@ -23,26 +22,22 @@ const AFTER_YES = "Lessons, questions and problems written from now on follow th
 
 interface ViewProps {
   course: Pick<SubjectCourse, "code" | "name" | "purpose">;
-  /** The course's files wait for the user's look, and are sorted again by the words. */
-  filesOpen?: boolean;
   /** What can be gone over again from the new words: the plan that waits for the yes, or the depths of a course that had it. `blocked` says why not now. */
   again: "plan" | "depths" | null;
   blocked?: string | null;
   words: string;
-  doing?: "save" | "again" | null;
+  /** The words are being kept, or the plan or the depths started. */
+  busy?: boolean;
   /** Why the words could not be saved, in the main process's words. */
   problem?: string | null;
   onWords?: (words: string) => void;
-  onSave?: (again: boolean) => void;
+  onAgain?: () => void;
   onClose?: () => void;
 }
 
 /** The window as drawn, with nothing of its own to remember. */
-export function CoursePurposeView({ course, filesOpen = false, again, blocked = null, words, doing = null, problem = null, onWords, onSave, onClose }: ViewProps): ReactElement {
+export function CoursePurposeView({ course, again, blocked = null, words, busy = false, problem = null, onWords, onAgain, onClose }: ViewProps): ReactElement {
   const field = useRef<HTMLTextAreaElement>(null);
-  const wanted = words.trim();
-  const same = wanted === course.purpose.trim();
-  const busy = doing !== null;
   return (
     <SettingsWindow title={course.name} size="small" startAt={field} onClose={busy ? null : (onClose ?? (() => undefined))}>
       <div className="course-purpose">
@@ -54,16 +49,13 @@ export function CoursePurposeView({ course, filesOpen = false, again, blocked = 
         </p>
         <CourseWants id="course-purpose" words={words} field={field} disabled={busy} onChange={(next) => onWords?.(next)} />
         {problem !== null && <WorkError>{problem}</WorkError>}
-        <div className="action-row">
-          {again !== null && (
-            <WorkButton className="quiet" working={doing === "again"} workingLabel="Starting…" tick={false} disabled={busy || wanted === "" || blocked !== null} title={blocked ?? undefined} onClick={() => onSave?.(true)}>
-              {again === "plan" ? "Save and go over the plan again" : "Save and go over the depths again"}
+        {again !== null && (
+          <div className="action-row">
+            <WorkButton className="quiet" working={busy} workingLabel="Starting…" tick={false} disabled={busy || words.trim() === "" || blocked !== null} title={blocked ?? undefined} onClick={onAgain}>
+              {again === "plan" ? "Go over the plan again" : "Go over the depths again"}
             </WorkButton>
-          )}
-          <WorkButton className="primary" working={doing === "save"} workingLabel="Saving…" tick={false} disabled={busy || wanted === "" || same} onClick={() => onSave?.(false)}>
-            {filesOpen ? "Save and sort the files again" : "Save"}
-          </WorkButton>
-        </div>
+          </div>
+        )}
       </div>
     </SettingsWindow>
   );
@@ -73,15 +65,22 @@ export function CoursePurposeView({ course, filesOpen = false, again, blocked = 
 export function CoursePurpose({ course, onClose, onAgain }: { course: SubjectCourse; onClose: () => void; onAgain: (page: "plan" | "depths") => void }): ReactElement {
   const kept = `course/${course.code}/purpose`;
   const [words, setWords] = useLasting(kept, course.purpose);
-  const [doing, setDoing] = useState<"save" | "again" | null>(null);
+  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const again = course.stage === "ready" ? "plan" : WRITING_STAGES.has(course.stage) ? "depths" : null;
-  async function save(goOver: boolean): Promise<void> {
-    setDoing(goOver ? "again" : "save");
-    setProblem(null);
+  /** Keeps the words, then goes over the plan or the depths when asked to, and closes. A refusal keeps the window open with its reason. */
+  async function leave(goOver: boolean): Promise<void> {
+    const wanted = words.trim();
+    // Refused words that the user leaves as they are wait in the window for the next time. The course keeps the ones it had.
+    if (!goOver && problem !== null) return onClose();
+    if (!goOver && (wanted === "" || wanted === course.purpose.trim())) {
+      forgetLasting(kept);
+      return onClose();
+    }
+    setBusy(true);
     const saved = await window.otto.setCoursePurpose(course.code, words);
     const result = !saved.ok || !goOver || again === null ? saved : again === "plan" ? await window.otto.refinePlan(course.code, "course", REFINE_FROM_WANTS) : await window.otto.goOverDepths(course.code);
-    setDoing(null);
+    setBusy(false);
     if (!result.ok) return setProblem(result.reason);
     forgetLasting(kept);
     onClose();
@@ -90,18 +89,17 @@ export function CoursePurpose({ course, onClose, onAgain }: { course: SubjectCou
   return (
     <CoursePurposeView
       course={course}
-      filesOpen={course.stage === "files"}
       again={again}
       blocked={again === "depths" ? (course.depths?.stage === "running" ? "The depths are being gone over now." : null) : course.refine.stage === "refining" ? "The plan is being refined now." : course.refine.blocked}
       words={words}
-      doing={doing}
+      busy={busy}
       problem={problem}
       onWords={(next) => {
         setWords(next);
         setProblem(null);
       }}
-      onSave={(goOver) => void save(goOver)}
-      onClose={onClose}
+      onAgain={() => void leave(true)}
+      onClose={() => void leave(false)}
     />
   );
 }

@@ -101,7 +101,7 @@ test("a new course's files are sorted first, and the plan is made from them as t
     assert.equal(a.course().refine.blocked, "The course is not planned yet.");
 
     // The user calls the book extra reading. No plan starts from that by itself.
-    assert.deepEqual(a.materials.setUses("sd", "yours-02", ["gaps"]), { ok: true });
+    assert.deepEqual(a.materials.setUses("sd", [{ id: "yours-02", uses: ["gaps"] }]), { ok: true });
     await a.f.librarian.idle();
     assert.equal(a.course().stage, "files");
     assert.equal(openMore(a.f.study.db, "sd"), null);
@@ -149,7 +149,7 @@ test("new words for the course sort again only the files the user has not set by
     firstRun(a.f, { sd: "course" });
     a.f.librarian.coursesAdded(["sd"]);
     await a.materials.idle();
-    a.materials.setUses("sd", "yours-02", ["gaps"]);
+    a.materials.setUses("sd", [{ id: "yours-02", uses: ["gaps"] }]);
     assert.deepEqual(setPurpose(a.f.study.db, "sd", "I want to follow the lectures closely."), { ok: true });
     a.materials.wantsChanged("sd");
     await a.materials.idle();
@@ -176,7 +176,7 @@ test("Plan again on a plan that waits brings the look at the files back, and Sor
     firstRun(a.f, { sd: "course" });
     a.f.librarian.coursesAdded(["sd"]);
     await a.materials.idle();
-    a.materials.setUses("sd", "yours-02", ["gaps"]);
+    a.materials.setUses("sd", [{ id: "yours-02", uses: ["gaps"] }]);
     a.f.librarian.planFiles("sd");
     await a.f.librarian.idle();
     assert.equal(a.course().stage, "ready");
@@ -250,13 +250,13 @@ test("new files the user leaves with nothing to teach from start no plan, and on
     await a.f.librarian.idle();
 
     await a.give("sd", { "balancing.md": BALANCING });
-    a.materials.setUses("sd", "yours-02", ["problems"]);
+    a.materials.setUses("sd", [{ id: "yours-02", uses: ["problems"] }]);
     assert.equal(a.course().more?.stage, "files", "the page stays while the user is on it");
     a.f.librarian.planFiles("sd", "more");
     await a.f.librarian.idle();
     assert.equal(a.course().more, null);
     assert.ok(!a.f.calls.some((c) => c.startsWith("more:")));
-    a.materials.setUses("sd", "yours-02", ["teach"]);
+    a.materials.setUses("sd", [{ id: "yours-02", uses: ["teach"] }]);
     assert.deepEqual(a.course().more?.files, ["yours-02"]);
   } finally {
     a.f.dispose();

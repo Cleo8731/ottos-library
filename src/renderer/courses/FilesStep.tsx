@@ -1,40 +1,23 @@
-// The course's own files before anything is planned from them (the user, 2026-12-23): the app has said what each file is and what it is
-// used for, and shows them by that use. The user changes what is wrong in a file's row, and starts the plan with one button. The same
-// page is shown for files added to a course later, with only those files on it.
+// The course's own files before anything is planned from them (the user, 2026-12-23): the app has said what each file is used for, and
+// the user changes what is wrong in the tick boxes and starts the plan with one button. The files stand in the order of their names, so a
+// class's homework is one block that a single drag can paint (the user, 2026-12-24). The same page is shown for files added to a course
+// later, with only those files on it.
 //
 // What each file is used for is the course's Materials (useMaterials.ts), so a change here is a change there.
 import type { ReactElement } from "react";
 import type { PlanPart } from "../../shared/courses.ts";
-import type { MaterialFile, MaterialsView } from "../../shared/materials.ts";
-import { useFold } from "../Fold.tsx";
-import { CopyAsks, FileMenu, FileName, stateOf, KindWords, needsSorting, StateTag, USES_TIP, useNarrow } from "../materials/MaterialsPage.tsx";
-import { UsesMenu } from "../materials/UsesMenu.tsx";
+import { MATERIAL_USES, type MaterialFile, type MaterialsView } from "../../shared/materials.ts";
+import { CopyAsks, FileMenu, FileName, FileState, needsSorting } from "../materials/MaterialsPage.tsx";
+import { UsesCells, UsesHeads, UsesRefusal, UsesTable } from "../materials/UsesTable.tsx";
 import { useMaterials } from "../materials/useMaterials.ts";
-import { ColumnName, RowButton } from "../TableParts.tsx";
 import { TabsBox } from "../TabsBox.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { FailedBox } from "./FailedBox.tsx";
 import "../materials/materials.css";
 
-/** The kinds of file the page tells apart, by what each does to the course, in the order the plan reads them. */
-const GROUPS = [
-  { id: "unsorted", name: "Not sorted yet" },
-  { id: "teach", name: "Teach from it" },
-  { id: "gaps", name: "Extra reading" },
-  { id: "problems", name: "Problems and solutions" },
-  { id: "facts", name: "Course facts" },
-  { id: "none", name: "Not used" },
-] as const;
-type GroupId = (typeof GROUPS)[number]["id"];
-
-/** Where a file stands. One with several uses stands under the one that counts most for what the course holds. */
-export function groupOf(file: Pick<MaterialFile, "uses" | "sortedBy">): GroupId {
-  if (file.sortedBy === null) return "unsorted";
-  if (file.uses.includes("teach")) return "teach";
-  if (file.uses.includes("gaps")) return "gaps";
-  if (file.uses.length === 0) return "none";
-  return file.uses.every((u) => u === "facts") ? "facts" : "problems";
-}
+/** The files by where they sat and what they are called, with "week 2" before "week 10". */
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const inOrder = (files: readonly MaterialFile[]): MaterialFile[] => [...files].sort((a, b) => byName.compare(a.path ?? a.name, b.path ?? b.name));
 
 interface Props {
   subject: string;
@@ -54,7 +37,7 @@ export function FilesStep({ subject, part = "course", only, fromFiles }: Props):
 export function FilesStepView({ subject, part = "course", view, only, fromFiles }: Props & { view: MaterialsView }): ReactElement {
   const start = useWork(`plan-files/${subject}/${part}`);
   const again = useWork(`sort-again/${subject}`);
-  const files = view.files.filter((f) => f.replacedBy === null && (only === undefined || only.includes(f.id)));
+  const files = inOrder(view.files.filter((f) => f.replacedBy === null && (only === undefined || only.includes(f.id))));
   // The first sorting has nothing to show yet.
   if (view.sorting && files.every((f) => f.sortedBy === null)) {
     return (
@@ -123,79 +106,43 @@ export function FilesStepView({ subject, part = "course", view, only, fromFiles 
 }
 
 function FilesTable({ subject, files }: { subject: string; files: readonly MaterialFile[] }): ReactElement {
-  const narrow = useNarrow();
   return (
-    <table className={`plan-table materials-table files-step grouped${narrow ? " is-narrow" : ""}`} data-destination="files">
+    <UsesTable subject={subject} files={files} data-destination="files">
       <thead>
         <tr>
           <th scope="col" className="plan-col-name">
             File
           </th>
-          {!narrow && (
-            <th scope="col" className="mat-col-kind">
-              Kind
-            </th>
-          )}
-          <th scope="col" className="mat-col-uses">
-            <ColumnName name="Used for" tip={USES_TIP} />
-          </th>
+          <UsesHeads />
           <th scope="col" className="mat-col-menu">
             <span className="visually-hidden">More</span>
           </th>
         </tr>
       </thead>
-      {GROUPS.map((group) => {
-        const held = files.filter((f) => groupOf(f) === group.id);
-        return held.length === 0 ? null : <UseGroup key={group.id} subject={subject} group={group} files={held} narrow={narrow} />;
-      })}
-    </table>
-  );
-}
-
-/** One use and its files. */
-function UseGroup({ subject, group, files, narrow }: { subject: string; group: (typeof GROUPS)[number]; files: readonly MaterialFile[]; narrow: boolean }): ReactElement {
-  const [collapsed, toggle] = useFold(`files-step/${subject}/${group.id}`);
-  return (
-    <tbody>
-      <tr className="plan-section-row">
-        <th scope="rowgroup" className="plan-name" colSpan={narrow ? 3 : 4}>
-          <RowButton open={!collapsed} onToggle={toggle}>
-            <span className="name">{group.name}</span>
-            <span className="plan-count">({files.length})</span>
-          </RowButton>
-        </th>
-      </tr>
-      {!collapsed && files.map((file) => <Row key={file.id} subject={subject} file={file} narrow={narrow} />)}
-    </tbody>
-  );
-}
-
-function Row({ subject, file, narrow }: { subject: string; file: MaterialFile; narrow: boolean }): ReactElement {
-  return (
-    <tr className="plan-item-row">
-      <th scope="row" className="plan-name">
-        <FileName name={file.name} path={file.path} />
-        <StateTag state={stateOf(file)} />
-        {narrow && file.kind !== "" && <KindWords kind={file.kind} className="mat-kind-under" />}
-      </th>
-      {!narrow && (
-        <td className="plan-words-cell mat-kind">
-          <KindWords kind={file.kind} />
-        </td>
-      )}
-      <td className="mat-uses">
-        {file.sorting ? (
-          <span className="mat-state">
-            <span className="spinner" aria-hidden="true" />
-            Sorting
-          </span>
-        ) : (
-          <UsesMenu subject={subject} file={file} />
-        )}
-      </td>
-      <td className="mat-menu">
-        <FileMenu subject={subject} file={file} />
-      </td>
-    </tr>
+      <tbody>
+        {files.map((file) => (
+          <tr key={file.id} data-tick-row={file.id}>
+            <th scope="row" className="plan-name">
+              <FileName name={file.name} path={file.path} kind={file.kind} />
+              <FileState file={file} />
+              <UsesRefusal file={file} />
+            </th>
+            {file.sorting ? (
+              <td colSpan={MATERIAL_USES.length} className="plan-words-cell">
+                <span className="mat-state">
+                  <span className="spinner" aria-hidden="true" />
+                  Sorting
+                </span>
+              </td>
+            ) : (
+              <UsesCells file={file} />
+            )}
+            <td className="mat-menu">
+              <FileMenu subject={subject} file={file} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </UsesTable>
   );
 }

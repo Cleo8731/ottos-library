@@ -26,6 +26,8 @@ import { LIBRARIAN_CHANNELS as CH, type ApprovePlanResult, type CompleteFirstRun
 import { isNoteId } from "../shared/notes.ts";
 
 const isText = (v: unknown, max = 200): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
+/** The keys of the concepts a change on the yes page is for: one row, or the rows the user has picked. */
+const isKeys = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((k) => isText(k));
 /** A subject as the window sent it; the learner module checks the rest (a name of more than 60 characters is refused there, not cut). */
 const subjectOf = (v: Partial<NewSubject> | null): NewSubject => ({ code: String(v?.code ?? ""), name: String(v?.name ?? ""), mode: v?.mode as NewSubject["mode"], inClass: v?.inClass === true, purpose: String(v?.purpose ?? "") });
 /** What the user prepares for in a new course, as the window sent it; the learner module checks what each holds. */
@@ -163,17 +165,17 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
       // A click on a plan that has already moved on (for example a second yes) changes nothing.
     }
   };
-  handlePress(CH.setConceptDepth, (_e, subject: unknown, key: unknown, depth: unknown, part: unknown) => {
-    if (isText(subject, 4) && isText(key) && DEPTHS.includes(depth as Depth)) guarded(() => librarian.setDepth(subject, key, depth as Depth, partOf(part)));
+  handlePress(CH.setConceptDepth, (_e, subject: unknown, keys: unknown, depth: unknown, part: unknown) => {
+    if (isText(subject, 4) && isKeys(keys) && DEPTHS.includes(depth as Depth)) guarded(() => librarian.setDepth(subject, keys, depth as Depth, partOf(part)));
   });
-  handlePress(CH.setConceptDropped, (_e, subject: unknown, key: unknown, dropped: unknown, part: unknown) => {
-    if (isText(subject, 4) && isText(key) && typeof dropped === "boolean") guarded(() => librarian.setDropped(subject, key, dropped, partOf(part)));
+  handlePress(CH.setConceptDropped, (_e, subject: unknown, keys: unknown, dropped: unknown, part: unknown) => {
+    if (isText(subject, 4) && isKeys(keys) && typeof dropped === "boolean") guarded(() => librarian.setDropped(subject, keys, dropped, partOf(part)));
   });
   handlePress(CH.setSectionDropped, (_e, subject: unknown, section: unknown, dropped: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(section, 300) && typeof dropped === "boolean") guarded(() => librarian.setSectionDropped(subject, section, dropped, partOf(part)));
   });
-  handlePress(CH.setAdditionTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
-    if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setAdded(subject, key, ticked, partOf(part)));
+  handlePress(CH.setAdditionTicked, (_e, subject: unknown, keys: unknown, ticked: unknown, part: unknown) => {
+    if (isText(subject, 4) && isKeys(keys) && typeof ticked === "boolean") guarded(() => librarian.setAdded(subject, keys, ticked, partOf(part)));
   });
   handlePress(CH.setUnsureTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setUnsureTicked(subject, key, ticked, partOf(part)));
@@ -181,8 +183,8 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
   handlePress(CH.setStudiedTicked, (_e, subject: unknown, section: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && isText(section, 300) && typeof ticked === "boolean") guarded(() => librarian.setStudiedTicked(subject, section, ticked, partOf(part)));
   });
-  handlePress(CH.setConceptStudiedTicked, (_e, subject: unknown, key: unknown, ticked: unknown, part: unknown) => {
-    if (isText(subject, 4) && isText(key) && typeof ticked === "boolean") guarded(() => librarian.setConceptStudiedTicked(subject, key, ticked, partOf(part)));
+  handlePress(CH.setConceptStudiedTicked, (_e, subject: unknown, keys: unknown, ticked: unknown, part: unknown) => {
+    if (isText(subject, 4) && isKeys(keys) && typeof ticked === "boolean") guarded(() => librarian.setConceptStudiedTicked(subject, keys, ticked, partOf(part)));
   });
   handlePress(CH.setAllStudiedTicked, (_e, subject: unknown, ticked: unknown, part: unknown) => {
     if (isText(subject, 4) && typeof ticked === "boolean") guarded(() => librarian.setAllStudiedTicked(subject, ticked, partOf(part)));

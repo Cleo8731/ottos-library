@@ -18,6 +18,14 @@
 // where it was is kept, because the browser keeps the box on the mark it rests on when the page changes under it.
 import { useEffect, type RefObject } from "react";
 
+/**
+ * The room at the end is set again only when it is off by more than this. The browser gives a box's height and the length of what it
+ * holds in whole pixels, so the room worked out from them can be off by a pixel at a screen scaling such as 125%. Setting it for less
+ * changed the box's height by that much, which gave another number, and so on without end: the box shook at its end, and each shake was
+ * a scroll that closed the menu just opened there (the user, 2026-12-24).
+ */
+const ROOM_SLACK = 1;
+
 /** Pixels between two marks outside a table: a scroll there comes to rest at most half of this from where the user left it. */
 const FREE_STEP = 2;
 
@@ -31,13 +39,14 @@ export function scrollerOf(from: HTMLElement): HTMLElement | null {
 }
 
 /**
- * Where a sticky cell stands while it is held, from the top of the box's view; null when the cell is not sticky. The browser counts
+ * Where a sticky cell stands while it is held, from the top of the box's view; null when the cell is not sticky, or is held only at the
+ * box's side, as the names of a wide table are. The browser counts
  * a cell's `top` from the inner edge of the box's padding, `padding` pixels down from the view's top.
  */
 function heldAt(cell: Element | null, padding: number): number | null {
   if (cell === null) return null;
   const style = getComputedStyle(cell);
-  return style.position === "sticky" ? padding + (parseFloat(style.top) || 0) : null;
+  return style.position === "sticky" && style.top !== "auto" ? padding + (parseFloat(style.top) || 0) : null;
 }
 
 /**
@@ -127,7 +136,7 @@ export function useWholeRows(inside: RefObject<HTMLElement | null>, inPage = fal
       const padding = parseFloat(getComputedStyle(box).scrollPaddingTop) || 0;
       // Rounded, so a fraction of a pixel in how the page is drawn never sets it again and again.
       const rounded = Math.round(next.room * 100) / 100;
-      if (rounded !== room) {
+      if (Math.abs(next.room - room) > ROOM_SLACK) {
         room = rounded;
         box.style.setProperty("--rows-end", `${room}px`);
       }

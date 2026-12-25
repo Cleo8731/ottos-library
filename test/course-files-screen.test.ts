@@ -47,7 +47,8 @@ test("file questions stand over the tabs, files are given in the tab, and an att
   file.sortedBy = "user";
   const sorted = renderer.html(createElement(MaterialsContent, { subject: "xy", view }));
   assert.doesNotMatch(sorted, /Sorting stopped|Sort them/);
-  assert.match(sorted, /Not used/);
+  assert.doesNotMatch(sorted, /checked=""/, "a file with no box ticked is not used");
+  assert.match(html, />Not sorted yet<|>No readable text</);
 });
 
 test("changed copies are asked about one at a time, with the number still to answer", async () => {
@@ -215,7 +216,7 @@ test("a timetable read for the first time names its files, and one with nothing 
   assert.match(render(timetable({ subject: "dd" })), /no topics and no exams.*Add a topic.*Add an exam/);
 });
 
-test("a course's files are shown by what each is used for before it is planned, and the plan waits for one to teach from", async () => {
+test("a course's files are shown with a box for each use before it is planned, and the plan waits for one to teach from", async () => {
   const { FilesStepView } = await renderer.load<typeof import("../src/renderer/courses/FilesStep.tsx")>("src/renderer/courses/FilesStep.tsx");
   const file = (id: string, uses: MaterialFile["uses"], over: Partial<MaterialFile> = {}): MaterialFile => ({
     id, name: `${id}.pdf`, kind: `About ${id}`, uses, sortedBy: "app", intake: null, path: null, notes: 0, problems: 0, read: null, practiceRow: null,
@@ -226,7 +227,8 @@ test("a course's files are shown by what each is used for before it is planned, 
   const base: MaterialsView = { subject: "xy", name: "Maps", files, pages: [], sites: [], intakes: [], solutionAsks: [], additions: [], sorting: false, sortProblem: null, taking: [] };
   const render = (over: Partial<MaterialsView> = {}, props: { part?: "course" | "more"; only?: string[]; fromFiles?: boolean } = {}): string =>
     renderer.html(createElement(FilesStepView, { subject: "xy", fromFiles: true, view: { ...base, ...over }, ...props }));
-  const groups = (html: string): string[] => [...html.matchAll(/class="name">([^<]*)<\/span><span class="plan-count">\(<!-- -->(\d+)|class="name">([^<]*)<\/span><span class="plan-count">\((\d+)/g)].map((m) => `${m[1] ?? m[3]} ${m[2] ?? m[4]}`);
+  /** The table's rows: a file's name and the uses whose box is ticked. */
+  const rows = (html: string): string[] => html.split("data-tick-row=").slice(1).map((row) => `${/class="(?:hover-note-name )?name"[^>]*>([^<]*)</.exec(row)?.[1]}: ${[...row.matchAll(/data-tick="(\w+)"><input(?=[^>]* checked="")/g)].map((m) => m[1]).join(", ")}`);
 
   /** The page's main button, and whether it can be pressed. */
   const main = (html: string): string => {
@@ -235,7 +237,9 @@ test("a course's files are shown by what each is used for before it is planned, 
   };
 
   const html = render();
-  assert.deepEqual(groups(html), ["Teach from it 1", "Extra reading 1", "Problems and solutions 1", "Course facts 1", "Not used 1"]);
+  assert.deepEqual(rows(html), ["book.pdf: gaps, problems", "form.pdf: ", "key.pdf: solutions", "lecture.pdf: teach, problems", "syllabus.pdf: facts"], "a column for each use, and the files by name");
+  assert.deepEqual(rows(render({ files: ["week 10", "week 2", "week 1"].map((id) => file(id, [])) })), ["week 1.pdf: ", "week 2.pdf: ", "week 10.pdf: "]);
+  assert.match(html, /role="tooltip"[^>]*>About lecture<|About lecture/, "what a file is shows at its name");
   assert.equal(main(html), "Plan this course");
   assert.doesNotMatch(html, /role="tab/, "one table, so no row of tabs");
 
@@ -257,7 +261,7 @@ test("a course's files are shown by what each is used for before it is planned, 
 
   // Files that came later: only those, and with nothing to teach from the page just closes.
   const later = render({}, { part: "more", only: ["lecture", "key"] });
-  assert.deepEqual(groups(later), ["Teach from it 1", "Problems and solutions 1"]);
+  assert.deepEqual(rows(later).length, 2, "only the files that came later");
   assert.equal(main(later), "Plan the new concepts");
   assert.equal(main(render({}, { part: "more", only: ["key"] })), "Done");
   // Extra reading alone is read for what it adds to the course's notes.

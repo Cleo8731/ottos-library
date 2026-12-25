@@ -6,12 +6,12 @@ import { handlePress, notifier } from "./press-bridge.ts";
 import type { PlanUsage } from "../core/calls/plan-usage.ts";
 import type { StudyDb } from "../core/db.ts";
 import { Materials, type MaterialsRoutes } from "../core/materials/materials.ts";
-import { citingCounts, materialsView } from "../core/materials/view.ts";
+import { materialsView } from "../core/materials/view.ts";
 import type { Librarian } from "../core/librarian/librarian.ts";
 import type { NoteStore } from "../core/notes/store.ts";
 import type { Inbox } from "../core/sources/inbox.ts";
 import type { SourceStore } from "../core/sources/store.ts";
-import { isMaterialRole, isMaterialUse, MATERIALS_CHANNELS as CH, type MaterialsResult, type MaterialsView, type MaterialUse, type UsesTouch } from "../shared/materials.ts";
+import { isMaterialRole, isMaterialUse, MATERIALS_CHANNELS as CH, type MaterialsResult, type MaterialsView, type UsesChange } from "../shared/materials.ts";
 import { SUBJECT_CODE } from "../shared/subject-codes.ts";
 import { giveFiles } from "./inbox-bridge.ts";
 
@@ -40,7 +40,11 @@ export interface MaterialsBridge {
 const isSubject = (v: unknown): v is string => typeof v === "string" && SUBJECT_CODE.test(v);
 const isSourceId = (v: unknown): v is string => typeof v === "string" && /^[a-z]+-\d+$/.test(v);
 const isId = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
-const usesOf = (v: unknown): MaterialUse[] | null => (Array.isArray(v) && v.every(isMaterialUse) ? v : null);
+const isChange = (v: unknown): v is UsesChange => {
+  const c = v as Partial<UsesChange> | null;
+  return typeof c === "object" && c !== null && isSourceId(c.id) && Array.isArray(c.uses) && c.uses.every(isMaterialUse);
+};
+const changesOf = (v: unknown): UsesChange[] | null => (Array.isArray(v) && v.length > 0 && v.every(isChange) ? v : null);
 const NOT_READ: MaterialsResult = { ok: false, reason: "That could not be read." };
 
 export function registerMaterialsBridge(options: MaterialsBridgeOptions): MaterialsBridge {
@@ -51,7 +55,6 @@ export function registerMaterialsBridge(options: MaterialsBridgeOptions): Materi
     sources,
     routes: options.routes,
     ...(options.usage === undefined ? {} : { usage: options.usage }),
-    citingNotes: (subject, sourceId) => citingCounts(db, notes, subject).get(sourceId) ?? 0,
     onChange: changed,
   });
 
@@ -62,13 +65,9 @@ export function registerMaterialsBridge(options: MaterialsBridgeOptions): Materi
       : null,
   );
   ipcMain.handle(CH.giveFiles, (_e, subject: unknown, paths: unknown): Promise<void> => giveFiles(inbox, subject, paths));
-  ipcMain.handle(CH.usesTouch, (_e, subject: unknown, sourceId: unknown, uses: unknown): UsesTouch => {
-    const list = usesOf(uses);
-    return isSubject(subject) && isSourceId(sourceId) && list !== null ? materials.touch(subject, sourceId, list) : { notes: 0, problems: 0, refine: false };
-  });
-  handlePress(CH.setMaterialUses, (_e, subject: unknown, sourceId: unknown, uses: unknown): MaterialsResult => {
-    const list = usesOf(uses);
-    return isSubject(subject) && isSourceId(sourceId) && list !== null ? materials.setUses(subject, sourceId, list) : NOT_READ;
+  handlePress(CH.setMaterialUses, (_e, subject: unknown, changes: unknown): MaterialsResult => {
+    const list = changesOf(changes);
+    return isSubject(subject) && list !== null ? materials.setUses(subject, list) : NOT_READ;
   });
   handlePress(CH.setBookRole, (_e, subject: unknown, sourceId: unknown, role: unknown): MaterialsResult =>
     isSubject(subject) && isSourceId(sourceId) && isMaterialRole(role) ? materials.setBookRole(subject, sourceId, role) : NOT_READ,

@@ -55,7 +55,7 @@
 /* A destination takes the same blue wash as a marked file. Sticky headings keep their opaque fill under it. */
 [data-destination].is-marked:not(tr),
 .reader .is-marked,
-.plan-table tr.is-marked > * {
+.plan-table tr:is(.is-marked, .is-picked) > * {
   background-image: linear-gradient(var(--blue-wash), var(--blue-wash));
 }
 

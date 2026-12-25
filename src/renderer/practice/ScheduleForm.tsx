@@ -155,8 +155,8 @@ export function ScheduleForm({ view, schedule, onDone, onCancel }: Props): React
             Cancel
           </button>
         )}
-        <WorkButton className="primary" working={work.working} workingLabel="Saving…" tick={false} disabled={fields.name.trim() === "" || fields.subjects.length === 0} onClick={save}>
-          {schedule === undefined ? "Continue" : "Save"}
+        <WorkButton className="primary" working={work.working} workingLabel="Starting…" tick={false} disabled={fields.name.trim() === "" || fields.subjects.length === 0} onClick={save}>
+          Continue
         </WorkButton>
       </div>
       {work.error !== null && <WorkError>{work.error}</WorkError>}

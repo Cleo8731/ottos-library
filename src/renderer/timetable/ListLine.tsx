@@ -1,7 +1,7 @@
 // One line of a course's Timetable: a topic, or an exam that opens onto everything about it. A line is changed in its place, and the
 // form that adds a line is the same form. Each line being typed keeps its own draft in the app's stores.
 import { CalendarCheck, ChevronRight, Ellipsis } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { GOAL_MAX } from "../../shared/input-caps.ts";
 import { daysBetween, type TimetableExam, type TimetableKind, type TimetableTopic, type TimetableView } from "../../shared/timetable.ts";
 import { useFold } from "../Fold.tsx";
@@ -195,8 +195,9 @@ export function AddForm({ subject, kind, focus, onClose }: { subject: string; ki
 
 /**
  * A line's day and name. A line being changed has its fields where the day and the name stood, and starts in the day, which is what
- * moves; a new one starts with its name. Enter saves and Escape puts the form away. While a save runs the fields are read-only, not
- * switched off, so the keyboard stays in them.
+ * moves. It has no button: Enter, or leaving the line, keeps what stands in it, and Escape puts back what it had. A new line starts with
+ * its name and is added with its button or Enter. While a change is being kept the fields are read-only, not switched off, so the
+ * keyboard stays in them.
  */
 function LineForm({ subject, kind, row, draft, focus, onChange, onClose }: {
   subject: string;
@@ -221,8 +222,7 @@ function LineForm({ subject, kind, row, draft, focus, onChange, onClose }: {
     forgetLasting(key);
     onClose();
   };
-  const send = (e: FormEvent): void => {
-    e.preventDefault();
+  const keep = (): void => {
     if (!ready) return;
     void save.run(async () => {
       const result = await window.otto.saveTimetableRow(subject, { id: row?.id ?? null, kind, title: draft.title, date: draft.date || null });
@@ -234,8 +234,22 @@ function LineForm({ subject, kind, row, draft, focus, onChange, onClose }: {
       return result;
     });
   };
+  const send = (e: FormEvent): void => {
+    e.preventDefault();
+    keep();
+  };
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === "Escape" && !save.working) close();
+    if (e.key === "Enter" && row !== null) {
+      e.preventDefault();
+      keep();
+    }
+  };
+  const onLeave = (e: FocusEvent<HTMLFormElement>): void => {
+    // From one field to the other, or the window lost the focus: the user is still at the line.
+    if (row === null || save.working || e.currentTarget.contains(e.relatedTarget as Node | null) || e.currentTarget.contains(e.currentTarget.ownerDocument.activeElement)) return;
+    if (!ready || (draft.title.trim() === row.title && !dayMoves)) close();
+    else keep();
   };
   const day = (
     <input
@@ -248,7 +262,7 @@ function LineForm({ subject, kind, row, draft, focus, onChange, onClose }: {
     />
   );
   return (
-    <form className="tt-form" onSubmit={send} onKeyDown={onKey}>
+    <form className="tt-form" onSubmit={send} onKeyDown={onKey} onBlur={onLeave}>
       {row !== null && day}
       <input
         ref={name}
@@ -262,14 +276,16 @@ function LineForm({ subject, kind, row, draft, focus, onChange, onClose }: {
         onChange={(e) => onChange({ ...draft, title: e.target.value })}
       />
       {row === null && day}
-      <span className="tt-end">
-        <button type="submit" className="quiet small" disabled={!ready}>
-          {row === null ? "Add" : "Save"}
-        </button>
-        <button type="button" className="quiet small" disabled={save.working} onClick={close}>
-          {row === null ? "Close" : "Cancel"}
-        </button>
-      </span>
+      {row === null && (
+        <span className="tt-end">
+          <button type="submit" className="quiet small" disabled={!ready}>
+            Add
+          </button>
+          <button type="button" className="quiet small" disabled={save.working} onClick={close}>
+            Close
+          </button>
+        </span>
+      )}
       {row?.date != null && row.dateEnd !== null && draft.date !== "" && <p className="tt-effect">The first of {daysBetween(row.date, row.dateEnd) + 1} days</p>}
       {schedule !== null && dayMoves && <p className="tt-effect">Its practice schedule “{schedule.name}” moves to this day too.</p>}
       {save.error !== null && <WorkError>{save.error}</WorkError>}

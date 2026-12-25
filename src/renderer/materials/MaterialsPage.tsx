@@ -2,8 +2,9 @@
 // (TabsBox.tsx): the learner's own files, what extra reading added to the course's notes (AdditionsTab.tsx), the web pages the app saved
 // for the notes, and the sites Practice finds problems on. A tab with no row is not drawn, apart from the files, which hold the place to give more.
 //
-// The files are a table, one line a file: what it is (words a model wrote), what the app may use it for (corrected in a menu of
-// tick boxes), and what it gave (how many notes cite it, how many problems were read from it). A zip or a folder is a group's row
+// The files are a table, one line a file: what the app may use it for (a column of tick boxes for each use, UsesTable.tsx), and what it
+// gave (how many notes cite it, how many problems were read from it). What a file is, in the words of the model that sorted it, shows
+// while the pointer rests on its name. A zip or a folder is a group's row
 // with its files under it. A tag after a name marks a changed copy or a failure. What waits for the user, and what failed for
 // several files at once, is answered in banners over the tabs, so it is seen from every tab. Under the tabs everything a tab holds
 // scrolls together: the place to give files goes away with the rows, and the table's head stays.
@@ -11,9 +12,9 @@
 // Everything shown is the main process's (materials-bridge.ts): this page keeps only the tab shown and which groups are collapsed,
 // both under the app's own stores, so coming back shows the same thing.
 import { ChevronRight, Ellipsis, TriangleAlert, X } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import type { MaterialFile, MaterialIntake, MaterialPage, MaterialSite, MaterialTaking, MaterialsView, MaterialUse, SolutionAsk } from "../../shared/materials.ts";
-import { intakeFailures, MATERIAL_USES, USE_WORDS } from "../../shared/materials.ts";
+import { useCallback, useRef, useState, type ReactElement, type ReactNode } from "react";
+import type { MaterialFile, MaterialIntake, MaterialPage, MaterialSite, MaterialTaking, MaterialsView, SolutionAsk } from "../../shared/materials.ts";
+import { intakeFailures, MATERIAL_USES } from "../../shared/materials.ts";
 import { useDestination } from "../banner-target.ts";
 import { intakeText, readText } from "../courses/course-needs.ts";
 import { CourseFailure } from "../courses/RetryBanner.tsx";
@@ -31,7 +32,7 @@ import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { AdditionsTab } from "./AdditionsTab.tsx";
 import { Popover } from "./Popover.tsx";
 import { useMaterials } from "./useMaterials.ts";
-import { UsesMenu } from "./UsesMenu.tsx";
+import { UsesCells, UsesHeads, UsesRefusal, UsesTable } from "./UsesTable.tsx";
 import "./materials.css";
 
 type TabId = "files" | "additions" | "pages" | "sites";
@@ -51,26 +52,24 @@ function day(iso: string): string {
 
 // ---- A row's state, said in a tag after its name ----------------------------------------------------
 
-type State = "copy" | "failed" | "unread";
+type State = "copy" | "failed" | "unread" | "unsorted";
 
 /** Each state's words, and what it asks of the user (the colour of its tag). */
 const STATES: Record<State, { label: string; tone: RowTone }> = {
   copy: { label: "Changed copy", tone: "changed" },
   failed: { label: "Failed", tone: "bad" },
   unread: { label: "No readable text", tone: "wait" },
+  unsorted: { label: "Not sorted yet", tone: "wait" },
 };
 
 /** A file's state: a copy that waits for the user's word first, then a read that failed. */
-export function stateOf(file: MaterialFile): State | null {
+function stateOf(file: MaterialFile): State | null {
   if (file.copyOf !== null) return "copy";
   if (file.read?.state === "failed") return "failed";
-  return file.unread ? "unread" : null;
+  return file.unread ? "unread" : needsSorting(file) ? "unsorted" : null;
 }
 
-/**
- * A file nothing uses: one a newer version replaced, or one sorted to no use. Its column "Used for" says so in words, so the row
- * carries no tag for it: only its name is quieter.
- */
+/** A file nothing uses: one a newer version replaced, or one with no box ticked. The empty boxes say so, so its row carries no tag for it: only its name is quieter. */
 function notUsed(file: MaterialFile): boolean {
   return file.replacedBy !== null || (file.uses.length === 0 && file.sortedBy !== null);
 }
@@ -88,8 +87,20 @@ function groupState(intake: MaterialIntake, files: readonly MaterialFile[], coll
 }
 
 /** The tag after a row's name; nothing for a row with no state. */
-export function StateTag({ state }: { state: State | null }) {
+function StateTag({ state }: { state: State | null }) {
   return state === null ? null : <RowState tone={STATES[state].tone}>{STATES[state].label}</RowState>;
+}
+
+/** A file's state after its name and, for a read that failed, why. */
+export function FileState({ file }: { file: MaterialFile }) {
+  const state = stateOf(file);
+  if (state !== "failed" || file.read?.state !== "failed") return <StateTag state={state} />;
+  return (
+    <span className="mat-failed">
+      <StateTag state={state} />
+      <FloatTip label={`Why reading ${file.name} stopped`} tip={file.read.reason} />
+    </span>
+  );
 }
 
 // ---- The page -------------------------------------------------------------------------------------
@@ -311,36 +322,25 @@ function SolutionAsks({ subject, asks }: { subject: string; asks: readonly Solut
 
 // ---- The files ------------------------------------------------------------------------------------
 
-/** What each use means in a few words, for the "?" in the head of the column. The menu in a row says more beside each tick box. */
-const USES_IN_SHORT: Record<MaterialUse, string> = {
-  teach: "sets what the course covers",
-  gaps: "adds to the ideas your other files teach",
-  problems: "go into Practice",
-  solutions: "the answers to problems",
-  needed: "data, starter code or a recording",
-  marking: "how answers are marked",
-  facts: "topics, dates and exams",
-};
-export const USES_TIP = MATERIAL_USES.map((use) => (
-  <span key={use} className="tip-line">
-    <b>{USE_WORDS[use].name}:</b> {USES_IN_SHORT[use]}
-  </span>
-));
-
-/**
- * True while the page is too narrow for a column of kinds beside the names. The table then has no Kind column, and a file's
- * kind stands under its name.
- */
+/** True while the page is too narrow for every column of a table. */
 export const useNarrow = (): boolean => usePageNarrowerThan(1000);
 
-/** How many cells a row's words run across when they take the place of the kind, the uses and the two counts. */
-const wordsSpan = (narrow: boolean): number => (narrow ? 3 : 4);
+/**
+ * The least room, side bar left out, in which the table of files shows every column: its own 1,036 pixels (materials.css) and the page's
+ * margins.
+ */
+const ALL_COLUMNS = 1118;
+
+/** How many cells a row's words run across when they take the place of the uses and the two counts. */
+const WORDS_SPAN = MATERIAL_USES.length + 2;
+/** A row with the button Try again gives it the room of the two counts and the dots. */
+const BUTTONS_SPAN = 3;
 
 function FilesTab({ subject, view, entries }: { subject: string; view: MaterialsView; entries: readonly Entry[] }) {
   const groupIds = entries.flatMap((e) => (e.intake !== undefined && e.intake.what !== "file" && hasRows(e.intake, e.files) ? [pageKey(subject, "collapsed", String(e.intake.id))] : []));
   const expanded = useOpenCount(groupIds) < groupIds.length;
   const grouped = groupIds.length > 0;
-  const narrow = useNarrow();
+  const sideways = usePageNarrowerThan(ALL_COLUMNS);
   const nothing = entries.length === 0 && view.taking.length === 0;
   return (
     <>
@@ -351,7 +351,7 @@ function FilesTab({ subject, view, entries }: { subject: string; view: Materials
         <PageMessage title="This course has no files yet." />
       ) : (
         <div className="table-box">
-          <table className={`plan-table materials-table${grouped ? " grouped" : ""}${narrow ? " is-narrow" : ""}`}>
+          <UsesTable subject={subject} files={view.files} className={`has-counts${grouped ? " grouped" : ""}${sideways ? " goes-sideways" : ""}`}>
             <thead>
               <tr>
                 <th scope="col" className="plan-col-name">
@@ -362,19 +362,12 @@ function FilesTab({ subject, view, entries }: { subject: string; view: Materials
                   )}
                   File
                 </th>
-                {!narrow && (
-                  <th scope="col" className="mat-col-kind">
-                    Kind
-                  </th>
-                )}
-                <th scope="col" className="mat-col-uses">
-                  <ColumnName name="Used for" tip={USES_TIP} />
-                </th>
+                <UsesHeads />
                 <th scope="col" className="mat-col-count">
                   <ColumnName name="Notes" tip="How many of the course's notes cite the file." />
                 </th>
                 <th scope="col" className="mat-col-count">
-                  <ColumnName name="Problems" tip="How many problems Practice found in the file." />
+                  <ColumnName name="Problems found" tip="How many problems Practice read from the file." />
                 </th>
                 <th scope="col" className="mat-col-menu">
                   <span className="visually-hidden">More</span>
@@ -398,10 +391,10 @@ function FilesTab({ subject, view, entries }: { subject: string; view: Materials
                   <FailedRow subject={subject} intake={e.intake} />
                 </tbody>
               ) : (
-                <GroupRows key={`intake-${e.intake.id}`} subject={subject} intake={e.intake} files={e.files} />
+              <GroupRows key={`intake-${e.intake.id}`} subject={subject} intake={e.intake} files={e.files} />
               ),
             )}
-          </table>
+          </UsesTable>
         </div>
       )}
     </>
@@ -410,13 +403,12 @@ function FilesTab({ subject, view, entries }: { subject: string; view: Materials
 
 /** A file that is being taken in now: its name and where the reading stands. */
 function TakingRow({ taking }: { taking: MaterialTaking }) {
-  const narrow = useNarrow();
   return (
     <tr>
       <th scope="row" className="plan-name">
         <span className="name">{taking.name}</span>
       </th>
-      <td colSpan={wordsSpan(narrow)} className="plan-words-cell">
+      <td colSpan={WORDS_SPAN} className="plan-words-cell">
         <span className="mat-state">
           <span className="spinner" aria-hidden="true" />
           {taking.state}
@@ -428,78 +420,56 @@ function TakingRow({ taking }: { taking: MaterialTaking }) {
 }
 
 /**
- * A file's name. One that came in a zip or a folder shows the folders it sat in while the pointer rests on the name. With no
- * name given, the name is the last part of the path.
+ * A file's name. While the pointer rests on it, what the file is ("kind", in the words of the model that sorted it) and the folders it
+ * sat in show. With no name given, the name is the last part of the path.
  */
-export function FileName({ name, path }: { name?: string; path: string | null }) {
+export function FileName({ name, path, kind = "" }: { name?: string; path: string | null; kind?: string }) {
   const cut = path === null ? -1 : path.lastIndexOf("/");
   const shown = name ?? (path === null ? "" : path.slice(cut + 1));
-  return path === null || cut < 0 ? (
+  const note = [kind, path === null || cut < 0 ? "" : `In ${path.slice(0, cut)}`].filter((w) => w !== "").join(". ");
+  return note === "" ? (
     <span className="name">{shown}</span>
   ) : (
-    <HoverNote note={`In ${path.slice(0, cut)}`} className="name">
+    <HoverNote note={note} className="name">
       {shown}
     </HoverNote>
   );
 }
 
-/**
- * What a file is, in the model's own words, on two lines at most so that a row stays a row. Words that do not fit are cut with
- * three dots and shown whole while the pointer rests on them.
- */
-export function KindWords({ kind, className }: { kind: string; className?: string }) {
-  const words = useRef<HTMLSpanElement>(null);
-  const [cut, setCut] = useState(false);
-  useLayoutEffect(() => {
-    const el = words.current;
-    if (el === null) return;
-    const measure = () => {
-      if (el.clientWidth) setCut(el.scrollHeight > el.clientHeight + 1);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [kind, cut]);
-  const shown = (
-    <span ref={words} className={`mat-kind-words${className === undefined ? "" : ` ${className}`}`}>
-      {kind}
-    </span>
-  );
-  return cut ? <HoverNote note={kind}>{shown}</HoverNote> : shown;
-}
-
-/** One of the learner's files: its name, what it is, what it is used for, and what it gave. */
+/** One of the learner's files: its name, what it is used for, and what it gave. */
 function FileRow({ subject, file, inGroup = false }: { subject: string; file: MaterialFile; inGroup?: boolean }) {
   const state = stateOf(file);
-  const narrow = useNarrow();
   return (
-    <tr data-destination={file.read?.state === "failed" ? "source read" : "source"} data-destination-id={file.id} className={`${inGroup ? "plan-item-row" : "mat-top-row"}${state === null && notUsed(file) ? " is-unused" : ""}`}>
+    <tr
+      data-destination={file.read?.state === "failed" ? "source read" : "source"}
+      data-destination-id={file.id}
+      data-tick-row={file.id}
+      className={`${inGroup ? "plan-item-row" : "mat-top-row"}${state === null && notUsed(file) ? " is-unused" : ""}`}
+    >
       <th scope="row" className="plan-name">
-        <FileName name={file.name} path={file.path} />
-        <StateTag state={state} />
-        {narrow && file.kind !== "" && <KindWords kind={file.kind} className="mat-kind-under" />}
+        <FileName name={file.name} path={file.path} kind={file.kind} />
+        <FileState file={file} />
+        <UsesRefusal file={file} />
       </th>
-      {!narrow && (
-        <td className="plan-words-cell mat-kind">
-          <KindWords kind={file.kind} />
+      {file.copyOf !== null ? (
+        <td colSpan={MATERIAL_USES.length} />
+      ) : file.replacedBy !== null ? (
+        <td colSpan={MATERIAL_USES.length} className="plan-words-cell mat-quiet">
+          Replaced by {file.replacedBy}
         </td>
-      )}
-      <td className="mat-uses">
-        {file.copyOf !== null ? null : file.replacedBy !== null ? (
-          <span className="mat-quiet">Replaced by {file.replacedBy}</span>
-        ) : file.sorting ? (
+      ) : file.sorting ? (
+        <td colSpan={MATERIAL_USES.length} className="plan-words-cell">
           <span className="mat-state">
             <span className="spinner" aria-hidden="true" />
             Sorting
           </span>
-        ) : (
-          <UsesMenu subject={subject} file={file} />
-        )}
-      </td>
+        </td>
+      ) : (
+        <UsesCells file={file} />
+      )}
       <td className="mat-count">{file.notes > 0 ? file.notes : null}</td>
       <td className="mat-count">
-        {file.read?.state === "failed" ? <ReadAgain subject={subject} file={file} reason={file.read.reason} /> : <ProblemsCell file={file} />}
+        {file.read?.state === "failed" ? <ReadAgain subject={subject} file={file} /> : <ProblemsCell file={file} />}
       </td>
       <td className="mat-menu">
         <FileMenu subject={subject} file={file} />
@@ -509,7 +479,7 @@ function FileRow({ subject, file, inGroup = false }: { subject: string; file: Ma
 }
 
 /** A stopped read belongs to Problems, distinct from taking a file into the course. */
-function ReadAgain({ subject, file, reason }: { subject: string; file: MaterialFile; reason: string }) {
+function ReadAgain({ subject, file }: { subject: string; file: MaterialFile }) {
   const row = file.practiceRow;
   const again = useWork(`read-again/${subject}/${row ?? file.id}`);
   return (
@@ -520,7 +490,6 @@ function ReadAgain({ subject, file, reason }: { subject: string; file: MaterialF
             Read again
           </WorkButton>
         )}
-        <FloatTip label={`Why reading ${file.name} stopped`} tip={reason} />
       </span>
       {again.error !== null && <WorkError>{again.error}</WorkError>}
     </>
@@ -626,7 +595,6 @@ function IntakeButtons({ subject, intake, retry, dismiss }: { subject: string; i
 
 /** A file given alone that could not be read: its name, why, and the two buttons. */
 function FailedRow({ subject, intake }: { subject: string; intake: MaterialIntake }) {
-  const narrow = useNarrow();
   const reason = intake.failed[0]?.reason ?? intake.notes[0] ?? "The file could not be read.";
   return (
     <tr className="mat-top-row" data-destination="intake">
@@ -634,10 +602,10 @@ function FailedRow({ subject, intake }: { subject: string; intake: MaterialIntak
         <span className="name">{intake.name}</span>
         <StateTag state="failed" />
       </th>
-      <td colSpan={wordsSpan(narrow)} className="plan-words-cell mat-reason">
+      <td colSpan={MATERIAL_USES.length} className="plan-words-cell mat-reason">
         {reason}
       </td>
-      <td className="mat-menu">
+      <td colSpan={BUTTONS_SPAN} className="mat-menu">
         <IntakeButtons subject={subject} intake={intake} retry dismiss />
       </td>
     </tr>
@@ -661,7 +629,6 @@ function GroupRows({ subject, intake, files }: { subject: string; intake: Materi
   const [collapsed, toggle] = useFold(pageKey(subject, "collapsed", String(intake.id)));
   const [leftOutShown, toggleLeftOut] = useFold(pageKey(subject, "left-out", String(intake.id)));
   const state = groupState(intake, files, collapsed);
-  const span = wordsSpan(useNarrow());
   const troubled = intake.failed.length > 0 || intake.notes.length > 0;
   return (
     <tbody>
@@ -680,10 +647,10 @@ function GroupRows({ subject, intake, files }: { subject: string; intake: Materi
             </>
           )}
         </th>
-        <td colSpan={span} className="plan-words-cell mat-quiet">
+        <td colSpan={MATERIAL_USES.length} className="plan-words-cell mat-quiet">
           {groupWords(intake)}
         </td>
-        <td className="mat-menu">
+        <td colSpan={BUTTONS_SPAN} className="mat-menu">
           <IntakeButtons subject={subject} intake={intake} retry={troubled} dismiss={files.length === 0} />
         </td>
       </tr>
@@ -698,7 +665,7 @@ function GroupRows({ subject, intake, files }: { subject: string; intake: Materi
                 <FileName path={f.name} />
                 <StateTag state="failed" />
               </th>
-              <td colSpan={span} className="plan-words-cell mat-reason">
+              <td colSpan={WORDS_SPAN} className="plan-words-cell mat-reason">
                 {f.reason}
               </td>
               <td />
@@ -706,7 +673,7 @@ function GroupRows({ subject, intake, files }: { subject: string; intake: Materi
           ))}
           {intake.leftOut.length > 0 && (
             <tr className="plan-item-row mat-sub-row">
-              <th scope="row" className="plan-name" colSpan={span + 2}>
+              <th scope="row" className="plan-name" colSpan={WORDS_SPAN + 2}>
                 <RowButton open={leftOutShown} onToggle={toggleLeftOut}>
                   <span className="name">Left out</span>
                   <span className="plan-count">({intake.leftOut.length})</span>
@@ -720,7 +687,7 @@ function GroupRows({ subject, intake, files }: { subject: string; intake: Materi
                 <th scope="row" className="plan-name">
                   <FileName path={f.path} />
                 </th>
-                <td colSpan={span} className="plan-words-cell mat-reason">
+                <td colSpan={WORDS_SPAN} className="plan-words-cell mat-reason">
                   {f.reason}
                 </td>
                 <td />

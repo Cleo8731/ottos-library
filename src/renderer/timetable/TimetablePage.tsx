@@ -20,6 +20,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { TimetableKind, TimetableView } from "../../shared/timetable.ts";
 import { useDestination } from "../banner-target.ts";
 import { useCourseLink } from "../courses/course-links.ts";
+import { DayField } from "../DayField.tsx";
 import { useFold } from "../Fold.tsx";
 import { FloatTip } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
@@ -264,7 +265,7 @@ function Foot({ subject, view }: { subject: string; view: TimetableView }) {
         {view.weekOne !== null && (
           <label className="tt-week-one">
             Week 1 starts
-            <input type="date" value={view.weekOne} disabled={week.working} onChange={(e) => e.target.value !== "" && void week.run(() => window.otto.setTimetableWeekOne(subject, e.target.value))} />
+            <DayField day={view.weekOne} disabled={week.working} onDay={(day) => void week.run(() => window.otto.setTimetableWeekOne(subject, day))} />
           </label>
         )}
       </div>

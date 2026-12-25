@@ -30,6 +30,7 @@ import { HelpTip } from "../HelpTip.tsx";
 import { HoverNote } from "../HoverNote.tsx";
 import { useLasting } from "../lasting.ts";
 import { SettingsWindow } from "../SettingsWindow.tsx";
+import { PickTable, useRowPicks, type RowPicks } from "../PickTable.tsx";
 import { AllRow, ColumnName, Facts, RowButton, RowState, type RowTone } from "../TableParts.tsx";
 import { TabsBox, type TabSpec } from "../TabsBox.tsx";
 import { TickBox } from "../TickBox.tsx";
@@ -302,6 +303,9 @@ function RefineSummary({ subject, part, refined }: { subject: string; part: Plan
 
 // ---- Parts of a table ------------------------------------------------------------------------------
 
+/** The mark of a row the user has picked. */
+const pickedClass = (picks: RowPicks, id: string): string => (picks.has(id) ? " is-picked" : "");
+
 function DepthSelect({ title, value, onChange }: { title: string; value: Depth; onChange: (depth: Depth) => void }) {
   return (
     <label className="depth">
@@ -336,8 +340,9 @@ function ConceptTable({ subject, part, sections }: { subject: string; part: Plan
   const narrow = useNarrow();
   const kept = sections.flatMap((s) => s.concepts).filter((c) => !c.dropped);
   const studied = kept.filter((c) => c.studied).length;
+  const paint = (column: string, keys: string[], ticked: boolean): void => void (column === "drop" ? window.otto.setConceptDropped(subject, keys, ticked, part) : window.otto.setConceptStudiedTicked(subject, keys, ticked, part));
   return (
-    <table className={`plan-table grouped${narrow ? " is-narrow" : ""}`} data-destination="proposal">
+    <PickTable className={`plan-table grouped${narrow ? " is-narrow" : ""}`} data-destination="proposal" onPaint={paint}>
       <thead>
         <tr>
           <th scope="col" className="plan-col-name">
@@ -391,7 +396,7 @@ function ConceptTable({ subject, part, sections }: { subject: string; part: Plan
           <td />
         </tr>
       </tfoot>
-    </table>
+    </PickTable>
   );
 }
 
@@ -488,20 +493,25 @@ function SectionRows({ subject, part, section, inChapter = false }: { subject: s
   );
 }
 
-/** A concept: its name, which shows its one-line description under the pointer, then its depth and its two boxes. A dropped concept keeps only the box that puts it back. */
+/**
+ * A concept: its name, which shows its one-line description under the pointer, then its depth and its two boxes. A dropped concept keeps
+ * only the box that puts it back. A change in a picked row is made in every picked row (PickTable.tsx).
+ */
 function ConceptRow({ subject, part, concept: c }: { subject: string; part: PlanPart; concept: ConceptView }) {
   const state = stateOf(c);
+  const picks = useRowPicks();
+  const keys = (): string[] => picks.of(c.key);
   return (
-    <tr className={`plan-item-row${droppedClass(state)}`}>
+    <tr className={`plan-item-row${droppedClass(state)}${pickedClass(picks, c.key)}`} data-pick={c.key} data-tick-row={c.key}>
       <th scope="row" className="plan-name">
         <HoverNote note={c.idea} className="name">
           {c.title}
         </HoverNote>
         <StateTag state={state} />
       </th>
-      <td className="plan-depth">{!c.dropped && <DepthSelect title={c.title} value={c.depth} onChange={(depth) => void window.otto.setConceptDepth(subject, c.key, depth, part)} />}</td>
-      <td className="plan-tick">{!c.dropped && <TickBox checked={c.studied} label={`Studied before: ${c.title}`} onChange={(checked) => void window.otto.setConceptStudiedTicked(subject, c.key, checked, part)} />}</td>
-      <td className="plan-tick"><TickBox checked={c.dropped} label={`Drop ${c.title}`} onChange={(checked) => void window.otto.setConceptDropped(subject, c.key, checked, part)} /></td>
+      <td className="plan-depth">{!c.dropped && <DepthSelect title={c.title} value={c.depth} onChange={(depth) => void window.otto.setConceptDepth(subject, keys(), depth, part)} />}</td>
+      <td className="plan-tick" data-tick="studied">{!c.dropped && <TickBox checked={picks.painting(c.key, "studied") ?? c.studied} label={`Studied before: ${c.title}`} onChange={(checked) => void window.otto.setConceptStudiedTicked(subject, keys(), checked, part)} />}</td>
+      <td className="plan-tick" data-tick="drop"><TickBox checked={picks.painting(c.key, "drop") ?? c.dropped} label={`Drop ${c.title}`} onChange={(checked) => void window.otto.setConceptDropped(subject, keys(), checked, part)} /></td>
     </tr>
   );
 }
@@ -515,11 +525,9 @@ function AdditionTable({ subject, part, additions, order }: { subject: string; p
   const grouped = groups.some((g) => g.section !== null);
   const folds = groups.map((g) => additionFold(subject, part, g.section));
   const expanded = useOpenCount(folds) < folds.length;
-  const tick = (rows: readonly AdditionView[], checked: boolean): void => {
-    for (const a of rows) void window.otto.setAdditionTicked(subject, a.key, checked, part);
-  };
+  const tick = (keys: string[], checked: boolean): void => void window.otto.setAdditionTicked(subject, keys, checked, part);
   return (
-    <table className={`plan-table${grouped ? " grouped" : ""}`}>
+    <PickTable className={`plan-table${grouped ? " grouped" : ""}`} onPaint={(_column, keys, checked) => tick(keys, checked)}>
       <thead>
         <tr>
           <th scope="col" className="plan-col-name">
@@ -548,8 +556,8 @@ function AdditionTable({ subject, part, additions, order }: { subject: string; p
           ))}
         </tbody>
       )}
-      <AllRow name="All additions" columns={4} rows={additions} onChange={(checked) => tick(additions, checked)} />
-    </table>
+      <AllRow name="All additions" columns={4} rows={additions} onChange={(checked) => tick(additions.map((a) => a.key), checked)} />
+    </PickTable>
   );
 }
 
@@ -569,7 +577,7 @@ function additionGroups(additions: readonly AdditionView[], order: readonly stri
 
 const additionFold = (subject: string, part: PlanPart, section: string | null): string => pageKey(subject, part, "collapsed-additions", section ?? "");
 
-type TickAdditions = (rows: readonly AdditionView[], checked: boolean) => void;
+type TickAdditions = (keys: string[], checked: boolean) => void;
 
 function AdditionSection({ subject, part, group, onTick }: { subject: string; part: PlanPart; group: AdditionGroup; onTick: TickAdditions }) {
   const [collapsed, toggle] = useFold(additionFold(subject, part, group.section));
@@ -585,7 +593,7 @@ function AdditionSection({ subject, part, group, onTick }: { subject: string; pa
           </RowButton>
         </th>
         <td className="plan-tick">
-          <TickBox checked={ticked === group.additions.length} some={ticked > 0} label={`Add all of ${name}`} onChange={(checked) => onTick(group.additions, checked)} />
+          <TickBox checked={ticked === group.additions.length} some={ticked > 0} label={`Add all of ${name}`} onChange={(checked) => onTick(group.additions.map((a) => a.key), checked)} />
         </td>
       </tr>
       {!collapsed && group.additions.map((a) => <AdditionRow key={a.key} subject={subject} part={part} addition={a} onTick={onTick} className="plan-item-row" />)}
@@ -595,8 +603,9 @@ function AdditionSection({ subject, part, group, onTick }: { subject: string; pa
 
 function AdditionRow({ subject, part, addition: a, onTick, className }: { subject: string; part: PlanPart; addition: AdditionView; onTick: TickAdditions; className: string }) {
   const state = stateOf(a);
+  const picks = useRowPicks();
   return (
-    <tr className={`${className}${droppedClass(state)}`}>
+    <tr className={`${className}${droppedClass(state)}${pickedClass(picks, a.key)}`} data-pick={a.key} data-tick-row={a.key}>
       <th scope="row" className="plan-name">
         <HoverNote note={a.idea} className="name">
           {a.title}
@@ -604,9 +613,9 @@ function AdditionRow({ subject, part, addition: a, onTick, className }: { subjec
         <StateTag state={state} />
       </th>
       <td className="plan-words-cell">{a.reason}</td>
-      <td className="plan-depth">{a.ticked && <DepthSelect title={a.title} value={a.depth} onChange={(depth) => void window.otto.setConceptDepth(subject, a.key, depth, part)} />}</td>
-      <td className="plan-tick">
-        <TickBox checked={a.ticked} label={`Add ${a.title}`} onChange={(checked) => onTick([a], checked)} />
+      <td className="plan-depth">{a.ticked && <DepthSelect title={a.title} value={a.depth} onChange={(depth) => void window.otto.setConceptDepth(subject, picks.of(a.key), depth, part)} />}</td>
+      <td className="plan-tick" data-tick="add">
+        <TickBox checked={picks.painting(a.key, "add") ?? a.ticked} label={`Add ${a.title}`} onChange={(checked) => onTick(picks.of(a.key), checked)} />
       </td>
     </tr>
   );

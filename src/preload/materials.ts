@@ -6,8 +6,7 @@ export function materialsApi(ipc: IpcRenderer): MaterialsApi {
   return {
     getMaterials: (subject) => ipc.invoke(CH.getMaterials, subject),
     giveFiles: (subject, paths) => ipc.invoke(CH.giveFiles, subject, paths),
-    usesTouch: (subject, sourceId, uses) => ipc.invoke(CH.usesTouch, subject, sourceId, uses),
-    setMaterialUses: (subject, sourceId, uses) => ipc.invoke(CH.setMaterialUses, subject, sourceId, uses),
+    setMaterialUses: (subject, changes) => ipc.invoke(CH.setMaterialUses, subject, changes),
     setBookRole: (subject, sourceId, role) => ipc.invoke(CH.setBookRole, subject, sourceId, role),
     sortMaterials: (subject) => ipc.invoke(CH.sortMaterials, subject),
     sortMaterialsAgain: (subject) => ipc.invoke(CH.sortMaterialsAgain, subject),

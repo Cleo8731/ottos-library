@@ -344,7 +344,7 @@
 /* The space between a name and its tag is a real space, widened: where a long name pushes the tag to a line of its own, the space
    goes with the line's end and the tag starts at the cell's edge, as the name does. A name with a description (HoverNote.tsx) keeps
    the description's unseen words between itself and the tag. */
-.plan-name > .name:is(:has(+ .row-state), :has(+ [hidden] + .row-state))::after {
+.plan-name > .name:is(:has(+ :is(.row-state, .mat-failed)), :has(+ [hidden] + :is(.row-state, .mat-failed)))::after {
   content: " ";
   word-spacing: calc(var(--s2) - 0.2em);
 }
@@ -537,6 +537,35 @@
 
 .plan-row-button:hover .chev {
   color: var(--ink);
+}
+
+/* ---- Rows the user has picked, by a press or a drag over them (PickTable.tsx) ---- */
+
+/* A drag over the rows picks them, so it does not mark their words as well. */
+.plan-table tr[data-pick] {
+  user-select: none;
+}
+
+/* The bar at the left edge is painted, not an inset shadow, which would leave a line under a row whose height is not whole pixels. */
+.plan-table tr.is-picked > :first-child {
+  background-image: linear-gradient(90deg, var(--blue) 3px, transparent 3px), linear-gradient(var(--blue-wash), var(--blue-wash));
+  background-repeat: no-repeat, repeat;
+}
+
+/* While a drag runs over a table (table-drag.ts), nothing it passes over answers the pointer, and no words are marked. */
+.table-drag,
+.table-drag * {
+  cursor: default !important;
+  user-select: none;
+}
+
+/* A cell with a tick box is pressed as a whole, and shows that it is. */
+.plan-table td[data-tick]:has(.tick-box:not(:disabled)) {
+  cursor: pointer;
+}
+
+.plan-table td[data-tick]:has(.tick-box:not(:disabled)):hover {
+  background-image: linear-gradient(var(--hover), var(--hover));
 }
 
 /* ---- The last row: its box sets every row ---- */

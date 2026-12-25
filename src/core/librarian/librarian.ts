@@ -101,6 +101,12 @@ import { courseNumbers, forgetAtOnceWhenDone, isAtOnce, setAskedAtOnce, WRITE_CO
 import { GENERAL_NOTE_PREFIX } from "../../shared/subject-codes.ts";
 
 export { WRITE_CONCURRENCY } from "./at-once.ts";
+/** The keys among these that the plan has. */
+const knownKeys = (keys: string | readonly string[], concepts: readonly { key: string }[]): string[] => {
+  const asked = new Set(typeof keys === "string" ? [keys] : keys);
+  return concepts.filter((c) => asked.has(c.key)).map((c) => c.key);
+};
+
 /** How long to wait after a usage limit whose reset time is not known. */
 export const UNKNOWN_RESET_WAIT_MS = 30 * 60_000;
 /** How long to wait after a sign-in, account or connection problem before trying again. */
@@ -308,19 +314,23 @@ export class Librarian {
     this.kick();
   }
 
-  /** Changes a concept's (or a recommended addition's) suggested depth before the yes. */
-  setDepth(subject: string, key: string, depth: Depth, part: PlanPart = "course"): void {
+  // The changes below are for one concept, or for several the user has picked, whose keys come together so the plan is saved once.
+
+  /** Changes the suggested depth of concepts (or of recommended additions) before the yes. */
+  setDepth(subject: string, keys: string | readonly string[], depth: Depth, part: PlanPart = "course"): void {
     const { plan, edits } = this.readyPlan(subject, part);
-    if (!DEPTHS.includes(depth) || ![...conceptsOf(plan), ...(plan.additions ?? [])].some((c) => c.key === key)) return;
-    this.saveEdits(subject, part, { ...edits, depth: { ...edits.depth, [key]: depth } });
+    const known = knownKeys(keys, [...conceptsOf(plan), ...(plan.additions ?? [])]);
+    if (!DEPTHS.includes(depth) || known.length === 0) return;
+    this.saveEdits(subject, part, { ...edits, depth: { ...edits.depth, ...Object.fromEntries(known.map((k) => [k, depth])) } });
   }
 
-  /** Drops a concept from the plan, or puts it back, before the yes. */
-  setDropped(subject: string, key: string, dropped: boolean, part: PlanPart = "course"): void {
+  /** Drops concepts from the plan, or puts them back, before the yes. */
+  setDropped(subject: string, keys: string | readonly string[], dropped: boolean, part: PlanPart = "course"): void {
     const { plan, edits } = this.readyPlan(subject, part);
-    if (!conceptsOf(plan).some((c) => c.key === key)) return;
-    const rest = edits.dropped.filter((k) => k !== key);
-    this.saveEdits(subject, part, { ...edits, dropped: dropped ? [...rest, key] : rest });
+    const known = knownKeys(keys, conceptsOf(plan));
+    if (known.length === 0) return;
+    const rest = edits.dropped.filter((k) => !known.includes(k));
+    this.saveEdits(subject, part, { ...edits, dropped: dropped ? [...rest, ...known] : rest });
   }
 
   /** Remove or restore the whole section in this proposal. Other courses still hold their notes. */
@@ -332,12 +342,13 @@ export class Librarian {
     this.saveEdits(subject, part, { ...edits, dropped: dropped ? [...rest, ...keys] : rest });
   }
 
-  /** Ticks a recommended addition, or unticks it, before the yes. Only ticked additions are written. */
-  setAdded(subject: string, key: string, ticked: boolean, part: PlanPart = "course"): void {
+  /** Ticks recommended additions, or unticks them, before the yes. Only ticked additions are written. */
+  setAdded(subject: string, keys: string | readonly string[], ticked: boolean, part: PlanPart = "course"): void {
     const { plan, edits } = this.readyPlan(subject, part);
-    if (!(plan.additions ?? []).some((a) => a.key === key)) return;
-    const rest = edits.added.filter((k) => k !== key);
-    this.saveEdits(subject, part, { ...edits, added: ticked ? [...rest, key] : rest });
+    const known = knownKeys(keys, plan.additions ?? []);
+    if (known.length === 0) return;
+    const rest = edits.added.filter((k) => !known.includes(k));
+    this.saveEdits(subject, part, { ...edits, added: ticked ? [...rest, ...known] : rest });
   }
 
   /** Ticks an unsure passage of the user's files ("Not sure: teach these?"), or unticks it, before the yes. Only a ticked one is taught. */
@@ -360,11 +371,12 @@ export class Librarian {
     this.saveEdits(subject, part, { ...edits, studied: { ...(edits.studied ?? {}), [section]: ticked }, studiedConcepts: single });
   }
 
-  /** Ticks or unticks one concept's "Studied before" on the yes page; the other concepts of its section stay as they are. */
-  setConceptStudiedTicked(subject: string, key: string, ticked: boolean, part: PlanPart = "course"): void {
+  /** Ticks or unticks "Studied before" of single concepts on the yes page; the other concepts of their sections stay as they are. */
+  setConceptStudiedTicked(subject: string, keys: string | readonly string[], ticked: boolean, part: PlanPart = "course"): void {
     const { plan, edits } = this.readyPlan(subject, part);
-    if (!conceptsOf(plan).some((c) => c.key === key)) return;
-    this.saveEdits(subject, part, { ...edits, studiedConcepts: { ...(edits.studiedConcepts ?? {}), [key]: ticked } });
+    const known = knownKeys(keys, conceptsOf(plan));
+    if (known.length === 0) return;
+    this.saveEdits(subject, part, { ...edits, studiedConcepts: { ...(edits.studiedConcepts ?? {}), ...Object.fromEntries(known.map((k) => [k, ticked])) } });
   }
 
   /** Ticks "Studied before" on every section of the plan on the yes page, or unticks them all. */

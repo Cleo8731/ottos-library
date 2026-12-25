@@ -1,12 +1,12 @@
 // Home's banner the day after a practice schedule's day (RD-55): one thin line, "Final exam was on 14 January.", with Set new date, and an X at the
-// end that ends the schedule. What the schedule raised in Review has stopped from that day whatever the answer. Set new date opens a date box
-// in the same line, and the schedule goes on to the date saved, with the skills it covers. An ended schedule waits in Practice's archive.
+// end that ends the schedule. What the schedule raised in Review has stopped from that day whatever the answer. Set new date opens a date field
+// in the same line, and the schedule goes on to the day picked there, with the skills it covers. An ended schedule waits in Practice's archive.
 import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PassedSchedule, ScheduleResult } from "../../shared/practice-schedule.ts";
+import { DayField } from "../DayField.tsx";
 import { formatDay } from "../format-day.ts";
 import { ICON } from "../icons.tsx";
-import { useLasting } from "../lasting.ts";
 import "../banners.css";
 
 /** What the banner can do. Each call is one saved change. */
@@ -24,8 +24,8 @@ interface BannerProps {
 }
 
 export function PassedScheduleBanner({ schedule, today, actions, onAnswered }: BannerProps) {
-  // null shows the question. An empty string shows a date field awaiting a day.
-  const [date, setDate] = useLasting<string | null>(`expired/${schedule.goalId}/${schedule.dueDate}`, null);
+  // The question gives way to a date field once the user asks for a new day.
+  const [asking, setAsking] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,7 +38,7 @@ export function PassedScheduleBanner({ schedule, today, actions, onAnswered }: B
     try {
       const result = await change();
       if (!result.ok) return setProblem(result.reason);
-      setDate(null);
+      setAsking(false);
       onAnswered();
     } catch {
       setProblem("The change could not be saved. Please try again.");
@@ -46,54 +46,22 @@ export function PassedScheduleBanner({ schedule, today, actions, onAnswered }: B
       setBusy(false);
     }
   }
-  const cancel = (): void => {
+  const close = (byKey: boolean): void => {
     if (busy) return;
-    setDate(null);
+    setAsking(false);
     setProblem(null);
-    requestAnimationFrame(() => opener.current?.focus());
+    if (byKey) requestAnimationFrame(() => opener.current?.focus());
   };
   return (
     <section className="banner is-expired" aria-label={`${schedule.name} has passed its date`}>
       <p className="banner-question">
         <b className="banner-name">{schedule.name}</b> was on {formatDay(schedule.dueDate)}.
       </p>
-      {date !== null ? (
-        <form
-          className="banner-actions banner-date"
-          noValidate
-          onKeyDown={(e) => {
-            if (e.key === "Escape") cancel();
-          }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (date) void run(() => actions.setDay(schedule.goalId, date));
-          }}
-        >
+      {asking ? (
+        <div className="banner-actions banner-date">
           <label htmlFor={`new-date-${schedule.goalId}`}>New date</label>
-          <input
-            id={`new-date-${schedule.goalId}`}
-            type="date"
-            min={today}
-            autoFocus
-            disabled={busy}
-            value={date}
-            onChange={(e) => {
-              setProblem(null);
-              setDate(e.target.value);
-            }}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter" || !date) return;
-              e.preventDefault();
-              e.currentTarget.form?.requestSubmit();
-            }}
-          />
-          <button type="button" className="quiet" disabled={busy} onClick={cancel}>
-            Cancel
-          </button>
-          <button type="submit" className="quiet" disabled={busy || date === ""}>
-            Save the date
-          </button>
-        </form>
+          <DayField id={`new-date-${schedule.goalId}`} opens day="" min={today} disabled={busy} onDay={(day) => void run(() => actions.setDay(schedule.goalId, day))} onLeave={close} />
+        </div>
       ) : (
         <div className="banner-actions">
           <button
@@ -103,7 +71,7 @@ export function PassedScheduleBanner({ schedule, today, actions, onAnswered }: B
             disabled={busy}
             onClick={() => {
               setProblem(null);
-              setDate("");
+              setAsking(true);
             }}
           >
             Set new date

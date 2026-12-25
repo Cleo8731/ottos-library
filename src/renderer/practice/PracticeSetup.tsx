@@ -18,12 +18,12 @@ import { FloatTip } from "../HoverNote.tsx";
 import { useLasting } from "../lasting.ts";
 import { ICON } from "../icons.tsx";
 import { useCourseLink } from "../courses/course-links.ts";
-import { FileName, KindWords } from "../materials/MaterialsPage.tsx";
-import { UsesMenu } from "../materials/UsesMenu.tsx";
+import { FileName } from "../materials/MaterialsPage.tsx";
+import { UsesCells, UsesHeads, UsesRefusal, UsesTable } from "../materials/UsesTable.tsx";
 import { ColumnName, RowState } from "../TableParts.tsx";
 import { TickBox } from "../TickBox.tsx";
 import { REFINE_MAX } from "../../shared/input-caps.ts";
-import { mayRead, type MaterialFile, type MaterialsView } from "../../shared/materials.ts";
+import { mayRead, type MaterialFile, type MaterialsView, type MaterialUse } from "../../shared/materials.ts";
 import { linkProblem, type LinkView, type PracticeSettingsView } from "../../shared/practice.ts";
 import "./practice.css";
 
@@ -383,9 +383,13 @@ function servesPractice(file: MaterialFile): boolean {
   return file.replacedBy === null && (mayRead(file.uses, "problems") || file.uses.includes("needed"));
 }
 
+/** The uses Practice has to do with: the columns of its table. */
+const PRACTICE_USES: readonly MaterialUse[] = ["problems", "solutions", "needed", "marking"];
+
 /**
- * The course's files that serve Practice, as the course's Materials lists them: each one's name, what it is, and what it is
- * used for, with the same menu that corrects a file's uses there. A file is given to the course on its Materials.
+ * The course's files that serve Practice, as the course's Materials lists them: each one's name, and a box for each use Practice has
+ * to do with. A file whose last box is unticked stays in the list while the list is open, so a slip can be put right. A file is given to
+ * the course on its Materials.
  */
 function Files({ subject }: { subject: string }) {
   const [view, setView] = useState<MaterialsView | null>(null);
@@ -400,13 +404,16 @@ function Files({ subject }: { subject: string }) {
       stop();
     };
   }, [subject]);
-  const files = (view?.files ?? []).filter(servesPractice);
+  const serving = (view?.files ?? []).filter(servesPractice);
+  const listed = useRef(new Set<string>());
+  for (const f of serving) listed.current.add(f.id);
+  const files = (view?.files ?? []).filter((f) => f.replacedBy === null && listed.current.has(f.id));
   return (
     <>
       <PartName
         id={`setup-files-${subject}`}
         name="Files with problems"
-        count={view === null ? undefined : files.length}
+        count={view === null ? undefined : serving.length}
         tip="The files of this course that hold problems, their solutions or a marking guide, and the files a problem needs. Practice reads them for problems once the course is confirmed."
       >
         <button type="button" className="quiet small" onClick={() => open("materials", "files")}>
@@ -416,34 +423,27 @@ function Files({ subject }: { subject: string }) {
       {view !== null && files.length === 0 && <p className="setup-none">No file of this course holds problems.</p>}
       {files.length > 0 && (
         <div className="setup-table">
-        <table className="plan-table materials-table setup-files">
-          <thead>
-            <tr>
-              <th scope="col" className="plan-col-name">
-                File
-              </th>
-              <th scope="col">What it is</th>
-              <th scope="col" className="mat-col-uses">
-                Used for
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {files.map((f) => (
-              <tr key={f.id}>
-                <th scope="row" className="plan-name">
-                  <FileName name={f.name} path={f.path} />
+          <UsesTable subject={subject} files={files} columns={PRACTICE_USES}>
+            <thead>
+              <tr>
+                <th scope="col" className="plan-col-name">
+                  File
                 </th>
-                <td className="plan-words-cell">
-                  <KindWords kind={f.kind} />
-                </td>
-                <td className="mat-uses">
-                  <UsesMenu subject={subject} file={f} />
-                </td>
+                <UsesHeads />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {files.map((f) => (
+                <tr key={f.id} data-tick-row={f.id}>
+                  <th scope="row" className="plan-name">
+                    <FileName name={f.name} path={f.path} kind={f.kind} />
+                    <UsesRefusal file={f} />
+                  </th>
+                  <UsesCells file={f} />
+                </tr>
+              ))}
+            </tbody>
+          </UsesTable>
         </div>
       )}
     </>

@@ -163,7 +163,7 @@ test("a plan starts on its Proposal tab with every section expanded; each column
   assert.match(page, /aria-label="Studied before: all of Basics" aria-checked="mixed"/, "a section with some concepts ticked shows a dash");
   assert.match(page, /aria-label="Studied before: every concept" aria-checked="mixed"/, "the last row's box sets every concept");
   assert.ok(!page.includes("Drop every concept"), "no box drops the whole plan");
-  assert.match(page, /<tr class="plan-item-row is-dropped">/, "a dropped concept's row is marked, so its name can be quieter");
+  assert.match(page, /<tr class="plan-item-row is-dropped" data-pick="[^"]+" data-tick-row="[^"]+">/, "a dropped concept's row is marked, so its name can be quieter");
   for (const [tone, word] of [["bad", "Dropped"], ["new", "New"], ["due", "Repaired"]]) {
     assert.ok(page.includes(`<span class="tag row-state" data-tone="${tone}">${word}</span>`), `a row says it is ${word} in a tag after its name`);
   }

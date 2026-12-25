@@ -25,9 +25,9 @@ export const USE_WORDS: Record<MaterialUse, { name: string; tip: string }> = {
   teach: { name: "Teach from it", tip: "It sets what the course covers, and notes are written from it." },
   gaps: { name: "Extra reading", tip: "It only adds to the ideas your other files teach. An idea that only it has is offered as a suggestion." },
   problems: { name: "Problems", tip: "Its problems go into Practice." },
-  solutions: { name: "Solutions", tip: "It holds the solutions of problems. Notes and lessons are never written from it." },
+  solutions: { name: "Solutions", tip: "It holds the solutions of problems." },
   needed: { name: "Needed for a problem", tip: "A problem cannot be done without it: a data set, starter code or a recording." },
-  marking: { name: "Marking guide", tip: "It says how answers are marked. Notes and lessons are never written from it." },
+  marking: { name: "Marking guide", tip: "It says how answers are marked." },
   facts: { name: "Course facts", tip: "It holds facts about the course itself: its topics, their order, dates and exams." },
 };
 
@@ -282,14 +282,16 @@ export function intakeFailures(refused: readonly unknown[], notes: readonly stri
   return refused.length || (notes.length > 0 ? 1 : 0);
 }
 
-/** What taking uses away from a file touches. Nothing here is undone by the change: notes and attempts stay. */
-export interface UsesTouch {
-  /** Notes that cite the file, when it would no longer be read by writers of notes. */
-  notes: number;
-  /** Problems of the bank read from the file, when it would no longer give problems. */
-  problems: number;
-  /** True when the file is picked for the next refine and would no longer be read by a planner. */
-  refine: boolean;
+/** What the user sets one file's uses to. Files changed together are one list, so what follows from it is done once. */
+export interface UsesChange {
+  id: string;
+  uses: MaterialUse[];
+}
+
+/** A file's uses after one is ticked or unticked. A file is taught from, or it is extra reading: ticking one of the two unticks the other. */
+export function withUse(uses: readonly MaterialUse[], use: MaterialUse, on: boolean): MaterialUse[] {
+  const other: MaterialUse | null = use === "teach" ? "gaps" : use === "gaps" ? "teach" : null;
+  return MATERIAL_USES.filter((u) => (u === use ? on : uses.includes(u) && !(on && u === other)));
 }
 
 export type MaterialsResult = { ok: true } | { ok: false; reason: string };
@@ -303,10 +305,8 @@ export interface MaterialsApi {
   getMaterials(subject: string): Promise<MaterialsView | null>;
   /** Gives these files, zips and folders (by their paths on the computer) to a course. Returns at once; progress comes through `onMaterialsChanged`. */
   giveFiles(subject: string, paths: string[]): Promise<void>;
-  /** What setting a file's uses to these would touch, so the window can say so before the user confirms. */
-  usesTouch(subject: string, sourceId: string, uses: MaterialUse[]): Promise<UsesTouch>;
-  /** The user's own choice of a file's uses. */
-  setMaterialUses(subject: string, sourceId: string, uses: MaterialUse[]): Promise<MaterialsResult>;
+  /** The user's own choice of what files are used for, one file or several at once. */
+  setMaterialUses(subject: string, changes: UsesChange[]): Promise<MaterialsResult>;
   /** What a whole book is for, said on the form that makes a course, before the course is planned: teach from it, or extra reading. */
   setBookRole(subject: string, sourceId: string, role: MaterialRole): Promise<MaterialsResult>;
   /** Sorts the course's files that nobody has sorted yet, in one call. */
@@ -340,7 +340,6 @@ export interface MaterialsApi {
 export const MATERIALS_CHANNELS = {
   getMaterials: "otto:get-materials",
   giveFiles: "otto:give-files",
-  usesTouch: "otto:uses-touch",
   setMaterialUses: "otto:set-material-uses",
   setBookRole: "otto:set-book-role",
   sortMaterials: "otto:sort-materials",
