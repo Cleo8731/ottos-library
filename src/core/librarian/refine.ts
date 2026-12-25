@@ -135,7 +135,7 @@ export function currentPlanJson({ plan, edits }: CurrentPlan): string {
       sections: plan.sections.map((s) => ({ title: s.title, chapter: s.chapter ?? null, concepts: s.concepts.map((c) => conceptJson(c, edits, dropped.has(c.key) ? { droppedByLearner: true } : {})) })),
       ...(plan.additions === undefined || plan.additions.length === 0
         ? {}
-        : { additions: plan.additions.map((a) => conceptJson(a, edits, { reason: a.reason, learnerTicked: edits.added.includes(a.key) })) }),
+        : { additions: plan.additions.map((a) => conceptJson(a, edits, { reason: a.reason, section: a.section ?? null, learnerTicked: edits.added.includes(a.key) })) }),
       forwardLinks: plan.forwardLinks,
     },
     null,

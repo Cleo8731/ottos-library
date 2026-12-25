@@ -474,6 +474,11 @@
   padding-left: calc(var(--name-start) + var(--s6) + var(--inset, 0px));
 }
 
+/* On a narrow page a concept starts right under its section's name, so the last columns keep their room. */
+.plan-table.grouped.is-narrow .plan-item-row > .plan-name {
+  padding-left: calc(var(--name-start) + var(--inset, 0px));
+}
+
 .plan-table .name {
   overflow-wrap: anywhere;
 }
@@ -599,6 +604,35 @@
 .plan-table tr:has(.tick-box) .plan-row-button .chev {
   align-self: flex-start;
   margin-top: calc((1lh - 16px) / 2);
+}
+
+/* A course's new depths (DepthsPage.tsx): the depth now and the new one, each as wide as the longest depth, and the reason in the room left.
+   The reason is read beside the name, so the names take under a third. */
+.depths-table .plan-col-name {
+  width: 31%;
+}
+
+.depths-table .depths-col {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.depths-table .depths-now {
+  color: var(--ink-2);
+}
+
+/* In a narrow page the reason stands under the name. */
+.depths-table.is-narrow .plan-col-name {
+  width: auto;
+}
+
+.depths-why-under {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 /* A cell of words: a reason, a title, a file's name. */

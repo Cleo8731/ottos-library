@@ -128,6 +128,8 @@ const OPENING_ZOOM_CAP = 2.8;
 const FIT_PADDING_PX = 72;
 /** The same at the top, where the course filter and the zoom buttons take the first 50 px: a title of two lines over the highest dot clears them. */
 const FIT_TOP_PX = 96;
+/** The corner at the top right that the zoom buttons take, with a little room round them. */
+const ZOOM_BUTTONS_PX = { width: 136, height: 58 };
 const ZOOM_EXTENT: [number, number] = [0.05, 40];
 /**
  * How much of the view the graph keeps when it is panned or zoomed toward an edge (keepInView): this share of the view's width and of its
@@ -1094,7 +1096,8 @@ export class GraphCanvasRenderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // The names of courses and sections are placed before the titles, with a halo, so they stay readable over dots and lines,
     // and the titles then keep clear of them.
-    this.regions.drawNames(ctx, this.transform, { width: w, height: h }, style.fontFamily, colors.ring, this.dotById);
+    const buttons = { minX: w - ZOOM_BUTTONS_PX.width, maxX: w, minY: 0, maxY: ZOOM_BUTTONS_PX.height };
+    this.regions.drawNames(ctx, this.transform, { width: w, height: h, buttons }, style.fontFamily, colors.ring, this.dotById);
     this.drawTitles(highlight?.ids ?? null, fade, this.regions.drawnBoxes());
     // The screenshot runner (scripts/design-tour/graph-large.json) asks for the names' places by setting this on the page; nothing else does.
     if (document.documentElement.dataset["graphNames"] === "on") this.canvas.dataset["regionNames"] = JSON.stringify(this.regions.nameBoxes());

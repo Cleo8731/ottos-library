@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { forgetLasting, lasting, setLasting, useUntilSeen } from "./lasting.ts";
 
 export type BannerTarget =
-  | "proposal" | "plan-failure" | "refine" | "tools" | "libraries" | "skills" | "practice" | "notes"
+  | "proposal" | "plan-failure" | "refine" | "depths" | "tools" | "libraries" | "skills" | "practice" | "notes"
   | "copy" | "solution" | "sort" | "intake" | "read" | "files" | "source" | "additions"
   | "timetable" | "exam" | "date" | "timetable-failure"
   | "checking" | "models" | "questions"

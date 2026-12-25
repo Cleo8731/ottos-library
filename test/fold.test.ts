@@ -3,7 +3,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ComponentType } from "react";
-import type { ConceptView, PlanPartView } from "../src/shared/courses.ts";
+import type { AdditionView, ConceptView, PlanPartView } from "../src/shared/courses.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
 
 let r: Renderer;
@@ -238,7 +238,16 @@ test("the other parts of a plan are tabs of the same rank, each kept on the page
   assert.match(page, /role="tabpanel"[^>]*hidden=""/, "a tab not shown stays on the page, so what was typed or scrolled to in it is kept");
   assert.ok(page.includes("One repair."));
   assert.match(page, /<aside class="plan-banner"[^>]*>.*Refine summary.*Added a concept\..*<s>Recursion<\/s>/);
-  assert.match(page, /aria-label="Close the refine summary"/);
+  assert.match(page, /aria-label="Close: Refine summary"/);
+});
+
+test("additions stand under the sections they join, in the plan's order; with no section named they are one plain list", () => {
+  const add = (key: string, section: string | null): AdditionView => ({ key, title: `Idea ${key}`, idea: "An idea.", kind: "idea", keyInsight: null, depth: "Understand", depthReason: "", reason: `Why ${key}.`, section, ticked: key === "x", prerequisites: [], neededBy: [], mark: null, fixed: false });
+  const shown = html("t7", { additions: [add("x", null), add("y", "Patterns"), add("z", "Basics")] });
+  const table = /Section \/ Concept(?:(?!<\/table>).)*What it adds.*?<\/table>/s.exec(shown)?.[0] ?? "";
+  assert.match(table, /Basics<.*Idea z.*Patterns<.*Idea y.*Other concepts<.*Idea x/s);
+  assert.match(table, /aria-label="Add all of Basics"/);
+  assert.doesNotMatch(html("t8", { additions: [add("x", null)] }), /Other concepts/);
 });
 
 test("when the only chapter is collapsed the next press can expand the whole proposal", () => {

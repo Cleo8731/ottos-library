@@ -3,7 +3,8 @@
 // and in which colour; and the line for notes that could not be written.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import type { MoreCourse, QueueItemView, QueueStatus, SubjectCourse } from "../src/shared/courses.ts";
+import { createElement, type ComponentType } from "react";
+import type { DepthChange, DepthReviewView, MoreCourse, QueueItemView, QueueStatus, SubjectCourse } from "../src/shared/courses.ts";
 import type { SubjectToolsView } from "../src/shared/finder.ts";
 import { NO_MATERIAL_NEEDS, type MaterialNeeds } from "../src/shared/materials.ts";
 import { NO_TIMETABLE_NEEDS } from "../src/shared/timetable.ts";
@@ -216,4 +217,38 @@ test("a course's page lists each thing that waits, with one line of detail and t
     ["Look for checking tools", "Set up Practice"],
   );
   assert.deepEqual(courseNeeds(course({ stage: "planning" }), null, null), []);
+});
+
+test("new depths wait for the user's yes, a failed look at them can be tried again, and one that changes nothing asks for nothing", () => {
+  const said = (depths: Partial<DepthReviewView>): [string, string, string, string | undefined][] =>
+    courseNeeds(course({ depths: { note: null, reading: null, sections: [], ...depths } as DepthReviewView }), null, null).map((n) => [n.text, n.kind, n.page, n.retry?.action]);
+  assert.deepEqual(said({ stage: "ready", sections: [{ title: "Basics", changes: [{}, {}] as DepthChange[] }] }), [["Please confirm the new depths", "yes", "depths", undefined]]);
+  assert.deepEqual(said({ stage: "failed", note: "Stopped" }), [["New depths could not be worked out", "trouble", "depths", "depths"]]);
+  assert.deepEqual(said({ stage: "nothing" }), [["No depth changes", "offer", "depths", undefined]]);
+  assert.deepEqual(said({ stage: "running" }), []);
+});
+
+test("the list of new depths shows each concept's depth now, its new one and why, and the button counts what is ticked", async () => {
+  const { DepthList } = await r.load<{ DepthList: ComponentType<{ subject: string; depths: Pick<DepthReviewView, "reading" | "sections"> }> }>("src/renderer/courses/DepthsPage.tsx");
+  const change = (over: Partial<DepthChange>): DepthChange => ({ key: "k", noteId: "cd-01", title: "Hash map", from: "Understand", to: "Apply", reason: "You want to use it.", idea: "A key becomes a place.", deeperLesson: false, practised: false, ...over });
+  const html = r.html(
+    createElement(DepthList, {
+      subject: "zz",
+      depths: { reading: "You want to solve problems with hash maps.", sections: [{ title: "Basics", changes: [change({ deeperLesson: true }), change({ key: "b", title: "Binary search", from: "Apply", to: "Recognize", practised: true })] }] },
+    }),
+  );
+  assert.match(html, /Yes, change depths \(2\)/);
+  assert.match(html, /Deeper \(1\).*Less deep \(1\)/);
+  assert.match(html, /Deeper lessons \(1\)/);
+  assert.match(html, /Hash map.*Understand.*Apply.*You want to use it\./);
+  assert.equal(html.match(/In Practice/g)?.length, 1, "only the practised one that leaves Practice says so");
+  assert.equal(html.match(/type="checkbox"/g)?.length, 4, "one a concept, one for the section, one for all");
+});
+
+test("after the yes the window with the user's words has the depths gone over again; before it, the plan", async () => {
+  const { CoursePurposeView } = await r.load<{ CoursePurposeView: ComponentType<Record<string, unknown>> }>("src/renderer/courses/CoursePurpose.tsx");
+  const drawn = (again: "plan" | "depths" | null): string => r.html(createElement(CoursePurposeView, { course: { code: "cd", name: "Coding", purpose: "Solve problems" }, again, words: "Solve problems" }));
+  assert.match(drawn("depths"), /Save and go over the depths again/);
+  assert.match(drawn("plan"), /Save and go over the plan again/);
+  assert.doesNotMatch(drawn(null), /go over/);
 });

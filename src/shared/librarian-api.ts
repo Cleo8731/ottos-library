@@ -69,6 +69,12 @@ export interface LibrarianApi {
   refinePlan(subject: string, part: PlanPart, text: string): Promise<RefinePlanResult>;
   /** Tries a refine that did not work out again, with the same words and files. */
   retryRefine(subject: string, part: PlanPart): Promise<void>;
+  /** Has the planner go over how deep a written course's ideas go, from what the user wants from it now. The answer is a list to decide on. */
+  goOverDepths(subject: string): Promise<RefinePlanResult>;
+  /** The user's answer to that list: the concepts, by their keys, whose new depth they take. None leaves every depth as it is. */
+  takeDepths(subject: string, keys: string[]): Promise<void>;
+  /** Puts away a list that failed, or that found nothing to change. */
+  dismissDepths(subject: string): Promise<void>;
   /** Clears the line that says a refine did not work out. */
   dismissRefine(subject: string, part: PlanPart): Promise<void>;
   /** Sends a note that is not ready back for another try. */
@@ -122,6 +128,9 @@ export const LIBRARIAN_CHANNELS = {
   refinePlan: "otto:refine-plan",
   retryRefine: "otto:retry-refine",
   dismissRefine: "otto:dismiss-refine",
+  goOverDepths: "otto:go-over-depths",
+  takeDepths: "otto:take-depths",
+  dismissDepths: "otto:dismiss-depths",
   approvePlan: "otto:approve-plan",
   planAgain: "otto:plan-again",
   planFiles: "otto:plan-files",

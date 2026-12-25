@@ -40,6 +40,7 @@ import { dependenciesOf, NOTES_AHEAD, pendingNotes, waitingFor } from "./ahead.t
 import { courseNumbers, WRITE_CONCURRENCY } from "./at-once.ts";
 import { courseSections } from "./sections.ts";
 import { studiedConceptKeys } from "./studied.ts";
+import { depthReviewView } from "./depths.ts";
 import { conceptRows, courseForwardLinks, filesRead, getPause, getUsageStopped, openMore, openRefine, planRow, planRows, refineFiles, startedNoteIds, type ConceptRow, type MoreRow, type PlanRow } from "./state.ts";
 
 const TITLE_FALLBACK = "(unnamed)";
@@ -132,6 +133,7 @@ function planPartView(
       depth: a.depth,
       depthReason: a.depthReason,
       reason: a.reason,
+      section: a.section ?? null,
       ticked: edits.added.includes(a.key),
       prerequisites: a.prerequisites.map((p) => titles.get(p) ?? p),
       neededBy: effective.kept.filter((o) => o.prerequisites.includes(a.key)).map((o) => o.title),
@@ -353,6 +355,7 @@ export function coursesView(db: StudyDb, store?: SourceStore, notes?: NoteStore,
       goalDate: inClass ? null : nearestGoalDate(goals, plan.subject, today),
       refine: refineView(db, plan, more, "course", files),
       more: more === null ? null : moreView(db, more, sources, unwritten, inClass, refineView(db, plan, more, "more", files)),
+      depths: depthReviewView(db, plan.subject, plannerWaitNote(db)),
       materials: sources === undefined ? NO_MATERIAL_NEEDS : materialNeeds(db, sources, plan.subject, sorting, materials),
       timetable: timetableNeeds(db, plan.subject, today),
     };

@@ -186,13 +186,28 @@ export class Materials {
    */
   wantsChanged(subject: string): void {
     if (planRow(this.o.db, subject)?.status !== "files") return;
-    const sortAgain = async (): Promise<void> => {
-      const rows = materialRows(this.o.db, subject);
-      const free = this.o.sources.forSubject(subject).filter((r) => r.kind === "yours" && rows.get(r.id)?.sortedBy !== "user" && (rows.get(r.id)?.copyOf ?? null) === null);
-      await this.sortAndRoute(subject, free.map((r) => r.id));
-    };
+    const again = (): Promise<void> => this.sortAndRoute(subject, this.notByHand(subject));
     // A sorting that runs now goes by the earlier words, so the new one starts after it.
-    void this.track(this.sorting(subject) ? this.tail.then(sortAgain) : sortAgain());
+    void this.track(this.sorting(subject) ? this.tail.then(again) : again());
+  }
+
+  /** "Sort again", before a plan is made from the files: every file the user has not set by hand is sorted anew. */
+  sortAgain(subject: string): MaterialsResult {
+    if (this.sorting(subject)) return NO("These files are being sorted now.");
+    if (planRow(this.o.db, subject)?.status !== "files") return NO("The course is planned from these files already. Change a file's use in its row.");
+    const ids = this.notByHand(subject);
+    if (ids.length === 0) return NO("You have set every file of this course by hand.");
+    void this.track(this.sortAndRoute(subject, ids));
+    return { ok: true };
+  }
+
+  /** The course's files whose uses the user has not set, without those that wait for an answer on being a newer version. */
+  private notByHand(subject: string): string[] {
+    const rows = materialRows(this.o.db, subject);
+    return this.o.sources
+      .forSubject(subject)
+      .filter((r) => r.kind === "yours" && rows.get(r.id)?.sortedBy !== "user" && (rows.get(r.id)?.copyOf ?? null) === null)
+      .map((r) => r.id);
   }
 
   /** Sorts these files of a course, in calls of at most SORT_BATCH files, and sends each sorted file on. */

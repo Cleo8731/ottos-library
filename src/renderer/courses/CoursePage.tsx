@@ -14,6 +14,7 @@ import { PracticeCard } from "../practice/PracticeCard.tsx";
 import { TimetablePage } from "../timetable/TimetablePage.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { WRITING_STAGES, type CoursePageKind } from "./course-needs.ts";
+import { DepthsPage } from "./DepthsPage.tsx";
 import { FailedBox } from "./FailedBox.tsx";
 import { FilesStep } from "./FilesStep.tsx";
 import { PlanYes } from "./PlanYes.tsx";
@@ -40,6 +41,7 @@ function hasContent(course: SubjectCourse, what: CoursePageKind, tools: SubjectT
   if (what === "materials" || what === "timetable") return true;
   if (what === "plan") return !writing;
   if (what === "more") return course.more !== null;
+  if (what === "depths") return writing && course.depths !== null;
   if (what === "tools") return writing && tools !== null;
   if (what === "practice") return writing && practice !== null && practice.stage !== "idle";
   return writing;
@@ -59,11 +61,12 @@ export function CoursePage({ course, what, tools, docker, practice, onPage, onDo
     </h1>
   );
   return (
-    <article ref={what === "materials" || what === "timetable" ? undefined : root} className={`lib-page-column course-page${keepsTabsInView(course, what, practice) ? " plan-page" : ""}${what === "materials" || waitsForLook(course, what) ? " materials-page" : ""}`} data-drop-course={course.code}>
+    <article ref={what === "materials" || what === "timetable" ? undefined : root} className={`lib-page-column course-page${keepsTabsInView(course, what, practice) ? " plan-page" : ""}${isWide(course, what) ? " materials-page" : ""}`} data-drop-course={course.code}>
       {/* The timetable puts its own controls in the title's row. */}
       {what !== "timetable" && title}
       {what === "plan" && <PlanPage course={course} />}
       {what === "more" && course.more !== null && <MorePages course={course} more={course.more} />}
+      {what === "depths" && course.depths !== null && <DepthsPage course={course} depths={course.depths} />}
       {what === "tools" && tools !== null && <ToolsCard tools={tools} docker={docker} page />}
       {what === "practice" && practice !== null && <PracticeCard practice={practice} />}
       {what === "refine" && <RefineArea subject={course.code} part="course" refine={course.refine} page />}
@@ -73,9 +76,9 @@ export function CoursePage({ course, what, tools, docker, practice, onPage, onDo
   );
 }
 
-/** Whether the page holds a plan for the user's yes: the course's plan, its new concepts, or its Practice plan. */
+/** Whether the page holds a plan for the user's yes: the course's plan, its new concepts, its new depths, or its Practice plan. */
 function waitsForYes(course: SubjectCourse, what: CoursePageKind, practice: SubjectPracticeView | null): boolean {
-  return (what === "plan" && course.stage === "ready") || (what === "more" && course.more?.stage === "ready") || (what === "practice" && practice?.stage === "ready");
+  return (what === "plan" && course.stage === "ready") || (what === "more" && course.more?.stage === "ready") || (what === "depths" && course.depths?.stage === "ready") || (what === "practice" && practice?.stage === "ready");
 }
 
 /** Whether the page shows the course's files for the user's look before a plan is made from them (FilesStep.tsx). */
@@ -96,10 +99,16 @@ function keepsTabsInView(course: SubjectCourse, what: CoursePageKind, practice: 
   return what === "materials" || waitsForLook(course, what) || waitsForYes(course, what, practice);
 }
 
+/** Whether the page is a table with a column of words, which takes the whole width there is. */
+function isWide(course: SubjectCourse, what: CoursePageKind): boolean {
+  return what === "materials" || waitsForLook(course, what) || (what === "depths" && course.depths?.stage === "ready");
+}
+
 /** What each page of a course is, at the front of its title; the course's name follows it in a lighter ink. */
 const PAGE_KINDS: Record<CoursePageKind, string> = {
   plan: "New course plan",
   more: "New concepts",
+  depths: "New depths",
   tools: "Checking code answers",
   refine: "Refine the plan",
   materials: "Materials",

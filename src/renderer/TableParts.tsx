@@ -1,10 +1,11 @@
-// Three small parts of a table (plan-yes.css): the name of a group's row, which collapses and expands the group's rows; a
-// column's name with the "?" that explains its values; and the tag that says a row's state. A course plan's yes page and a
-// course's Materials use them.
+// Small parts of a table (plan-yes.css): the name of a group's row, which collapses and expands the group's rows; a column's name with
+// the "?" that explains its values; the tag that says a row's state; the last row, whose box sets every row; and the line of facts beside
+// the button that answers the table. A course plan's yes page, a course's new depths and its Materials use them.
 import { ChevronRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { Children, type ReactNode } from "react";
 import { FloatTip } from "./HoverNote.tsx";
 import { ICON } from "./icons.tsx";
+import { TickBox } from "./TickBox.tsx";
 
 /** A group's name as the button that collapses and expands its rows. */
 export function RowButton({ open, onToggle, children }: { open: boolean; onToggle: () => void; children: ReactNode }) {
@@ -38,5 +39,37 @@ export function ColumnName({ name, about, tip }: { name: string; about?: string;
       {name}
       {tip !== undefined && <FloatTip label={about ?? `About: ${name}`} tip={tip} />}
     </span>
+  );
+}
+
+/** The last row of a table with one column of tick boxes: its box sets the box of every row. Not drawn for a single row. */
+export function AllRow({ name, columns, rows, onChange }: { name: string; columns: number; rows: readonly { ticked: boolean }[]; onChange: (ticked: boolean) => void }) {
+  if (rows.length < 2) return null;
+  const ticked = rows.filter((r) => r.ticked).length;
+  return (
+    <tfoot>
+      <tr className="plan-all-row">
+        <th scope="row" colSpan={columns - 1} className="plan-name">
+          {name}
+        </th>
+        <td className="plan-tick">
+          <TickBox checked={ticked === rows.length} some={ticked > 0} label={name} onChange={onChange} />
+        </td>
+      </tr>
+    </tfoot>
+  );
+}
+
+/** One line of facts beside the yes button, with a dot between them. A fact that is not true of this plan is left out. */
+export function Facts({ children }: { children: ReactNode }) {
+  return (
+    <p className="plan-fact">
+      {Children.toArray(children).map((fact, i) => (
+        <span key={i}>
+          {i > 0 && " · "}
+          {fact}
+        </span>
+      ))}
+    </p>
   );
 }

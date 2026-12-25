@@ -112,7 +112,7 @@ export interface ScheduleContext {
   histories: Map<string, ConceptHistory>;
   /** The skip offset of each concept that has one. */
   offsets: Map<string, number>;
-  /** The concepts that have a practice skill; a first review before a goal's day goes first to the ones that have none. */
+  /** The concepts that have a practice skill a course practises now; a first review before a goal's day goes first to the ones that have none. */
   skills: Set<string>;
   /** θ as it stands now: the morning's, moved by today's answers (RD-5). */
   fit: ForgettingFit;
@@ -129,7 +129,7 @@ export function loadScheduleContext(db: StudyDb, today: string, clock: Clock = s
     studyTime: readStudyTime(db),
     concepts: loadConceptInfos(db),
     histories,
-    skills: new Set((db.prepare("SELECT DISTINCT note_id FROM practice_entries WHERE kind = 'skill' AND note_id IS NOT NULL").all() as { note_id: string }[]).map((r) => r.note_id)),
+    skills: new Set((db.prepare("SELECT DISTINCT e.note_id FROM practice_entries e JOIN practice_tops t ON t.entry_id = e.id WHERE e.kind = 'skill' AND e.note_id IS NOT NULL AND t.active").all() as { note_id: string }[]).map((r) => r.note_id)),
     fit: currentFit(db, today, histories, clock),
     timing: loadTimingFit(db, today),
   };

@@ -7,7 +7,7 @@ import type { SubjectPracticeView } from "../../shared/practice.ts";
 import type { BannerTarget } from "../banner-target.ts";
 
 export interface Retry {
-  action: "plan" | "more" | "refine" | "refine-more" | "practice" | "sort" | "timetable" | "tools" | "read" | "intake" | "notes";
+  action: "plan" | "more" | "refine" | "refine-more" | "depths" | "practice" | "sort" | "timetable" | "tools" | "read" | "intake" | "notes";
   count: number;
   text: string;
   key?: string;
@@ -18,9 +18,9 @@ export const WRITING_STAGES: ReadonlySet<SubjectCourse["stage"]> = new Set(["wri
 
 /**
  * A page of one course that opens across the Library: the course's plan (its yes page, or the plan that stopped), the new
- * concepts that wait for a yes, its checking tools, its Practice plan, Refine the plan, its Materials, or its Timetable.
+ * concepts that wait for a yes, the new depths that do, its checking tools, its Practice plan, Refine the plan, its Materials, or its Timetable.
  */
-export type CoursePageKind = "plan" | "more" | "tools" | "practice" | "refine" | "materials" | "timetable" | "writing";
+export type CoursePageKind = "plan" | "more" | "depths" | "tools" | "practice" | "refine" | "materials" | "timetable" | "writing";
 
 export interface Need {
   target: BannerTarget;
@@ -74,6 +74,10 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
   }
   if (course.more?.stage === "ready" && course.stage !== "ready") add(yes, "yes", "more", "proposal", "Please confirm the new concepts", planSize(course.more.sections));
   if (writing && course.more?.stage === "files" && !course.materials.sorting) add(yes, "yes", "more", "files", "Please check the new files", "What each is used for, before new concepts are planned from them");
+  if (writing && course.depths?.stage === "ready") {
+    const changes = course.depths.sections.flatMap((s) => s.changes);
+    add(yes, "yes", "depths", "depths", "Please confirm the new depths", `${count(changes.length, "concept", "concepts")} would go to another depth`);
+  }
   if (writing && tools !== null) {
     if (tools.stage === "pick") add(yes, "yes", "tools", "tools", "Please confirm the checking tools", pickLine(tools));
     const requests = tools.requests.filter((r) => !r.adding);
@@ -102,9 +106,11 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
   if (course.more?.stage === "failed") add(trouble, "trouble", "more", "plan-failure", course.more.text ? "New concepts could not be planned" : "New pages could not be planned", course.more.note ?? "", "more");
   if (course.refine?.stage === "failed") add(trouble, "trouble", writing ? "refine" : "plan", "refine", "Refine failed", course.refine.note ?? "", "refine");
   if (course.more?.refine?.stage === "failed") add(trouble, "trouble", "more", "refine", "Refine failed", course.more.refine.note ?? "", "refine-more");
+  if (writing && course.depths?.stage === "failed") add(trouble, "trouble", "depths", "depths", "New depths could not be worked out", course.depths.note ?? "", "depths");
   if (writing && practice?.stage === "failed") add(trouble, "trouble", "practice", "practice", "Practice plan did not work out", practice.note ?? "", "practice");
   // A completed request has a result to read and dismiss, without a new decision on Home.
   if (writing && course.more?.stage === "nothing") add(offers, "offer", "more", "proposal", "No new concepts");
+  if (writing && course.depths?.stage === "nothing") add(offers, "offer", "depths", "depths", "No depth changes");
   if (writing && files.additions > 0) add(offers, "offer", "materials", "additions", `Look over the additions to ${count(files.additions, "note", "notes")}`, "They come from your extra reading");
   if (writing && tools?.stage === "offer") add(offers, "offer", "tools", "tools", "Look for checking tools", "They check answers that are code");
   if (writing && practice?.stage === "offer") add(offers, "offer", "practice", "practice", "Set up Practice", "The app plans how this course is practised");

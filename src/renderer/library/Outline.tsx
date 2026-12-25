@@ -193,7 +193,7 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
               tools?.subjects.find((t) => t.subject === course.code) ?? null,
               practice?.subjects.find((p) => p.subject === course.code) ?? null,
             );
-            const working = writingNow(course, courses) || course.materials.sorting || (!paused && (course.stage === "planning" || (course.stage !== "ready" && course.more?.stage === "planning")));
+            const working = writingNow(course, courses) || course.materials.sorting || (!paused && (course.stage === "planning" || (course.stage !== "ready" && course.more?.stage === "planning") || course.depths?.stage === "running"));
             return (
               <li key={course.code} style={colourOf(course)}>
                 <button type="button" className="lib-course-line" data-course={course.code} data-drop-course={course.code} data-waits={waits?.kind} title={waits?.text} onClick={() => onAt({ kind: "course", code: course.code })}>
@@ -259,6 +259,8 @@ function CourseSide({ course, sections, tools, practice, pause, writing, chosen,
   if (course.stage === "planning") working.push({ text: "The app is planning this course. This can take half an hour or more.", turns: !paused });
   if (more?.stage === "queued") working.push({ text: more.note ?? "New concepts for this course are waiting to be planned.", turns: false });
   if (more?.stage === "planning") working.push({ text: "The app is planning new concepts for this course.", turns: !paused });
+  if (course.depths?.stage === "waiting") working.push({ text: course.depths.note ?? "The depths of this course are waiting to be gone over.", turns: false });
+  if (course.depths?.stage === "running") working.push({ text: "The app is going over how deep each concept goes.", turns: !paused });
   // The count after the name is of the notes written, so the rest are said here; the mark turns while the app writes them.
   if (counts.writing > 0) working.push({ text: `Being written (${counts.writing})`, turns: true });
   if (counts.notWritten > 0) working.push({ text: `Not written yet (${counts.notWritten})`, turns: writing && counts.writing === 0 });
@@ -550,7 +552,7 @@ function CourseMenu({ course, onPage, onCourseSettings }: { course: SubjectCours
         </ul>
       )}
       {renaming && <RenameCourse course={course} onClose={() => setRenaming(false)} />}
-      {wants && <CoursePurpose course={course} onClose={() => setWants(false)} onRefining={() => onPage(course.code, "plan")} />}
+      {wants && <CoursePurpose course={course} onClose={() => setWants(false)} onAgain={(page) => onPage(course.code, page)} />}
     </span>
   );
 }

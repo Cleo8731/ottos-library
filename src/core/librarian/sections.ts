@@ -1,5 +1,5 @@
 // The sections of a course's plan and the concepts in each (PD-41's tick boxes, Practice's sections). A course's own plan and the plans for
-// later concepts the user said yes to both name sections; a concept no section holds (a recommended addition of an imported course) sits in
+// later concepts the user said yes to both name sections; a concept no section holds (an addition its planner gave no section) sits in
 // "Other concepts". Both Review's goal scopes and Practice read the plan through here, so a section means the same thing everywhere.
 import type { StudyDb } from "../db.ts";
 import { moreRows, planRow, type ConceptRow } from "./state.ts";
@@ -47,7 +47,7 @@ export function plannedSections(db: StudyDb, subject: string, plan = planRow(db,
   return sections;
 }
 
-/** The fallback section for a concept no plan section holds (a recommended addition of an imported course). */
+/** The fallback section for a concept no plan section holds (an addition its planner gave no section). */
 export const OTHER_SECTION = "Other concepts";
 
 /** A note's place in a course's plan: its section, and the chapter that section belongs to (null when it stands outside one). */

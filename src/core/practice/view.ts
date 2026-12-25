@@ -27,6 +27,7 @@ import { effectiveStart, ladderStarts, suggestedStart } from "./start.ts";
 import { recipeShort, recipeText } from "./step2.ts";
 import { suggestStatus } from "./suggest.ts";
 import {
+  courseConcepts,
   activeLadders,
   allowedFor,
   applyConcepts,
@@ -83,10 +84,12 @@ function yesView(db: StudyDb, subject: string, plan: PracticePlanRow): PracticeY
     });
   }
   const sources: SourceView[] = answer.sources.map((s) => ({ ...s, ticked: ticked.has(normalizeUrl(s.url) ?? s.url) }));
-  const capstones: CapstoneYesView[] = answer.capstones.map((c) => ({
+  // The course's depths may have changed since the planner answered: a big problem none of whose ideas is at Apply any more is not offered.
+  const titles = new Map(courseConcepts(db, subject).map((c) => [c.key, c.title]));
+  const capstones: CapstoneYesView[] = answer.capstones.filter((c) => c.needs.some((k) => concepts.has(k))).map((c) => ({
     key: c.key,
     title: c.title,
-    needs: c.needs.map((k) => concepts.get(k)?.title ?? k),
+    needs: c.needs.map((k) => titles.get(k) ?? k),
     recipeText: recipeText(c.recipe),
     way: recipeShort(c.recipe),
     why: c.why,

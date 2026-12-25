@@ -69,7 +69,7 @@ import { whereText, siteNames } from "./lists.ts";
 import { fakeCovers, hasWords, planned, readCovers, saveCovers, type CoversDeps } from "./schedule-covers.ts";
 import { fakeScheduleAnswer, runScheduleCall, type ScheduleAnswer, type SchedulerEntry, type SchedulerInput } from "./schedule-call.ts";
 import { fewestMinutes, fitDays, minutesDone, studyDaysBefore, unitsOf, wontFitLines, type FitEntry } from "./schedule-fit.ts";
-import { allEntries, courseNames, reached, rungsOf, sectionRun, workByKey, type EntryRow, type PracticeWork } from "./store.ts";
+import { allEntries, capstoneNeeds, courseNames, reached, rungsOf, sectionRun, workByKey, type EntryRow, type PracticeWork } from "./store.ts";
 
 /** The work of a schedule, as its failures name it. */
 const PLANNING = "Planning this schedule";
@@ -657,7 +657,7 @@ export class PracticeSchedules {
       studiedSections.set(code, studiedSectionTitles(db, code));
     }
     const withLadders = entries.filter((e) => rungsOf(db, e.id).length > 0);
-    const byKey = workByKey(allEntries(db));
+    const needsOf = capstoneNeeds(db, allEntries(db));
     const planned = new Set(withLadders.map((e) => e.id));
     const out: SchedulerEntry[] = withLadders.map((e) => {
       const before = preparation(e);
@@ -673,10 +673,7 @@ export class PracticeSchedules {
         section: course.section ?? "",
         title: e.title,
         idea: course.conceptKey === null ? "" : (ideas.get(courseKey(subject, course.conceptKey)) ?? ""),
-        needs: e.needs.map((key) => {
-          const need = byKey(subject, key);
-          return { key, title: need?.title ?? key, entryId: need && planned.has(need.id) ? need.id : null, target: need?.target ?? null, mastered: need !== undefined && reached(need) };
-        }),
+        needs: needsOf({ subject, needs: e.needs }).map((n) => ({ key: n.key, title: n.title, entryId: n.skill !== null && planned.has(n.skill.id) ? n.skill.id : null, target: n.skill?.target ?? null, mastered: n.met })),
         studiedBefore: course.conceptKey !== null ? (studiedConcepts.get(subject)?.has(course.conceptKey) ?? false) : e.section !== null && (studiedSections.get(subject)?.has(e.section) ?? false),
         lesson: before?.kind === "lesson" ? before : null,
         ...(before?.kind === "class" ? { classDay: before.topic.day } : {}),

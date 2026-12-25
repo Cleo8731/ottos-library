@@ -21,7 +21,7 @@ import { nextPlanOf, partnerChecks, waitsForSkill } from "./partners.ts";
 import { EFFECTIVE_COUNTED_AS } from "./regrades.ts";
 import { savedConversation } from "./conversation.ts";
 import { isListed, syncedEntries } from "./rules.ts";
-import { activeLadders, courseNames, entryById, reached, hostOf, sectionRun, sectionRuns, sourcesOf, workByKey, type EntryRow, type PracticeWork, type SectionRun } from "./store.ts";
+import { activeLadders, capstoneNeeds, courseNames, entryById, reached, hostOf, sectionRun, sectionRuns, sourcesOf, type EntryRow, type PracticeWork, type SectionRun } from "./store.ts";
 import { entryTarget, loadTargetContext } from "./targets.ts";
 import { currentPracticeFit } from "./theta.ts";
 import { nextUpkeepDay, recallOnDay } from "./upkeep.ts";
@@ -359,7 +359,7 @@ function waitingSections(db: StudyDb, shown: Shown, today: string, all: Practice
   const forClass = classWaits(db, today);
   const written = new Set((db.prepare("SELECT note_id FROM plan_concepts WHERE status IN ('done', 'existing')").all() as { note_id: string }[]).map((r) => r.note_id));
   const names = new Map((learnerContext(db)?.subjects ?? []).map((s) => [s.code, s.name]));
-  const byKey = workByKey(all);
+  const needsOf = capstoneNeeds(db, all);
   const inClass = classCourses(db);
   const out: PracticeWaitingSection[] = [];
   for (const e of all) {
@@ -370,13 +370,7 @@ function waitingSections(db: StudyDb, shown: Shown, today: string, all: Practice
     const subjectName = courseNames({ ...e, courses: visible }, names);
     let group = out.find((g) => g.subject === subject && g.section === section && g.subjectName === subjectName);
     if (group === undefined) out.push((group = { subject, subjectName, section, rows: [] }));
-    const needs =
-      e.kind === "capstone"
-        ? e.needs.flatMap((k) => {
-            const need = byKey(subject, k);
-            return need === undefined || reached(need) ? [] : [need.title];
-          })
-        : [];
+    const needs = e.kind === "capstone" ? needsOf({ subject, needs: e.needs }).flatMap((n) => (n.met ? [] : [n.title])) : [];
     // A written note of a course learned in class waits only for its class; the row then names the topic, which can be started now.
     const wait = e.kind === "skill" && e.noteId !== null && written.has(e.noteId) ? forClass.get(e.noteId) : undefined;
     const waitsFor = e.kind === "capstone" ? "skills" : wait !== undefined ? "class" : inClass.has(subject) ? "note" : "lesson";

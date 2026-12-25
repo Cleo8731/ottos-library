@@ -49,8 +49,42 @@ const CLICKABLE_FROM = 0.3;
 /** The clear space kept round a section's name so two never touch. */
 const NAME_CLEARANCE_PX = 6;
 
+/** How far apart the places are that a course's name tries to the side of its first one. */
+const COURSE_STEP_PX = 12;
+/** The clear space kept at the sides of a course's name. */
+const COURSE_CLEARANCE_PX = 8;
+
 /** True when two boxes share any space. */
 const touches = (a: Box, b: Box): boolean => a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
+/** The space two boxes share, in square pixels. */
+const shared = (a: Box, b: Box): number => Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+
+/**
+ * Where a course's name goes. `places` are the places it may take, the best first: `cost` says how many pixels to the side one is worth, so a
+ * name moves a little to the side before it leaves the top of its notes. `reach` is how far left and right it may move. It takes the nearest
+ * place that touches no other name. When every place touches one, it takes the place where it covers least, and another course's name counts
+ * for more than a section's, since two large headings over each other cannot be read.
+ */
+export function placeCourseName(at: { x: number; width: number; half: number }, places: readonly { y: number; cost: number }[], reach: { left: number; right: number }, courses: readonly Box[], sections: readonly Box[]): { x: number; y: number } {
+  const shifts = [0];
+  for (let d = COURSE_STEP_PX; d <= Math.max(reach.left, reach.right); d += COURSE_STEP_PX) {
+    if (d <= reach.right) shifts.push(d);
+    if (d <= reach.left) shifts.push(-d);
+  }
+  const tries = places.flatMap((p) => shifts.map((d) => ({ x: at.x + d, y: p.y, cost: p.cost + Math.abs(d) }))).sort((a, b) => a.cost - b.cost);
+  let best = tries[0] as { x: number; y: number };
+  let least = Infinity;
+  for (const t of tries) {
+    const box: Box = { minX: t.x - at.width / 2 - COURSE_CLEARANCE_PX, maxX: t.x + at.width / 2 + COURSE_CLEARANCE_PX, minY: t.y - at.half, maxY: t.y + at.half };
+    const covers = courses.reduce((sum, c) => sum + 10 * shared(box, c), 0) + sections.reduce((sum, s) => sum + shared(box, s), 0);
+    if (covers < least) {
+      best = t;
+      least = covers;
+    }
+    if (covers === 0) break;
+  }
+  return { x: best.x, y: best.y };
+}
 
 export class RegionLayer {
   private model: RegionModel | null = null;
@@ -150,9 +184,9 @@ export class RegionLayer {
 
   /**
    * The names of courses and sections, in screen pixels, over everything else. `camera` maps graph units to the screen.
-   * The boxes it draws are kept for `nameAt`.
+   * `view.buttons` is the corner under the graph's buttons, which a course's name keeps clear of. The boxes it draws are kept for `nameAt`.
    */
-  drawNames(ctx: CanvasRenderingContext2D, camera: { x: number; y: number; k: number }, view: { width: number; height: number }, fontFamily: string, halo: string, places: ReadonlyMap<string, Place>): void {
+  drawNames(ctx: CanvasRenderingContext2D, camera: { x: number; y: number; k: number }, view: { width: number; height: number; buttons?: Box }, fontFamily: string, halo: string, places: ReadonlyMap<string, Place>): void {
     this.boxes = [];
     this.drawn = [];
     const model = this.model;
@@ -209,8 +243,8 @@ export class RegionLayer {
 
     // Course names: large, wide-set capitals, so they read as a heading to the whole area and never hide a note. They are drawn at
     // full strength, since a faint name on its shading falls below 4.5 to 1 contrast. A name
-    // goes just above its course's notes; if a section's or another course's name is there, below them, then further out, then over
-    // the middle.
+    // goes just above its course's notes; if a section's or another course's name is there, a little to the side, then below them, then
+    // further out, then over the middle.
     ctx.font = `700 ${COURSE_FONT_PX}px ${fontFamily}`;
     (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "3px";
     const courseBoxes: Box[] = [];
@@ -224,19 +258,24 @@ export class RegionLayer {
       const { lines, width } = this.courseLabel(course.name.toUpperCase(), measure);
       // Keep a long heading inside the pane and include every line in its hit area.
       const wrap = lines.length > 1 && middle.x >= 0 && middle.x <= view.width && middle.y >= 0 && middle.y <= view.height;
-      const x = wrap ? Math.max(width / 2 + 8, Math.min(middle.x, view.width - width / 2 - 8)) : middle.x;
+      const middleX = wrap ? Math.max(width / 2 + 8, Math.min(middle.x, view.width - width / 2 - 8)) : middle.x;
       const half = COURSE_FONT_PX * (0.7 + (lines.length - 1) * 0.6);
       // Where the course's notes begin and end on the screen, leaving out the few furthest out (a note two courses share can lie far off).
       const ys = members.flatMap((id) => (places.has(id) ? [(places.get(id)?.y ?? 0) * camera.k + camera.y] : [])).sort((a, b) => a - b);
       const top = ys[Math.floor(ys.length * 0.04)] ?? middle.y;
       const bottom = ys[Math.ceil(ys.length * 0.96) - 1] ?? middle.y;
-      const boxAt = (y: number): Box => ({ minX: x - width / 2, maxX: x + width / 2, minY: y - half, maxY: y + half });
-      const free = (b: Box): boolean => [...courseBoxes, ...placed].every((c) => !touches({ minX: b.minX - 8, maxX: b.maxX + 8, minY: b.minY, maxY: b.maxY }, c));
       const space = half + COURSE_FONT_PX * 0.3;
-      const candidates = [top - space, bottom + space, top - space * 2.2, bottom + space * 2.2, middle.y];
       const fit = (at: number) => wrap ? Math.max(half + 8, Math.min(at, view.height - half - 8)) : at;
-      const y = candidates.map(fit).find((candidate) => free(boxAt(candidate))) ?? fit(top - space);
-      const box = boxAt(y);
+      const heights = [top - space, bottom + space, top - space * 2.2, bottom + space * 2.2, middle.y].map((at, i) => ({ y: fit(at), cost: i * 60 }));
+      // To the side, its middle stays over its own notes, and a name that is whole in the pane stays whole.
+      const xs = members.flatMap((id) => (places.has(id) ? [(places.get(id)?.x ?? 0) * camera.k + camera.x] : [])).sort((a, b) => a - b);
+      const whole = middleX - width / 2 >= 0 && middleX + width / 2 <= view.width;
+      const reach = {
+        left: Math.min(middleX - (xs[Math.floor(xs.length * 0.04)] ?? middleX), whole ? middleX - width / 2 - 8 : Infinity),
+        right: Math.min((xs[Math.ceil(xs.length * 0.96) - 1] ?? middleX) - middleX, whole ? view.width - 8 - middleX - width / 2 : Infinity),
+      };
+      const { x, y } = placeCourseName({ x: middleX, width, half }, heights, reach, view.buttons === undefined ? courseBoxes : [view.buttons, ...courseBoxes], placed);
+      const box: Box = { minX: x - width / 2, maxX: x + width / 2, minY: y - half, maxY: y + half };
       courseBoxes.push(box);
       this.drawn.push(box);
       ctx.globalAlpha = alpha;

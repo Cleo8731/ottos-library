@@ -169,6 +169,42 @@ test("new words for the course sort again only the files the user has not set by
   }
 });
 
+test("Plan again on a plan that waits brings the look at the files back, and Sort again sorts the ones the user has not set by hand", async () => {
+  const a = await app({ imported: () => answer([cache]) });
+  try {
+    await a.give("sd", { "caching.md": CACHING, "book.md": BOOK, "sheet.md": SHEET });
+    firstRun(a.f, { sd: "course" });
+    a.f.librarian.coursesAdded(["sd"]);
+    await a.materials.idle();
+    a.materials.setUses("sd", "yours-02", ["gaps"]);
+    a.f.librarian.planFiles("sd");
+    await a.f.librarian.idle();
+    assert.equal(a.course().stage, "ready");
+    assert.equal(a.materials.sortAgain("sd").ok, false, "a plan waits that was made from the files as they are");
+
+    a.f.librarian.planAgain("sd");
+    await a.f.librarian.idle();
+    assert.equal(a.course().stage, "files");
+    assert.equal(planPrompts(a).length, 1, "nothing is planned before the user has looked");
+    assert.equal(a.asked.length, 1, "the files keep their uses until the user asks for a new sorting");
+
+    assert.deepEqual(a.materials.sortAgain("sd"), { ok: true });
+    assert.equal(a.materials.sortAgain("sd").ok, false, "one sorting at a time");
+    await a.materials.idle();
+    assert.equal(a.asked.length, 2);
+    assert.match(a.asked[1] ?? "", /=== yours-01 [^]*=== yours-03 /);
+    assert.doesNotMatch(a.asked[1] ?? "", /=== yours-02 /);
+    assert.deepEqual(materialRow(a.f.study.db, "sd", "yours-02")?.uses, ["gaps"]);
+    assert.equal(a.course().stage, "files");
+    a.f.librarian.planFiles("sd");
+    await a.f.librarian.idle();
+    assert.equal(a.course().stage, "ready");
+    assert.equal(planPrompts(a).length, 2);
+  } finally {
+    a.f.dispose();
+  }
+});
+
 test("files added later wait for the same look, all of them shown, and only the ones to teach from are planned", async () => {
   const a = await app({ imported: () => answer([cache]), more: (_s, _n, prompt) => (/yours-02/.test(prompt) ? answer([balancer("yours-02")]) : answer([])) });
   try {

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MOVES_RULES } from "../src/core/librarian/library-index.ts";
-import { conceptsToWrite, importedPlanOf, importedPlanSchema, moreConceptsSchema, planProblems, type PlanCheckContext } from "../src/core/librarian/plan.ts";
+import { conceptsToWrite, importedPlanOf, importedPlanSchema, knownSections, moreConceptsSchema, planProblems, tidySections, type PlanCheckContext } from "../src/core/librarian/plan.ts";
 import { conceptRows, moreRows, planRow } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
 import { checkOutput, defineShape } from "../src/core/calls/output-shape.ts";
@@ -176,6 +176,21 @@ test("only the ticked additions are written, and each goes before the first conc
   assert.deepEqual(keys(["networking-basics"]), ["cache", "cache-eviction", "load-balancer", "consistent-hashing", "networking-basics"], "an addition nothing needs comes last");
   assert.deepEqual(keys(["hashing"], ["consistent-hashing"]), ["cache", "cache-eviction", "load-balancer", "hashing"], "a dropped concept is not written, an addition still is when ticked");
   assert.deepEqual(keys(["nonsense"]), ["cache", "cache-eviction", "load-balancer", "consistent-hashing"]);
+});
+
+test("a ticked addition joins the section its planner named: before the first concept that needs it, else at the section's end", () => {
+  const raw = systemDesignPlan();
+  const [networking, hashing] = raw["additions"] as Record<string, unknown>[];
+  raw["additions"] = [{ ...networking, section: " caching " }, { ...hashing, section: "Load balancing" }, addition("clocks", "Clocks", "Your pages compare times but never say how clocks drift."), { ...addition("rings", "Rings", "It shows what consistent hashing builds on."), section: "Caching", prerequisites: ["load-balancer"] }];
+  const plan = tidySections(importedPlanOf(importedPlanSchema.parse(raw)));
+  assert.deepEqual(plan.additions?.map((a) => a.section), ["Caching", "Load balancing", null, "Caching"], "a section is named as the plan names it");
+  const added = (...keys: string[]) => conceptsToWrite(plan, { added: keys, dropped: [] }).map((c) => c.key);
+  assert.deepEqual(added("networking-basics"), ["cache", "cache-eviction", "networking-basics", "load-balancer", "consistent-hashing"]);
+  assert.deepEqual(added("hashing"), ["cache", "cache-eviction", "load-balancer", "hashing", "consistent-hashing"]);
+  assert.deepEqual(added("clocks", "rings"), ["cache", "cache-eviction", "load-balancer", "consistent-hashing", "rings", "clocks"], "never before what it needs itself; one with no section comes last");
+  const unknown = { ...plan, additions: plan.additions!.map((a) => ({ ...a, section: "Monitoring" })) };
+  assert.deepEqual(tidySections(unknown).additions?.map((a) => a.section), [null, "Load balancing", null, null], "a section the plan does not have is none, unless a concept needs the addition: then it stands with that one");
+  assert.equal(tidySections(unknown, knownSections([{ title: "Monitoring" }])).additions?.[0]?.section, "Monitoring", "a later plan may name a section the course has");
 });
 
 // ---- The course's own plan -----------------------------------------------------------

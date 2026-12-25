@@ -51,6 +51,8 @@ export interface PracticeBridge {
   /** A lesson started a concept: its section's ladders are planned in the background, and the skill may join New. */
   conceptStarted(noteId: string): void;
   conceptsAdded(subject: string): void;
+  /** The user changed how deep some of a course's ideas go: the ones now at Apply have a skill, the others rest. */
+  depthsChanged(subject: string, keys: readonly string[]): void;
   /** The schedules: what a course's plan and timetable tell them. */
   schedules: PracticeSchedules;
   usageSettingsChanged(): void;
@@ -518,6 +520,7 @@ export function registerPracticeBridge(
       schedulesChanged();
     },
     conceptsAdded: (subject) => planner.conceptsAdded(subject),
+    depthsChanged: (subject, keys) => planner.depthsChanged(subject, keys),
     schedules: plans,
     usageSettingsChanged: () => {
       planner.usageSettingsChanged();

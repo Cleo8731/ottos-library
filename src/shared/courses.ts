@@ -125,6 +125,8 @@ export interface ForwardLink {
 export interface PlanAddition extends PlanConcept {
   /** One sentence to the user, in plain words: why the course needs it. */
   reason: string;
+  /** The title of the section it joins when the user ticks it; null or absent when it fits none, and it then stands under "Other concepts". */
+  section?: string | null | undefined;
 }
 
 /**
@@ -287,6 +289,8 @@ export interface AdditionView {
   depthReason: string;
   /** Why the course needs it, to the user. */
   reason: string;
+  /** The title of the section it joins when it is ticked; null when it fits none. */
+  section: string | null;
   ticked: boolean;
   /** Titles of the concepts to study first. */
   prerequisites: string[];
@@ -493,6 +497,37 @@ export interface MoreCourse extends PlanPartView {
   text: string;
 }
 
+/** One idea whose depth the planner would change now, on the list the user decides from. */
+export interface DepthChange {
+  key: string;
+  noteId: string;
+  title: string;
+  from: Depth;
+  to: Depth;
+  /** One sentence to the user: why the idea would have the new depth. */
+  reason: string;
+  /** What the idea is, in one line. */
+  idea: string;
+  /** True when the new depth goes past what the user was taught, so Learn gives a lesson that goes deeper. */
+  deeperLesson: boolean;
+  /** True for an idea the user has practised that would leave Practice. */
+  practised: boolean;
+}
+
+/**
+ * A course's depths gone over again, after what the user wants from it changed. "waiting" and "running": the planner is not done; "ready":
+ * the list waits for the user; "nothing": every depth fits; "failed": the call did not work out. Null on the course when nothing is open.
+ */
+export interface DepthReviewView {
+  stage: "waiting" | "running" | "ready" | "nothing" | "failed";
+  /** Plain words: why it failed, or what it is waiting for. */
+  note: string | null;
+  /** How the planner read the user's words, to the user. */
+  reading: string | null;
+  /** The sections with a change, in teaching order. */
+  sections: { title: string; changes: DepthChange[] }[];
+}
+
 export interface SubjectCourse extends PlanPartView {
   code: string;
   name: string;
@@ -527,6 +562,8 @@ export interface SubjectCourse extends PlanPartView {
   goalDate: GoalDate | null;
   /** The plan for pages added later, while one is open; null otherwise. */
   more: MoreCourse | null;
+  /** The course's depths gone over again from what the user wants now, until the user has settled the list; null when nothing is open. */
+  depths: DepthReviewView | null;
   /** The course's sections with their "Studied before" marks, once the plan has its yes; empty before. */
   studiedSections: StudiedSectionView[];
   /** What the course's materials wait for. */

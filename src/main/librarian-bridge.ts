@@ -49,7 +49,7 @@ const backgroundOf = (v: unknown): Background | null => {
 const partOf = (v: unknown): PlanPart => (v === "more" ? "more" : "course");
 
 /** What the rest of the app does when the Librarian reaches a point (see LibrarianOptions for each). */
-export type LibrarianHooks = Pick<LibrarianOptions, "sortFiles" | "onPlanReady" | "onCourseApproved" | "onConceptsAdded" | "onConceptsStarted" | "onNoteCommitted"> & {
+export type LibrarianHooks = Pick<LibrarianOptions, "sortFiles" | "onPlanReady" | "onCourseApproved" | "onConceptsAdded" | "onDepthsChanged" | "onConceptsStarted" | "onNoteCommitted"> & {
   /** Whether a course's files are being sorted now, and why the last sorting did not work out: for what each course's materials wait for. */
   sorting?: SortingNow;
   /** Courses were made, with what the user prepares for in them: each gets its schedule. */
@@ -244,6 +244,16 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
   });
   handlePress(CH.dismissRefine, (_e, subject: unknown, part: unknown) => {
     if (isText(subject, 4)) guarded(() => librarian.dismissRefine(subject, partOf(part)));
+  });
+  handlePress(CH.goOverDepths, (_e, subject: unknown): RefinePlanResult => {
+    if (!isText(subject, 4)) return { ok: false, reason: "The course could not be read." };
+    return librarian.goOverDepths(subject);
+  });
+  handlePress(CH.takeDepths, (_e, subject: unknown, keys: unknown) => {
+    if (isText(subject, 4) && Array.isArray(keys) && keys.every((k) => typeof k === "string")) start(() => librarian.takeDepths(subject, keys));
+  });
+  handlePress(CH.dismissDepths, (_e, subject: unknown) => {
+    if (isText(subject, 4)) start(() => librarian.dismissDepths(subject));
   });
   handlePress(CH.retryNote, (_e, subject: unknown, key: unknown) => {
     if (isText(subject, 4) && isText(key)) start(() => librarian.retryNote(subject, key));

@@ -278,16 +278,18 @@ function passageUsable(p: { source: string }, ctx: PlanCheckContext): boolean {
 function moveUnsourced(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): void {
   const moved = new Set<PlanConcept>();
   const additions: PlanAddition[] = [...(plan.additions ?? [])];
+  const sectionOf = new Map(plan.sections.flatMap((s) => s.concepts.map((c) => [c.key, s.title] as const)));
   for (const c of conceptsOf(plan)) {
+    const section = sectionOf.get(c.key) ?? null;
     if (onlyFromGaps(c, ctx)) {
       moved.add(c);
-      additions.push({ ...c, reason: "Only your extra reading teaches this. Tick it if you want it in the course." });
+      additions.push({ ...c, section, reason: "Only your extra reading teaches this. Tick it if you want it in the course." });
       log.say("concept_to_additions", `Only your extra reading teaches ${quote(c.title)}. The app moved it to the recommended additions.`, c.key);
       continue;
     }
     if (ctx.pages === undefined || c.existingNote !== null || c.passages.length > 0 || (c.splitFrom ?? null) !== null) continue;
     moved.add(c);
-    additions.push({ ...c, passages: [], existingNote: null, reason: "Your pages do not show where this is taught, so it is offered here instead. Tick it if you want it written from web research." });
+    additions.push({ ...c, section, passages: [], existingNote: null, reason: "Your pages do not show where this is taught, so it is offered here instead. Tick it if you want it written from web research." });
     log.say("concept_to_additions", `${quote(c.title)} named no passage of your pages. The app moved it to the recommended additions, where you can tick it to have it written from web research.`, c.key);
   }
   if (moved.size === 0) return;

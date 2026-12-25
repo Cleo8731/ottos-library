@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS, forcesOf } from "../src/renderer/library/graph/graph-
 import { fade, nameAlphas, typicalSpacing } from "../src/renderer/library/graph/label-fade.ts";
 import { createSimulation, layOut, seedPlaces, settle, type GraphDot } from "../src/renderer/library/graph/layout.ts";
 import { colorRegions, hexOfHsl, hslOf } from "../src/renderer/library/graph/region-colors.ts";
-import { RegionLayer } from "../src/renderer/library/graph/region-layer.ts";
+import { RegionLayer, placeCourseName } from "../src/renderer/library/graph/region-layer.ts";
 import type { RegionMix } from "../src/renderer/library/graph/region-mix.ts";
 import { MIXES } from "../src/renderer/library/graph/region-mixes/index.ts";
 import { shadeRegions, type ShadeImage } from "../src/renderer/library/graph/region-shading.ts";
@@ -344,6 +344,39 @@ test("in a course's own graph a note it shares has that course's colour alone, t
       assert.deepEqual([red, blue], [own.red, own.blue], `course ${course}, at ${x}`);
     }
   }
+});
+
+test("two courses side by side with wide names: one name moves a little to the side, and stays over its own notes", () => {
+  // The right course's notes begin at 330, so its name, 252 wide, would reach into the left course's name if it stood over their middle.
+  const column = (id: string, from: number, to: number): [string, { x: number; y: number }][] => Array.from({ length: 12 }, (_, i) => [`${id}${i}`, { x: from + ((to - from) * i) / 11, y: 150 + (i % 4) * 40 }]);
+  const places = new Map([...column("a", 60, 300), ...column("b", 330, 510)]);
+  const notes = [...places.keys()].map((id) => ({ id, subject: "x" }));
+  const named = (code: string) => ({ ...place(code, "Alpha"), courseName: code.repeat(28) });
+  const ctx = { save() {}, restore() {}, measureText: (t: string) => ({ width: t.length * 9 }), strokeText() {}, fillText() {} } as unknown as CanvasRenderingContext2D;
+  const layer = new RegionLayer();
+  layer.setRegions(buildRegions(notes, Object.fromEntries(notes.map((n) => [n.id, [named(n.id[0]!)]]))), ["#ff0000", "#0000ff"]);
+  layer.setDisplay(DEFAULT_SETTINGS, 40);
+  layer.measure([...places.values()]);
+  layer.drawNames(ctx, { x: 0, y: 0, k: 1 }, { width: 640, height: 500 }, "sans-serif", "#ffffff", places);
+  const [a, b] = ["a", "b"].map((key) => layer.nameBoxes().find((box) => box.kind === "course" && box.key === key)!) as [ReturnType<RegionLayer["nameBoxes"]>[number], ReturnType<RegionLayer["nameBoxes"]>[number]];
+  assert.ok(a.maxX <= b.minX, "they do not touch");
+  assert.equal(a.minY, b.minY, "and both still stand at the top of their notes");
+  const middle = (b.minX + b.maxX) / 2;
+  assert.ok(middle > 420 && middle <= 510 && b.maxX <= 640, "the moved one is over its own notes, whole in the pane");
+
+  // The corner under the graph's buttons is taken too: the name that stood there goes elsewhere.
+  const buttons = { minX: 500, maxX: 640, minY: 0, maxY: 140 };
+  layer.drawNames(ctx, { x: 0, y: 0, k: 1 }, { width: 640, height: 500, buttons }, "sans-serif", "#ffffff", places);
+  const moved = layer.nameBoxes().find((box) => box.kind === "course" && box.key === "b")!;
+  assert.ok(moved.maxX <= buttons.minX || moved.minY >= buttons.maxY);
+});
+
+test("where no place is free, a course's name covers a section's name before it covers another course's", () => {
+  const heights = [{ y: 20, cost: 0 }, { y: 100, cost: 60 }];
+  const at = { x: 100, width: 80, half: 10 };
+  const wall = (y: number) => ({ minX: 0, maxX: 200, minY: y - 10, maxY: y + 10 });
+  assert.deepEqual(placeCourseName(at, heights, { left: 0, right: 0 }, [], []), { x: 100, y: 20 }, "with nothing in the way it stands in its first place");
+  assert.deepEqual(placeCourseName(at, heights, { left: 24, right: 24 }, [wall(20)], [wall(100)]), { x: 100, y: 100 });
 });
 
 test("a long course name fits the narrow graph and every line belongs to the same click target", () => {

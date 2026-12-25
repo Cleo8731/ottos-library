@@ -74,7 +74,7 @@ export function shellView(db: StudyDb, id: string, written: ReadonlySet<string>)
   if (s === undefined) return null;
   const { row, byKey } = s;
   const plan = planRow(db, row.subject)?.plan ?? null;
-  const section = plan === null ? null : (plan.sections.find((sec) => sec.concepts.some((c) => c.key === row.key))?.title ?? ((plan.additions ?? []).some((a) => a.key === row.key) ? "Recommended additions" : null));
+  const section = plan === null ? null : (plan.sections.find((sec) => sec.concepts.some((c) => c.key === row.key))?.title ?? row.section ?? ((plan.additions ?? []).some((a) => a.key === row.key) ? "Recommended additions" : null));
   const all = conceptRows(db);
   const waiting = row.status === "failed" || row.status === "shell" ? [] : waitingFor(row, courseForwardLinks(db, row.subject, plan), byKey, pendingNotes(all));
   // The notes that could not be written which this one waits on, however far down what it builds on, in any course: until each is

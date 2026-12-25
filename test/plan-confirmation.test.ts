@@ -412,6 +412,28 @@ test("the yes checks only the effective plan and refuses an invalid proposal wit
   }
 });
 
+test("a ticked addition stands in its section, and is new to the user even where that section was studied before", async () => {
+  const f = await fixture();
+  try {
+    firstRun(f);
+    f.librarian.start();
+    await f.librarian.idle();
+    f.librarian.approve("cd");
+    const db = f.study.db;
+    const own = plan(idea("water", "Water"));
+    const addition = { ...idea("dew", "Dew"), reason: "Only your textbook explains it.", section: "Basics" };
+    updatePlan(db, "sd", { plan: { ...own, sections: [{ ...own.sections[0]!, studiedBefore: "You took this class." }], additions: [addition] } });
+    assert.equal(view(f).additions[0]?.section, "Basics");
+    f.librarian.setAdded("sd", "dew", true);
+    f.librarian.approve("sd");
+    await f.librarian.idle();
+    assert.deepEqual(conceptRows(db, "sd").map((c) => [c.key, c.section]), [["water", "Basics"], ["dew", "Basics"]]);
+    assert.deepEqual([...studiedConceptKeys(db, "sd")], ["water"], "their class never taught the addition, so it gets a lesson");
+  } finally {
+    f.dispose();
+  }
+});
+
 test("a later reuse-only plan compares again after another approval and applies only its own study choices", async () => {
   const later = { summary: "More ideas for the same chapter.", sections: [{ title: "Basics", concepts: [idea("cloud", "Storm clouds"), idea("frost", "Frost")] }] };
   const f = await fixture({

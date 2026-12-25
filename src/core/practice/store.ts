@@ -6,7 +6,7 @@ import { systemClock, timestamp, type Clock } from "../clock.ts";
 import { logEvent } from "../events.ts";
 import { containersOfSubject } from "../containers/store.ts";
 import { getFind } from "../containers/finder-state.ts";
-import { conceptRows, type ConceptRow } from "../librarian/state.ts";
+import { conceptRow, conceptRows, type ConceptRow } from "../librarian/state.ts";
 import { OTHER_SECTION, sectionOfConcepts } from "../librarian/sections.ts";
 import { languageById } from "../containers/languages.ts";
 import { deepestTaught, skillOpenDay, startsOf } from "../teach/taught.ts";
@@ -642,11 +642,14 @@ const entryFromRaw = (r: RawEntry): EntryRow => ({
 });
 
 // A course reads its placement. By id, prefer the earliest active holder for
-// course context. The skill survives even when its last hold goes.
+// course context. The skill survives even when its last hold goes. A capstone
+// rests once none of the skills it needs is practised in its course any more.
 function readEntries(db: StudyDb, filter: string, ...values: (string | number)[]): EntryRow[] {
   const rows = db.prepare(`SELECT e.*, h.subject_code AS course, h.key AS concept, h.section AS chapter,
     h.position AS placement, h.target, CASE WHEN e.kind = 'skill' THEN COALESCE(h.active, 0)
-    ELSE NOT EXISTS (SELECT 1 FROM practice_inactive WHERE subject_code = e.subject_code) END AS enabled
+    ELSE NOT EXISTS (SELECT 1 FROM practice_inactive WHERE subject_code = e.subject_code)
+      AND (e.kind <> 'capstone' OR e.needs = '[]' OR EXISTS (SELECT 1 FROM json_each(e.needs) n JOIN practice_placements p
+        ON p.subject_code = e.subject_code AND p.key = n.value WHERE p.active)) END AS enabled
     FROM practice_entries e LEFT JOIN practice_placements h ON h.entry_id = e.id
     WHERE ${filter} ORDER BY enabled DESC, h.held, e.id`).all(...values);
   return rows.map((r) => entryFromRaw({ ...r, active: r.enabled, ...(r.concept == null ? {} : {
@@ -696,6 +699,34 @@ export function workByKey(entries: readonly PracticeWork[]): (subject: string | 
   const byKey = new Map<string, PracticeWork>();
   for (const e of entries) for (const c of e.courses) byKey.set(`${c.subject}\u0000${c.key}`, { ...c, courses: e.courses });
   return (subject, key) => byKey.get(`${subject}\u0000${key}`);
+}
+
+/** One thing a capstone needs: a skill the course practises, or an idea it no longer takes to Apply. */
+export interface CapstoneNeed {
+  key: string;
+  title: string;
+  /** The skill, while the course practises it. */
+  skill: PracticeWork | null;
+  /** True once the capstone no longer waits for it: the skill has passed the course's target, or the idea has been learned. */
+  met: boolean;
+}
+
+/**
+ * What a capstone needs, read once for a list of them. A problem may ask for an idea below Apply once it has been learned (`readyNotes`), so a
+ * skill whose concept was lowered holds the capstone up only until then, and one whose concept was dropped not at all.
+ */
+export function capstoneNeeds(db: StudyDb, entries: readonly PracticeWork[]): (capstone: Pick<EntryRow, "subject" | "needs">) => CapstoneNeed[] {
+  const byKey = workByKey(entries);
+  let started: Set<string> | undefined;
+  return ({ subject, needs }) =>
+    needs.flatMap((key): CapstoneNeed[] => {
+      const skill = byKey(subject, key);
+      if (skill !== undefined) return [{ key, title: skill.title, skill, met: reached(skill) }];
+      const concept = subject === null ? null : conceptRow(db, subject, key);
+      if (concept === null || concept.status === "dropped") return [];
+      started ??= startedNotes(db);
+      return [{ key, title: concept.title, skill: null, met: started.has(concept.noteId) }];
+    });
 }
 
 /** What the rules change on an entry: its phase, rung, FSRS state and the days that go with them. */

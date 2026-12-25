@@ -311,6 +311,8 @@ export interface MaterialsApi {
   setBookRole(subject: string, sourceId: string, role: MaterialRole): Promise<MaterialsResult>;
   /** Sorts the course's files that nobody has sorted yet, in one call. */
   sortMaterials(subject: string): Promise<MaterialsResult>;
+  /** Sorts every file the user has not set by hand anew, while the course waits for their look at its files. */
+  sortMaterialsAgain(subject: string): Promise<MaterialsResult>;
   answerCopy(subject: string, sourceId: string, answer: CopyAnswer): Promise<MaterialsResult>;
   /** Whether a kept solution answers the problem the app thinks it does. */
   answerSolution(subject: string, id: number, answers: boolean): Promise<MaterialsResult>;
@@ -342,6 +344,7 @@ export const MATERIALS_CHANNELS = {
   setMaterialUses: "otto:set-material-uses",
   setBookRole: "otto:set-book-role",
   sortMaterials: "otto:sort-materials",
+  sortMaterialsAgain: "otto:sort-materials-again",
   answerCopy: "otto:answer-copy",
   answerSolution: "otto:answer-solution",
   retryIntake: "otto:retry-intake",

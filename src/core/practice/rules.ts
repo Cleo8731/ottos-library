@@ -23,7 +23,7 @@ import { dayNumber } from "../review/days.ts";
 import { afterRating, recallOn, startMemory, type ConceptMemory, type Rating } from "../review/memory.ts";
 import type { WeakNaming } from "../../shared/practice-item.ts";
 import { attemptById, attemptsOf, insertAttempt, insertWord, itemById, markWordUndone, setAttemptAfter, setAttemptChoice, setAttemptWeak, setItemSpare, setItemState, unstart, waitingItem, withdrawWaiting, wordById, type CountedAs } from "./items.ts";
-import { allEntries, entryById, patchEntry, reached, rungsOf, skillOpening, workByKey, type EntryRow, type TwoPass } from "./store.ts";
+import { allEntries, capstoneNeeds, entryById, patchEntry, reached, rungsOf, skillOpening, type EntryRow, type TwoPass } from "./store.ts";
 import { currentPracticeFit } from "./theta.ts";
 import { memoryFromClimb } from "./upkeep.ts";
 import { topRung } from "./ladder.ts";
@@ -109,7 +109,7 @@ export function syncedEntries(deps: RulesDeps) {
   const waiting = entries.filter((e) => e.phase === "new" && e.joinedNewDay === null);
   if (waiting.length === 0) return { entries, joined: [] };
   const opening = skillOpening(db);
-  const byKey = workByKey(entries);
+  const needsOf = capstoneNeeds(db, entries);
   // A note can be shared before it has any Practice at all. Its first skill still joins on the Apply lesson's day.
   const firstSkill = new Map<string, number>();
   for (const e of entries) {
@@ -128,10 +128,7 @@ export function syncedEntries(deps: RulesDeps) {
         const available = opened > created ? opened : created;
         if (day === null || available < day) day = available;
       }
-    } else if (e.needs.length > 0 && e.needs.every((k) => {
-      const skill = byKey(e.subject, k);
-      return skill && reached(skill);
-    })) day = today;
+    } else if (e.needs.length > 0 && needsOf(e).every((n) => n.met)) day = today;
     if (day === null) continue;
     patchEntry(db, e.id, { joinedNewDay: day });
     e.joinedNewDay = day;

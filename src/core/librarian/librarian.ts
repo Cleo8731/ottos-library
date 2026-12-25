@@ -93,6 +93,7 @@ import {
   type RefineRow,
   type UsageStopped,
 } from "./state.ts";
+import { askDepthReview, depthInput, depthReviews, forgetDepthReview, runDepthReview, setDepthReview, settleDepthReview } from "./depths.ts";
 import { refineBlocked } from "./view.ts";
 import { runTrim, trimContext, trimmedFigures } from "./trim.ts";
 import { resultOf, runWriter, type WriterCheckContext, type WriterDeps, type WriterInput } from "./writer.ts";
@@ -145,6 +146,8 @@ export interface LibrarianOptions {
   onCourseApproved?: (subject: string) => void;
   /** A later plan or a split added concepts to an approved course. Practice makes entries for its new Apply concepts. */
   onConceptsAdded?: (subject: string) => void;
+  /** The user took new depths for a course's concepts; `keys` are the ones whose depth changed. Practice gives the ones now at Apply a skill. */
+  onDepthsChanged?: (subject: string, keys: string[]) => void;
   /** Called after a note has been committed to the Library. */
   onNoteCommitted?: (id: string) => void;
   /**
@@ -164,7 +167,7 @@ const defaultSchedule: NonNullable<LibrarianOptions["schedule"]> = (run, ms) => 
   return { cancel: () => clearTimeout(timer) };
 };
 
-type Job = { kind: "plan"; subject: string } | { kind: "more"; id: number; subject: string } | { kind: "refine"; id: number } | { kind: "write"; row: ConceptRow } | { kind: "improve"; row: AdditionRow };
+type Job = { kind: "plan"; subject: string } | { kind: "more"; id: number; subject: string } | { kind: "refine"; id: number } | { kind: "depths"; subject: string } | { kind: "write"; row: ConceptRow } | { kind: "improve"; row: AdditionRow };
 
 /** Shared by writers launched in one synchronous pass, never across a wait for a model or a user action. */
 interface WriteBatch {
@@ -190,6 +193,8 @@ export class Librarian {
   /** A retry of failed planning is a press. A fresh plan still follows the planner's normal usage checks. */
   private readonly planRetries = new Set<string | number>();
   private readonly runningRefines = new Set<number>();
+  /** The courses whose depths are being gone over now. */
+  private readonly runningDepths = new Set<string>();
   private readonly runningWrites = new Set<string>();
   /** The additions from extra reading that are being written now, by their ids. */
   private readonly runningImproves = new Set<number>();
@@ -221,6 +226,9 @@ export class Librarian {
       if (refine.status !== "running") continue;
       const note = refine.confirmOnSuccess ? "The app was closed while this plan was being confirmed, so it stopped. Please confirm the plan again." : stopped("this refine");
       updateRefine(this.o.db, refine.id, { status: "failed", note, finishedAt: now });
+    }
+    for (const { subject, status } of depthReviews(this.o.db)) {
+      if (status === "running") setDepthReview(this.o.db, subject, { status: "failed", note: "The app was closed while the depths were being gone over, so it stopped.", finishedAt: now });
     }
     for (const row of conceptRows(this.o.db)) {
       if (row.status === "writing") setConceptState(this.o.db, row.subject, row.key, { status: "queued" }, now);
@@ -266,13 +274,18 @@ export class Librarian {
     this.kick();
   }
 
-  /** Has a course's unsorted files sorted before it is planned. False when there are none, so nothing has to be waited for. */
-  private waitForLook(subject: string): boolean {
+  /**
+   * Has a course's unsorted files sorted before it is planned. False when there are none, so nothing has to be waited for. With
+   * `anyFiles` a course whose files are all sorted waits for the look too.
+   */
+  private waitForLook(subject: string, anyFiles = false): boolean {
     if (this.o.sortFiles === undefined) return false;
     const rows = materialRows(this.o.db, subject);
-    if (!this.o.sources.forSubject(subject).some((r) => r.kind === "yours" && isUnsorted(rows.get(r.id) ?? null))) return false;
+    const files = this.o.sources.forSubject(subject).filter((r) => r.kind === "yours");
+    const unsorted = files.some((r) => isUnsorted(rows.get(r.id) ?? null));
+    if (!unsorted && !(anyFiles && files.length > 0)) return false;
     updatePlan(this.o.db, subject, { status: "files", note: null, plan: null, edits: noEdits(), marks: null, repairs: null });
-    this.o.sortFiles(subject);
+    if (unsorted) this.o.sortFiles(subject);
     return true;
   }
 
@@ -513,7 +526,7 @@ export class Librarian {
       return `${prefix}-${String(n).padStart(2, "0")}`;
     };
     const firstPosition = Math.max(-1, ...conceptRows(this.o.db, subject).map((r) => r.position)) + 1;
-    const sections = new Map(plan.sections.flatMap((s) => s.concepts.map((c) => [c.key, s.title] as const)));
+    const sections = new Map([...plan.sections.flatMap((s) => s.concepts.map((c) => [c.key, s.title] as const)), ...(plan.additions ?? []).flatMap((a) => (a.section == null ? [] : [[a.key, a.section] as const]))]);
     const splits: { concept: PlanConcept; noteId: string }[] = [];
     const started: string[] = [];
     this.o.db.exec("BEGIN");
@@ -601,7 +614,8 @@ export class Librarian {
     } else {
       const row = planRow(this.o.db, subject);
       if (row === null || (row.status !== "failed" && row.status !== "ready")) return;
-      if (!this.waitForLook(subject)) {
+      // A plan the user turned down starts from the look at the files again: what each is used for shapes the plan. One that failed is tried as it was.
+      if (!this.waitForLook(subject, row.status === "ready")) {
         if (row.status === "failed") this.planRetries.add(subject);
         updatePlan(this.o.db, subject, { status: "queued", note: null, plan: null, edits: noEdits(), marks: null, repairs: null });
       }
@@ -1100,6 +1114,7 @@ export class Librarian {
     if (job.kind === "more") return this.planRetries.has(job.id);
     if (job.kind === "refine") return this.planRetries.has(`refine/${job.id}`);
     if (job.kind === "improve") return this.planRetries.has(`improve/${job.row.id}`);
+    if (job.kind === "depths") return this.planRetries.has(`depths/${job.subject}`);
     return job.row.asked;
   }
 
@@ -1149,13 +1164,15 @@ export class Librarian {
   /** The pieces of work that could start now, most urgent first: plans, notes in teaching order, then additions to written notes. Nothing is marked as running. */
   private *candidates(): Generator<Job> {
     const db = this.o.db;
-    const plannerFree = () => this.runningPlans.size + this.runningMore.size + this.runningRefines.size < 2;
+    const plannerFree = () => this.runningPlans.size + this.runningMore.size + this.runningRefines.size + this.runningDepths.size < 2;
     if (plannerFree()) {
       const plans = db.prepare("SELECT s.code FROM subjects s JOIN course_plans p ON s.code = p.subject_code WHERE p.status = 'queued' ORDER BY s.position").all() as { code: string }[];
       for (const { code } of plans) if (plannerFree() && !this.runningPlans.has(code)) yield { kind: "plan", subject: code };
       // A refine of a plan that waits for its yes: the user is looking at that plan.
       const refines = db.prepare("SELECT id FROM course_refines WHERE status = 'queued' AND target <> 'new' ORDER BY id").all() as { id: number }[];
       for (const { id } of refines) if (plannerFree() && !this.runningRefines.has(id)) yield { kind: "refine", id };
+      // A course's depths, gone over because the user asked for it: the list is what they wait for.
+      for (const { subject, status } of depthReviews(db)) if (status === "queued" && plannerFree() && !this.runningDepths.has(subject)) yield { kind: "depths", subject };
       // Pages added later are planned once the course's own plan has had its yes, so the planner can be told what the course has.
       const later = db.prepare(`SELECT m.id, m.subject_code FROM course_more m JOIN course_plans p USING(subject_code)
         WHERE m.status = 'queued' AND p.status = 'approved' ORDER BY m.id`).all() as { id: number; subject_code: string }[];
@@ -1239,6 +1256,9 @@ export class Librarian {
       } else if (job.kind === "refine") {
         this.planRetries.delete(`refine/${job.id}`);
         this.runningRefines.add(job.id);
+      } else if (job.kind === "depths") {
+        this.planRetries.delete(`depths/${job.subject}`);
+        this.runningDepths.add(job.subject);
       } else if (job.kind === "improve") {
         this.planRetries.delete(`improve/${job.row.id}`);
         this.runningImproves.add(job.row.id);
@@ -1252,6 +1272,7 @@ export class Librarian {
       if (job.kind === "plan") await this.runPlan(job.subject);
       else if (job.kind === "more") await this.runMore(job.id);
       else if (job.kind === "refine") await this.runRefine(job.id);
+      else if (job.kind === "depths") await this.runDepths(job.subject);
       else if (job.kind === "improve") await this.runImprove(job.row);
       else await this.runWrite(job.row, batch);
     } catch (e) {
@@ -1262,6 +1283,7 @@ export class Librarian {
         if (job.kind === "plan") updatePlan(this.o.db, job.subject, { status: "failed", note: programErrorText(e, "Planning") });
         else if (job.kind === "more") updateMore(this.o.db, job.id, { status: "failed", note: programErrorText(e, "Planning") });
         else if (job.kind === "refine") updateRefine(this.o.db, job.id, { status: "failed", note: programErrorText(e, "The refine"), finishedAt: this.clock() });
+        else if (job.kind === "depths") setDepthReview(this.o.db, job.subject, { status: "failed", note: programErrorText(e, "Going over the depths"), finishedAt: this.clock() });
         else if (job.kind === "improve") setAddition(this.o.db, job.row.id, { status: "failed", problem: programErrorText(e, "Adding to this note") }, this.clock());
         else setConceptState(this.o.db, job.row.subject, job.row.key, { status: "failed", problem: programErrorText(e, "Writing this note") }, this.clock());
         logEvent(this.o.db, "librarian_error", { job: job.kind, reason }, this.clock);
@@ -1272,6 +1294,7 @@ export class Librarian {
       if (job.kind === "plan") this.runningPlans.delete(job.subject);
       else if (job.kind === "more") this.runningMore.delete(job.id);
       else if (job.kind === "refine") this.runningRefines.delete(job.id);
+      else if (job.kind === "depths") this.runningDepths.delete(job.subject);
       else if (job.kind === "improve") this.runningImproves.delete(job.row.id);
       else this.runningWrites.delete(`${job.row.subject}/${job.row.key}`);
       if (!this.stopped) {
@@ -1455,6 +1478,48 @@ export class Librarian {
   private refineTarget(refine: RefineRow) {
     const row = refine.target === "plan" ? planRow(this.o.db, refine.subject) : moreRows(this.o.db, refine.subject).find((m) => m.id === refine.moreId);
     return row === null || row === undefined || row.status !== "ready" || row.plan === null ? null : { plan: row.plan, edits: row.edits, pages: row.pages, libraryIds: row.libraryIds };
+  }
+
+  // ---- A course's depths, after its yes ------------------------------------------------
+
+  /**
+   * Goes over a written course's depths again from what the user wants from it now. The answer is a list for the user: no depth changes
+   * until they have taken it (`takeDepths`). A list that waited or failed is made again.
+   */
+  goOverDepths(subject: string): { ok: true } | { ok: false; reason: string } {
+    if (planRow(this.o.db, subject)?.status !== "approved") return { ok: false, reason: "The depths can be gone over once you have confirmed the course plan." };
+    if (this.runningDepths.has(subject)) return { ok: false, reason: "The depths are being gone over now." };
+    // The user pressed, so it starts past the usage stop, like every other press.
+    this.planRetries.add(`depths/${subject}`);
+    askDepthReview(this.o.db, subject, this.clock());
+    this.changed();
+    this.kick();
+    return { ok: true };
+  }
+
+  /** The user's answer to the list: the depths they took change, and the list is settled. None taken leaves the course as it is. */
+  takeDepths(subject: string, keys: readonly string[]): void {
+    const changed = settleDepthReview(this.o.db, subject, new Set(keys), this.clock);
+    if (changed.length > 0) this.o.onDepthsChanged?.(subject, changed);
+    this.changed();
+  }
+
+  /** Puts away a list that failed, or that found nothing to change. */
+  dismissDepths(subject: string): void {
+    if (this.runningDepths.has(subject)) return;
+    forgetDepthReview(this.o.db, subject);
+    this.changed();
+  }
+
+  private async runDepths(subject: string): Promise<void> {
+    const learner = learnerContext(this.o.db);
+    const subjectInfo = learner?.subjects.find((s) => s.code === subject);
+    if (learner === null || subjectInfo === undefined) throw new Error(`no subject ${subject}`);
+    setDepthReview(this.o.db, subject, { status: "running" });
+    this.changed();
+    const result = await runDepthReview(this.callDeps(), depthInput(this.o.db, learner, subjectInfo));
+    if (result.ok) return setDepthReview(this.o.db, subject, { status: "ready", answer: result.value, callId: result.callId, finishedAt: this.clock() });
+    setDepthReview(this.o.db, subject, { status: "failed", note: `${this.longJobFailure(result)} The depths are as they were.`, finishedAt: this.clock() });
   }
 
   /**

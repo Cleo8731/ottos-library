@@ -2117,6 +2117,36 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX note_additions_by_subject ON note_additions (subject_code);
     `,
   },
+  {
+    version: 77,
+    name: "A concept's depth can change after the yes",
+    sql: `
+      -- Practice holds a skill for a course only while the course takes the concept to Apply. One that is lowered rests, with its ladder and
+      -- everything done on it, as a skill of a course that is switched off does, and is back as it was when the depth is Apply again.
+      DROP VIEW practice_tops;
+      DROP VIEW practice_placements;
+      CREATE VIEW practice_placements AS
+        SELECT h.*, h.rowid AS held,
+          (h.subject_code NOT IN (SELECT subject_code FROM practice_inactive)
+          AND NOT EXISTS (SELECT 1 FROM plan_concepts c WHERE c.subject_code = h.subject_code AND c.key = h.key AND (c.status = 'dropped' OR c.depth <> 'Apply'))) AS active
+        FROM practice_holds h;
+      CREATE VIEW practice_tops AS
+        SELECT entry_id, MAX(active) AS active, MAX(CASE WHEN active THEN target END) AS top FROM practice_placements GROUP BY entry_id;
+
+      -- A course's depths gone over again from what the user wants from it now: one row a course, the latest. Nothing changes until the user
+      -- has taken the depths they want.
+      CREATE TABLE depth_reviews (
+        subject_code TEXT PRIMARY KEY REFERENCES subjects(code),
+        status       TEXT NOT NULL,            -- queued, running, ready or failed; the row goes when the user has settled it
+        reading      TEXT,                     -- how the planner read the user's words, to the user
+        depths       TEXT,                     -- JSON: the depth and the reason it gives each concept, by the concept's key
+        note         TEXT,                     -- plain words: why it failed
+        call_id      INTEGER,
+        requested_at TEXT NOT NULL,            -- real time, ISO 8601 in UTC
+        finished_at  TEXT
+      );
+    `,
+  },
 ];
 
 /**

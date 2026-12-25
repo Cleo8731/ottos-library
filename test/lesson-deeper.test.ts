@@ -396,3 +396,48 @@ test("the planners see each course's chapters and sections in order, with the no
     s.study.dispose();
   }
 });
+
+const setDepth = (db: StudyDb, code: string, key: string, depth: Depth): void => void db.prepare("UPDATE plan_concepts SET depth = ? WHERE subject_code = ? AND key = ?").run(depth, code, key);
+
+test("a prepared lesson nobody has opened is written again when its idea is lowered; an opened one stays", async () => {
+  const teacher = scriptedTeacher([goodLesson(), goodLesson(), goodLesson()]);
+  const s = await setup("Apply", teacher);
+  try {
+    const db = s.study.db;
+    assert.ok((await s.service.write("cd-05")).ok);
+    setDepth(db, "al", "a1", "Recognize");
+    const opened = await s.service.open("cd-05");
+    assert.ok(opened.ok);
+    assert.equal(teacher.seen.length, 2, "the deeper lesson was written again");
+    assert.equal(opened.view.depth, "Understand");
+    setDepth(db, "cd", "k5", "Recognize");
+    const again = await s.service.open("cd-05");
+    assert.ok(again.ok);
+    assert.equal(again.view.lessonId, opened.view.lessonId, "a lesson the learner has seen is never made shallower");
+    assert.equal(teacher.seen.length, 2);
+  } finally {
+    s.study.dispose();
+  }
+});
+
+test("a deeper lesson under way stays in the list when its course no longer asks for it, and one never answered in leaves", async () => {
+  const s = await setup("Apply", scriptedTeacher([goodLesson()]));
+  try {
+    const db = s.study.db;
+    finishBinarySearch(db);
+    const opened = await s.service.open("cd-05");
+    assert.ok(opened.ok);
+    setDepth(db, "al", "a1", "Understand");
+    assert.equal(s.service.list().entries.find((e) => e.id === "cd-05"), undefined);
+    setDepth(db, "al", "a1", "Apply");
+    const [one] = Object.entries(idk(opened.view.lesson));
+    assert.ok(one !== undefined && s.service.saveAnswers(opened.view.lessonId, { [one[0]]: one[1] }));
+    setDepth(db, "al", "a1", "Understand");
+    assert.equal(s.service.list().entries.find((e) => e.id === "cd-05")?.status, "in_progress");
+    assert.ok(s.service.saveAnswers(opened.view.lessonId, idk(opened.view.lesson)));
+    assert.ok(s.service.finish(opened.view.lessonId).ok);
+    assert.equal(s.service.list().entries.find((e) => e.id === "cd-05"), undefined);
+  } finally {
+    s.study.dispose();
+  }
+});

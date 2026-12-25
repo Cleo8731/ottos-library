@@ -296,7 +296,10 @@ test("every concept a dated goal covers gets a review before the goal's day, tho
     const notes = ["cd-01", "cd-02", "cd-03", "cd-04"];
     for (const n of [...notes, "sd-01"]) startConcept(s.db, n, START);
     // cd-02 and cd-04 have practice skills; cd-01 and cd-03 do not.
-    for (const n of ["cd-02", "cd-04"]) s.db.prepare("INSERT INTO practice_entries (kind, subject_code, key, note_id, title, created_at) VALUES ('skill', 'cd', ?, ?, ?, ?)").run(n, n, n, `${START}T10:00:00Z`);
+    for (const n of ["cd-02", "cd-04"]) {
+      const { lastInsertRowid } = s.db.prepare("INSERT INTO practice_entries (kind, subject_code, key, note_id, title, created_at) VALUES ('skill', 'cd', ?, ?, ?, ?)").run(n, n, n, `${START}T10:00:00Z`);
+      s.db.prepare("INSERT INTO practice_holds (subject_code, key, entry_id, position) VALUES ('cd', ?, ?, 1)").run(n, lastInsertRowid);
+    }
     const per = subjectAverageMinutes(loadTimingFit(s.db), "cd");
     setMinutes(s.db, sameMinutes(per * 2));
     // A Strong goal on cd only, on the third day after the start: before the model's first due day even at Strong.

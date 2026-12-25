@@ -28,6 +28,7 @@ function retry(subject: string, { action, key }: Retry): Promise<unknown> {
     case "plan": return api.planAgain(subject);
     case "more": return api.planAgain(subject, "more");
     case "refine": return api.retryRefine(subject, "course");
+    case "depths": return api.goOverDepths(subject);
     case "refine-more": return api.retryRefine(subject, "more");
     case "tools": return api.findTools(subject);
   }

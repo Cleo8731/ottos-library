@@ -147,6 +147,8 @@ export interface Behaviour {
   imported?: (subject: string, n: number, prompt: string) => Record<string, unknown> | "limit" | "error";
   /** The answer to a refine of a plan that waits for its yes (the tool's input); the call number counts the tries, and a refused answer is asked for again. */
   refine?: (subject: string, n: number, prompt: string) => Record<string, unknown> | "limit" | "error";
+  /** The answer to a course's depths gone over again (the tool's input); a refused answer is asked for again. */
+  depths?: (n: number, prompt: string) => Record<string, unknown> | "limit" | "error";
   /** The answer to the plan call for pages added later to an imported course. */
   more?: (subject: string, n: number, prompt: string) => Record<string, unknown> | "limit" | "error";
   /** The writer saves the fake web page before it answers, as a note written from the web does. */
@@ -208,6 +210,17 @@ export async function fixture(behaviour: Behaviour = {}, options: Partial<Librar
       if (behaviour.refine === undefined) throw new Error("the test gave no answer for a refine");
       for (let attempt = 0; attempt < 2; attempt++) {
         const answer = behaviour.refine(subject, bump(`refine:${subject}`), ctx.prompt);
+        if (answer === "limit") return limit();
+        if (answer === "error") return [resultError("something odd")];
+        if (!(await ctx.callTool(answer)).isError) break;
+      }
+      return [resultOk()];
+    }
+    if (tool.endsWith("give_depths")) {
+      calls.push("depths");
+      if (behaviour.depths === undefined) throw new Error("the test gave no answer for the depths");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const answer = behaviour.depths(bump("depths"), ctx.prompt);
         if (answer === "limit") return limit();
         if (answer === "error") return [resultError("something odd")];
         if (!(await ctx.callTool(answer)).isError) break;

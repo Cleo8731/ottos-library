@@ -490,17 +490,19 @@ export class LessonService {
 
   /**
    * The note's kept lesson that is still good: written and not finished, with its cited claims still current. A lesson using a
-   * changed claim is replaced, and so is one nobody has answered in that was written for a lower depth than the note now needs (a
-   * course planned since asks more of it), so the lesson written in its place serves every course.
+   * changed claim is replaced. So is one nobody has answered in that was written for a lower depth than the note now needs (a course
+   * planned since asks more of it, or its depth was raised), so the lesson written in its place serves every course, and one nobody has
+   * opened that goes deeper than any course now asks for. A lesson the learner has seen is never made shallower.
    */
   private currentRow(noteId: string, earlier?: Depth): LessonRow | undefined {
     const rows = this.deps.db.prepare(`SELECT ${ROW_FIELDS} FROM lessons WHERE note_id = ? AND state = 'written' ORDER BY id DESC`).all(noteId) as unknown as LessonRow[];
     const needed = rows.length === 0 ? undefined : deepestLens(lensesOf(this.deps.db, noteId))?.depth;
-    const tooShallow = (row: LessonRow): boolean => row.answers === "{}" && row.depth !== null && needed !== undefined && isDeeper(needed, row.depth);
+    const wrongDepth = (row: LessonRow): boolean =>
+      row.answers === "{}" && row.depth !== null && needed !== undefined && (isDeeper(needed, row.depth) || (row.opened_at === null && isDeeper(row.depth, needed)));
     let good: LessonRow | undefined;
     for (const row of rows) {
       const changedStart = row.answers === "{}" && row.deeper_from !== (earlier ?? null);
-      if (good === undefined && !tooShallow(row) && !changedStart && currentWork(this.deps.db, this.deps.studyDir, "lessons", row.id)) good = row;
+      if (good === undefined && !wrongDepth(row) && !changedStart && currentWork(this.deps.db, this.deps.studyDir, "lessons", row.id)) good = row;
       else this.deps.db.prepare("UPDATE lessons SET state = 'replaced' WHERE id = ?").run(row.id);
     }
     return good;

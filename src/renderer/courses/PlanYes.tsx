@@ -24,12 +24,13 @@
 import { ChevronRight, X } from "lucide-react";
 import { Children, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { destinationOf, pointAt } from "../banner-target.ts";
-import { setFolds, useFold, useOpenFolds } from "../Fold.tsx";
+import { setFolds, useFold, useOpenCount, useOpenFolds } from "../Fold.tsx";
+import { useNarrow } from "../materials/MaterialsPage.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { HoverNote } from "../HoverNote.tsx";
 import { useLasting } from "../lasting.ts";
 import { SettingsWindow } from "../SettingsWindow.tsx";
-import { ColumnName, RowButton, RowState, type RowTone } from "../TableParts.tsx";
+import { AllRow, ColumnName, Facts, RowButton, RowState, type RowTone } from "../TableParts.tsx";
 import { TabsBox, type TabSpec } from "../TabsBox.tsx";
 import { TickBox } from "../TickBox.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
@@ -40,6 +41,7 @@ import { PracticeChoice } from "../practice/PracticeChoice.tsx";
 import { useSubjectPractice } from "../practice/usePractice.ts";
 import { PlanAgainQuestion } from "./PlanAgainQuestion.tsx";
 import { RefineArea } from "./RefineArea.tsx";
+import { SummaryBanner } from "./SummaryBanner.tsx";
 import { DEPTH_TIP } from "./depth-tip.tsx";
 import "./plan-yes.css";
 
@@ -55,7 +57,7 @@ interface Props {
 }
 
 /** The key under which the app keeps one thing of this plan's page for as long as it runs: the tab shown, a collapsed section, a banner put away. */
-function pageKey(subject: string, part: PlanPart, kind: "tab" | "collapsed" | "collapsed-chapter" | "summary-seen", key = ""): string {
+function pageKey(subject: string, part: PlanPart, kind: "tab" | "collapsed" | "collapsed-chapter" | "collapsed-additions" | "summary-seen", key = ""): string {
   return `plan/${subject}/${part}/${kind}/${key}`;
 }
 
@@ -137,7 +139,7 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
   // The tabs are the parts of the plan; one that would hold no row is not drawn.
   const tabs: TabSpec<TabId>[] = [
     { id: "proposal", label: "Proposal", body: <ConceptTable subject={subject} part={part} sections={plan.sections} /> },
-    ...(plan.additions.length > 0 ? [{ id: "additions" as const, label: "Additions", count: plan.additions.length, body: <AdditionTable subject={subject} part={part} additions={plan.additions} /> }] : []),
+    ...(plan.additions.length > 0 ? [{ id: "additions" as const, label: "Additions", count: plan.additions.length, body: <AdditionTable subject={subject} part={part} additions={plan.additions} order={plan.sections.map((s) => s.title)} /> }] : []),
     ...(plan.unsure.length > 0 ? [{ id: "unsure" as const, label: "Unsure passages", count: plan.unsure.length, body: <UnsureTable subject={subject} part={part} passages={plan.unsure} /> }] : []),
     ...(plan.repairs !== null
       ? [
@@ -237,20 +239,6 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
   );
 }
 
-/** One line of facts beside the yes button, with a dot between them. A fact that is not true of this plan is left out. */
-function Facts({ children }: { children: ReactNode }) {
-  return (
-    <p className="plan-fact">
-      {Children.toArray(children).map((fact, i) => (
-        <span key={i}>
-          {i > 0 && " · "}
-          {fact}
-        </span>
-      ))}
-    </p>
-  );
-}
-
 /**
  * The pace the nearest day the user prepares for asks for, after the number of lessons: how many of them a day (or a week) bring the course to its
  * end before that day. It is a fact the yes turns on, so it stays in view with the button, and it follows the boxes
@@ -295,24 +283,8 @@ function afterYes(inClass: boolean, atYes: AtYesView | null, practised: boolean)
  * button, and it stays away until another refine has something new to say.
  */
 function RefineSummary({ subject, part, refined }: { subject: string; part: PlanPart; refined: { summary: string; dropped: string[] } }) {
-  const [seen, setSeen] = useLasting<string | null>(pageKey(subject, part, "summary-seen"), null);
-  const preview = useRef<HTMLDivElement>(null);
-  const [long, setLong] = useState(false);
-  const [reading, setReading] = useState(false);
-  // A long list of dropped names can otherwise take all the room above the plan.
-  useLayoutEffect(() => {
-    const el = preview.current;
-    if (!el) return;
-    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
-    measure();
-    const resize = new ResizeObserver(measure);
-    resize.observe(el);
-    return () => resize.disconnect();
-  }, [refined.summary, refined.dropped, seen]);
-  if (seen === refined.summary) return null;
-  const words = (
-    <>
-      <p>{refined.summary}</p>
+  return (
+    <SummaryBanner place={pageKey(subject, part, "summary-seen")} name="Refine summary" text={refined.summary}>
       {refined.dropped.length > 0 && (
         <p className="plan-dropped-names">
           Dropped:{" "}
@@ -324,20 +296,7 @@ function RefineSummary({ subject, part, refined }: { subject: string; part: Plan
           ))}
         </p>
       )}
-    </>
-  );
-  return (
-    <aside className="plan-banner" role="status" aria-label="Refine summary" data-design-rules>
-      <div className="plan-banner-words">
-        <p className="plan-banner-name">Refine summary</p>
-        <div className="plan-summary-preview" ref={preview}>{words}</div>
-        {long && <button type="button" className="link-button" onClick={() => setReading(true)}>Full summary</button>}
-        {reading && <SettingsWindow title="Refine summary" size="small" onClose={() => setReading(false)}>{words}</SettingsWindow>}
-      </div>
-      <button type="button" className="plan-banner-close" aria-label="Close the refine summary" title="Close" onClick={() => setSeen(refined.summary)}>
-        <X {...ICON} size={16} />
-      </button>
-    </aside>
+    </SummaryBanner>
   );
 }
 
@@ -358,24 +317,6 @@ function DepthSelect({ title, value, onChange }: { title: string; value: Depth; 
   );
 }
 
-/** The last row of a table with one column of tick boxes: its box sets the box of every row. Not drawn for a single row. */
-function AllRow({ name, columns, rows, onChange }: { name: string; columns: number; rows: readonly { ticked: boolean }[]; onChange: (ticked: boolean) => void }) {
-  if (rows.length < 2) return null;
-  const ticked = rows.filter((r) => r.ticked).length;
-  return (
-    <tfoot>
-      <tr className="plan-all-row">
-        <th scope="row" colSpan={columns - 1} className="plan-name">
-          {name}
-        </th>
-        <td className="plan-tick">
-          <TickBox checked={ticked === rows.length} some={ticked > 0} label={name} onChange={onChange} />
-        </td>
-      </tr>
-    </tfoot>
-  );
-}
-
 // ---- The proposal: the concepts, by section ---------------------------------------------------------
 
 /**
@@ -392,10 +333,11 @@ function ConceptTable({ subject, part, sections }: { subject: string; part: Plan
   const expanded = runs.some((run) => run.chapter !== null
     ? !folds.has(pageKey(subject, part, "collapsed-chapter", run.key))
     : run.sections.some((s) => !folds.has(pageKey(subject, part, "collapsed", s.title))));
+  const narrow = useNarrow();
   const kept = sections.flatMap((s) => s.concepts).filter((c) => !c.dropped);
   const studied = kept.filter((c) => c.studied).length;
   return (
-    <table className="plan-table grouped" data-destination="proposal">
+    <table className={`plan-table grouped${narrow ? " is-narrow" : ""}`} data-destination="proposal">
       <thead>
         <tr>
           <th scope="col" className="plan-col-name">
@@ -567,13 +509,26 @@ function ConceptRow({ subject, part, concept: c }: { subject: string; part: Plan
 // ---- The recommended additions --------------------------------------------------------------------
 
 /** The concepts the user may add: ones an imported course's pages need but never teach, and ones that only extra reading teaches. Each is unticked until the user ticks it. */
-function AdditionTable({ subject, part, additions }: { subject: string; part: PlanPart; additions: readonly AdditionView[] }) {
+function AdditionTable({ subject, part, additions, order }: { subject: string; part: PlanPart; additions: readonly AdditionView[]; /** The plan's sections, in order. */ order: readonly string[] }) {
+  const groups = additionGroups(additions, order);
+  // With no section named the table is one plain list.
+  const grouped = groups.some((g) => g.section !== null);
+  const folds = groups.map((g) => additionFold(subject, part, g.section));
+  const expanded = useOpenCount(folds) < folds.length;
+  const tick = (rows: readonly AdditionView[], checked: boolean): void => {
+    for (const a of rows) void window.otto.setAdditionTicked(subject, a.key, checked, part);
+  };
   return (
-    <table className="plan-table">
+    <table className={`plan-table${grouped ? " grouped" : ""}`}>
       <thead>
         <tr>
           <th scope="col" className="plan-col-name">
-            Concept
+            {grouped && (
+              <button type="button" className="plan-all-chev" aria-expanded={expanded} aria-label={expanded ? "Collapse all sections" : "Expand all sections"} title={expanded ? "Collapse all" : "Expand all"} onClick={() => setFolds(folds, expanded)}>
+                <ChevronRight {...ICON} size={16} className="chev" />
+              </button>
+            )}
+            {grouped ? "Section / Concept" : "Concept"}
           </th>
           <th scope="col">What it adds</th>
           <th scope="col" className="plan-col-depth">
@@ -584,35 +539,76 @@ function AdditionTable({ subject, part, additions }: { subject: string; part: Pl
           </th>
         </tr>
       </thead>
-      <tbody>
-        {additions.map((a) => {
-          const state = stateOf(a);
-          return (
-            <tr key={a.key} className={`plan-pick-row${droppedClass(state)}`}>
-              <th scope="row" className="plan-name">
-                <HoverNote note={a.idea} className="name">
-                  {a.title}
-                </HoverNote>
-                <StateTag state={state} />
-              </th>
-              <td className="plan-words-cell">{a.reason}</td>
-              <td className="plan-depth">{a.ticked && <DepthSelect title={a.title} value={a.depth} onChange={(depth) => void window.otto.setConceptDepth(subject, a.key, depth, part)} />}</td>
-              <td className="plan-tick">
-                <TickBox checked={a.ticked} label={`Add ${a.title}`} onChange={(checked) => void window.otto.setAdditionTicked(subject, a.key, checked, part)} />
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-      <AllRow
-        name="All additions"
-        columns={4}
-        rows={additions}
-        onChange={(checked) => {
-          for (const a of additions) void window.otto.setAdditionTicked(subject, a.key, checked, part);
-        }}
-      />
+      {grouped ? (
+        groups.map((g) => <AdditionSection key={g.section ?? ""} subject={subject} part={part} group={g} onTick={tick} />)
+      ) : (
+        <tbody>
+          {additions.map((a) => (
+            <AdditionRow key={a.key} subject={subject} part={part} addition={a} onTick={tick} className="plan-pick-row" />
+          ))}
+        </tbody>
+      )}
+      <AllRow name="All additions" columns={4} rows={additions} onChange={(checked) => tick(additions, checked)} />
     </table>
+  );
+}
+
+interface AdditionGroup {
+  /** The title of the section; null for the additions that fit none. */
+  section: string | null;
+  additions: AdditionView[];
+}
+
+/** The additions by the section they join: the plan's sections in their order, then sections the course has already, and last the ones that fit none. */
+function additionGroups(additions: readonly AdditionView[], order: readonly string[]): AdditionGroup[] {
+  const groups = new Map<string | null, AdditionView[]>(order.map((title) => [title, []]));
+  for (const a of additions) if (a.section !== null) groups.set(a.section, [...(groups.get(a.section) ?? []), a]);
+  groups.set(null, additions.filter((a) => a.section === null));
+  return [...groups].flatMap(([section, rows]) => (rows.length === 0 ? [] : [{ section, additions: rows }]));
+}
+
+const additionFold = (subject: string, part: PlanPart, section: string | null): string => pageKey(subject, part, "collapsed-additions", section ?? "");
+
+type TickAdditions = (rows: readonly AdditionView[], checked: boolean) => void;
+
+function AdditionSection({ subject, part, group, onTick }: { subject: string; part: PlanPart; group: AdditionGroup; onTick: TickAdditions }) {
+  const [collapsed, toggle] = useFold(additionFold(subject, part, group.section));
+  const name = group.section ?? "Other concepts";
+  const ticked = group.additions.filter((a) => a.ticked).length;
+  return (
+    <tbody>
+      <tr className="plan-section-row">
+        <th scope="rowgroup" className="plan-name" colSpan={3}>
+          <RowButton open={!collapsed} onToggle={toggle}>
+            <span className="name">{name}</span>
+            <span className="plan-count">({group.additions.length})</span>
+          </RowButton>
+        </th>
+        <td className="plan-tick">
+          <TickBox checked={ticked === group.additions.length} some={ticked > 0} label={`Add all of ${name}`} onChange={(checked) => onTick(group.additions, checked)} />
+        </td>
+      </tr>
+      {!collapsed && group.additions.map((a) => <AdditionRow key={a.key} subject={subject} part={part} addition={a} onTick={onTick} className="plan-item-row" />)}
+    </tbody>
+  );
+}
+
+function AdditionRow({ subject, part, addition: a, onTick, className }: { subject: string; part: PlanPart; addition: AdditionView; onTick: TickAdditions; className: string }) {
+  const state = stateOf(a);
+  return (
+    <tr className={`${className}${droppedClass(state)}`}>
+      <th scope="row" className="plan-name">
+        <HoverNote note={a.idea} className="name">
+          {a.title}
+        </HoverNote>
+        <StateTag state={state} />
+      </th>
+      <td className="plan-words-cell">{a.reason}</td>
+      <td className="plan-depth">{a.ticked && <DepthSelect title={a.title} value={a.depth} onChange={(depth) => void window.otto.setConceptDepth(subject, a.key, depth, part)} />}</td>
+      <td className="plan-tick">
+        <TickBox checked={a.ticked} label={`Add ${a.title}`} onChange={(checked) => onTick([a], checked)} />
+      </td>
+    </tr>
   );
 }
 

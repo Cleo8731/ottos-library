@@ -288,6 +288,7 @@ async function startApp(fakes: Fakes): Promise<void> {
       if (!finder.find(subject, plan)) plan();
     },
     onConceptsAdded: (subject) => practice.conceptsAdded(subject),
+    onDepthsChanged: (subject, keys) => practice.depthsChanged(subject, keys),
     onConceptsStarted: conceptsStarted,
   });
   const inbox = registerInboxBridge(db, sources, {

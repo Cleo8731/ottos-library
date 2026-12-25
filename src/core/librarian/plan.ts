@@ -180,6 +180,7 @@ const additionSchema = conceptSchema.omit({ existingNote: true, needs: true, spl
   reason: prose
     .min(10)
     .describe('One sentence to the user, in plain words, saying why their course needs it ("Your pages use the quadratic formula in every example but never explain it.") or what it would add ("Your textbook proves why this always ends, which your lectures leave out."). Address them as "you"; never write "the learner".'),
+  section: z.string().nullable().optional().describe("The section it joins if they take it: the title of one of this plan's sections, or of a section the course has, in the same words. Null when it fits none."),
 });
 
 /** The same list for a course planned from the web: such a planner fills every gap itself, so only extra reading brings suggestions. */
@@ -481,7 +482,9 @@ export function knownSections(sections: readonly { title: string; chapter?: stri
  * A plan with its chapters' names made tidy, before it is kept: a chapter's name has no space around it, an empty one is none, and
  * one chapter is spelled one way (as it was first written, in the course or in this plan). A section the course already has
  * (`course`: a plan for concepts added later joins such a section by giving its title) keeps the course's title and chapter, so what
- * the learner said yes to is not regrouped. Nothing else is changed, and no section is moved.
+ * the learner said yes to is not regrouped. An addition's section gets the title of the section it means, in this plan or in the
+ * course; when there is no such section it is the one of the first concept that needs the addition, and else none. Nothing else is
+ * changed, and no section is moved.
  */
 export function tidySections(plan: CoursePlan, course: KnownSections = new Map()): CoursePlan {
   const spelling = new Map<string, string>();
@@ -494,7 +497,9 @@ export function tidySections(plan: CoursePlan, course: KnownSections = new Map()
     if (!spelling.has(normName(chapter))) spelling.set(normName(chapter), chapter);
     return { ...s, chapter: spelling.get(normName(chapter)) as string };
   });
-  return { ...plan, sections };
+  const neededIn = (key: string): string | null => sections.find((s) => s.concepts.some((c) => c.prerequisites.includes(key)))?.title ?? null;
+  const titles = new Map([...[...course.values()].map((s) => s.title), ...sections.map((s) => s.title)].map((t) => [normName(t), t]));
+  return { ...plan, sections, ...(plan.additions === undefined ? {} : { additions: plan.additions.map((a) => ({ ...a, section: titles.get(normName(a.section ?? "")) ?? neededIn(a.key) })) }) };
 }
 
 /** The Library's notes by title and main term. */
@@ -719,7 +724,7 @@ export function withDepthChoice<C extends Pick<PlanConcept, "key" | "depth" | "d
  * The concepts to write for a plan once the user has said yes, in teaching order, each with the depth the user chose (`withDepthChoice`):
  * the plan's own concepts that were not dropped, and the recommended additions the user ticked. A ticked
  * addition is placed just before the first concept that needs it (after any ticked addition it
- * needs itself); one that nothing needs comes last. An addition left unticked is not written,
+ * needs itself); one that nothing needs comes at the end of its section, or last when it has none. An addition left unticked is not written,
  * and the concepts that listed it as a prerequisite go on without it.
  *
  * If the learner drops a general concept, the older note stands in for it in other concepts' links.
@@ -743,9 +748,17 @@ function keptInOrder(plan: CoursePlan, edits: Pick<PlanEdits, "dropped" | "added
     order.push(c);
   };
   const olderNote = new Map<string, string>();
-  for (const c of conceptsOf(plan)) {
-    if (!dropped.has(c.key)) place(c);
-    else if (c.splitFrom) olderNote.set(c.key, c.splitFrom);
+  const ends = new Set<string>();
+  const ahead = new Set(conceptsOf(plan).filter((c) => !dropped.has(c.key)).map((c) => c.key));
+  for (const s of plan.sections) {
+    for (const c of s.concepts) {
+      ahead.delete(c.key);
+      if (!dropped.has(c.key)) place(c);
+      else if (c.splitFrom) olderNote.set(c.key, c.splitFrom);
+    }
+    ends.add(s.title);
+    // An addition that needs a concept of a later section waits for the end of that one.
+    for (const a of plan.additions ?? []) if (ticked.has(a.key) && ends.has(a.section ?? "") && !a.prerequisites.some((p) => ahead.has(p))) place(a);
   }
   for (const a of ticked.values()) place(a);
 

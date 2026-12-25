@@ -74,6 +74,7 @@ export function registerMaterialsBridge(options: MaterialsBridgeOptions): Materi
     isSubject(subject) && isSourceId(sourceId) && isMaterialRole(role) ? materials.setBookRole(subject, sourceId, role) : NOT_READ,
   );
   handlePress(CH.sortMaterials, (_e, subject: unknown): MaterialsResult => (isSubject(subject) ? materials.sortCourse(subject) : NOT_READ));
+  handlePress(CH.sortMaterialsAgain, (_e, subject: unknown): MaterialsResult => (isSubject(subject) ? materials.sortAgain(subject) : NOT_READ));
   handlePress(CH.answerCopy, (_e, subject: unknown, sourceId: unknown, answer: unknown): MaterialsResult =>
     isSubject(subject) && isSourceId(sourceId) && (answer === "version" || answer === "both") ? materials.answerCopy(subject, sourceId, answer) : NOT_READ,
   );

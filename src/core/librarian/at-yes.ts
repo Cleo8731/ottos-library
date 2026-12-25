@@ -37,6 +37,8 @@ export function proposal(db: StudyDb, subject: string, plan: CoursePlan, edits: 
       sectionOf.set(c.key, s.title);
     }
   }
+  // An addition is new to the user even where its section was studied before: it holds what their class or their pages left out.
+  for (const a of plan.additions ?? []) if (a.section != null) sectionOf.set(a.key, a.section);
   const before = part === "more" ? conceptRows(db, subject) : [];
   const added = kept.map((concept) => {
     const title = sectionOf.get(concept.key) ?? OTHER_SECTION;

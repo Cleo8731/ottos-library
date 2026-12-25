@@ -16,6 +16,7 @@ import { checkedClaimProblem, openCodeTool, referenceRunProblems, withCodeRules,
 import { languageById } from "../containers/languages.ts";
 import type { StudyDb } from "../db.ts";
 import { learnerLines, lessonLearner } from "../teach/learner-context.ts";
+import { conceptRow } from "../librarian/state.ts";
 import { preparingWith } from "./goal-scope.ts";
 import { noteSection } from "../teach/prompt.ts";
 import type { NoteContext } from "../teach/lesson-shape.ts";
@@ -1165,11 +1166,13 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
   } else {
     for (const key of entry.needs) {
       const skill = entryByKey(db, subject, key);
+      if (conceptRow(db, subject, key)?.status === "dropped") continue;
       const note = skill?.noteId === null || skill === null ? null : deps.notes.read(skill.noteId);
       const given = note === null ? null : writerNote({ db, studyDir: deps.studyDir, notes: deps.notes }, note);
       if (given === null || skill === null) return { ok: false, message: `The note for “${skill?.title ?? key}” could not be read.` };
       needs.push(given);
-      requiredSkills.push(skill.title);
+      // An idea the course no longer takes to Apply may be used in the problem. It is not what the problem asks the learner to show.
+      if (skill.active) requiredSkills.push(skill.title);
     }
     if (needs.length === 0) return { ok: false, message: "The notes of the skills this capstone needs could not be read." };
   }

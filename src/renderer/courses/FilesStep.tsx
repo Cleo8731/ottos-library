@@ -107,6 +107,11 @@ export function FilesStepView({ subject, part = "course", view, only, fromFiles 
               Sort the files
             </WorkButton>
           )}
+          {part === "course" && view.sortProblem === null && !view.sorting && !files.some(needsSorting) && files.some((f) => f.sortedBy === "app") && (
+            <WorkButton className="quiet" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.sortMaterialsAgain(subject))}>
+              Sort again
+            </WorkButton>
+          )}
           <WorkButton className="primary" working={start.working} workingLabel={nothing ? "Closing…" : "Starting…"} tick={false} disabled={gate !== null} onClick={() => void start.run(() => window.otto.planFiles(subject, part))}>
             {nothing ? "Done" : part === "course" ? "Plan this course" : teaches ? "Plan the new concepts" : "Read the files"}
           </WorkButton>

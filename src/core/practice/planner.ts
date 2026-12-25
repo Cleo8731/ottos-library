@@ -605,6 +605,7 @@ export class PracticePlanner {
     logEvent(db, "practice_plan_approved", { subject, entries: made, capstones: plan.capstones.length - edits.capstonesDropped.length }, this.clock);
     // The sections whose skills can be practised now are planned in the background (PD-44), and their skills join the New list.
     this.queueNeeded(subject, { open: true });
+    this.conceptsAdded(subject);
     this.o.onConceptStarted?.();
     this.changed();
     return { ok: true };
@@ -666,17 +667,24 @@ export class PracticePlanner {
   }
 
   /**
-   * A refine or split added concepts. Each unheld Apply concept gets an entry with no recipe yet, and
-   * its section's ladders are planned in the background, with a proposed recipe the user can change.
+   * A course has Apply concepts it did not have: a refine or a split added them, a depth was raised, or they came while the Practice plan
+   * waited for its yes. Each one without a skill gets an entry with no recipe yet, and its section's ladders are planned in the background,
+   * with a proposed recipe the user can change. A skill in `raised` has rested since its concept was lowered: its section is planned
+   * when it never got a ladder.
    */
-  conceptsAdded(subject: string): void {
+  conceptsAdded(subject: string, raised: readonly string[] = []): void {
     const db = this.o.db;
     if (getPlan(db, subject)?.status !== "approved") return;
     const sections = new Set<string>();
     // One course can gain several split lenses together. Another split's trim may still move a skill into its place.
     const splitting = pendingNotes(conceptRows(db).filter((c) => c.entry.splitFrom));
     for (const c of applyConcepts(db, subject)) {
-      if (splitting.has(c.noteId) || entryByKey(db, subject, c.key) !== null) continue;
+      if (splitting.has(c.noteId)) continue;
+      const held = entryByKey(db, subject, c.key);
+      if (held !== null) {
+        if (raised.includes(c.key) && held.section !== null && missing(db, held)) sections.add(held.section);
+        continue;
+      }
       insertEntry(db, { kind: "skill", subject, section: c.section, key: c.key, conceptKey: c.key, noteId: c.noteId, title: c.title, position: c.position, recipe: null, recipeNotice: true }, this.clock);
       const key = sectionKey(subject, c.section);
       if (this.sectionsRunning.has(key)) this.additionsDuringPlanning.add(key);
@@ -685,6 +693,16 @@ export class PracticePlanner {
     if (sections.size === 0) return;
     logEvent(db, "practice_concepts_added", { subject, sections: [...sections] }, this.clock);
     this.queueNeeded(subject, { sections });
+    this.changed();
+  }
+
+  /**
+   * The user changed how deep some of a course's ideas go. An idea newly at Apply gets a skill, one that was lowered rests by itself (the
+   * view practice_placements), and the writer looks again at what can be practised now.
+   */
+  depthsChanged(subject: string, keys: readonly string[]): void {
+    this.conceptsAdded(subject, keys);
+    this.o.onConceptStarted?.();
     this.changed();
   }
 
