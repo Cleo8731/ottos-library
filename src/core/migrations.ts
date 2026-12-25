@@ -2042,13 +2042,14 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE practice_problem_notes ADD COLUMN practised INTEGER NOT NULL DEFAULT 1 CHECK (practised IN (0, 1));
       ALTER TABLE practice_problem_notes ADD COLUMN other_way INTEGER NOT NULL DEFAULT 0 CHECK (other_way IN (0, 1) AND NOT (needed AND other_way));
 
-      -- Plans awaiting approval still hold their bank in JSON. Approved plans can also be refined.
-      UPDATE practice_plans SET plan = json_set(plan, '$.bank', (
+      -- Plans awaiting approval still hold their bank in JSON. Approved plans can also be refined. json() marks what the inner query gives as
+      -- JSON: newer versions of SQLite, the app's own among them, would store it as a text without it.
+      UPDATE practice_plans SET plan = json_set(plan, '$.bank', json((
         SELECT json_group_array(json_set(json_remove(p.value, '$.skills'),
           '$.needs', p.value -> 'skills', '$.practises', p.value -> 'skills',
           '$.otherWays', json_array(), '$.beyond', NULL) ORDER BY p.key)
         FROM json_each(plan, '$.bank') p
-      )) WHERE json_array_length(plan, '$.bank') > 0;
+      ))) WHERE json_array_length(plan, '$.bank') > 0;
     `,
   },
   {
@@ -2145,6 +2146,15 @@ export const MIGRATIONS: readonly Migration[] = [
         requested_at TEXT NOT NULL,            -- real time, ISO 8601 in UTC
         finished_at  TEXT
       );
+    `,
+  },
+  {
+    version: 78,
+    name: "A Practice plan's problems are a list again",
+    sql: `
+      -- Version 71 left the bank of a plan as a text that holds the list, in the SQLite the app comes with (see there).
+      UPDATE practice_plans SET plan = json_set(plan, '$.bank', json(json_extract(plan, '$.bank')))
+      WHERE json_type(plan, '$.bank') = 'text' AND json_valid(json_extract(plan, '$.bank'));
     `,
   },
 ];
