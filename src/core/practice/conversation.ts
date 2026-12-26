@@ -23,6 +23,7 @@ import type { ConversationNow, ConversationView, ProbeReply, ReteachView } from 
 import type { ConversationEnd, ConversationLabel, PracticeConversationResult, PracticeConversationView, SavedConversation } from "../../shared/practice-conversation.ts";
 import { finalForModel, type AnswerRecord } from "../../shared/answer-record.ts";
 import type { HintRecord, JudgeRecord, PointView } from "../../shared/practice-item.ts";
+import { answersWithCode } from "../../shared/practice-lists.ts";
 import { isTestsRecord, testsText } from "./code-item.ts";
 import { conversationById, conversationBySession, conversationFor, insertConversation, keepStepOf, markApplied, markBackTaken, markEnded, openConversation, type ConversationRow } from "./conversation-records.ts";
 import { asksFinalAnswer } from "./answer-key.ts";
@@ -84,7 +85,7 @@ export function itemSections(db: StudyDb, conv: ConversationRow, attempt: Attemp
     `Skill: "${itemEntry.title}" in ${ctx?.subjectName ?? itemEntry.subject ?? ""}. The item was on rung ${attempt.rung} of ${ctx?.rungCount ?? 0} of its ladder${attempt.phase === "mastered" ? " (a mastered skill, kept up)" : ""}.`,
     `How it went: ${how}. ${attempt.verdict ?? ""}${regrade === null ? "" : " (the learner contested this and the verdict was changed in their favour)"}`,
     `The insight the item is built to teach: ${item.spec.insight}`,
-    `Where it was done: ${c.workspace === "outside_site" ? "on an outside site, which checked the code itself" : c.workspace === "code_box" ? (isTestsRecord(attempt.tests) ? "in the app's code box, where the item's tests were run on the code in a sealed box (the results are below)" : "in the app's code box (the code was read, not run)") : c.workspace === "paper" ? "on paper, shown in photos or files, with words typed beside" : typedWhere(workOf(db, attempt.itemId))}.`,
+    `Where it was done: ${c.workspace === "outside_site" ? `on an outside site, which checked the ${answersWithCode(c) ? "code" : "answer"} itself` : c.workspace === "code_box" ? (isTestsRecord(attempt.tests) ? "in the app's code box, where the item's tests were run on the code in a sealed box (the results are below)" : "in the app's code box (the code was read, not run)") : c.workspace === "paper" ? "on paper, shown in photos or files, with words typed beside" : typedWhere(workOf(db, attempt.itemId))}.`,
     `The learner asked for ${attempt.hints !== null && Array.isArray(attempt.hints) ? attempt.hints.length : 0} hints${attempt.studied ? " and opened the skill's note" : ""}${attempt.minutes === null ? "" : `, and worked for about ${attempt.minutes} minutes`}.`,
     "",
     "THE PROBLEM",

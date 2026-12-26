@@ -83,7 +83,7 @@ export interface ReadInput {
   current: readonly { id: number; kind: TimetableKind; title: string; when: string }[];
 }
 
-const SYSTEM = `You read the timetable of one course out of the files a learner gave to a personal study app: a syllabus, a schedule, a list of exam dates. The app shows what you read as two lists the learner corrects: the topics their class teaches, in order, with the day or week of each; and the exams, each with its day and what it covers. The app offers each exam to the learner as a goal to prepare for.
+const SYSTEM = `You read the timetable of one course out of the files a learner gave to a personal study app: a syllabus, a schedule, a list of exam dates. The app shows what you read as two lists the learner corrects: the topics their class teaches, in order, with the day or week of each; and the exams, each with its day and what it covers. The app offers the learner a practice schedule for each exam.
 
 Read only what the files say:
 - Topics: one row for each class meeting, week or unit the files list with what it teaches, in the files' order, titled as the file titles it. Keep the file's own rows: do not split one into several, and do not merge several into one. A week with no teaching (a break, a holiday) is not a topic.

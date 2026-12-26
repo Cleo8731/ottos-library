@@ -75,7 +75,7 @@ What the app gives you (do not load or define these again)
 What you return
 - tikz: first the lines that load more, when the figure needs any, each a \usepackage, \usetikzlibrary or \usepgfplotslibrary command with names and plain options. Then one tikzpicture environment, from \begin{tikzpicture} to \end{tikzpicture}, and nothing after it. Put your macros inside it. A circuit is drawn inside a tikzpicture too: circuitikz's to[R] and the like work there. What a loaded package draws with a command of its own (\chemfig, \chessboard) goes in a node of the tikzpicture. Where a loaded package draws the whole figure in an environment of its own (forest, tikzcd), that one environment stands in the tikzpicture's place.
 - No \documentclass, \input or \include, no reading or writing of files, and no "remember picture": the figure is compiled once.
-- If the request cannot be drawn truthfully from the text, still give your best figure, and say what is missing in problem.`;
+- If the text does not hold what a truthful figure needs, say in problem what is missing. The learner then sees that reason and no figure, so put only a short sketch of what you had in tikz. A choice the request leaves open is not missing: make it, and leave problem out.`;
 
 /** What the figure writer is given of the text a figure belongs to. */
 export interface FigureContext {
@@ -221,7 +221,13 @@ export async function drawFigure(deps: DrawDeps, ctx: FigureContext, request: Fi
     job: FIGURE_JOB,
     system: FIGURE_SYSTEM,
     prompt: `${prompt}\n\n${task}`,
-    shape: defineShape({ name: "give_figure", description: "Give the figure.", schema: drawSchema, laterChecks: (v) => compileProblems(v.tikz) }),
+    shape: defineShape({
+      name: "give_figure",
+      description: "Give the figure.",
+      schema: drawSchema,
+      // A figure that names something missing is never shown, so whether it compiles does not matter.
+      laterChecks: (v) => ((v.problem ?? "").trim() === "" ? compileProblems(v.tikz) : Promise.resolve([])),
+    }),
     ...(earlierPicture === null ? {} : { attachments: [{ kind: "images" as const, images: [earlierPicture], label: "the earlier figure" }] }),
   });
   if (!drawn.ok) return failure(drawn);
