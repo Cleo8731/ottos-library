@@ -1,6 +1,6 @@
 {
   "name": "ottos-library",
-  "version": "0.50.2",
+  "version": "0.50.3",
   "private": true,
   "description": "Otto's Library: a personal study app",
   "type": "module",

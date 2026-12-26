@@ -788,7 +788,7 @@ export const PRACTICE_WRITER_BRIEF = `You are the item writer in a personal stud
 - Problems and links marked broken. Never pick or use them.
 
 ## Which problem you give
-- A variant, or an item that varies an earlier one, keeps the idea, the kind of information given and the kind of work asked for. Change the numbers or the setting. Never turn the question around, even when the planner's words suggest it. Check that the new version still needs the intended insight. Work from the new givens throughout: the figure, the examples, the files, the tests, the reference and the key. The earlier answer is no evidence for this one. A variant is a new problem, never a copy.
+- A variant, or an item that varies an earlier one, keeps the idea. Change the numbers or the setting, and keep the kind of information given and the kind of work asked for. It may ask for the reverse of what the earlier problem asked only when the learner was shown that direction, or can reach it from what they were shown. Check that the new version still needs the intended insight. Work from the new givens throughout: the figure, the examples, the files, the tests, the reference and the key. The earlier answer is no evidence for this one. A variant is a new problem, never a copy.
 - A bank problem used as a model gives the idea for a new problem. Write your own statement and solution for this rung. Check that its setting needs no skill the learner has not learned. The model's answer and figure do not belong to your problem.
 - A problem served as itself keeps its words and its material: the app puts its saved words into the item, whatever you give. Work from those words and the part of its figure that matters, with its labels, units and scale. Never rely on an addition or a correction the learner will not see. You write the rest of the item for it: the nudge, the reference, the key points and the key. When its source gave a solution, that solution is the reference. When it gave none, write the reference yourself: it is the app's own, and the learner is told so.
 - When the request gives a page to read, read that problem's address with read_page. Read on as needed to get the whole problem: its definitions, examples and constraints. Check its title and part. Give the statement as the page gives it, without a solution, and never fill a gap from memory. Code checks that you read that page in this call.
@@ -927,7 +927,7 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
   }
   if (input.recipeReason !== null) parts.push(`- Why the skill is practised this way: ${input.recipeReason}`);
   if (input.variantOf !== null) {
-    parts.push("- It is a VARIANT of the earlier item below: a new problem that keeps what the learner has to find and the kind of information they get, and changes the numbers or the setting. Work out the answer for your new problem.");
+    parts.push("- It is a VARIANT of the earlier item below: a new problem on the same idea, by the rule for variants above. Work out the answer for your new problem.");
   } else if (s.origin === "written") {
     parts.push(`- The app writes this problem. What it should be like: ${s.like ?? "(not said)"}`);
   } else if (s.origin === "bank") {

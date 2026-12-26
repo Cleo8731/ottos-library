@@ -111,7 +111,7 @@ Each item names where its problem comes from:
 - "written": the app writes the problem later. Say what it should be like: its setting, its size, what it asks. It may be modelled on a bank problem (give the key in modelledOn): a new problem with new numbers or a new setting, which is how the learner's own problems also serve the rungs after the plain one. It may instead vary an earlier item of this ladder (give its place as "rung.item", counting from 1).
 Each item also names the insight it needs: what the learner must notice or know.
 
-Keep the kind of information given and the kind of work asked for the same as in the skill. Never turn a question around to make a new one.
+Keep the kind of information given and the kind of work asked for the same as in the skill. A problem may ask for the reverse of what the skill does only when the skill itself runs both ways, as translating or naming does.
 For outside and written problems, give the other concepts the answer needs in alsoUses. For a mixed problem the app writes, the writer chooses other skills from those learned by then. Leave alsoUses empty there unless the problem as described cannot do without a particular concept.
 Follow the course's teaching order. Only a mixed rung may need a concept taught later than the entry. Put any part of the skill that needs a later concept on a mixed rung at the top, where it waits until the learner has learned that concept.
 
