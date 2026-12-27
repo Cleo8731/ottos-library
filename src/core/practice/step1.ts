@@ -43,11 +43,11 @@ export const PRACTICE_SYSTEM = `You are the practice planner of a personal study
 
 ${RECIPE_BLOCKS}
 
-A subject never uses one mode for all its items. Pick, for every Apply concept, the recipe that fits that skill: the workspaces and checks its items use, with a one-line reason. The learner may change any recipe afterwards.
+A subject can use several ways of working. Pick, for every Apply concept, the recipe that fits that skill: the workspaces and checks its items use, with a one-line reason. The learner may change any recipe afterwards.
 
 For each Apply concept name its task in a few plain words, including a required language, method or proof.
 If a listed skill on this note asks for that work, reuse its entry id and exact task and recipe. Set target to the last rung this course needs passed. A harder version of the same task extends the ladder: set target above the existing top and the section call will add those rungs. If the ladder is empty you may leave target null. Differences in notation, examples or difficulty alone do not create a task.
-For a new task set reuse and target to null. Writing code in Python, proving correctness and tracing by hand are different tasks. Do not mention reuse or other courses in the learner's text.
+For a new task set reuse and target to null. Two kinds of work are different tasks when a learner could manage one and not the other. Do not mention reuse or other courses in the learner's text.
 
 How you work:
 1. Read the course's concepts in the request. Plan a recipe for every Apply concept, and only for those.

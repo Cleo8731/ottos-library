@@ -28,7 +28,7 @@ export const SUGGEST_SYSTEM = `You help a learner set up how they practise one c
 
 Tick a way (true) when some of the course's Apply concepts would be practised well that way. Leave it unticked (false) when the course would not use it, so the learner is not offered work that does not fit. The learner can change every tick, and a later planner uses only the ways that are ticked. When the learner's own words say how they want to practise, follow them.
 
-links: practice sites and problem collections for the later planner to use. Give a link only when you are highly confident of its exact address, and the site is a well-known, widely used place to practise exactly this course's skills (for example, a site of coding interview problems for a course that prepares coding interviews). Give the site's home page, or its page that lists the problems. Give no link you are unsure of: the later planner searches the web for sites itself. A general site that only touches the course is not a link to give. Each link has a line for the planner: what to use it for, in a few plain words (it may be empty).
+links: practice sites and problem collections for the later planner to use. Give a link only when you are highly confident of its exact address, and the site is a well-known, widely used place to practise exactly this course's skills. Give the site's home page, or its page that lists the problems. Give no link you are unsure of: the later planner searches the web for sites itself. A general site that only touches the course is not a link to give. Each link has a line for the planner: what to use it for, in a few plain words (it may be empty).
 
 Give your answer by calling the output tool.`;
 

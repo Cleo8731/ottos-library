@@ -64,7 +64,8 @@ export function recipeProblems(recipe: Recipe, at: string, ctx: RecipeContext): 
   if (checks.has("tests") && !ws.has("code_box")) problems.push(`${at}: the check "tests" runs the user's code, so the recipe needs code_box.`);
   if (checks.has("outside_verdict") && !ws.has("outside_site")) problems.push(`${at}: the check "outside_verdict" needs the workspace outside_site.`);
   const keptVerdict = ctx.saved?.checks.includes("outside_verdict") && !ctx.saved.checks.includes("judge");
-  if (checks.has("outside_verdict") && !checks.has("judge") && !keptVerdict)
+  // Only in a course with code can a right verdict so often hide a wrong method; in any other the planner decides (recipe-blocks.ts; the user, 2026-12-26).
+  if (checks.has("outside_verdict") && !checks.has("judge") && !keptVerdict && a.languages.length > 0)
     problems.push(`${at}: include judge alongside outside_verdict so the learner's work is checked too.`);
   if (checks.has("ticks") && !ws.has("paper")) problems.push(`${at}: the check "ticks" is only for work nothing else can read, which is paper.`);
   if (recipe.microphone && (!a.microphone || !ws.has("text_box"))) problems.push(`${at}: the microphone needs the text_box workspace, and the learner must not have turned it off.`);
@@ -340,7 +341,7 @@ export const step2Schema = z.object({
         entry: z.string().describe("The key of one of the section's entries."),
         recipe: recipeSchema.nullable().describe("For an entry whose recipe is marked 'not set yet': the recipe you propose for it. For every other entry: null."),
         rungs: z
-          .array(z.object({ kind: z.enum(RUNG_KINDS).describe("plain: the skill shown plainly; varied: a new setting or new numbers; harder: more steps, an edge case, a tighter limit; disguised: the skill is not named; mixed: the skill together with other skills, unnamed."), items: z.array(itemSchema).min(1) }))
+          .array(z.object({ kind: z.enum(RUNG_KINDS).describe("plain: the skill shown plainly; varied: a new setting or new numbers; harder: more steps, a less usual case or, in a maths or programming course, an edge case or a tighter limit; disguised: the skill is not named; mixed: the skill together with other skills, unnamed."), items: z.array(itemSchema).min(1) }))
           .describe("The ladder, in order from the plainest rung to the hardest. You decide how many rungs, of which kinds, and how many items a rung holds."),
         start: z
           .object({

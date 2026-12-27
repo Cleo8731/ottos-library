@@ -100,7 +100,7 @@ export const SECTION_SYSTEM = `You are the practice planner of a personal study 
 A ladder is an entry's problems in order, rung by rung. The rungs go from plain to hard, and you decide how many rungs the entry needs, of which kinds, and how many items a rung holds:
 - plain: the skill shown plainly; the problem says what it is about.
 - varied: the same idea in a new setting or with new numbers.
-- harder: more steps, an edge case and, when the subject has such limits (code or numbers), a tighter time or space limit.
+- harder: more steps, or a less usual case. In a maths or programming course: more steps, an edge case and, when the subject has such limits, a tighter time or space limit.
 - disguised: the skill is not named and the problem does not look like the plain one.
 - mixed: the skill together with one or more other skills, unnamed in the problem.
 Rungs are levels of one skill. A skill needs only the rungs it really has; a small skill may have two, a large one six. Passing the top rung masters the skill.

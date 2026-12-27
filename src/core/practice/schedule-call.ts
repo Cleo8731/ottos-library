@@ -139,7 +139,7 @@ export const SCHEDULE_SYSTEM = `You plan how one learner practises for one thing
 You decide two things, and the app does the rest:
 1. The order to practise the entries in. Put first what the test needs most and what later entries build on. Put a capstone after the skills it needs. A note has one lesson, taken before the first skill that needs it. If several entries name the same lesson, allow for the deepest treatment asked for and give the same lesson estimate on each entry.
 2. For each entry, the last rung to pass at each of three levels of preparation, which the learner chooses between:
-   - Good: ready for the usual questions. The core skills to a solid middle rung; capstones usually left out.
+   - Good: ready for the usual questions. The core skills to a solid middle rung, and a capstone only when the test is mostly that kind of work.
    - Strong: well prepared. Most skills near or at their top rung, and the capstones the test most likely asks for.
    - Amazing: as prepared as can be. Every skill the test covers mastered and the capstones done, where the ladders allow it.
    The rungs must not go down as the level rises. Give every skill a target rung at every level. Only a capstone can have 0 at a level. The app counts only the rungs still to pass.

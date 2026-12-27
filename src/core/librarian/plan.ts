@@ -153,7 +153,7 @@ export const studiedBeforeField = prose
   .nullable()
   .optional()
   .describe(
-    'Give this for every section. Whether the learner has studied this section before, judged from their own words (what they want from this course, and what they say about themselves): one sentence to them, as "you", saying why you think so ("You say the final tests only Part 4, so you studied Parts 1 to 3 for the earlier exams."), or null when nothing they said shows it.',
+    'Give this for every section. Whether the learner has studied this section before, judged from their own words (what they want from this course, and what they say about themselves): one sentence to them, as "you", saying why you think so ("You say you use this at work every week."), or null when nothing they said shows it.',
   );
 
 /**
@@ -179,7 +179,7 @@ const additionSchema = conceptSchema.omit({ existingNote: true, needs: true, spl
   passages: conceptSchema.shape.passages.optional().describe("Only for an idea that a gap file teaches: where it does. Left out for an idea that none of the learner's files teach."),
   reason: prose
     .min(10)
-    .describe('One sentence to the user, in plain words, saying why their course needs it ("Your pages use the quadratic formula in every example but never explain it.") or what it would add ("Your textbook proves why this always ends, which your lectures leave out."). Address them as "you"; never write "the learner".'),
+    .describe('One sentence to the user, in plain words, saying why their course needs it ("Your pages use the quadratic formula in every example but never explain it.") or what it would add ("Your textbook explains why this happens, which your lectures leave out."). Address them as "you"; never write "the learner".'),
   section: z.string().nullable().optional().describe("The section it joins if they take it: the title of one of this plan's sections, or of a section the course has, in the same words. Null when it fits none."),
 });
 
@@ -197,7 +197,7 @@ export const improvesField = z
       passages: z.array(passageSchema("The id of a gap file, for example yours-02.")).min(1).describe("Where the gap file has it."),
       adds: prose
         .min(10)
-        .describe('One sentence to the learner, in plain words: what the passage has that the note does not ("It proves why the loop always ends, which your note only states."). Address them as "you"; never write "the learner" or "the user".'),
+        .describe('One sentence to the learner, in plain words: what the passage has that the note does not ("It explains why the rule has this exception, which your note only states."). Address them as "you"; never write "the learner" or "the user".'),
     }),
   )
   .optional()

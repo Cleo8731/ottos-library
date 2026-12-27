@@ -220,10 +220,10 @@ test("an imported subject is planned from its pages alone, its plan lists additi
     for (const planner of [imported, f.model.seen.find((s) => s.prompt.includes("subject code cd"))]) {
       const rules = String(planner?.options.systemPrompt);
       assert.ok(rules.includes(MOVES_RULES));
-      assert.match(rules, /breadth-first search and BFS.*stable marriage and stable matching.*merge sort and mergesort/);
-      assert.match(rules, /two meanings.*distinct titles.*heap memory and a binary heap/);
-      assert.match(rules, /passages from each source.*proof, variant or analysis.*indexing from 0 or 1.*conventions/);
-      assert.match(rules, /Running an algorithm and proving it correct are two concepts, whatever the depth of each/);
+      assert.match(rules, /Two names for one idea belong in the terms of one concept/);
+      assert.match(rules, /two meanings.*distinct titles and main terms/);
+      assert.match(rules, /passages from each source.*proof, variant or analysis.*different notation and examples.*conventions/);
+      assert.match(rules, /Carrying out a method and explaining why it works are two concepts, whatever the depth of each/);
       assert.match(rules, /Move A.*only if it holds everything.*requirements in needs/);
       assert.match(rules, /Move B.*implementation in a particular language.*prerequisites/);
     }

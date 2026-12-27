@@ -34,7 +34,7 @@ const LESSON_DEPTH: Record<Depth, string> = {
   Reference: "The user only needs to know where to look it up: ask them to say what it is or tell it from a look-alike.",
   Recognize: "The user should say what it is and tell it from look-alikes: ask them to identify it or tell it from a look-alike.",
   Understand: "The user should explain how and why: ask them to explain why, compare, classify or predict in a new case, with the reasoning the lesson gave.",
-  Apply: "The user should use it on unseen problems: ask them to carry out what the lesson showed on a new case (compute, set a problem up, or find the first wrong step).",
+  Apply: "The user should use it on unseen problems: ask them to carry out what the lesson showed on a new case (in maths, science or programming: compute, set a problem up, or find the first wrong step).",
 };
 
 /** The course the lesson is written for: its name, the depth and why, and why the idea matters there (SN-3). */

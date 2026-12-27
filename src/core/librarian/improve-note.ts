@@ -141,7 +141,7 @@ const additionToNoteSchema = z.object({
     )
     .describe("What you add, in the order of the note. Empty when the note already says it."),
   claims: z.array(writtenNoteSchema.shape.claims.element).describe("One entry for each new anchor: its id and what it rests on. The note's own claims are not listed again."),
-  said: prose.min(10).describe('One sentence to the learner, as "you" where you speak to them: what the note has now that it did not have ("It now shows why the loop always ends."), or, when you add nothing, why.'),
+  said: prose.min(10).describe('One sentence to the learner, as "you" where you speak to them: what the note has now that it did not have ("It now explains why the rule has this exception."), or, when you add nothing, why.'),
 });
 
 export type AdditionToNote = z.infer<typeof additionToNoteSchema>;

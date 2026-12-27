@@ -578,21 +578,23 @@ const ladder = (...rungs: Item[][]) => ({ entries: [{ entry: "binary-search", re
 
 const onSite = { origin: "outside", name: "A search", url: `${LEETCODE}/search`, like: null, workspace: "outside_site", checks: ["outside_verdict", "judge"] };
 
-test("a new recipe pairs a site's verdict with judge, and an item on that site uses both checks", () => {
+test("in a course with code a new recipe pairs a site's verdict with judge, and an item on that site uses both checks", () => {
+  const withCode: Allowed = { ...ALLOWED, codeBox: true, languages: ["python"] };
   const single = recipe({ workspaces: ["outside_site"], checks: ["outside_verdict"], sources: [LEETCODE] }) as unknown as Recipe;
   const first = answerOf();
   first.recipes[0]!.recipe = single;
-  assert.match(step1Problems(first, ctx1()).join(" "), /include judge alongside outside_verdict/);
+  assert.match(step1Problems(first, ctx1({ allowed: withCode })).join(" "), /include judge alongside outside_verdict/);
+  assert.deepEqual(step1Problems(first, ctx1()), [], "in any other course the site's verdict may stand alone");
   const edits = { recipes: { "binary-search": single }, unticked: [], capstonesDropped: [] };
   assert.deepEqual(carriedEdits(edits, answerOf(), ALLOWED), edits);
   const option = { entry: 1, task: "Binary search", recipe: single, holders: ["cd"], current: true, phase: "new" as const, rung: 1, ladder: [] };
   first.recipes[0]!.reuse = option.entry;
-  assert.deepEqual(step1Problems(first, ctx1({ others: new Map([["binary-search", [option]]]) })), []);
+  assert.deepEqual(step1Problems(first, ctx1({ allowed: withCode, others: new Map([["binary-search", [option]]]) })), []);
   const paired = { ...option, recipe: answerOf().recipes[0]!.recipe };
-  assert.match(step1Problems(first, ctx1({ others: new Map([["binary-search", [paired]]]) })).join(" "), /include judge/);
+  assert.match(step1Problems(first, ctx1({ allowed: withCode, others: new Map([["binary-search", [paired]]]) })).join(" "), /include judge/);
   const proposed = ladder([item({ ...onSite, checks: ["outside_verdict"] })]);
   proposed.entries[0]!.recipe = single;
-  assert.match(step2Problems(proposed, ctx2({ entries: [{ key: "binary-search", recipe: null }] })).join(" "), /include judge alongside outside_verdict/);
+  assert.match(step2Problems(proposed, ctx2({ allowed: withCode, entries: [{ key: "binary-search", recipe: null }] })).join(" "), /include judge alongside outside_verdict/);
   for (const check of ["outside_verdict", "judge"]) {
     assert.match(step2Problems(ladder([item({ ...onSite, checks: [check] })]), ctx2()).join(" "), /use both outside_verdict and judge/);
   }
