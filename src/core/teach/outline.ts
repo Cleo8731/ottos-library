@@ -55,6 +55,8 @@ export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): Le
   const noteById = new Map(allNotes.map((n) => [n.id, n] as const));
   const all = conceptPlaces(db);
   const planned = new Set(all.map((c) => c.noteId));
+  // A note several courses hold is written by one of them; the others' rows call it "existing" from the start.
+  const writing = new Map(all.filter((c) => c.status === "writing" || c.status === "failed").map((c) => [c.noteId, c.status as "writing" | "failed"] as const));
   const subjects = db.prepare("SELECT code, name FROM subjects ORDER BY position").all() as { code: string; name: string }[];
 
   // A lesson that goes deeper is listed in the courses that need the depth it teaches; a course its finished lesson served already
@@ -66,6 +68,7 @@ export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): Le
     const entry = shared === undefined || shared.noteToWrite !== undefined || (shared.deeper !== null && !deeperHere)
       ? undefined : inCourse(shared, course.code, course.name);
     const done = deeperHere ? undefined : finished(id, depth);
+    const available = done !== undefined || entry !== undefined || starts.has(id);
     return {
       id,
       title: noteById.get(id)?.title ?? planTitle,
@@ -74,6 +77,7 @@ export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): Le
       entry: done !== undefined ? null : (entry ?? null),
       startedBy: done !== undefined || deeperHere ? null : how === "class" && shared?.startedBy === "early" ? "early" : how,
       started: starts.has(id),
+      noteState: available ? null : (writing.get(id) ?? (noteById.has(id) ? "unchecked" : "waiting")),
     };
   };
   // A chapter's next lesson is the one under way; else its first concept not started yet, or its first that this course needs taken deeper.

@@ -79,7 +79,7 @@ test("the new concepts page fits the plan beneath its title and uses the page me
   const { CoursePage } = await r.load<{ CoursePage: ComponentType<Record<string, unknown>> }>("src/renderer/courses/CoursePage.tsx");
   const draw = (stage: "ready" | "nothing") => r.html(createElement(CoursePage, {
     course: { code: "ab", name: "Botany", stage: "done", more: { ...plan(), stage, pages: [], text: "Add water transport" } },
-    what: "more", tools: null, docker: null, practice: null, onDone: () => undefined,
+    what: "more", tools: null, docker: null, practice: null, onLeave: () => undefined,
   }));
   assert.match(draw("ready"), /course-page plan-page".*<\/h1><div class="plan"><div class="tabs-box">/);
   assert.match(draw("nothing"), /class="page-message".*already covers the concepts you requested.*Got it/);
@@ -89,7 +89,7 @@ test("a course's page keeps the name of what it is while its plan waits, runs, f
   const { CoursePage } = await r.load<{ CoursePage: ComponentType<Record<string, unknown>> }>("src/renderer/courses/CoursePage.tsx");
   const draw = (what: string, course: Record<string, unknown>) => r.html(createElement(CoursePage, {
     course: { code: "ab", name: "Botany", mode: "taught", note: null, more: null, ...course },
-    what, tools: null, docker: null, practice: null, onDone: () => undefined,
+    what, tools: null, docker: null, practice: null, onLeave: () => undefined,
   }));
   const title = /<h1>New course plan: <span class="title-of">Botany<\/span><\/h1>/;
   const waits = draw("plan", { stage: "queued" });

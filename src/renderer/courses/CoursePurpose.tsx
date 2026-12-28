@@ -7,6 +7,7 @@ import { useRef, useState, type ReactElement } from "react";
 import type { SubjectCourse } from "../../shared/courses.ts";
 import { FloatTip } from "../HoverNote.tsx";
 import { forgetLasting, useLasting } from "../lasting.ts";
+import { sayStarted } from "../started.ts";
 import { SettingsWindow } from "../SettingsWindow.tsx";
 import { CourseWants, WANTS_ABOUT } from "../subjects/CourseWants.tsx";
 import { WorkButton, WorkError } from "../WorkButton.tsx";
@@ -61,8 +62,7 @@ export function CoursePurposeView({ course, again, blocked = null, words, busy =
   );
 }
 
-/** `onAgain`: the plan or the depths are being gone over again, so the page that shows it opens. */
-export function CoursePurpose({ course, onClose, onAgain }: { course: SubjectCourse; onClose: () => void; onAgain: (page: "plan" | "depths") => void }): ReactElement {
+export function CoursePurpose({ course, onClose }: { course: SubjectCourse; onClose: () => void }): ReactElement {
   const kept = `course/${course.code}/purpose`;
   const [words, setWords] = useLasting(kept, course.purpose);
   const [busy, setBusy] = useState(false);
@@ -84,7 +84,7 @@ export function CoursePurpose({ course, onClose, onAgain }: { course: SubjectCou
     if (!result.ok) return setProblem(result.reason);
     forgetLasting(kept);
     onClose();
-    if (goOver && again !== null) onAgain(again);
+    if (goOver && again !== null) sayStarted(course.name, again === "plan" ? "refine" : "depths");
   }
   return (
     <CoursePurposeView

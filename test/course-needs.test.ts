@@ -66,9 +66,8 @@ test("what a course's files wait for is a banner each, and every one opens the c
   const files = (over: Partial<MaterialNeeds>): SubjectCourse => course({ stage: "done", queue: queue(8, 0), materials: { ...NO_MATERIAL_NEEDS, ...over } });
   const said = (c: SubjectCourse): [string, string, string][] => courseNeeds(c, null, null).map((n) => [n.text, n.kind, n.page]);
   assert.deepEqual(said(files({})), []);
-  assert.deepEqual(said(files({ copies: 1, solutions: 2 })), [
+  assert.deepEqual(said(files({ copies: 1 })), [
     ["Please confirm a changed file", "yes", "materials"],
-    ["Please confirm the problems of 2 solutions", "yes", "materials"],
   ]);
   assert.deepEqual(said(files({ failedFiles: 1, failedReads: 2 })), [
     ["1 file you gave could not be read", "trouble", "materials"],
@@ -103,11 +102,11 @@ test("files wait for the user's look before a plan is made from them, and only o
 
 test("banners on the same page have separate destinations and only retryable failures get an action", () => {
   const c = course({
-    materials: { ...NO_MATERIAL_NEEDS, copies: 2, solutions: 2, failedFiles: 2, failedReads: 3, sortProblem: "Stopped" },
+    materials: { ...NO_MATERIAL_NEEDS, copies: 2, failedFiles: 2, failedReads: 3, sortProblem: "Stopped" },
     timetable: { ...NO_TIMETABLE_NEEDS, exams: 1, dates: 1, failure: "Stopped" },
   });
   const needs = courseNeeds(c, tools({ stage: "failed" }), practice("failed"));
-  assert.deepEqual(needs.map((n) => n.target), ["copy", "solution", "exam", "date", "tools", "timetable-failure", "sort", "intake", "read", "practice"]);
+  assert.deepEqual(needs.map((n) => n.target), ["copy", "exam", "date", "tools", "timetable-failure", "sort", "intake", "read", "practice"]);
   assert.deepEqual(needs.flatMap((n) => n.retry?.action ?? []), ["tools", "timetable", "sort", "read", "practice"]);
   c.materials.retryableFiles = 1;
   assert.equal(courseNeeds(c, null, null).find((n) => n.target === "intake")?.retry?.count, 1);
@@ -217,6 +216,59 @@ test("a course's page lists each thing that waits, with one line of detail and t
     ["Look for checking tools", "Set up Practice"],
   );
   assert.deepEqual(courseNeeds(course({ stage: "planning" }), null, null), []);
+});
+
+test("an ask is gone as soon as its answer is being worked on, and comes back as what went wrong", () => {
+  const refine = (stage: string, note: string | null = null) => ({ stage, note }) as SubjectCourse["refine"];
+  const said = (c: SubjectCourse, p: SubjectPracticeView | null = null): [string, string][] => courseNeeds(c, null, p).map((n) => [n.text, n.kind]);
+  // The yes to a plan first compares it with the Library, which can take half an hour; a refine of the plan can take longer.
+  for (const stage of ["confirming", "refining"]) {
+    const plan = course({ stage: "ready", refine: refine(stage) });
+    assert.deepEqual([said(plan), attention(plan, null, null), waiting(plan, null, null)], [[], null, null]);
+    const added = course({ stage: "done", queue: queue(8, 0), more: { ...more("ready"), refine: refine(stage) } });
+    assert.deepEqual([said(added), attention(added, null, null)], [[], null]);
+  }
+  assert.deepEqual(said(course({ stage: "ready", refine: refine("confirmation_failed", "Stopped") })), [["Course could not be started", "trouble"]]);
+  assert.deepEqual(said(course({ stage: "done", queue: queue(8, 0), more: { ...more("ready"), refine: refine("confirmation_failed") } })), [["New concepts could not be added", "trouble"]]);
+  const done = course({ stage: "done", queue: queue(8, 0) });
+  assert.deepEqual(said(done, { ...practice("ready"), refining: true }), []);
+  assert.deepEqual(said(done, { ...practice("ready"), refining: false, note: "Stopped" }), [["Please confirm the Practice plan", "yes"], ["Practice plan could not be refined", "trouble"]]);
+});
+
+test("a course says each kind of work that runs on it, and work that only waits does not turn", async () => {
+  const { courseWork } = await r.load<{ courseWork: (c: SubjectCourse, t: SubjectToolsView | null, p: SubjectPracticeView | null, paused: boolean) => { text: string; turns: boolean }[] }>("src/renderer/courses/course-work.ts");
+  const refine = (stage: string, note: string | null = null) => ({ stage, note }) as SubjectCourse["refine"];
+  const said = (c: Partial<SubjectCourse>, t: SubjectToolsView | null = null, p: SubjectPracticeView | null = null, paused = false): string[] =>
+    courseWork(course(c), t, p, paused).map((line) => `${line.turns ? "turns" : "waits"}: ${line.text}`);
+  assert.deepEqual(said({ stage: "done" }), []);
+  assert.deepEqual(said({ stage: "ready" }), []);
+  assert.match(said({ stage: "planning" })[0]!, /^turns: The app is planning this course\./);
+  assert.match(said({ stage: "planning" }, null, null, true)[0]!, /^waits/, "nothing turns while the app's work is paused");
+  assert.match(said({ stage: "ready", refine: refine("confirming") })[0]!, /^turns: The app is starting this course\./);
+  assert.deepEqual(said({ stage: "ready", refine: refine("confirming", "Your usage is up.") }), ["waits: Your usage is up."]);
+  assert.deepEqual(said({ stage: "ready", refine: refine("refining") }), ["turns: The app is refining the course plan."]);
+  assert.match(said({ stage: "done", more: { ...more("ready"), refine: refine("confirming") } })[0]!, /^turns: The app is adding the new concepts\./);
+  assert.deepEqual(said({ stage: "done", more: more("planning") }), ["turns: The app is planning new concepts for this course."]);
+  assert.deepEqual(said({ stage: "ready", more: more("planning") }), [], "pages added before the yes only wait, and the ask says so");
+  assert.deepEqual(said({ stage: "done", depths: { stage: "running" } as DepthReviewView }), ["turns: The app is going over how deep each concept goes."]);
+  assert.deepEqual(said({ stage: "done" }, tools({ stage: "finding" })), ["turns: The app is looking for checking tools."]);
+  assert.deepEqual(said({ stage: "done" }, tools({ requests: [{ adding: true }] as never })), ["turns: The app is downloading checking tools."]);
+  for (const stage of ["waiting", "planning"] as const) assert.deepEqual(said({ stage: "done" }, null, practice(stage)), ["turns: The app is planning Practice for this course."]);
+  assert.deepEqual(said({ stage: "done" }, null, { ...practice("ready"), refining: true }), ["turns: The app is refining the Practice plan."]);
+  assert.deepEqual(said({ stage: "done" }, null, { ...practice("approved"), sections: [{ status: "planning" }] as never }), ["turns: The app is planning Practice ladders."]);
+});
+
+test("a notice says what started and for which course, and one kind of work for one course is said once", async () => {
+  const { say, CornerNotices } = await r.load<{ say: (n: object) => void; CornerNotices: ComponentType }>("src/renderer/notices.tsx");
+  const { sayStarted } = await r.load<{ sayStarted: (name: string, what: string) => void }>("src/renderer/started.ts");
+  sayStarted("Coding", "plan");
+  sayStarted("Coding", "plan");
+  sayStarted("Maps", "practice");
+  say({ key: "drop", text: "The files could not be added.", problem: true });
+  const html = r.html(createElement(CornerNotices));
+  assert.equal(html.match(/Coding: <\/b>Course planning has started/g)?.length, 1);
+  assert.match(html, /Maps: <\/b>Practice planning has started/);
+  assert.match(html, /is-problem" role="alert"><p>The files could not be added\./);
 });
 
 test("new depths wait for the user's yes, a failed look at them can be tried again, and one that changes nothing asks for nothing", () => {

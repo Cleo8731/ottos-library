@@ -11,6 +11,7 @@ import { pointAt } from "../banner-target.ts";
 import { FloatTip } from "../HoverNote.tsx";
 import { openView } from "../nav.ts";
 import { Terminal } from "../Terminal.tsx";
+import { useStart } from "../started.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { CourseFromSettings } from "./course-links.ts";
 import { FailedBox } from "./FailedBox.tsx";
@@ -64,8 +65,8 @@ function DockerNotice({ docker }: { docker: DockerStatus | null }) {
 
 /** A button that sends the tool finder out, with its failure under it. */
 function FindButton({ subject, className, children }: { subject: string; className: string; children: string }) {
-  const work = useWork(`find-tools/${subject}`);
-  const find = (): void => void work.run(() => window.otto.findTools(subject));
+  const work = useStart(`find-tools/${subject}`);
+  const find = (): void => void work.start("tools", () => window.otto.findTools(subject));
   return (
     <>
       <WorkButton className={className} working={work.working} workingLabel="Looking for tools…" failed={work.error !== null} doneLabel="Started" onClick={find}>

@@ -1,8 +1,9 @@
 // One page of one course, across the whole Library with the way back: the course's own files before they are planned from, the course's plan for the user's yes (or the plan that
 // stopped, with Plan again), the new concepts that wait for a yes, its checking tools, its Practice plan, Refine the plan, its
 // Materials, or its Timetable. A course's row in the Library and Home's banner open the page that answers what waits. A page whose thing is done (the yes was
-// said, the new pages were dismissed) has nothing left to show and gives the page back to the Library.
-import { useEffect, type ReactNode } from "react";
+// said, the new pages were dismissed) has nothing left to show, and the user is back on the page they came from, as they are after a press
+// that starts long work (started.ts).
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { DockerStatus } from "../../shared/checking.ts";
 import type { MoreCourse, SubjectCourse } from "../../shared/courses.ts";
 import type { SubjectToolsView } from "../../shared/finder.ts";
@@ -12,7 +13,8 @@ import { MaterialsPage, type FilesLook } from "../materials/MaterialsPage.tsx";
 import { PageMessage } from "../PageMessage.tsx";
 import { PracticeCard } from "../practice/PracticeCard.tsx";
 import { TimetablePage } from "../timetable/TimetablePage.tsx";
-import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
+import { LeavingPage, useStart } from "../started.ts";
+import { WorkButton, WorkError } from "../WorkButton.tsx";
 import { WRITING_STAGES, type CoursePageKind } from "./course-needs.ts";
 import { DepthsPage } from "./DepthsPage.tsx";
 import { FailedBox } from "./FailedBox.tsx";
@@ -29,8 +31,8 @@ interface Props {
   practice: SubjectPracticeView | null;
   /** Opens another page of this course. */
   onPage?: ((what: CoursePageKind) => void) | undefined;
-  /** The page has nothing left to show: the Library shows its two sides again, with this course's row open. */
-  onDone: () => void;
+  /** The page has nothing left to show, or a press on it started what the user came for: the page before it is shown again. */
+  onLeave: () => void;
 }
 
 /** Whether a page of a course has something to show now. */
@@ -47,12 +49,22 @@ function hasContent(course: SubjectCourse, what: CoursePageKind, tools: SubjectT
   return writing;
 }
 
-export function CoursePage({ course, what, tools, docker, practice, onPage, onDone }: Props) {
+export function CoursePage({ course, what, tools, docker, practice, onPage, onLeave }: Props) {
   const root = useDestination<HTMLElement>(`${what}/${course.code}`);
   const shows = hasContent(course, what, tools, practice);
+  // The page is left once: its button and its content's end may both ask for it, and a second leave would go one page too far.
+  const left = useRef(false);
+  const leaves = useRef(onLeave);
+  leaves.current = onLeave;
+  const leave = useCallback((): void => {
+    if (left.current) return;
+    left.current = true;
+    leaves.current();
+  }, []);
+  const page = useMemo(() => ({ name: course.name, leave }), [course.name, leave]);
   useEffect(() => {
-    if (!shows) onDone();
-  }, [shows, onDone]);
+    if (!shows) leave();
+  }, [shows, leave]);
   if (!shows) return null;
   const kind = pageKind(course, what, practice);
   const title = (
@@ -61,18 +73,20 @@ export function CoursePage({ course, what, tools, docker, practice, onPage, onDo
     </h1>
   );
   return (
-    <article ref={what === "materials" || what === "timetable" ? undefined : root} className={`lib-page-column course-page${keepsTabsInView(course, what, practice) ? " plan-page" : ""}${isWide(course, what) ? " materials-page" : ""}`} data-drop-course={course.code}>
-      {/* The timetable puts its own controls in the title's row. */}
-      {what !== "timetable" && title}
-      {what === "plan" && <PlanPage course={course} />}
-      {what === "more" && course.more !== null && <MorePages course={course} more={course.more} />}
-      {what === "depths" && course.depths !== null && <DepthsPage course={course} depths={course.depths} />}
-      {what === "tools" && tools !== null && <ToolsCard tools={tools} docker={docker} page />}
-      {what === "practice" && practice !== null && <PracticeCard practice={practice} />}
-      {what === "refine" && <RefineArea subject={course.code} part="course" refine={course.refine} page />}
-      {what === "materials" && <MaterialsPage subject={course.code} look={lookOf(course, onPage)} />}
-      {what === "timetable" && <TimetablePage subject={course.code} title={title} />}
-    </article>
+    <LeavingPage value={page}>
+      <article ref={what === "materials" || what === "timetable" ? undefined : root} className={`lib-page-column course-page${keepsTabsInView(course, what, practice) ? " plan-page" : ""}${isWide(course, what) ? " materials-page" : ""}`} data-drop-course={course.code}>
+        {/* The timetable puts its own controls in the title's row. */}
+        {what !== "timetable" && title}
+        {what === "plan" && <PlanPage course={course} />}
+        {what === "more" && course.more !== null && <MorePages course={course} more={course.more} />}
+        {what === "depths" && course.depths !== null && <DepthsPage course={course} depths={course.depths} />}
+        {what === "tools" && tools !== null && <ToolsCard tools={tools} docker={docker} page />}
+        {what === "practice" && practice !== null && <PracticeCard practice={practice} />}
+        {what === "refine" && <RefineArea subject={course.code} part="course" refine={course.refine} page />}
+        {what === "materials" && <MaterialsPage subject={course.code} look={lookOf(course, onPage)} />}
+        {what === "timetable" && <TimetablePage subject={course.code} title={title} />}
+      </article>
+    </LeavingPage>
   );
 }
 
@@ -135,7 +149,7 @@ function Working({ children }: { children: ReactNode }) {
 
 /** The course's plan before its yes: being made, ready for the yes, or stopped. */
 function PlanPage({ course }: { course: SubjectCourse }) {
-  const planAgain = useWork(`plan-again/${course.code}`);
+  const planAgain = useStart(`plan-again/${course.code}`);
   if (course.stage === "files") return <FilesStep subject={course.code} fromFiles={course.mode === "course"} />;
   if (course.stage === "ready") {
     return (
@@ -149,7 +163,7 @@ function PlanPage({ course }: { course: SubjectCourse }) {
     return (
       <>
         <FailedBox target="plan-failure" title="Planning stopped" reason={course.note}>
-          <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} onClick={() => void planAgain.run(() => window.otto.planAgain(course.code))}>
+          <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} onClick={() => void planAgain.start("plan", () => window.otto.planAgain(course.code))}>
             Plan again
           </WorkButton>
         </FailedBox>
@@ -179,7 +193,7 @@ function PlanPage({ course }: { course: SubjectCourse }) {
  * On a page of its own the page's title names it. Under the course's plan (`underPlan`) it has a heading.
  */
 function MorePages({ course, more, underPlan = false }: { course: SubjectCourse; more: MoreCourse; underPlan?: boolean }) {
-  const planAgain = useWork(`plan-more-again/${course.code}`);
+  const planAgain = useStart(`plan-more-again/${course.code}`);
   // A few pages are named. More than that would be a paragraph of names, and the course's Materials lists them all.
   const pages = more.pages.length === 0 ? "your new pages" : more.pages.length > 3 ? `your ${more.pages.length} new pages` : joinNames(more.pages.map((p) => `"${p}"`));
   if (more.stage === "files" && !underPlan) return <FilesStep subject={course.code} part="more" only={more.files} fromFiles />;
@@ -222,7 +236,7 @@ function MorePages({ course, more, underPlan = false }: { course: SubjectCourse;
       {more.stage === "failed" ? (
         <>
           <FailedBox target="plan-failure" title={refined ? "New concepts could not be planned" : `${pages.charAt(0).toUpperCase()}${pages.slice(1)} could not be planned`} reason={more.note}>
-            <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} onClick={() => void planAgain.run(() => window.otto.planAgain(course.code, "more"))}>
+            <WorkButton className="quiet" working={planAgain.working} workingLabel="Planning again…" tick={false} onClick={() => void planAgain.start("more", () => window.otto.planAgain(course.code, "more"))}>
               Plan again
             </WorkButton>
             <button type="button" className="quiet" disabled={planAgain.working} onClick={() => void window.otto.dismissMore(course.code)}>

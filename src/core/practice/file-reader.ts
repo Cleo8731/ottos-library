@@ -10,7 +10,8 @@
 // Solutions and their problems may come in two files, in either order. A file of solutions read after its problems gives the
 // solutions of problems already in the bank. One read before its problems (an answer key given before its exam) gives solutions
 // with no problem yet: the caller keeps them, the request for each later file lists them, and the call that reads their problems
-// says which problem each answers. A match the model is not sure of is not made: the user is asked.
+// says which problem each answers. A match the model is not sure of is not made here: a second step sees both in full and decides
+// (solution-check.ts).
 import * as z from "zod/v4";
 import { runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import { defineShape, prose } from "../calls/output-shape.ts";
@@ -48,7 +49,7 @@ export const fileReadSchema = z.object({
       z.object({
         problem: z.string().describe("The key of a problem that is already in the bank and has no solution yet."),
         solution: prose.min(1).describe("Its solution, copied exactly as this file words it."),
-        sure: z.boolean().optional().describe("False when the solution only may answer that problem: its number fits but its content does not clearly, or the other way round. The learner is then asked. True, or left out, when it clearly answers it."),
+        sure: z.boolean().optional().describe("False when the solution only may answer that problem: its number fits but its content does not clearly, or the other way round. The two are then compared in full. True, or left out, when it clearly answers it."),
       }),
     )
     .describe("For a file of solutions: the solution of each earlier problem it answers. Empty otherwise."),
@@ -67,7 +68,7 @@ export const fileReadSchema = z.object({
       z.object({
         kept: z.number().int().describe("The number of a kept solution, as the request lists it."),
         problem: z.string().describe("The key of the problem of this file that it answers."),
-        sure: z.boolean().describe("True when the kept solution clearly answers this problem: its number and its content both fit. False when it only may; the learner is then asked."),
+        sure: z.boolean().describe("True when the kept solution clearly answers this problem: its number and its content both fit. False when it only may; the two are then compared in full."),
       }),
     )
     .optional()
@@ -275,7 +276,7 @@ What you do:
 1. List every problem the file holds, in the order the file has them. Keep consecutive parts together. When answers separate the parts, give each part as its own problem. Skip instructions, examples that are already solved in the text, and anything that is not a problem to work. There is no limit on how many problems a file gives.
 2. Give each problem's statement exactly as the file words it: every word, number and symbol, copied and never reworded, shortened, corrected or translated. Include every bullet and option, even when a list mark is missing or odd. Code checks that each statement is in the file word for word, and refuses the answer when one is not. A figure that the text gives only as words in square brackets stays as the file has it.
 3. Give a problem's solution only when the file holds one for it (an answer at the back, a worked solution, a marking scheme), copied exactly as the file words it. When the file has none, give null. Never write a solution yourself: the app writes its own reference later and marks it as its own.
-4. A file that holds only solutions gives no new problems. Where a solution answers a problem that is already in the bank, list it by that problem's key under "solutions"; do the same for a solution you find in this file for a problem that is already in the bank. Say sure: false when the solution only may answer that problem, and the learner is asked. Where a solution answers a problem that is neither in this file nor in the bank (an answer key given before its exam), list it under "keptSolutions": the app keeps it until the problem comes.
+4. A file that holds only solutions gives no new problems. Where a solution answers a problem that is already in the bank, list it by that problem's key under "solutions"; do the same for a solution you find in this file for a problem that is already in the bank. Say sure: false when the solution only may answer that problem: you see the earlier problems by their summaries only, and the app then compares the two in full. Where a solution answers a problem that is neither in this file nor in the bank (an answer key given before its exam), list it under "keptSolutions": the app keeps it until the problem comes.
 5. The request may list solutions kept from earlier files. For each kept solution that answers a problem of this file, say so under "keptMatches", with sure: true only when its number and its content both fit the problem. Leave out a kept solution that answers nothing here.
 6. ${PROBLEM_IDEAS} Give each problem's difficulty from 1 to 5 and say whether it needs a figure the text does not give in full. For a PDF give the page that shows the figure.
 7. Write the file's summary and each problem's title and one-line summary in plain everyday words.

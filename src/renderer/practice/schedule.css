@@ -403,6 +403,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The mark of a schedule that is being planned again, before its date. */
+.sched-card-date svg {
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+
 /* The narrowest (the smallest window at the size Large): the card's own margins and gaps give way, so a goal's name keeps its room, and
    the first card's dots stand under its words, clear of the lower of its two buttons. */
 @container (max-width: 330px) {

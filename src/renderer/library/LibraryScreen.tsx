@@ -20,7 +20,7 @@ import { ReadingCourse, sourceCourse } from "../evidence/source-facts.ts";
 import { setFolds } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { PageTitle } from "../ModeMark.tsx";
-import { stepInPlace, usePlace } from "../nav.ts";
+import { leavePlace, placeIsOver, stepInPlace, usePlace } from "../nav.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { loadPractice } from "../practice/usePractice.ts";
 import { FiguresBanner } from "./FiguresBanner.tsx";
@@ -228,12 +228,29 @@ export function LibraryScreen({ onCourseSettings }: Props) {
     setAt({ kind: "course", code });
     setPage({ kind: "course", code, what });
   };
-  const backToSplit = (): void => setPage({ kind: "split" });
+  /** Shows a place of the Library's own, as the app's list of places keeps it (library-state.ts). */
+  function showPlace(to: string): void {
+    const place = readLibraryPlace(to);
+    setPage(place.page);
+    // The list shows every course, so the graph beside it does too, as when the list is opened by its own button (showAt).
+    if (place.left.kind === "list" && at.kind !== "list") graph.current?.showAll();
+    setAt(place.left);
+  }
+  /** A page of a course is done with: the page the user came to it from is shown, and the Library waits on that course's contents. */
+  function leaveCoursePage(code: string): void {
+    const course: LeftAt = { kind: "course", code };
+    const to = leavePlace(libraryPlace({ kind: "split" }, course));
+    if (to?.view === "library") return showPlace(to.at);
+    setPage({ kind: "split" });
+    setAt(course);
+  }
   // A course just added opens at the look at its files. A page of a course the screen has not read yet would close again, so it is read first.
+  // The form is over: the page that follows takes its place in the list, so a way back never leads to an empty form.
   const openAdded = async (code: string | undefined): Promise<void> => {
-    if (code === undefined) return backToSplit();
-    setCourses(await readForWork(window.otto.getCourses()));
-    showPage(code, "plan");
+    if (code !== undefined) setCourses(await readForWork(window.otto.getCourses()));
+    placeIsOver();
+    if (code === undefined) setPage({ kind: "split" });
+    else showPage(code, "plan");
   };
   // Open the file in the course the reader follows whenever that course holds it.
   const openSource = (noteId: string, sourceId: string, courseCodes: readonly string[]): void => {
@@ -305,13 +322,7 @@ export function LibraryScreen({ onCourseSettings }: Props) {
   }, [sides]);
 
   // Back and forward in the title strip lead through what the Library has shown.
-  usePlace("library", libraryPlace(page, at), (to) => {
-    const place = readLibraryPlace(to);
-    setPage(place.page);
-    // The list shows every course, so the graph beside it does too, as when the list is opened by its own button (showAt).
-    if (place.left.kind === "list" && at.kind !== "list") graph.current?.showAll();
-    setAt(place.left);
-  });
+  usePlace("library", libraryPlace(page, at), showPlace);
 
   const search = <SearchBox onShow={page.kind === "split" ? (id) => mark(id) : undefined} onOpenNote={openNote} onOpenWindow={openWindow} placeOf={wherePlace} />;
   const chosenTitle = chosen === null ? undefined : titles.get(chosen.id);
@@ -384,10 +395,7 @@ export function LibraryScreen({ onCourseSettings }: Props) {
                   docker={tools?.docker ?? null}
                   practice={practice?.subjects.find((p) => p.subject === page.code) ?? null}
                   onPage={(what) => showPage(page.code, what)}
-                  onDone={() => {
-                    setAt({ kind: "course", code: page.code });
-                    backToSplit();
-                  }}
+                  onLeave={() => leaveCoursePage(page.code)}
                 />
               </WorkView>
             )}

@@ -225,6 +225,10 @@ export function fromText(files: readonly FileSourceRow[], b: Pick<BankRow, "orig
 
 // ---- Solutions kept until their problems come ---------------------------------------------------------------------------------
 
+/**
+ * `kept` waits for its problem. `ask` has a likely problem that the reading call was not sure of, which the app's own check decides
+ * (solution-check.ts). `matched` was given to its problem. `dropped` is not used.
+ */
 export type KeptState = "kept" | "ask" | "matched" | "dropped";
 
 /** A solution read from a file before the problem it answers was in the bank. */
@@ -261,9 +265,9 @@ export function keptSolutions(db: StudyDb, subject: string, state: KeptState): K
   return (db.prepare("SELECT * FROM practice_kept_solutions WHERE subject_code = ? AND state = ? ORDER BY id").all(subject, state) as unknown as RawKept[]).map(keptFromRaw);
 }
 
-export function keptSolution(db: StudyDb, subject: string, id: number): KeptSolution | null {
-  const r = db.prepare("SELECT * FROM practice_kept_solutions WHERE id = ? AND subject_code = ?").get(id, subject) as RawKept | undefined;
-  return r === undefined ? null : keptFromRaw(r);
+/** The subjects that have a solution whose problem is still to be decided. */
+export function subjectsWithDoubts(db: StudyDb): string[] {
+  return (db.prepare("SELECT DISTINCT subject_code AS code FROM practice_kept_solutions WHERE state = 'ask' ORDER BY code").all() as { code: string }[]).map((r) => r.code);
 }
 
 /** Keeps a solution whose problem is not in the bank yet. */
@@ -272,7 +276,7 @@ export function keepSolution(db: StudyDb, subject: string, sourceId: number, s: 
   return Number(r.lastInsertRowid);
 }
 
-/** Keeps a solution that may answer a bank problem, for the user to say: it is asked about at once. */
+/** Keeps a solution that may answer a bank problem, for the app's check to decide. */
 export function askSolution(db: StudyDb, subject: string, sourceId: number, s: { label: string; about: string; solution: string }, bankKey: string, clock: Clock = systemClock): number {
   const id = keepSolution(db, subject, sourceId, s, clock);
   setKeptState(db, id, "ask", bankKey);
@@ -285,7 +289,7 @@ export function setKeptState(db: StudyDb, id: number, state: KeptState, bankKey:
 
 /**
  * Gives a kept solution to the problem it answers. A sure match is made at once; one the reading call was not sure of waits for
- * the user's word. A problem that has a solution already keeps it, and the kept solution goes on waiting.
+ * the app's check. A problem that has a solution already keeps it, and the kept solution goes on waiting.
  */
 export function matchKept(db: StudyDb, subject: string, kept: KeptSolution, bankKey: string, sure: boolean): void {
   if (!sure) return setKeptState(db, kept.id, "ask", bankKey);

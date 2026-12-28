@@ -13,7 +13,7 @@ import { ChevronDown, ChevronRight, CirclePause, GraduationCap, ListFilter, List
 import { chapterRuns } from "../../shared/courses.ts";
 import { ICON } from "../icons.tsx";
 import { PageTitle } from "../ModeMark.tsx";
-import { placeIsOver, usePlace } from "../nav.ts";
+import { leavePlace, placeIsOver, usePlace } from "../nav.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { HelpTip } from "../HelpTip.tsx";
@@ -207,6 +207,11 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
   function openSchedules(goalId: number | null, making: boolean): void {
     setSchedulesOpen({ goalId, making });
     goPage("schedules");
+  }
+
+  /** The page before the schedules, or the lists when there is none. A place of Practice's own is shown as Back shows it (usePlace, below). */
+  function leaveSchedules(): void {
+    if (leavePlace("") === null) goPage("lists");
   }
 
   // Another page asked for a schedule: it opens over whatever Practice was left on.
@@ -478,6 +483,7 @@ export function PracticeScreen({ open, onStartLesson }: Props = {}): ReactElemen
                   onPractise={(id) => void openRow(id)}
                   standing={standing}
                   onLesson={lesson}
+                  onLeave={leaveSchedules}
                 />
               </WorkView>
             ) : page === "archive" && schedules.view !== null ? (

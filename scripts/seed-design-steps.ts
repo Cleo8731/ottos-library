@@ -18,7 +18,7 @@ import { ensureRepo, git } from "../src/core/notes/git.ts";
 import { claimsPath, figureSvgPath, figuresPath, notePath, notesDirPath } from "../src/core/notes/paths.ts";
 import { SourceStore } from "../src/core/sources/store.ts";
 import { ensureMaterial, setCopyOf, setMaterial, setReplacedBy } from "../src/core/materials/uses.ts";
-import { askSolution, fileSourceById, insertFileSource, saveFileProblems, setFileStatus } from "../src/core/practice/files-store.ts";
+import { fileSourceById, insertFileSource, saveFileProblems, setFileStatus } from "../src/core/practice/files-store.ts";
 import type { MaterialUse } from "../src/shared/materials.ts";
 import { withdrawWaiting } from "../src/core/practice/items.ts";
 import { entryByKey, insertEntry, saveBankProblem, saveSource } from "../src/core/practice/store.ts";
@@ -700,8 +700,6 @@ async function materials(): Promise<void> {
   sorted(answers, "Worked solutions to problem set 1", ["solutions"]);
   const answersRow = insertFileSource(db, "cd", { fileId: answers, fileName: "problem-set-1-solutions.pdf", title: "problem-set-1-solutions" });
   setFileStatus(db, answersRow, { status: "read", offers: "Solutions to problem set 1" });
-  // A solution the app is not sure about: its number is the problem's, its words are about something else.
-  askSolution(db, "cd", answersRow, { label: "3", about: "The longest run of letters with no repeat", solution: "Keep a window and a set of the letters in it. Move the right end one letter at a time; while the new letter is in the set, drop letters from the left end. The answer is the widest window seen." }, "set1-q3");
   sorted(give(8, "syllabus-autumn-2026.docx", "Algorithms, autumn 2026\n\nWeek 1 arrays. Week 2 searching. Midterm on 14 October."), "Course outline with dates and the exam's topics", ["facts"]);
   sorted(give(8, "grades.csv", "student,score\na,71\nb,64"), "Data set for problem set 2", ["needed"]);
   const marking = give(7, "midterm-2025-marking-scheme.pdf", "Marking scheme\n\nQuestion 1: 4 marks for the invariant, 2 for the bound.");

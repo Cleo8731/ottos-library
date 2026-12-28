@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import type { BannerTarget } from "../banner-target.ts";
 import { ICON } from "../icons.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
+import { failureOf } from "../lasting.ts";
+import { sayStarted, type Started } from "../started.ts";
 import type { Retry } from "./course-needs.ts";
 import "../banners.css";
 
@@ -34,11 +36,18 @@ function retry(subject: string, { action, key }: Retry): Promise<unknown> {
   }
 }
 
-export function CourseRetry({ subject, retries }: { subject: string; retries: readonly Retry[] }) {
+const RETRY_STARTS: Record<Retry["action"], Started> = {
+  notes: "notes", intake: "read", read: "read", sort: "sort", timetable: "timetable", practice: "practice", plan: "plan", more: "more",
+  refine: "refine", "refine-more": "refine", depths: "depths", tools: "tools",
+};
+
+/** `name`: the course's, where the banner goes away with the press, so a notice says what has started. */
+export function CourseRetry({ subject, name, retries }: { subject: string; name?: string; retries: readonly Retry[] }) {
   const work = useWork(`retry/${subject}/${retries.map((r) => r.action).join("/")}`);
   const run = () => void work.run(async () => {
     const results = await Promise.all(retries.map((r) => retry(subject, r)));
-    return results.find((r) => typeof r === "object" && r !== null && "ok" in r && r.ok === false);
+    if (name !== undefined) for (const what of new Set(retries.flatMap((r, i) => (failureOf(results[i]) === null ? [RETRY_STARTS[r.action]] : [])))) sayStarted(name, what);
+    return results.find((r) => failureOf(r) !== null);
   });
   return (
     <>

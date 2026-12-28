@@ -135,6 +135,11 @@ export interface OutlineLesson {
   startedBy: "class" | "early" | "studied" | "split" | null;
   /** True when the concept is started, whichever way: an unlisted one that is started is not waiting for its note. */
   started: boolean;
+  /**
+   * Why no lesson can be written for an unlisted concept that is not started, from where its note stands: "waiting" for its turn to be
+   * written, "writing" now, "failed", or written and its claims "unchecked". Null for every other lesson.
+   */
+  noteState: "waiting" | "writing" | "failed" | "unchecked" | null;
 }
 
 export interface OutlineSection {

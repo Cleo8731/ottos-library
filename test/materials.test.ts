@@ -186,7 +186,7 @@ test("until a new file is sorted nobody reads it; a sorting that fails says why,
     assert.deepEqual([...r.uses(key)], ["solutions"]);
     assert.deepEqual(r.sent, ["problems cd", "pagesAdded cd"]);
     assert.deepEqual(r.materials.sortCourse("cd"), { ok: false, reason: "Every file of this course is sorted." });
-    assert.deepEqual(needs(r), { copies: 0, solutions: 0, failedFiles: 0, retryableFiles: 0, failedReads: 0, sorting: false, unsorted: 0, sortProblem: null, additions: 0, failedAdditions: 0 });
+    assert.deepEqual(needs(r), { copies: 0, failedFiles: 0, retryableFiles: 0, failedReads: 0, sorting: false, unsorted: 0, sortProblem: null, additions: 0, failedAdditions: 0 });
 
     // A file the app cannot read is counted for the course's banner until its line is taken off the list.
     await r.give({ "slides.pages": "not a kind of file the app reads" });

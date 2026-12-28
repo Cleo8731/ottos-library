@@ -221,6 +221,8 @@ export interface Behaviour {
   contest?: (n: number, prompt: string, images: number) => Answer | "error" | "limit";
   /** The answer to the call that reads a file for its problems (give_file_problems), by the file's name; the call number counts the tries for that file. */
   file?: (name: string, n: number, prompt: string) => Answer | "error" | "limit";
+  /** The answer to the call that decides whether solutions answer the problems they may belong to (decide_solutions), by the pairs' numbers. */
+  solutions?: (pairs: number[], prompt: string) => Answer | "error" | "limit";
   /** The answer to the practice scheduler (give_schedule); by default `goodSchedule` of its prompt. */
   schedule?: (n: number, prompt: string) => Answer | "error" | "limit";
   /** The answer to the call that reads what a schedule covers (give_scope); by default every section its prompt lists. */
@@ -271,7 +273,7 @@ export interface PracticeRig {
   /** The item writer; made when the rig is asked for one. */
   writer: PracticeWriter;
   model: FakeQuery;
-  /** "step1", "step2:<section>", "item:<title>:<rung>", "file:<name>", "hint", "judge", "probe", "reteach" and "contest" for each call, in order. */
+  /** "step1", "step2:<section>", "item:<title>:<rung>", "file:<name>", "solutions", "hint", "judge", "probe", "reteach" and "contest" for each call, in order. */
   calls: string[];
   changes: { count: number };
   dispose(): void;
@@ -353,6 +355,10 @@ export async function practiceRig(behaviour: Behaviour = {}, options: { usage?: 
       const name = /learner's file "(.*?)" \(titled/.exec(ctx.prompt)?.[1] ?? "?";
       calls.push(`file:${name}`);
       return respond(() => behaviour.file?.(name, bump(`file:${name}`), ctx.prompt) ?? "error");
+    }
+    if (tool.endsWith("decide_solutions")) {
+      calls.push("solutions");
+      return respond(() => behaviour.solutions?.([...ctx.prompt.matchAll(/^=== Pair (\d+) ===$/gm)].map((m) => Number(m[1])), ctx.prompt) ?? "error");
     }
     if (tool.endsWith("give_scope")) {
       calls.push("covers");

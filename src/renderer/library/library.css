@@ -1999,6 +1999,11 @@ select.reader-course-choice {
   color: var(--ink-2);
 }
 
+/* The clock of work that waits its turn, level with the turning marks of the lines above and below. */
+.lib-in-line {
+  display: flex;
+}
+
 .lib-course-line:hover .go {
   color: var(--ink);
 }

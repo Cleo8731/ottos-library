@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { purposeProblem, type NewSubject } from "../../shared/first-run.ts";
 import { forgetLastingUnder, useLasting } from "../lasting.ts";
+import { sayStarted } from "../started.ts";
 import { preparesFor, preparesGate, useCoursePrepares } from "../subjects/course-prepares.ts";
 import { KEPT } from "../subjects/new-courses.ts";
 import { SubjectsEditor } from "../subjects/SubjectsEditor.tsx";
@@ -55,7 +56,10 @@ export function AddCourse({ existing, onDone }: Props) {
     }
     setSaving(false);
     const only = drafts.length === 1 ? drafts[0]?.code : undefined;
-    close(only !== undefined && hasFiles(only) ? only : undefined);
+    const toLook = only !== undefined && hasFiles(only) ? only : undefined;
+    // A course whose page opens shows there that its files are being sorted.
+    for (const d of drafts) if (d.code !== toLook) sayStarted(d.name.trim(), hasFiles(d.code) ? "sort" : "plan");
+    close(toLook);
   }
 
   return (

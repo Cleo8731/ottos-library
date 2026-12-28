@@ -6,6 +6,7 @@ import type { PracticeScheduleView } from "../../shared/practice-schedule.ts";
 import { coveredKeysOf } from "../../shared/goal-scope.ts";
 import { showLibraryPage } from "../library/library-state.ts";
 import { openView } from "../nav.ts";
+import { useStart } from "../started.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { SkillTicks } from "./SkillTicks.tsx";
 
@@ -26,7 +27,7 @@ export function OpenCourse({ code, name, what }: { code: string; name: string; w
 }
 
 export function ScheduleSkills({ schedule: s, onBack, onPlanned }: { schedule: PracticeScheduleView; /** Back to the plan it has; undefined when there is none to go back to. */ onBack: (() => void) | undefined; onPlanned: () => void }): ReactElement {
-  const plan = useWork(`schedule-again/${s.goalId}`);
+  const plan = useStart(`schedule-again/${s.goalId}`);
   const again = useWork(`schedule-read/${s.goalId}`);
   const ticks = useWork(`schedule-ticks/${s.goalId}`);
   const read = s.state === "look" ? s.read : null;
@@ -92,7 +93,7 @@ export function ScheduleSkills({ schedule: s, onBack, onPlanned }: { schedule: P
           tick={false}
           disabled={s.planBlocked !== null}
           onClick={() =>
-            void plan.run(async () => {
+            void plan.start("schedule", async () => {
               const result = await window.otto.planPracticeSchedule(s.goalId);
               if (result.ok) onPlanned();
               return result;

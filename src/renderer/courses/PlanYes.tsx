@@ -34,7 +34,8 @@ import { PickTable, useRowPicks, type RowPicks } from "../PickTable.tsx";
 import { AllRow, ColumnName, Facts, RowButton, RowState, type RowTone } from "../TableParts.tsx";
 import { TabsBox, type TabSpec } from "../TabsBox.tsx";
 import { TickBox } from "../TickBox.tsx";
-import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
+import { useStart } from "../started.ts";
+import { WorkButton, WorkError } from "../WorkButton.tsx";
 import { ICON } from "../icons.tsx";
 import { DEPTHS, LESSON_MINUTES, chapterRuns, lessonPace, type AdditionView, type AtYesView, type ChapterRun, type ConceptMark, type ConceptView, type Depth, type GoalDate, type PlanPart, type PlanPartView, type SectionView, type UnsureView } from "../../shared/courses.ts";
 import { formatDay } from "../format-day.ts";
@@ -115,12 +116,12 @@ const droppedClass = (state: State | null): string => (state === "dropped" ? " i
 type TabId = "proposal" | "additions" | "unsure" | "repairs" | "references" | "practice" | "refine";
 
 export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = null }: Props) {
-  const approve = useWork(`approve/${subject}/${part}/${plan.refined?.summary ?? ""}`);
-  const planAgain = useWork(`plan-again/${subject}/${part}`);
+  const approve = useStart(`approve/${subject}/${part}/${plan.refined?.summary ?? ""}`);
+  const planAgain = useStart(`plan-again/${subject}/${part}`);
   const [asking, setAsking] = useState(false);
   const again = (): void => {
     setAsking(false);
-    void planAgain.run(() => window.otto.planAgain(subject, part));
+    void planAgain.start(part === "more" ? "more" : "plan", () => window.otto.planAgain(subject, part));
   };
   const concepts = plan.sections.flatMap((s) => s.concepts);
   const { concepts: kept, lessons, newNotes, deeper } = plan.counts ?? { concepts: 0, lessons: 0, newNotes: 0, deeper: 0 };
@@ -222,7 +223,7 @@ export function PlanYes({ subject, plan, part = "course", keepAhead, goalDate = 
             workingLabel={part === "more" ? "Adding the concepts…" : "Starting the course…"}
             tick={false}
             disabled={kept === 0 || planAgain.working || refining}
-            onClick={() => void approve.run(() => window.otto.approvePlan(subject, part))}
+            onClick={() => void approve.start(part === "more" ? "add" : "yes", () => window.otto.approvePlan(subject, part))}
           >
             {kept === 0 ? "Nothing to add" : part === "more" ? `Yes, add concepts (${kept})` : `Yes, start this course (${kept})`}
           </WorkButton>

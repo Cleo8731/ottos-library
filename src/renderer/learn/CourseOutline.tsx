@@ -6,7 +6,7 @@
 import { Fragment, type ReactElement } from "react";
 import type { LearnOutline, OutlineChapter, OutlineCourse, OutlineLesson } from "../../shared/learn.ts";
 import { KeptScroll } from "../KeptScroll.tsx";
-import { Act, DeeperTag, EntryAction, FinishedTick, LessonTags, shortDate, type LessonHandlers } from "./LessonActions.tsx";
+import { Act, DeeperTag, EntryAction, FinishedTick, LessonTags, NoWriteYet, shortDate, type LessonHandlers } from "./LessonActions.tsx";
 
 /** What Course outline shows: a course (its chapters' table), or one chapter of it (by the chapter's key). */
 export interface OutlineAt {
@@ -183,15 +183,13 @@ function NameWithTick({ title }: { title: string }): ReactElement {
 }
 
 /**
- * One lesson. A finished one has its tick, its day and Revisit; one Learn lists has the button for where it stands; one with no
- * lesson to offer yet (its note is not written, or its claims are not checked) has no button, and its name is grey.
+ * One lesson. A finished one has its tick, its day and Revisit; one Learn lists has the button for where it stands; one whose note is
+ * not ready yet has a grey name and a grey Write, which says why under the pointer (the user, 2026-12-27).
  */
 function LessonRow({ lesson, handlers, onRevisit }: { lesson: OutlineLesson; handlers: LessonHandlers; onRevisit: (lessonId: number, title: string) => void }): ReactElement {
   const { entry, finished } = lesson;
-  // A lesson with nothing to offer yet: its note is not written, or its claims are not checked. A started concept is not one.
-  const unavailable = lesson.state === "unlisted" && !lesson.started;
   return (
-    <li className={`learn-row${unavailable ? " unavailable" : ""}`}>
+    <li className={`learn-row${lesson.noteState !== null ? " unavailable" : ""}`}>
       <span className="learn-row-name">
         <span className="learn-row-title">{finished !== null ? <NameWithTick title={lesson.title} /> : lesson.title}</span>
         {finished === null && entry !== null && <DeeperTag entry={entry} />}
@@ -204,6 +202,7 @@ function LessonRow({ lesson, handlers, onRevisit }: { lesson: OutlineLesson; han
         </>
       )}
       {finished === null && entry !== null && <EntryAction entry={entry} handlers={handlers} />}
+      {lesson.noteState !== null && <NoWriteYet noteState={lesson.noteState} />}
     </li>
   );
 }

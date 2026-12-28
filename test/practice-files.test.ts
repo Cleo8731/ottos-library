@@ -16,6 +16,7 @@ import { PDFDocument, StandardFonts } from "pdf-lib";
 import { CodeRuns, type CodeChecking, type CodeOffer } from "../src/core/containers/code-tool.ts";
 import { DockerCli } from "../src/core/containers/docker.ts";
 import { PART_CHARS, fileReadProblems, fileReadSchema, inFile, pagesOfText, partsOf, problemsOf, type FileReadContext } from "../src/core/practice/file-reader.ts";
+import { solutionCheckProblems } from "../src/core/practice/solution-check.ts";
 import { bankOfFile, fileSourcesOf, fileIndexOf, keptSolutions, usableBank } from "../src/core/practice/files-store.ts";
 import { calculableKey, checkItemOutput, type ItemCheckContext, type ItemOutput } from "../src/core/practice/item-writer.ts";
 import { itemScreen, resultView } from "../src/core/practice/item-screen.ts";
@@ -356,7 +357,7 @@ test("a PDF is cut between pages, and each part starts with the last page of the
   assert.deepEqual(partsOf("A short file."), [{ from: 0, to: 13, pages: null }]);
 });
 
-test("an answer key read before its exam is kept, and matched when the exam is read; a match that is not clear asks", async () => {
+test("an answer key read before its exam is kept, and matched when the exam is read; a match that is not clear is decided by the app, with both in full", async () => {
   const key = `Answer key 2024\n\n${A1}\n\n${A2}\n`;
   const r = await practiceRig({
     file: (name, _n, prompt) => {
@@ -379,6 +380,7 @@ test("an answer key read before its exam is kept, and matched when the exam is r
         ],
       };
     },
+    solutions: (pairs) => ({ pairs: pairs.map((pair) => ({ pair, why: "Both are about the same two pointers and the same sum.", answers: true })) }),
   });
   try {
     await giveFiles(r, "cd", [{ name: "Answer key.txt", read: async () => enc(key) }], ["solutions"]);
@@ -389,25 +391,59 @@ test("an answer key read before its exam is kept, and matched when the exam is r
 
     await giveFiles(r, "cd", [{ name: "Search exam 2024.txt", read: async () => enc(`Search exam 2024\n\n${Q1}\n\n${Q2}\n\n${Q3}\n`) }]);
     await r.files.idle();
-    assert.match(r.model.seen.at(-1)?.prompt ?? "", /Solutions kept from earlier files[^\n]*\n- Kept solution \d+, from "Answer key\.txt", 1\. It seems to answer: A count of comparisons/);
+    assert.match(r.model.seen.at(-2)?.prompt ?? "", /Solutions kept from earlier files[^\n]*\n- Kept solution \d+, from "Answer key\.txt", 1\. It seems to answer: A count of comparisons/);
     const solutionOf = (k: string) => bankOf(db(r), "cd").find((b) => b.key === k)?.solution ?? null;
-    assert.deepEqual([solutionOf("exam-q1"), solutionOf("exam-q2")], [A1, null], "a clear match is made; one that is not clear waits for the learner");
-    assert.deepEqual([keptSolutions(db(r), "cd", "matched").length, keptSolutions(db(r), "cd", "kept").length], [1, 0]);
-
-    // The learner is asked on the course's Materials, with the solution and the problem side by side.
-    const sources = new SourceStore(r.f.study.dir, () => r.f.now.value);
-    const materials = new Materials({ db: db(r), sources, clock: () => r.f.now.value, routes: { pagesAdded: () => undefined, pickForRefine: () => undefined, unpickForRefine: () => undefined, problemFilesChanged: () => undefined, factsFilesChanged: () => undefined } });
-    const view = () => materialsView({ db: db(r), sources, notes: r.f.notes, taking: () => [], sorting: () => false, sortProblem: () => null, partOf: (row) => r.files.partOf(row) }, "cd")!;
-    const [ask] = view().solutionAsks;
-    assert.deepEqual([ask?.fromFile, ask?.label, ask?.solution, ask?.problem.title, ask?.problem.where, ask?.problem.statement], ["Answer key.txt", "2", A2, "Which pointer moves", "Question 2", Q2]);
-    assert.deepEqual(view().files.map((x) => [x.name, x.uses, x.problems, x.read?.state]), [["Answer key.txt", ["solutions"], 0, "read"], ["Search exam 2024.txt", ["problems"], 3, "read"]]);
-    assert.deepEqual(materials.answerSolution("cd", ask!.id, true), { ok: true });
-    assert.equal(solutionOf("exam-q2"), A2);
-    assert.deepEqual(view().solutionAsks, []);
-    assert.deepEqual(materials.answerSolution("cd", ask!.id, true), { ok: false, reason: "That question is answered already." });
+    // The reader saw the kept solution's first words only. The check sees the whole problem and the whole solution, once no file is left to read.
+    assert.equal(r.calls.filter((c) => c === "solutions").length, 1);
+    const asked = r.model.seen.at(-1)?.prompt ?? "";
+    for (const words of [Q2, A2, "Which pointer moves", "Search exam 2024.txt", 'from the file "Answer key.txt", there called "2"']) assert.ok(asked.includes(words), words);
+    assert.ok(!asked.includes(Q1), "a match that is clear is not asked about again");
+    assert.deepEqual([solutionOf("exam-q1"), solutionOf("exam-q2")], [A1, A2]);
+    assert.deepEqual([keptSolutions(db(r), "cd", "matched").length, keptSolutions(db(r), "cd", "ask").length], [2, 0]);
+    assert.equal((db(r).prepare("SELECT job FROM model_calls ORDER BY id DESC LIMIT 1").get() as { job: string }).job, "problem_reader", "it shares the reader's model setting");
   } finally {
     r.dispose();
   }
+});
+
+test("a solution that does not answer the problem is not used, and one the check could not decide waits for the next start", async () => {
+  let works = false;
+  const r = await practiceRig({
+    file: (name) =>
+      name === "Search exam 2024.txt"
+        ? goodExam({ problems: (goodExam().problems as Answer[]).map((p) => ({ ...p, solution: null })) })
+        : { summary: "Last year's answers.", problems: [], solutions: [{ problem: "exam-q1", solution: A1, sure: false }, { problem: "exam-q2", solution: A2, sure: false }] },
+    solutions: ([one, two]) => (works ? { pairs: [{ pair: one!, why: "It counts for another number of items.", answers: false }, { pair: two!, why: "The same two pointers.", answers: true }] } : "error"),
+  });
+  try {
+    await giveFiles(r, "cd", [{ name: "Search exam 2024.txt", read: async () => enc(`Search exam 2024\n\n${Q1}\n\n${Q2}\n\n${Q3}\n`) }]);
+    await r.files.idle();
+    assert.ok(!r.calls.includes("solutions"), "nothing is asked when no match is in doubt");
+    await giveFiles(r, "cd", [{ name: "Answers.txt", read: async () => enc(`Answers\n\n${A1}\n\n${A2}\n`) }], ["solutions"]);
+    await r.files.idle();
+    const solutionOf = (k: string) => bankOf(db(r), "cd").find((b) => b.key === k)?.solution ?? null;
+    const states = () => ["ask", "kept", "matched"].map((s) => keptSolutions(db(r), "cd", s as "ask").length);
+    assert.deepEqual([solutionOf("exam-q1"), solutionOf("exam-q2"), states()], [null, null, [2, 0, 0]], "a check that did not work out changes nothing");
+    assert.equal(fileSourcesOf(db(r), "cd").every((f) => f.status === "read"), true, "and the files are read all the same");
+
+    // The app's next start asks again by itself.
+    works = true;
+    r.files.start();
+    await r.files.idle();
+    assert.deepEqual([solutionOf("exam-q1"), solutionOf("exam-q2"), states()], [null, A2, [0, 1, 1]], "a solution of another problem is never this one's answer key");
+    const calls = r.calls.length;
+    r.files.start();
+    await r.files.idle();
+    assert.equal(r.calls.length, calls, "what is decided is not asked again");
+  } finally {
+    r.dispose();
+  }
+});
+
+test("the check decides every pair exactly once", () => {
+  const pair = (n: number) => ({ pair: n, why: "They fit in every part.", answers: true });
+  assert.deepEqual(solutionCheckProblems({ pairs: [pair(1), pair(2)] }, new Set([1, 2])), []);
+  assert.deepEqual(solutionCheckProblems({ pairs: [pair(1), pair(1), pair(9)] }, new Set([1, 2])), ["Pair 1 is decided twice.", "There is no pair number 9 in the request.", "Pair 2 is not decided."]);
 });
 
 test("a course whose Practice is switched off has no file read for problems, and its Materials say so; setting Practice up reads them", async () => {

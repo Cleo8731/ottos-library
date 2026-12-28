@@ -77,9 +77,6 @@ export function registerMaterialsBridge(options: MaterialsBridgeOptions): Materi
   handlePress(CH.answerCopy, (_e, subject: unknown, sourceId: unknown, answer: unknown): MaterialsResult =>
     isSubject(subject) && isSourceId(sourceId) && (answer === "version" || answer === "both") ? materials.answerCopy(subject, sourceId, answer) : NOT_READ,
   );
-  handlePress(CH.answerSolution, (_e, subject: unknown, id: unknown, answers: unknown): MaterialsResult =>
-    isSubject(subject) && isId(id) && typeof answers === "boolean" ? materials.answerSolution(subject, id, answers) : NOT_READ,
-  );
   handlePress(CH.retryIntake, async (_e, subject: unknown, id: unknown): Promise<MaterialsResult> => {
     if (!isSubject(subject) || !isId(id)) return NOT_READ;
     const path = materials.takeIntakeForRetry(subject, id);

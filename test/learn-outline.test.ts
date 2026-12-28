@@ -142,6 +142,19 @@ test("the outline is each course's chapters in plan order, a section outside a c
     assert.equal(lessons.get("cd-03")?.startedBy, "studied");
     assert.equal(lessons.get("cd-03")?.started, true, "so its row is not drawn as waiting for its note");
     assert.equal(lessons.get("cd-04")?.started, false);
+    // Why a lesson cannot be written yet is said on its row; a started, finished or listed one has nothing to say.
+    assert.deepEqual(["cd-01", "cd-03", "cd-05"].map((id) => lessons.get(id)?.noteState), [null, null, null]);
+    assert.equal(lessons.get("cd-04")?.noteState, "unchecked", "its note is written, and its claims are not checked");
+    // A concept of the plan with no note yet: its row says how far the note is.
+    s.study.db.prepare(
+      `INSERT INTO plan_concepts (subject_code, key, note_id, position, title, depth, depth_reason, entry, status, updated_at)
+       VALUES ('cd', 'k10', 'cd-10', 5, 'Heap', 'Understand', 'r', '{}', 'shell', 'x')`,
+    ).run();
+    for (const [status, state] of [["shell", "waiting"], ["queued", "waiting"], ["writing", "writing"], ["failed", "failed"]] as const) {
+      s.study.db.prepare("UPDATE plan_concepts SET status = ? WHERE note_id = 'cd-10'").run(status);
+      const rows = learnOutline(s.study.db, s.store, s.service.list()).courses[0]?.chapters.flatMap((c) => c.sections.flatMap((x) => x.lessons));
+      assert.equal(rows?.find((l) => l.id === "cd-10")?.noteState, state);
+    }
     assert.equal(lessons.get("cd-05")?.state, "listed");
     assert.equal(lessons.get("cd-05")?.entry?.status, "none");
   } finally {

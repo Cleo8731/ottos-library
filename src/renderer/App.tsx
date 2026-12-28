@@ -30,6 +30,7 @@ import { FrameButtons } from "./FrameButtons.tsx";
 import { ICON, VIEW_ICON } from "./icons.tsx";
 import { PageTitle } from "./ModeMark.tsx";
 import { onHistoryMove, openView, useNav } from "./nav.ts";
+import { CornerNotices } from "./notices.tsx";
 import { watchPageRoom } from "./page-room.ts";
 import { PageMessage } from "./PageMessage.tsx";
 import { useSidebarCollapsed } from "./sidebar-store.ts";
@@ -180,7 +181,6 @@ export function App() {
         {/* The foot: Background, Stats, Theme and Settings. */}
         <ul className="nav-group">{navItems(SIDEBAR_FOOT, false, view, collapsed, goTo, setSettingsFor)}</ul>
       </nav>
-      <DockerStartNotice />
       {view === "library" ? (
         <LibraryScreen onCourseSettings={openCourseSettings} />
       ) : view === "learn" ? (
@@ -233,6 +233,9 @@ export function App() {
       )}
       {/* Files dropped anywhere on the window are given to a course; the app asks which one when the place does not say. */}
       <DropHost />
+      <CornerNotices>
+        <DockerStartNotice />
+      </CornerNotices>
       {/* The Library's note in a window of its own stays open from page to page, so the app draws it, not the Library. */}
       <NoteWindowHost />
     </div>

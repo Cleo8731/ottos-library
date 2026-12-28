@@ -4,12 +4,12 @@
 import type { StudyDb } from "../db.ts";
 import { learnerContext } from "../learner.ts";
 import type { NoteStore } from "../notes/store.ts";
-import { fileSourcesOf, keptSolutions, whereInFile } from "../practice/files-store.ts";
+import { fileSourcesOf } from "../practice/files-store.ts";
 import { bankOf, practiceWanted, sourcesOf } from "../practice/store.ts";
 import { removalCheck } from "../sources/remove.ts";
 import type { SourceRecord, SourceStore } from "../sources/store.ts";
 import { describeInboxState, isUnfinished, type InboxItem } from "../../shared/inbox.ts";
-import { intakeFailures, mayRead, type MaterialAddition, type MaterialFile, type MaterialNeeds, type MaterialsView, type ProblemRead, type SolutionAsk } from "../../shared/materials.ts";
+import { intakeFailures, mayRead, type MaterialAddition, type MaterialFile, type MaterialNeeds, type MaterialsView, type ProblemRead } from "../../shared/materials.ts";
 import { additionRows, type AdditionRow } from "../librarian/note-additions.ts";
 import { intakesOf } from "./intakes.ts";
 import { isUnsorted, materialRows, usesInForce } from "./uses.ts";
@@ -44,8 +44,6 @@ export function citingCounts(db: StudyDb, notes: NoteStore, subject: string): Ma
  */
 export function materialNeeds(db: StudyDb, sources: Pick<SourceStore, "forSubject">, subject: string, sorting?: Pick<MaterialsViewDeps, "sorting" | "sortProblem">, rows = materialRows(db, subject)): MaterialNeeds {
   const files = sources.forSubject(subject).filter((r) => r.kind === "yours");
-  const asks = keptSolutions(db, subject, "ask");
-  const keys = new Set(asks.length === 0 ? [] : bankOf(db, subject).map((b) => b.key));
   const running = sorting?.sorting(subject) ?? false;
   const added = additionRows(db, subject);
   const intakes = intakesOf(db, subject);
@@ -53,7 +51,6 @@ export function materialNeeds(db: StudyDb, sources: Pick<SourceStore, "forSubjec
   const readable = new Set(files.filter((f) => !f.unread && mayRead(usesInForce(rows.get(f.id) ?? null), "problems")).map((f) => f.id));
   return {
     copies: files.filter((r) => (rows.get(r.id)?.copyOf ?? null) !== null).length,
-    solutions: asks.filter((k) => k.bankKey !== null && keys.has(k.bankKey)).length,
     failedFiles: intakes.reduce((n, i) => n + intakeFailures(i.refused, i.notes), 0),
     retryableFiles: intakes.reduce((n, i) => n + (i.path === null ? 0 : intakeFailures(i.refused, i.notes)), 0),
     failedReads: fileSourcesOf(db, subject).filter((f) => f.status === "failed" && readable.has(f.fileId)).length,
@@ -141,13 +138,6 @@ export function materialsView(deps: MaterialsViewDeps, subject: string): Materia
       };
     });
 
-  const solutionAsks: SolutionAsk[] = keptSolutions(db, subject, "ask").flatMap((k) => {
-    const problem = bank.find((b) => b.key === k.bankKey);
-    if (problem === undefined) return [];
-    const from = [...practice.values()].find((f) => f.id === k.sourceId);
-    return [{ id: k.id, fromFile: from?.fileName ?? "a file of solutions", label: k.label, solution: k.solution, problem: { title: problem.title, where: whereInFile(problem.fileRef), statement: problem.statement ?? "" } }];
-  });
-
   return {
     subject,
     name: info.name,
@@ -161,7 +151,6 @@ export function materialsView(deps: MaterialsViewDeps, subject: string): Materia
     sites: sourcesOf(db, subject).map((s) => ({ id: s.id, title: s.title === "" ? s.url : s.title, url: s.url, yours: s.origin === "user", problems: bank.filter((b) => b.origin !== "file" && b.sourceId === s.id).length })),
     sorting: deps.sorting(subject),
     sortProblem: deps.sortProblem(subject),
-    solutionAsks,
     additions: additionRows(db, subject).flatMap((a) => additionView(a, deps.notes, byId)),
   };
 }

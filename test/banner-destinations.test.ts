@@ -91,7 +91,7 @@ test("Materials groups failed intakes separately from problem reads and leaves p
     problems: 0, read: { state: "failed", reason: "Stopped" }, practiceRow: id, unread: false, copyOf: null, replacedBy: null, sorting: false, removable: true, takenAt: "2026-01-01",
   });
   const html = (intakes: MaterialIntake[], files: MaterialFile[]) => {
-    const view: MaterialsView = { subject: "xy", name: "Navigation", intakes, files, taking: [], pages: [], sites: [], sorting: false, sortProblem: null, additions: [], solutionAsks: [] };
+    const view: MaterialsView = { subject: "xy", name: "Navigation", intakes, files, taking: [], pages: [], sites: [], sorting: false, sortProblem: null, additions: [] };
     return renderer.html(createElement(MaterialsContent, { subject: "xy", view }));
   };
   const single = html([intake(1, false)], [file(1)]);

@@ -11,7 +11,7 @@ import { pointAt } from "../banner-target.ts";
 import { useWork, WorkButton } from "../WorkButton.tsx";
 import { ICON } from "../icons.tsx";
 import type { PracticeScheduleView, PracticeSchedulesView } from "../../shared/practice-schedule.ts";
-import { dayName } from "./Schedules.tsx";
+import { dayName, isBusy, waitsForPlan } from "./Schedules.tsx";
 
 /** How long each way of saying today's progress stays before the next one fades in, and how long the fade takes. */
 const METRIC_EVERY_MS = 2800;
@@ -197,7 +197,15 @@ function ScheduleFace({ schedule: s, dir, onOpen }: { schedule: PracticeSchedule
         }}>
           {s.goalName}
         </button>
-        <span className="sched-card-date">{dayName(s.dueDate)}</span>
+        <span className="sched-card-date">
+          {/* A plan made again: today's bar still shows the plan before it, so the card's own line cannot say that the app is planning. */}
+          {isBusy(s) && today.kind === "bar" && (
+            <span role="img" aria-label="The app is planning this schedule" title="The app is planning this schedule">
+              <LoaderCircle {...ICON} size={15} className="spin" />
+            </span>
+          )}
+          {dayName(s.dueDate)}
+        </span>
       </span>
       {today.kind === "bar" ? (
         <span className="sched-card-today">
@@ -231,7 +239,7 @@ function todayOf(s: PracticeScheduleView): Today {
   const line = (text: string, how: { warn?: boolean; busy?: boolean } = {}): Today => ({ kind: "line", text, warn: how.warn ?? false, busy: how.busy ?? false });
   if ((s.state === "ladders" || s.state === "planning") && s.days.length === 0) return line(s.state === "ladders" ? "Planning the Practice ladders it needs first…" : "Planning your schedule…", { busy: true });
   if (s.state === "failed") return line("This schedule could not be planned.", { warn: true });
-  if (s.state === "waiting") return line(`Please confirm the course plan of ${s.waitingCourses.map((c) => c.name).join(" and ")} first.`);
+  if (s.state === "waiting") return line(waitsForPlan(s));
   if (s.state === "reading") return line("Reading what it covers…", { busy: true });
   if (s.state === "look") return line("Please check the skills it covers.");
   if (s.dueDate === "" && s.state === "ready") return line(s.next === null ? "Everything on this schedule is done." : `Next: ${s.next.kind === "lesson" ? "the lesson on " : ""}${s.next.title}`);

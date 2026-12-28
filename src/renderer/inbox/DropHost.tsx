@@ -10,11 +10,11 @@
 //
 // What a drop becomes is seen in the course's Materials, which shows each file while it is read. A file that could not be read
 // is one of the course's banners, on Home and in the Library.
-import { X } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { countFiles } from "../../shared/inbox.ts";
 import { useLasting } from "../lasting.ts";
+import { say } from "../notices.tsx";
 import { SettingsWindow } from "../SettingsWindow.tsx";
 import { coursesBeingMade, keepForNewCourse, type NewCourse } from "../subjects/new-courses.ts";
 import { dragHasFiles, nameOfPath, pathsOf } from "./useInbox.ts";
@@ -59,18 +59,14 @@ interface Asked {
   making: NewCourse[];
 }
 
+/** What a drop says in the window's corner: each says it in the place of the one before. */
+const setNotice = (notice: { text: string; problem?: boolean }): void => say({ key: "drop", ...notice });
+
 /** The app draws it once the first run is done: before that there is no course to give a file to. */
 export function DropHost(): ReactElement | null {
   // The app keeps it, so the question outlives a change of page.
   const [asked, setAsked] = useLasting<Asked | null>("drop/asked", null);
   const [courses, setCourses] = useState<Course[]>([]);
-  const [notice, setNotice] = useState<{ text: string; problem?: boolean } | null>(null);
-
-  useEffect(() => {
-    if (!notice || notice.problem) return;
-    const timer = setTimeout(() => setNotice(null), 5000);
-    return () => clearTimeout(timer);
-  }, [notice]);
 
   // Only a new duplicate needs a message. An ordinary file appears in the list and a zip has its own summary.
   useEffect(() => {
@@ -162,16 +158,7 @@ export function DropHost(): ReactElement | null {
     if (asked !== null && courses.length === 0) void readCourses().then(setCourses);
   }, [asked, courses.length]);
 
-  if (asked === null || asked.making.length + courses.length === 0) {
-    return notice && (
-      <div className={`docker-notice drop-notice${notice.problem ? " docker-notice-failed" : ""}`} role={notice.problem ? "alert" : "status"}>
-        <p>{notice.text}</p>
-        <button type="button" className="docker-notice-close" aria-label="Close this message" onClick={() => setNotice(null)}>
-          <X size={16} aria-hidden="true" />
-        </button>
-      </div>
-    );
-  }
+  if (asked === null || asked.making.length + courses.length === 0) return null;
   const { paths, making } = asked;
   return (
     <DropQuestion

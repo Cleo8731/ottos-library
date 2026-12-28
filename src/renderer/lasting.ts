@@ -148,7 +148,7 @@ const AT_REST: KeptWork = { working: false, error: null };
 const isWorking = (work: Work): boolean => work.working;
 
 /** The words of a call's failure, if it failed: a result that says `ok: false` with a reason (or a message); null when it did not fail. */
-function failureOf(result: unknown): string | null {
+export function failureOf(result: unknown): string | null {
   if (typeof result !== "object" || result === null || !("ok" in result) || result.ok !== false) return null;
   if ("reason" in result && typeof result.reason === "string") return result.reason;
   if ("message" in result && typeof result.message === "string") return result.message;

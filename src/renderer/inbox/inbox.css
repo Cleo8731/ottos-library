@@ -38,15 +38,6 @@
   overflow-wrap: anywhere;
 }
 
-.drop-notice {
-  overflow-wrap: anywhere;
-}
-
-.docker-notice:not(.drop-notice) ~ .drop-notice {
-  top: var(--s5);
-  bottom: auto;
-}
-
 /* ---- The drop list ---- */
 
 .drop-list {

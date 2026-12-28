@@ -270,7 +270,7 @@
   font: var(--card-name);
 }
 
-/* A lesson with nothing to offer yet: its note is not written, or its claims are not checked. */
+/* A lesson whose note is not ready yet: its name and its Write are grey. */
 .learn-row.unavailable .learn-row-title {
   color: var(--ink-2);
 }
@@ -376,8 +376,16 @@
   text-overflow: ellipsis;
 }
 
-.learn-act:hover:not(:disabled) {
+.learn-act:hover:not(:disabled, [aria-disabled="true"]) {
   filter: brightness(0.97);
+}
+
+/* Write for a lesson whose note is not ready: flat and plainly grey, as every button that cannot be pressed now. */
+.learn-act.write[aria-disabled="true"] {
+  border-color: var(--hair);
+  background: var(--sunk);
+  color: var(--ink-2);
+  cursor: not-allowed;
 }
 
 .learn-act.revisit:hover {

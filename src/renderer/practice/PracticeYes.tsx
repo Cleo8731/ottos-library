@@ -24,6 +24,7 @@ import { useLasting } from "../lasting.ts";
 import { ColumnName, RowButton, RowState } from "../TableParts.tsx";
 import { TabsBox, type TabSpec } from "../TabsBox.tsx";
 import { TickBox } from "../TickBox.tsx";
+import { useStart } from "../started.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import type { CapstoneYesView, FileProblemView, PracticeFileView, PracticeYesView, SkillYesView, SourceView, SubjectPracticeView } from "../../shared/practice.ts";
 import { PracticeSetup } from "./PracticeSetup.tsx";
@@ -53,20 +54,20 @@ type TabId = "skills" | "sites" | "files" | "capstones" | "settings" | "refine";
 
 export function PracticeYes({ subject, practice, yes }: Props) {
   const [source, setSource] = useLasting<"capstones" | "refine">(`practice-yes/${subject}/request`, "refine");
-  const ask = useWork(`capstones-ask/${subject}`);
+  const ask = useStart(`capstones-ask/${subject}`);
   const asking = ask.working || (practice.refining && source === "capstones");
-  const approval = useWork(`practice-approve/${subject}`);
-  const planAgain = useWork(`practice-yes-again/${subject}`);
+  const approval = useStart(`practice-approve/${subject}`);
+  const planAgain = useStart(`practice-yes-again/${subject}`);
   const [askingAgain, setAskingAgain] = useState(false);
   const again = (): void => {
     setAskingAgain(false);
-    void planAgain.run(() => window.otto.setUpPractice(subject));
+    void planAgain.start("practice", () => window.otto.setUpPractice(subject));
   };
   const waitingOnFiles = filesBusy(practice);
   const failedReads = practice.files.filter((f) => f.status === "failed").length;
   const kept = yes.capstones.filter((c) => !c.dropped).length;
 
-  const approve = (): void => void approval.run(() => window.otto.approvePractice(subject));
+  const approve = (): void => void approval.start("practiceYes", () => window.otto.approvePractice(subject));
 
   const tabs: TabSpec<TabId>[] = [
     { id: "skills", label: "Skills", count: yes.skills.length, body: <SkillTable subject={subject} yes={yes} /> },
@@ -421,10 +422,10 @@ function FileRows({ subject, file }: { subject: string; file: PracticeFileView }
 // ---- The capstones ------------------------------------------------------------------------------------
 
 /** The capstones the plan proposes, each with the box that keeps it; or, when the plan has none, the planner's reason and the button that asks for some. */
-function Capstones({ subject, practice, yes, ask, onAsk, asking }: Props & { ask: ReturnType<typeof useWork>; onAsk: () => void; asking: boolean }) {
+function Capstones({ subject, practice, yes, ask, onAsk, asking }: Props & { ask: ReturnType<typeof useStart>; onAsk: () => void; asking: boolean }) {
   const askForCapstones = (): void => {
     onAsk();
-    void ask.run(() => window.otto.askForCapstones(subject));
+    void ask.start("capstones", () => window.otto.askForCapstones(subject));
   };
   if (yes.capstones.length === 0) {
     return (

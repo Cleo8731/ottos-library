@@ -16,6 +16,7 @@ import { PageMessage } from "../PageMessage.tsx";
 import { AllRow, ColumnName, Facts, RowButton, RowState } from "../TableParts.tsx";
 import { TabsBox } from "../TabsBox.tsx";
 import { TickBox } from "../TickBox.tsx";
+import { useStart } from "../started.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { DEPTH_TIP } from "./depth-tip.tsx";
 import { FailedBox } from "./FailedBox.tsx";
@@ -33,12 +34,12 @@ const isDeeper = (c: DepthChange): boolean => DEPTHS.indexOf(c.to) > DEPTHS.inde
 const foldKey = (subject: string, section: string): string => `depths/${subject}/collapsed/${section}`;
 
 export function DepthsPage({ course, depths }: { course: Pick<SubjectCourse, "code">; depths: DepthReviewView }): ReactElement {
-  const again = useWork(`depths-again/${course.code}`);
+  const again = useStart(`depths-again/${course.code}`);
   if (depths.stage === "failed") {
     return (
       <>
         <FailedBox target="depths" title="New depths could not be worked out" reason={depths.note}>
-          <WorkButton className="quiet" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.run(() => window.otto.goOverDepths(course.code))}>
+          <WorkButton className="quiet" working={again.working} workingLabel="Starting…" tick={false} onClick={() => void again.start("depths", () => window.otto.goOverDepths(course.code))}>
             Try again
           </WorkButton>
           <button type="button" className="quiet" disabled={again.working} onClick={() => void window.otto.dismissDepths(course.code)}>

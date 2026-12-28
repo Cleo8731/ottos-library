@@ -14,6 +14,7 @@ import { PageMessage } from "../PageMessage.tsx";
 import { RetryBanner } from "../courses/RetryBanner.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { RemoveAsk, useRemoveAsk } from "../RemoveAsk.tsx";
+import { LeavingPage, useStart } from "../started.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import {
   SCHEDULE_COLORS,
@@ -98,10 +99,12 @@ interface PageProps {
   /** How an entry stands, and whether it can be started now. */
   standing: (entryId: number) => Standing;
   onLesson: (noteId: string, title: string, courseCode?: string) => void;
+  /** A press started the plan of a schedule: the page the user came from is shown again. */
+  onLeave: () => void;
 }
 
 /** The form and each schedule have their own place in Practice's scrolling panel. */
-export function SchedulesPage({ view, openOn, startMaking, onSelect, onPractise, standing, onLesson }: PageProps): ReactElement {
+export function SchedulesPage({ view, openOn, startMaking, onSelect, onPractise, standing, onLesson, onLeave }: PageProps): ReactElement {
   const schedule = view.schedules.find((s) => s.goalId === (openOn ?? view.shownGoalId)) ?? view.schedules[0];
   const canMake = view.courses.some((c) => c.blocked === null);
   const making = canMake && (startMaking || !schedule);
@@ -161,7 +164,9 @@ export function SchedulesPage({ view, openOn, startMaking, onSelect, onPractise,
               ))}
             </div>
           )}
-          <ScheduleCard key={schedule.goalId} view={view} schedule={schedule} onPractise={onPractise} standing={standing} onLesson={onLesson} />
+          <LeavingPage value={{ name: schedule.goalName, leave: onLeave }}>
+            <ScheduleCard key={schedule.goalId} view={view} schedule={schedule} onPractise={onPractise} standing={standing} onLesson={onLesson} />
+          </LeavingPage>
           {canMake && (
             <p>
               <button type="button" className="quiet" onClick={() => onSelect(schedule.goalId, true)}>Create new schedule</button>
@@ -173,8 +178,11 @@ export function SchedulesPage({ view, openOn, startMaking, onSelect, onPractise,
   );
 }
 
+/** What a schedule waits for whose course has no confirmed plan yet. The plan may still be being made, so this asks for nothing: the course's own banner does. */
+export const waitsForPlan = (s: Pick<PracticeScheduleView, "waitingCourses">): string => `This schedule waits for the course plan of ${s.waitingCourses.map((c) => c.name).join(" and ")}.`;
+
 /** True while a call of the schedule's works on it. */
-const isBusy = (s: PracticeScheduleView): boolean => s.state === "reading" || s.state === "ladders" || s.state === "planning";
+export const isBusy = (s: PracticeScheduleView): boolean => s.state === "reading" || s.state === "ladders" || s.state === "planning";
 
 /** What the schedule's own work is, while it runs. */
 function workingLine(s: PracticeScheduleView): string {
@@ -197,7 +205,7 @@ type CardPart = "plan" | "skills" | "form";
 /** One schedule: what it is for and where it stands, then the skills to look over, or its plan. */
 function ScheduleCard({ view, schedule: s, onPractise, standing, onLesson }: CardProps) {
   const root = useDestination<HTMLElement>(`schedule/${s.goalId}`);
-  const again = useWork(`schedule-again/${s.goalId}`);
+  const again = useStart(`schedule-again/${s.goalId}`);
   const show = useWork(`schedule-show/${s.goalId}`);
   const [part, setPart] = useLasting<CardPart>(`practice/schedule/${s.goalId}/part`, "plan");
   const busy = isBusy(s);
@@ -206,7 +214,7 @@ function ScheduleCard({ view, schedule: s, onPractise, standing, onLesson }: Car
   const looking = !busy && (s.state === "look" || (part === "skills" && s.state !== "waiting"));
   const retry = (
     <>
-      <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} disabled={s.planBlocked !== null} onClick={() => void again.run(() => window.otto.planPracticeSchedule(s.goalId))}>
+      <WorkButton className="quiet small" working={again.working} workingLabel="Starting…" tick={false} disabled={s.planBlocked !== null} onClick={() => void again.start("schedule", () => window.otto.planPracticeSchedule(s.goalId))}>
         Plan again
       </WorkButton>
       {again.error !== null && <WorkError>{again.error}</WorkError>}
@@ -245,7 +253,7 @@ function ScheduleCard({ view, schedule: s, onPractise, standing, onLesson }: Car
       )}
       {s.state === "waiting" && (
         <div className="practice-notice">
-          <p>Please confirm the course plan of {s.waitingCourses.map((c) => c.name).join(" and ")} first.</p>
+          <p>{waitsForPlan(s)}</p>
           {s.waitingCourses.map((c) => (
             <OpenCourse key={c.code} code={c.code} name={s.waitingCourses.length > 1 ? c.name : "the plan"} what="plan" />
           ))}

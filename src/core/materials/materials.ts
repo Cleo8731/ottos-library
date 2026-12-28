@@ -25,7 +25,6 @@ import { learnerContext } from "../learner.ts";
 import { wantsLines } from "../librarian/sifting.ts";
 import { planRow } from "../librarian/state.ts";
 import { failureText } from "../calls/failure.ts";
-import { attachSolution, keptSolution, setKeptState } from "../practice/files-store.ts";
 import type { EntryOutcome } from "../sources/inbox.ts";
 import { removeOwnSource } from "../sources/remove.ts";
 import type { SourceRecord, SourceStore } from "../sources/store.ts";
@@ -372,22 +371,6 @@ export class Materials {
     this.o.routes.problemFilesChanged(subject);
     this.o.routes.factsFilesChanged(subject);
     this.route(subject, [sourceId], new Map());
-    this.changed();
-    return { ok: true };
-  }
-
-  /** The user's answer on a kept solution whose problem was not clear: it answers that problem, or it does not. */
-  answerSolution(subject: string, id: number, answers: boolean): MaterialsResult {
-    const kept = keptSolution(this.o.db, subject, id);
-    if (kept === null || kept.state !== "ask" || kept.bankKey === null) return NO("That question is answered already.");
-    if (answers) {
-      attachSolution(this.o.db, subject, kept.bankKey, kept.solution);
-      setKeptState(this.o.db, id, "matched", kept.bankKey);
-    } else {
-      // It goes on waiting: a later file may bring the problem it answers.
-      setKeptState(this.o.db, id, "kept");
-    }
-    logEvent(this.o.db, "kept_solution_answered", { subject, id, answers }, this.clock);
     this.changed();
     return { ok: true };
   }

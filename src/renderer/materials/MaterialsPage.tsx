@@ -13,7 +13,7 @@
 // both under the app's own stores, so coming back shows the same thing.
 import { ChevronRight, Ellipsis, TriangleAlert, X } from "lucide-react";
 import { useCallback, useRef, useState, type ReactElement, type ReactNode } from "react";
-import type { MaterialFile, MaterialIntake, MaterialPage, MaterialSite, MaterialTaking, MaterialsView, SolutionAsk } from "../../shared/materials.ts";
+import type { MaterialFile, MaterialIntake, MaterialPage, MaterialSite, MaterialTaking, MaterialsView } from "../../shared/materials.ts";
 import { intakeFailures, MATERIAL_USES } from "../../shared/materials.ts";
 import { useDestination } from "../banner-target.ts";
 import { intakeText, readText } from "../courses/course-needs.ts";
@@ -184,7 +184,7 @@ export function MaterialsContent({ subject, view, look = null }: { subject: stri
 
 /**
  * The questions about the course's files and what went wrong with them, each where it is answered: a changed copy (a new version,
- * or keep both), a solution whose problem is not clear, files that could not be read, a sorting that did not work out. Last, as an
+ * or keep both), files that could not be read, a sorting that did not work out. Last, as an
  * offer the user may leave, the button that sorts the files nobody has sorted.
  */
 function Asks({ subject, view, look }: { subject: string; view: MaterialsView; look: FilesLook | null }) {
@@ -202,7 +202,7 @@ function Asks({ subject, view, look }: { subject: string; view: MaterialsView; l
   );
   // A manual choice can sort the last file without another automatic sort.
   const sortFailed = unsorted === 0 ? null : view.sortProblem ?? sort.error;
-  if (look === null && copies.length === 0 && view.solutionAsks.length === 0 && sortFailed === null && (unsorted === 0 || view.sorting) && reads < 2 && (failed < 2 || !retryable)) return null;
+  if (look === null && copies.length === 0 && sortFailed === null && (unsorted === 0 || view.sorting) && reads < 2 && (failed < 2 || !retryable)) return null;
   return (
     <div className="banners materials-asks" data-design-rules>
       {look !== null && (
@@ -216,7 +216,6 @@ function Asks({ subject, view, look }: { subject: string; view: MaterialsView; l
         </section>
       )}
       {copies.length > 0 && <CopyAsks subject={subject} copies={copies} />}
-      {view.solutionAsks.length > 0 && <SolutionAsks subject={subject} asks={view.solutionAsks} />}
       {failed > 1 && retryable > 0 && <CourseFailure subject={subject} retry={{ action: "intake", count: retryable, text: intakeText(failed) }} />}
       {reads > 1 && <CourseFailure subject={subject} retry={{ action: "read", count: reads, text: readText(reads) }} />}
       {sortFailed !== null && (
@@ -269,51 +268,6 @@ export function CopyAsks({ subject, copies }: { subject: string; copies: readonl
         <button type="button" className="quiet" disabled={answer.working} onClick={() => say("version")}>
           Replace it
         </button>
-      </div>
-      {answer.error !== null && <WorkError>{answer.error}</WorkError>}
-    </section>
-  );
-}
-
-/**
- * The solutions whose problem is not clear, one at a time: the solution and the problem it may answer side by side, since the
- * answer turns on reading both. The next one shows when this one is answered.
- */
-function SolutionAsks({ subject, asks }: { subject: string; asks: readonly SolutionAsk[] }) {
-  const answer = useWork(`materials-solution/${subject}`);
-  const ask = asks[0];
-  const presses = useNextQuestion(ask?.id);
-  if (ask === undefined) return null;
-  const say = (answers: boolean): void => void answer.run(() => window.otto.answerSolution(subject, ask.id, answers));
-  return (
-    <section className="banner materials-solution" data-destination="solution" aria-label="A solution whose problem is not clear">
-      <p className="banner-question with-tip">
-        Does this solution answer this problem?
-        {asks.length > 1 && <span className="plan-count">({asks.length} to answer)</span>}
-        <FloatTip label="About: a solution's problem" tip="Yes: the problem gets this solution as its answer key. No: the solution is kept, in case a later file brings its problem." />
-      </p>
-      <div className="banner-actions" {...presses}>
-        <button type="button" className="quiet" disabled={answer.working} onClick={() => say(false)}>
-          No
-        </button>
-        <button type="button" className="quiet" disabled={answer.working} onClick={() => say(true)}>
-          Yes
-        </button>
-      </div>
-      <div className="materials-pair">
-        <div>
-          <p className="label">
-            Solution{ask.label === "" ? "" : ` ${ask.label}`}, {ask.fromFile}
-          </p>
-          <p className="materials-quote">{ask.solution}</p>
-        </div>
-        <div>
-          <p className="label">
-            {ask.problem.title}
-            {ask.problem.where === "" ? "" : `, ${ask.problem.where}`}
-          </p>
-          <p className="materials-quote">{ask.problem.statement}</p>
-        </div>
       </div>
       {answer.error !== null && <WorkError>{answer.error}</WorkError>}
     </section>

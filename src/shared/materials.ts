@@ -199,18 +199,6 @@ export interface MaterialSite {
   problems: number;
 }
 
-/** A kept solution whose problem is not clear: the user says whether it answers this problem. */
-export interface SolutionAsk {
-  id: number;
-  /** The file of solutions, by name. */
-  fromFile: string;
-  /** The solution's own number or name in its file; empty when it has none. */
-  label: string;
-  solution: string;
-  /** The problem it may answer. */
-  problem: { title: string; where: string; statement: string };
-}
-
 /** What extra reading adds to one written note of the course (core/librarian/note-additions.ts). */
 export interface MaterialAddition {
   id: number;
@@ -245,7 +233,6 @@ export interface MaterialsView {
   sorting: boolean;
   /** Why the last sorting did not work out, until the next one starts; null otherwise. */
   sortProblem: string | null;
-  solutionAsks: SolutionAsk[];
   /** What the course's extra reading adds to its written notes, in the order it was found. */
   additions: MaterialAddition[];
 }
@@ -254,8 +241,6 @@ export interface MaterialsView {
 export interface MaterialNeeds {
   /** Files that look like a changed copy of another: the user says whether each is a new version. */
   copies: number;
-  /** Kept solutions whose problem is not clear: the user says whether each answers the problem named. */
-  solutions: number;
   /** Files the app could not read when they were given; a zip or folder that could not be opened counts as one. */
   failedFiles: number;
   /** How many of those files can be given again from their original location. */
@@ -275,7 +260,7 @@ export interface MaterialNeeds {
 }
 
 /** A course whose materials wait for nothing. */
-export const NO_MATERIAL_NEEDS: MaterialNeeds = { copies: 0, solutions: 0, failedFiles: 0, retryableFiles: 0, failedReads: 0, sorting: false, unsorted: 0, sortProblem: null, additions: 0, failedAdditions: 0 };
+export const NO_MATERIAL_NEEDS: MaterialNeeds = { copies: 0, failedFiles: 0, retryableFiles: 0, failedReads: 0, sorting: false, unsorted: 0, sortProblem: null, additions: 0, failedAdditions: 0 };
 
 /** Each refused file counts once. A failure of the whole folder or zip counts once too. */
 export function intakeFailures(refused: readonly unknown[], notes: readonly string[]): number {
@@ -314,8 +299,6 @@ export interface MaterialsApi {
   /** Sorts every file the user has not set by hand anew, while the course waits for their look at its files. */
   sortMaterialsAgain(subject: string): Promise<MaterialsResult>;
   answerCopy(subject: string, sourceId: string, answer: CopyAnswer): Promise<MaterialsResult>;
-  /** Whether a kept solution answers the problem the app thinks it does. */
-  answerSolution(subject: string, id: number, answers: boolean): Promise<MaterialsResult>;
   /** Gives a zip, a folder or a file again from where it was on the computer. */
   retryIntake(subject: string, id: number): Promise<MaterialsResult>;
   retryFailedIntakes(subject: string): Promise<MaterialsResult>;
@@ -345,7 +328,6 @@ export const MATERIALS_CHANNELS = {
   sortMaterials: "otto:sort-materials",
   sortMaterialsAgain: "otto:sort-materials-again",
   answerCopy: "otto:answer-copy",
-  answerSolution: "otto:answer-solution",
   retryIntake: "otto:retry-intake",
   retryFailedIntakes: "otto:retry-failed-intakes",
   dismissIntake: "otto:dismiss-intake",

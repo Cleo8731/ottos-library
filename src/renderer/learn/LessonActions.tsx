@@ -4,8 +4,8 @@
 //   Resume: a bookmark, the accent's outline; solid accent where it is the page's one main action (Next lessons' unfinished tray).
 import { BookOpen, Bookmark, Check, Pencil, Play, type LucideIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
-import type { LearnEntry, PendingNote, WriteLessonResult } from "../../shared/learn.ts";
-import { FloatTip, HoverNote } from "../HoverNote.tsx";
+import type { LearnEntry, OutlineLesson, PendingNote, WriteLessonResult } from "../../shared/learn.ts";
+import { FloatTip, HoverNote, useHoverTip } from "../HoverNote.tsx";
 import { RowState } from "../TableParts.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 
@@ -79,6 +79,24 @@ export function DeeperTag({ entry }: { entry: LearnEntry }): ReactElement | null
     <LessonTag about={`${before} This lesson takes it to ${deeper.to}.`}>
       Deeper
     </LessonTag>
+  );
+}
+
+const NO_WRITE: Record<NonNullable<OutlineLesson["noteState"]>, string> = {
+  waiting: "Its note hasn’t been written yet.",
+  writing: "Its note is being written now.",
+  failed: "Its note could not be written. You can try again on the course’s page in the Library.",
+  unchecked: "Its note hasn’t been checked yet.",
+};
+
+/** Write for a lesson whose note is not ready: grey, and why under the pointer. The keyboard reaches it, so that the words can be read there too. */
+export function NoWriteYet({ noteState }: { noteState: NonNullable<OutlineLesson["noteState"]> }): ReactElement {
+  const { owner, id, words } = useHoverTip(NO_WRITE[noteState]);
+  return (
+    <>
+      <Act kind="write" aria-disabled="true" aria-describedby={id} {...owner} />
+      {words}
+    </>
   );
 }
 

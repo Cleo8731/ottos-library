@@ -79,7 +79,7 @@ export function DockerStartNotice(): ReactElement | null {
   if (status === null || closed || stepAside) return null;
   if (status.state === "starting")
     return (
-      <div className="docker-notice" role="status">
+      <div className="app-notice" role="status">
         <span className="work-spinner" aria-hidden="true" />
         <p>
           <b>Starting Docker Desktop</b>, which the app needs to run code. This can take a minute.
@@ -88,16 +88,16 @@ export function DockerStartNotice(): ReactElement | null {
     );
   if (status.state === "failed")
     return (
-      <div className="docker-notice docker-notice-failed" role="alert">
+      <div className="app-notice is-problem" role="alert">
         <p>{status.reason}</p>
-        <button type="button" className="docker-notice-close" aria-label="Close this message" title="Close" onClick={() => setClosed(true)}>
+        <button type="button" className="app-notice-close" aria-label="Close this message" title="Close" onClick={() => setClosed(true)}>
           <X size={16} aria-hidden="true" />
         </button>
       </div>
     );
   if (status.state === "started" && showStarted)
     return (
-      <div className="docker-notice" role="status">
+      <div className="app-notice" role="status">
         <p>Docker Desktop is running.</p>
       </div>
     );

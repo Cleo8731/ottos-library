@@ -51,17 +51,25 @@ What stays exactly as it is:
 
 Code checks your answer: the same words, numbers, amounts of money, anchors, links, figures' lines, bold labels, headings, list items and code; every word that left a sentence must be inside a formula; and every formula must draw in KaTeX. Give back the whole note text, with the maths rewritten, by calling the output tool. If the note has no maths to rewrite, give it back unchanged.`;
 
-// An equals sign between spaces, or a maths sign, a raised or lowered digit, or a Greek letter used as a symbol.
-const MATHS = /\s=\s|[×÷√Σ∑≈≤≥²³ⁿ₀-₉βσμρδλθ]/;
+// A maths sign, a raised or lowered digit, or a Greek letter used as a symbol.
+const SYMBOL = /[×÷√Σ∑≈≤≥²³ⁿ₀-₉βσμρδλθ]/;
+// An equals sign between spaces, with no code on either side of it (CODE_SPAN leaves a backtick where code stood).
+const EQUALS = /(?<!`)\s=\s(?!`)/;
+// Code inside a sentence, between backticks.
+const CODE_SPAN = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
 
-/** Whether a note shows maths as plain text and has no formula yet: the notes the pass is for. A note written with formulas never is. */
+/**
+ * Whether a note shows maths as plain text and has no formula yet: the notes the pass is for. A note written with formulas never is.
+ * Programs are not maths: code is left out, and in a note that holds a program an equals sign alone says nothing, since its sentences and
+ * the output it shows speak of the program's values ("`n` = 3", "total = 7"). Five of the user's 425 notes were offered for that alone,
+ * and the model gave each back unchanged (2026-12-27).
+ */
 export function showsPlainMaths(body: string): boolean {
-  // With no dollars or fences mathParts returns the whole text as one prose block.
-  if (!/\$|`{3}|~{3}/.test(body)) return MATHS.test(body + "\n");
   const parts = mathParts(body);
   if (parts.formulas.length > 0) return false;
-  const text = [parts.prose, ...parts.code.filter((c) => PLAIN_BLOCKS.has(c.info.toLowerCase())).map((c) => c.text)].join("\n");
-  return MATHS.test(text);
+  const isPlain = (info: string): boolean => PLAIN_BLOCKS.has(info.toLowerCase());
+  const text = [parts.prose.replace(CODE_SPAN, "`"), ...parts.code.filter((c) => isPlain(c.info)).map((c) => c.text)].join("\n");
+  return SYMBOL.test(text) || (parts.code.every((c) => isPlain(c.info)) && EQUALS.test(text));
 }
 
 type MathsCheck = { body: string; plain: boolean };

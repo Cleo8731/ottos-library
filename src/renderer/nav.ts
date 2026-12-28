@@ -281,6 +281,29 @@ export function onHistoryMove(then: () => void): () => void {
   return () => moveListeners.delete(then);
 }
 
+/**
+ * Leaves a place whose work is done for the one before it, as Back does, and takes it out of the list, so neither Back nor Forward leads
+ * to it again. `rest` is where its page is found the next time it is opened from the side bar. Gives the place gone to; null, with
+ * nothing moved, when there is none before it.
+ */
+export function leavePlace(rest: string): Place | null {
+  const now = here();
+  const to = entries[index - 1];
+  lastAt.set(now.view, rest);
+  if (to === undefined) return null;
+  entries.splice(index, 1);
+  index -= 1;
+  // The places before and after it may say the same: one of the two goes, so no step leads to where the user is.
+  if (same(entries[index + 1], to)) entries.splice(index + 1, 1);
+  over = false;
+  reachedIn = gesture;
+  returnedIn = gesture;
+  ask(to);
+  for (const listener of moveListeners) listener();
+  tell();
+  return { view: to.view, at: to.at };
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

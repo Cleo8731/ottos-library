@@ -71,6 +71,12 @@ test("a note is offered when it shows maths as plain text and has no formula yet
   );
   assert.equal(showsPlainMaths("Definition.\n\n```text\nRA = RF + βA × MRP\n```"), true, "formula lines in a text block");
   assert.equal(showsPlainMaths("```python\nx = 1\n```"), false, "code is not maths");
+  // A programming note speaks of its program's values, in code and beside it, and shows what the program prints.
+  const program = "```cpp\nint n = 3;\n```";
+  assert.equal(showsPlainMaths("Set it with `int k = 5;` first."), false, "code inside a sentence is not maths");
+  assert.equal(showsPlainMaths("The loop starts with `n` = 3."), false, "nor is the value of a name of the program");
+  assert.equal(showsPlainMaths(`${program}\n\nIt prints:\n\n\`\`\`text\ntotal = 7\n\`\`\``), false, "nor is what a program prints");
+  assert.equal(showsPlainMaths(`${program}\n\nThe loop runs n² times.`), true, "a maths sign beside a program is maths");
 });
 
 test("the card and its queue follow edits, new notes and completed checks in note number order", async () => {

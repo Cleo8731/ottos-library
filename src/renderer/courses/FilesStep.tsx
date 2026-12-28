@@ -11,6 +11,7 @@ import { CopyAsks, FileMenu, FileName, FileState, needsSorting } from "../materi
 import { UsesCells, UsesHeads, UsesRefusal, UsesTable } from "../materials/UsesTable.tsx";
 import { useMaterials } from "../materials/useMaterials.ts";
 import { TabsBox } from "../TabsBox.tsx";
+import { useStart } from "../started.ts";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { FailedBox } from "./FailedBox.tsx";
 import "../materials/materials.css";
@@ -35,7 +36,7 @@ export function FilesStep({ subject, part = "course", only, fromFiles }: Props):
 
 /** The page as drawn for one reading of the course's materials. */
 export function FilesStepView({ subject, part = "course", view, only, fromFiles }: Props & { view: MaterialsView }): ReactElement {
-  const start = useWork(`plan-files/${subject}/${part}`);
+  const start = useStart(`plan-files/${subject}/${part}`);
   const again = useWork(`sort-again/${subject}`);
   const files = inOrder(view.files.filter((f) => f.replacedBy === null && (only === undefined || only.includes(f.id))));
   // The first sorting has nothing to show yet.
@@ -95,7 +96,7 @@ export function FilesStepView({ subject, part = "course", view, only, fromFiles 
               Sort again
             </WorkButton>
           )}
-          <WorkButton className="primary" working={start.working} workingLabel={nothing ? "Closing…" : "Starting…"} tick={false} disabled={gate !== null} onClick={() => void start.run(() => window.otto.planFiles(subject, part))}>
+          <WorkButton className="primary" working={start.working} workingLabel={nothing ? "Closing…" : "Starting…"} tick={false} disabled={gate !== null} onClick={() => void start.start(nothing ? null : part === "course" ? "plan" : teaches ? "more" : "extra", () => window.otto.planFiles(subject, part))}>
             {nothing ? "Done" : part === "course" ? "Plan this course" : teaches ? "Plan the new concepts" : "Read the files"}
           </WorkButton>
         </footer>

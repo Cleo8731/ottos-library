@@ -6,13 +6,14 @@
 // marks it on both sides, and a second press opens it (LibraryScreen.tsx decides what a press does, and library-state.ts keeps
 // which course is shown).
 import { WorkView } from "../lasting.ts";
-import { ArrowRight, ChevronRight, Ellipsis, LoaderCircle, Plus, SquareArrowOutUpRight, TriangleAlert } from "lucide-react";
+import { ArrowRight, ChevronRight, Clock, Ellipsis, LoaderCircle, Plus, SquareArrowOutUpRight, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { chapterRuns, writingCounts, writingStatus, type ChapterRun, type CoursesView, type LibrarianPause, type SubjectCourse } from "../../shared/courses.ts";
 import type { SubjectToolsView, ToolsView } from "../../shared/finder.ts";
 import type { PracticeView, SubjectPracticeView } from "../../shared/practice.ts";
 import { courseNeeds, failedNotes, waiting, WRITING_STAGES, type CoursePageKind, type Need } from "../courses/course-needs.ts";
 import { pointAt } from "../banner-target.ts";
+import { courseWork, type WorkLine } from "../courses/course-work.ts";
 import { CourseRetry } from "../courses/RetryBanner.tsx";
 import { CoursePurpose } from "../courses/CoursePurpose.tsx";
 import { RenameCourse } from "../courses/RenameCourse.tsx";
@@ -188,12 +189,12 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
         <ul className="lib-list">
           {courses.subjects.map((course) => {
             const count = WRITING_STAGES.has(course.stage) ? writingCounts(course).written : null;
-            const waits = waiting(
-              course,
-              tools?.subjects.find((t) => t.subject === course.code) ?? null,
-              practice?.subjects.find((p) => p.subject === course.code) ?? null,
-            );
-            const working = writingNow(course, courses) || course.materials.sorting || (!paused && (course.stage === "planning" || (course.stage !== "ready" && course.more?.stage === "planning") || course.depths?.stage === "running"));
+            const [itsTools, itsPractice] = [tools?.subjects.find((t) => t.subject === course.code) ?? null, practice?.subjects.find((p) => p.subject === course.code) ?? null];
+            const waits = waiting(course, itsTools, itsPractice);
+            const work = courseWork(course, itsTools, itsPractice, paused);
+            const working = writingNow(course, courses) || work.some((line) => line.turns);
+            // Work that only waits, for the planner's turn or for a pause to end, is a still clock: the press that asked for it was heard.
+            const inLine = working ? undefined : work[0];
             return (
               <li key={course.code} style={colourOf(course)}>
                 <button type="button" className="lib-course-line" data-course={course.code} data-drop-course={course.code} data-waits={waits?.kind} title={waits?.text} onClick={() => onAt({ kind: "course", code: course.code })}>
@@ -203,6 +204,12 @@ function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProp
                   {waits !== null && <span className="visually-hidden">. {waits.text}</span>}
                   <span className="end">
                     {working && <Working words=". The app is working on this course" />}
+                    {inLine !== undefined && (
+                      <span className="lib-in-line" title={inLine.text}>
+                        <Clock {...ICON} size={14} />
+                        <span className="visually-hidden">. {inLine.text}</span>
+                      </span>
+                    )}
                     <ChevronRight {...ICON} size={16} className="go" />
                   </span>
                 </button>
@@ -250,23 +257,13 @@ function CourseSide({ course, sections, tools, practice, pause, writing, chosen,
   const counts = writingCounts(course);
   const failed = failedNotes(course);
   const needs = courseNeeds(course, tools, practice);
-  const paused = pause !== null;
-  // Pages added to a confirmed course are read for new concepts; until the course is confirmed they only wait, and its ask says so.
-  const more = course.stage === "ready" ? null : (course.more ?? null);
-  const working: { text: string; turns: boolean }[] = [];
-  if (course.materials.sorting) working.push({ text: "The app is sorting this course’s files.", turns: true });
-  if (course.stage === "queued") working.push({ text: course.note ?? "Waiting to be planned.", turns: false });
-  if (course.stage === "planning") working.push({ text: "The app is planning this course. This can take half an hour or more.", turns: !paused });
-  if (more?.stage === "queued") working.push({ text: more.note ?? "New concepts for this course are waiting to be planned.", turns: false });
-  if (more?.stage === "planning") working.push({ text: "The app is planning new concepts for this course.", turns: !paused });
-  if (course.depths?.stage === "waiting") working.push({ text: course.depths.note ?? "The depths of this course are waiting to be gone over.", turns: false });
-  if (course.depths?.stage === "running") working.push({ text: "The app is going over how deep each concept goes.", turns: !paused });
+  const working: WorkLine[] = courseWork(course, tools, practice, pause !== null);
   // The count after the name is of the notes written, so the rest are said here; the mark turns while the app writes them.
   if (counts.writing > 0) working.push({ text: `Being written (${counts.writing})`, turns: true });
   if (counts.notWritten > 0) working.push({ text: `Not written yet (${counts.notWritten})`, turns: writing && counts.writing === 0 });
   const banner = (need: Need): React.ReactNode => (
     <Banner key={`${need.page}/${need.target}`} text={need.text} why={need.why} kind={need.kind} button="Open"
-      retry={need.retry && <CourseRetry subject={course.code} retries={[need.retry]} />}
+      retry={need.retry && <CourseRetry subject={course.code} name={course.name} retries={[need.retry]} />}
       onOpen={() => {
         pointAt(`${need.page}/${course.code}`, need.target);
         actions.onPage(course.code, need.page);
@@ -298,7 +295,7 @@ function CourseSide({ course, sections, tools, practice, pause, writing, chosen,
             {/* The course's settings name each note that failed, with why and the button that tries it again. */}
             {failed !== null && (
               <Banner text={failed} why="" kind="trouble" button="See why"
-                retry={<CourseRetry subject={course.code} retries={[{ action: "notes", count: counts.failed, text: failed }]} />}
+                retry={<CourseRetry subject={course.code} name={course.name} retries={[{ action: "notes", count: counts.failed, text: failed }]} />}
                 onOpen={() => {
                   pointAt(`writing/${course.code}`, "notes");
                   actions.onCourseSettings(course.code);
@@ -552,7 +549,7 @@ function CourseMenu({ course, onPage, onCourseSettings }: { course: SubjectCours
         </ul>
       )}
       {renaming && <RenameCourse course={course} onClose={() => setRenaming(false)} />}
-      {wants && <CoursePurpose course={course} onClose={() => setWants(false)} onAgain={(page) => onPage(course.code, page)} />}
+      {wants && <CoursePurpose course={course} onClose={() => setWants(false)} />}
     </span>
   );
 }

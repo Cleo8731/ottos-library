@@ -16,7 +16,8 @@ import type { SubjectPracticeView } from "../../shared/practice.ts";
 import { useApplyFirst } from "../applying.tsx";
 import { FloatTip } from "../HoverNote.tsx";
 import { RetryBanner } from "../courses/RetryBanner.tsx";
-import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
+import { useStart } from "../started.ts";
+import { WorkButton, WorkError } from "../WorkButton.tsx";
 import { PracticeLadders } from "./PracticeLadders.tsx";
 import { useCourseLink } from "../courses/course-links.ts";
 import { PracticeSetup } from "./PracticeSetup.tsx";
@@ -27,9 +28,9 @@ import "./practice.css";
 export function PracticeCard({ practice, inWindow = false, courseName }: { practice: SubjectPracticeView; inWindow?: boolean; courseName?: string }) {
   const { stage, subject, settings } = practice;
   const open = useCourseLink(subject);
-  const setUp = useWork(`practice-set-up/${subject}`);
+  const setUp = useStart(`practice-set-up/${subject}`);
   const applyFirst = useApplyFirst();
-  const start = (): void => void setUp.run(() => window.otto.setUpPractice(subject), applyFirst);
+  const start = (): void => void setUp.start("practice", () => window.otto.setUpPractice(subject), applyFirst);
   if (stage === "idle") return null;
   if (stage === "ready" && practice.yes !== null && !inWindow) return <PracticeYes subject={subject} practice={practice} yes={practice.yes} />;
   // The settings are a form to send while Practice is not set up, and a thing to change once it is.

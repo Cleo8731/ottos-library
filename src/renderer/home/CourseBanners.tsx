@@ -30,7 +30,7 @@ export function CourseBannerList({ banners, onOpen }: { banners: readonly Course
             <b className="banner-name">{b.name}:</b> {b.text}
           </p>
           <div className="banner-actions">
-            {b.retries.length > 0 && <CourseRetry subject={b.code} retries={b.retries} />}
+            {b.retries.length > 0 && <CourseRetry subject={b.code} name={b.name} retries={b.retries} />}
             <button type="button" className="quiet" onClick={() => {
               pointAt(`${b.page}/${b.code}`, b.target, b.target === "notes" ? b.retries[0]?.key : undefined);
               onOpen(b.code, b.page);

@@ -3,7 +3,7 @@
 // bar opens a page (openView) or a page says where it is (reportAt).
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { finishReviewPlace, showReview, goBack, goForward, isReturn, keepScroll, navPlaces, navState, noteGesture, openView, placeIsOver, reportAt, resetNav, scrollOf, stepInPlace, wantedPlace } from "../src/renderer/nav.ts";
+import { finishReviewPlace, showReview, goBack, goForward, isReturn, keepScroll, leavePlace, navPlaces, navState, noteGesture, openView, placeIsOver, reportAt, resetNav, scrollOf, stepInPlace, wantedPlace } from "../src/renderer/nav.ts";
 import { loadSidebar, setSidebarCollapsed } from "../src/renderer/sidebar-store.ts";
 import type { View } from "../src/shared/api.ts";
 
@@ -131,6 +131,43 @@ test("a place that is over gives its entry to the place the user goes to next", 
   placeIsOver(false);
   press("home");
   assert.deepEqual(list(), ["home", "learn", "learn:lesson:8", "[home]"]);
+});
+
+test("a place whose work has started is left for the one before it, and nothing leads to it again", () => {
+  press("library");
+  inPage("library", "course");
+  inPage("library", "files");
+  noteGesture();
+  assert.deepEqual(leavePlace("course"), { view: "library", at: "course" });
+  assert.deepEqual(list(), ["home", "library", "[library:course]"], "Forward does not lead back to it either");
+  assert.deepEqual(wantedPlace(), { view: "library", at: "course", ticket: 1 });
+
+  // Home's banner opened the page: the user is back on Home, and the Library opens on the course the next time, not on the page left.
+  resetNav();
+  noteGesture();
+  openView("library", "target");
+  reportAt("library", "files");
+  assert.deepEqual(list(), ["home", "[library:files]"]);
+  noteGesture();
+  assert.deepEqual(leavePlace("course"), { view: "home", at: "" });
+  assert.deepEqual(list(), ["[home]"]);
+  press("library");
+  assert.deepEqual(wantedPlace(), { view: "library", at: "course", ticket: 2 });
+
+  resetNav();
+  assert.equal(leavePlace(""), null, "with no place before it nothing moves");
+  assert.deepEqual(list(), ["[home]"]);
+});
+
+test("leaving a place that stood between two visits of one page keeps one of them", () => {
+  press("library");
+  inPage("library", "files");
+  inPage("library", "");
+  noteGesture();
+  goBack();
+  noteGesture();
+  leavePlace("");
+  assert.deepEqual(list(), ["home", "[library]"]);
 });
 
 test("a place that can no longer be shown gives its entry to what the page shows instead", () => {

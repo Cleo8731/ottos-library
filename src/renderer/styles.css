@@ -2562,14 +2562,26 @@ input[type="radio"]:disabled:checked {
 }
 
 
-/* ---- Docker Desktop being started (DockerStart.tsx) ----
-   A small card in the window's bottom right corner, over whatever page is open: a spinner and one sentence while Docker Desktop starts,
-   or why it did not start, in the warning colours, with a close button. */
-.docker-notice {
+/* ---- Notices (notices.tsx) ----
+   Small cards in the window's bottom right corner, over whatever page is open, one above the other: what has started, what became of
+   dropped files, and Docker Desktop's start (DockerStart.tsx). One that says something went wrong is in the warning colours. */
+.app > .app-notices {
   position: fixed;
   z-index: 60;
   right: var(--s5);
   bottom: var(--s5);
+  display: grid;
+  justify-items: end;
+  gap: var(--s2);
+  margin: 0;
+  pointer-events: none;
+}
+
+.app-notices > * {
+  pointer-events: auto;
+}
+
+.app-notice {
   display: flex;
   align-items: flex-start;
   gap: var(--s3);
@@ -2580,23 +2592,24 @@ input[type="radio"]:disabled:checked {
   background: var(--pop);
   box-shadow: var(--pop-shadow);
   font-size: var(--fs-2);
+  overflow-wrap: anywhere;
 }
 
-.docker-notice p {
+.app-notice p {
   margin: 0;
 }
 
-.docker-notice .work-spinner {
+.app-notice .work-spinner {
   margin-top: 3px;
 }
 
-.docker-notice-failed {
+.app-notice.is-problem {
   border-color: var(--warn-edge);
   background: var(--warn-wash);
   color: var(--warn);
 }
 
-.docker-notice-close {
+.app-notice-close {
   flex: none;
   display: grid;
   place-items: center;
@@ -2611,7 +2624,7 @@ input[type="radio"]:disabled:checked {
   cursor: pointer;
 }
 
-.docker-notice-close:hover {
+.app-notice-close:hover {
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
 

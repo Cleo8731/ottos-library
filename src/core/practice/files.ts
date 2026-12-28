@@ -11,6 +11,9 @@
 // file whose problems are in the bank is offered to the plan: the settings say "Plan practice again" (the plan has not seen it), and
 // a plan waiting for the yes shows the file with a tick box. The tick and the use "problems" are one thing: taking the use away
 // unticks the file, so no new ladder picks its problems, and the problems and the learner's attempts stay.
+//
+// When no file is left to read, the solutions whose problem was not clear are decided in one call for each course (solution-check.ts). It
+// asks the user nothing. If that call does not work out, the solutions wait for the next file or the next start of the app.
 import type { CallDeps } from "../calls/call.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import { systemClock, type Clock } from "../clock.ts";
@@ -25,6 +28,8 @@ import { copyKey } from "../../shared/locate-quote.ts";
 import { mayRead } from "../../shared/materials.ts";
 import type { PracticeResult } from "../../shared/practice.ts";
 import { partsOf, problemsOf, runFileRead, type ReadProblem } from "./file-reader.ts";
+import { runSolutionCheck, type DoubtfulPair } from "./solution-check.ts";
+import { resolveSetting } from "../calls/settings.ts";
 import { failureText, programErrorText } from "../calls/failure.ts";
 import {
   askSolution,
@@ -40,7 +45,9 @@ import {
   setFigureFile,
   setFileStatus,
   setFileTicked,
+  setKeptState,
   setReadParts,
+  subjectsWithDoubts,
   unfinishedFiles,
   unsolvedProblems,
   type FileSourceRow,
@@ -78,6 +85,7 @@ export class PracticeFiles {
   /** At the app's start: a file that was being read when the app closed is shown as stopped, with its button (a call can take long, so it is not started again by itself). */
   start(): void {
     for (const f of unfinishedFiles(this.o.db)) setFileStatus(this.o.db, f.id, { status: "failed", note: "The app was closed while this file was being read, so it stopped." }, this.clock);
+    this.tail = this.tail.then(() => this.decideSolutions());
     this.changed();
   }
 
@@ -171,7 +179,54 @@ export class PracticeFiles {
   private queue(subject: string, id: number): void {
     if (this.queued.has(id)) return;
     this.queued.add(id);
-    this.tail = this.tail.then(() => this.readFile(subject, id)).finally(() => void this.queued.delete(id));
+    this.tail = this.tail
+      .then(() => this.readFile(subject, id))
+      .finally(() => void this.queued.delete(id))
+      .then(() => (this.queued.size === 0 ? this.decideSolutions() : undefined));
+  }
+
+  /** Has the solutions decided that the reading calls were not sure of, one call for each course that has any. What goes wrong leaves them waiting. */
+  private async decideSolutions(): Promise<void> {
+    try {
+      for (const subject of subjectsWithDoubts(this.o.db)) await this.decideFor(subject);
+    } catch (e) {
+      try {
+        logEvent(this.o.db, "kept_solutions_check_failed", { outcome: "program_error", reason: e instanceof Error ? e.message : String(e) }, this.clock);
+      } catch (inner) {
+        // The app is closing and the database is already shut.
+        void inner;
+      }
+    }
+  }
+
+  private async decideFor(subject: string): Promise<void> {
+    const db = this.o.db;
+    const bank = new Map(bankOf(db, subject).map((b) => [b.key, b]));
+    const nameOf = (id: number | null): string => (id === null ? null : fileSourceById(db, subject, id)?.fileName) ?? "a file of the course";
+    const pairs: (DoubtfulPair & { key: string })[] = [];
+    for (const k of keptSolutions(db, subject, "ask")) {
+      const problem = k.bankKey === null ? undefined : bank.get(k.bankKey);
+      // Its problem has gone, or has another solution by now: it waits for another problem.
+      if (problem === undefined || problem.solution !== null) setKeptState(db, k.id, "kept");
+      else pairs.push({ id: k.id, key: problem.key, problem: { title: problem.title, statement: problem.statement ?? problem.summary, file: nameOf(problem.sourceId), needsFigure: problem.needsFigure }, solution: { text: k.solution, label: k.label, file: nameOf(k.sourceId) } });
+    }
+    const info = learnerContext(db)?.subjects.find((s) => s.code === subject);
+    if (pairs.length === 0 || info === undefined) return;
+    if ((await this.o.usage?.stopFor(resolveSetting(db, "problem_reader").model)) != null) return;
+    const result = await runSolutionCheck({ call: this.callDeps() }, info.name, pairs);
+    if (!result.ok) {
+      logEvent(db, "kept_solutions_check_failed", { subject, outcome: result.outcome, reason: result.reason, callId: result.callId }, this.clock);
+      return;
+    }
+    const keyOf = new Map(pairs.map((p) => [p.id, p.key]));
+    for (const { pair, why, answers } of result.value.pairs) {
+      const key = keyOf.get(pair) as string;
+      const matched = answers && attachSolution(db, subject, key, pairs.find((p) => p.id === pair)!.solution.text);
+      // One that does not answer this problem goes on waiting: a later file may bring the problem it does answer.
+      setKeptState(db, pair, matched ? "matched" : "kept", matched ? key : null);
+      logEvent(db, "kept_solution_decided", { subject, id: pair, problem: key, answers, why, callId: result.callId }, this.clock);
+    }
+    this.changed();
   }
 
   /** The calls that read one file into bank problems, part by part, and what follows from each. */

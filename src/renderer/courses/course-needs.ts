@@ -5,6 +5,7 @@ import { writingCounts, type SubjectCourse } from "../../shared/courses.ts";
 import { sizeText, type SubjectToolsView } from "../../shared/finder.ts";
 import type { SubjectPracticeView } from "../../shared/practice.ts";
 import type { BannerTarget } from "../banner-target.ts";
+import { planUnderWay } from "./course-work.ts";
 
 export interface Retry {
   action: "plan" | "more" | "refine" | "refine-more" | "depths" | "practice" | "sort" | "timetable" | "tools" | "read" | "intake" | "notes";
@@ -60,7 +61,8 @@ function pickLine(tools: SubjectToolsView): string {
  * Everything inside a course that waits on the user, most urgent first: something to confirm that holds work up,
  * then something that went wrong, then an offer the user may take or leave. Each thing to confirm is worded as an
  * ask, "Please confirm …" (the user, 2026-12-09). The plan's own ask comes with the course's stage, so it is not listed
- * here (`courseNeeds` adds it).
+ * here (`courseNeeds` adds it). An ask is gone as soon as its answer is being worked on (the user, 2026-12-27): the course's line
+ * says the work instead (course-work.ts).
  */
 function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: SubjectPracticeView | null): Need[] {
   const writing = WRITING_STAGES.has(course.stage);
@@ -72,7 +74,11 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
     if (action && count > 0) need.retry = { action, count, text };
     list.push(need);
   }
-  if (course.more?.stage === "ready" && course.stage !== "ready") add(yes, "yes", "more", "proposal", "Please confirm the new concepts", planSize(course.more.sections));
+  if (course.more?.stage === "ready" && course.stage !== "ready" && !planUnderWay(course.more.refine)) {
+    // The user has said yes already, and the app could not carry it out.
+    if (course.more.refine?.stage === "confirmation_failed") add(trouble, "trouble", "more", "proposal", "New concepts could not be added", course.more.refine.note ?? "");
+    else add(yes, "yes", "more", "proposal", "Please confirm the new concepts", planSize(course.more.sections));
+  }
   if (writing && course.more?.stage === "files" && !course.materials.sorting) add(yes, "yes", "more", "files", "Please check the new files", "What each is used for, before new concepts are planned from them");
   if (writing && course.depths?.stage === "ready") {
     const changes = course.depths.sections.flatMap((s) => s.changes);
@@ -86,11 +92,13 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
     }
     if (tools.stage === "failed") add(trouble, "trouble", "tools", "tools", "Checking tools could not be found", tools.note ?? "", "tools");
   }
-  if (writing && practice?.stage === "ready") add(yes, "yes", "practice", "skills", "Please confirm the Practice plan", "How each skill of this course is practised");
+  if (writing && practice?.stage === "ready" && !practice.refining) {
+    add(yes, "yes", "practice", "skills", "Please confirm the Practice plan", "How each skill of this course is practised");
+    if (practice.note) add(trouble, "trouble", "practice", "skills", "Practice plan could not be refined", practice.note);
+  }
   // What the course's files wait for is answered on its Materials.
   const files = course.materials;
   if (files.copies > 0) add(yes, "yes", "materials", "copy", files.copies === 1 ? "Please confirm a changed file" : `Please confirm ${files.copies} changed files`, "A file has the name of one this course has, with other words in it");
-  if (files.solutions > 0) add(yes, "yes", "materials", "solution", files.solutions === 1 ? "Please confirm a solution's problem" : `Please confirm the problems of ${files.solutions} solutions`, "The app is not sure which problem a solution answers");
   // What the course's timetable waits for is answered on its Timetable.
   const table = course.timetable;
   if (table.confirm) add(yes, "yes", "timetable", "timetable", "Please confirm the timetable", "Whether its dates are your own class's, for this term");
@@ -124,8 +132,10 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
  */
 export function courseNeeds(course: SubjectCourse, tools: SubjectToolsView | null, practice: SubjectPracticeView | null): Need[] {
   const list = needs(course, tools, practice);
-  if (course.stage === "ready") list.unshift({ text: "Please confirm the course plan", kind: "yes", page: "plan", target: "proposal", why: planSize(course.sections) });
-  else if (course.stage === "files" && !course.materials.sorting && course.materials.sortProblem === null)
+  if (course.stage === "ready") {
+    if (course.refine?.stage === "confirmation_failed") list.unshift({ text: "Course could not be started", kind: "trouble", page: "plan", target: "proposal", why: course.refine.note ?? "" });
+    else if (!planUnderWay(course.refine)) list.unshift({ text: "Please confirm the course plan", kind: "yes", page: "plan", target: "proposal", why: planSize(course.sections) });
+  } else if (course.stage === "files" && !course.materials.sorting && course.materials.sortProblem === null)
     list.unshift({ text: "Please check the files", kind: "yes", page: "plan", target: "files", why: "What each is used for, before the course is planned from them" });
   else if (course.stage === "failed") list.unshift({ text: "Planning stopped", kind: "trouble", page: "plan", target: "plan-failure", retry: { action: "plan", count: 1, text: "Planning stopped" }, why: course.note ?? "The plan did not work out." });
   return list;

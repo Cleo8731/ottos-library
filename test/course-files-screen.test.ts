@@ -32,7 +32,7 @@ test("file questions stand over the tabs, files are given in the tab, and an att
     sorting: false, removable: true, takenAt: "2026-01-01",
   };
   const view: MaterialsView = {
-    subject: "xy", name: "Maps", files: [file], pages: [], sites: [], intakes: [], solutionAsks: [], additions: [],
+    subject: "xy", name: "Maps", files: [file], pages: [], sites: [], intakes: [], additions: [],
     sorting: false, sortProblem: null, taking: [{ id: 1, name: "outline.pdf", state: "Reading" }],
   };
   const html = renderer.html(createElement(MaterialsContent, { subject: "xy", view }));
@@ -58,7 +58,7 @@ test("changed copies are asked about one at a time, with the number still to ans
     unread: false, copyOf: { id: `old-${id}`, name: `${id}.pdf`, takenAt: "2026-01-01" }, replacedBy: null, sorting: false, removable: true, takenAt: "2026-01-02",
   });
   const render = (files: MaterialFile[]) => {
-    const view: MaterialsView = { subject: "xy", name: "Maps", files, pages: [], sites: [], intakes: [], solutionAsks: [], additions: [], sorting: false, sortProblem: null, taking: [] };
+    const view: MaterialsView = { subject: "xy", name: "Maps", files, pages: [], sites: [], intakes: [], additions: [], sorting: false, sortProblem: null, taking: [] };
     return renderer.html(createElement(MaterialsContent, { subject: "xy", view }));
   };
   const three = render([copy("one"), copy("two"), copy("three")]);
@@ -224,7 +224,7 @@ test("a course's files are shown with a box for each use before it is planned, a
   });
   const lecture = file("lecture", ["teach", "problems"]);
   const files = [file("form", []), file("key", ["solutions"]), lecture, file("book", ["gaps", "problems"]), file("syllabus", ["facts"])];
-  const base: MaterialsView = { subject: "xy", name: "Maps", files, pages: [], sites: [], intakes: [], solutionAsks: [], additions: [], sorting: false, sortProblem: null, taking: [] };
+  const base: MaterialsView = { subject: "xy", name: "Maps", files, pages: [], sites: [], intakes: [], additions: [], sorting: false, sortProblem: null, taking: [] };
   const render = (over: Partial<MaterialsView> = {}, props: { part?: "course" | "more"; only?: string[]; fromFiles?: boolean } = {}): string =>
     renderer.html(createElement(FilesStepView, { subject: "xy", fromFiles: true, view: { ...base, ...over }, ...props }));
   /** The table's rows: a file's name and the uses whose box is ticked. */
@@ -274,7 +274,7 @@ test("what extra reading added to the notes is grouped by where it stands, and b
   const addition = (id: number, state: MaterialAddition["state"], over: Partial<MaterialAddition> = {}): MaterialAddition => ({
     id, noteId: `xy-0${id}`, noteTitle: `Note ${id}`, state, writing: false, words: `What ${id} adds.`, files: ["book.pdf"], claim: null, problem: null, fresh: false, ...over,
   });
-  const view = (additions: MaterialAddition[]): MaterialsView => ({ subject: "xy", name: "Maps", files: [], pages: [], sites: [], intakes: [], solutionAsks: [], additions, sorting: false, sortProblem: null, taking: [] });
+  const view = (additions: MaterialAddition[]): MaterialsView => ({ subject: "xy", name: "Maps", files: [], pages: [], sites: [], intakes: [], additions, sorting: false, sortProblem: null, taking: [] });
   const tab = (additions: MaterialAddition[]): string => renderer.html(createElement(AdditionsTab, { subject: "xy", view: view(additions) }));
   const acts = (html: string): string[] => [...html.matchAll(/aria-label="([^":]*: Note \d)"/g)].map((m) => m[1]!);
   assert.doesNotMatch(renderer.html(createElement(MaterialsContent, { subject: "xy", view: view([]) })), /Added to notes/, "a course with none has no such tab");

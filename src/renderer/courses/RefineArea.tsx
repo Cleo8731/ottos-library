@@ -17,7 +17,8 @@ import { useInbox } from "../inbox/useInbox.ts";
 import { lasting, setLasting, useLasting } from "../lasting.ts";
 import { useCourseLink } from "./course-links.ts";
 import { FailedBox } from "./FailedBox.tsx";
-import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
+import { useStart } from "../started.ts";
+import { WorkButton, WorkError } from "../WorkButton.tsx";
 import { useEffect } from "react";
 
 interface Props {
@@ -47,9 +48,9 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
   // What the user has written but not sent is theirs until it is sent, and the send goes on when they leave the page: the app keeps
   // both, by the plan they are for (lasting.ts).
   const [text, setText] = useLasting(`${foldId}/text`, "");
-  const sending = useWork(`${foldId}/sending`);
+  const sending = useStart(`${foldId}/sending`);
   const problem = sending.error;
-  const retry = useWork(`refine-again/${subject}/${part}`);
+  const retry = useStart(`refine-again/${subject}/${part}`);
   const { items } = useInbox();
   // A file still being read is not taken yet, so a refine started now would leave it out.
   const reading = practice === undefined && items.some((i) => i.subject === subject && isUnfinished(i.state));
@@ -71,7 +72,7 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
   }, [failed, refining, foldId]);
 
   const send = (): void => {
-    void sending.run(async () => {
+    void sending.start(practice !== undefined ? "practiceRefine" : refine.addsOnly ? "more" : "refine", async () => {
       const result = practice === undefined ? await window.otto.refinePlan(subject, part, text) : await practice.send(text);
       if (result.ok) {
         setText((current) => current === text ? "" : current);
@@ -90,7 +91,7 @@ export function RefineArea({ subject, part, refine, practice, page = false, tab 
       </p>
     ) : refine.stage === "failed" ? (
       <FailedBox target="refine" title="Refine failed" reason={refine.note}>
-        <WorkButton className="quiet" working={retry.working} workingLabel="Refining again…" tick={false} onClick={() => void retry.run(() => window.otto.retryRefine(subject, part))}>
+        <WorkButton className="quiet" working={retry.working} workingLabel="Refining again…" tick={false} onClick={() => void retry.start(refine.addsOnly ? "more" : "refine", () => window.otto.retryRefine(subject, part))}>
           Try again
         </WorkButton>
         <button type="button" className="quiet" disabled={retry.working} onClick={() => void window.otto.dismissRefine(subject, part)}>
