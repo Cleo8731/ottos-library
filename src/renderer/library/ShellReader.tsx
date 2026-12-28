@@ -131,7 +131,7 @@ function WritingStatus({ shell, link, run }: { shell: ShellView; link: (id: stri
       <div className="shell-status writing" role="status">
         <p>
           <span className="spinner" aria-hidden="true" />
-          Writing this note. This usually takes about a minute.
+          Writing this note. This usually takes a few minutes.
         </p>
         {shell.held !== null && <p className="shell-held">{shell.held}</p>}
       </div>

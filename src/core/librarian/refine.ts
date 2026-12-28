@@ -455,7 +455,7 @@ export function mergedPlan(old: CoursePlan, answer: CoursePlan): CoursePlan {
 /**
  * The user's edits after a refine: kept for every concept that remains. A concept the user
  * dropped stays dropped unless the planner was told by their words to put it back; a ticked
- * recommended addition and a ticked unsure passage stay ticked while they are in the plan.
+ * recommended addition stays ticked, and an unsure passage stays as the user set it, while they are in the plan.
  */
 export function carriedEdits(edits: PlanEdits, plan: CoursePlan, putBack: readonly string[], previous?: CoursePlan): PlanEdits {
   const concepts = new Set(conceptsOf(plan).map((c) => c.key));
@@ -485,6 +485,7 @@ export function carriedEdits(edits: PlanEdits, plan: CoursePlan, putBack: readon
     dropped: edits.dropped.filter((k) => concepts.has(k) && !putBack.includes(k)),
     added: edits.added.filter((k) => additions.has(k)),
     taught: edits.taught.filter((k) => unsure.has(k)),
+    ...(edits.leftOut === undefined ? {} : { leftOut: edits.leftOut.filter((k) => unsure.has(k)) }),
     ...(Object.keys(studied).length === 0 ? {} : { studied }),
     ...(Object.keys(studiedConcepts).length === 0 ? {} : { studiedConcepts }),
   };

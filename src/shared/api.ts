@@ -83,6 +83,12 @@ export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, Timetable
   prepareLessons(): Promise<void>;
   /** Learn: writes one concept's lesson now without opening it ("Write lesson"); this can take a minute or two. */
   writeLesson(noteId: string): Promise<WriteLessonResult>;
+  /** Learn: asks for these lessons together ("Write all"), those whose note is still to be written too. The app writes them in the background. */
+  writeLessons(noteIds: string[]): Promise<void>;
+  /** Learn: gives lessons asked for together up. One being written now is finished. */
+  stopLessons(noteIds: string[]): Promise<void>;
+  /** Learn: goes on with the lessons asked for together now, instead of waiting for the model to be there again. */
+  resumeLessons(): Promise<void>;
   /** Learn: opens a concept's lesson (writes it first when there is none; this can take a minute or two). */
   openLesson(noteId: string, courseCode?: string): Promise<OpenLessonResult>;
   /** Learn: saves the user's answers to a lesson's inline questions. */
@@ -122,6 +128,9 @@ export const CHANNELS = {
   getLearnList: "otto:get-learn-list",
   prepareLessons: "otto:prepare-lessons",
   writeLesson: "otto:write-lesson",
+  writeLessons: "otto:write-lessons",
+  stopLessons: "otto:stop-lessons",
+  resumeLessons: "otto:resume-lessons",
   openLesson: "otto:open-lesson",
   saveLessonAnswers: "otto:save-lesson-answers",
   finishLesson: "otto:finish-lesson",

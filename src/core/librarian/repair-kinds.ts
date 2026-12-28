@@ -12,7 +12,7 @@ export const CHANGES_TEACHING = {
   study_first_unknown: true,
   /** Concepts that waited for each other: one link is taken out, which decides the one that comes first. */
   study_first_loop: true,
-  /** A passage the user would have been asked about ("Not sure: teach these?") is left out without the question. */
+  /** A passage the user would have had the last word on is left out without it. */
   unsure_not_a_file: true,
   unsure_not_a_concept: true,
 
@@ -77,7 +77,8 @@ const TOLD_WORDS: readonly RegExp[] = [
   / named no passage of your pages\. The app moved it to the recommended additions, /,
   / under Study first, but nothing in the plan or your Library has /,
   /^The Study first links formed a loop \(/,
-  /^The "Not sure: teach these\?" passage /,
+  // The first is the wording in plans saved before 2026-12-28.
+  /^The (?:"Not sure: teach these\?"|unsure) passage /,
 ];
 
 /** The repairs of a waiting plan that the user is told about. `titleOf` gives the title of a concept or an addition by its key. */

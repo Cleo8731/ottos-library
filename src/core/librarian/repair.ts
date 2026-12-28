@@ -372,11 +372,11 @@ function fixSifting(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): vo
   const seen = new Set<string>();
   plan.unsure = plan.unsure.flatMap((u) => {
     if (!isOwnFile(u.source)) {
-      log.say("unsure_not_a_file", `The "Not sure: teach these?" passage ${quote(u.summary)} named a source that is not one of your files. The app removed it.`);
+      log.say("unsure_not_a_file", `The unsure passage ${quote(u.summary)} named a source that is not one of your files. The app removed it.`);
       return [];
     }
     if (!conceptKeys.has(u.concept)) {
-      log.say("unsure_not_a_concept", `The "Not sure: teach these?" passage ${quote(u.summary)} named ${quote(titleOf.get(u.concept) ?? u.concept)}, which is not a concept of this plan. The app removed it.`);
+      log.say("unsure_not_a_concept", `The unsure passage ${quote(u.summary)} named ${quote(titleOf.get(u.concept) ?? u.concept)}, which is not a concept of this plan. The app removed it.`);
       return [];
     }
     if (!seen.has(u.key)) {
@@ -386,7 +386,7 @@ function fixSifting(plan: CoursePlan, ctx: PlanCheckContext, log: RepairLog): vo
     const key = freshKey(u.key, used);
     used.add(key);
     seen.add(key);
-    log.say("unsure_key", `Two "Not sure: teach these?" passages had the same key. The app gave ${quote(u.summary)} its own.`);
+    log.say("unsure_key", `Two unsure passages had the same key. The app gave ${quote(u.summary)} its own.`);
     return [{ ...u, key }];
   });
 }

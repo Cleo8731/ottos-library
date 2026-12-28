@@ -91,6 +91,25 @@ export function describeOutage(o: Outage): string {
   }
 }
 
+/** How long to wait after a usage limit whose reset time is not known. */
+export const UNKNOWN_RESET_WAIT_MS = 30 * 60_000;
+/** How long to wait after a sign-in, account or connection problem before trying again. */
+export const OUTAGE_WAIT_MS = 10 * 60_000;
+
+/**
+ * How long work that goes on by itself waits for an outage to end, and what the page says meanwhile. `now` and `until` are times in
+ * milliseconds. In a copy of the app with its model calls switched off there is nothing to wait for: `until` is null.
+ */
+export function outagePause(outage: Outage, now: number): { until: number | null; text: string } {
+  if (outage.switchedOff === true) return { until: null, text: describeOutage(outage) };
+  const reset = outage.resetsAt === undefined ? Number.NaN : Date.parse(outage.resetsAt);
+  const known = reset > now;
+  const until = outage.why !== "usage_limit" ? now + OUTAGE_WAIT_MS : known ? reset : now + UNKNOWN_RESET_WAIT_MS;
+  const time = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const next = outage.why !== "usage_limit" ? `The app will try again at ${time}.` : `Writing ${known ? "continues by itself after that" : `tries again at ${time}`}.`;
+  return { until, text: `${describeOutage(outage)} ${next}` };
+}
+
 const OTHER_MODEL = "Or choose another model for this job in Settings.";
 
 /** The account each tool signs in with, and where the user looks after it. */

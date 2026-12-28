@@ -73,6 +73,7 @@ let librarian: Librarian | undefined;
 let questions: QuestionQueue | undefined;
 let review: ReviewBridge | undefined;
 let practiceStop: (() => void) | undefined;
+let lessonsStop: (() => void) | undefined;
 /** Lets the formula pass finish the calls under way and start no other, as the app closes. */
 let formulaPassStop: (() => void) | undefined;
 /** Lets the figures being drawn finish and starts no other, as the app closes. */
@@ -265,9 +266,13 @@ async function startApp(fakes: Fakes): Promise<void> {
   };
   // Practice is planned once the course's files that hold problems are read, so the plan sees their problems.
   const planPractice = (subject: string): void => void practice.files.whenIdle().then(() => practice.setUp(subject));
+  // A note is written, dropped or taken out of the queue: a lesson asked for with "Write all" may have waited for it. Set once the
+  // lessons are made, below.
+  let notesMoved: () => void = () => undefined;
   librarian = registerLibrarianBridge(db, notes, sources, studyDirPath(), usage, {
     // A note saved with figures asked for: they are drawn now.
     onNoteCommitted: () => drawFigures(),
+    onChange: () => notesMoved(),
     // A course's own files are sorted before it is planned, for the user to look at.
     sortFiles: (subject) => void materials?.sortCourse(subject),
     onWantsChanged: (subject) => materials?.wantsChanged(subject),
@@ -349,13 +354,31 @@ async function startApp(fakes: Fakes): Promise<void> {
     codeChecking,
     figures,
     (course, noteId) => practice.ladderOffer(course, noteId),
+    {
+      bringForward: (noteIds) => librarian?.bringNotesForward(noteIds) ?? new Map(),
+      putBack: (refs, keepFor) => librarian?.putNotesBack(refs, keepFor),
+    },
   );
+  // Several changes in a row are looked at once.
+  let looking = false;
+  notesMoved = () => {
+    if (looking) return;
+    looking = true;
+    setTimeout(() => {
+      looking = false;
+      lessons.asks.kick();
+    }, 300);
+  };
+  lessonsStop = () => lessons.asks.close();
+  // Lessons asked for together before the app was closed go on now.
+  lessons.asks.kick();
   review = registerReviewBridge(db, studyDirPath(), questions, () => lessons.list(), notes, usage, codeChecking);
   // New usage percents, or Resume now: every background writer the usage stop holds judges again at once.
   const settings = registerSettingsBridge(db, { claude: fakes.claudeModels ?? sdkClaudeModels(), codex: fakes.tools.codex ?? realCodexBackend(), gemini: fakes.tools.gemini ?? realGeminiBackend() }, usage, () => {
     librarian?.usageSettingsChanged();
     practice.usageSettingsChanged();
     questions?.usageSettingsChanged();
+    lessons.asks.resume();
     lessons.prepareAhead().catch((e: unknown) => logEvent(studyDb, "lesson_write_ahead_failed", { error: e instanceof Error ? e.message : String(e) }));
   }, (on) => practice.autoLaddersChanged(on));
   // The models each sign-in offers are asked once as the app opens, in the background, so a newer model of a job's family becomes its
@@ -481,6 +504,7 @@ function shutDown(): Promise<void> {
   const backupsEnded = stopBackups();
   librarian?.stop();
   practiceStop?.();
+  lessonsStop?.();
   formulaPassStop?.();
   figuresStop?.();
   questions?.stop();

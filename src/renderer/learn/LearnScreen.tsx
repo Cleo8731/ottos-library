@@ -98,12 +98,21 @@ export function LearnScreen({ start }: LearnProps = {}) {
   useEffect(() => {
     refresh();
     void window.otto.prepareLessons();
-    const stopCourses = window.otto.onCoursesChanged(refresh);
+    // Several lessons and notes change at the same moment when many are asked for: the lists are read once for all of them.
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const refreshSoon = (): void => {
+      soon ??= setTimeout(() => {
+        soon = undefined;
+        refresh();
+      }, 100);
+    };
+    const stopCourses = window.otto.onCoursesChanged(refreshSoon);
     const stopLessons = window.otto.onLearnEvent((event: LearnEvent) => {
       if (event.kind === "stage") setStages((now) => ({ ...now, [event.noteId]: event.stage }));
-      else refresh();
+      else refreshSoon();
     });
     return () => {
+      clearTimeout(soon);
       stopCourses();
       stopLessons();
     };
@@ -387,7 +396,7 @@ function Writing({ title, stage }: { title: string; stage: LearnStage | null }):
         {stage === null ? "Opening your lesson…" : "Writing your lesson…"}
       </p>
       <p className="learn-muted">
-        {seconds} {seconds === 1 ? "second" : "seconds"} so far. {stage !== null && "A lesson usually takes about a minute to write."}
+        {seconds} {seconds === 1 ? "second" : "seconds"} so far. {stage !== null && "A lesson usually takes a few minutes to write."}
       </p>
     </div>
   );

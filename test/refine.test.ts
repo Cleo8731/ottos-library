@@ -458,7 +458,7 @@ test("a refine before the yes of an imported course reads the new page with the 
         forwardLinks: [],
         additions: [],
         padding: [{ source: "yours-01", startsWith: "Buy my course today", about: "course promotion" }],
-        unsure: [{ key: "story", source: "yours-01", startsWith: "Once upon a time", summary: "A story about a slow site.", reason: "It may show why caching matters.", concept: "cache" }],
+        unsure: [{ key: "story", source: "yours-01", startsWith: "Once upon a time", summary: "A story about a slow site.", teach: false, reason: "It may show why caching matters.", concept: "cache" }],
       };
     },
     refine: () => ({

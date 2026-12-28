@@ -51,7 +51,7 @@ const backgroundOf = (v: unknown): Background | null => {
 const partOf = (v: unknown): PlanPart => (v === "more" ? "more" : "course");
 
 /** What the rest of the app does when the Librarian reaches a point (see LibrarianOptions for each). */
-export type LibrarianHooks = Pick<LibrarianOptions, "sortFiles" | "onPlanReady" | "onCourseApproved" | "onConceptsAdded" | "onDepthsChanged" | "onConceptsStarted" | "onNoteCommitted"> & {
+export type LibrarianHooks = Pick<LibrarianOptions, "onChange" | "sortFiles" | "onPlanReady" | "onCourseApproved" | "onConceptsAdded" | "onDepthsChanged" | "onConceptsStarted" | "onNoteCommitted"> & {
   /** Whether a course's files are being sorted now, and why the last sorting did not work out: for what each course's materials wait for. */
   sorting?: SortingNow;
   /** Courses were made, with what the user prepares for in them: each gets its schedule. */
@@ -71,7 +71,10 @@ export function registerLibrarianBridge(db: StudyDb, notes: NoteStore, sources: 
     ...(dev === undefined ? {} : { planSize: dev }),
     ...(usage === undefined ? {} : { usage }),
     ...hooks,
-    onChange: coursesChanged,
+    onChange: () => {
+      coursesChanged();
+      hooks.onChange?.();
+    },
     onNoteCommitted: (noteId) => {
       notesChanged();
       hooks.onNoteCommitted?.(noteId);

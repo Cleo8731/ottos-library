@@ -140,7 +140,7 @@ test("confirmation keeps addition and passage ticks and leaves files picked for 
   const imported = {
     summary: "Your pages cover light in gardens.", sections: plan(light).sections, forwardLinks: [], padding: [],
     additions: [{ ...idea("shade", "Shade"), reason: "You need this to choose a site." }],
-    unsure: [{ key: "story", source: "yours-01", startsWith: "In one garden", summary: "An example of shade.", reason: "This may help you.", concept: "light" }],
+    unsure: [{ key: "story", source: "yours-01", startsWith: "In one garden", summary: "An example of shade.", teach: false, reason: "This may help you.", concept: "light" }],
   };
   const f = await fixture({
     plan: () => plan(idea("sun", "Sunlight")),

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { completeFirstRun } from "../src/core/learner.ts";
-import { choicesOf } from "../src/core/librarian/sifting.ts";
+import { choicesOf, isTaught } from "../src/core/librarian/sifting.ts";
 import { importedPlanOf, importedPlanSchema, planProblems, planSchema, type PlanCheckContext } from "../src/core/librarian/plan.ts";
 import { insertPassageChoices, passageChoices } from "../src/core/librarian/state.ts";
 import { coursesView } from "../src/core/librarian/view.ts";
@@ -34,7 +34,8 @@ const UNSURE = {
   source: "yours-01",
   startsWith: "When I first built a cache",
   summary: "A story about a cache outage that a customer reported at midnight.",
-  reason: "It may be only a story, or it may show what goes wrong when a cache fails.",
+  teach: false,
+  reason: "Leave it out: the story does not say what goes wrong inside a cache.",
   concept: "cache",
 };
 
@@ -100,6 +101,36 @@ test("what the yes decides: padding and unticked passages are left out, a ticked
   assert.deepEqual(verdicts([], ["cache"]), [["left_out", PADDING.startsWith, null], ["left_out", UNSURE.startsWith, null]]);
   assert.deepEqual(verdicts(["midnight-call"], ["cache"]), [["left_out", PADDING.startsWith, null], ["material", UNSURE.startsWith, "cache"]]);
   assert.deepEqual(verdicts(["midnight-call"], ["cache-eviction"]), [["left_out", PADDING.startsWith, null]], "its concept was dropped, so the passage feeds nothing");
+});
+
+test("an unsure passage stands as the planner recommends until the user changes it, and a plan from before it recommended has it unticked", () => {
+  const ticked = (teach: boolean | undefined, edits: { taught?: string[]; leftOut?: string[] } = {}) => isTaught({ key: "midnight-call", ...(teach === undefined ? {} : { teach }) }, { taught: [], ...edits });
+  assert.deepEqual([ticked(true), ticked(false), ticked(undefined)], [true, false, false]);
+  assert.equal(ticked(true, { leftOut: ["midnight-call"] }), false);
+  assert.equal(ticked(false, { taught: ["midnight-call"] }), true);
+});
+
+test("the yes page shows a passage the planner recommends as ticked; the user's untick leaves it out, and a tick puts it back", async () => {
+  const f = await fixture({ imported: () => cachingPlan({ unsure: [{ ...UNSURE, teach: true }] }), note: notesFrom, savesPage: true }, { planSize: { min: 1, max: 150 } });
+  try {
+    await takeFile(f.sources, "sd", "caching.md", enc(PAGE));
+    firstRun(f, { cd: "taught", sd: "course" });
+    f.librarian.start();
+    await f.librarian.idle();
+    const ticks = () => course(f, "sd").unsure.map((u) => u.ticked);
+    assert.deepEqual(ticks(), [true]);
+    f.librarian.setUnsureTicked("sd", "midnight-call", false);
+    assert.deepEqual(ticks(), [false]);
+    f.librarian.setUnsureTicked("sd", "midnight-call", true);
+    f.librarian.setUnsureTicked("sd", "midnight-call", false);
+    f.librarian.setUnsureTicked("sd", "midnight-call", true);
+    assert.deepEqual(ticks(), [true]);
+    f.librarian.approve("sd");
+    await f.librarian.idle();
+    assert.deepEqual(passageChoices(f.study.db, "sd").map((r) => [r.verdict, r.conceptKey]), [["left_out", null], ["material", "cache"]]);
+  } finally {
+    f.dispose();
+  }
 });
 
 test("an imported course: padding is left out silently, unsure passages are asked on the yes page, and the answer reaches each note's writer", async () => {
@@ -183,7 +214,7 @@ test("an unsure passage the user leaves unticked is told to the writer as left o
     f.librarian.approve("sd");
     await f.librarian.idle();
     const cache = promptOf(f, "Write the note sd-01");
-    assert.match(cache, /the passage that starts "When I first built a cache": the planner was unsure, and the learner chose not to teach it/);
+    assert.match(cache, /the passage that starts "When I first built a cache": the planner was unsure, and it was left out when the learner confirmed the plan/);
     assert.ok(!cache.includes("The learner chose these passages"));
   } finally {
     f.dispose();

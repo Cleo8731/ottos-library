@@ -1,12 +1,14 @@
 // Learn's Course outline (the user, 2026-12-15; drawn in docs/reviews/lesson-archive-consult/): the courses on the left as
-// headings, with the open course's chapters set in under it; on the right a course's chapters as a table (Chapter, Progress, Next
-// lesson), or a chapter's sections, one card each, with their lessons in the course's order. A course with no chapters lists its
+// headings, with the open course's chapters set in under it; on the right a course's chapters as a table (Chapter, Progress,
+// Written, Next lesson, and Write all), or a chapter's sections, one card each, with their lessons in the course's order and Write
+// all in the section's band, over the lessons' own Write buttons (the user, 2026-12-28). A course with no chapters lists its
 // sections in their place, and a chapter the course comes back to further on is listed again, "(continued)", as in the Library.
 // Each side scrolls by itself, so the chosen chapter stays in view beside its lessons and names them; the right side has no title.
+import { Clock, LoaderCircle } from "lucide-react";
 import { Fragment, type ReactElement } from "react";
 import type { LearnOutline, OutlineChapter, OutlineCourse, OutlineLesson } from "../../shared/learn.ts";
 import { KeptScroll } from "../KeptScroll.tsx";
-import { Act, DeeperTag, EntryAction, FinishedTick, LessonTags, NoWriteYet, shortDate, type LessonHandlers } from "./LessonActions.tsx";
+import { Act, DeeperTag, EntryAction, FinishedTick, LessonsPaused, LessonTags, NoWriteYet, shortDate, WriteAll, type LessonHandlers } from "./LessonActions.tsx";
 
 /** What Course outline shows: a course (its chapters' table), or one chapter of it (by the chapter's key). */
 export interface OutlineAt {
@@ -97,15 +99,17 @@ export function CourseOutline({ outline, at, onAt, handlers, onRevisit }: Props)
         <h2 id="learn-right-name" className="visually-hidden">
           {chapter === null ? course.name : `${chapterName(chapter)}, ${course.name}`}
         </h2>
+        {outline.paused !== null && <LessonsPaused text={outline.paused} />}
         {chapter === null ? (
-          <CourseTable course={course} onChapter={(key) => onAt({ course: course.code, chapter: key })} />
+          <CourseTable course={course} paused={outline.paused !== null} onChapter={(key) => onAt({ course: course.code, chapter: key })} />
         ) : (
           <KeptScroll place={`learn/outline/${course.code}/${chapter.key}`} keep className="tray learn-scroll learn-cards">
             {chapter.sections.map((section, i) => (
               <section key={`${i}-${section.title}`} className="tray-card learn-card" aria-labelledby={`learn-section-${i}`}>
-                <h3 id={`learn-section-${i}`} className="learn-band">
-                  {section.title}
-                </h3>
+                <div className="learn-band learn-band-row">
+                  <h3 id={`learn-section-${i}`}>{section.title}</h3>
+                  <WriteAll lessons={section.lessons} name={section.title} place={`${course.code}/${chapter.key}/${i}`} least={2} />
+                </div>
                 <ul className="learn-rows">
                   {section.lessons.map((lesson) => (
                     <LessonRow key={lesson.id} lesson={lesson} handlers={handlers} onRevisit={onRevisit} />
@@ -134,17 +138,22 @@ function TreeLabel({ name, count }: { name: string; count: number }): ReactEleme
   );
 }
 
-/** A course's chapters: how far the user is in each, and its next lesson. A row opens its chapter. */
-function CourseTable({ course, onChapter }: { course: OutlineCourse; onChapter: (key: string) => void }): ReactElement {
+/**
+ * A course's chapters: how far the user is in each, how many of its lessons are written, its next lesson, and the button that has the
+ * rest written. A row opens its chapter.
+ */
+function CourseTable({ course, paused, onChapter }: { course: OutlineCourse; paused: boolean; onChapter: (key: string) => void }): ReactElement {
   return (
     <KeptScroll place={`learn/outline/${course.code}`} keep className="tray learn-scroll learn-cards">
       <div className="tray-card learn-card">
-        <table className="learn-table">
+        <table className="learn-table learn-chapter-table">
           <thead>
             <tr>
               <th scope="col">{course.chapters.some((c) => c.kind === "chapter") ? "Chapter" : "Section"}</th>
               <th scope="col">Progress</th>
+              <th scope="col">Written</th>
               <th scope="col">Next lesson</th>
+              <th scope="col">Action</th>
             </tr>
           </thead>
           <tbody>
@@ -158,13 +167,36 @@ function CourseTable({ course, onChapter }: { course: OutlineCourse; onChapter: 
                 <td className="learn-num-cell">
                   {ch.started} of {ch.total}
                 </td>
+                <td className="learn-num-cell">
+                  <span className="learn-written">
+                    {ch.written} of {ch.total}
+                    <WritingMark chapter={ch} paused={paused} />
+                  </span>
+                </td>
                 <td>{ch.next ?? "None left"}</td>
+                <td className="learn-act-col">
+                  <WriteAll lessons={ch.sections.flatMap((s) => s.lessons)} name={chapterName(ch)} place={`${course.code}/${ch.key}`} />
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
     </KeptScroll>
+  );
+}
+
+/** Beside a chapter's count while its lessons are being written: the turning mark, or the still clock while they only wait. */
+function WritingMark({ chapter, paused }: { chapter: OutlineChapter; paused: boolean }): ReactElement | null {
+  const lessons = chapter.sections.flatMap((s) => s.lessons);
+  const writing = lessons.some((l) => l.entry?.status === "writing");
+  if (!writing && !lessons.some((l) => l.asked)) return null;
+  const waits = paused && !writing;
+  return (
+    <>
+      {waits ? <Clock size={14} strokeWidth={1.75} aria-hidden="true" /> : <LoaderCircle size={14} strokeWidth={1.75} className="spin" aria-hidden="true" />}
+      <span className="visually-hidden">{waits ? "Lessons wait to be written" : "Lessons are being written"}</span>
+    </>
   );
 }
 
@@ -202,7 +234,7 @@ function LessonRow({ lesson, handlers, onRevisit }: { lesson: OutlineLesson; han
         </>
       )}
       {finished === null && entry !== null && <EntryAction entry={entry} handlers={handlers} />}
-      {lesson.noteState !== null && <NoWriteYet noteState={lesson.noteState} />}
+      {lesson.noteState !== null && <NoWriteYet noteState={lesson.noteState} asked={lesson.asked} />}
     </li>
   );
 }

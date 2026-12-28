@@ -145,7 +145,7 @@ export interface PaddingPassage {
 
 /**
  * A passage of the user's files that the planner could not tell is material or padding for this
- * learner. The yes page asks; only a ticked one is taught.
+ * learner. The yes page shows it ticked as the planner recommends, and the user may change that; only a ticked one is taught.
  */
 export interface UnsurePassage {
   /** The plan's own name for it: lowercase words joined by dashes. */
@@ -154,9 +154,11 @@ export interface UnsurePassage {
   startsWith: string;
   /** A short quote or a summary of the passage, for the user to read. */
   summary: string;
-  /** One sentence to the user: why the planner is unsure. */
+  /** What the planner recommends: true to teach it. Absent in a plan from before it recommended. */
+  teach?: boolean;
+  /** One sentence to the user: what the planner recommends, and why. */
   reason: string;
-  /** The key of the concept of this plan whose note it would go into if the user ticks it. */
+  /** The key of the concept of this plan whose note it goes into when it is ticked. */
   concept: string;
 }
 
@@ -172,7 +174,7 @@ export interface CoursePlan {
   additions?: PlanAddition[];
   /** Passages of the user's files judged to be padding; absent when there are none or no files. */
   padding?: PaddingPassage[];
-  /** Passages of the user's files the planner is unsure about; asked on the yes page. */
+  /** Passages of the user's files the planner is unsure about, with what it recommends; the user has the last word on the yes page. */
   unsure?: UnsurePassage[];
   /** What the planner said each of the user's files is and may be used for; absent when it sorted none. The course's Materials keeps the uses in force. */
   files?: SortedFile[];
@@ -196,8 +198,9 @@ export interface PlanEdits {
   dropped: string[];
   /** The keys of the recommended additions the user ticked; only these are written. */
   added: string[];
-  /** The keys of the unsure passages the user ticked; the others are left out. */
+  /** The keys of the unsure passages the user ticked, and of those they unticked. The rest stand as the planner recommends. */
   taught: string[];
+  leftOut?: string[] | undefined;
   /** The user's "Studied before" ticks on the yes page, by section title, where they chose; the planner's own marks stand for the rest. */
   studied?: Record<string, boolean> | undefined;
   /** The user's ticks on single concepts, by key. A concept with none follows its section. Ticking a section clears those of its concepts. */
@@ -301,14 +304,14 @@ export interface AdditionView {
   fixed: boolean;
 }
 
-/** An unsure passage on the yes page: unticked until the user ticks it. */
+/** An unsure passage on the yes page: ticked as the planner recommends until the user changes it. */
 export interface UnsureView {
   key: string;
   /** A short quote or a summary of the passage. */
   summary: string;
   /** The name of the file it is from. */
   file: string;
-  /** Why the planner is unsure, to the user. */
+  /** What the planner recommends and why, to the user. */
   reason: string;
   ticked: boolean;
   /** The title of the concept it would go into, or null. */
@@ -472,7 +475,7 @@ export interface PlanPartView {
   sections: SectionView[];
   /** The recommended additions of an imported course; empty otherwise. */
   additions: AdditionView[];
-  /** The passages of the user's files the planner is unsure about ("Not sure: teach these?"); empty when none. */
+  /** The passages of the user's files the planner is unsure about; empty when none. */
   unsure: UnsureView[];
   /** What the latest refine did (its one line, and the concepts it dropped); null when the plan was not refined. */
   refined: { summary: string; dropped: string[] } | null;

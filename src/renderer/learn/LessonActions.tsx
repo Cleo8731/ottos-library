@@ -2,9 +2,10 @@
 // tick of a finished lesson, the tags for what a look cannot say, and the button a listed lesson shows for where it stands.
 //   Start: a play mark, the accent's outline on its light wash. Write: a pencil, plain. Revisit: an open book, no box.
 //   Resume: a bookmark, the accent's outline; solid accent where it is the page's one main action (Next lessons' unfinished tray).
-import { BookOpen, Bookmark, Check, Pencil, Play, type LucideIcon } from "lucide-react";
+//   Write all: Write for a whole section or chapter; Stop, in its place, while lessons it asked for still wait.
+import { BookOpen, Bookmark, Check, Clock, Pencil, Play, Square, type LucideIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
-import type { LearnEntry, OutlineLesson, PendingNote, WriteLessonResult } from "../../shared/learn.ts";
+import { toWrite, type LearnEntry, type OutlineLesson, type PendingNote, type WriteLessonResult } from "../../shared/learn.ts";
 import { FloatTip, HoverNote, useHoverTip } from "../HoverNote.tsx";
 import { RowState } from "../TableParts.tsx";
 import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
@@ -89,14 +90,78 @@ const NO_WRITE: Record<NonNullable<OutlineLesson["noteState"]>, string> = {
   unchecked: "Its note hasn’t been checked yet.",
 };
 
-/** Write for a lesson whose note is not ready: grey, and why under the pointer. The keyboard reaches it, so that the words can be read there too. */
-export function NoWriteYet({ noteState }: { noteState: NonNullable<OutlineLesson["noteState"]> }): ReactElement {
+/**
+ * Write for a lesson whose note is not ready: grey, and why under the pointer. The keyboard reaches it, so that the words can be read
+ * there too. One asked for with Write all says Waiting: it is written once its note is.
+ */
+export function NoWriteYet({ noteState, asked }: { noteState: NonNullable<OutlineLesson["noteState"]>; asked: boolean }): ReactElement {
   const { owner, id, words } = useHoverTip(NO_WRITE[noteState]);
   return (
     <>
-      <Act kind="write" aria-disabled="true" aria-describedby={id} {...owner} />
+      {asked ? <Waiting aria-describedby={id} {...owner} /> : <Act kind="write" aria-disabled="true" aria-describedby={id} {...owner} />}
       {words}
     </>
+  );
+}
+
+/** A lesson asked for with Write all, in its button's place until it is written: grey, with the clock of work that waits its turn. */
+function Waiting(rest: ButtonHTMLAttributes<HTMLButtonElement>): ReactElement {
+  return (
+    <button type="button" {...rest} className="learn-act write" aria-disabled="true">
+      <Clock size={16} strokeWidth={1.75} aria-hidden="true" />
+      <span className="learn-act-words">Waiting</span>
+    </button>
+  );
+}
+
+/**
+ * Write all, for the lessons of a section or a chapter (the user, 2026-12-28): it asks for every one with no lesson yet, those whose
+ * note is still to be written too. Once all are asked for, Stop stands in its place while any of them waits. `least`: how many lessons
+ * there must be to write; over a section's own rows one alone has its Write already. `name` is the group's, for a screen reader.
+ */
+export function WriteAll({ lessons, name, place, least = 1 }: { lessons: readonly OutlineLesson[]; name: string; place: string; least?: number }): ReactElement | null {
+  const work = useWork(`write-all/${place}`);
+  const left = lessons.filter(toWrite).map((l) => l.id);
+  const waiting = lessons.filter((l) => l.asked).map((l) => l.id);
+  const stop = left.length < least;
+  if (stop && waiting.length === 0) return null;
+  // Stop comes under the pointer that pressed Write all, so the second click of a double click does nothing.
+  const press = (clicks: number): void => {
+    if (clicks < 2) void work.run(() => (stop ? window.otto.stopLessons(waiting) : window.otto.writeLessons(left)));
+  };
+  const Icon = stop ? Square : Pencil;
+  return (
+    <span className="learn-act-cell">
+      <WorkButton
+        className="learn-act write"
+        working={work.working}
+        workingLabel={stop ? "Stopping…" : "Starting…"}
+        tick={false}
+        failed={work.error !== null}
+        aria-label={stop ? `Stop writing the lessons of ${name}` : `Write all lessons of ${name}`}
+        onClick={(e) => (e.stopPropagation(), press(e.detail))}
+      >
+        <Icon size={stop ? 14 : 16} strokeWidth={1.75} fill={stop ? "currentColor" : "none"} aria-hidden="true" />
+        <span className="learn-act-words">{stop ? "Stop" : "Write all"}</span>
+      </WorkButton>
+      {work.error !== null && <WorkError>{work.error}</WorkError>}
+    </span>
+  );
+}
+
+/** Why the lessons asked for with Write all are not being written now (Claude's own limit, a sign-in or connection problem), with the button that tries at once. */
+export function LessonsPaused({ text }: { text: string }): ReactElement {
+  const work = useWork("write-all/resume");
+  return (
+    <div className="pause learn-paused" role="status">
+      <p>{text}</p>
+      <span className="pause-action">
+        <WorkButton className="quiet small" working={work.working} workingLabel="Trying now…" failed={work.error !== null} doneLabel="Tried" onClick={() => void work.run(() => window.otto.resumeLessons())}>
+          Try again now
+        </WorkButton>
+        {work.error !== null && <WorkError>{work.error}</WorkError>}
+      </span>
+    </div>
   );
 }
 
@@ -136,7 +201,7 @@ export function EntryAction({ entry, handlers, main = false }: { entry: LearnEnt
   if (entry.noteToWrite !== undefined) return <WriteNote id={entry.id} note={entry.noteToWrite} />;
   const { problem, onOpen, onWrite } = handlers;
   const write = (): void => void lesson.run(() => onWrite(entry.id));
-  const failed = problem?.id === entry.id ? problem.message : null;
+  const failed = problem?.id === entry.id ? problem.message : (entry.asked ?? null);
   let button: ReactElement;
   if (entry.status === "in_progress") {
     button = <Act kind="resume" main={main} onClick={() => onOpen(entry.id, entry.title, entry.courseCode)} />;
@@ -149,6 +214,8 @@ export function EntryAction({ entry, handlers, main = false }: { entry: LearnEnt
     );
   } else if (entry.status === "written") {
     button = <Act kind="start" onClick={() => onOpen(entry.id, entry.title, entry.courseCode)} />;
+  } else if (entry.asked === null) {
+    button = <Waiting />;
   } else {
     button = (
       <WorkButton className="learn-act write" working={entry.status === "writing" || lesson.working} workingLabel="Writing lesson…" tick={false} failed={failed !== null} onClick={write}>

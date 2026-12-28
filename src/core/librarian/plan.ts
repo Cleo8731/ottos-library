@@ -113,7 +113,7 @@ const conceptSchemaFor = (sourceHint: string, passagesRule: string) =>
 export const conceptSchema = conceptSchemaFor("The id of a source you saved with save_page, for example web-03.", "The saved passages the note should be written from. Required unless existingNote or splitFrom is set (a split concept is written from the older note and its sources).");
 
 /**
- * The learner's own files, sifted (sifting.ts): what the planner judged padding, and what it was unsure about.
+ * The learner's own files, sifted (sifting.ts): what the planner judged padding, and what it was unsure about, each with what it recommends.
  * The padding has a runaway guard (`PADDING_GUARD`); the unsure passages have no limit (the user, 2026-11-27).
  */
 const siftingSchemas = (pageHint: string) => ({
@@ -134,12 +134,13 @@ const siftingSchemas = (pageHint: string) => ({
         source: z.string().describe(pageHint),
         startsWith: prose.min(8).describe("The passage's first 6 to 12 words, copied from the file's text."),
         summary: prose.min(10).describe("A short quote or a summary of the passage, so the learner can see what it is."),
-        reason: prose.min(10).describe('One sentence to the learner, in plain words, saying why you cannot tell if it is worth teaching them ("This story may be decoration, or it may show the idea at work.").'),
+        teach: z.boolean().describe("Your recommendation: true to teach the passage, false to leave it out. The app ticks it that way, and the learner may change it."),
+        reason: prose.min(10).describe('One sentence to the learner, in plain words, saying what you recommend and why ("Leave it out: the story is entertaining, but it does not show how the idea works.").'),
         concept: z.string().describe("The key of the concept in your plan whose note this passage would go into if the learner says yes. A passage that fits no concept of the plan is not worth asking about: leave it out."),
       }),
     )
     .optional()
-    .describe("Passages you cannot tell are material or padding for this learner. Only passages you are really unsure about. The learner ticks the ones to teach. Empty if none."),
+    .describe("Passages you cannot tell are material or padding for this learner, each with what you recommend. Only passages you are really unsure about. The learner has the last word on each. Empty if none."),
 });
 
 const ownFileSifting = siftingSchemas("The id of one of the learner's own files, for example yours-02.");

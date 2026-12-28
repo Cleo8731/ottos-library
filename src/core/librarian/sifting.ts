@@ -4,12 +4,13 @@
 // this learner wants to learn, in the same call that makes the plan:
 //
 // - sure padding is listed in the plan's `padding`; the learner is not asked;
-// - a passage it cannot judge is listed in `unsure` and asked on the yes page;
+// - a passage it cannot judge is listed in `unsure` with what it recommends. The yes page shows it ticked or unticked that
+//   way, with the reason, and the user may change the tick (the user, 2026-12-28);
 // - the yes turns both into `passage_choices` rows, which the note writer is told: a left-out
 //   passage is never built from or cited, a ticked one is material.
 //
 // Code does not check that a passage's first words are in the file; the model is trusted.
-import type { CoursePlan, PlanEdits } from "../../shared/courses.ts";
+import type { CoursePlan, PlanEdits, UnsurePassage } from "../../shared/courses.ts";
 import type { LearnerSubject } from "../learner.ts";
 
 /** The planner's rules for sifting; shared by the planners that read the learner's files. */
@@ -20,7 +21,7 @@ export const SIFTING_RULES = `Sifting the learner's files. A file can hold paddi
 - Padding is a kind of passage, never a matter of scope: a passage that teaches an idea of the subject is material even when the learner's words do not call for that idea.
 - Plan concepts only from material, and never name a padding passage as the place a concept is taught.
 - A passage you are sure is padding goes in "padding", with its first words and what kind of padding it is. The learner is never asked about these and never shown the list, so do not mention padding in the summary or in any reason. The writer is told to leave these passages out. List the clear ones, the longest first; do not list single sentences of filler.
-- A passage you really cannot judge (an anecdote that may show the idea at work, an example that may be essential) goes in "unsure": a short quote or summary, one sentence on why you are unsure, and the key of the concept whose note it would go into. The learner ticks the ones they want taught, and the rest are left out. Most passages are clearly material or clearly padding, so decide those yourself. Do not use "unsure" to avoid a decision.`;
+- A passage you really cannot judge (an anecdote that may show the idea at work, an example that may be essential) goes in "unsure": a short quote or summary, whether you recommend teaching it, one sentence that says what you recommend and why, and the key of the concept whose note it would go into. The app ticks the ones you recommend. The learner may change any tick, and the ones left unticked are not taught. Most passages are clearly material or clearly padding, so decide those yourself. Do not use "unsure" to avoid a decision.`;
 
 /**
  * What the learner wants from the course a model works for, in their own words, and whether they take it in a class now, where the material's
@@ -46,18 +47,23 @@ export interface PassageChoice {
   conceptKey: string | null;
 }
 
+/** Whether an unsure passage is ticked: as the user set it, else as the planner recommends. A plan from before it recommended has it unticked. */
+export function isTaught(passage: Pick<UnsurePassage, "key" | "teach">, edits: Pick<PlanEdits, "taught" | "leftOut">): boolean {
+  return edits.taught.includes(passage.key) || (passage.teach === true && !(edits.leftOut ?? []).includes(passage.key));
+}
+
 /**
  * What the yes decided about the plan's passages. Sure padding is left out; an unsure passage
- * the user ticked is material for its concept (when that concept is written), and one they did
- * not tick is left out.
+ * that is ticked is material for its concept (when that concept is written), and one that is not
+ * is left out.
  */
-export function choicesOf(plan: CoursePlan, edits: Pick<PlanEdits, "taught">, written: ReadonlySet<string>): PassageChoice[] {
+export function choicesOf(plan: CoursePlan, edits: Pick<PlanEdits, "taught" | "leftOut">, written: ReadonlySet<string>): PassageChoice[] {
   const choices: PassageChoice[] = (plan.padding ?? []).map((p) => ({ source: p.source, startsWith: p.startsWith, verdict: "left_out", about: p.about, conceptKey: null }));
   for (const u of plan.unsure ?? []) {
-    if (edits.taught.includes(u.key)) {
+    if (isTaught(u, edits)) {
       if (written.has(u.concept)) choices.push({ source: u.source, startsWith: u.startsWith, verdict: "material", about: u.summary, conceptKey: u.concept });
     } else {
-      choices.push({ source: u.source, startsWith: u.startsWith, verdict: "left_out", about: `the planner was unsure, and the learner chose not to teach it: ${u.summary}`, conceptKey: null });
+      choices.push({ source: u.source, startsWith: u.startsWith, verdict: "left_out", about: `the planner was unsure, and it was left out when the learner confirmed the plan: ${u.summary}`, conceptKey: null });
     }
   }
   return choices;

@@ -14,7 +14,7 @@ import { noAnswerWords, type CallDeps, type CallResult } from "../calls/call.ts"
 import type { JobName } from "../calls/jobs.ts";
 import { providerOf } from "../calls/models.ts";
 import { programErrorText } from "../calls/failure.ts";
-import { describeOutage, type Outage } from "../calls/outage.ts";
+import { describeOutage, OUTAGE_WAIT_MS, outagePause, type Outage } from "../calls/outage.ts";
 import type { PlanUsage, UsageStop } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
 import { systemClock, timestamp, type Clock } from "../clock.ts";
@@ -34,7 +34,7 @@ import { withoutFigures } from "../../shared/figures.ts";
 import type { CoursePlan, Depth, PlanAddition, PlanConcept, PlanEdits, PlanImprovement, PlanPart, PlanPassage } from "../../shared/courses.ts";
 import { DEPTHS } from "../../shared/courses.ts";
 import type { MaterialsResult } from "../../shared/materials.ts";
-import { nextToAsk, notesAhead, notesForMarks, notesNeeded, pendingNotes, shellsQueuedNotesNeed, waitingFor, type CourseRows } from "./ahead.ts";
+import { nextToAsk, notesAhead, notesForMarks, notesNeeded, pendingNotes, shellsQueuedNotesNeed, waitingFor, type ConceptRef, type CourseRows } from "./ahead.ts";
 import { improvedNote, runImprove, type ImproveInput } from "./improve-note.ts";
 import { additionRow, additionRows, insertAddition, markAdditionsSeen, putIn, setAddition, takeOut, type AdditionRow } from "./note-additions.ts";
 import { importedSize, runImportedPlanner, runMorePlanner, type CourseSoFar } from "./imported.ts";
@@ -107,10 +107,6 @@ const knownKeys = (keys: string | readonly string[], concepts: readonly { key: s
   return concepts.filter((c) => asked.has(c.key)).map((c) => c.key);
 };
 
-/** How long to wait after a usage limit whose reset time is not known. */
-export const UNKNOWN_RESET_WAIT_MS = 30 * 60_000;
-/** How long to wait after a sign-in, account or connection problem before trying again. */
-export const OUTAGE_WAIT_MS = 10 * 60_000;
 /**
  * A note is started at most this many times: the first, and one more by itself, but only after a
  * passing failure (the call layer's outcome "error": a dropped connection or a crashed process).
@@ -351,12 +347,13 @@ export class Librarian {
     this.saveEdits(subject, part, { ...edits, added: ticked ? [...rest, ...known] : rest });
   }
 
-  /** Ticks an unsure passage of the user's files ("Not sure: teach these?"), or unticks it, before the yes. Only a ticked one is taught. */
+  /** Ticks an unsure passage of the user's files, or unticks it, before the yes. The user's choice stands over what the planner recommends. */
   setUnsureTicked(subject: string, key: string, ticked: boolean, part: PlanPart = "course"): void {
     const { plan, edits } = this.readyPlan(subject, part);
     if (!(plan.unsure ?? []).some((u) => u.key === key)) return;
-    const rest = edits.taught.filter((k) => k !== key);
-    this.saveEdits(subject, part, { ...edits, taught: ticked ? [...rest, key] : rest });
+    const taught = edits.taught.filter((k) => k !== key);
+    const leftOut = (edits.leftOut ?? []).filter((k) => k !== key);
+    this.saveEdits(subject, part, { ...edits, taught: ticked ? [...taught, key] : taught, leftOut: ticked ? leftOut : [...leftOut, key] });
   }
 
   /**
@@ -903,6 +900,62 @@ export class Librarian {
   }
 
   /**
+   * "Write all" on lessons whose notes are not written yet (teach/lesson-asks.ts): those notes go to the front of the queue in
+   * teaching order, with the notes they build on, as with Write now. For each note given, the notes this asked for that nobody
+   * had asked for before, so they can be put back when the user gives the lessons up.
+   */
+  bringNotesForward(noteIds: readonly string[]): Map<string, ConceptRef[]> {
+    const brought = new Map<string, ConceptRef[]>();
+    if (noteIds.length === 0) return brought;
+    const courses = this.approvedCourses();
+    const asked = new Set(courses.flatMap((c) => c.rows.filter((r) => r.asked).map((r) => `${r.subject}/${r.key}`)));
+    const urgent = nextUrgent(this.o.db);
+    const now = this.clock();
+    const taken = new Set<string>();
+    for (const id of noteIds) {
+      const fresh: ConceptRef[] = [];
+      for (const n of notesNeeded(courses, this.holdersOf(courses, [id]), ["shell", "queued"])) {
+        const name = `${n.subject}/${n.key}`;
+        if (taken.has(name)) continue;
+        taken.add(name);
+        setConceptState(this.o.db, n.subject, n.key, { status: "queued", urgent, asked: true }, now);
+        if (!asked.has(name)) fresh.push(n);
+      }
+      brought.set(id, fresh);
+    }
+    logEvent(this.o.db, "notes_brought_forward", { lessons: noteIds.length, notes: taken.size }, this.clock);
+    this.changed();
+    this.kick();
+    return brought;
+  }
+
+  /** The other way: these notes leave the queue, unless a lesson still asked for (`keepFor`, by note id) needs them. */
+  putNotesBack(notes: readonly ConceptRef[], keepFor: readonly string[]): void {
+    const courses = this.approvedCourses();
+    const needed = new Set(notesNeeded(courses, this.holdersOf(courses, keepFor), ["queued"]).map((n) => `${n.subject}/${n.key}`));
+    const now = this.clock();
+    let count = 0;
+    for (const { subject, key } of notes) {
+      const row = conceptRow(this.o.db, subject, key);
+      if (row === null || row.status !== "queued" || needed.has(`${subject}/${key}`)) continue;
+      setConceptState(this.o.db, subject, key, { status: "shell", asked: false, urgent: 0 }, now);
+      count++;
+    }
+    if (count === 0) return;
+    logEvent(this.o.db, "notes_put_back", { count }, this.clock);
+    this.changed();
+    this.kick();
+  }
+
+  /** One row that holds each of these notes; the note's writer is found from it (`notesNeeded`). */
+  private holdersOf(courses: readonly CourseRows[], noteIds: readonly string[]): ConceptRef[] {
+    const wanted = new Set(noteIds);
+    const found = new Map<string, ConceptRef>();
+    for (const c of courses) for (const r of c.rows) if (r.status !== "dropped" && wanted.has(r.noteId) && !found.has(r.noteId)) found.set(r.noteId, { subject: c.subject, key: r.key });
+    return [...found.values()];
+  }
+
+  /**
    * "Write more now": the next `count` notes of an approved course that nobody asked for yet, in teaching
    * order, are asked for: notes keeping-ahead queued first, then shells. They are marked asked, so they start
    * past the usage stop, as everything the user presses does (the user, 2026-11-28). They keep teaching order
@@ -1325,13 +1378,8 @@ export class Librarian {
   /** Records a pause for an outage, and says whether the call was one. */
   private pauseFor(outage: Outage): void {
     const now = this.clock().getTime();
-    const resetAt = outage.resetsAt === undefined ? null : Date.parse(outage.resetsAt);
-    const until = outage.why === "usage_limit" ? (resetAt !== null && resetAt > now ? resetAt : now + UNKNOWN_RESET_WAIT_MS) : now + OUTAGE_WAIT_MS;
-    const known = outage.why !== "usage_limit" || (resetAt !== null && resetAt > now);
-    const text =
-      outage.why === "usage_limit"
-        ? `${describeOutage(outage)} Writing ${known ? "continues by itself after that" : `tries again at ${new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}.`
-        : `${describeOutage(outage)} The app will try again at ${new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+    const { until: ends, text } = outagePause(outage, now);
+    const until = ends ?? now + OUTAGE_WAIT_MS;
     const existing = getPause(this.o.db);
     // Several calls in flight can hit the same limit; the latest reset time wins.
     // The app's own usage stop does not count here: an outage pauses every job, which the stop does not.

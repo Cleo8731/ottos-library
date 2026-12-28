@@ -206,6 +206,25 @@
   text-transform: none;
 }
 
+/* A section's band with its button: the button's right edge in line with the buttons of the rows under it, and the band as tall
+   with the button as without it. */
+.panel .learn-band-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  box-sizing: border-box;
+  min-height: calc(var(--control-h) + 2 * var(--s2));
+}
+
+.panel .learn-band-row > h3 {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: none;
+}
+
 /* A sticky band keeps to the inside of its box's padding; in a box that scrolls it goes up into that padding, to the box's
    edge, so the rows scrolling past never show above it. */
 .panel .learn-scroll .learn-band {
@@ -468,8 +487,33 @@
   background: var(--hover);
 }
 
-.learn-next-table td {
+/* The turning mark of a chapter whose lessons are being written stands after its count, in room of its own, so that the columns keep
+   their places as it comes and goes. */
+.learn-written {
+  display: grid;
+  grid-template-columns: auto 14px;
+  align-items: center;
+  justify-content: start;
+  gap: var(--s2);
+}
+
+.learn-written > svg {
+  color: var(--ink-2);
+}
+
+/* Why the lessons asked for together are not being written now, over the box it is about. */
+.learn-paused {
+  flex: none;
+  margin-bottom: var(--s3);
+}
+
+/* A table with buttons in its rows: the button gives the row its height. */
+:is(.learn-next-table, .learn-chapter-table) td {
   padding: var(--s2) var(--s4);
+}
+
+.learn-chapter-table td {
+  height: var(--control-h);
 }
 
 .learn-next-table .learn-lesson-cell {
@@ -509,12 +553,12 @@
   width: 26%;
 }
 
-.learn-next-table :is(.learn-act-col, th:last-child) {
+:is(.learn-next-table, .learn-chapter-table) :is(.learn-act-col, th:last-child) {
   width: 1%;
   white-space: nowrap;
 }
 
-.learn-next-table .learn-act-col {
+:is(.learn-next-table, .learn-chapter-table) .learn-act-col {
   text-align: right;
 }
 

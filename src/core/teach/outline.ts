@@ -19,6 +19,7 @@ import type { HistoryEntry, KeptLessonView, LearnEntry, LearnList, LearnOutline,
 import type { Answers, Lesson } from "../../shared/lesson.ts";
 import type { Note } from "../../shared/notes.ts";
 import { noteHash } from "./claims-io.ts";
+import { lessonAsks } from "./lesson-asks.ts";
 
 /** How each started concept was started, by note id: by a lesson, its class, a Studied before mark, or a split. */
 function startsOf(db: StudyDb): Map<string, string> {
@@ -44,13 +45,15 @@ function finishedOf(db: StudyDb) {
 /**
  * Every course with an approved plan, in the order the courses were made, with its concepts under their chapters and sections in
  * the course's own order (the Library's contents show the same). `list` is the Learn list, which says where each lesson it holds
- * stands. A note no plan lists stands under "Other concepts" at the end of its course.
+ * stands. A note no plan lists stands under "Other concepts" at the end of its course. `paused` says why the lessons asked for
+ * together are not being written now, when something holds them.
  */
-export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): LearnOutline {
+export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList, paused: string | null = null): LearnOutline {
   const entries = new Map<string, LearnEntry>([...list.entries, ...list.studiedBefore].map((e) => [e.id, e] as const));
   const finished = finishedOf(db);
   const known = deepestTaught(db);
   const starts = startsOf(db);
+  const asks = lessonAsks(db);
   const allNotes = notes.list();
   const noteById = new Map(allNotes.map((n) => [n.id, n] as const));
   const all = conceptPlaces(db);
@@ -69,6 +72,7 @@ export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): Le
       ? undefined : inCourse(shared, course.code, course.name);
     const done = deeperHere ? undefined : finished(id, depth);
     const available = done !== undefined || entry !== undefined || starts.has(id);
+    const noteState = available ? null : (writing.get(id) ?? (noteById.has(id) ? "unchecked" : "waiting"));
     return {
       id,
       title: noteById.get(id)?.title ?? planTitle,
@@ -77,14 +81,16 @@ export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): Le
       entry: done !== undefined ? null : (entry ?? null),
       startedBy: done !== undefined || deeperHere ? null : how === "class" && shared?.startedBy === "early" ? "early" : how,
       started: starts.has(id),
-      noteState: available ? null : (writing.get(id) ?? (noteById.has(id) ? "unchecked" : "waiting")),
+      noteState,
+      asked: asks.get(id) === null && (entry?.status === "none" || noteState !== null) && done === undefined,
     };
   };
   // A chapter's next lesson is the one under way; else its first concept not started yet, or its first that this course needs taken deeper.
   const chapterOf = (key: string, title: string, kind: "chapter" | "section", again: boolean, sections: OutlineSection[]): OutlineChapter => {
     const all = sections.flatMap((s) => s.lessons);
     const next = all.find((l) => l.entry?.status === "in_progress") ?? all.find((l) => !starts.has(l.id) || (l.state === "listed" && l.entry?.deeper != null));
-    return { key, title, kind, again, sections, total: all.length, started: all.filter((l) => starts.has(l.id)).length, next: next?.title ?? null };
+    const written = all.filter((l) => l.finished !== null || l.entry?.status === "written" || l.entry?.status === "in_progress");
+    return { key, title, kind, again, sections, total: all.length, started: all.filter((l) => starts.has(l.id)).length, written: written.length, next: next?.title ?? null };
   };
 
   const courses: OutlineCourse[] = [];
@@ -113,7 +119,7 @@ export function learnOutline(db: StudyDb, notes: NoteStore, list: LearnList): Le
     const count = chapters.reduce((n, c) => n + c.total, 0);
     if (count > 0) courses.push({ code: subject.code, name: subject.name, count, chapters });
   }
-  return { courses };
+  return { courses, paused };
 }
 
 function startedByOf(how: string | undefined): OutlineLesson["startedBy"] {

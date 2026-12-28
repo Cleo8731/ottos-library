@@ -624,7 +624,7 @@ function AdditionRow({ subject, part, addition: a, onTick, className }: { subjec
 
 // ---- The passages the planner is unsure about -----------------------------------------------------
 
-/** The unsure passages, each unticked until the user ticks it: the passage, why the planner is unsure, its file, and the note it would go into. */
+/** The unsure passages, each ticked as the planner recommends until the user changes it: the passage, what is recommended and why, its file, and the note it goes into. */
 function UnsureTable({ subject, part, passages }: { subject: string; part: PlanPart; passages: readonly UnsureView[] }) {
   return (
     <table className="plan-table">
@@ -633,7 +633,7 @@ function UnsureTable({ subject, part, passages }: { subject: string; part: PlanP
           <th scope="col" className="plan-col-name">
             Passage
           </th>
-          <th scope="col">Why the app is unsure</th>
+          <th scope="col">Recommendation</th>
           <th scope="col">File</th>
           <th scope="col">Note</th>
           <th scope="col" className="plan-col-tick">

@@ -38,6 +38,7 @@ import { conceptsOf, withDepthChoice } from "./plan.ts";
 import { toldRepairs } from "./repair-kinds.ts";
 import { dependenciesOf, NOTES_AHEAD, pendingNotes, waitingFor } from "./ahead.ts";
 import { courseNumbers, WRITE_CONCURRENCY } from "./at-once.ts";
+import { isTaught } from "./sifting.ts";
 import { courseSections } from "./sections.ts";
 import { studiedConceptKeys } from "./studied.ts";
 import { depthReviewView } from "./depths.ts";
@@ -148,7 +149,7 @@ function planPartView(
         summary: u.summary,
         file: sources?.record(u.source)?.short ?? u.source,
         reason: u.reason,
-        ticked: edits.taught.includes(u.key),
+        ticked: isTaught(u, edits),
         concept: titles.get(u.concept) ?? null,
       }),
     ),

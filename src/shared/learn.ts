@@ -54,6 +54,8 @@ export interface LearnEntry {
   /** The chapter that section belongs to, by title; null when the section stands outside a chapter. */
   chapter: string | null;
   status: LessonStatus;
+  /** The lesson was asked for with "Write all" and is not written yet: null while it waits its turn, else why it could not be written. */
+  asked?: string | null;
   /** Titles of the note's prerequisites the user has not started: pointed out, never enforced (R2). */
   buildsOn: string[];
   /** When another lesson in this subject is unfinished, its concept's title: this one waits for it (M22.6). */
@@ -140,6 +142,14 @@ export interface OutlineLesson {
    * written, "writing" now, "failed", or written and its claims "unchecked". Null for every other lesson.
    */
   noteState: "waiting" | "writing" | "failed" | "unchecked" | null;
+  /** The lesson was asked for with "Write all" and waits: for its turn, or for its note (`noteState`). */
+  asked: boolean;
+}
+
+/** Whether "Write all" asks for this lesson: it has none yet, nobody asked for it, and its note is written or will be. */
+export function toWrite(lesson: Pick<OutlineLesson, "finished" | "entry" | "noteState" | "asked">): boolean {
+  if (lesson.finished !== null || lesson.asked) return false;
+  return lesson.entry !== null ? lesson.entry.status === "none" : lesson.noteState === "waiting" || lesson.noteState === "writing";
 }
 
 export interface OutlineSection {
@@ -161,6 +171,8 @@ export interface OutlineChapter {
   /** How many of its concepts are in the course, and how many of them are started. */
   total: number;
   started: number;
+  /** How many of them have a lesson: finished, under way, or written and not opened yet. */
+  written: number;
   /** The first concept of the entry that is not started yet, by title; null when every one is. */
   next: string | null;
 }
@@ -177,6 +189,8 @@ export interface OutlineCourse {
 export interface LearnOutline {
   /** The courses with an approved plan, in the order they were made. */
   courses: OutlineCourse[];
+  /** Why the lessons asked for with "Write all" are not being written now, and when they go on; null when nothing holds them. */
+  paused: string | null;
 }
 
 /** One finished lesson, or one finished unit of a re-teach, in Learn's History. */

@@ -193,7 +193,7 @@ function messyPlan(): CoursePlan {
             { earlier: "ttl", later: "cache", detail: "a link that goes backwards" },
             { earlier: "cache", later: "missing", detail: "a link to nothing" },
           ],
-          unsure: [{ key: "story", source: "yours-01", startsWith: "A cache keeps copies", summary: "A story about a cache that failed at midnight.", reason: "It may show why a cache needs eviction.", concept: "gone-concept" }],
+          unsure: [{ key: "story", source: "yours-01", startsWith: "A cache keeps copies", summary: "A story about a cache that failed at midnight.", teach: false, reason: "It may show why a cache needs eviction.", concept: "gone-concept" }],
         },
       ),
     ),
@@ -227,7 +227,7 @@ test("structural repairs keep the planner's work without reporting a matching Li
     assert.doesNotMatch(lines, /shares a name/);
     assert.match(lines, /forward link from "TTL" to "Cache" does not go from an earlier concept to a later one/);
     assert.match(lines, /forward link from "Cache" to "missing" names a concept that is not in the plan/);
-    assert.match(lines, /"Not sure: teach these\?" passage .* named "gone-concept", which is not a concept of this plan/);
+    assert.match(lines, /unsure passage .* named "gone-concept", which is not a concept of this plan/);
     assert.match(lines, /The plan has 7 concepts, more than the 4 the app's check allows\. The app kept all of them: nothing was dropped\./);
 
     // Each change is on the concept it was made to.
@@ -341,10 +341,10 @@ function planOfEveryRepair(): { plan: CoursePlan; ctx: PlanCheckContext; dispose
           ],
           padding: [{ source: "web-04", startsWith: "Buy the full course", about: "course promotion" }],
           unsure: [
-            { key: "story", source: "yours-01", startsWith: "A cache keeps copies", summary: "A story about a cache that failed.", reason: "It may show why a cache needs eviction.", concept: "ttl" },
-            { key: "story", source: "yours-01", startsWith: "When the cache is full", summary: "A story about a cache that was full.", reason: "It may show why a cache needs eviction.", concept: "ttl" },
-            { key: "advert", source: "web-04", startsWith: "Buy the full course", summary: "A page that sells a course.", reason: "It may teach something at its end.", concept: "ttl" },
-            { key: "joke", source: "yours-02", startsWith: "A load balancer spreads", summary: "A joke about two servers.", reason: "It may show what a server does.", concept: "gone-concept" },
+            { key: "story", source: "yours-01", startsWith: "A cache keeps copies", summary: "A story about a cache that failed.", teach: false, reason: "It may show why a cache needs eviction.", concept: "ttl" },
+            { key: "story", source: "yours-01", startsWith: "When the cache is full", summary: "A story about a cache that was full.", teach: false, reason: "It may show why a cache needs eviction.", concept: "ttl" },
+            { key: "advert", source: "web-04", startsWith: "Buy the full course", summary: "A page that sells a course.", teach: false, reason: "It may teach something at its end.", concept: "ttl" },
+            { key: "joke", source: "yours-02", startsWith: "A load balancer spreads", summary: "A joke about two servers.", teach: false, reason: "It may show what a server does.", concept: "gone-concept" },
           ],
         },
       ),
@@ -378,8 +378,8 @@ test("the user is told of the five kinds of repair that change what is taught or
     assert.deepEqual([...(told?.problems ?? [])].sort(), [
       '"Cache" listed "ghost" under Study first, but nothing in the plan or your Library has that name. The app removed it.',
       '"Lonely idea" named no passage of your pages. The app moved it to the recommended additions, where you can tick it to have it written from web research.',
-      'The "Not sure: teach these?" passage "A joke about two servers." named "gone-concept", which is not a concept of this plan. The app removed it.',
-      'The "Not sure: teach these?" passage "A page that sells a course." named a source that is not one of your files. The app removed it.',
+      'The unsure passage "A joke about two servers." named "gone-concept", which is not a concept of this plan. The app removed it.',
+      'The unsure passage "A page that sells a course." named a source that is not one of your files. The app removed it.',
       'The Study first links formed a loop (Loop one -> Loop two -> Loop one). The app removed "Loop one" from the Study first list of "Loop two".',
     ].sort());
     assert.deepEqual([...(told?.fixed ?? [])].sort(), ["b-loop", "cache", "lonely"]);

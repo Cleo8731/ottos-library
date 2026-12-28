@@ -40,7 +40,7 @@ export interface LibrarianApi {
   setSectionDropped(subject: string, section: string, dropped: boolean, part?: PlanPart): Promise<void>;
   /** Ticks or unticks recommended additions of an imported course; only ticked ones are written. */
   setAdditionTicked(subject: string, keys: string[], ticked: boolean, part?: PlanPart): Promise<void>;
-  /** Ticks or unticks a passage of the user's files the planner was unsure about; only ticked ones are taught. */
+  /** Ticks or unticks a passage of the user's files the planner was unsure about, over what it recommends; only ticked ones are taught. */
   setUnsureTicked(subject: string, key: string, ticked: boolean, part?: PlanPart): Promise<void>;
   /** Ticks or unticks a section's "Studied before" on the yes page, and with it every concept of the section; the yes applies it. */
   setStudiedTicked(subject: string, section: string, ticked: boolean, part?: PlanPart): Promise<void>;

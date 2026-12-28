@@ -13,7 +13,7 @@ import { logEvent } from "../events.ts";
 import { studyDayOf } from "../study-day.ts";
 import { startedEarly } from "../librarian/in-class.ts";
 import { noAnswerWords, runModelCall, type QueryFn } from "../calls/call.ts";
-import { describeOutage } from "../calls/outage.ts";
+import { describeOutage, type Outage } from "../calls/outage.ts";
 import type { PlanUsage } from "../calls/plan-usage.ts";
 import { resolveSetting } from "../calls/settings.ts";
 import type { NoteStore } from "../notes/store.ts";
@@ -31,6 +31,7 @@ import { claimsPath } from "../notes/paths.ts";
 import { citedUses, noteVersions, refreshUses } from "./claim-uses.ts";
 import { currentWork } from "./waiting-work.ts";
 import { deepestTaught, type Taught } from "./taught.ts";
+import { LessonAsks, lessonAsks, type AskedNotes } from "./lesson-asks.ts";
 import { sourceFactsFor } from "./source-facts.ts";
 import { openCodeTool, withCodeRules, type CodeChecking } from "../containers/code-tool.ts";
 import { lessonLearner, type LessonLearner } from "./learner-context.ts";
@@ -77,6 +78,8 @@ export interface LessonServiceDeps {
   onFinished?: (info: { lessonId: number; noteId: string; title: string }) => void;
   /** Where the finished lesson's page offers to plan Practice ladders, for the lesson's course and concept (the Practice planner's `ladderOffer`). */
   ladderOffer?: (course: string, noteId: string) => LadderOfferPlace | null;
+  /** The Librarian's side of "Write all": it brings forward the notes of lessons that cannot be written yet, and puts them back. */
+  askedNotes?: AskedNotes;
   /** The figures service: with it a lesson may ask for figures, which are drawn after the lesson is kept. Without it no lesson has one. */
   figures?: TextFigures;
 }
@@ -99,7 +102,7 @@ interface LessonRow {
 
 const ROW_FIELDS = "id, note_id, lesson, state, opened_at, answers, author, written_at, course, depth, opened_from, deeper_from";
 
-type Written = { ok: true; lessonId: number } | { ok: false; message: string };
+type Written = { ok: true; lessonId: number } | { ok: false; message: string; outage?: Outage };
 
 /** What the learner knows, and the course that asks more. */
 interface Owed {
@@ -159,10 +162,20 @@ export class LessonService {
   /** Lessons being written now, by note id: a second request for the same note waits for the first. */
   private readonly writing = new Map<string, Promise<Written>>();
   private preparing: Promise<void> | undefined;
+  /** The lessons asked for together, with "Write all". */
+  readonly asks: LessonAsks;
 
   constructor(deps: LessonServiceDeps) {
     this.deps = deps;
     this.clock = deps.clock ?? systemClock;
+    this.asks = new LessonAsks({
+      db: deps.db,
+      clock: this.clock,
+      list: () => this.list(),
+      write: (entry) => this.ensureLesson(entry),
+      ...(deps.askedNotes === undefined ? {} : { notes: deps.askedNotes }),
+      onChange: (noteId) => deps.onEvent?.({ kind: "changed", noteId }),
+    });
   }
 
   // ---- The list ------------------------------------------------------------------
@@ -252,6 +265,7 @@ export class LessonService {
       const followed = row?.opened_from != null && openedAt(id) !== "" ? plan.names.get(row.opened_from) : undefined;
       return followed ?? owed.get(id)?.lens.subjectName ?? byId.get(id)?.subject ?? plan.places.get(id)?.[0]?.subject ?? "";
     };
+    const asks = lessonAsks(db);
     const entryOf = (id: string): LearnEntry => {
       const row = rows.get(id);
       const by = startedBy.get(id) ?? null;
@@ -284,6 +298,7 @@ export class LessonService {
         section: placeOf(id)?.section ?? null,
         chapter: placeOf(id)?.chapter ?? null,
         status,
+        ...(status === "none" && asks.has(id) ? { asked: asks.get(id) ?? null } : {}),
         prerequisites,
         buildsOn: prerequisites.map((p) => titles.get(p) ?? p),
         ...blocker(subject),
@@ -307,10 +322,11 @@ export class LessonService {
   async open(noteId: string, courseCode?: string): Promise<OpenLessonResult> {
     const entry = this.entryOf(noteId, courseCode);
     if (entry === undefined) return { ok: false, message: "This concept is not ready to learn, or you have started it already." };
+    this.asks.takeOver(noteId);
     if (entry.waitsFor !== null) return { ok: false, message: `Finish your lesson on ${entry.waitsFor} first.` };
 
     const written = await this.ensureLesson(entry);
-    if (!written.ok) return written;
+    if (!written.ok) return { ok: false, message: written.message };
     const row = this.row(written.lessonId);
     if (row === undefined) return { ok: false, message: "The lesson could not be found." };
     const followed = courseCode !== undefined && entry.courseCode === courseCode ? courseCode : row.answers === "{}" ? null : row.opened_from;
@@ -437,8 +453,9 @@ export class LessonService {
   async write(noteId: string): Promise<WriteLessonResult> {
     const entry = this.entryOf(noteId);
     if (entry === undefined) return { ok: false, message: "This concept is not ready to learn, or you have started it already." };
+    this.asks.takeOver(noteId);
     const written = await this.ensureLesson(entry);
-    return written.ok ? { ok: true } : written;
+    return written.ok ? { ok: true } : { ok: false, message: written.message };
   }
 
   // ---- Internals -------------------------------------------------------------------
@@ -594,10 +611,10 @@ export class LessonService {
   private async writeLesson(noteId: string): Promise<Written> {
     const { db, studyDir } = this.deps;
     const emit = (event: LearnEvent): void => this.deps.onEvent?.(event);
-    const fail = (message: string): Written => {
+    const fail = (message: string, outage?: Outage): Written => {
       logEvent(db, "lesson_failed", { noteId, message }, this.clock);
       emit({ kind: "failed", noteId, message });
-      return { ok: false, message };
+      return { ok: false, message, ...(outage === undefined ? {} : { outage }) };
     };
 
     emit({ kind: "stage", noteId, stage: "reading" });
@@ -631,7 +648,7 @@ export class LessonService {
       },
     );
     if (!result.ok) {
-      if (result.outage !== undefined) return fail(describeOutage(result.outage));
+      if (result.outage !== undefined) return fail(describeOutage(result.outage), result.outage);
       if (result.outcome === "declined") {
         // Kept so that writing ahead does not send it again (`prepareAhead`); the call layer's sentence names the model and the way on.
         db.prepare("INSERT INTO lesson_declines (note_id, declined_at, message) VALUES (?, ?, ?) ON CONFLICT (note_id) DO UPDATE SET declined_at = excluded.declined_at, message = excluded.message").run(noteId, timestamp(this.clock()), result.reason);

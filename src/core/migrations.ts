@@ -2166,6 +2166,22 @@ export const MIGRATIONS: readonly Migration[] = [
       DELETE FROM model_settings WHERE job = 'file_sorter' AND model = 'claude-opus-5-5';
     `,
   },
+  {
+    version: 80,
+    name: "Lessons asked for together",
+    sql: `
+      -- "Write all" on a section or a chapter (the user, 2026-12-28; teach/lesson-asks.ts): the lessons still to be written, in the
+      -- order of their ids. notes: the notes the press put in the queue for this lesson, as a list of {subject, key}, so that
+      -- giving it up can take them out again. problem: why the lesson could not be written; it then waits for the user's press.
+      CREATE TABLE lesson_asks (
+        id INTEGER PRIMARY KEY,
+        note_id TEXT NOT NULL UNIQUE,
+        asked_at TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '[]',
+        problem TEXT
+      );
+    `,
+  },
 ];
 
 /**
