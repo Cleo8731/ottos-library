@@ -37,6 +37,8 @@ import { realCodexBackend } from "../core/calls/codex-backend.ts";
 import { realGeminiBackend } from "../core/calls/gemini-backend.ts";
 import { registerStudyRecordBridge } from "./study-record-bridge.ts";
 import { registerLifetimeBridge } from "./lifetime-bridge.ts";
+import { registerNotificationsBridge } from "./notifications-bridge.ts";
+import type { SortingNow } from "../core/librarian/view.ts";
 import { registerProblemsBridge } from "./problems-bridge.ts";
 import { registerUpdatesBridge } from "./updates-bridge.ts";
 import { SourceStore } from "../core/sources/store.ts";
@@ -250,6 +252,8 @@ async function startApp(fakes: Fakes): Promise<void> {
   // which reach it through these two names.
   let materials: Materials | null = null;
   let materialsChanged: () => void = () => undefined;
+  /** Whether a course's files are being sorted, for what its materials wait for. */
+  const sorting: SortingNow = { sorting: (subject, id) => materials?.sorting(subject, id) ?? false, sortProblem: (subject) => materials?.sortProblem(subject) ?? null };
   // A course's timetable is read from its files of course facts, after the course plan's yes (milestone 5b, step 6).
   const timetables = registerTimetableBridge(db, sources, usage, (noteIds) => conceptsStarted(noteIds), (fields, scopes) => practice.schedules.make(fields, scopes));
   const practice = registerPracticeBridge(db, studyDirPath(), notes, usage, codeChecking, fakes.scheduler ? fakes.waitMs : undefined, {
@@ -279,7 +283,7 @@ async function startApp(fakes: Fakes): Promise<void> {
     onGoalsAdded: () => practice.schedules.adopt(),
     // The course's first plan says what the files are used for that nobody has sorted.
     onPlanReady: (subject, plan) => materials?.planSorted(subject, plan),
-    sorting: { sorting: (subject, id) => materials?.sorting(subject, id) ?? false, sortProblem: (subject) => materials?.sortProblem(subject) ?? null },
+    sorting,
     onCourseApproved: (subject) => {
       // The files that hold problems are read from now on: the course has the concepts their problems are sorted by.
       materials?.courseConfirmed(subject);
@@ -372,7 +376,16 @@ async function startApp(fakes: Fakes): Promise<void> {
   lessonsStop = () => lessons.asks.close();
   // Lessons asked for together before the app was closed go on now.
   lessons.asks.kick();
-  review = registerReviewBridge(db, studyDirPath(), questions, () => lessons.list(), notes, usage, codeChecking);
+  const reviews = (review = registerReviewBridge(db, studyDirPath(), questions, () => lessons.list(), notes, usage, codeChecking));
+  registerNotificationsBridge({
+    db,
+    sources,
+    sorting,
+    tools: finder,
+    refiningPractice: (subject) => practice.refining(subject),
+    schedules: practice.schedules,
+    questionFailures: () => reviews.sessions.failures(),
+  });
   // New usage percents, or Resume now: every background writer the usage stop holds judges again at once.
   const settings = registerSettingsBridge(db, { claude: fakes.claudeModels ?? sdkClaudeModels(), codex: fakes.tools.codex ?? realCodexBackend(), gemini: fakes.tools.gemini ?? realGeminiBackend() }, usage, () => {
     librarian?.usageSettingsChanged();

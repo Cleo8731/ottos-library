@@ -1,5 +1,5 @@
 /* A course's Timetable (TimetablePage.tsx): the page's title with what it shows, the questions, one list in the order of time, and
-   the page's end. The banners' colours are Home's (banners.css), the two-choice box and the three dots the Library's (library.css).
+   the page's end. The banners' colours are the notifications' (banners.css), the two-choice box and the three dots the Library's (library.css).
    Tokens come from styles.css. */
 
 /* ---- The title's row ---- */

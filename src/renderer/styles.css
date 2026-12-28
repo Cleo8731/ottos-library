@@ -1116,7 +1116,7 @@ body::before {
   padding: 0 var(--s2);
 }
 
-/* The side bar's three groups of places: Home and the Library at the top, the four modes in the middle, and Background, the
+/* The side bar's three groups of places: Home, the Library and Notifications at the top, the four modes in the middle, and Background, the
    Inbox, Theme and Settings at the foot. */
 .sidebar .nav-group {
   display: flex;
@@ -1141,15 +1141,6 @@ body::before {
   padding-block: var(--s4);
 }
 
-/* Only the smallest window at the size Large is this short. The rows then stand as close as they can, so Settings, the last one, is
-   whole. */
-@media (height < 580px) {
-  .sidebar .nav-modes {
-    gap: var(--s1);
-    padding-block: var(--s2);
-  }
-}
-
 .nav-item {
   --m: var(--ink-soft);
   display: flex;
@@ -1170,6 +1161,19 @@ body::before {
   transition:
     background-color var(--dur) var(--ease),
     color var(--dur) var(--ease);
+}
+
+/* Only the smallest window at the size Large is this short. The rows then are lower and stand as close as they can, so Settings, the last
+   one, is whole. */
+@media (height < 580px) {
+  .sidebar .nav-modes {
+    gap: var(--s1);
+    padding-block: var(--s2);
+  }
+
+  .nav-item {
+    height: 32px;
+  }
 }
 
 :is(.nav-item, .nav-settings)[data-mode="review"] {

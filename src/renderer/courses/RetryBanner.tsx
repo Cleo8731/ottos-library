@@ -8,17 +8,15 @@ import { sayStarted, type Started } from "../started.ts";
 import type { Retry } from "./course-needs.ts";
 import "../banners.css";
 
-export function retryLabel(retries: readonly Retry[]): string {
-  const first = retries[0]!;
-  if (retries.length > 1) return "Try all again";
-  if (first.action === "read" || first.action === "timetable") return first.count > 1 ? "Read all again" : "Read again";
-  if (first.action === "plan" || first.action === "more") return "Plan again";
-  if (first.action === "sort") return "Sort them";
-  return first.count > 1 ? "Try all again" : "Try again";
+export function retryLabel({ action, count }: Retry): string {
+  if (action === "read" || action === "timetable") return count > 1 ? "Read all again" : "Read again";
+  if (action === "plan" || action === "more") return "Plan again";
+  if (action === "sort") return "Sort them";
+  return count > 1 ? "Try all again" : "Try again";
 }
 
 /** Each kind of failure has one call, however many rows it covers. No ask or offer has a retry. */
-function retry(subject: string, { action, key }: Retry): Promise<unknown> {
+function tryAgain(subject: string, { action, key }: Retry): Promise<unknown> {
   const api = window.otto;
   switch (action) {
     case "notes": return key === undefined ? api.retryFailedNotes(subject) : api.retryNote(subject, key);
@@ -42,17 +40,17 @@ const RETRY_STARTS: Record<Retry["action"], Started> = {
 };
 
 /** `name`: the course's, where the banner goes away with the press, so a notice says what has started. */
-export function CourseRetry({ subject, name, retries }: { subject: string; name?: string; retries: readonly Retry[] }) {
-  const work = useWork(`retry/${subject}/${retries.map((r) => r.action).join("/")}`);
+export function CourseRetry({ subject, name, retry }: { subject: string; name?: string; retry: Retry }) {
+  const work = useWork(`retry/${subject}/${retry.action}`);
   const run = () => void work.run(async () => {
-    const results = await Promise.all(retries.map((r) => retry(subject, r)));
-    if (name !== undefined) for (const what of new Set(retries.flatMap((r, i) => (failureOf(results[i]) === null ? [RETRY_STARTS[r.action]] : [])))) sayStarted(name, what);
-    return results.find((r) => failureOf(r) !== null);
+    const result = await tryAgain(subject, retry);
+    if (name !== undefined && failureOf(result) === null) sayStarted(name, RETRY_STARTS[retry.action]);
+    return result;
   });
   return (
     <>
-      <WorkButton className="quiet" working={work.working} workingLabel="Starting…" tick={false} title={retries.map((r) => r.text).join("\n")} onClick={run}>
-        {retryLabel(retries)}
+      <WorkButton className="quiet" working={work.working} workingLabel="Starting…" tick={false} title={retry.text} onClick={run}>
+        {retryLabel(retry)}
       </WorkButton>
       {work.error !== null && <WorkError>{work.error}</WorkError>}
     </>
@@ -75,7 +73,7 @@ export function RetryBanner({ target, text, children }: { target?: BannerTarget;
 export function CourseFailure({ subject, retry }: { subject: string; retry: Retry & { action: "notes" | "intake" | "read" } }) {
   return (
     <RetryBanner target={retry.action} text={retry.text}>
-      <CourseRetry subject={subject} retries={[retry]} />
+      <CourseRetry subject={subject} retry={retry} />
     </RetryBanner>
   );
 }

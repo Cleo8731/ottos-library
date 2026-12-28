@@ -1,0 +1,59 @@
+/* The Notifications page, and the number on the side bar's bell. The banners are banners.css's. */
+
+/* Each group is a name over its banners, with more room over the name than under it. */
+.notifications {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s6);
+}
+
+.notifications .banners {
+  margin: 0;
+}
+
+/* The app's own banners stand in one list, whichever part of the app draws each; with none of them the list takes no room. */
+.notifications > .banners:not(:has(.banner)) {
+  display: none;
+}
+
+/* One height for each line, with a button or without. The figures' banner has margins of its own in the Library. */
+.notifications .banner {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 46px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.panel .notifications-group {
+  margin: 0 0 var(--s2);
+}
+
+/* ---- The number on the bell ---- */
+
+/* It stands on the bell's upper corner, in the same place whether the side bar is collapsed or not: from the row's left edge, its
+   padding and half the icon's box; from the row's middle, a little more than half that box. The ring in the side bar's own colour parts it from the bell's lines. */
+.nav-item:has(> .nav-badge) {
+  position: relative;
+}
+
+.nav-badge {
+  position: absolute;
+  top: calc(50% - 16px);
+  left: calc(var(--s2) + 14px);
+  box-sizing: border-box;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--blue);
+  box-shadow: 0 0 0 2px var(--canvas, var(--side-bg));
+  color: var(--on-blue);
+  font: 700 11px / 17px var(--sans);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-badge.is-trouble {
+  background: var(--bad);
+}

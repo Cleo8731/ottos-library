@@ -12,7 +12,7 @@ export interface WorkLine {
 }
 
 /** Whether the user's yes to a plan, or a refine of it, is being worked on: the plan then asks for nothing. */
-export function planUnderWay(refine: RefineView | undefined): boolean {
+export function planUnderWay(refine: Pick<RefineView, "stage"> | undefined): boolean {
   return refine?.stage === "confirming" || refine?.stage === "refining";
 }
 

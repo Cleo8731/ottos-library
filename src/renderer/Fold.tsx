@@ -39,7 +39,7 @@ export function setFolds(ids: readonly string[], open: boolean): void {
 /** The folds of each group that are on the page now, so opening one can close the rest. */
 const groups = new Map<string, Set<string>>();
 
-/** Opens one fold of a group and closes the group's others (also for code that opens a fold, such as a banner on Home). */
+/** Opens one fold of a group and closes the group's others (also for code that opens a fold, such as a notification). */
 export function openOnly(id: string, group: string): void {
   const others = [...(groups.get(group) ?? [])].filter((other) => other !== id);
   if (others.some((other) => openIds.has(other))) setFolds(others, false);
@@ -169,7 +169,7 @@ interface FoldProps {
   keepMounted?: boolean | undefined;
   /** Puts the header's button among the arrow-key stops of its list (`data-arrow-item`). */
   arrowItem?: boolean | undefined;
-  /** Called after the user's press opens the fold, not when code opens it (a banner on Home). */
+  /** Called after the user's press opens the fold, not when code opens it (a notification). */
   onOpened?: (() => void) | undefined;
   /** Folds that share a group are peers: opening one closes the others and scrolls it to the top of the page. */
   group?: string | undefined;

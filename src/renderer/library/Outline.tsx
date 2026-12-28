@@ -11,9 +11,10 @@ import { useEffect, useRef, useState } from "react";
 import { chapterRuns, writingCounts, writingStatus, type ChapterRun, type CoursesView, type LibrarianPause, type SubjectCourse } from "../../shared/courses.ts";
 import type { SubjectToolsView, ToolsView } from "../../shared/finder.ts";
 import type { PracticeView, SubjectPracticeView } from "../../shared/practice.ts";
-import { courseNeeds, failedNotes, waiting, WRITING_STAGES, type CoursePageKind, type Need } from "../courses/course-needs.ts";
+import { courseNeeds, notesNeed, waiting, WRITING_STAGES, type CoursePageKind, type Need } from "../courses/course-needs.ts";
 import { pointAt } from "../banner-target.ts";
 import { courseWork, type WorkLine } from "../courses/course-work.ts";
+import { NeedBanner } from "../courses/NeedBanner.tsx";
 import { CourseRetry } from "../courses/RetryBanner.tsx";
 import { CoursePurpose } from "../courses/CoursePurpose.tsx";
 import { RenameCourse } from "../courses/RenameCourse.tsx";
@@ -26,7 +27,6 @@ import { useWork, WorkButton, WorkError } from "../WorkButton.tsx";
 import { REGION_COLOUR_COUNT } from "./graph/colors.ts";
 import type { Chosen, LeftAt } from "./library-state.ts";
 import { isUnwritten, rowId, STATE_WORDS, type Outline as OutlineData, type OutlineNote, type OutlineSection } from "./outline.ts";
-import "../banners.css";
 
 /** What the courses' side can ask the page for. */
 export interface OutlineActions {
@@ -162,7 +162,7 @@ function Working({ words }: { words: string }) {
 
 /**
  * Every course, one line each: its colour, its name, and in brackets how many notes it has (the ones written; none before its
- * plan is confirmed). A line is washed in the colour of Home's banner for the course while the course needs the user, and
+ * plan is confirmed). A line is washed in the colour of the course's notifications while the course needs the user, and
  * carries a turning mark while the app works on it; what waits is said on the course's own page, which a press opens.
  */
 function CourseList({ courses, outline, tools, practice, onAt, onAdd }: ListProps) {
@@ -255,18 +255,19 @@ interface CourseProps extends OutlineActions {
 function CourseSide({ course, sections, tools, practice, pause, writing, chosen, dotOf, ...actions }: CourseProps) {
   const confirmed = WRITING_STAGES.has(course.stage);
   const counts = writingCounts(course);
-  const failed = failedNotes(course);
+  const failed = confirmed ? counts.failed : 0;
   const needs = courseNeeds(course, tools, practice);
   const working: WorkLine[] = courseWork(course, tools, practice, pause !== null);
   // The count after the name is of the notes written, so the rest are said here; the mark turns while the app writes them.
   if (counts.writing > 0) working.push({ text: `Being written (${counts.writing})`, turns: true });
   if (counts.notWritten > 0) working.push({ text: `Not written yet (${counts.notWritten})`, turns: writing && counts.writing === 0 });
   const banner = (need: Need): React.ReactNode => (
-    <Banner key={`${need.page}/${need.target}`} text={need.text} why={need.why} kind={need.kind} button="Open"
-      retry={need.retry && <CourseRetry subject={course.code} name={course.name} retries={[need.retry]} />}
+    <NeedBanner key={`${need.page}/${need.target}`} need={need}
+      retry={need.retry && <CourseRetry subject={course.code} name={course.name} retry={need.retry} />}
       onOpen={() => {
         pointAt(`${need.page}/${course.code}`, need.target);
-        actions.onPage(course.code, need.page);
+        if (need.page === "writing") actions.onCourseSettings(course.code);
+        else actions.onPage(course.code, need.page);
       }} />
   );
   return (
@@ -289,18 +290,10 @@ function CourseSide({ course, sections, tools, practice, pause, writing, chosen,
         ))}
         {/* Why the app's work is paused is said here only while this course has work that waits for it. */}
         {pause !== null && working.length > 0 && <PauseNotice pause={pause} />}
-        {(needs.length > 0 || failed !== null) && (
+        {(needs.length > 0 || failed > 0) && (
           <div className="banners lib-banners">
             {needs.filter((n) => n.kind !== "offer").map(banner)}
-            {/* The course's settings name each note that failed, with why and the button that tries it again. */}
-            {failed !== null && (
-              <Banner text={failed} why="" kind="trouble" button="See why"
-                retry={<CourseRetry subject={course.code} name={course.name} retries={[{ action: "notes", count: counts.failed, text: failed }]} />}
-                onOpen={() => {
-                  pointAt(`writing/${course.code}`, "notes");
-                  actions.onCourseSettings(course.code);
-                }} />
-            )}
+            {failed > 0 && banner(notesNeed(failed))}
             {needs.filter((n) => n.kind === "offer").map(banner)}
           </div>
         )}
@@ -330,28 +323,6 @@ function TreeScroll({ place, course, children }: { place: string; course?: strin
     <KeptScroll place={place} keep className="lib-tree-scroll" data-course={course}>
       {children}
     </KeptScroll>
-  );
-}
-
-/**
- * One thing a course needs from the user, as a banner in the look of Home's: the words, and the button that opens the page that
- * answers it. An ask is blue and something that went wrong is red with a warning mark, as on Home; an offer, which may be left,
- * is a plain box. The one line of detail shows as a tooltip.
- */
-function Banner({ text, why, kind, button, retry, onOpen }: { text: string; why: string; kind: Need["kind"]; button: string; retry: React.ReactNode; onOpen: () => void }) {
-  return (
-    <section className={`banner course-banner${kind === "offer" ? " is-offer" : kind === "trouble" ? " is-trouble" : ""}`} aria-label={text} title={why === "" ? undefined : why}>
-      <p className="banner-question">
-        {kind === "trouble" && <TriangleAlert {...ICON} size={15} className="banner-mark" />}
-        {text}
-      </p>
-      <div className="banner-actions">
-        {retry}
-        <button type="button" className="quiet" aria-label={`${button}: ${text}`} onClick={onOpen}>
-          {button}
-        </button>
-      </div>
-    </section>
   );
 }
 

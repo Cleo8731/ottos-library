@@ -1,4 +1,4 @@
-/* The banners that ask the user something or say that something went wrong: on Home, in the Library and on a course's pages. A banner is one
+/* The banners that ask the user something or say that something went wrong: on Notifications, in the Library and on a course's pages. A banner is one
    line, its words and then its answers. When the line is too short the answers drop under the words, still at the right. */
 
 .banners {
@@ -7,7 +7,7 @@
   margin: 0 0 var(--s4);
 }
 
-/* Home shows several stacks (schedules, courses); they sit as one list. */
+/* Two stacks that follow each other (a sign-in, then a tool) sit as one list. */
 .banners:has(+ .banners) {
   margin-bottom: var(--s2);
 }
@@ -31,7 +31,7 @@
   background: var(--bad-wash);
 }
 
-/* The warning mark before the words of a banner for something that went wrong, on Home and on a course's page alike. */
+/* The warning mark before the words of a banner for something that went wrong, on every page alike. */
 .banner-mark {
   margin-right: var(--s1);
   color: var(--bad);
@@ -47,7 +47,7 @@
   font-weight: 500;
 }
 
-/* A course's banner (Home): the course's name, heavier than what waits and closed by a colon, in the line's own colour. */
+/* What a banner is about, where no heading over it says so (a schedule's name): heavier than what waits, in the line's own colour. */
 .banner-name {
   font-weight: 700;
 }

@@ -383,11 +383,13 @@ test("a failed call says why on the schedule, and Plan again plans it", async ()
     const failed = mine(s);
     assert.equal(failed.state, "failed");
     assert.match(failed.failure ?? "", /did not work out \(something odd\)/);
+    assert.deepEqual(s.schedules.waiting(), [{ goalId: s.goalId, name: "Final exam", kind: "failed", failure: failed.failure }]);
     assert.equal(failed.days.length, 0);
     fail = false;
     assert.deepEqual(s.schedules.planNow(s.goalId), { ok: true });
     await settled(s);
     assert.equal(mine(s).state, "ready");
+    assert.deepEqual(s.schedules.waiting(), []);
   } finally {
     s.rig.dispose();
   }
@@ -453,6 +455,7 @@ test("a schedule is made in two parts: its description is read into ticks, and n
     await made(s, { description: "The basics, and graph colouring." });
     const look = mine(s);
     assert.equal(look.state, "look");
+    assert.deepEqual(s.schedules.waiting(), [{ goalId: s.goalId, name: "Midterm", kind: "look", failure: null }]);
     assert.deepEqual(look.read, { summaries: [{ subject: "cd", text: "Your midterm covers the basics." }], notInCourse: ["graph colouring"], onlyExplained: [], problem: null });
     assert.equal(look.planBlocked, null);
     assert.deepEqual(look.courses[0]?.scope.sections, ["Basics"]);

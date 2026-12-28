@@ -1,9 +1,8 @@
-// What a course needs from the user. Home's course banners, the banners of the course's own page in the Library and
-// the mark on its line in the Library's list all read the same list of needs, so they never disagree, and each need
-// names the page that answers it.
+// What a course needs from the user. The Notifications page, the banners of the course's own page in the Library and the mark on its
+// line in the Library's list all read the same list of needs, so they never disagree, and each need names the page that answers it.
 import { writingCounts, type SubjectCourse } from "../../shared/courses.ts";
 import { sizeText, type SubjectToolsView } from "../../shared/finder.ts";
-import type { SubjectPracticeView } from "../../shared/practice.ts";
+import type { CourseFacts, CourseNotifications, PracticeFacts } from "../../shared/notifications.ts";
 import type { BannerTarget } from "../banner-target.ts";
 import { planUnderWay } from "./course-work.ts";
 
@@ -32,6 +31,10 @@ export interface Need {
   why: string;
   /** The page of the course that answers it. */
   page: CoursePageKind;
+  /** The one thing of its kind the page opens at, where there is one. */
+  id?: string;
+  /** What the button that opens the page says, when it is not "Open". */
+  button?: string;
 }
 
 /** "1 note" or "2 notes". */
@@ -64,7 +67,7 @@ function pickLine(tools: SubjectToolsView): string {
  * here (`courseNeeds` adds it). An ask is gone as soon as its answer is being worked on (the user, 2026-12-27): the course's line
  * says the work instead (course-work.ts).
  */
-function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: SubjectPracticeView | null): Need[] {
+function needs(course: CourseFacts, tools: SubjectToolsView | null, practice: PracticeFacts | null): Need[] {
   const writing = WRITING_STAGES.has(course.stage);
   const yes: Need[] = [];
   const trouble: Need[] = [];
@@ -116,7 +119,7 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
   if (course.more?.refine?.stage === "failed") add(trouble, "trouble", "more", "refine", "Refine failed", course.more.refine.note ?? "", "refine-more");
   if (writing && course.depths?.stage === "failed") add(trouble, "trouble", "depths", "depths", "New depths could not be worked out", course.depths.note ?? "", "depths");
   if (writing && practice?.stage === "failed") add(trouble, "trouble", "practice", "practice", "Practice plan did not work out", practice.note ?? "", "practice");
-  // A completed request has a result to read and dismiss, without a new decision on Home.
+  // A completed request has a result to read and dismiss, without a new decision for the user.
   if (writing && course.more?.stage === "nothing") add(offers, "offer", "more", "proposal", "No new concepts");
   if (writing && course.depths?.stage === "nothing") add(offers, "offer", "depths", "depths", "No depth changes");
   if (writing && files.additions > 0) add(offers, "offer", "materials", "additions", `Look over the additions to ${count(files.additions, "note", "notes")}`, "They come from your extra reading");
@@ -130,7 +133,7 @@ function needs(course: SubjectCourse, tools: SubjectToolsView | null, practice: 
  * Every need of a course, as the banners of its page in the Library, most urgent first. The stage's own ask leads: a
  * plan to confirm, or a plan that stopped.
  */
-export function courseNeeds(course: SubjectCourse, tools: SubjectToolsView | null, practice: SubjectPracticeView | null): Need[] {
+export function courseNeeds(course: CourseFacts, tools: SubjectToolsView | null, practice: PracticeFacts | null): Need[] {
   const list = needs(course, tools, practice);
   if (course.stage === "ready") {
     if (course.refine?.stage === "confirmation_failed") list.unshift({ text: "Course could not be started", kind: "trouble", page: "plan", target: "proposal", why: course.refine.note ?? "" });
@@ -139,18 +142,6 @@ export function courseNeeds(course: SubjectCourse, tools: SubjectToolsView | nul
     list.unshift({ text: "Please check the files", kind: "yes", page: "plan", target: "files", why: "What each is used for, before the course is planned from them" });
   else if (course.stage === "failed") list.unshift({ text: "Planning stopped", kind: "trouble", page: "plan", target: "plan-failure", retry: { action: "plan", count: 1, text: "Planning stopped" }, why: course.note ?? "The plan did not work out." });
   return list;
-}
-
-/**
- * The most urgent need, then each other need that the banner's retry button acts on, with "+N more" for the rest. A retry is
- * named in the words beside it, so its button never acts on something the line hides.
- */
-function needLabel(list: readonly Need[]): string | null {
-  const first = list[0];
-  if (first === undefined) return null;
-  const named = [first, ...list.slice(1).filter((n) => n.retry !== undefined)];
-  const rest = list.length - named.length;
-  return named.map((n) => n.text).join(" · ") + (rest > 0 ? ` +${rest} more` : "");
 }
 
 export const intakeText = (n: number): string => `${count(n, "file", "files")} you gave could not be read`;
@@ -164,48 +155,30 @@ export function failedNotes(course: SubjectCourse): string | null {
   return failed === 0 ? null : notesText(failed);
 }
 
-/** What a course needs the user for on Home: the words of its banner, and the page of the course its Open button shows. */
-export interface Attention {
-  target: BannerTarget;
-  retries: Retry[];
-  /** A line of its own after the course's name: "Please confirm the course plan". */
-  text: string;
-  /** Whether the most urgent thing is an ask or something that went wrong: the banner's colour. */
-  kind: "yes" | "trouble";
-  page: CoursePageKind;
+/** The need of a course some of whose notes could not be written. The course's settings name each, with why; `key` is the note's when it is the only one. */
+export function notesNeed(count: number, key?: string): Need {
+  const text = notesText(count);
+  const retry: Retry = { action: "notes", text, count, ...(key === undefined ? {} : { key }) };
+  return { text, kind: "trouble", why: "", page: "writing", target: "notes", button: "See why", retry, ...(key === undefined ? {} : { id: key }) };
 }
 
 /**
- * What a course needs the user for, as the line Home's banner shows after the course's name, or null when the course
- * needs nothing now. It is the course's list of needs without the offers (an offer waits in the Library).
+ * A course's notifications: its list of needs without the offers (an offer waits in the Library), then its notes that could not be
+ * written. Each note has one writer, so a failed note is a notification of its own course alone; another course that uses the note
+ * says so on its page.
  */
-export function attention(course: SubjectCourse, tools: SubjectToolsView | null, practice: SubjectPracticeView | null): Attention | null {
+export function courseNotifications({ course, tools, practice, failedNotes: keys }: CourseNotifications): Need[] {
   const list = courseNeeds(course, tools, practice).filter((n) => n.kind !== "offer");
-  // Each note has one writer. Its other courses show the failure locally without adding another request on Home.
-  const failed = WRITING_STAGES.has(course.stage) ? course.queue.filter((q) => q.status === "failed") : [];
-  if (failed.length > 0) {
-    const text = notesText(failed.length);
-    const retry: Retry = { action: "notes", text, count: failed.length };
-    if (failed.length === 1) retry.key = failed[0]!.key;
-    list.push({ text, kind: "trouble", why: "", page: "writing", target: "notes", retry });
-  }
-  return firstNeed(list);
-}
-
-function firstNeed(list: Need[]): Attention | null {
-  const label = needLabel(list);
-  const first = list[0];
-  return label === null || first === undefined ? null : { text: label, kind: first.kind === "trouble" ? "trouble" : "yes", page: first.page, target: first.target, retries: list.flatMap((n) => n.retry ?? []) };
+  return keys.length === 0 ? list : [...list, notesNeed(keys.length, keys.length === 1 ? keys[0] : undefined)];
 }
 
 /**
- * Why a course's line in the Library's list is marked: what Home's banner says for it, or its notes that could not be
- * written, with the colour of the mark (an ask, or something that went wrong). Null when the course needs nothing from
- * the user now.
+ * Why a course's line in the Library's list is marked: everything that waits for the user in it, a line each, or its notes that could
+ * not be written, with the colour of the mark (that of the most urgent). Null when the course needs nothing from the user now.
  */
-export function waiting(course: SubjectCourse, tools: SubjectToolsView | null, practice: SubjectPracticeView | null): Pick<Attention, "text" | "kind"> | null {
-  const waits = firstNeed(courseNeeds(course, tools, practice).filter((n) => n.kind !== "offer"));
-  if (waits !== null) return { text: waits.text, kind: waits.kind };
+export function waiting(course: SubjectCourse, tools: SubjectToolsView | null, practice: PracticeFacts | null): { text: string; kind: "yes" | "trouble" } | null {
+  const waits = courseNeeds(course, tools, practice).filter((n) => n.kind !== "offer");
+  if (waits.length > 0) return { text: waits.map((n) => n.text).join("\n"), kind: waits[0]!.kind === "trouble" ? "trouble" : "yes" };
   const failed = failedNotes(course);
   return failed === null ? null : { text: failed, kind: "trouble" };
 }

@@ -7,6 +7,7 @@ import { createElement, type ComponentType } from "react";
 import type { DepthChange, DepthReviewView, MoreCourse, QueueItemView, QueueStatus, SubjectCourse } from "../src/shared/courses.ts";
 import type { SubjectToolsView } from "../src/shared/finder.ts";
 import { NO_MATERIAL_NEEDS, type MaterialNeeds } from "../src/shared/materials.ts";
+import type { CourseNotifications } from "../src/shared/notifications.ts";
 import { NO_TIMETABLE_NEEDS } from "../src/shared/timetable.ts";
 import type { SubjectPracticeView } from "../src/shared/practice.ts";
 import { startRenderer, type Renderer } from "./helpers/render.ts";
@@ -22,14 +23,14 @@ interface Need {
 type Needs<T> = (c: SubjectCourse, t: SubjectToolsView | null, p: SubjectPracticeView | null) => T;
 let r: Renderer;
 let courseNeeds: Needs<Need[]>;
-let attention: Needs<{ text: string; kind: string; page: string } | null>;
+let courseNotifications: (c: CourseNotifications) => Need[];
 let waiting: Needs<{ text: string; kind: string } | null>;
 let failedNotes: (c: SubjectCourse) => string | null;
 
 before(async () => {
   r = await startRenderer();
-  const mod = await r.load<{ courseNeeds: typeof courseNeeds; attention: typeof attention; waiting: typeof waiting; failedNotes: typeof failedNotes }>("src/renderer/courses/course-needs.ts");
-  ({ courseNeeds, attention, waiting, failedNotes } = mod);
+  const mod = await r.load<{ courseNeeds: typeof courseNeeds; courseNotifications: typeof courseNotifications; waiting: typeof waiting; failedNotes: typeof failedNotes }>("src/renderer/courses/course-needs.ts");
+  ({ courseNeeds, courseNotifications, waiting, failedNotes } = mod);
 });
 after(async () => {
   await r.close();
@@ -46,21 +47,19 @@ const tools = (over: Partial<SubjectToolsView>): SubjectToolsView => ({ subject:
 const practice = (stage: SubjectPracticeView["stage"]): SubjectPracticeView => ({ subject: "cd", stage }) as unknown as SubjectPracticeView;
 const more = (stage: MoreCourse["stage"]): MoreCourse => ({ stage, sections: [], note: null }) as unknown as MoreCourse;
 
+/** The words and the colour of each notification of a course. */
+const told: Needs<[string, string][]> = (c, tools, practice) =>
+  courseNotifications({ course: c, tools, practice, failedNotes: c.queue.filter((q) => q.status === "failed").map((q) => q.key), questions: null }).map((n) => [n.text, n.kind]);
+
 test("a request in words reports its own failure or an optional result with no new concepts", () => {
   const failed = course({ more: { ...more("failed"), text: "Include rainfall" } });
-  assert.equal(attention(failed, null, null)?.text, "New concepts could not be planned");
+  assert.deepEqual(told(failed, null, null), [["New concepts could not be planned", "trouble"]]);
   const finished = course({ more: { ...more("nothing"), text: "Include rainfall" } });
-  assert.equal(attention(finished, null, null), null);
+  assert.deepEqual(told(finished, null, null), []);
   assert.deepEqual(courseNeeds(finished, null, null), [
     { text: "No new concepts", kind: "offer", page: "more", target: "proposal", why: "" },
   ]);
 });
-
-/** What Home's banner says of a course, and its colour; null when the course gets no banner. */
-const banner = (c: SubjectCourse, t: SubjectToolsView | null, p: SubjectPracticeView | null): [string, string] | null => {
-  const waits = attention(c, t, p);
-  return waits === null ? null : [waits.text, waits.kind];
-};
 
 test("what a course's files wait for is a banner each, and every one opens the course's Materials", () => {
   const files = (over: Partial<MaterialNeeds>): SubjectCourse => course({ stage: "done", queue: queue(8, 0), materials: { ...NO_MATERIAL_NEEDS, ...over } });
@@ -82,10 +81,10 @@ test("what a course's files wait for is a banner each, and every one opens the c
     ["1 addition to your notes could not be written", "trouble", "materials"],
     ["Look over the additions to 1 note", "offer", "materials"],
   ]);
-  assert.equal(banner(files({ additions: 6 }), null, null), null, "nobody has to look them over, so Home says nothing");
+  assert.deepEqual(told(files({ additions: 6 }), null, null), [], "nobody has to look them over, so it is no notification");
   // Home's banner takes the first of them, and an offer alone gets none.
-  assert.deepEqual(banner(files({ copies: 2, unsorted: 1 }), null, null)?.[0].startsWith("Please confirm 2 changed files"), true);
-  assert.equal(banner(files({ unsorted: 1 }), null, null), null);
+  assert.deepEqual(told(files({ copies: 2, unsorted: 1 }), null, null), [["Please confirm 2 changed files", "yes"]]);
+  assert.deepEqual(told(files({ unsorted: 1 }), null, null), []);
 });
 
 test("files wait for the user's look before a plan is made from them, and only once they are sorted", () => {
@@ -124,7 +123,7 @@ test("what a course's timetable waits for is a banner each, and every one opens 
     ["Please confirm 3 exams", "yes", "timetable"],
     ["Timetable could not be read", "trouble", "timetable"],
   ]);
-  assert.deepEqual(banner(table({ confirm: true }), null, null), ["Please confirm the timetable", "yes"]);
+  assert.deepEqual(told(table({ confirm: true }), null, null), [["Please confirm the timetable", "yes"]]);
 });
 
 test("notes that could not be written get a line of their own, once the course is confirmed", () => {
@@ -135,40 +134,40 @@ test("notes that could not be written get a line of their own, once the course i
   assert.equal(failedNotes(course({ stage: "ready", queue: queue(0, 0, 1) })), null);
 });
 
-test("a failed shared note shows in both courses and has one Home alert leading to the writer's settings", () => {
+test("a failed shared note shows in both courses and is one notification, leading to the writer's settings", () => {
   const writer = course({ queue: [item("failed", 1)] });
   const holder = course({ queue: [{ ...item("existing", 1), sharedStatus: "failed" }] });
   assert.equal(failedNotes(writer), "1 note could not be written");
   assert.equal(failedNotes(holder), failedNotes(writer));
   assert.equal(waiting(holder, null, null)?.kind, "trouble");
-  assert.deepEqual(attention(writer, null, null), { text: "1 note could not be written", kind: "trouble", page: "writing", target: "notes", retries: [{ action: "notes", text: "1 note could not be written", count: 1, key: "k1" }] });
-  assert.equal(attention(holder, null, null), null);
+  const text = "1 note could not be written";
+  assert.deepEqual(courseNotifications({ course: writer, tools: null, practice: null, failedNotes: ["k1"], questions: null }), [
+    { text, kind: "trouble", why: "", page: "writing", target: "notes", button: "See why", id: "k1", retry: { action: "notes", text, count: 1, key: "k1" } },
+  ]);
+  assert.deepEqual(told(holder, null, null), []);
 });
 
-test("Home's banner shows the most urgent thing that waits and counts the rest; an offer gets no banner", () => {
+test("each thing that waits is told by itself, the most urgent first; an offer and work in hand are not told", () => {
   const writing = course({ queue: queue(3, 5) });
-  assert.deepEqual(banner(writing, tools({ stage: "pick" }), null), ["Please confirm the checking tools", "yes"]);
-  assert.deepEqual(banner(writing, tools({ requests: [{}, {}] as never }), null), ["Please confirm 2 libraries", "yes"]);
-  assert.deepEqual(banner(writing, tools({ requests: [{}] as never }), null), ["Please confirm a library", "yes"]);
-  // An offer may be taken or left, so it is not shown on Home or counted there.
-  assert.equal(banner(writing, null, practice("offer")), null);
-  assert.equal(banner(writing, tools({ stage: "offer" }), practice("offer")), null);
-  // A thing to confirm outranks a failure, and the banner takes the colour of the first.
-  assert.deepEqual(banner(course({ queue: queue(3, 5), more: more("failed") }), tools({ stage: "pick" }), practice("offer")), ["Please confirm the checking tools · New pages could not be planned", "yes"]);
-  assert.deepEqual(banner(course({ queue: queue(3, 5), more: more("failed") }), null, practice("offer")), ["New pages could not be planned", "trouble"]);
-  assert.deepEqual(banner(course({ queue: queue(3, 5), more: more("ready") }), tools({ stage: "pick" }), practice("ready")), ["Please confirm the new concepts +2 more", "yes"]);
-  assert.deepEqual(banner(course({ stage: "failed" }), null, null), ["Planning stopped", "trouble"]);
-  // Practice that is only being planned asks nothing.
-  assert.equal(banner(writing, null, practice("planning")), null);
+  assert.deepEqual(told(writing, tools({ stage: "pick" }), null), [["Please confirm the checking tools", "yes"]]);
+  assert.deepEqual(told(writing, tools({ requests: [{}, {}] as never }), null), [["Please confirm 2 libraries", "yes"]]);
+  assert.deepEqual(told(writing, tools({ requests: [{}] as never }), null), [["Please confirm a library", "yes"]]);
+  assert.deepEqual(told(writing, tools({ stage: "offer" }), practice("offer")), []);
+  assert.deepEqual(told(course({ queue: queue(3, 5), more: more("failed") }), tools({ stage: "pick" }), practice("offer")), [["Please confirm the checking tools", "yes"], ["New pages could not be planned", "trouble"]]);
+  assert.deepEqual(told(course({ queue: queue(3, 5), more: more("ready") }), tools({ stage: "pick" }), practice("ready")), [["Please confirm the new concepts", "yes"], ["Please confirm the checking tools", "yes"], ["Please confirm the Practice plan", "yes"]]);
+  assert.deepEqual(told(course({ queue: queue(3, 4, 2) }), tools({ stage: "pick" }), null), [["Please confirm the checking tools", "yes"], ["2 notes could not be written", "trouble"]]);
+  assert.deepEqual(told(course({ stage: "failed" }), null, null), [["Planning stopped", "trouble"]]);
+  assert.deepEqual(told(writing, null, practice("planning")), []);
 });
 
-test("a course's line in the Library's list is marked as Home's banner is, and for notes that could not be written", () => {
+test("a course's line in the Library's list says everything that waits, in the colour of the most urgent, or the notes that could not be written", () => {
   const writing = course({ queue: queue(3, 5) });
   assert.equal(waiting(writing, null, null), null);
   assert.equal(waiting(writing, tools({ stage: "offer" }), practice("offer")), null);
   assert.deepEqual(waiting(writing, tools({ stage: "pick" }), null), { text: "Please confirm the checking tools", kind: "yes" });
   assert.deepEqual(waiting(course({ stage: "failed" }), null, null), { text: "Planning stopped", kind: "trouble" });
   assert.deepEqual(waiting(course({ queue: queue(3, 4, 1) }), null, null), { text: "1 note could not be written", kind: "trouble" });
+  assert.deepEqual(waiting(course({ queue: queue(3, 5), more: more("failed") }), tools({ stage: "pick" }), practice("ready")), { text: "Please confirm the checking tools\nPlease confirm the Practice plan\nNew pages could not be planned", kind: "yes" });
   // An ask comes before the notes that failed.
   assert.deepEqual(waiting(course({ queue: queue(3, 4, 1) }), tools({ stage: "pick" }), null), { text: "Please confirm the checking tools", kind: "yes" });
 });
@@ -224,9 +223,9 @@ test("an ask is gone as soon as its answer is being worked on, and comes back as
   // The yes to a plan first compares it with the Library, which can take half an hour; a refine of the plan can take longer.
   for (const stage of ["confirming", "refining"]) {
     const plan = course({ stage: "ready", refine: refine(stage) });
-    assert.deepEqual([said(plan), attention(plan, null, null), waiting(plan, null, null)], [[], null, null]);
+    assert.deepEqual([said(plan), waiting(plan, null, null)], [[], null]);
     const added = course({ stage: "done", queue: queue(8, 0), more: { ...more("ready"), refine: refine(stage) } });
-    assert.deepEqual([said(added), attention(added, null, null)], [[], null]);
+    assert.deepEqual([said(added), waiting(added, null, null)], [[], null]);
   }
   assert.deepEqual(said(course({ stage: "ready", refine: refine("confirmation_failed", "Stopped") })), [["Course could not be started", "trouble"]]);
   assert.deepEqual(said(course({ stage: "done", queue: queue(8, 0), more: { ...more("ready"), refine: refine("confirmation_failed") } })), [["New concepts could not be added", "trouble"]]);

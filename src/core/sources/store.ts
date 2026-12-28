@@ -128,19 +128,20 @@ export class SourceStore {
     return join(this.dir, id);
   }
 
-  /** Every saved source's record, ordered by id. */
-  list(): SourceRecord[] {
+  /** Every saved source's record, ordered by id; only the user's own files when asked for those (their ids start with "yours-"). */
+  list(only?: "yours"): SourceRecord[] {
     const records: SourceRecord[] = [];
     for (const name of readdirSync(this.dir).sort()) {
+      if (only !== undefined && !name.startsWith(`${only}-`)) continue;
       const record = this.record(name);
       if (record !== null) records.push(record);
     }
     return records;
   }
 
-  /** One read of the records for a view that asks about several courses or many passages. */
-  index(): Pick<SourceStore, "record" | "forSubject"> {
-    const records = this.list();
+  /** One read of the records for a view that asks about several courses or many passages. Every web page the notes cite is a record too, so a view of the user's own files alone says so. */
+  index(only?: "yours"): Pick<SourceStore, "record" | "forSubject"> {
+    const records = this.list(only);
     const byId = new Map(records.map((r) => [r.id, r]));
     return {
       forSubject: (subject) => records.filter((r) => r.subjects.includes(subject)),

@@ -20,12 +20,10 @@ after(async () => {
   await r.close();
 });
 
-test("Home lists Needs you (the goal banners, then the course banners) first, then the four boxes, then the other parts", () => {
+test("Home lists the four boxes first, then the schedules and the last backup; what waits for the user is on Notifications", () => {
   const source = readFileSync("src/renderer/App.tsx", "utf8");
   const parts = [...source.matchAll(/\{view === "home" && (?:\(\s*)?<(\w+)/g)].map((m) => m[1]);
-  assert.deepEqual(parts, ["HomeAttention", "HomeGrid", "ProgressLines", "BackupNotice"]);
-  const attention = readFileSync("src/renderer/home/HomeAttention.tsx", "utf8");
-  assert.ok(attention.indexOf("<GoalDateCards") < attention.indexOf("<CourseBanners"), "inside Needs you: the goal banners, then the course banners");
+  assert.deepEqual(parts, ["HomeGrid", "ProgressLines", "BackupNotice"]);
 });
 
 test("the grid's boxes are Review and Practice on the top row, Lessons and Explore under them", () => {
@@ -44,8 +42,8 @@ test("the Explore box says only that Explore is not built, and has no button", (
   assert.ok(!/<button/.test(explore), "no button in the Explore box");
 });
 
-test("the side bar puts Home and the Library first, then Learn, Review, Practice and Explore, then Background, Stats, Theme and Settings, and loses no place", () => {
-  assert.deepEqual([...SIDEBAR_UPPER], ["home", "library"]);
+test("the side bar puts Home, the Library and Notifications first, then Learn, Review, Practice and Explore, then Background, Stats, Theme and Settings, and loses no place", () => {
+  assert.deepEqual([...SIDEBAR_UPPER], ["home", "library", "notifications"]);
   assert.deepEqual([...SIDEBAR_MODES], ["learn", "review", "practice", "explore"]);
   assert.deepEqual([...SIDEBAR_FOOT], ["background", "lifetime", "theme", "settings"]);
   // Every place has exactly one button, in one of the three groups.

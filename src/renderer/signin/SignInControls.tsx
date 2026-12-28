@@ -1,4 +1,4 @@
-// The sign-in to Claude, as Home's card and Settings both show it: the Sign in to Claude button; while the program waits for the browser,
+// The sign-in to Claude, as its notification and Settings both show it: the Sign in to Claude button; while the program waits for the browser,
 // a line saying so, the sign-in page's address (for a browser that did not open), a box for the code the page may show, and Cancel; and
 // what the last try ended with. The container below holds the view from the main process (src/core/calls/sign-in-service.ts).
 import { forgetLasting, readForWork, setLasting, useLasting } from "../lasting.ts";
@@ -7,14 +7,16 @@ import { SIGN_IN_CANCELLED, type SignInView } from "../../shared/sign-in.ts";
 import { useWork, WorkButton } from "../WorkButton.tsx";
 import "./sign-in.css";
 
+const VIEW = "sign-in/view";
+
 /** The view as the main process last sent it; null until the first answer. */
 export function useSignIn(): SignInView | null {
-  const [view, setView] = useState<SignInView | null>(null);
+  const [view] = useLasting<SignInView | null>(VIEW, null);
   useEffect(() => {
     let live = true;
     const show = (next: Promise<SignInView>): void => {
       void readForWork(next).then((v) => {
-        if (live) setView(v);
+        if (live) setLasting<SignInView | null>(VIEW, v, null);
       });
     };
     show(window.otto.getSignIn());
@@ -27,7 +29,7 @@ export function useSignIn(): SignInView | null {
   return view;
 }
 
-// The browser can finish while neither Home nor Settings is on screen. Keep the draft only in memory,
+// The browser can finish while neither Notifications nor Settings is on screen. Keep the draft only in memory,
 // and listen until it is sent, cancelled or the sign-in stops waiting, even if the form unmounts.
 const CODE = "sign-in/code";
 let stopWatching: (() => void) | undefined;

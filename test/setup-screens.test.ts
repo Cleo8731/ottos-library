@@ -18,7 +18,7 @@ before(async () => {
   r = await startRenderer();
   GitSetupView = (await r.load<{ GitSetupView: typeof GitSetupView }>("src/renderer/setup/GitSetupScreen.tsx")).GitSetupView;
   SignInControls = (await r.load<{ SignInControls: typeof SignInControls }>("src/renderer/signin/SignInControls.tsx")).SignInControls;
-  SignInCardView = (await r.load<{ SignInCardView: typeof SignInCardView }>("src/renderer/home/SignInCard.tsx")).SignInCardView;
+  SignInCardView = (await r.load<{ SignInCardView: typeof SignInCardView }>("src/renderer/signin/SignInCard.tsx")).SignInCardView;
   const providers = await r.load<{ ProviderChoiceView: typeof ProviderChoiceView; ToolAsksView: typeof ToolAsksView; ProviderAsksView: typeof ProviderAsksView }>("src/renderer/providers/Providers.tsx");
   ProviderChoiceView = providers.ProviderChoiceView;
   ToolAsksView = providers.ToolAsksView;
@@ -65,7 +65,7 @@ test("when git was found the screen says the app is restarting", () => {
   assert.doesNotMatch(html, /Install Git|needs Git/);
 });
 
-test("signed out: Home's card says why it matters and has the Sign in to Claude button", () => {
+test("signed out: the card says why it matters and has the Sign in to Claude button", () => {
   const html = r.html(createElement(SignInCardView, { view: view(), controls: controls(view()) }));
   for (const text of ["signed in. Lessons, questions and practice problems", "until you sign in", "Sign in to Claude"]) assert.ok(html.includes(text), text);
 });
@@ -76,7 +76,7 @@ test("signed out on the welcome page: the same card says the courses' plans wait
   assert.ok(!html.includes("Lessons, questions"));
 });
 
-test("signed in, or not looked at yet: Home has no card", () => {
+test("signed in, or not looked at yet: there is no card", () => {
   for (const status of ["signed_in", "unknown", "checking"] as const) {
     const v = view({ status });
     assert.equal(r.html(createElement(SignInCardView, { view: v, controls: controls(v) })), "");
@@ -195,26 +195,15 @@ test("every page asks for the same sign-ins, and only for a provider a job is se
   assert.equal(r.html(createElement(ProviderAsksView, { signIn: null, tools: { codex: null, gemini: null }, inUse: ["claude", "codex"], onLookAgain: none })), "");
   assert.equal(r.html(createElement(ProviderAsksView, { signIn: view({ status: "signed_in", reason: null }), tools: { codex: info("ready"), gemini: info("ready") }, inUse: ["claude", "codex", "gemini"], onLookAgain: none })), "");
 
-  // Home is not beside the table of models, so it names the place in Settings.
+  // Notifications is not beside the table of models, so it names the place in Settings.
   const lacking = r.html(createElement(ProviderAsksView, { signIn: null, tools: { codex: null, gemini: info("ready", ["Gemini 4 Neon"]) }, inUse: ["gemini"], onLookAgain: none, modelsWhere: "Settings > LLM" }));
   assert.match(lacking, /Please choose another model for it in (<!-- -->)?Settings &gt; LLM(<!-- -->)?\./);
 });
 
-test("Home's first banners are the asks of the providers in use, not a card for Claude whatever the jobs run on", async () => {
-  const { readFileSync } = await import("node:fs");
-  const attention = readFileSync("src/renderer/home/HomeAttention.tsx", "utf8");
-  assert.ok(attention.includes("<HomeProviderAsks />") && attention.indexOf("<HomeProviderAsks") < attention.indexOf("<PassedSchedules"));
-  const home = readFileSync("src/renderer/home/ProviderAsks.tsx", "utf8");
-  assert.match(home, /<ProviderAsksView [^>]*inUse=\{providersInUse\(state\)\}/);
-});
-
-test("a backup that failed is Home's last banner, over the boxes, with the last good time only when there was one", async () => {
-  const { readFileSync } = await import("node:fs");
+test("a backup that failed says that the study data is safe, with the last good time only when there was one", async () => {
   const { BackupFailedView } = await r.load<typeof import("../src/renderer/BackupNotice.tsx")>("src/renderer/BackupNotice.tsx");
   const html = r.html(createElement(BackupFailedView, { lastGoodAt: "2026-12-01T09:00:00.000Z" }));
   assert.match(html, /The last backup did not work\.<\/b> Your study data is still safe on this computer\. The next backup will try again\./);
   assert.match(html, /The last good backup was /);
   assert.doesNotMatch(r.html(createElement(BackupFailedView, { lastGoodAt: null })), /last good backup/);
-  const attention = readFileSync("src/renderer/home/HomeAttention.tsx", "utf8");
-  assert.ok(attention.indexOf("<CourseBanners onOpen") < attention.indexOf("<BackupFailed />"), "after what the user can answer");
 });

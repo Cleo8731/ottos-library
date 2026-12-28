@@ -24,6 +24,7 @@ import type {
   UnsureView,
 } from "../../shared/courses.ts";
 import type { SubjectMode } from "../../shared/first-run.ts";
+import type { CourseFacts } from "../../shared/notifications.ts";
 import { usageWaitNote } from "../calls/plan-usage.ts";
 import { materialRows, readableBy, usesInForce } from "../materials/uses.ts";
 import { materialNeeds } from "../materials/view.ts";
@@ -293,6 +294,12 @@ function stageOf(plan: PlanRow, queue: readonly QueueItemView[]): CourseStage {
   return plan.status === "queued" ? "queued" : plan.status;
 }
 
+/** The open plan for later concepts. New files that were all taken out again leave nothing to look at. */
+function moreOf(db: StudyDb, subject: string, sources: Sources | undefined): MoreRow | null {
+  const open = openMore(db, subject);
+  return open?.status === "files" && sources !== undefined && !open.pages.some((id) => sources.record(id)?.subjects.includes(subject)) ? null : open;
+}
+
 /** Whether a call is sorting a course's files now, and why the last one did not work out (the Materials object knows; materials.ts). */
 export type SortingNow = Parameters<typeof materialNeeds>[3];
 
@@ -329,9 +336,7 @@ export function coursesView(db: StudyDb, store?: SourceStore, notes?: NoteStore,
     const part = planPartView(db, plan, "course", sources, unwritten, inClass);
     const queue = plan.status === "approved" ? queueView(rows, forward, pending, writers, sharedFailures) : [];
     const unstarted = queue.filter((r) => !started.has(r.noteId)).map(writingStatus);
-    const open = openMore(db, plan.subject);
-    // New files that were all taken out again leave nothing to look at.
-    const more = open?.status === "files" && sources !== undefined && !open.pages.some((id) => sources.record(id)?.subjects.includes(plan.subject)) ? null : open;
+    const more = moreOf(db, plan.subject, sources);
     const materials = materialRows(db, plan.subject);
     const files = availableFiles(db, sources, plan.subject, materials);
     return {
@@ -362,4 +367,38 @@ export function coursesView(db: StudyDb, store?: SourceStore, notes?: NoteStore,
     };
   });
   return { subjects, pause: getPause(db) };
+}
+
+/**
+ * What each course's needs are read from, and nothing else (the Notifications page and the number on the side bar's bell). The number
+ * is read after every change of a course, whatever page is shown, so it leaves out what makes the whole view slow: 25 ms where the
+ * whole view takes 200 (five courses of 1,160 concepts and 2,400 sources, 2026-12-28).
+ */
+export function courseFacts(db: StudyDb, store: SourceStore, sorting?: SortingNow): CourseFacts[] {
+  const plans = planRows(db);
+  // Only the user's own files are asked about.
+  const sources = plans.length === 0 ? undefined : store.index("yours");
+  const names = new Map((db.prepare("SELECT code, name FROM subjects").all() as { code: string; name: string }[]).map((s) => [s.code, s.name]));
+  const today = studyDayOf(new Date());
+  const size = (row: PlanRow | MoreRow): CourseFacts["sections"] => (row.status === "ready" ? (row.plan?.sections ?? []) : []).map((s) => ({ concepts: s.concepts.map((c) => c.key) }));
+  const refine = (plan: PlanRow, more: MoreRow | null, part: PlanPart): CourseFacts["refine"] => {
+    const { stage, note } = refineView(db, plan, more, part, []);
+    return { stage, note };
+  };
+  return plans.map((plan) => {
+    const more = moreOf(db, plan.subject, sources);
+    return {
+      code: plan.subject,
+      name: names.get(plan.subject) ?? plan.subject,
+      // How far the writing is changes no need: a course that has had its yes is "writing" here.
+      stage: plan.status === "approved" ? "writing" : plan.status,
+      note: plan.note,
+      sections: size(plan),
+      refine: refine(plan, more, "course"),
+      more: more === null ? null : { stage: more.status as MoreStage, note: more.note, text: more.text, sections: size(more), refine: refine(plan, more, "more") },
+      depths: depthReviewView(db, plan.subject, null),
+      materials: sources === undefined ? NO_MATERIAL_NEEDS : materialNeeds(db, sources, plan.subject, sorting),
+      timetable: timetableNeeds(db, plan.subject, today),
+    };
+  });
 }

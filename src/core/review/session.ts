@@ -26,7 +26,7 @@ import type { NoteStore } from "../notes/store.ts";
 import type { ConversationNow, ConversationView, ProbeReply, ReteachView } from "../../shared/probe.ts";
 import type { Answers } from "../../shared/lesson.ts";
 import { gradeResponse, isResponseFor, type Question, type Response } from "../../shared/lesson.ts";
-import type { StartReview, HomeReview, EndSummary, QuizBody, QuizQuestion, ReviewView, SkipResult } from "../../shared/review-session.ts";
+import type { StartReview, HomeReview, EndSummary, QuizBody, QuizQuestion, ReviewFailure, ReviewView, SkipResult } from "../../shared/review-session.ts";
 import { answerQuestion, showQuestion, skipQuestion, unskipQuestion } from "./answers.ts";
 import { closeUntickedRows, buildScreen, hasScreenContent, screenHasAnswer, setTick } from "./screen.ts";
 import { skipOf } from "./goals.ts";
@@ -130,6 +130,23 @@ export class ReviewSessions {
   overview(): HomeReview {
     this.closeStaleQuizzes();
     return homeReview(this.home);
+  }
+
+  /**
+   * The questions that could not be written today, for each course that has one. A question of several courses is with the first of
+   * them alone, so it is one notification. Today's plan is worked out only when a question failed.
+   */
+  failures(): ReadonlyMap<string, ReviewFailure> {
+    const found = new Map<string, ReviewFailure>();
+    if (questionFailures(this.o.db, studyDayOf(this.clock())).size === 0) return found;
+    const told = new Set<string>();
+    for (const { code, failure } of todayState(this.home).overview.courses) {
+      const ids = failure?.ids.filter((id) => !told.has(id)) ?? [];
+      if (failure === null || ids.length === 0) continue;
+      for (const id of ids) told.add(id);
+      found.set(code, { ...failure, ids });
+    }
+    return found;
   }
 
   /** Save the choice and prepare it even if the learner leaves before the window receives its id. */

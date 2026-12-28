@@ -8,7 +8,7 @@
 //   - for an undated goal: how many concepts are started and how many are not.
 // Lessons and Practice are separate counts. Neither changes the recall estimate.
 // There is never a count of overdue reviews and no "on track" verdict. A goal marked Done has no line, and a dated
-// goal whose day has passed has its card on Home instead.
+// goal whose day has passed has its notification instead.
 import { systemClock, type Clock } from "../clock.ts";
 import type { StudyDb } from "../db.ts";
 import { GOAL_LEVEL_INFO } from "../../shared/review.ts";

@@ -1,6 +1,6 @@
 // One page of one course, across the whole Library with the way back: the course's own files before they are planned from, the course's plan for the user's yes (or the plan that
 // stopped, with Plan again), the new concepts that wait for a yes, its checking tools, its Practice plan, Refine the plan, its
-// Materials, or its Timetable. A course's row in the Library and Home's banner open the page that answers what waits. A page whose thing is done (the yes was
+// Materials, or its Timetable. A course's page in the Library and its notifications open the page that answers what waits. A page whose thing is done (the yes was
 // said, the new pages were dismissed) has nothing left to show, and the user is back on the page they came from, as they are after a press
 // that starts long work (started.ts).
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";

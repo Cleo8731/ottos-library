@@ -1,18 +1,18 @@
 // The card for a signed-out Claude: why it matters, and the Sign in to Claude button. It shows while the sign-in runs too, so the
 // waiting line and the code box are on it, and goes away once Claude is signed in. It sits with the other banners that need the user.
-// Home, Settings > LLM and the welcome page show it, each with what waits there for the sign-in, and only when a job is set to a
-// Claude model (providers/Providers.tsx, ProviderAsksView).
+// The Notifications page, Settings > LLM and the welcome page show it, each with what waits there for the sign-in, and only when a job
+// is set to a Claude model (providers/Providers.tsx, ProviderAsksView).
 import type { ReactElement } from "react";
 import { signInNeedsYou, type SignInView } from "../../shared/sign-in.ts";
 import "../banners.css";
 
 const NOT_SIGNED_IN = "Claude isn't signed in.";
 
-/** What cannot happen until the user signs in, as Home says it. */
-const WAITS_ON_HOME = "Lessons, questions and practice problems can't be written until you sign in.";
+/** What cannot happen until the user signs in, as its notification says it. */
+const WAITS = "Lessons, questions and practice problems can't be written until you sign in.";
 
 /** The card for a given view; null when nothing needs the user. `waits` says what cannot happen until then, on the page the card is on. */
-export function SignInCardView({ view, controls, waits = WAITS_ON_HOME }: { view: SignInView; controls: ReactElement; waits?: string }): ReactElement | null {
+export function SignInCardView({ view, controls, waits = WAITS }: { view: SignInView; controls: ReactElement; waits?: string }): ReactElement | null {
   if (!signInNeedsYou(view)) return null;
   // The plain reason says no more than the card's own words; any other (a sign-in without the subscription, a check that could
   // not run) stands in their place.

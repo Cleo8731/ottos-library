@@ -21,6 +21,7 @@ import { setFolds } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { PageTitle } from "../ModeMark.tsx";
 import { leavePlace, placeIsOver, stepInPlace, usePlace } from "../nav.ts";
+import { answered } from "../notifications/notifications.ts";
 import { PageMessage } from "../PageMessage.tsx";
 import { loadPractice } from "../practice/usePractice.ts";
 import { FiguresBanner } from "./FiguresBanner.tsx";
@@ -237,7 +238,8 @@ export function LibraryScreen({ onCourseSettings }: Props) {
     setAt(place.left);
   }
   /** A page of a course is done with: the page the user came to it from is shown, and the Library waits on that course's contents. */
-  function leaveCoursePage(code: string): void {
+  function leaveCoursePage(code: string, what: CoursePageKind): void {
+    answered(code, what);
     const course: LeftAt = { kind: "course", code };
     const to = leavePlace(libraryPlace({ kind: "split" }, course));
     if (to?.view === "library") return showPlace(to.at);
@@ -395,7 +397,7 @@ export function LibraryScreen({ onCourseSettings }: Props) {
                   docker={tools?.docker ?? null}
                   practice={practice?.subjects.find((p) => p.subject === page.code) ?? null}
                   onPage={(what) => showPage(page.code, what)}
-                  onLeave={() => leaveCoursePage(page.code)}
+                  onLeave={() => leaveCoursePage(page.code, page.what)}
                 />
               </WorkView>
             )}

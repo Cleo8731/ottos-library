@@ -13,7 +13,7 @@ const SHOWN_MS = 7000;
 export interface Notice {
   /** What the notice is about. A later notice about the same thing takes its place. */
   key: string;
-  /** The course or the schedule it is about, in bold before the words, as on Home's banners. */
+  /** The course or the schedule it is about, in bold before the words, as on a schedule's notification. */
   name?: string | undefined;
   text: string;
   /** Something went wrong: the notice is in the warning colours and stays until it is closed. */

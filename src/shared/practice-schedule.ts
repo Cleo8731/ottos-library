@@ -222,7 +222,7 @@ export interface PracticeSchedulesView {
   shownGoalId: number | null;
 }
 
-/** A schedule whose day has passed and that the user has not answered yet: Home's banner asks what now (RD-55). */
+/** A schedule whose day has passed and that the user has not answered yet: its notification asks what now (RD-55). */
 export interface PassedSchedule {
   goalId: number;
   name: string;
@@ -251,8 +251,6 @@ export interface PracticeScheduleApi {
   planPracticeSchedule(goalId: number): Promise<ScheduleResult>;
   /** Ends a schedule before its day, or one that has no day: it goes to the archive. False brings it back. */
   endPracticeSchedule(goalId: number, on: boolean): Promise<ScheduleResult>;
-  /** The schedules whose day has passed. Giving one a new day or ending it takes it out of this list. */
-  getPassedSchedules(): Promise<PassedSchedule[]>;
   /** A new day for a schedule: its plan runs again, fitted to the days before it. */
   setScheduleDay(goalId: number, day: string): Promise<ScheduleResult>;
   /** Changes how well prepared the user wants to be: the goal's level too. The minutes go back to the level's recommendation. */
@@ -277,7 +275,6 @@ export const PRACTICE_SCHEDULE_CHANNELS = {
   readScheduleAgain: "otto:read-schedule-again",
   planPracticeSchedule: "otto:plan-practice-schedule",
   endPracticeSchedule: "otto:end-practice-schedule",
-  getPassedSchedules: "otto:get-passed-schedules",
   setScheduleDay: "otto:set-schedule-day",
   setScheduleColor: "otto:set-schedule-color",
   removePracticeSchedule: "otto:remove-practice-schedule",

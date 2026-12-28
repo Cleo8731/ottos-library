@@ -25,7 +25,7 @@ export function useLibraryPage(): [LibraryPage, (next: LibraryPage) => void] {
 }
 
 /**
- * Sets what the Library shows when it is opened next: Home's banner for a course opens the page that answers it. The courses'
+ * Sets what the Library shows when it is opened next: a course's notification opens the page that answers it. The courses'
  * side shows that course too, so closing the page leaves the user at the course it was about.
  */
 export function showLibraryPage(page: LibraryPage): void {

@@ -243,7 +243,7 @@ test("signed out is named from the SDK's error kind", async () => {
     assert.equal(result.outage?.why, "signed_out");
     assert.match(describeOutage(result.outage!), /signed out/);
     // The sentence points to the button, not to a terminal (the installed app has no `claude` on the PATH).
-    assert.equal(describeOutage(result.outage!), "Claude is signed out. Press Sign in to Claude on Home (or in Settings > LLM), then try again.");
+    assert.equal(describeOutage(result.outage!), "Claude is signed out. Press Sign in to Claude in Notifications (or in Settings > LLM), then try again.");
     assert.equal(rows(study)[0]?.outcome, "signed_out");
   } finally {
     study.dispose();

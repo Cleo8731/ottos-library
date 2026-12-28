@@ -9,7 +9,7 @@
 // drop from reaching the window, and the answer of a Practice problem (Photos.tsx) marks its drop as handled.
 //
 // What a drop becomes is seen in the course's Materials, which shows each file while it is read. A file that could not be read
-// is one of the course's banners, on Home and in the Library.
+// is one of the course's banners, in Notifications and in the Library.
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { countFiles } from "../../shared/inbox.ts";

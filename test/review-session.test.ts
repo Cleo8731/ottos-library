@@ -663,6 +663,8 @@ test("a concept whose question cannot be written is left out of the quiz and the
     assert.equal(view.kind, "review", "cd-05 is not waited for");
     const home = homeReview({ db: s.study.db, studyDir: s.study.dir, clock: () => s.clock.value, queue });
     assert.equal(home.mixed.failure?.ids.length, 1);
+    assert.deepEqual([...sessions.failures()].map(([course, { ids }]) => [course, ids]), [["cd", ["cd-05"]]], "it is a notification of its course");
+    assert.equal(s.sessions.failures().size, 1);
     await sessions.idle();
     await queue.idle();
   } finally {

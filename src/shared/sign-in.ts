@@ -1,4 +1,4 @@
-// Signing in to Claude from the app: what Home's card, Settings and the main process agree on. Both sides import it.
+// Signing in to Claude from the app: what its notification, Settings and the main process agree on. Both sides import it.
 
 export interface SignInView {
   /** "unknown": not looked at yet, or the look was switched off; "checking": a look is running; the others are what the look found. */
@@ -13,7 +13,7 @@ export interface SignInView {
   notice: { ok: boolean; text: string } | null;
 }
 
-/** True when Home's card should show: Claude is signed out, or a sign-in is running (so the card stays to show what the run says). */
+/** True when the card should show: Claude is signed out, or a sign-in is running (so the card stays to show what the run says). */
 export function signInNeedsYou(view: SignInView): boolean {
   return view.status === "signed_out" || view.run !== "idle";
 }
@@ -43,4 +43,4 @@ export const SIGN_IN_CHANNELS = {
 export const SIGN_IN_CANCELLED = "Sign-in cancelled.";
 
 /** Where the user finds the sign-in button, for a message that sends them to it. */
-export const SIGN_IN_WHERE = "Press Sign in to Claude on Home (or in Settings > LLM)";
+export const SIGN_IN_WHERE = "Press Sign in to Claude in Notifications (or in Settings > LLM)";

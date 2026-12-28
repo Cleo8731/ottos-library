@@ -1,29 +1,5 @@
 /* Home's four boxes (Review, Practice, Lessons, Explore) and the schedules' progress lines. Tokens come from styles.css. */
 
-/* ---- Needs you ---- */
-
-/* The banners that ask the user something, enclosed together under one heading; each banner is a card inside (banners.css).
-   With no banner to show, the enclosure is not drawn at all. */
-.home-attention {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  margin: 0 0 var(--s5);
-}
-
-.home-attention:not(:has(.banner)) {
-  display: none;
-}
-
-.home-attention .banner {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.home-attention .banners {
-  margin: 0;
-}
-
 /* ---- Tiles ---- */
 
 /* A tile: one thing inside a box's tray (today's Review, a count, the next item, a lesson), a white card like a Practice
@@ -51,7 +27,7 @@
 
 /* The four boxes are one size, whatever each holds, unlike the app's other boxes (the user, 2026-12-10). Two things
    set the height (both measured 2026-12-10):
-   - With no banner over them, all four show at once in the window the app starts in, 1240 by 820 (the user). The grid starts 126 to 130
+   - All four show at once in the window the app starts in, 1240 by 820 (the user). The grid starts 126 to 130
      pixels down and the page's view ends at 808 (Glass Workbench)
      or 820 (Reading Room), so the two rows end at 782 or 786, with at least the rows' own gap under them.
    - At that window's width a box is 463 to 481 pixels wide, and the fullest box of a usual day fits: Practice with its

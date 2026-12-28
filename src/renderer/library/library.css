@@ -782,7 +782,7 @@
 }
 
 /* "Mark this concept as studied?" after the note's text, 24 px under it and before the note's courses: the app's own tick box and
-   its words in a blue banner, the app's colour for an ask (the user, 2026-12-16), one line as tall as Home's banners. The whole
+   its words in a blue banner, the app's colour for an ask (the user, 2026-12-16), one line as tall as the notifications. The whole
    question can be pressed. */
 .reader-study-end {
   margin-top: var(--s5);
@@ -1408,7 +1408,7 @@ select.reader-course-choice {
 
 /* While the card shows, the graph area becomes a column: the card on top and the graph under it, so the card never covers a
    note or the zoom buttons. */
-/* Blue like Home's banners, because it waits on the user; amber when the pass is waiting or stopped; green when it is done. */
+/* Blue like a notification, because it waits on the user; amber when the pass is waiting or stopped; green when it is done. */
 .formula-card {
   display: flex;
   flex: none;
@@ -2008,7 +2008,7 @@ select.reader-course-choice {
   color: var(--ink);
 }
 
-/* A course that needs the user: the whole line takes the colour of the course's banner on Home, blue for an ask and red for
+/* A course that needs the user: the whole line takes the colour of the course's notifications, blue for an ask and red for
    something that went wrong. Under the pointer the line gains the banner's edge. */
 .lib-course-line[data-waits="yes"] {
   background: var(--blue-wash);
@@ -2087,7 +2087,7 @@ select.reader-course-choice {
   flex: none;
 }
 
-/* What waits for the user: banners in the look of Home's (banners.css), in line with the course's name. */
+/* What waits for the user: banners in the look of the notifications (banners.css), in line with the course's name. */
 .lib-banners {
   margin: 0 0 var(--s4) var(--s3);
 }

@@ -1,4 +1,4 @@
-// Opens a practice schedule from another page: Practice, on the schedules page, at that schedule. Home's lines, the Timetable and a passed
+// Opens a practice schedule from another page: Practice, on the schedules page, at that schedule. Home's lines, a notification, the Timetable and a passed
 // day's banner use it. What the schedules page is opened on is kept by the app (lasting.ts), and `useOpenedSchedule` tells Practice to show it.
 import { useEffect } from "react";
 import { setLasting, useLasting } from "../lasting.ts";

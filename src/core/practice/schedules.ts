@@ -58,6 +58,7 @@ import {
   type ScheduleTopic,
   type ScheduleWait,
 } from "../../shared/practice-schedule.ts";
+import type { ScheduleNotification } from "../../shared/notifications.ts";
 import { GOAL_LEVELS, type GoalLevel } from "../../shared/review.ts";
 import { failureText, programErrorText } from "../calls/failure.ts";
 import { fileSourcesOf } from "./files-store.ts";
@@ -375,7 +376,18 @@ export class PracticeSchedules {
     return passedSchedules(this.o.db, studyDayOf(this.clock()));
   }
 
-  /** A new day, from Home's banner once the old one has passed. The plan stays and is fitted to the days before it. */
+  /** The schedules that wait for the user: one whose skills are to be looked at, and one that could not be planned. Read on every change, so nothing is worked out. */
+  waiting(): ScheduleNotification[] {
+    const today = studyDayOf(this.clock());
+    const goals = readGoals(this.o.db);
+    return this.rows().flatMap((r): ScheduleNotification[] => {
+      const goal = goals.find((g) => g.id === r.goalId);
+      if (goal === undefined || ended(goal, today) || (r.state !== "look" && r.state !== "failed")) return [];
+      return [{ goalId: r.goalId, name: goal.name, kind: r.state, failure: r.state === "failed" ? r.failure : null }];
+    });
+  }
+
+  /** A new day, from its notification once the old one has passed. The plan stays and is fitted to the days before it. */
   setDay(goalId: number, day: string): ScheduleResult {
     const row = this.row(goalId);
     const goal = this.goal(goalId);

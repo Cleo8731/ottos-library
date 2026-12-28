@@ -1,32 +1,35 @@
-// The backups on Home (M13.3). While they work, one quiet line at the page's foot has the time of the last one. When the
-// latest failed, a banner over the boxes says so instead, where it is seen when Home opens: that the study data is still safe
-// on this computer, that the next backup will try again, and when the last good one was.
+// The backups (M13.3). While they work, one quiet line at Home's foot has the time of the last one. When the latest failed, a
+// notification says so instead: that the study data is still safe on this computer, that the next backup will try again, and when
+// the last good one was.
 import { TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import type { BackupStatus } from "../shared/api.ts";
 import { ICON } from "./icons.tsx";
+import { setLasting, useLasting } from "./lasting.ts";
 import "./banners.css";
 import "./backup-notice.css";
 
-/** How often Home asks again, so the line follows a backup that finishes while it is open. */
+/** How often the window asks again, so what it says follows a backup that finishes while it is open. */
 const REFRESH_MS = 60_000;
-/** Until the first backup of this run has finished (a few seconds after start), Home asks sooner. */
+/** Until the first backup of this run has finished (a few seconds after start), the window asks sooner. */
 const FIRST_BACKUP_WAIT_MS = 2_000;
 
 function formatTime(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 }
 
+const KEY = "backup/status";
+
 /** How the backups stand, asked again as they run; undefined until the first answer. */
-function useBackupStatus(): BackupStatus | undefined {
-  const [status, setStatus] = useState<BackupStatus | undefined>(undefined);
+export function useBackupStatus(): BackupStatus | undefined {
+  const [status] = useLasting<BackupStatus | undefined>(KEY, undefined);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = (): void => {
       void window.otto.getBackupStatus().then((s) => {
         if (!live) return;
-        setStatus(s);
+        setLasting<BackupStatus | undefined>(KEY, s, undefined);
         timer = setTimeout(refresh, s.state === "none" ? FIRST_BACKUP_WAIT_MS : REFRESH_MS);
       });
     };
@@ -58,10 +61,4 @@ export function BackupFailedView({ lastGoodAt }: { lastGoodAt: string | null }) 
       </section>
     </div>
   );
-}
-
-/** Home's banner when the latest backup failed; nothing otherwise. */
-export function BackupFailed() {
-  const status = useBackupStatus();
-  return status?.state === "failed" ? <BackupFailedView lastGoodAt={status.lastGoodAt} /> : null;
 }

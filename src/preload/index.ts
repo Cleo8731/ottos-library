@@ -10,6 +10,7 @@ import { formulaPassApi } from "./formula-pass.ts";
 import { gitSetupApi } from "./git-setup.ts";
 import { reviewSettingsApi } from "./review-settings.ts";
 import { inboxApi } from "./inbox.ts";
+import { NOTIFICATIONS_CHANNELS } from "../shared/notifications.ts";
 import { librarianApi } from "./librarian.ts";
 import { materialsApi } from "./materials.ts";
 import { practiceApi } from "./practice.ts";
@@ -42,6 +43,7 @@ const api: OttoApi = {
   getShell: (id) => ipcRenderer.invoke(CHANNELS.getShell, id),
   searchNotes: (query) => ipcRenderer.invoke(CHANNELS.searchNotes, query),
   getBackupStatus: () => ipcRenderer.invoke(CHANNELS.getBackupStatus),
+  getNotifications: () => ipcRenderer.invoke(NOTIFICATIONS_CHANNELS.get),
   ...librarianApi(ipcRenderer),
   ...inboxApi(ipcRenderer),
   ...materialsApi(ipcRenderer),

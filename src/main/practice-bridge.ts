@@ -48,6 +48,8 @@ export interface PracticeBridge {
   setUp(subject: string): PracticeResult;
   /** Whether the user wants this course practised (the switch on the course plan's yes page). */
   wanted(subject: string): boolean;
+  /** True while a refine of this course's Practice plan runs. */
+  refining(subject: string): boolean;
   /** A lesson started a concept: its section's ladders are planned in the background, and the skill may join New. */
   conceptStarted(noteId: string): void;
   conceptsAdded(subject: string): void;
@@ -488,7 +490,6 @@ export function registerPracticeBridge(
   handlePress(SCH.readScheduleAgain, (_e, goalId: unknown) => (isId(goalId) ? plans.readAgain(goalId) : noSchedule));
   handlePress(SCH.planPracticeSchedule, (_e, goalId: unknown) => (isId(goalId) ? plans.planNow(goalId) : noSchedule));
   handlePress(SCH.endPracticeSchedule, (_e, goalId: unknown, on: unknown) => (isId(goalId) && typeof on === "boolean" ? plans.end(goalId, on) : noSchedule));
-  ipcMain.handle(SCH.getPassedSchedules, () => plans.passed());
   handlePress(SCH.setScheduleDay, (_e, goalId: unknown, day: unknown) => (isId(goalId) && typeof day === "string" ? plans.setDay(goalId, day) : noSchedule));
   handlePress(SCH.setScheduleLevel, (_e, goalId: unknown, level: unknown) => (isId(goalId) && isLevel(level) ? plans.setLevel(goalId, level) : noSchedule));
   handlePress(SCH.setScheduleMinutes, (_e, goalId: unknown, minutes: unknown) =>
@@ -514,6 +515,7 @@ export function registerPracticeBridge(
   return {
     setUp: (subject) => planner.setUp(subject),
     wanted: (subject) => practiceWanted(db, subject),
+    refining: (subject) => planner.refining(subject),
     conceptStarted: (noteId) => {
       planner.conceptStarted(noteId);
       // A lesson taken (or a section marked as studied before) moves a schedule's next step on.

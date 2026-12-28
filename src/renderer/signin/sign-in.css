@@ -1,4 +1,4 @@
-/* The sign-in to Claude, on Home's banner and in Settings > LLM (SignInControls.tsx). */
+/* The sign-in to Claude, on its notification and in Settings > LLM (SignInControls.tsx). */
 
 /* Idle: the button, and under or beside it how the last try ended. */
 .sign-in {
@@ -8,7 +8,7 @@
   gap: var(--s2) var(--s3);
 }
 
-/* On Home's banner the button sits at the right end of the banner's sentence, as a banner's answers do, and how the last try
+/* On the notification the button sits at the right end of the banner's sentence, as a banner's answers do, and how the last try
    ended takes a line of its own under both. */
 .banner .sign-in:not(.sign-in-waiting) {
   display: contents;

@@ -14,9 +14,11 @@ import { NoteWindowHost } from "./library/NoteWindowHost.tsx";
 import { LearnScreen } from "./learn/LearnScreen.tsx";
 import { LifetimeScreen } from "./lifetime/LifetimeScreen.tsx";
 import { useTimeCount } from "./lifetime/time-count.ts";
-import { HomeAttention } from "./home/HomeAttention.tsx";
 import { HomeGrid } from "./home/HomeGrid.tsx";
 import { ProgressLines } from "./home/ProgressLines.tsx";
+import { NotificationBadge } from "./notifications/NotificationBadge.tsx";
+import { useNotificationsWatch } from "./notifications/notifications.ts";
+import { NotificationsScreen } from "./notifications/NotificationsScreen.tsx";
 import { PracticeScreen } from "./practice/PracticeScreen.tsx";
 import { PracticeSettings } from "./practice/PracticeSettings.tsx";
 import { ReviewSettings } from "./review/DailyReviewTime.tsx";
@@ -50,7 +52,8 @@ const PAGE_SETTINGS: Partial<Record<View, ComponentType>> = {
 /**
  * The side bar's places, one button each, as the list items of one group. `coloured` gives each its mode's colour (the middle
  * group); the other groups are plain. A place with settings of its own gets three dots at its right, shown on hover, that open
- * them. While the side bar is collapsed a row is its icon alone, so the place's name is its tooltip.
+ * them. While the side bar is collapsed a row is its icon alone, so the place's name is its tooltip. Notifications has their number on
+ * its bell.
  */
 function navItems(places: readonly View[], coloured: boolean, current: View, collapsed: boolean, goTo: (v: View) => void, openSettings: (v: View) => void) {
   return places.map((v) => {
@@ -72,6 +75,7 @@ function navItems(places: readonly View[], coloured: boolean, current: View, col
             <Icon {...ICON} />
           </span>
           <span className="nav-label">{label}</span>
+          {v === "notifications" && <NotificationBadge />}
         </button>
         {PAGE_SETTINGS[v] !== undefined && (
           <button type="button" className="nav-settings" data-mode={coloured ? v : undefined} aria-label={`${label} settings`} title={`${label} settings`} onClick={() => openSettings(v)}>
@@ -101,6 +105,7 @@ export function App() {
   // The main process is told each page that opens after the first, whichever way the user got there.
   // Stats count the time spent on a lesson, a Review quiz or a Practice problem, while the page that shows it is in front.
   useTimeCount();
+  useNotificationsWatch();
   const told = useRef<View>(view);
   useEffect(() => {
     if (told.current === view) return;
@@ -143,7 +148,7 @@ export function App() {
     open("learn");
   }
 
-  /** Home's course banner: opens the Library on the page of the course that answers what waits (its plan's yes, its tools). */
+  /** A course's notification: opens the Library on the page of the course that answers what waits (its plan's yes, its tools). */
   function openCourse(code: string, page: CoursePageKind): void {
     if (page === "writing") return openCourseSettings(code);
     showLibraryPage({ kind: "course", code, what: page });
@@ -174,7 +179,7 @@ export function App() {
             <span>Library</span>
           </span>
         </div>
-        {/* The upper group: Home, with the Library right under it. */}
+        {/* The upper group: Home, with the Library right under it, and Notifications. */}
         <ul className="nav-group">{navItems(SIDEBAR_UPPER, false, view, collapsed, goTo, setSettingsFor)}</ul>
         {/* The four modes, Learn first: their group stands in the middle, halfway between the Library and the foot (styles.css). */}
         <ul className="nav-group nav-modes">{navItems(SIDEBAR_MODES, true, view, collapsed, goTo, setSettingsFor)}</ul>
@@ -189,6 +194,8 @@ export function App() {
         <ReviewScreen />
       ) : view === "practice" ? (
         <PracticeScreen open={practiceEntry} onStartLesson={startLesson} />
+      ) : view === "notifications" ? (
+        <NotificationsScreen onOpenCourse={openCourse} />
       ) : view === "background" ? (
         <BackgroundScreen />
       ) : view === "lifetime" ? (
@@ -201,8 +208,7 @@ export function App() {
         <main className="screen">
           <KeptScroll place={view} className="panel panel-pad glass" key={view} data-design-rules="">
             <PageTitle mode={view}>{current.label}</PageTitle>
-            {/* Home, top to bottom: "Needs you", with the schedules whose day has passed and a banner for each course that needs the user (they ask something, so they come first), the four boxes (HOME_BOXES' order), then the rest. */}
-            {view === "home" && <HomeAttention onOpenCourse={openCourse} />}
+            {/* Home, top to bottom: the four boxes (HOME_BOXES' order), then the schedules. What waits for the user is on Notifications. */}
             {view === "home" && (
               <HomeGrid
                 onOpenPractice={openPractice}

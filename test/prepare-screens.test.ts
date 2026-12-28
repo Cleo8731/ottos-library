@@ -19,7 +19,7 @@ let reorder: { moveBy: <T>(items: readonly T[], item: T, by: -1 | 1) => T[]; mov
 before(async () => {
   r = await startRenderer();
   oneNumber = (await r.load<{ oneNumber: typeof oneNumber }>("src/renderer/review/DailyReviewTime.tsx")).oneNumber;
-  PassedScheduleBanner = (await r.load<{ PassedScheduleBanner: typeof PassedScheduleBanner }>("src/renderer/home/PassedSchedules.tsx")).PassedScheduleBanner;
+  PassedScheduleBanner = (await r.load<{ PassedScheduleBanner: typeof PassedScheduleBanner }>("src/renderer/notifications/PassedSchedule.tsx")).PassedScheduleBanner;
   SubjectsEditor = (await r.load<{ SubjectsEditor: typeof SubjectsEditor }>("src/renderer/subjects/SubjectsEditor.tsx")).SubjectsEditor;
   priorities = await r.load<typeof priorities>("src/renderer/review/CoursePriorities.tsx");
   const skip = await r.load<{ SkipLineView: typeof SkipLineView; skipWords: typeof skipWords }>("src/renderer/review/SkipLine.tsx");
@@ -80,10 +80,10 @@ test("a course given another priority joins the end of that group, and a group t
   assert.deepEqual(withOrder(COURSES, ["la", "cd"]).map((c) => c.code), ["sd", "la", "cd", "ph"]);
 });
 
-// ---- Home's banner after a schedule's day (RD-55) --------------------------------------------------------
+// ---- The notification after a schedule's day (RD-55) --------------------------------------------------------
 
 const banner = (): string =>
-  r.html(createElement(PassedScheduleBanner, { schedule: { goalId: 7, name: "Interviews", dueDate: "2027-01-14" }, today: "2027-01-15", actions: { setDay: none, end: none }, onAnswered: none }));
+  r.html(createElement(PassedScheduleBanner, { schedule: { goalId: 7, name: "Interviews", dueDate: "2027-01-14" }, today: "2027-01-15", actions: { setDay: none, end: none } }));
 
 test("the banner says when the day was, in one line, and offers a new date and an X that ends the schedule", () => {
   const html = banner();

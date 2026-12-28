@@ -14,7 +14,6 @@ export function practiceApi(ipc: IpcRenderer): PracticeApi & PracticeListsApi & 
     setScheduleCovers: (goalId, subject, scope) => ipc.invoke(SCH.setScheduleCovers, goalId, subject, scope),
     readScheduleAgain: (goalId) => ipc.invoke(SCH.readScheduleAgain, goalId),
     planPracticeSchedule: (goalId) => ipc.invoke(SCH.planPracticeSchedule, goalId),
-    getPassedSchedules: () => ipc.invoke(SCH.getPassedSchedules),
     setScheduleDay: (goalId, day) => ipc.invoke(SCH.setScheduleDay, goalId, day),
     endPracticeSchedule: (goalId, on) => ipc.invoke(SCH.endPracticeSchedule, goalId, on),
     setScheduleLevel: (goalId, level) => ipc.invoke(SCH.setScheduleLevel, goalId, level),

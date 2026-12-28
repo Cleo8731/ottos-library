@@ -27,6 +27,7 @@ import type { SettingsApi } from "./settings.ts";
 import type { SignInApi } from "./sign-in.ts";
 import type { StudyRecordApi } from "./study-record.ts";
 import type { LifetimeApi } from "./lifetime.ts";
+import type { NotificationsApi } from "./notifications.ts";
 import type { ProblemsApi } from "./problems.ts";
 import type { TimetableApi } from "./timetable.ts";
 import type { UpdatesApi } from "./updates.ts";
@@ -35,9 +36,9 @@ import type { UpdatesApi } from "./updates.ts";
 export const MODES = ["review", "practice", "learn", "explore", "library"] as const;
 export type Mode = (typeof MODES)[number];
 
-/** Everything the sidebar can open: Home, the five modes, Background, Stats, Theme and Settings. The courses are in the Library. */
-export type View = "home" | Mode | "background" | "lifetime" | "theme" | "settings";
-export const VIEWS: readonly View[] = ["home", ...MODES, "background", "lifetime", "theme", "settings"];
+/** Everything the sidebar can open: Home, the five modes, Notifications, Background, Stats, Theme and Settings. The courses are in the Library. */
+export type View = "home" | Mode | "notifications" | "background" | "lifetime" | "theme" | "settings";
+export const VIEWS: readonly View[] = ["home", ...MODES, "notifications", "background", "lifetime", "theme", "settings"];
 
 export interface AppInfo {
   /** Today's study day, "YYYY-MM-DD" (the day turns at 4 a.m.). */
@@ -45,7 +46,7 @@ export interface AppInfo {
   schemaVersion: number;
 }
 
-/** How the backups stand, for the notice on Home (M13.3). */
+/** How the backups stand, for the line at Home's foot and the notification of one that failed (M13.3). */
 export interface BackupStatus {
   /** "none": no backup tried yet; "ok": the latest one worked; "failed": the latest one failed its copy or its checks. */
   state: "none" | "ok" | "failed";
@@ -54,7 +55,7 @@ export interface BackupStatus {
 }
 
 /** What the window can call, as `window.otto`. */
-export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, TimetableApi, SettingsApi, CheckingApi, FinderApi, PracticeApi, PracticeListsApi, PracticeItemApi, PracticeConversationApi, PracticeScheduleApi, ReviewSettingsApi, ReviewApi, DictationApi, StudyRecordApi, ProblemsApi, LifetimeApi, GitSetupApi, SignInApi, UpdatesApi, FormulaPassApi, FiguresApi {
+export interface OttoApi extends LibrarianApi, InboxApi, MaterialsApi, TimetableApi, SettingsApi, CheckingApi, FinderApi, PracticeApi, PracticeListsApi, PracticeItemApi, PracticeConversationApi, PracticeScheduleApi, ReviewSettingsApi, ReviewApi, DictationApi, StudyRecordApi, ProblemsApi, LifetimeApi, GitSetupApi, SignInApi, UpdatesApi, FormulaPassApi, FiguresApi, NotificationsApi {
   getAppInfo(): Promise<AppInfo>;
   /** Zooms the whole page (Electron's page zoom, as Ctrl and plus does): 1 is normal size. The Theme page's size choice calls it. */
   setPageZoom(factor: number): void;
