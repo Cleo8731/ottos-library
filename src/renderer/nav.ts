@@ -363,6 +363,12 @@ export function useNav(): NavState {
   return useSyncExternalStore(subscribe, navState, navState);
 }
 
+/** The place shown now as one name, which changes whenever the user goes to another page or to another thing on one. */
+export function usePlaceName(): string {
+  const name = (): string => `${here().view}/${here().at}`;
+  return useSyncExternalStore(subscribe, name, name);
+}
+
 /** What a page answers when it is asked to show a place: false when it could not, at once or after a wait. */
 export type Shown = void | boolean | Promise<void | boolean>;
 

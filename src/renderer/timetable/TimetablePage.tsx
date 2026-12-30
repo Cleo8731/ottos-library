@@ -21,7 +21,7 @@ import type { TimetableKind, TimetableView } from "../../shared/timetable.ts";
 import { useDestination } from "../banner-target.ts";
 import { useCourseLink } from "../courses/course-links.ts";
 import { DayField } from "../DayField.tsx";
-import { useFold } from "../Fold.tsx";
+import { FoldBody, useFold } from "../Fold.tsx";
 import { FloatTip } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
 import { useLasting, WorkView } from "../lasting.ts";
@@ -142,8 +142,8 @@ function List({ subject, view, examsOnly }: { subject: string; view: TimetableVi
   // The class's own words head the two parts only while the topics are shown: an exam is over by its day.
   const paced = view.paced && !examsOnly;
   // What is over is out of the way, unless nothing else is left to show.
-  const [turned, turn] = useFold(`timetable/${subject}/past/${ahead.length === 0}`);
-  const pastOpen = turned !== (ahead.length === 0);
+  const pastFold = `timetable/${subject}/past/${ahead.length === 0}`;
+  const [pastOpen, turn] = useFold(pastFold, ahead.length === 0);
   const topicsIn = (lines: readonly Line[]): number => lines.filter((l) => !isExam(l.row)).length;
   const line = (l: Line, over: boolean): ReactNode => <ListLine key={l.row.id} subject={subject} view={view} line={l} over={over} />;
   const lines = [...past, ...ahead];
@@ -170,7 +170,7 @@ function List({ subject, view, examsOnly }: { subject: string; view: TimetableVi
           {!marked && pace}
         </li>
       )}
-      {pastOpen && past.map((l) => line(l, true))}
+      {pastOpen && <FoldBody id={pastFold}>{past.map((l) => line(l, true))}</FoldBody>}
       {marked && (
         <li className="tt-head">
           <span className="tt-head-name">

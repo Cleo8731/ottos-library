@@ -12,6 +12,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactElement, type Rea
 import { createPortal } from "react-dom";
 import { POP_OUT_PREFIX } from "../../shared/pop-out.ts";
 import { BarSlotProvider, useBarSlot } from "../BottomBar.tsx";
+import { FindBar } from "../find/FindBar.tsx";
 import { HostWindowProvider, type Host } from "../host-window.ts";
 import { useScrollPlace } from "../scroll-place.ts";
 
@@ -167,6 +168,9 @@ export function PopOutPane({ side, className, popOut, title, what, withBar = fal
                 )}
               </div>
             </div>
+            <HostWindowProvider value={popOut as Host | null}>
+              <FindBar />
+            </HostWindowProvider>
           </main>,
           page,
         )}

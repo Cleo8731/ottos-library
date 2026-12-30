@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import type { LibraryGraph } from "../../shared/notes.ts";
 import { POP_OUT_PREFIX } from "../../shared/pop-out.ts";
 import type { StudyNote } from "../../shared/practice-item.ts";
+import { FindBar } from "../find/FindBar.tsx";
 import { HostWindowProvider, type Host } from "../host-window.ts";
 import { NoteReader } from "../library/NoteReader.tsx";
 import { dress } from "./PopOutPane.tsx";
@@ -99,6 +100,7 @@ export function NoteWindow({ win, notes, onClosed }: Props): ReactElement | null
           </div>
         </div>
       </main>
+      <FindBar />
     </HostWindowProvider>,
     page,
   );

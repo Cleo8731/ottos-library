@@ -16,7 +16,7 @@ import { readText } from "../courses/course-needs.ts";
 import { PlanAgainQuestion } from "../courses/PlanAgainQuestion.tsx";
 import { CourseFailure } from "../courses/RetryBanner.tsx";
 import { RefineArea } from "../courses/RefineArea.tsx";
-import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
+import { FoldBody, setFolds, useFold, useOpenCount } from "../Fold.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { FloatTip, HoverNote } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
@@ -222,42 +222,46 @@ function SkillTable({ subject, yes }: { subject: string; yes: PracticeYesView })
 
 function SkillSection({ subject, section, skills, presets }: { subject: string; section: string; skills: readonly SkillYesView[]; presets: PracticeYesView["presets"] }) {
   const refining = useContext(Refining);
-  const [collapsed, toggle] = useFold(pageKey(subject, "collapsed", section));
+  const fold = pageKey(subject, "collapsed", section);
+  const [open, toggle] = useFold(fold, true);
   return (
     <tbody>
       <tr className="plan-section-row">
         <th scope="rowgroup" className="plan-name">
-          <RowButton open={!collapsed} onToggle={toggle}>
+          <RowButton open={open} onToggle={toggle}>
             <span className="name">{section}</span>
             <span className="plan-count">({skills.length})</span>
             {/* A collapsed section stands for what it hides: a way the user chose for one of its skills. */}
-            {collapsed && skills.some((s) => s.edited) && <RowState tone="changed">Changed</RowState>}
+            {!open && skills.some((s) => s.edited) && <RowState tone="changed">Changed</RowState>}
           </RowButton>
         </th>
         <td />
       </tr>
-      {!collapsed &&
-        skills.map((s) => (
-          <tr key={s.key} className="plan-item-row">
-            <th scope="row" className="plan-name">
-              <HoverNote note={s.recipe.reason} className="name">
-                {s.title}
-              </HoverNote>
-              {s.edited && <RowState tone="changed">Changed</RowState>}
-            </th>
-            <td className="practice-way">
-              <select disabled={refining} aria-label={`How ${s.title} is practised`} title={s.recipeText} value={s.presetId} onChange={(e) => void window.otto.setPracticeRecipe(subject, s.key, e.target.value)}>
-                <option value="planned">{s.planned}</option>
-                {s.presetId === "custom" && <option value="custom">Your choice</option>}
-                {presets.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </td>
-          </tr>
-        ))}
+      {open && (
+        <FoldBody id={fold}>
+          {skills.map((s) => (
+            <tr key={s.key} className="plan-item-row">
+              <th scope="row" className="plan-name">
+                <HoverNote note={s.recipe.reason} className="name">
+                  {s.title}
+                </HoverNote>
+                {s.edited && <RowState tone="changed">Changed</RowState>}
+              </th>
+              <td className="practice-way">
+                <select disabled={refining} aria-label={`How ${s.title} is practised`} title={s.recipeText} value={s.presetId} onChange={(e) => void window.otto.setPracticeRecipe(subject, s.key, e.target.value)}>
+                  <option value="planned">{s.planned}</option>
+                  {s.presetId === "custom" && <option value="custom">Your choice</option>}
+                  {presets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </td>
+            </tr>
+          ))}
+        </FoldBody>
+      )}
     </tbody>
   );
 }
@@ -357,7 +361,8 @@ function FileTable({ subject, files }: { subject: string; files: readonly Practi
 
 function FileRows({ subject, file }: { subject: string; file: PracticeFileView }) {
   const refining = useContext(Refining);
-  const [open, toggle] = useFold(pageKey(subject, "file", String(file.id)));
+  const fold = pageKey(subject, "file", String(file.id));
+  const [open, toggle] = useFold(fold);
   // The read is handed to the main process and goes on in the background; the press and its failure are kept by the file (lasting.ts).
   const read = useWork(`read-again/${subject}/${file.id}`);
   const again = (): void => void read.run(() => window.otto.readPracticeFileAgain(subject, file.id));
@@ -402,19 +407,22 @@ function FileRows({ subject, file }: { subject: string; file: PracticeFileView }
         </td>
         <td className="plan-tick">{file.status === "read" && count > 0 && <TickBox disabled={refining} checked={file.ticked} label={`Use the problems of ${file.name}`} onChange={(checked) => void window.otto.setPracticeFileTicked(subject, file.id, checked)} />}</td>
       </tr>
-      {open &&
-        file.problems.map((p) => (
-          <tr key={p.key} className="plan-item-row">
-            <th scope="row" className="plan-name">
-              <HoverNote note={problemNote(p)} className="name">
-                {p.title}
-              </HoverNote>
-            </th>
-            <td className="plan-words-cell">{p.where}</td>
-            <td className="plan-words-cell">{p.skills.join(", ")}</td>
-            <td />
-          </tr>
-        ))}
+      {open && (
+        <FoldBody id={fold}>
+          {file.problems.map((p) => (
+            <tr key={p.key} className="plan-item-row">
+              <th scope="row" className="plan-name">
+                <HoverNote note={problemNote(p)} className="name">
+                  {p.title}
+                </HoverNote>
+              </th>
+              <td className="plan-words-cell">{p.where}</td>
+              <td className="plan-words-cell">{p.skills.join(", ")}</td>
+              <td />
+            </tr>
+          ))}
+        </FoldBody>
+      )}
     </tbody>
   );
 }

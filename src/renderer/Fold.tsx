@@ -9,6 +9,9 @@
 //
 // Folds that are peers (the entries of one list) can share a group: opening one closes the others,
 // so one is open at a time, and the opened one scrolls to the top of the page, where its body has the most room.
+//
+// A closed fold draws nothing, so a search of the page (find/) could not find what is in it. While the user searches, every fold
+// on the page is open; at the end each goes back to how the user had it, except those around the match the user stopped at.
 import { ChevronRight } from "lucide-react";
 import { useEffect, useId, useRef, useSyncExternalStore, type ElementType, type ReactNode, type RefObject } from "react";
 import { ICON } from "./icons.tsx";
@@ -62,11 +65,101 @@ export function useOpenFolds(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, all, all);
 }
 
-/** Whether one fold is open, and a function that flips it. */
-export function useFold(id: string): [open: boolean, toggle: () => void] {
-  const isOpen = (): boolean => openIds.has(id);
-  const open = useSyncExternalStore(subscribe, isOpen, isOpen);
-  return [open, () => setFolds([id], !openIds.has(id))];
+/**
+ * Whether one fold is open, and a function that flips it. With `startsOpen` the fold is open until the user collapses it, and what
+ * is kept under its id is that it is collapsed (`setFolds` and `useOpenCount` then speak of the collapsed ones).
+ */
+export function useFold(id: string, startsOpen = false): [open: boolean, toggle: () => void] {
+  const isKept = (): boolean => openIds.has(id);
+  const kept = useSyncExternalStore(subscribe, isKept, isKept);
+  useEffect(() => {
+    const entry = onPage.get(id) ?? { parts: 0, startsOpen };
+    entry.parts += 1;
+    onPage.set(id, entry);
+    return () => {
+      entry.parts -= 1;
+      if (entry.parts === 0) onPage.delete(id);
+    };
+  }, [id, startsOpen]);
+  const toggle = (): void => {
+    // What the user presses during a search is their own choice, so the search's end leaves it.
+    search?.opened.delete(id);
+    setFolds([id], !openIds.has(id));
+  };
+  return [startsOpen ? !kept : kept, toggle];
+}
+
+// ---- While the user searches the page ---------------------------------------------------
+
+/** The folds on the page now: how many parts of the page draw each, and whether it starts open. */
+const onPage = new Map<string, { parts: number; startsOpen: boolean }>();
+
+/** During a search: the folds it has met, each opened once, and those of them it opened itself, with whether each starts open. Null while there is none. */
+let search: { met: Set<string>; opened: Map<string, boolean> } | null = null;
+
+/** Opens the folds on the page that the search has not met yet. False when there was none to open: a fold inside another shows only once that one is open. */
+export function openFoldsForSearch(): boolean {
+  const begins = search === null;
+  search ??= { met: new Set(), opened: new Map() };
+  const next = new Set(openIds);
+  let any = false;
+  for (const [id, { startsOpen }] of onPage) {
+    if (search.met.has(id)) continue;
+    search.met.add(id);
+    if (next.has(id) === !startsOpen) continue;
+    if (startsOpen) next.delete(id);
+    else next.add(id);
+    search.opened.set(id, startsOpen);
+    any = true;
+  }
+  if (any) openIds = next;
+  // The folds already open draw the marks of their bodies too (FoldBody).
+  if (any || begins) for (const listener of listeners) listener();
+  return any;
+}
+
+/** Ends the search: each fold it opened closes again, except those in `keep`. */
+export function endFoldSearch(keep: ReadonlySet<string>): void {
+  if (search === null) return;
+  const next = new Set(openIds);
+  for (const [id, startsOpen] of search.opened) {
+    if (keep.has(id)) continue;
+    if (startsOpen) next.add(id);
+    else next.delete(id);
+  }
+  search = null;
+  openIds = next;
+  for (const listener of listeners) listener();
+}
+
+/**
+ * What a fold shows while it is open. A table's rows stand beside the row that opens them, not inside it, so during a search a mark
+ * that is never drawn stands before the body and another after it: they tell which folds hold a match (foldsAround).
+ */
+export function FoldBody({ id, children }: { id: string; children: ReactNode }): ReactNode {
+  const searching = (): boolean => search !== null;
+  const marked = useSyncExternalStore(subscribe, searching, searching);
+  return (
+    <>
+      {marked && <template data-fold-from={id} />}
+      {children}
+      {marked && <template data-fold-to={id} />}
+    </>
+  );
+}
+
+/** The ids of the folds whose body holds this node, during a search. */
+export function foldsAround(node: Node): Set<string> {
+  const around = new Set<string>();
+  const before: string[] = [];
+  for (const mark of node.ownerDocument?.querySelectorAll<HTMLElement>("template[data-fold-from], template[data-fold-to]") ?? []) {
+    const precedes = (mark.compareDocumentPosition(node) & 4) !== 0; // Node.DOCUMENT_POSITION_FOLLOWING
+    if (mark.dataset["foldFrom"] !== undefined) {
+      if (precedes) before.push(mark.dataset["foldFrom"]);
+    } else if (precedes) before.splice(before.lastIndexOf(mark.dataset["foldTo"] ?? ""), 1);
+  }
+  for (const id of before) around.add(id);
+  return around;
 }
 
 /**
@@ -74,8 +167,8 @@ export function useFold(id: string): [open: boolean, toggle: () => void] {
  * cannot sit inside the header's button). `press` opens or closes it as the header's button does; `ref` goes on the fold's
  * outer element, which is what glides to the top.
  */
-export function useGroupedFold<T extends HTMLElement>(id: string, group: string | undefined): { open: boolean; press: () => void; ref: RefObject<T | null> } {
-  const [open, toggle] = useFold(id);
+export function useGroupedFold<T extends HTMLElement>(id: string, group: string | undefined, startsOpen = false): { open: boolean; press: () => void; ref: RefObject<T | null> } {
+  const [open, toggle] = useFold(id, startsOpen);
   const ref = useRef<T>(null);
   useEffect(() => {
     if (group === undefined) return;
@@ -183,8 +276,7 @@ interface FoldProps {
 
 /** A header that opens and closes a body. The body is not drawn while the fold is closed, so a long list costs nothing until it is opened. */
 export function Fold({ id, title, note, meta, status, heading, className, ariaLabel, keepMounted = false, arrowItem, onOpened, group, startsOpen = false, children }: FoldProps) {
-  const { open: marked, press: flip, ref: self } = useGroupedFold<HTMLElement>(id, startsOpen ? undefined : group);
-  const open = startsOpen ? !marked : marked;
+  const { open, press: flip, ref: self } = useGroupedFold<HTMLElement>(id, startsOpen ? undefined : group, startsOpen);
   const bodyId = useId();
   const Heading: ElementType = heading ?? "div";
   const press = (): void => {
@@ -203,7 +295,7 @@ export function Fold({ id, title, note, meta, status, heading, className, ariaLa
       {status}
       {(open || keepMounted) && (
         <div id={bodyId} className="fold-body" hidden={!open}>
-          {children}
+          <FoldBody id={id}>{children}</FoldBody>
         </div>
       )}
     </section>

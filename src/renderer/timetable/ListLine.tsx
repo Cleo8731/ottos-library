@@ -4,7 +4,7 @@ import { CalendarCheck, ChevronRight, Ellipsis } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { GOAL_MAX } from "../../shared/input-caps.ts";
 import { daysBetween, type TimetableExam, type TimetableKind, type TimetableTopic, type TimetableView } from "../../shared/timetable.ts";
-import { useFold } from "../Fold.tsx";
+import { FoldBody, useFold } from "../Fold.tsx";
 import { HoverNote } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
 import { forgetLasting, useLasting } from "../lasting.ts";
@@ -26,7 +26,8 @@ export function ListLine({ subject, view, line, over }: { subject: string; view:
   const exam = isExam(row) ? row : null;
   const kind: TimetableKind = exam === null ? "topic" : "exam";
   const [draft, setDraft] = useLasting<Draft | null>(draftKey(subject, kind, row.id), null);
-  const [open, toggle] = useFold(`timetable/${subject}/exam/${row.id}`);
+  const fold = `timetable/${subject}/exam/${row.id}`;
+  const [open, toggle] = useFold(fold);
   const dots = useRef<HTMLButtonElement>(null);
   const typing = draft !== null;
   // The keyboard goes into the form with the press that opens it, and back to the line's dots when the form closes.
@@ -76,8 +77,10 @@ export function ListLine({ subject, view, line, over }: { subject: string; view:
       )}
       {exam !== null && open && (
         <div className="tt-detail" id={detail}>
-          <ExamWords exam={exam} />
-          <ExamSchedule subject={subject} exam={exam} view={view} />
+          <FoldBody id={fold}>
+            <ExamWords exam={exam} />
+            <ExamSchedule subject={subject} exam={exam} view={view} />
+          </FoldBody>
         </div>
       )}
     </li>

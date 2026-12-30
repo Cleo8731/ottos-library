@@ -7,7 +7,7 @@ import { ChevronRight } from "lucide-react";
 import type { ReactElement } from "react";
 import type { DepthChange, DepthReviewView, SubjectCourse } from "../../shared/courses.ts";
 import { DEPTHS } from "../../shared/courses.ts";
-import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
+import { FoldBody, setFolds, useFold, useOpenCount } from "../Fold.tsx";
 import { HoverNote } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
 import { forgetLasting, useLasting } from "../lasting.ts";
@@ -173,13 +173,14 @@ function DepthTable({ subject, sections, off, onTick }: TableProps): ReactElemen
 }
 
 function Section({ subject, section, off, onTick, narrow }: Pick<TableProps, "subject" | "off" | "onTick"> & { section: TableProps["sections"][number]; narrow: boolean }): ReactElement {
-  const [collapsed, toggle] = useFold(foldKey(subject, section.title));
+  const fold = foldKey(subject, section.title);
+  const [open, toggle] = useFold(fold, true);
   const ticked = section.changes.filter((c) => !off.has(c.key)).length;
   return (
     <tbody>
       <tr className="plan-section-row">
         <th scope="rowgroup" className="plan-name" colSpan={narrow ? 3 : 4}>
-          <RowButton open={!collapsed} onToggle={toggle}>
+          <RowButton open={open} onToggle={toggle}>
             <span className="name">{section.title}</span>
             <span className="plan-count">({section.changes.length})</span>
           </RowButton>
@@ -188,24 +189,27 @@ function Section({ subject, section, off, onTick, narrow }: Pick<TableProps, "su
           <TickBox checked={ticked === section.changes.length} some={ticked > 0} label={`Change all of ${section.title}`} onChange={(on) => onTick(section.changes, on)} />
         </td>
       </tr>
-      {!collapsed &&
-        section.changes.map((c) => (
-          <tr key={c.key} className="plan-item-row">
-            <th scope="row" className="plan-name">
-              <HoverNote note={c.idea} className="name">
-                {c.title}
-              </HoverNote>
-              {c.practised && <RowState tone="due" about="You have practised this concept. It leaves Practice, and what you did is kept.">In Practice</RowState>}
-              {narrow && <span className="depths-why-under">{c.reason}</span>}
-            </th>
-            <td className="depths-col depths-now">{c.from}</td>
-            <td className="depths-col">{c.to}</td>
-            {!narrow && <td className="plan-words-cell">{c.reason}</td>}
-            <td className="plan-tick">
-              <TickBox checked={!off.has(c.key)} label={`Change ${c.title} to ${c.to}`} onChange={(on) => onTick([c], on)} />
-            </td>
-          </tr>
-        ))}
+      {open && (
+        <FoldBody id={fold}>
+          {section.changes.map((c) => (
+            <tr key={c.key} className="plan-item-row">
+              <th scope="row" className="plan-name">
+                <HoverNote note={c.idea} className="name">
+                  {c.title}
+                </HoverNote>
+                {c.practised && <RowState tone="due" about="You have practised this concept. It leaves Practice, and what you did is kept.">In Practice</RowState>}
+                {narrow && <span className="depths-why-under">{c.reason}</span>}
+              </th>
+              <td className="depths-col depths-now">{c.from}</td>
+              <td className="depths-col">{c.to}</td>
+              {!narrow && <td className="plan-words-cell">{c.reason}</td>}
+              <td className="plan-tick">
+                <TickBox checked={!off.has(c.key)} label={`Change ${c.title} to ${c.to}`} onChange={(on) => onTick([c], on)} />
+              </td>
+            </tr>
+          ))}
+        </FoldBody>
+      )}
     </tbody>
   );
 }

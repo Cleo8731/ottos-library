@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import type { GitState } from "../shared/git-setup.ts";
 import { App } from "./App.tsx";
+import { FindBar } from "./find/FindBar.tsx";
 import { GitSetupScreen } from "./setup/GitSetupScreen.tsx";
 import { UpdateStartScreen, useUpdates } from "./updates/Updates.tsx";
 
@@ -15,5 +16,11 @@ export function Root() {
   }, []);
   if (git === undefined || updates === undefined) return null;
   if (updates.atStart) return <UpdateStartScreen view={updates} />;
-  return git.ready ? <App /> : <GitSetupScreen />;
+  if (!git.ready) return <GitSetupScreen />;
+  return (
+    <>
+      <App />
+      <FindBar />
+    </>
+  );
 }

@@ -6,7 +6,7 @@
 import { useEffect, type ReactElement } from "react";
 import type { MaterialAddition, MaterialsView } from "../../shared/materials.ts";
 import { pointAt } from "../banner-target.ts";
-import { useFold } from "../Fold.tsx";
+import { FoldBody, useFold } from "../Fold.tsx";
 import { LessonMarkdown } from "../learn/LessonMarkdown.tsx";
 import { showLibraryPage } from "../library/library-state.ts";
 import { openView } from "../nav.ts";
@@ -66,19 +66,26 @@ export function AdditionsTab({ subject, view }: { subject: string; view: Materia
 }
 
 function Group({ subject, group, held, narrow }: { subject: string; group: (typeof GROUPS)[number]; held: readonly MaterialAddition[]; narrow: boolean }): ReactElement {
-  const [collapsed, toggle] = useFold(`materials/${subject}/additions/${group.state}`);
+  const fold = `materials/${subject}/additions/${group.state}`;
+  const [open, toggle] = useFold(fold, true);
   return (
     <tbody>
       <tr className="plan-section-row">
         <th scope="rowgroup" className="plan-name" colSpan={narrow ? 3 : 4}>
-          <RowButton open={!collapsed} onToggle={toggle}>
+          <RowButton open={open} onToggle={toggle}>
             <span className="name">{group.name}</span>
             <span className="plan-count">({held.length})</span>
             {held.some((a) => a.writing) && <span className="spinner" role="img" aria-label="at work" />}
           </RowButton>
         </th>
       </tr>
-      {!collapsed && held.map((a) => <Row key={a.id} subject={subject} addition={a} act={group.act} narrow={narrow} inGroup />)}
+      {open && (
+        <FoldBody id={fold}>
+          {held.map((a) => (
+            <Row key={a.id} subject={subject} addition={a} act={group.act} narrow={narrow} inGroup />
+          ))}
+        </FoldBody>
+      )}
     </tbody>
   );
 }

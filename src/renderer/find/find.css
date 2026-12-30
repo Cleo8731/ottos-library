@@ -1,0 +1,141 @@
+/* The find bar (FindBar.tsx), and the marks on what it finds (find-page.ts). */
+
+/* Every match is marked in yellow, and the one the user is at in a strong orange: the two colours every browser uses, so neither
+   reads as one of the app's own. The words on them are dark or light enough to be read on both. */
+:root {
+  --find-each: light-dark(#fbe08a, #66511d);
+  --find-each-ink: light-dark(#211c17, #fbf3df);
+  --find-current: light-dark(#f29a2e, #f0a63c);
+  --find-current-ink: #1c1510;
+}
+
+::highlight(find-each) {
+  background-color: var(--find-each);
+  color: var(--find-each-ink);
+}
+
+::highlight(find-current) {
+  background-color: var(--find-current);
+  color: var(--find-current-ink);
+}
+
+/* In the title strip, to the left of the window's own buttons, so it covers nothing of the page: neither a match nor a control. Like
+   everything in the strip it keeps its size on the screen at every zoom, so each length is a share of the strip's height (36). It is
+   not part of the strip that drags the window. */
+.find-bar {
+  --u: calc(var(--title-bar-h) / 36);
+  position: fixed;
+  z-index: 70;
+  top: calc(4 * var(--u));
+  right: calc(150 * var(--u));
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: calc(340 * var(--u));
+  height: calc(28 * var(--u));
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--r-control);
+  background: var(--pop);
+  color: var(--ink);
+  font: 400 calc(14 * var(--u)) / 1.3 var(--sans);
+  app-region: no-drag;
+}
+
+/* The strip's "Update" button (updates.css) stands beside the window's buttons while an update waits: the bar stands left of it. */
+body:has(.update-button) .find-bar {
+  right: calc(245 * var(--u));
+}
+
+/* A window popped out of the app has Windows' own title bar and no strip: the bar lies over the page's top right corner. */
+.find-bar.is-away {
+  --u: 1px;
+  top: var(--s2);
+  right: var(--s5);
+  height: 34px;
+  box-shadow: var(--pop-shadow);
+}
+
+/* The bar is the field's box, so the field draws none of its own, and the ring of the focus is drawn around the bar. */
+.find-bar .find-field:is(:hover, :focus, input) {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0 calc(10 * var(--u));
+  border: 0;
+  outline: none;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+}
+
+.find-bar:has(.find-field:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.find-count {
+  flex: none;
+  padding: 0 calc(10 * var(--u));
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.find-buttons {
+  display: flex;
+  flex: none;
+  gap: calc(2 * var(--u));
+  height: 100%;
+  align-items: center;
+  padding: 0 calc(3 * var(--u));
+  border-left: 1px solid var(--hair-strong);
+}
+
+.find-buttons button {
+  display: grid;
+  place-items: center;
+  width: calc(26 * var(--u));
+  height: calc(22 * var(--u));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--r-control) / 2);
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.find-buttons svg {
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+}
+
+.find-buttons button:hover {
+  background: var(--hover-strip);
+  color: var(--ink);
+}
+
+.find-buttons button:disabled {
+  background: transparent;
+  color: color-mix(in srgb, var(--ink-2) 45%, transparent);
+  cursor: default;
+}
+
+/* The copy of a field's words (field-mirror.ts): clear, over the field, and never under the pointer. Only a match in it is seen.
+   It is part of the bar, so it lies over the page, and under the bar's own words. */
+.find-mirror {
+  position: fixed;
+  z-index: -1;
+  overflow: hidden;
+  color: transparent;
+  pointer-events: none;
+}
+
+.find-mirror > div {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 100%;
+}

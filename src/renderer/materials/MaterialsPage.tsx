@@ -18,7 +18,7 @@ import { intakeFailures, MATERIAL_USES } from "../../shared/materials.ts";
 import { useDestination } from "../banner-target.ts";
 import { intakeText, readText } from "../courses/course-needs.ts";
 import { CourseFailure } from "../courses/RetryBanner.tsx";
-import { setFolds, useFold, useOpenCount } from "../Fold.tsx";
+import { FoldBody, setFolds, useFold, useOpenCount } from "../Fold.tsx";
 import { FloatTip, HoverNote } from "../HoverNote.tsx";
 import { ICON } from "../icons.tsx";
 import { DropArea } from "../inbox/DropArea.tsx";
@@ -580,16 +580,18 @@ function groupWords(intake: MaterialIntake): string {
  * that expands onto the files the app left out.
  */
 function GroupRows({ subject, intake, files }: { subject: string; intake: MaterialIntake; files: readonly MaterialFile[] }) {
-  const [collapsed, toggle] = useFold(pageKey(subject, "collapsed", String(intake.id)));
-  const [leftOutShown, toggleLeftOut] = useFold(pageKey(subject, "left-out", String(intake.id)));
-  const state = groupState(intake, files, collapsed);
+  const fold = pageKey(subject, "collapsed", String(intake.id));
+  const leftOutFold = pageKey(subject, "left-out", String(intake.id));
+  const [open, toggle] = useFold(fold, true);
+  const [leftOutShown, toggleLeftOut] = useFold(leftOutFold);
+  const state = groupState(intake, files, !open);
   const troubled = intake.failed.length > 0 || intake.notes.length > 0;
   return (
     <tbody>
       <tr className="plan-section-row" data-destination={intake.notes.length > 0 ? "intake" : undefined}>
         <th scope="rowgroup" className="plan-name">
           {hasRows(intake, files) ? (
-            <RowButton open={!collapsed} onToggle={toggle}>
+            <RowButton open={open} onToggle={toggle}>
               <span className="name">{intake.name}</span>
               <span className="plan-count">({files.length})</span>
               <StateTag state={state} />
@@ -608,8 +610,8 @@ function GroupRows({ subject, intake, files }: { subject: string; intake: Materi
           <IntakeButtons subject={subject} intake={intake} retry={troubled} dismiss={files.length === 0} />
         </td>
       </tr>
-      {!collapsed && (
-        <>
+      {open && (
+        <FoldBody id={fold}>
           {files.map((file) => (
             <FileRow key={file.id} subject={subject} file={file} inGroup />
           ))}
@@ -635,19 +637,22 @@ function GroupRows({ subject, intake, files }: { subject: string; intake: Materi
               </th>
             </tr>
           )}
-          {leftOutShown &&
-            intake.leftOut.map((f) => (
-              <tr key={`left-${f.path}`} className="plan-item-row mat-deep-row is-unused">
-                <th scope="row" className="plan-name">
-                  <FileName path={f.path} />
-                </th>
-                <td colSpan={WORDS_SPAN} className="plan-words-cell mat-reason">
-                  {f.reason}
-                </td>
-                <td />
-              </tr>
-            ))}
-        </>
+          {leftOutShown && (
+            <FoldBody id={leftOutFold}>
+              {intake.leftOut.map((f) => (
+                <tr key={`left-${f.path}`} className="plan-item-row mat-deep-row is-unused">
+                  <th scope="row" className="plan-name">
+                    <FileName path={f.path} />
+                  </th>
+                  <td colSpan={WORDS_SPAN} className="plan-words-cell mat-reason">
+                    {f.reason}
+                  </td>
+                  <td />
+                </tr>
+              ))}
+            </FoldBody>
+          )}
+        </FoldBody>
       )}
     </tbody>
   );

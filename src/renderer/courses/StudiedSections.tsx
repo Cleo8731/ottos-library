@@ -17,7 +17,7 @@
 // concepts' own ticks.
 import { useRef } from "react";
 import { ChevronRight } from "lucide-react";
-import { setFolds, useFold, useOpenFolds } from "../Fold.tsx";
+import { FoldBody, setFolds, useFold, useOpenFolds } from "../Fold.tsx";
 import { HoverNote } from "../HoverNote.tsx";
 import { ColumnName, RowButton } from "../TableParts.tsx";
 import { TickBox } from "../TickBox.tsx";
@@ -159,7 +159,8 @@ interface RowsProps {
 
 /** A chapter: a heading row with the number of its concepts, then its sections, set inside it. Its box sets the boxes of all its sections. */
 function ChapterRows({ subject, run, tick }: RowsProps & { run: ChapterRun<StudiedSectionView> }) {
-  const [collapsed, toggle] = useFold(chapterFold(subject, run.key));
+  const fold = chapterFold(subject, run.key);
+  const [open, toggle] = useFold(fold, true);
   const name = run.again ? `${run.chapter} (continued)` : (run.chapter ?? "");
   const items = run.sections.flatMap((s) => s.items);
   const studied = items.filter((c) => c.studied).length;
@@ -168,7 +169,7 @@ function ChapterRows({ subject, run, tick }: RowsProps & { run: ChapterRun<Studi
       <tbody>
         <tr className="plan-chapter-row">
           <th scope="rowgroup" className="plan-name">
-            <RowButton open={!collapsed} onToggle={toggle}>
+            <RowButton open={open} onToggle={toggle}>
               <span className="name">{name}</span>
               <span className="plan-count">({items.length})</span>
             </RowButton>
@@ -179,14 +180,21 @@ function ChapterRows({ subject, run, tick }: RowsProps & { run: ChapterRun<Studi
           </td>
         </tr>
       </tbody>
-      {!collapsed && run.sections.map((s) => <SectionRows key={s.title} subject={subject} section={s} tick={tick} inChapter />)}
+      {open && (
+        <FoldBody id={fold}>
+          {run.sections.map((s) => (
+            <SectionRows key={s.title} subject={subject} section={s} tick={tick} inChapter />
+          ))}
+        </FoldBody>
+      )}
     </>
   );
 }
 
 /** A section: a sub-heading row with the number of its concepts, then, once opened, a row for each concept with its own box. */
 function SectionRows({ subject, section: s, tick, inChapter = false }: RowsProps & { section: StudiedSectionView; inChapter?: boolean }) {
-  const [open, toggle] = useFold(sectionFold(subject, s.title));
+  const fold = sectionFold(subject, s.title);
+  const [open, toggle] = useFold(fold);
   return (
     <tbody className={inChapter ? "in-chapter" : undefined}>
       <tr className="plan-section-row">
@@ -201,24 +209,27 @@ function SectionRows({ subject, section: s, tick, inChapter = false }: RowsProps
           <TickBox checked={s.studied} some={s.some} label={`Studied before: all of ${s.title}`} onChange={(checked) => tick(s.items.map((c) => c.key), checked)} />
         </td>
       </tr>
-      {open &&
-        s.items.map((c) => (
-          <tr key={c.key} className="plan-item-row">
-            <th scope="row" className="plan-name">
-              {c.idea === "" ? (
-                <span className="name">{c.title}</span>
-              ) : (
-                <HoverNote note={c.idea} className="name">
-                  {c.title}
-                </HoverNote>
-              )}
-            </th>
-            <td className="plan-depth">{c.depth}</td>
-            <td className="plan-tick">
-              <TickBox checked={c.studied} label={`Studied before: ${c.title}`} onChange={(checked) => tick([c.key], checked)} />
-            </td>
-          </tr>
-        ))}
+      {open && (
+        <FoldBody id={fold}>
+          {s.items.map((c) => (
+            <tr key={c.key} className="plan-item-row">
+              <th scope="row" className="plan-name">
+                {c.idea === "" ? (
+                  <span className="name">{c.title}</span>
+                ) : (
+                  <HoverNote note={c.idea} className="name">
+                    {c.title}
+                  </HoverNote>
+                )}
+              </th>
+              <td className="plan-depth">{c.depth}</td>
+              <td className="plan-tick">
+                <TickBox checked={c.studied} label={`Studied before: ${c.title}`} onChange={(checked) => tick([c.key], checked)} />
+              </td>
+            </tr>
+          ))}
+        </FoldBody>
+      )}
     </tbody>
   );
 }

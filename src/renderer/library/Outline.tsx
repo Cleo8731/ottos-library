@@ -18,7 +18,7 @@ import { NeedBanner } from "../courses/NeedBanner.tsx";
 import { CourseRetry } from "../courses/RetryBanner.tsx";
 import { CoursePurpose } from "../courses/CoursePurpose.tsx";
 import { RenameCourse } from "../courses/RenameCourse.tsx";
-import { useFold } from "../Fold.tsx";
+import { FoldBody, useFold } from "../Fold.tsx";
 import { ICON } from "../icons.tsx";
 import { canResumeNow, ResumeNowButton } from "../ResumeNow.tsx";
 import { KeptScroll } from "../KeptScroll.tsx";
@@ -341,29 +341,33 @@ function writtenCount(written: number, all: number): React.ReactNode {
  * collapses it. A chapter that an earlier chapter of the same name stands before is the same chapter, further on in the course.
  */
 function ChapterRow({ code, run, chosen, dotOf, ...actions }: NoteListProps & { code: string; run: ChapterRun<OutlineSection> }) {
-  const [collapsed, toggle] = useFold(rowId.chapterCollapsed(code, run.key));
+  const fold = rowId.chapterCollapsed(code, run.key);
+  const [open, toggle] = useFold(fold, true);
   const written = run.sections.reduce((sum, s) => sum + s.written, 0);
   const all = run.sections.reduce((sum, s) => sum + s.notes.length, 0);
   return (
     <li className="lib-chapter">
       <div className="tree-row tree-section lib-chapter-row">
-        <TreeOpener heading="h3" open={!collapsed} onToggle={toggle} count={writtenCount(written, all)}>
+        <TreeOpener heading="h3" open={open} onToggle={toggle} count={writtenCount(written, all)}>
           {run.again ? `${run.chapter} (continued)` : run.chapter}
         </TreeOpener>
       </div>
-      {!collapsed && (
-        <ul className="tree-children">
-          {run.sections.map((section) => (
-            <SectionRow key={section.title} heading="h4" code={code} section={section} chosen={chosen} dotOf={dotOf} {...actions} />
-          ))}
-        </ul>
+      {open && (
+        <FoldBody id={fold}>
+          <ul className="tree-children">
+            {run.sections.map((section) => (
+              <SectionRow key={section.title} heading="h4" code={code} section={section} chosen={chosen} dotOf={dotOf} {...actions} />
+            ))}
+          </ul>
+        </FoldBody>
       )}
     </li>
   );
 }
 
 function SectionRow({ heading, code, section, chosen, dotOf, ...actions }: NoteListProps & { heading: "h3" | "h4"; code: string; section: OutlineSection }) {
-  const [open, toggle] = useFold(rowId.section(code, section.title));
+  const fold = rowId.section(code, section.title);
+  const [open, toggle] = useFold(fold);
   const press = (): void => {
     toggle();
     actions.onSection(code, section.region, !open);
@@ -376,11 +380,13 @@ function SectionRow({ heading, code, section, chosen, dotOf, ...actions }: NoteL
         </TreeOpener>
       </div>
       {open && (
-        <ul className="tree-children lib-notes">
-          {section.notes.map((note) => (
-            <NoteRow key={note.id} note={note} course={code} chosen={chosen?.id === note.id && (chosen.course === null || chosen.course === code)} dot={dotOf(note.id)} {...actions} />
-          ))}
-        </ul>
+        <FoldBody id={fold}>
+          <ul className="tree-children lib-notes">
+            {section.notes.map((note) => (
+              <NoteRow key={note.id} note={note} course={code} chosen={chosen?.id === note.id && (chosen.course === null || chosen.course === code)} dot={dotOf(note.id)} {...actions} />
+            ))}
+          </ul>
+        </FoldBody>
       )}
     </li>
   );

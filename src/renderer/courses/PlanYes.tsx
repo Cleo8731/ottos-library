@@ -24,7 +24,7 @@
 import { ChevronRight, X } from "lucide-react";
 import { Children, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { destinationOf, pointAt } from "../banner-target.ts";
-import { setFolds, useFold, useOpenCount, useOpenFolds } from "../Fold.tsx";
+import { FoldBody, setFolds, useFold, useOpenCount, useOpenFolds } from "../Fold.tsx";
 import { useNarrow } from "../materials/MaterialsPage.tsx";
 import { HelpTip } from "../HelpTip.tsx";
 import { HoverNote } from "../HoverNote.tsx";
@@ -407,18 +407,19 @@ function ConceptTable({ subject, part, sections }: { subject: string; part: Plan
  * teaching order, and says so.
  */
 function ChapterRows({ subject, part, run }: { subject: string; part: PlanPart; run: ChapterRun<SectionView> }) {
-  const [collapsed, toggle] = useFold(pageKey(subject, part, "collapsed-chapter", run.key));
+  const fold = pageKey(subject, part, "collapsed-chapter", run.key);
+  const [open, toggle] = useFold(fold, true);
   const name = run.again ? `${run.chapter} (continued)` : (run.chapter as string);
   const concepts = run.sections.flatMap((s) => s.concepts);
   const kept = concepts.filter((c) => !c.dropped);
   const studied = kept.filter((c) => c.studied).length;
-  const state = groupState(kept, collapsed);
+  const state = groupState(kept, !open);
   return (
     <>
       <tbody>
         <tr className={`plan-chapter-row${droppedClass(state)}`}>
           <th scope="rowgroup" className="plan-name">
-            <RowButton open={!collapsed} onToggle={toggle}>
+            <RowButton open={open} onToggle={toggle}>
               <span className="name">{name}</span>
               <span className="plan-count">({kept.length})</span>
               <StateTag state={state} />
@@ -451,22 +452,29 @@ function ChapterRows({ subject, part, run }: { subject: string; part: PlanPart; 
           </td>
         </tr>
       </tbody>
-      {!collapsed && run.sections.map((section) => <SectionRows key={section.title} subject={subject} part={part} section={section} inChapter />)}
+      {open && (
+        <FoldBody id={fold}>
+          {run.sections.map((section) => (
+            <SectionRows key={section.title} subject={subject} part={part} section={section} inChapter />
+          ))}
+        </FoldBody>
+      )}
     </>
   );
 }
 
 /** A section: a sub-heading row with the number of concepts it keeps, then its concepts. Its two boxes set the boxes of all its concepts. */
 function SectionRows({ subject, part, section, inChapter = false }: { subject: string; part: PlanPart; section: SectionView; inChapter?: boolean }) {
-  const [collapsed, toggle] = useFold(pageKey(subject, part, "collapsed", section.title));
+  const fold = pageKey(subject, part, "collapsed", section.title);
+  const [open, toggle] = useFold(fold, true);
   const kept = section.concepts.filter((c) => !c.dropped);
   const allDropped = kept.length === 0;
-  const state = groupState(kept, collapsed);
+  const state = groupState(kept, !open);
   return (
     <tbody className={inChapter ? "in-chapter" : undefined}>
       <tr className={`plan-section-row${droppedClass(state)}`}>
         <th scope="rowgroup" className="plan-name">
-          <RowButton open={!collapsed} onToggle={toggle}>
+          <RowButton open={open} onToggle={toggle}>
             <span className="name">{section.title}</span>
             <span className="plan-count">({kept.length})</span>
             <StateTag state={state} />
@@ -489,7 +497,13 @@ function SectionRows({ subject, part, section, inChapter = false }: { subject: s
           )}
         </td>
       </tr>
-      {!collapsed && section.concepts.map((c) => <ConceptRow key={c.key} subject={subject} part={part} concept={c} />)}
+      {open && (
+        <FoldBody id={fold}>
+          {section.concepts.map((c) => (
+            <ConceptRow key={c.key} subject={subject} part={part} concept={c} />
+          ))}
+        </FoldBody>
+      )}
     </tbody>
   );
 }
@@ -581,14 +595,15 @@ const additionFold = (subject: string, part: PlanPart, section: string | null): 
 type TickAdditions = (keys: string[], checked: boolean) => void;
 
 function AdditionSection({ subject, part, group, onTick }: { subject: string; part: PlanPart; group: AdditionGroup; onTick: TickAdditions }) {
-  const [collapsed, toggle] = useFold(additionFold(subject, part, group.section));
+  const fold = additionFold(subject, part, group.section);
+  const [open, toggle] = useFold(fold, true);
   const name = group.section ?? "Other concepts";
   const ticked = group.additions.filter((a) => a.ticked).length;
   return (
     <tbody>
       <tr className="plan-section-row">
         <th scope="rowgroup" className="plan-name" colSpan={3}>
-          <RowButton open={!collapsed} onToggle={toggle}>
+          <RowButton open={open} onToggle={toggle}>
             <span className="name">{name}</span>
             <span className="plan-count">({group.additions.length})</span>
           </RowButton>
@@ -597,7 +612,13 @@ function AdditionSection({ subject, part, group, onTick }: { subject: string; pa
           <TickBox checked={ticked === group.additions.length} some={ticked > 0} label={`Add all of ${name}`} onChange={(checked) => onTick(group.additions.map((a) => a.key), checked)} />
         </td>
       </tr>
-      {!collapsed && group.additions.map((a) => <AdditionRow key={a.key} subject={subject} part={part} addition={a} onTick={onTick} className="plan-item-row" />)}
+      {open && (
+        <FoldBody id={fold}>
+          {group.additions.map((a) => (
+            <AdditionRow key={a.key} subject={subject} part={part} addition={a} onTick={onTick} className="plan-item-row" />
+          ))}
+        </FoldBody>
+      )}
     </tbody>
   );
 }
