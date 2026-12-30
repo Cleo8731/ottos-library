@@ -28,12 +28,12 @@
 
 :root[data-theme="reading-room"] .nav-item:hover,
 :root[data-theme="reading-room"] :where(.nav-entry:hover) > .nav-item {
-  background: color-mix(in srgb, var(--m, var(--ink-2)) 10%, var(--canvas));
+  background: color-mix(in srgb, var(--m, var(--ink-2)) var(--hover-tint), var(--canvas));
 }
 
 :root[data-theme="reading-room"] .nav-item[data-mode]:hover .nav-icon,
 :root[data-theme="reading-room"] :where(.nav-entry:hover) > .nav-item[data-mode] .nav-icon {
-  background: color-mix(in srgb, var(--m) var(--tint-2), color-mix(in srgb, var(--m) 10%, var(--canvas)));
+  background: color-mix(in srgb, var(--m) var(--tint-2), color-mix(in srgb, var(--m) var(--hover-tint), var(--canvas)));
 }
 
 /* The selected place opens into the page: it takes the page's tone, the page's edge line, the accent and a bar at its left edge. */
@@ -139,11 +139,11 @@
 }
 
 :root[data-theme="reading-room"] .review-row.miss > summary:hover {
-  background: color-mix(in srgb, var(--bad) 12%, var(--paper));
+  background: linear-gradient(var(--hover-lift), var(--hover-lift)), color-mix(in srgb, var(--bad) 12%, var(--paper));
 }
 
 :root[data-theme="reading-room"] .review-row.pass > summary:hover {
-  background: color-mix(in srgb, var(--good) 8%, var(--paper));
+  background: linear-gradient(var(--hover-lift), var(--hover-lift)), color-mix(in srgb, var(--good) 8%, var(--paper));
 }
 
 /* The "Skipped" notice sits midway between the page's top and the question. The page here has no inset edge and a taller title,

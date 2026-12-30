@@ -99,7 +99,7 @@ const runFileSchema = z.strictObject({
       z.strictObject({
         note: z.string().min(1),
         history: z.array(pastQuestion).optional(),
-        justTaught: z.strictObject({ win: z.string().optional(), taught: z.string(), practice: z.array(pastQuestion) }).optional(),
+        justTaught: z.strictObject({ win: z.string().optional(), taught: z.string(), text: z.string().optional(), practice: z.array(pastQuestion) }).optional(),
         assessment: z.strictObject({ date: z.string(), text: z.string() }).optional(),
       }),
     )

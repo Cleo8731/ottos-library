@@ -13,7 +13,7 @@ import { MoreTools, type MoreResult } from "../core/figures/more-tools.ts";
 import { FIGURE_TOOLS, figureToolsPresent, getFigureTools, type ToolsResult } from "../core/figures/tools.ts";
 import type { NoteStore } from "../core/notes/store.ts";
 import { NOTE_ID_PATTERN } from "../shared/notes.ts";
-import { FIGURES_CHANNELS as CH, FIGURE_ID, KEPT_TEXT_KEY } from "../shared/figures.ts";
+import { FIGURES_CHANNELS as CH, FIGURE_NAME, KEPT_TEXT_KEY } from "../shared/figures.ts";
 import { LIBRARIAN_CHANNELS } from "../shared/librarian-api.ts";
 import type { DockerSetup } from "./docker-setup.ts";
 import type { Fakes } from "./fakes.ts";
@@ -76,7 +76,7 @@ export function registerFiguresBridge(db: StudyDb, notes: NoteStore, usage: Plan
 
   // A text's key: a note's id, or the key of a lesson, a question or a problem (shared/figures.ts).
   const isOwner = (owner: unknown): owner is string => typeof owner === "string" && (NOTE_ID_PATTERN.test(owner) || KEPT_TEXT_KEY.test(owner));
-  const ids = (owner: unknown, figureId: unknown): [string, string] | null => (isOwner(owner) && typeof figureId === "string" && FIGURE_ID.test(figureId) ? [owner, figureId] : null);
+  const ids = (owner: unknown, figureId: unknown): [string, string] | null => (isOwner(owner) && typeof figureId === "string" && FIGURE_NAME.test(figureId) ? [owner, figureId] : null);
   ipcMain.handle(CH.figuresOf, (_e, owner: unknown) => (isOwner(owner) ? figures.figuresOf(owner) : []));
   ipcMain.handle(CH.drawAgain, (_e, owner: unknown, figureId: unknown) => {
     const pair = ids(owner, figureId);

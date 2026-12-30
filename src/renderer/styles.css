@@ -193,8 +193,19 @@
   --well: rgb(255 255 255 / 0.78); /* a box's fill, and a button's */
   --pop: #ffffff; /* pop-ups, menus: readable over anything */
   --sunk: rgb(24 32 48 / 0.045); /* quiet fills, code */
+  --why-shade: rgb(24 32 48 / 0.045); /* over a choice's own colour, under what the app says about the choice */
   --hover: rgb(24 32 48 / 0.06);
   --press: rgb(24 32 48 / 0.1);
+  /* What answers the pointer (design rules, section 3, "Under the pointer"). A row or a bare icon takes --hover. A button with a
+     frame takes --hover-button. A thing that keeps its own fill (a card, a line in a colour) has --hover-lift laid over it: nothing on
+     a light page, where its edge answers. The window's own buttons take --hover-strip, and --hover-tint is how much of a colour
+     a tinted thing takes. --fill-shift is what a filled button is mixed with. */
+  --hover-button: var(--blue-wash);
+  --hover-lift: transparent;
+  --hover-strip: color-mix(in srgb, var(--ink) 10%, transparent);
+  --hover-tint: 10%;
+  --hover-bad: var(--bad-wash);
+  --fill-shift: black 14%;
   --code-bg: rgb(24 32 48 / 0.05);
 
   /* ---- Colour: the one accent. The main action and the selected place. ---- */
@@ -334,7 +345,7 @@
 
   --ink: #e6e9ee;
   --ink-soft: #bdc4cd;
-  --ink-2: #959eaa; /* 4.9 to 1 or better on every surface it is drawn on, the pressed button the lowest (measured 2026-12-14) */
+  --ink-2: #959eaa; /* 4.5 to 1 or better on the page, a box and a pop-up (test/lines.test.ts) */
   /* Lines: one light ink, thinned, in the three strengths (1.32, 1.66 and 1.93 to 1 on the panel). */
   --hair: rgb(214 224 240 / 0.115);
   --edge: rgb(214 224 240 / 0.19);
@@ -342,12 +353,21 @@
   --well: rgb(255 255 255 / 0.04);
   --pop: #1e242d;
   --sunk: rgb(0 0 0 / 0.2);
-  --hover: rgb(255 255 255 / 0.06);
-  --press: rgb(255 255 255 / 0.1);
+  --why-shade: rgb(0 0 0 / 0.2);
+  /* A light edge or a thin veil is hard to see on a dark page, so whatever is under the pointer gets clearly lighter, a card and a
+     filled button too: 1.35 to 1 or more against what it was (test/lines.test.ts). */
+  --hover: rgb(255 255 255 / 0.13);
+  --press: rgb(255 255 255 / 0.18);
+  --hover-button: rgb(255 255 255 / 0.22);
+  --hover-lift: var(--hover);
+  --hover-strip: var(--hover);
+  --hover-tint: 18%;
+  --hover-bad: color-mix(in srgb, var(--bad) 30%, transparent);
+  --fill-shift: white 35%;
   --code-bg: rgb(255 255 255 / 0.07);
 
   --blue: #86a0f0;
-  --blue-press: #7590e6;
+  --blue-press: #afc0f7; /* a filled button gets lighter under the pointer, as everything does in the dark */
   --on-blue: #0c1430;
   --blue-wash: rgb(134 160 240 / 0.14);
   --blue-edge: rgb(134 160 240 / 0.45);
@@ -498,8 +518,15 @@
   --well: var(--raised);
   --pop: var(--raised);
   --sunk: #f0ece2;
+  --why-shade: rgb(70 52 24 / 0.06);
   --hover: #f0ece2;
   --press: #ddd6c8;
+  --hover-button: var(--blue-wash);
+  --hover-lift: transparent;
+  --hover-strip: color-mix(in srgb, var(--ink) 10%, transparent);
+  --hover-tint: 10%;
+  --hover-bad: var(--bad-wash);
+  --fill-shift: black 14%;
   --code-bg: var(--sunk);
 
   /* ---- Colour: the one accent, bottle green: the main button and the selected place, nothing else ---- */
@@ -631,17 +658,26 @@
 
   --ink: #ebe4d6;
   --ink-soft: #ebe4d6;
-  --ink-2: #aea493; /* 5.0 to 1 or better on every surface it is drawn on, the pressed button the lowest (measured 2026-12-14) */
+  --ink-2: #aea493; /* 4.5 to 1 or better on every surface it is drawn on, a card under the pointer the lowest (measured 2026-12-29) */
   /* Lines: a warm light ink, thinned, in the three strengths (1.35, 1.66 and 1.94 to 1 on the paper). */
   --hair: rgb(236 222 194 / 0.12);
   --edge: rgb(236 222 194 / 0.19);
   --hair-strong: rgb(236 222 194 / 0.24);
   --sunk: #171410;
-  --hover: #2c271f;
-  --press: #3a342b;
+  --why-shade: rgb(0 0 0 / 0.2);
+  /* Under the pointer everything gets clearly lighter, a card and a filled button too: a warm veil of the ink, 1.35 to 1 or more
+     against what it was on every surface (test/lines.test.ts). The captions stay 4.5 to 1 on it. */
+  --hover: rgb(235 228 214 / 0.13);
+  --press: rgb(235 228 214 / 0.18);
+  --hover-button: #47423b; /* a stronger veil over raised paper, a framed button's own fill: its words are ink, so they read on it */
+  --hover-lift: var(--hover);
+  --hover-strip: var(--hover);
+  --hover-tint: 18%;
+  --hover-bad: color-mix(in srgb, var(--bad) 22%, var(--paper));
+  --fill-shift: white 35%;
 
   --blue: #72ad8f;
-  --blue-press: #639c7f;
+  --blue-press: #96ccb2; /* a filled button gets lighter under the pointer, as everything does in the dark */
   --on-blue: #0f1d16;
   --blue-wash: rgb(114 173 143 / 0.12);
   --blue-edge: #857b69;
@@ -938,7 +974,7 @@ body::before {
 }
 
 .window-button:hover {
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  background: var(--hover-strip);
 }
 
 .window-button:active {
@@ -1019,7 +1055,7 @@ body::before {
 }
 
 .frame-button:hover {
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  background: var(--hover-strip);
   color: var(--ink);
 }
 
@@ -1731,7 +1767,7 @@ details[open] > .fold-summary > .fold-chevron,
 }
 
 .danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--bad) 86%, black);
+  background: color-mix(in srgb, var(--bad), var(--fill-shift));
 }
 
 .danger:active:not(:disabled) {
@@ -1752,7 +1788,7 @@ details[open] > .fold-summary > .fold-chevron,
 
 .quiet.danger-quiet:hover:not(:disabled) {
   border-color: var(--bad-edge);
-  background: var(--bad-wash);
+  background: var(--hover-bad);
 }
 
 .quiet.danger-quiet:disabled {
@@ -1783,7 +1819,7 @@ details[open] > .fold-summary > .fold-chevron,
 .quiet:hover:not(:disabled),
 .lesson-button:hover:not(:disabled) {
   border-color: var(--blue-edge);
-  background: var(--blue-wash);
+  background: var(--hover-button);
 }
 
 .quiet:active:not(:disabled),
@@ -1989,6 +2025,11 @@ select:hover {
   border-color: var(--blue-edge);
 }
 
+/* A menu is pressed, not typed in, so it answers as a button does. */
+select:hover:not(:disabled) {
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
+}
+
 input[type="search"]:focus,
 input[type="text"]:focus,
 input[type="password"]:focus,
@@ -2082,6 +2123,7 @@ input[type="radio"] {
 
 .choice-card:hover {
   border-color: var(--blue-edge);
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
 }
 
 .choice-card:has(input:focus-visible) {
@@ -2629,7 +2671,7 @@ input[type="radio"]:disabled:checked {
 }
 
 .app-notice-close:hover {
-  background: color-mix(in srgb, currentColor 10%, transparent);
+  background: color-mix(in srgb, currentColor var(--hover-tint), transparent);
 }
 
 /* The small "?" beside a control whose look does not show everything it can do (HelpTip.tsx). The icon is as light as a

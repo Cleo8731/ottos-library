@@ -1,4 +1,5 @@
 import { after, before, test } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import React, { createElement, type ComponentType } from "react";
 import { buildLesson } from "../src/core/teach/lesson-shape.ts";
@@ -251,14 +252,14 @@ test("a last wrong pick shows its feedback beside it, the answer marked in place
   assert.match(html, /Not quite\./);
   assert.match(html, /Your choice/);
   assert.match(html, /choice-flag">The answer</);
-  assert.ok(html.includes(`<span class="choice-hint"><div class="lesson-prose inline"><p>${wrong.feedback}`), "the chosen option's feedback sits beside it");
+  assert.ok(html.includes(`<span class="choice-why"><div class="lesson-prose inline"><p>${wrong.feedback}`), "the chosen option's feedback sits under it");
   assert.match(html, /class="explanation"><div class="lesson-prose"><p>The array must be sorted, because the middle item/);
   assert.doesNotMatch(html, /The answer: /, "the key is marked in place, not copied below");
   const idk = render(Question, { question: pickQ, response: { kind: "idk" }, onAnswer: noop, index });
   assert.match(idk, /role-question revealed/);
   assert.match(idk, /Here is the answer\./);
   assert.match(idk, /The array must be sorted, because the middle item/);
-  assert.doesNotMatch(idk, /choice-hint/, "no option was chosen, so none shows its feedback");
+  assert.doesNotMatch(idk, /choice-why/, "no option was chosen, so none shows its feedback");
 });
 
 test("after a wrong try and then a right one, the wrong option's hint gives way to its feedback", () => {
@@ -283,7 +284,9 @@ test("choose all that apply shows each item's why beside the item once done, mar
   assert.match(html, /Not quite\./);
   assert.match(html, /choice-flag">Does not belong</);
   assert.equal((html.match(/choice-flag">Missed</g) ?? []).length, 2);
-  assert.equal((html.match(/class="choice-hint"/g) ?? []).length, 3, "every item's why, in place");
+  // Every item is flagged, one rightly left alone too: here the one wrong item is ticked, and below nothing is.
+  assert.equal((render(Question, { question: selectQ, response: { kind: "select_all", chosen: items.filter((i) => i.in).map((i) => i.id) }, onAnswer: noop, index }).match(/choice-flag">Does not belong</g) ?? []).length, 1);
+  assert.equal((html.match(/class="choice-why"/g) ?? []).length, 3, "every item's why, in place");
   for (const item of items) assert.equal(html.split(item.text).length - 1, 1, `${item.text} is drawn once`);
   assert.doesNotMatch(html, /class="explanation"/);
   assert.equal((html.match(/type="checkbox"/g) ?? []).length, 3);
@@ -291,6 +294,23 @@ test("choose all that apply shows each item's why beside the item once done, mar
   assert.match(idk, /role-question revealed/);
   assert.equal((idk.match(/choice-flag">Belongs</g) ?? []).length, 2, "after \"I don't know\" nothing was missed");
   assert.match(idk, /class="explanation"><div class="lesson-prose"><p>Each step looks at the middle/);
+});
+
+test("what the app says about a choice never reads as part of the choice: it stands outside the choice's words, under a line, in the reading type", () => {
+  const items = (selectQ.body as Extract<Question["body"], { format: "select_all" }>).items;
+  const html = render(Question, { question: selectQ, response: { kind: "select_all", chosen: [] }, onAnswer: noop, index });
+  for (const item of items) {
+    const words = /<span class="choice-text">(.*?)<\/span>/s.exec(html.slice(html.lastIndexOf('<span class="choice-text">', html.indexOf(item.text))))?.[1] ?? "";
+    assert.ok(words.includes(item.text));
+    assert.ok(!words.includes(item.why), "the choice's own part holds only the choice");
+  }
+  // The look, in every stylesheet: the line, the shade and the reading type are there, and no later rule gives it the choice's type.
+  const rules = (file: string): string[] => [...readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*\.choice-why[^{}]*)\{([^{}]*)\}/g)].filter((m) => !(m[1] as string).includes(":has(")).map((m) => m[2] as string);
+  const all = ["src/renderer/styles.css", "src/renderer/learn/learn.css", "src/renderer/review/review.css", "src/renderer/practice/item.css"].flatMap(rules);
+  assert.equal(all.length, 1, "it is styled in one place, for lessons and Review alike");
+  assert.match(all[0] as string, /border-top: 1px solid var\(--edge\)/);
+  assert.match(all[0] as string, /background: var\(--why-shade\)/);
+  assert.match(all[0] as string, /font: 400 var\(--read-size\) \/ var\(--lh-read\) var\(--read-font\)/);
 });
 
 test("put in order shows the steps with arrows while waiting, and the right order after a miss", () => {

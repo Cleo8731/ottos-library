@@ -30,7 +30,7 @@ import type { StudyDb } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { lensesOf } from "../librarian/lenses.ts";
 import type { NoteStore } from "../notes/store.ts";
-import { figureMarks, type FigureAsk, type FigureDrawing, type FigureView, type FiguresNeed, type FiguresView, type NoteFigure, type NoteFigureOffer, type ToolsProgress } from "../../shared/figures.ts";
+import { figureMarks, noteFigureName, noteFigureOf, type FigureAsk, type FigureDrawing, type FigureView, type FiguresNeed, type FiguresView, type NoteFigure, type NoteFigureOffer, type ToolsProgress } from "../../shared/figures.ts";
 import { NOTE_ID_PATTERN } from "../../shared/notes.ts";
 import type { PartSet } from "../../shared/part-sets.ts";
 import { growPartSet, makePartSet, type GrowResult, type MakeResult } from "../parts/make.ts";
@@ -369,22 +369,25 @@ export class Figures implements TextFigures {
 
   offers(noteIds: readonly string[]): NoteFigureOffer[] {
     return noteIds.flatMap((note) =>
-      (this.deps.notes.figuresOf(note)?.figures ?? []).filter((f) => f.drawn !== undefined && this.deps.notes.figureSvg(note, f.id) !== null).map((f) => ({ note, figure: f.id, shows: f.shows, notice: f.notice })),
+      (this.deps.notes.figuresOf(note)?.figures ?? []).flatMap((f) =>
+        f.drawn === undefined || this.deps.notes.figureSvg(note, f.id) === null ? [] : [{ name: noteFigureName(note, f.id), shows: f.shows, notice: f.notice, tikz: f.drawn.tikz }],
+      ),
     );
   }
 
   resolve(asks: readonly FigureAsk[], marks: readonly { id: string; shows: string }[]): NewKeptFigure[] {
     return marks.flatMap((mark): NewKeptFigure[] => {
-      const ask = asks.find((a) => a.id === mark.id);
-      if (ask === undefined) return [];
-      const from = ask.sameAs ?? null;
-      const theirs = from === null ? undefined : this.deps.notes.figuresOf(from.note)?.figures.find((f) => f.id === from.figure);
-      if (from !== null && theirs !== undefined) {
+      const from = noteFigureOf(mark.id);
+      if (from !== null) {
+        const theirs = this.deps.notes.figuresOf(from.note)?.figures.find((f) => f.id === from.figure);
+        if (theirs === undefined) return [];
         const svg = theirs.drawn === undefined ? null : this.deps.notes.figureSvg(from.note, from.figure);
-        // The note's figure, unchanged: its request and its drawing. Without the drawing it is drawn as this text's own.
-        const figure: NoteFigure = { id: mark.id, shows: mark.shows, notice: theirs.notice, claims: [], details: theirs.details, ...(svg === null || theirs.drawn === undefined ? {} : { drawn: theirs.drawn }) };
+        // The note's figure, unchanged: its words, its request and its drawing. Without the drawing it is drawn as this text's own.
+        const figure: NoteFigure = { id: mark.id, shows: theirs.shows, notice: theirs.notice, claims: [], details: theirs.details, ...(svg === null || theirs.drawn === undefined ? {} : { drawn: theirs.drawn }) };
         return [svg === null ? { figure } : { figure, svg }];
       }
+      const ask = asks.find((a) => a.id === mark.id);
+      if (ask === undefined) return [];
       const hidden = ask.hidden.trim();
       return [{ figure: { id: mark.id, shows: mark.shows, notice: ask.notice, claims: [], details: ask.details, ...(hidden === "" ? {} : { hidden }) } }];
     });

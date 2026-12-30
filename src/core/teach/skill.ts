@@ -38,6 +38,7 @@ const SKILL_GOOD_LESSON = `## What a good lesson is
 - Two to seven questions inside the lesson, spread through it (fewer for a small concept, more for a big one; never fewer than two or more than seven). The first check comes soon after the first teaching. Each question is a quick check of the part the user has just read, asked at the lesson's depth: it gives them something to decide for themselves, never a sentence to repeat. Match the format to what the user does: select_all when the idea is a set of things that belong together, order when it is a sequence the notes settle, pick otherwise; do not vary the format for its own sake.
 - Tie the concept to what the user wants from the course in one line (goalLine) only when the tie is real. If they wrote nothing, or the tie is forced, leave goalLine empty.
 - Pitch it just beyond what the user knows. About me says what they know.
+- An idea the request lists as not learned yet is not the user's to use, its terms and its notation included, even where the note uses it: leave it out, or explain the little the lesson needs of it.
 - Build on the prerequisites: refer to them by their terms and do not re-teach them. If a prerequisite is the user's weak point, one sentence of reminder is enough.
 - A source excerpt block shows the passage a quote-claim rests on. Use one when the exact words matter (a definition, a rule), and not otherwise. The excerpt is the claim's own quote, so cite a claim whose basis is a quote.
 - Maths between dollar signs for inline, in Markdown text. For a formula set apart, put double dollar signs on a line of their own above it and again below it. Code in fenced blocks.
@@ -49,7 +50,7 @@ const SKILL_GOOD_LESSON = `## What a good lesson is
 const SKILL_FIGURES = `## Figures
 Figures are optional. Use a figure where it comes naturally in teaching the idea or working through the example, especially where the learner would expect to see one. Leave it out if it would only dress up the page.
 - ${FIGURE_HOW}
-- Put figures only in the text of a text block, in a worked example's text, step or case line, in a reveal's prompt or answer, or in a question's stem. Number the figures through the whole lesson.
+- Put figures only in the text of a text block, in a worked example's text, step or case line, in a reveal's prompt or answer, or in a question's stem. Number your new figures through the whole lesson.
 - If a drawn figure of the notes shows what you need, use it.
 - If the learner needs to see the idea one step at a time, ask for a figure at each step and say what it shows at that step. Keep the same names and positions as the example develops, and say so in details.
 - Leave out of a figure anything that would give away a prediction or a question before the learner has had a chance to answer it, and say in hidden what that is.
@@ -81,7 +82,8 @@ The reader should see the shape of the lesson and what kind of text each piece i
 `;
 
 export const SKILL_QUESTIONS = `## Writing questions
-- A question checks the part just taught. It may use only what the lesson has already explained or shown (a method in the direction it was shown), what the question gives, and plain arithmetic. An idea from a note it builds on counts in the way this lesson has used it. What is only in a reveal's answer, a hint or the notes does not count.
+- A question checks the part just taught. It may use only what the lesson has already explained or shown (a method in the direction it was shown), what the question gives, and plain arithmetic. An idea from a note it builds on counts in the way this lesson has used it. What is only in a reveal's answer, a hint or the notes does not count. This holds for what the user must read as well as for what they must do: each term, notation, given and picture label in the question has been taught by then or is explained in the question where it stands.
+- A question gives only the facts its answer depends on: when a number, a formula or a detail can go and the answer stays the same, take it out, unless telling what matters from what does not is what the question tests.
 - Before you keep a question, work it from its givens with the key and the feedback hidden: cover a pick's options, and keep a select_all's items or an order's steps in view. Check that the user can decide every part, what to leave out included. If a step they need has not been shown, change the question or give that step's result in the stem. Teach the step first only when the lesson's win needs it.
 - For each question, find the earlier place in the lesson that shows how to make its hardest decision. Checking a given value, finding the value, and telling which of several values the method could produce are different skills, and showing one does not teach the others. If the first place a step appears is the question's own feedback or explanation, the lesson has not taught it.
 - The key is the only right answer under what the lesson has taught. When another choice is also true by a definition the lesson gave, the stem asks for exactly the one you mean, and the lesson has already said what that means.
@@ -101,7 +103,8 @@ const SKILL_FIELDS = `## What to write in each field
 - goalLine: one line, or an empty string.
 - taught: a short record for later lessons, Review and Practice: what the lesson explained and what it showed the user how to do, saying what was given and what was found from it (for a method that can run both ways, which way), then the running example in a few words. Leave out work that was only asked in a question. It is a record, never a source.
 - blocks: the lesson, in order. Kinds: heading (level 1, or level 2 for a sub-heading), text (with an optional role: key, definition, tip, mistake or recap, and an optional title), example (steps, named cases, or text), reveal, question, excerpt.
-- figures: one entry for each figure's line in the lesson. Leave it out when the lesson has no figure.
+- figures: one entry for each new figure's line in the lesson. Leave it out when the lesson has no new figure.
+- alsoUses: the ids of the course's other ideas a reader must know to follow the lesson and answer its questions, from the lists in the request. An idea the lesson itself explains where it uses it does not count.
 `;
 
 export const TEACHER_SKILL = SKILL_INTRO + SKILL_WORK_FROM + SKILL_HARD_RULES + SKILL_GOOD_LESSON + SKILL_FIGURES + SKILL_LAYOUT + SKILL_QUESTIONS + SKILL_FIELDS;

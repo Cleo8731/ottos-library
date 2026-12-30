@@ -1289,6 +1289,12 @@ math-field.formula-field::part(menu-toggle):hover {
   --keycap-secondary-text: var(--ink);
 }
 
+/* A key keeps its own paper under the pointer, so on a dark page it takes a framed button's fill: the see-through hover would show the
+   tray behind it. */
+:root[data-theme="reading-room"][data-scheme="dark"] .ML__keyboard {
+  --keycap-background-hover: var(--hover-button);
+}
+
 /* In a popped-out side, MathLive's keyboard and menu would open in the app's own window, so the field there has no buttons for them. */
 math-field.formula-field.no-keyboard::part(virtual-keyboard-toggle),
 math-field.formula-field.no-keyboard::part(menu-toggle) {

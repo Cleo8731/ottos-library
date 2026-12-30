@@ -395,8 +395,22 @@
   text-overflow: ellipsis;
 }
 
-.learn-act:hover:not(:disabled, [aria-disabled="true"]) {
-  filter: brightness(0.97);
+/* Under the pointer each of them answers as the app's other buttons do: a framed one takes a fill, the main one its other green. */
+.learn-act:is(.write, .resume):hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--hover-button);
+}
+
+.learn-act.write:hover:not(:disabled, [aria-disabled="true"]) {
+  border-color: var(--blue-edge);
+}
+
+.learn-act:is(.start, .resume):hover:not(:disabled, [aria-disabled="true"]) {
+  border-color: var(--blue-press);
+  color: var(--blue-press);
+}
+
+.learn-act.start:hover:not(:disabled, [aria-disabled="true"]) {
+  background: linear-gradient(var(--hover-lift), var(--hover-lift)), color-mix(in srgb, var(--blue) 18%, transparent);
 }
 
 /* Write for a lesson whose note is not ready: flat and plainly grey, as every button that cannot be pressed now. */
@@ -409,11 +423,12 @@
 
 .learn-act.revisit:hover {
   background: var(--hover);
-  filter: none;
 }
 
-.learn-act.resume.main:hover {
-  filter: brightness(1.06);
+.learn-act.resume.main:hover:not(:disabled, [aria-disabled="true"]) {
+  border-color: transparent;
+  background: var(--blue-press);
+  color: var(--on-blue);
 }
 
 /* Write while it runs: the shared work button's spinner and words, in Write's own box. */
@@ -678,7 +693,8 @@
 }
 
 .learn-filter:hover {
-  border-color: var(--edge);
+  border-color: var(--blue-edge);
+  background: var(--hover-button);
 }
 
 /* Keep both dates and the search in reach. The menu gives the full course name. */
@@ -1516,6 +1532,7 @@
 
 .choice-text {
   flex: 1;
+  min-width: 0;
 }
 
 /* What the answer turned out to be, at the end of its row, on the line of the answer's first words. */
@@ -1546,6 +1563,7 @@
 
 .choice:hover:not(:has(input:disabled)) {
   border-color: var(--blue-edge);
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
 }
 
 .choice:has(input:focus-visible) {
@@ -1580,11 +1598,24 @@
   box-shadow: inset 0 0 0 1px var(--mark);
 }
 
-/* Feedback beside an option is part of the answer. */
-.choice-hint {
-  display: block;
-  margin-top: var(--s1);
+/* What the app says about a choice stands in a part of its own under the choice: a flush line across the box, a shade under it, and
+   the Teacher's reading type, which a choice never has. The choice's own words stay just as they were when the learner chose. */
+.choice:has(> .choice-why) {
+  flex-wrap: wrap;
+  row-gap: 9px;
+  padding-bottom: 0;
+}
+
+.choice > .choice-why {
+  flex: 1 0 100%;
+  margin: 0 -12px;
+  /* It starts under the choice's words, past the tick box. */
+  padding: 9px 12px 10px 38px;
+  border-top: 1px solid var(--edge);
+  border-radius: 0 0 calc(var(--r-control) - 1px) calc(var(--r-control) - 1px);
+  background: var(--why-shade);
   color: var(--ink);
+  font: 400 var(--read-size) / var(--lh-read) var(--read-font);
 }
 
 /* After a wrong try that leaves the question open: "Not quite", what the try showed, and the tries left. */
@@ -1675,6 +1706,7 @@
 
 .order-list.movable .order-item:hover {
   border-color: var(--blue-edge);
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
 }
 
 /* The step in the hand: lifted above the others, with the accent edge. The whole list shows the closed hand. */

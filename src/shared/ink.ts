@@ -2,6 +2,7 @@
 // docs/later.md): what is on each page of the pad, kept as plain numbers and words so it can be saved as JSON, drawn again when the item is
 // reopened, drawn into pictures for the judge, and listed in words beside those pictures. Nothing here touches the disk or a model.
 
+import { FIGURE_NAME } from "./figures.ts";
 import type { PartPoint } from "./part-sets.ts";
 
 /** A page's size in its own units; the window scales it to fit. A4's shape. */
@@ -327,8 +328,8 @@ export function readInk(value: unknown): InkDoc | null {
     }
     pages.push(marks);
   }
-  // A figure under a page is a mark's id ("f1"); anything else there is read as a blank page.
-  const under = Array.isArray(rawUnder) ? pages.map((_, i) => { const u = (rawUnder as unknown[])[i]; return isText(u) && /^f\d+$/.test(u) ? u : null; }) : [];
+  // A figure under a page is a mark's id ("f1", "cd-01.f2"); anything else there is read as a blank page.
+  const under = Array.isArray(rawUnder) ? pages.map((_, i) => { const u = (rawUnder as unknown[])[i]; return isText(u) && FIGURE_NAME.test(u) ? u : null; }) : [];
   return under.some((u) => u !== null) ? { version: 2, pages, under } : { version: 2, pages };
 }
 

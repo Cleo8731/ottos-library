@@ -539,6 +539,10 @@
   color: var(--ink);
 }
 
+.plan-name:has(> .plan-row-button:hover) {
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
+}
+
 /* ---- Rows the user has picked, by a press or a drag over them (PickTable.tsx) ---- */
 
 /* A drag over the rows picks them, so it does not mark their words as well. */

@@ -117,6 +117,17 @@ test("with no About me or goal yet, the request says so and asks for no goal lin
   assert.match(prompt, /leave goalLine empty/);
 });
 
+test("the Teacher is told which of the course's ideas are learned, and a lesson that needs one that is not is refused", () => {
+  const ideas = { about: ["cd-05"], learned: [{ id: "cd-01", title: "Array" }], unlearned: [{ id: "cd-07", title: "Bit tricks" }] };
+  const prompt = lessonPrompt({ ...ctx, ideas }, { aboutMe: "", goal: "" });
+  assert.match(prompt, /HAS LEARNED[^\n]*\n- cd-01: Array\n/);
+  assert.match(prompt, /HAS NOT LEARNED YET[^\n]*\n- cd-07: Bit tricks/);
+  const check = (alsoUses: string[] | undefined): readonly string[] => lessonShape({ ...ctx, ideas }).extraChecks?.({ ...goodLesson(), alsoUses }) ?? [];
+  assert.deepEqual(check(["cd-01"]), []);
+  assert.match(check(["cd-07"]).join(), /the lesson needs "Bit tricks" \(cd-07\), which the user has not learned yet/);
+  assert.match(check(undefined).join(), /name, by id/);
+});
+
 // ---- The lesson check ------------------------------------------------------------------
 
 test("a good lesson passes the schema and every check", () => {

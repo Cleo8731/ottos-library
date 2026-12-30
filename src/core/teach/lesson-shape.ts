@@ -29,6 +29,8 @@ import type { NoteSource } from "../../shared/notes.ts";
 import type { Depth } from "../../shared/courses.ts";
 import { defineShape, prose } from "../calls/output-shape.ts";
 import { NO_FIGURES, askProblems, figureAsksSchema, type FigureChoices } from "../figures/asks.ts";
+import type { KnownIdeas } from "../../shared/review.ts";
+import { alsoUsesField, alsoUsesProblems } from "./course-ideas.ts";
 import { lessonFigurePlaces } from "./lesson-figures.ts";
 import { cleanText, copyKey, locateQuote } from "../../shared/locate-quote.ts";
 import { quotePassage } from "../sources/quote.ts";
@@ -224,6 +226,7 @@ function buildSchemas(withChecked: boolean) {
       .min(3)
       .describe(`The lesson, in order. Headings open its parts; the first block that is not a heading is text.`),
     figures: figureAsksSchema,
+    alsoUses: alsoUsesField("the lesson"),
   });
 
   return { source, exampleStep, lessonBlockSchema, lessonSchema };
@@ -317,6 +320,8 @@ export interface LessonContext {
   figures?: FigureChoices;
   /** What the learner already knows when a lesson goes deeper. */
   earlier?: EarlierLesson;
+  /** The other ideas of the courses that hold the note, learned and not learned yet; absent when none holds it. */
+  ideas?: KnownIdeas;
 }
 
 /** A finished lesson supplies its text. Knowledge gained elsewhere supplies its source instead. */
@@ -513,6 +518,7 @@ export function lessonShape(ctx: LessonContext, onProblems?: (problems: string[]
       // The lines under the lesson's title and the record of what it taught are plain words, where no figure can be drawn.
       const top = [{ where: "the win line", text: value.win }, { where: "the goal line", text: value.goalLine }, { where: "taught", text: value.taught }];
       problems.push(...askProblems(value.figures, places.parts, [...top, ...places.elsewhere], ctx.figures ?? NO_FIGURES));
+      problems.push(...alsoUsesProblems(value.alsoUses, ctx.ideas, "the lesson"));
       if (problems.length > 0) onProblems?.(problems);
       return problems;
     },

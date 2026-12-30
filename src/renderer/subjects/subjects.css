@@ -144,6 +144,7 @@
 
 .mode-option:hover {
   border-color: var(--blue-edge);
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
 }
 
 .mode-option.chosen {

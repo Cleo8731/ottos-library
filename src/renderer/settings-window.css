@@ -233,7 +233,7 @@ dialog.settings-window .settings-window-head h2 {
 
 /* Reading Room's rows are tinted with their mode's colour, so the dots are too. */
 :root[data-theme="reading-room"] .nav-settings:hover {
-  background: color-mix(in srgb, var(--m, var(--ink-2)) 12%, transparent);
+  background: color-mix(in srgb, var(--m, var(--ink-2)) var(--hover-tint), transparent);
 }
 
 /* The keyboard ring is drawn inside the dots, so it never touches the place's name beside them. */

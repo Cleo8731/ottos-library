@@ -3,10 +3,12 @@
 // between like rows, 1.6 to 1 at the edge of a part or a box, 1.85 to 1 at the edge of a control. The contrast is the one
 // WCAG defines, of the line's colour as drawn on the surface against the surface itself. Text is held to 4.5 to 1 in the same
 // looks (docs/design-vision.md, section 4), on every surface a line is held on: the ink, the captions' grey, the accent and
-// the colours of right, wrong and a warning, and the accent's own words on a filled button.
+// the colours of right, wrong and a warning, and the accent's own words on a filled button. In a dark look, what lies under the
+// pointer is held to 1.35 to 1 against what it was (design rules, section 3): a light page shows a change of edge, a dark one hardly.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 type Rgb = readonly [number, number, number];
 interface Colour {
@@ -152,4 +154,51 @@ test("text can be read on every surface, in every look: 4.5 to 1 or better", () 
     if (button < 4.5) faint.push(`${name}: a filled button's words are ${button.toFixed(2)} to 1`);
   }
   assert.deepEqual(faint, []);
+});
+
+// ---- Under the pointer (design rules, section 3) ----
+
+/** The least a dark look's fill changes when the pointer comes onto it. */
+const HOVER_LEAST = 1.35;
+
+test("on a dark page, what lies under the pointer is seen at a glance, and its words can still be read", () => {
+  const faint: string[] = [];
+  for (const { name, look, surfaces } of LOOKS.filter((l) => l.name.endsWith("dark"))) {
+    const ink = colour(look, "--ink");
+    for (const [surface, solid] of surfaces) {
+      const lit = over(colour(look, "--hover"), solid);
+      if (contrast(lit, solid) < HOVER_LEAST) faint.push(`${name}: a row or a card on ${surface} changes by ${contrast(lit, solid).toFixed(2)} to 1`);
+      if (contrast(over(ink, lit), lit) < 4.5) faint.push(`${name}: words on a lit row on ${surface}`);
+      const button = over(colour(look, "--well"), solid);
+      const litButton = over(colour(look, "--hover-button"), solid);
+      if (contrast(litButton, button) < HOVER_LEAST) faint.push(`${name}: a framed button on ${surface} changes by ${contrast(litButton, button).toFixed(2)} to 1`);
+      if (contrast(over(ink, litButton), litButton) < 4.5) faint.push(`${name}: words on a lit button on ${surface}`);
+    }
+    const [filled, litFilled] = [colour(look, "--blue").rgb, colour(look, "--blue-press").rgb];
+    if (contrast(litFilled, filled) < HOVER_LEAST) faint.push(`${name}: the main button changes by ${contrast(litFilled, filled).toFixed(2)} to 1`);
+    if (contrast(over(colour(look, "--on-blue"), litFilled), litFilled) < 4.5) faint.push(`${name}: words on a lit main button`);
+    // A card keeps its own fill, so the veil itself has to be laid over it.
+    assert.equal(look.get("--hover-lift"), "var(--hover)", name);
+  }
+  assert.deepEqual(faint, []);
+});
+
+test("in Reading Room, dark, a caption can be read on a card under the pointer", () => {
+  const { look, surfaces } = readingLook("Reading Room, dark", readingDark);
+  for (const [surface, solid] of surfaces) {
+    const lit = over(colour(look, "--hover"), solid);
+    const got = contrast(colour(look, "--ink-2").rgb, lit);
+    assert.ok(got >= 4.5, `a caption on ${surface} is ${got.toFixed(2)} to 1`);
+  }
+});
+
+test("nothing answers the pointer with the accent's thin wash or a change of brightness, which a dark page hardly shows", () => {
+  const wrong: string[] = [];
+  for (const file of readdirSync("src/renderer", { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".css"))) {
+    const text = readFileSync(join("src/renderer", file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const [, selector = "", body = ""] of text.matchAll(/([^{}]*:hover[^{}]*)\{([^{}]*)\}/g)) {
+      if (/background[\w-]*:[^;]*var\(--blue-wash\)|filter:\s*brightness/.test(body)) wrong.push(`${file}: ${selector.trim()}`);
+    }
+  }
+  assert.deepEqual(wrong, []);
 });

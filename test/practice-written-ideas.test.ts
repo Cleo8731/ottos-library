@@ -24,7 +24,7 @@ const itemCalls = (r: PracticeRig): string[] => r.calls.filter((c) => c.startsWi
 const lastPrompt = (r: PracticeRig, about: string): string => r.model.seen.filter((s) => s.prompt.includes(about)).at(-1)?.prompt ?? "";
 
 const OPEN_HEADING = "THE COURSE'S OTHER IDEAS THE LEARNER HAS (learned, or this skill builds on them; name in alsoUses each one finding the answer needs)";
-const UNLEARNED_HEADING = "THE COURSE'S IDEAS THE LEARNER HAS NOT LEARNED YET (finding the answer never needs one of these)";
+const UNLEARNED_HEADING = "THE COURSE'S IDEAS THE LEARNER HAS NOT LEARNED YET (neither reading the problem nor finding the answer needs one of these, its terms and its notation included, even where a note above uses it)";
 
 // ---- The course's other ideas ------------------------------------------------------------------------------------------
 

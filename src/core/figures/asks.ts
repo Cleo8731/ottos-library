@@ -1,14 +1,14 @@
 // How the writer of a lesson, a Review question or a Practice problem asks for a figure, and the checks on what it asked
 // (the user, 2026-12-13). The way is the note writer's: a mark on a line of its own in the text, ![what it shows](figure:f1),
 // and one entry in the answer's figures list for each mark. Two things are added for these texts. An entry may say what the
-// figure must hide, because the learner is asked to find it. And an entry may name a drawn figure of a note to show unchanged,
-// which needs no drawing call.
+// figure must hide, because the learner is asked to find it. And a mark may show a drawn figure of a note unchanged, by the one
+// name that figure has everywhere, ![what it shows](figure:cd-01.f2): it needs no entry and no drawing call.
 //
 // The writers are told in their own instructions when a figure fits; nothing here names a number of figures. Whether a new
 // figure can be drawn now, and which drawn figures the notes have, is said in each request (`figuresSection`).
 import * as z from "zod/v4";
 import { prose } from "../calls/output-shape.ts";
-import { FIGURE_ID, figureMarks, readFigures, type FigureAsk, type NoteFigureOffer } from "../../shared/figures.ts";
+import { FIGURE_ID, figureLine, figureMarks, noteFigureOf, readFigures, type FigureAsk, type NoteFigureOffer } from "../../shared/figures.ts";
 
 /** What a writer's request says about figures: whether a new one can be drawn, and the notes' drawn figures. */
 export interface FigureChoices {
@@ -19,23 +19,18 @@ export interface FigureChoices {
 /** No figure of any kind: for a call made where the app has no figures service. */
 export const NO_FIGURES: FigureChoices = { canDraw: false, offers: [] };
 
-/** The figures list of a writer's answer. */
+/** The figures list of a writer's answer: its new figures. */
 export const figureAsksSchema = z
   .array(
     z.object({
       id: z.string().regex(FIGURE_ID, "a figure id looks like f1"),
-      notice: prose.describe("What the learner should notice in the figure, in a sentence or two. Empty with sameAs."),
-      details: prose.describe("The names, values, equations, data and relations of your text that the figure must use exactly, copied from it. Empty when notice already holds them, and with sameAs."),
-      hidden: prose.describe("What the figure must not show or give away, because the learner is asked to predict it, remember it or work it out. Empty when nothing is hidden, and with sameAs."),
-      sameAs: z
-        .object({ note: z.string(), figure: z.string() })
-        .nullable()
-        .optional()
-        .describe("Only to show a drawn figure of a note unchanged: the note's id and the figure's id, from the list in the request. Leave it out for a new figure."),
+      notice: prose.describe("What the learner should notice in the figure, in a sentence or two."),
+      details: prose.describe("The names, values, equations, data and relations of your text that the figure must use exactly, copied from it. Empty when notice already holds them."),
+      hidden: prose.describe("What the figure must not show or give away, because the learner is asked to predict it, remember it or work it out. Empty when nothing is hidden."),
     }),
   )
   .optional()
-  .describe("Only when your text has a figure's line: one entry for each. Leave it out when there is no figure.");
+  .describe("Only when your text has a line for a new figure: one entry for each. A note's drawn figure needs none. Leave the list out when there is no new figure.");
 
 /** The least a figure's mark says of what the figure shows: a few words, so a screen reader has something to read. */
 const FIGURE_WORDS_MIN = 8;
@@ -104,7 +99,11 @@ export interface NoFigureField {
  */
 export function askProblems(asks: readonly FigureAsk[] | undefined, parts: readonly string[], elsewhere: readonly NoFigureField[], choices: FigureChoices): string[] {
   const asked = asks ?? [];
-  const problems = markProblems(parts, asked.map((a) => a.id));
+  // A note's drawn figure is named in its line alone, so its name counts as asked for.
+  const ofNotes = [...new Set(marksIn(parts).map((m) => m.id).filter((id) => noteFigureOf(id) !== null))];
+  const problems = markProblems(parts, [...asked.map((a) => a.id), ...ofNotes]);
+  for (const name of ofNotes)
+    if (!choices.offers.some((o) => o.name === name)) problems.push(`The text shows figure:${name}, which is not in the request's list of drawn figures. Copy the line of one that is there, or take the line out.`);
   // A figure's line, or a slip at one, outside code: a figure's syntax shown inside code is a code example, not a figure.
   const stray = new Set(elsewhere.filter((f) => {
     const { marks, slips } = readFigures(f.text);
@@ -112,12 +111,6 @@ export function askProblems(asks: readonly FigureAsk[] | undefined, parts: reado
   }).map((f) => f.where));
   for (const where of stray) problems.push(`A figure's line cannot stand in ${where}. Move it to a place where a figure may stand, or take it out.`);
   for (const a of asked) {
-    const from = a.sameAs ?? null;
-    if (from !== null) {
-      if (!choices.offers.some((o) => o.note === from.note && o.figure === from.figure))
-        problems.push(`The figure ${a.id} names the figure ${from.figure} of the note ${from.note} in sameAs, which is not in the request's list of drawn figures.`);
-      continue;
-    }
     if (!choices.canDraw) problems.push(`No new figure can be drawn now, as the request says. Take the figure ${a.id} out, with its line, and say in words what it would have shown.`);
     else if (a.notice.trim().length < 10) problems.push(`The figure ${a.id} does not say what the learner should notice in it (notice).`);
   }
@@ -126,13 +119,13 @@ export function askProblems(asks: readonly FigureAsk[] | undefined, parts: reado
 
 /** The lines of a writer's request that say which figures it may use. `text` names what is written: "lesson", "question", "problem". */
 export function figuresSection(choices: FigureChoices, text: string, heading = "## Figures"): string {
-  const offers = choices.offers.map((o) => `- note ${o.note}, figure ${o.figure}: ${o.shows}. The learner should notice: ${o.notice}`);
+  const offers = choices.offers.map((o) => `${figureLine(o.shows, o.name)}\nThe learner should notice: ${o.notice}\nIt is drawn from this:\n\`\`\`tikz\n${o.tikz.trim()}\n\`\`\``);
   const lines = [heading];
   if (choices.canDraw) lines.push(`A new figure can be drawn for this ${text}.`);
   else lines.push(offers.length === 0 ? `No figure can be drawn now. Write this ${text} without one.` : `No new figure can be drawn now. Ask for none; you may show a drawn figure from the list below unchanged.`);
-  if (offers.length > 0) lines.push("Drawn figures of the notes, each of which you may show unchanged by naming it in sameAs:", ...offers);
-  return lines.join("\n");
+  if (offers.length > 0) lines.push("Drawn figures of the notes. To show one unchanged, copy its line into your text. What each is drawn from says everything on it, each label too:");
+  return [lines.join("\n"), ...offers].join("\n\n");
 }
 
 /** How every one of these writers writes a figure's line and its entry; the place a line may stand is said by each writer's own instructions. */
-export const FIGURE_HOW = `You do not draw a figure: a figure writer draws it afterwards, from your request and your text. Where a figure goes, write a line of its own, with a blank line before and after it: ![what the figure shows](figure:f1). The words between the square brackets say in a few words what the figure shows, with the names, values and notation that help a reader see what it shows: square brackets in pairs may stand in them, as in ![The array [2, 3, 6] with its middle value marked](figure:f1); write a square bracket that has no partner as \\[ or \\]. Number the figures f1, f2 in order. For each figure's line, give one entry in figures: what the learner should notice in the figure (notice), your text's own names and values that it must use exactly (details), and what it must not show (hidden; empty when nothing is hidden), which the words of its line do not give away either. To show a drawn figure of a note unchanged, name it in sameAs and leave the other three empty. The request says whether a new figure can be drawn now and lists the notes' drawn figures.`;
+export const FIGURE_HOW = `You do not draw a figure: a figure writer draws it afterwards, from your request and your text. Where a figure goes, write a line of its own, with a blank line before and after it: ![what the figure shows](figure:f1). The words between the square brackets say in a few words what the figure shows, with the names, values and notation that help a reader see what it shows: square brackets in pairs may stand in them, as in ![The array [2, 3, 6] with its middle value marked](figure:f1); write a square bracket that has no partner as \\[ or \\]. Number your new figures f1, f2 in order. For each new figure's line, give one entry in figures: what the learner should notice in the figure (notice), your text's own names and values that it must use exactly (details), and what it must not show (hidden; empty when nothing is hidden), which the words of its line do not give away either. The request says whether a new figure can be drawn now, and lists the notes' drawn figures, each with its own line and with what it is drawn from. To show one of those unchanged, copy its line; it keeps its own name and needs no entry in figures.`;

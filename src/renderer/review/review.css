@@ -352,6 +352,10 @@
   border-color: var(--blue);
 }
 
+.match-board:not(.locked) .match-item:hover {
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
+}
+
 /* The item pressed first, or the one a drag began on: it waits for its partner. */
 .match-item.picked,
 .match-item.target {
@@ -544,10 +548,6 @@
 
 .review-row .row-stem {
   font-size: calc(var(--question-size) * var(--task-scale));
-}
-
-.review-row .choice-hint {
-  font: 400 calc(var(--answer-size) * var(--task-scale)) / 1.45 var(--task-font);
 }
 
 .review-row .key-wrong-confirm,

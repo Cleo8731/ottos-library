@@ -22,10 +22,31 @@
 // figures are kept there as well (core/figures/kept.ts), under the text's key: "lesson:12", "question:40", "item:7". A
 // note's key is its id. A question's or a problem's figure may have something to hide: what the learner is asked to find.
 
-/** A figure's id inside its note: f1, f2, ... */
+/** A figure's id inside its own text: f1, f2, ... */
 export const FIGURE_ID = /^f\d+$/;
-/** The address of a figure's line, as Markdown reads it: `figure:f1`. */
-export const FIGURE_ADDRESS = /^figure:(f\d+)$/;
+
+// A note's drawn figure that another text shows unchanged goes by one name everywhere: the note's id and the figure's id
+// together, "cd-01.f2", as its drawing's file is named (the user, 2026-12-29). A text's own new figures are f1, f2, so a second
+// number of the text's own for a note's figure could be taken for another figure of that note.
+const NAME = String.raw`(?:[a-z]{2,4}-\d{2,}\.)?f\d+`;
+
+/** A figure's name in a text: one of its own ("f1") or a note's, shown unchanged ("cd-01.f2"). */
+export const FIGURE_NAME = new RegExp(`^${NAME}$`);
+/** The address of a figure's line, as Markdown reads it: `figure:f1`, `figure:cd-01.f2`. */
+export const FIGURE_ADDRESS = new RegExp(`^figure:(${NAME})$`);
+
+const NAMED = new RegExp(`figure:(${NAME})`);
+const EXACT_ADDRESS = new RegExp(`^\\(figure:(${NAME})\\)`);
+const LOOSE_ADDRESS = new RegExp(`^\\(\\s*<?\\s*figure:(${NAME})`);
+
+/** The name of a note's figure in every other text. */
+export const noteFigureName = (note: string, figure: string): string => `${note}.${figure}`;
+
+/** The note and the figure a name stands for, or null when it names a figure of the text's own. */
+export function noteFigureOf(name: string): { note: string; figure: string } | null {
+  const dot = name.indexOf(".");
+  return dot === -1 || !FIGURE_NAME.test(name) ? null : { note: name.slice(0, dot), figure: name.slice(dot + 1) };
+}
 
 /** The key of a lesson, a Review question or a Practice item that has figures, by the row's id. */
 export const lessonFigures = (lessonId: number): string => `lesson:${lessonId}`;
@@ -51,22 +72,20 @@ export interface FigureRequest {
 
 /** A figure of a note that is drawn, as a later writer is told of it: it may show that figure unchanged in its own text. */
 export interface NoteFigureOffer {
-  note: string;
-  figure: string;
+  /** Its name in every text ("cd-01.f2"). */
+  name: string;
   shows: string;
   notice: string;
+  /** What it is drawn from, so the writer knows everything on it, each label too. */
+  tikz: string;
 }
 
-/**
- * What the writer of a lesson, a question or a problem gives for one figure's line in its text. With `sameAs` the figure is a
- * note's drawn figure, shown unchanged with no drawing call; without it the figure writer draws a new one.
- */
+/** What the writer of a lesson, a question or a problem gives for one new figure's line in its text: the figure writer draws it. */
 export interface FigureAsk {
   id: string;
   notice: string;
   details: string;
   hidden: string;
-  sameAs?: { note: string; figure: string } | null | undefined;
 }
 
 /** A drawn figure's source, kept so it can be compiled again or mended. */
@@ -102,6 +121,7 @@ export interface FiguresFile {
 
 /** A figure's mark in a text. */
 export interface FigureMark {
+  /** The figure's name in the text (`FIGURE_NAME`). */
   id: string;
   /** What the figure shows: the mark's words, as the page reads them (a backslash escape stands for its character). */
   shows: string;
@@ -175,7 +195,7 @@ export function readFigures(text: string): { marks: FigureMark[]; slips: FigureS
     if (slashes % 2 === 1 || taken.some(([a, b]) => start >= a && start < b)) continue;
     const lineEnd = text.indexOf("\n", start) === -1 ? text.length : text.indexOf("\n", start);
     const rest = text.slice(start, lineEnd);
-    const named = /figure:(f\d+)/.exec(rest)?.[1] ?? null;
+    const named = NAMED.exec(rest)?.[1] ?? null;
     // The words: up to the "]" that closes the "[" of "![", past brackets in pairs, escapes and code spans.
     let depth = 1;
     let close = -1;
@@ -209,7 +229,7 @@ export function readFigures(text: string): { marks: FigureMark[]; slips: FigureS
       continue;
     }
     const after = text.slice(close + 1, lineEnd);
-    const exact = /^\(figure:(f\d+)\)/.exec(after);
+    const exact = EXACT_ADDRESS.exec(after);
     if (exact !== null) {
       const end = close + 1 + exact[0].length;
       const shows = text.slice(start + 2, close).replace(/\\([!-/:-@[-`{-~])/g, "$1").trim();
@@ -219,7 +239,7 @@ export function readFigures(text: string): { marks: FigureMark[]; slips: FigureS
     }
     const address = /^\(\s*<?\s*figure:([^\s)>]*)[^)]*\)/.exec(after);
     if (address !== null) {
-      const id = /^f\d+$/.test(address[1] as string) ? (address[1] as string) : null;
+      const id = FIGURE_NAME.test(address[1] as string) ? (address[1] as string) : null;
       slip(start, close + 1 + address[0].length, id, id === null
         ? `its address "figure:${address[1]}" has no id such as f1; write (figure:f1)`
         : `it must end in exactly (figure:${id}), with no spaces, angle brackets or title inside the round brackets`);
@@ -231,12 +251,19 @@ export function readFigures(text: string): { marks: FigureMark[]; slips: FigureS
   // An address with no words before it on its line: words broken over two lines, or a line with no "![".
   for (const m of text.matchAll(/\(\s*<?\s*figure:/g)) {
     if (inCode(m.index) || taken.some(([a, b]) => m.index >= a && m.index < b)) continue;
-    const id = /^\(\s*<?\s*figure:(f\d+)/.exec(text.slice(m.index))?.[1] ?? null;
+    const id = LOOSE_ADDRESS.exec(text.slice(m.index))?.[1] ?? null;
     slip(m.index, m.index + m[0].length, id, `it has no ![words] before its address on the same line; write the figure's line as ![what the figure shows](figure:${id ?? "f1"}), all on one line`);
   }
   marks.sort((a, b) => a.at - b.at);
   slips.sort((a, b) => a.at - b.at);
   return { marks, slips };
+}
+
+/** A figure's line with these words, as a writer copies it: a square bracket without its partner gets the backslash it needs. */
+export function figureLine(shows: string, name: string): string {
+  const line = (words: string): string => `![${words}](figure:${name})`;
+  const { marks, slips } = readFigures(line(shows));
+  return slips.length === 0 && marks[0]?.shows === shows ? line(shows) : line(shows.replace(/[\\[\]`]/g, "\\$&"));
 }
 
 /** The marks in a note's text, in its order, those inside code too (the checks refuse those; no page draws them). */

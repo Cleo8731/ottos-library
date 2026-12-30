@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { NO_FIGURES, askProblems, figuresSection, marksIn, type FigureChoices } from "../src/core/figures/asks.ts";
 import type { KeptText } from "../src/core/figures/kept.ts";
 import { NoteStore, modelWriter } from "../src/core/notes/store.ts";
-import { itemFigures, lessonFigures, questionFigures, type FigureAsk, type FiguresFile } from "../src/shared/figures.ts";
+import { figureLine, itemFigures, lessonFigures, questionFigures, type FigureAsk, type FiguresFile } from "../src/shared/figures.ts";
 import type { NoteDraft } from "../src/shared/notes.ts";
 import { citeSlot } from "../src/renderer/learn/lesson-markdown-plugins.ts";
 import { SVG, TIKZ, model, picture, rig } from "./helpers/figures-rig.ts";
@@ -46,17 +46,21 @@ test("a writer's figure is a line of its own with one request, in a place where 
 });
 
 test("with no drawing tools a writer may ask for no new figure, and may still show a note's drawn figure unchanged", () => {
-  const offers = [{ note: "cd-01", figure: "f2", shows: "The three halvings of eight items", notice: "Each row is half of the row above." }];
-  const same = ask("f1", { notice: "", sameAs: { note: "cd-01", figure: "f2" } });
+  const offers = [{ name: "cd-01.f2", shows: "The three halvings of eight items", notice: "Each row is half of the row above.", tikz: "\\node {8};" }];
+  const same = TEXT.replace(MARK1, "![The three halvings of eight items](figure:cd-01.f2)");
   assert.match(askProblems([ask("f1")], [TEXT], [], NO_FIGURES).join("\n"), /No new figure can be drawn now.*Take the figure f1 out/);
-  assert.deepEqual(askProblems([same], [TEXT], [], { canDraw: false, offers }), []);
-  assert.match(askProblems([ask("f1", { sameAs: { note: "cd-01", figure: "f9" } })], [TEXT], [], { canDraw: true, offers }).join("\n"), /f9 of the note cd-01 in sameAs, which is not in the request's list/);
+  assert.deepEqual(askProblems(undefined, [same], [], { canDraw: false, offers }), [], "its line alone asks for it");
+  assert.match(askProblems(undefined, [same.replace("f2", "f9")], [], { canDraw: true, offers }).join("\n"), /shows figure:cd-01\.f9, which is not in the request's list/);
+  // A new figure of the text's own beside it is numbered f1 and can never be taken for the note's.
+  assert.deepEqual(askProblems([ask("f1")], [`${same}\n\n${MARK1}`], [], { canDraw: true, offers }), []);
 
   assert.match(figuresSection(CAN, "lesson"), /^## Figures\nA new figure can be drawn for this lesson\.$/);
   assert.match(figuresSection(NO_FIGURES, "question", "FIGURES"), /^FIGURES\nNo figure can be drawn now\. Write this question without one\.$/);
   const offered = figuresSection({ canDraw: false, offers }, "item");
   assert.match(offered, /No new figure can be drawn now\. Ask for none; you may show a drawn figure from the list below unchanged\./);
-  assert.match(offered, /- note cd-01, figure f2: The three halvings of eight items\. The learner should notice: Each row is half of the row above\./);
+  assert.ok(offered.includes("\n![The three halvings of eight items](figure:cd-01.f2)\nThe learner should notice: Each row is half of the row above.\nIt is drawn from this:\n```tikz\n\\node {8};\n```"), offered);
+  assert.equal(figureLine("The array [2, 3] halved", "cd-01.f2"), "![The array [2, 3] halved](figure:cd-01.f2)");
+  assert.equal(figureLine("The range [0, 3)", "cd-01.f2"), "![The range \\[0, 3)](figure:cd-01.f2)", "a lone bracket is written so that the page draws the line");
 });
 
 // ---- The service
@@ -173,15 +177,15 @@ test("a note's drawn figure is shown unchanged with no drawing call", async () =
     const r = rig(s, notes, m);
     assert.deepEqual(r.figures.offers(["cd-01", "cd-02"]), [], "a figure that is not drawn yet is not offered");
     await notes.saveFigure("cd-01", "f1", { tikz: TIKZ, by: "claude-opus-5-5", effort: "high", at: "2026-12-13T10:00:00.000Z" }, SVG);
-    assert.deepEqual(r.figures.offers(["cd-01", "cd-02"]), [{ note: "cd-01", figure: "f1", shows: "The sorted list with its middle item marked", notice: "The kept half." }]);
+    assert.deepEqual(r.figures.offers(["cd-01", "cd-02"]), [{ name: "cd-01.f1", shows: "The sorted list with its middle item marked", notice: "The kept half.", tikz: TIKZ }]);
 
-    const same = r.figures.resolve([ask("f3", { notice: "", sameAs: { note: "cd-01", figure: "f1" } })], [{ id: "f3", shows: "The list from the note" }]);
-    assert.deepEqual(same, [{ figure: { id: "f3", shows: "The list from the note", notice: "The kept half.", claims: [], details: "8 items", drawn: { tikz: TIKZ, by: "claude-opus-5-5", effort: "high", at: "2026-12-13T10:00:00.000Z" } }, svg: SVG }]);
-    const text: KeptText = { subject: "cd", title: "Binary search", about: "This text is a Review question.", text: "![The list from the note](figure:f3)\n\nWhich half is kept?" };
+    const same = r.figures.resolve([], [{ id: "cd-01.f1", shows: "Other words" }]);
+    assert.deepEqual(same, [{ figure: { id: "cd-01.f1", shows: "The sorted list with its middle item marked", notice: "The kept half.", claims: [], details: "8 items", drawn: { tikz: TIKZ, by: "claude-opus-5-5", effort: "high", at: "2026-12-13T10:00:00.000Z" } }, svg: SVG }]);
+    const text: KeptText = { subject: "cd", title: "Binary search", about: "This text is a Review question.", text: "![The sorted list with its middle item marked](figure:cd-01.f1)\n\nWhich half is kept?" };
     assert.deepEqual(await r.figures.drawNow(text, same), same);
     r.figures.keep(questionFigures(9), text, same);
     await r.figures.idle();
-    assert.deepEqual(r.figures.figuresOf("question:9").map((f) => [f.id, f.state, f.svg]), [["f3", "drawn", SVG]]);
+    assert.deepEqual(r.figures.figuresOf("question:9").map((f) => [f.id, f.state, f.svg]), [["cd-01.f1", "drawn", SVG]]);
     assert.equal(m.query.seen.length, 0, "nothing was drawn");
   } finally {
     s.dispose();

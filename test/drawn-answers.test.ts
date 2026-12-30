@@ -135,7 +135,7 @@ test("the writer may ask for a drawing: over a figure only the statement marks, 
   const sketch = (over: Answer = {}) =>
     out({
       statement: "Sketch $y = (x - 1)^2 - 2$ on these axes.\n\n![axes from -3 to 3](figure:f1)",
-      figures: [{ id: "f1", notice: "The grid lines at every whole number.", details: "Axes from -3 to 3 on both.", hidden: "", sameAs: null }],
+      figures: [{ id: "f1", notice: "The grid lines at every whole number.", details: "Axes from -3 to 3 on both.", hidden: "" }],
       answerKey: ["a parabola opening upward", "its vertex at (1, -2)"],
       answerKind: { kind: "drawing", several: false, form: null },
       answerEditor: OVER,

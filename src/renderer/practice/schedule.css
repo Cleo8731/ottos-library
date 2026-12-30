@@ -196,7 +196,7 @@
 }
 
 .sched-arrow:hover {
-  background: var(--sunk);
+  background: var(--hover);
   color: var(--ink);
 }
 
@@ -550,7 +550,7 @@
 }
 
 .primary.schedule-go:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--sched) 86%, black);
+  background: color-mix(in srgb, var(--sched), var(--fill-shift));
 }
 
 /* ---- The next row, lifted to the top of its list ---- */
@@ -943,7 +943,7 @@
 }
 
 .skill-open:hover {
-  background: var(--blue-wash);
+  background: var(--hover-button);
   color: var(--ink);
 }
 

@@ -31,6 +31,7 @@
 
 .theme-choice:hover {
   border-color: var(--blue-edge);
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
 }
 
 .theme-choice:has(input:focus-visible) {

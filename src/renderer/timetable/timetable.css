@@ -260,7 +260,7 @@
 
 .tt-line .work-button:is(:hover, :focus-visible):not(:disabled) {
   border-color: var(--hair-strong);
-  background: var(--well);
+  background: linear-gradient(var(--hover-lift), var(--hover-lift)), var(--well);
   color: var(--ink);
 }
 

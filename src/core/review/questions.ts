@@ -21,6 +21,7 @@ import { CHECKED_FIELD_HELP, openCodeTool, withCodeRules, type CodeRuns } from "
 import { REVIEW_QUESTION_MAX_WORDS, REVIEW_QUESTION_TARGET_WORDS, REVIEW_WRITER_BRIEF, reviewWriterPrompt } from "./writer-brief.ts";
 import { wordCount } from "./timing.ts";
 import { withoutFigures } from "../../shared/figures.ts";
+import { alsoUsesField, alsoUsesProblems } from "../teach/course-ideas.ts";
 import { NO_FIGURES, askProblems, figureAsksSchema, marksIn, textsIn, type FigureChoices } from "../figures/asks.ts";
 import type { TextFigures } from "../figures/figures.ts";
 import type { KeptText, NewKeptFigure } from "../figures/kept.ts";
@@ -112,6 +113,7 @@ function questionSchema(withChecked: boolean) {
     explanation: text.describe('The answer and why, readable without the options. The app shows it after "I don\'t know".'),
     answer: z.discriminatedUnion("format", [pickAnswer, selectAllAnswer, orderAnswer, matchAnswer]),
     figures: figureAsksSchema,
+    alsoUses: alsoUsesField("the question"),
   });
 }
 
@@ -132,11 +134,12 @@ const READS_AS_IDK = /^(idontknow|dontknow|idk|iamnotsure|imnotsure|notsure|noid
  * Every problem is listed so the one rewrite can fix them all. The schema has already said what
  * a schema can: the fields, the kind label, and that each feedback is there.
  */
-export function checkReviewQuestion(out: WrittenQuestion, ctx: Pick<LessonContext, "notes">, codeRuns?: CodeRuns, figures: FigureChoices = NO_FIGURES): string[] {
+export function checkReviewQuestion(out: WrittenQuestion, ctx: Pick<LessonContext, "notes" | "ideas">, codeRuns?: CodeRuns, figures: FigureChoices = NO_FIGURES): string[] {
   const problems: string[] = [];
   // A figure's line stands in the stem only.
   problems.push(...askProblems(out.figures, [out.stem], [{ where: "the explanation, an option or a feedback", text: [out.explanation, ...textsIn(out.answer)].join("\n") }], figures));
   problems.push(...sourceChecker(ctx, codeRuns).checkSource(out.source, "source", false));
+  problems.push(...alsoUsesProblems(out.alsoUses, ctx.ideas, "the question"));
 
   const a: Answer = out.answer;
   const texts = (items: readonly string[], what: string): void => {
@@ -196,7 +199,7 @@ export function checkReviewQuestion(out: WrittenQuestion, ctx: Pick<LessonContex
 }
 
 /** The shape the call layer hands the writer: the schema, and the checks above for this concept's notes. With `codeRuns` (a call that has the code tool) the key's working may say "checked", held against those runs. */
-export function reviewQuestionShape(ctx: Pick<LessonContext, "notes">, onRefused?: (problems: string[]) => void, codeRuns?: CodeRuns, figures: FigureChoices = NO_FIGURES) {
+export function reviewQuestionShape(ctx: Pick<LessonContext, "notes" | "ideas">, onRefused?: (problems: string[]) => void, codeRuns?: CodeRuns, figures: FigureChoices = NO_FIGURES) {
   return defineShape({
     name: "write_review_question",
     description: "Give the finished Review question on this concept. Call it once, when the question is complete.",
@@ -309,7 +312,7 @@ export type WriteQuestionResult =
 export function lessonContextOf(input: ReviewWriterInput, sources: SourceAccess): LessonContext {
   const notes = new Map<string, NoteContext>();
   for (const n of [input.concept, ...input.prerequisites, ...input.linkedFull]) notes.set(n.id, n);
-  return { concept: input.concept, notes, ...sources };
+  return { concept: input.concept, notes, ...sources, ...(input.ideas === undefined ? {} : { ideas: input.ideas }) };
 }
 
 /**

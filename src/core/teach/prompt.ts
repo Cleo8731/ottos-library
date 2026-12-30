@@ -2,6 +2,7 @@
 // are in skill.ts). Code builds this, so the Teacher sees only what M33.2 allows: each
 // note with its unusable claims taken out.
 import { teacherText, usableClaimIds } from "../../shared/claims.ts";
+import { knownIdeasSection } from "./course-ideas.ts";
 import { learnerLines, type LessonLearner } from "./learner-context.ts";
 import type { EarlierLesson, LessonContext, LessonLens, NoteContext } from "./lesson-shape.ts";
 import type { Depth } from "../../shared/courses.ts";
@@ -88,6 +89,7 @@ export function lessonPrompt(ctx: LessonContext, learner: LessonLearner): string
   if (missing.length > 0) parts.push("", `Prerequisites with no note you can use yet: ${missing.join(", ")}. Do not rely on them.`);
   if (ctx.lens !== undefined) parts.push("", ...lensSection(ctx.lens));
   if (ctx.earlier !== undefined) parts.push("", ...earlierSection(ctx.earlier, ctx.lens));
+  parts.push(...knownIdeasSection(ctx.ideas));
   parts.push(
     "",
     "ABOUT THE USER",

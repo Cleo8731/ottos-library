@@ -149,6 +149,18 @@ interface FormProps<F extends Question["body"]["format"]> {
   name: string | undefined;
 }
 
+/**
+ * What the app says about one choice, once there is something to say: its feedback, its why or a hint. It is a part of its own under
+ * the choice, never inside the choice's words, so what was asked reads apart from what is explained (design rules, section 2).
+ */
+function ChoiceWhy({ text }: { text: string }): ReactElement {
+  return (
+    <span className="choice-why">
+      <LessonMarkdown text={text} inline />
+    </span>
+  );
+}
+
 /** No option chosen yet, as one value, so a form with nothing chosen reads the same set each time it is drawn. */
 const NONE_CHOSEN: ReadonlySet<string> = new Set();
 
@@ -194,15 +206,11 @@ function PickForm({ question, body, tries, seen, several, open, onTry, name }: F
             <input type="radio" name={`pick-${question.id}`} checked={o.id === chosen} disabled={!usable} aria-keyshortcuts={usable && i < MOST_NUMBERED ? shortcutOf(String(i + 1)) : undefined} onChange={() => setPicked(o.id)} />
             <span className="choice-text">
               <LessonMarkdown text={o.text} inline />
-              {beside !== undefined && (
-                <span className="choice-hint">
-                  <LessonMarkdown text={beside} inline />
-                </span>
-              )}
             </span>
             {state === "key" && <span className="choice-flag">The answer</span>}
             {state === "wrong" && <span className="choice-flag">{several ? "Not this one" : "Your choice"}</span>}
             {usable && i < MOST_NUMBERED && <KeyChip keys={String(i + 1)} />}
+            {beside !== undefined && <ChoiceWhy text={beside} />}
           </label>
         );
       })}
@@ -268,15 +276,12 @@ function SelectForm({ question, body, tries, seen, open, onTry, name }: FormProp
             <input type="checkbox" checked={ticks.has(item.id)} disabled={!usable} aria-keyshortcuts={usable && i < MOST_NUMBERED ? shortcutOf(String(i + 1)) : undefined} onChange={() => toggle(item.id)} />
             <span className="choice-text">
               <LessonMarkdown text={item.text} inline />
-              {(!open || out) && (
-                <span className="choice-hint">
-                  <LessonMarkdown text={item.why} inline />
-                </span>
-              )}
             </span>
             {state === "key" && <span className="choice-flag">{missed ? "Missed" : "Belongs"}</span>}
-            {state === "wrong" && <span className="choice-flag">Does not belong</span>}
+            {/* Rightly left alone, it says so too, in the quiet ink: every item's flag then answers the question asked of it. */}
+            {(state === "wrong" || (!open && state === "")) && <span className="choice-flag">Does not belong</span>}
             {usable && i < MOST_NUMBERED && <KeyChip keys={String(i + 1)} />}
+            {(!open || out) && <ChoiceWhy text={item.why} />}
           </label>
         );
       })}

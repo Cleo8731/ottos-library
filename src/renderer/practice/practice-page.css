@@ -51,6 +51,11 @@
   color: var(--blue);
 }
 
+/* Its green words change with the fill, so they stay easy to read on it. */
+.practice-filter-button:hover {
+  color: var(--blue-press);
+}
+
 /* While only some subjects are shown, the button carries a dot, so a narrowed page is never forgotten. */
 .practice-filter-dot {
   width: 6px;
@@ -116,7 +121,7 @@
 }
 
 button.practice-filter-open:hover {
-  background: var(--blue-wash);
+  background: var(--hover-button);
   color: var(--ink);
 }
 
@@ -311,10 +316,11 @@ button.practice-filter-open:hover {
 
 .practice-row-line:has(.practice-row-open:is(:hover, :focus-visible):not(:disabled)) {
   border-color: var(--blue-edge);
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
 }
 
 .practice-row-line:has(.practice-row-open:active:not(:disabled)) {
-  background: var(--hover);
+  background-color: var(--hover);
 }
 
 /* The whole row is one button: its title and the bar and time at the right, the subject under it, and a chevron at the far right. A row that cannot start is the same shape without being a button. */
@@ -451,7 +457,7 @@ button.practice-filter-open:hover {
 
 .card-act:hover {
   border-color: var(--blue-edge);
-  background: var(--blue-wash);
+  background: var(--hover-button);
 }
 
 .card-act:active {

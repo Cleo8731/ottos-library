@@ -388,6 +388,71 @@ test("a note's summary is its first paragraph and its traps line, with no anchor
   assert.equal(noteSummary(note("x-01", "T", "Only a paragraph.", { claims: [] })).traps, null);
 });
 
+// ---- What the user has learned ---------------------------------------------------------------
+
+test("the writer is told which of the course's ideas are learned and which are not, reads the lesson the user read, and is told when there was none", async () => {
+  const f = await fixture();
+  try {
+    const gather = (): ReviewWriterInput => {
+      const input = gatherWriterInput({ db: f.study.db, studyDir: f.study.dir, notes: f.store }, "cd-05");
+      assert.ok(input !== null);
+      return input;
+    };
+    // Marked as studied before: no lesson, and nothing shows that the user ever read the note.
+    f.study.db.prepare("INSERT INTO concept_starts (note_id, started_at, study_day, how) VALUES ('cd-05', ?, '2026-11-25', 'studied')").run(NOW.toISOString());
+    const none = gather();
+    assert.deepEqual(none.ideas, { about: ["cd-05"], learned: [{ id: "cd-01", title: "Array" }], unlearned: [{ id: "cd-07", title: "Bit tricks" }] }, "what the note builds on counts as learned, also when the course does not list it");
+    const noLesson = reviewWriterPrompt(none);
+    assert.match(noLesson, /THE USER HAD NO LESSON ON THIS CONCEPT\n[^\n]*may never have read this/);
+    assert.match(noLesson, /HAS LEARNED[^\n]*\n- cd-01: Array\n/);
+    assert.match(noLesson, /HAS NOT LEARNED YET[^\n]*\n- cd-07: Bit tricks/);
+    assert.match(reviewWriterPrompt({ ...none, knownFrom: "studied" }), /marked it as studied before/);
+
+    // A finished lesson is given as the user read it: the note may have been written again since.
+    f.study.db
+      .prepare("INSERT INTO lessons (note_id, note_hash, written_at, study_day, author, lesson, state, answers, finished_study_day) VALUES ('cd-05', 'h', ?, '2026-11-25', '{}', ?, 'finished', '{}', '2026-11-25')")
+      .run(NOW.toISOString(), JSON.stringify(SAVED_LESSON));
+    f.study.db.prepare("INSERT INTO concept_starts (note_id, started_at, study_day, how) VALUES ('cd-07', ?, '2026-11-25', 'lesson')").run(NOW.toISOString());
+    const taught = gather();
+    assert.deepEqual(taught.ideas?.unlearned, [], "an idea counts as learned once it is started");
+    const text = taught.justTaught?.text ?? "";
+    assert.ok(text.length > 100);
+    const withLesson = reviewWriterPrompt(taught);
+    assert.ok(withLesson.includes(text), "the whole lesson is in the request");
+    assert.doesNotMatch(withLesson, /THE USER HAD NO LESSON/);
+  } finally {
+    f.study.dispose();
+  }
+});
+
+test("a question that needs an idea the user has not learned is sent back; so is one that does not say what it needs", () => {
+  const ideas = { about: ["cd-05"], learned: [{ id: "cd-01", title: "Array" }], unlearned: [{ id: "cd-07", title: "Bit tricks" }] };
+  const ctx = { ...ctxOf(), ideas };
+  const problems = (alsoUses: string[] | undefined): string[] => checkReviewQuestion(goodQuestion({ alsoUses }), ctx);
+  assert.deepEqual(problems([]), []);
+  assert.deepEqual(problems(["cd-01", "cd-05"]), [], "a learned idea, and the concept itself, are the user's to use");
+  assert.match(problems(["cd-07"]).join(), /needs "Bit tricks" \(cd-07\), which the user has not learned yet/);
+  assert.match(problems(undefined).join(), /name, by id, the course's other ideas/);
+  assert.match(problems(["Bit tricks"]).join(), /not one of the course's other ideas/);
+  assert.deepEqual(checkReviewQuestion(goodQuestion(), ctxOf()), [], "a note no course holds has no lists, and nothing is asked");
+});
+
+test("a question that names an unlearned idea is written once more in the same call", async () => {
+  const f = await fixture();
+  try {
+    const input = gatherWriterInput({ db: f.study.db, studyDir: f.study.dir, notes: f.store }, "cd-05");
+    assert.ok(input !== null);
+    const query = scripted([goodQuestion({ alsoUses: ["cd-07"] }), goodQuestion({ alsoUses: ["cd-01"] })]);
+    const result = await writeReviewQuestion({ db: f.study.db, query }, input);
+    assert.equal(result.ok, true);
+    assert.equal(result.refusals.length, 1);
+    assert.match(result.refusals[0]?.join() ?? "", /has not learned yet/);
+    assert.equal(query.seen.length, 1, "no extra call");
+  } finally {
+    f.study.dispose();
+  }
+});
+
 // ---- The checks -------------------------------------------------------------------------------
 
 const ctxOf = (input = plainInput()) => lessonContextOf(input, { readSource: () => null });
@@ -672,7 +737,7 @@ test("a test run copies the study folder, works only on the copy, saves one file
     const before = snapshot(f.study.dir);
     // Both models: Claude answers with a refused question and then a good one; Codex answers well.
     const query = scripted([goodQuestion({ source: note05("c3") }), goodQuestion(), goodQuestion()]);
-    const codex = fakeCodex(async () => codexAnswers(goodQuestion()));
+    const codex = fakeCodex(async () => codexAnswers(goodQuestion({ alsoUses: [] })));
     const input = parseRunFile({
       models: [
         { id: "claude-sonnet-5-5", effort: "high" },

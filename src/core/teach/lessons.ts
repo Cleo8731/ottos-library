@@ -39,6 +39,7 @@ import { deepestLens, isDeeper, lensesOf, type Lens } from "../librarian/lenses.
 import { notePlaces, placesIn, type NotePlace } from "../librarian/sections.ts";
 import { unfinishedSplitIds } from "../librarian/state.ts";
 import type { Depth } from "../../shared/courses.ts";
+import { knownIdeas } from "./course-ideas.ts";
 import { buildLesson, lessonShape, type EarlierLesson, type LessonContext, type LessonLens, type NoteContext } from "./lesson-shape.ts";
 import { lessonPlans, planRanks, teachingOrder } from "./order.ts";
 import { lessonPrompt } from "./prompt.ts";
@@ -577,6 +578,7 @@ export class LessonService {
     const facts = sourceFactsFor(studyDir, cited.values());
     const lens = this.lensFor(noteId);
     const earlier = lens === undefined ? undefined : this.earlierFor(noteId, lens.depth);
+    const ideas = knownIdeas(this.deps.db, notes, [noteId]);
     return {
       concept,
       notes: cited,
@@ -584,6 +586,7 @@ export class LessonService {
       ...facts,
       ...(lens === undefined ? {} : { lens }),
       ...(earlier === undefined ? {} : { earlier }),
+      ...(ideas === undefined ? {} : { ideas }),
     };
   }
 

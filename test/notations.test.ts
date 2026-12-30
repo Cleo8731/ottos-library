@@ -85,7 +85,7 @@ const ctx = (): ItemCheckContext => ({
 const position = (over: Answer = {}): Answer => ({
   basis: "writer_answer",
   statement: "White to move mates in one. Draw the position after White's move.\n\n![the position](figure:f1)",
-  figures: [{ id: "f1", notice: "The kings face each other.", details: "White: Ke6, Ra1. Black: Ke8.", hidden: "", sameAs: null }],
+  figures: [{ id: "f1", notice: "The kings face each other.", details: "White: Ke6, Ra1. Black: Ke8.", hidden: "" }],
   answerKey: ["the white rook on a8", "the kings on e6 and e8"],
   answerKind: { kind: "drawing", several: false, form: null },
   answerEditor: { kind: "drawing", on: null, notation: "fen" },

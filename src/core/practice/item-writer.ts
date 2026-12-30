@@ -52,7 +52,7 @@ import { itemFigures } from "../../shared/figures.ts";
 import { FIGURE_HOW, NO_FIGURES, askProblems, figureAsksSchema, figuresSection, marksIn, textsIn, type FigureChoices } from "../figures/asks.ts";
 import type { TextFigures } from "../figures/figures.ts";
 import type { KeptText } from "../figures/kept.ts";
-import { figureMarks } from "../../shared/figures.ts";
+import { FIGURE_NAME, figureMarks } from "../../shared/figures.ts";
 
 // ---- What the writer hands back ---------------------------------------------------------------------
 
@@ -75,7 +75,7 @@ const answerEditorSchema = z
         kind: z.literal("drawing"),
         on: z
           .string()
-          .regex(/^f\d+$/)
+          .regex(FIGURE_NAME)
           .nullable()
           .describe("When the answer is drawn over one of the problem's figures (marked up, completed, labelled): that figure's id, as its mark in the statement writes it, such as f1. Otherwise null: a blank page."),
         notation: z
@@ -749,8 +749,8 @@ export interface PracticeWriterInput {
   assessment: PastAssessment | null;
   /** What a capstone's judge found weak in this skill and no item has answered yet (PD-39); empty for an item stored before slice 2. */
   weak: WeakForWriter[];
-  /** The skill's finished lesson: its win and what it explained and showed how to do. Absent when there is none, and in an item stored before the field. */
-  lesson?: { win?: string; taught: string } | null;
+  /** The skill's finished lesson: its win, what it explained and showed how to do, and its text. Absent when there is none, and in an item stored before the field. */
+  lesson?: { win?: string; taught: string; text?: string } | null;
   /** For a mixed problem the app writes: the other skills it may draw on, those the learner has started. Absent for any other item. */
   availableSkills?: { key: string; title: string }[];
   /**
@@ -798,7 +798,7 @@ Do this as you write. The learner gets the finished problem and the worked refer
 1. Draft what the learner will see: the givens, what to find or do, and what to hand in. For a problem served as itself, start from its own words and material.
 2. Find the answer from that statement as the learner will read it. Set aside the answer you had in mind, the planner's insight and any earlier solution. Ask what in the givens suggests a way in, and follow it through.
 3. As you work, account for each fact, value and convention you use. Is it given, does it follow, can the learner know it from what they were taught, or did you assume it? If a reasonable other reading would change the answer or the work, settle it in the statement. Check that all the givens can be true together.
-4. Check that the learner can find the answer with the skills open to them on this rung: what the lesson showed, the notes it builds on and, for a mixed problem, the skills listed for it. Go through your solution and name in alsoUses each of the course's other ideas it uses, from the lists the request gives. If your draft needs a method the learner was not taught, one of the ideas not learned yet (even where the planner's words ask for it), or a fact about its setting that the problem does not state, change the draft and keep the intended insight and difficulty.
+4. Check that the learner can find the answer with the skills open to them on this rung: what the lesson showed, the notes it builds on and, for a mixed problem, the skills listed for it. Go through your solution and name in alsoUses each of the course's other ideas it uses, from the lists the request gives. If your draft needs a method the learner was not taught, one of the ideas not learned yet (even where the planner's words ask for it, and even if only to read a notation), or a fact about its setting that the problem does not state, change the draft and keep the intended insight and difficulty.
 5. Work out the key for the settled problem, on the basis below. Then try a check that could show your answer is wrong. For a value, put it back into the original conditions. For a conclusion, try to make the strongest rival fit. For a set of answers, check that each one belongs and that none is missing.
 6. Read the finished statement beside the reference and the key. Trace every value and condition the working uses back to what the learner gets. Check that the result asked for, its form, the reference's conclusion and the key agree. If anything changed, redo the work it touches, including the run or the tests.
 
@@ -970,8 +970,11 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
   for (const n of input.prerequisites) parts.push("", noteSection(asContext(n), "A NOTE IT BUILDS ON"));
   if (input.lesson != null) {
     parts.push("", "WHAT THE SKILL'S LESSON SHOWED (what the learner was taught; never a source of facts)");
-    if (input.lesson.win !== undefined) parts.push(`Its win: ${input.lesson.win}`);
-    parts.push(`How it taught the skill: ${input.lesson.taught}`);
+    if (input.lesson.text !== undefined) parts.push("The lesson as the learner read it, without its pictures and its answers:", "", input.lesson.text);
+    else {
+      if (input.lesson.win !== undefined) parts.push(`Its win: ${input.lesson.win}`);
+      parts.push(`How it taught the skill: ${input.lesson.taught}`);
+    }
   }
   if (input.availableSkills !== undefined) {
     parts.push("", "THE OTHER SKILLS THIS MIXED PROBLEM MAY USE (the learner has started these)");
@@ -980,7 +983,7 @@ export function practiceWriterPrompt(input: PracticeWriterInput, figures: Figure
   if (input.courseIdeas !== undefined) {
     const list = (ideas: readonly { key: string; title: string }[]): string => (ideas.length === 0 ? "(None.)" : ideas.map((i) => `- ${i.key}: ${i.title}`).join("\n"));
     parts.push("", "THE COURSE'S OTHER IDEAS THE LEARNER HAS (learned, or this skill builds on them; name in alsoUses each one finding the answer needs)", list(input.courseIdeas.open));
-    parts.push("", "THE COURSE'S IDEAS THE LEARNER HAS NOT LEARNED YET (finding the answer never needs one of these)", list(input.courseIdeas.unlearned));
+    parts.push("", "THE COURSE'S IDEAS THE LEARNER HAS NOT LEARNED YET (neither reading the problem nor finding the answer needs one of these, its terms and its notation included, even where a note above uses it)", list(input.courseIdeas.unlearned));
   }
 
   if (input.recent.length > 0) {
@@ -1153,7 +1156,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
   const bankRow = bankProblemOf(plan.spec, bank);
   let concept: WriterNote | null = null;
   let prerequisites: WriterNote[] = [];
-  let lesson: { win?: string; taught: string } | null = null;
+  let lesson: { win?: string; taught: string; text?: string } | null = null;
   const needs: WriterNote[] = [];
   const requiredSkills: string[] = [];
   if (entry.kind === "skill") {
@@ -1162,7 +1165,7 @@ export function gatherItemInput(deps: WriteItemDeps, entry: EntryRow, plan: Item
     concept = gathered.concept;
     prerequisites = gathered.prerequisites;
     const taught = gathered.justTaught;
-    if (taught !== undefined) lesson = { ...(taught.win === undefined ? {} : { win: taught.win }), taught: taught.taught };
+    if (taught !== undefined) lesson = { ...(taught.win === undefined ? {} : { win: taught.win }), taught: taught.taught, ...(taught.text === undefined ? {} : { text: taught.text }) };
   } else {
     for (const key of entry.needs) {
       const skill = entryByKey(db, subject, key);

@@ -60,11 +60,28 @@ export interface PastQuestion {
   given: string | null;
 }
 
-/** The concept's latest finished lesson: its win and how it was taught, and (before the first Review question only) its practice questions with the user's answers. */
+/** A course's idea as a writer's request lists it: its note's id, the one name it has in every course, and its title. */
+export interface CourseIdea {
+  id: string;
+  title: string;
+}
+
+/** The other ideas of some notes' courses, by whether the user has them (core/teach/course-ideas.ts). */
+export interface KnownIdeas {
+  /** The notes the text is about; they are in neither list. */
+  about: string[];
+  /** Learned, by a lesson or before the course, or built on by the notes the text is about. */
+  learned: CourseIdea[];
+  unlearned: CourseIdea[];
+}
+
+/** The concept's latest finished lesson: its win, how it was taught and its text, and (before the first Review question only) its practice questions with the user's answers. */
 export interface JustTaught {
   /** What the lesson said the user would be able to do. Absent in a made-up record of a test run. */
   win?: string;
   taught: string;
+  /** The lesson as the user read it, without its figures and answers. Absent in a made-up record of a test run. */
+  text?: string;
   practice: PastQuestion[];
 }
 
@@ -113,8 +130,12 @@ export interface ReviewWriterInput {
   linkedShells: LinkedShell[];
   /** The user's last answered Review questions on the concept, latest first. */
   history: PastQuestion[];
-  /** The concept's latest finished lesson: its win and "taught" line always, its practice only while there is no Review history. */
+  /** The concept's latest finished lesson: its win, "taught" line and text always, its practice only while there is no Review history. */
   justTaught?: JustTaught;
+  /** How the user came to know a concept they finished no lesson on; absent with a finished lesson, and when the app has no record of it. */
+  knownFrom?: "studied" | "class" | "split" | "work";
+  /** The other ideas of the concept's courses, learned and not learned yet; absent when no course holds it. */
+  ideas?: KnownIdeas;
   /** The concept's latest probing assessment, when one exists. */
   assessment?: PastAssessment;
   /** Set when the user reported the key of the concept's last question as wrong and this question replaces it. */

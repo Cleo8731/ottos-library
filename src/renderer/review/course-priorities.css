@@ -84,7 +84,7 @@
 }
 
 .grip:hover:not(:disabled) {
-  background: var(--blue-wash);
+  background: var(--hover-button);
   color: var(--ink);
 }
 

@@ -1,7 +1,8 @@
 // Gathering what the Review question writer is given for one concept (RD-24): the note in full
 // with its claims and depth, its prerequisites and other linked notes in full (or as short
 // summaries when the Saving usage option is on), a linked concept whose note is not written yet
-// from its plan entry, the finished lesson's win and "taught" line, the last questions on the concept
+// from its plan entry, the finished lesson as the user read it, which of the course's other ideas they
+// have learned, the last questions on the concept
 // (or, for a concept just out of its lesson, the lesson's practice questions), the latest probing
 // assessment, and what the user wrote about themselves and the course.
 //
@@ -18,7 +19,10 @@ import { shellView } from "../librarian/shells.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { summariesOfLinkedNotes } from "../options.ts";
 import { readClaims } from "../teach/claims-io.ts";
+import { knownIdeas } from "../teach/course-ideas.ts";
 import { lessonLearner, type LessonLearner } from "../teach/learner-context.ts";
+import { deepestTaught } from "../teach/taught.ts";
+import { lessonAsText } from "./lesson-text.ts";
 import { reviewPlacement } from "./schedule.ts";
 import { describePastQuestion } from "./past.ts";
 import { noteSummary } from "./note-summary.ts";
@@ -69,8 +73,8 @@ export function reviewDepthOf(db: StudyDb, noteId: string): Depth {
 }
 
 /**
- * The concept's latest finished lesson: its win and its "taught" line, given with every Review question so the writer keeps to what
- * the lesson taught (the user, 2026-12-16), and its practice questions with the user's answers, given only before the first Review
+ * The concept's latest finished lesson: its win, its "taught" line and its text, given with every Review question so the writer keeps to
+ * what the lesson taught (the user, 2026-12-16; its text, 2026-12-29, since the note may have been written again after it), and its practice questions with the user's answers, given only before the first Review
  * question (`withPractice`), since the Review history takes their place after that.
  */
 function finishedLesson(db: StudyDb, noteId: string, withPractice: boolean): JustTaught | undefined {
@@ -81,7 +85,7 @@ function finishedLesson(db: StudyDb, noteId: string, withPractice: boolean): Jus
   const lesson = JSON.parse(row.lesson) as Lesson;
   const answers = JSON.parse(row.answers) as Answers;
   const practice = withPractice ? questionsOf(lesson).map((q) => describePastQuestion(q, answers[q.id], row.finished_study_day ?? "")) : [];
-  return { win: lesson.win, taught: lesson.taught, practice };
+  return { win: lesson.win, taught: lesson.taught, text: lessonAsText(lesson), practice };
 }
 
 /** The writer's input for one concept, or null when the concept's note is missing or not ready (no claims file). */
@@ -113,6 +117,8 @@ export function gatherWriterInput(deps: WriterInputDeps, noteId: string, extras:
 
   const history = extras.history ?? [];
   const lesson = finishedLesson(deps.db, noteId, history.length === 0);
+  const known = lesson === undefined ? deepestTaught(deps.db, noteId).get(noteId)?.how : undefined;
+  const ideas = knownIdeas(deps.db, deps.notes, [noteId]);
   const { depth, subjects } = reviewPlacement(deps.db, noteId);
   const learner = (deps.learner ?? ((): LessonLearner => lessonLearner(deps.db, subjects)))();
   const lenses = lensesOf(deps.db, noteId).filter((l) => subjects.includes(l.subject));
@@ -126,6 +132,8 @@ export function gatherWriterInput(deps: WriterInputDeps, noteId: string, extras:
     linkedShells,
     history,
     ...(lesson === undefined ? {} : { justTaught: lesson }),
+    ...(known === undefined || known === "lesson" ? {} : { knownFrom: known }),
+    ...(ideas === undefined ? {} : { ideas }),
     ...(extras.assessment === undefined ? {} : { assessment: extras.assessment }),
     ...(extras.keyMistake === undefined ? {} : { keyMistake: extras.keyMistake }),
     aboutMe: learner.aboutMe,

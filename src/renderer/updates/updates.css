@@ -38,7 +38,7 @@
 
 .update-button:hover {
   border-color: var(--blue-edge);
-  background: var(--blue-wash);
+  background: var(--hover-button);
 }
 
 .update-button:active {

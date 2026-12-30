@@ -56,6 +56,12 @@ async function readPrompt(prompt: string | AsyncIterable<SDKUserMessage>): Promi
   return { text, attachments, names };
 }
 
+/** The jobs whose answer names the course's other ideas it needs (core/teach/course-ideas.ts). */
+const NAMES_IDEAS = new Set(["write_lesson", "write_review_question", "probe_turn", "write_reteach"]);
+
+/** A scripted answer of such a job needs no other idea of the course, unless the script says which (or gives the field as undefined, to leave it out). */
+const withIdeas = (tool: string, input: Record<string, unknown>): Record<string, unknown> => (NAMES_IDEAS.has(tool) && !("alsoUses" in input) ? { ...input, alsoUses: [] } : input);
+
 export function fakeQuery(script: Script): FakeQuery {
   const fake: FakeQuery = Object.assign(
     ({ prompt: request, options }: { prompt: string | AsyncIterable<SDKUserMessage>; options: Options }) => {
@@ -78,7 +84,7 @@ export function fakeQuery(script: Script): FakeQuery {
             prompt,
             attachments,
             options,
-            callTool: (input) => call(toolName, input),
+            callTool: (input) => call(toolName, withIdeas(toolName, input)),
             callAppTool: (name, input) => call(name, input),
           });
           yield* out;

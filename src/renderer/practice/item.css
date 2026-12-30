@@ -317,6 +317,7 @@
 
 .item-final-chip:hover {
   border-color: var(--blue-edge);
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
 }
 
 .item-final-chip > .item-final-name {
@@ -391,7 +392,7 @@
 
 .item-window-choice:hover:not(:disabled) {
   border-color: var(--blue-edge);
-  background: var(--blue-wash);
+  background: linear-gradient(var(--hover-lift), var(--hover-lift)), var(--pop);
 }
 
 .item-window-choice span {
@@ -777,7 +778,7 @@
 }
 
 .item-outcomes label:hover {
-  background: var(--well);
+  background: linear-gradient(var(--hover-lift), var(--hover-lift)), var(--well);
 }
 
 .item-outcomes label.chosen {
@@ -1215,7 +1216,7 @@
 }
 
 .item-ticks label:hover {
-  background: var(--blue-wash);
+  background: var(--hover);
 }
 
 .item-tick-count {
@@ -1418,7 +1419,7 @@
 
 .item-pane-pop:hover {
   border-color: var(--hair-strong);
-  background: var(--well);
+  background: linear-gradient(var(--hover-lift), var(--hover-lift)), var(--well);
   color: var(--ink);
 }
 

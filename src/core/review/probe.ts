@@ -22,7 +22,7 @@ import { studyDayOf } from "../study-day.ts";
 import { cleanText } from "../../shared/locate-quote.ts";
 import { citationKey, type Citation, type ClaimRef, type Response } from "../../shared/lesson.ts";
 import type { ProbeMark, ProbeReply, ProbeTurnView, StoredUnit } from "../../shared/probe.ts";
-import type { LinkedSummary, PastAssessment, PastQuestion } from "../../shared/review.ts";
+import type { KnownIdeas, LinkedSummary, PastAssessment, PastQuestion } from "../../shared/review.ts";
 import { noAnswerWords, runModelCall, type CallDeps, type CallResult } from "../calls/call.ts";
 import { describeOutage, type Outage } from "../calls/outage.ts";
 import { defineShape, prose } from "../calls/output-shape.ts";
@@ -30,6 +30,7 @@ import type { AuthorTag } from "../calls/author.ts";
 import type { NoteStore } from "../notes/store.ts";
 import { learnerLines, lessonLearner, type LessonLearner } from "../teach/learner-context.ts";
 import { citationFor, looksLike, seededRandom, shuffled, sourceChecker, type NoteContext } from "../teach/lesson-shape.ts";
+import { alsoUsesField, alsoUsesProblems, knownIdeas, knownIdeasSection, prerequisiteChain } from "../teach/course-ideas.ts";
 import { noteSection } from "../teach/prompt.ts";
 import { describePastQuestion } from "./past.ts";
 import { reviewQuestionRow } from "./question-store.ts";
@@ -116,9 +117,9 @@ const citationsField = z
 const NEXT_DESCRIPTION =
   "What the user does next: a choice question (the usual one; the user can still answer it in their own words), a written question only where options would give the answer away, \"go_on\" when there is no question, or the assessment when you know the cause.";
 
-export const probeTurnSchema = z.object({ explanation: explanationField, citations: citationsField, next: next.describe(NEXT_DESCRIPTION) });
+export const probeTurnSchema = z.object({ explanation: explanationField, citations: citationsField, next: next.describe(NEXT_DESCRIPTION), alsoUses: alsoUsesField("the turn") });
 /** The turn of a Practice conversation: the same, with the ladder's step in its assessment. */
-export const practiceProbeTurnSchema = z.object({ explanation: explanationField, citations: citationsField, next: practiceNext.describe(NEXT_DESCRIPTION) });
+export const practiceProbeTurnSchema = z.object({ explanation: explanationField, citations: citationsField, next: practiceNext.describe(NEXT_DESCRIPTION), alsoUses: alsoUsesField("the turn") });
 
 export type ProbeTurnOutput = z.infer<typeof probeTurnSchema>;
 type PracticeTurnOutput = z.infer<typeof practiceProbeTurnSchema>;
@@ -158,25 +159,11 @@ export interface ConversationContext {
   /** The concepts a cause may name: the ticked ones, their prerequisites (also theirs), and the concepts linked to a ticked one, each with a ready note. */
   causeIds: Set<string>;
   earlier: Map<string, EarlierWork>;
+  /** The other ideas of the courses that hold the ticked concepts, learned and not learned yet; absent when none holds them. */
+  ideas?: KnownIdeas;
   learner: LessonLearner;
   /** Set for a Practice conversation: what it is about instead of ticked rows (the rows are then the item's concepts, with no Review answers). */
   practice?: PracticeFacts;
-}
-
-/** The note ids of a note's prerequisites and their prerequisites, nearest first. */
-function prerequisiteChain(notes: NoteStore, noteId: string): string[] {
-  const seen: string[] = [];
-  const todo = [noteId];
-  while (todo.length > 0) {
-    const note = notes.read(todo.shift() as string);
-    for (const id of note?.prerequisites ?? []) {
-      if (!seen.includes(id) && id !== noteId) {
-        seen.push(id);
-        todo.push(id);
-      }
-    }
-  }
-  return seen;
 }
 
 /** The rows the user ticked, as the sitting kept them when they pressed Continue; null when the sitting has none. */
@@ -289,13 +276,14 @@ export function loadConversation(deps: ProbeDeps, sessionId: number, more: Itera
       reteaches: earlierReteachUnits(db, id, sessionId).map((u) => ({ day: u.day, taught: u.unit.lesson.taught, text: lessonAsText(u.unit.lesson) })),
     });
   }
-  return { sessionId, rows, notes: given, neighbours, causeIds, earlier, learner: (deps.learner ?? ((): LessonLearner => lessonLearner(db)))(), ...(practice === undefined ? {} : { practice }) };
+  const ideas = knownIdeas(db, notes, rows.map((r) => r.noteId));
+  return { sessionId, rows, notes: given, neighbours, causeIds, earlier, ...(ideas === undefined ? {} : { ideas }), learner: (deps.learner ?? ((): LessonLearner => lessonLearner(db)))(), ...(practice === undefined ? {} : { practice }) };
 }
 
 // ---- The checks ------------------------------------------------------------------------------
 
 /** The problems code finds in the Teacher's turn, one plain sentence each. */
-export function checkTurn(out: ProbeTurnOutput | PracticeTurnOutput, ctx: Pick<ConversationContext, "rows" | "notes" | "causeIds" | "practice">, mode: ProbeMode): string[] {
+export function checkTurn(out: ProbeTurnOutput | PracticeTurnOutput, ctx: Pick<ConversationContext, "rows" | "notes" | "causeIds" | "practice" | "ideas">, mode: ProbeMode): string[] {
   const problems: string[] = [];
   const { refProblem } = sourceChecker({ notes: ctx.notes });
   const numbers = new Set<number>();
@@ -307,6 +295,8 @@ export function checkTurn(out: ProbeTurnOutput | PracticeTurnOutput, ctx: Pick<C
   });
 
   const n = out.next;
+  // The assessment is for the app: the user reads none of it.
+  if (n.type !== "assessment") problems.push(...alsoUsesProblems(out.alsoUses, ctx.ideas, "the turn"));
   if (mode === "assess" && n.type !== "assessment") problems.push('next: the user pressed "Teach me now", so give the assessment now (type "assessment")');
   if (n.type === "go_on" && out.explanation.trim() === "") problems.push('next: a turn with no question must have an explanation ("go_on" follows what you said)');
   if (n.type === "choice") {
@@ -383,6 +373,7 @@ const PROBE_TURN_RULES = `## A turn
   - "go_on": no question; use it when the explanation is all the turn needs (the user presses Go on).
   - "assessment": the end of the conversation (see below).
 - The user's answers are evidence, not grades. Never score them or say "correct" like a marker; respond to what they show. When the user pressed "I don't know", take that as information too.
+- The user can read all of a turn with what they have. Each term and notation in it is one they were taught, or is explained where it stands. An idea the request lists as not learned yet is not theirs to use, even where a note uses it. A question gives only the facts its answer depends on.
 - Being able to check an answer does not show that the user can find it. If finding it mattered and that is still unclear, ask how they would start, with the answer hidden.
 
 `;
@@ -463,6 +454,7 @@ export function probePrompt(ctx: ConversationContext, turns: readonly StoredTurn
     for (const a of e.assessments) parts.push(`An earlier conversation (${a.day}) found: ${a.text}`);
     for (const r of e.reteaches) parts.push(`An earlier re-teach (${r.day}) taught it like this: ${r.taught}`);
   }
+  parts.push(...knownIdeasSection(ctx.ideas));
   parts.push("", "ABOUT THE USER", ...learnerLines(ctx.learner, "user"));
 
   if (turns.length === 0) parts.push("", "THE CONVERSATION SO FAR", "Nothing yet: this is your first turn.");

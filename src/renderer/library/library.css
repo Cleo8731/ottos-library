@@ -336,7 +336,7 @@
 }
 
 .tool:hover {
-  background: var(--blue-wash);
+  background: var(--hover-button);
 }
 
 .switch {
@@ -351,6 +351,11 @@
   font: inherit;
   font-size: var(--fs-2);
   cursor: pointer;
+}
+
+.switch:hover:not(:disabled) {
+  border-color: var(--blue-edge);
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
 }
 
 .switch-track {
@@ -1232,7 +1237,7 @@ select.reader-course-choice {
 
 .note-figure-ask:hover,
 .note-figure.is-asking .note-figure-ask {
-  background: color-mix(in srgb, currentColor 12%, transparent);
+  background: color-mix(in srgb, currentColor 18%, transparent);
 }
 
 .note-figure-dismiss:hover {
@@ -1658,6 +1663,7 @@ select.reader-course-choice {
 }
 
 .lib-sides button:hover {
+  background: var(--hover-lift);
   color: var(--ink);
 }
 
@@ -2009,7 +2015,7 @@ select.reader-course-choice {
 }
 
 /* A course that needs the user: the whole line takes the colour of the course's notifications, blue for an ask and red for
-   something that went wrong. Under the pointer the line gains the banner's edge. */
+   something that went wrong. Under the pointer the line gains the banner's edge, and on a dark page it gets lighter too. */
 .lib-course-line[data-waits="yes"] {
   background: var(--blue-wash);
 }
@@ -2019,10 +2025,12 @@ select.reader-course-choice {
 }
 
 .lib-course-line[data-waits="yes"]:hover {
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
   box-shadow: inset 0 0 0 1px var(--blue-edge);
 }
 
 .lib-course-line[data-waits="trouble"]:hover {
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
   box-shadow: inset 0 0 0 1px var(--bad-edge);
 }
 
@@ -2157,7 +2165,7 @@ select.reader-course-choice {
 }
 
 .lib-menu button:is(:hover, :focus-visible) {
-  background: var(--lib-chosen);
+  background: var(--hover);
 }
 
 /* ---- A course's contents ---- */
@@ -2191,6 +2199,10 @@ select.reader-course-choice {
 .lib-note-row.chosen,
 .lib-note-row.chosen:has(> .tree-row-button:hover) {
   background: var(--lib-chosen);
+}
+
+.lib-note-row.chosen:has(> .tree-row-button:hover) {
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
 }
 
 .lib-note-row.chosen .name {
@@ -2230,7 +2242,7 @@ select.reader-course-choice {
 
 .lib-mini:hover {
   border-color: var(--hair-strong);
-  background: var(--hover);
+  background: linear-gradient(var(--hover), var(--hover)), var(--pop);
 }
 
 /* ---- A page across the Library: a course's page, Create new course ---- */

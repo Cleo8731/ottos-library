@@ -13,6 +13,7 @@
 // The text has no backticks or dollar-brace sequences, so it can sit in a template literal.
 import { LURE_KIND_LABELS, LURE_KINDS, QUESTION_KINDS_BY_DEPTH } from "../../shared/lesson.ts";
 import type { LinkedShell, LinkedSummary, PastQuestion, ReviewWriterInput } from "../../shared/review.ts";
+import { knownIdeasSection } from "../teach/course-ideas.ts";
 import { learnerLines } from "../teach/learner-context.ts";
 import { noteSection } from "../teach/prompt.ts";
 import type { NoteContext } from "../teach/lesson-shape.ts";
@@ -35,7 +36,8 @@ export const REVIEW_WRITER_BRIEF = `You are the question writer in a personal st
 ## What you work from
 - The concept's note, and the notes it builds on. Each is shown with its unusable claims already removed. A sentence that a saved source (or a computation, or reasoning from other claims) backs ends with an anchor such as ⟦c3⟧; the anchor names the claim the sentence states. A sentence with no anchor is the note writer's own explanation, link or example.
 - Other notes linked to the concept, either in full or as a short summary (title, main statement and traps line), and sometimes a linked concept whose note is not written yet, given by its idea only. They are material for wrong options from near neighbours. Only a note shown in full can be cited, and only by the anchors you see.
-- The concept's finished lesson, when there is one: its win (what it said the user would be able to do) and how it taught the concept (what it explained and showed how to do). They tell you what the user was taught, and are never a source of facts.
+- The concept's finished lesson, when there is one, as the user read it. It tells you what the user was taught, and is never a source of facts. When there is none, the request says how the user came to know the concept.
+- The course's other ideas, in two lists: the ones the user has learned, and the ones they have not learned yet.
 - The user's last questions on this concept, and the latest conversation's findings about it, when there are any. They are background only, never a source of facts: no line of yours may cite them.
 - When the user reported that the answer key of the question this one replaces was wrong, that question, its key and the user's words. They are background only: the key was reported as wrong, so check what the concept's notes really say before you write the key, and never reuse the dropped question's key or wording. No line of yours may cite them.
 - About me and what the user wants from the course, when they have written them. They are the user's own words, for framing only (the setting and the examples), and for how they like things explained.
@@ -43,6 +45,7 @@ export const REVIEW_WRITER_BRIEF = `You are the question writer in a personal st
 
 ## What a Review question is
 - Ask about what the user was taught, at the depth given: the lesson's win and what it showed. A note can hold more than the lesson taught, and an earlier question may have asked too much; neither shows that a method was taught. With no lesson, keep to the note's main idea and the course's reason for its depth. Every wrong option can be ruled out with the idea being asked about.
+- The user can read all of the question with what they have. Each term, notation, given and picture label in it is something they were taught (in the finished lesson, the notes it builds on, or an idea listed as learned) or is explained in the question where it stands. The note alone does not show that: it can have been written again after the lesson, and it has its own names for its examples, its steps and the parts of its arguments. A user with no lesson has been shown none of those: use the terms people commonly use for the idea, and give in the question whatever else it needs. The question stands on its own, so it never points to the lesson or the note.
 - Do not write a near-copy of the last questions.
 - When the latest conversation found a mistake, or the user missed one of the lesson's practice questions, a question that checks that mistake from a new side is often the most useful, if it fits the idea naturally.
 - The format is one of: pick (choose one), select_all (choose all that apply), order (put steps in order), or match (pair each item on the left with exactly one on the right). Pick the format that suits the idea. Never change format only for variety. Use order only for ideas with a real sequence (steps, stages), and match only for ideas made of pairs.
@@ -63,7 +66,7 @@ A Review sitting asks many questions one after the next, and the user answers ea
 - Tools: the question never needs a calculator, paper or a spreadsheet, and never asks the user to use one.
 - Arithmetic: only what is done in the head, at most three easy steps on round numbers (such as 20 × 30, or a quarter of 80). When the idea rests on a heavier figure (a power, a root, a long division), give that figure in the stem, or ask for the set-up, the direction of the change or the first wrong step instead of the final number. A wrong option is told from the key by the idea, never only by arithmetic too heavy for the head.
 - A skill that is a long calculation (a long table to fill in) is left to the app's Practice mode, where the user has room to work. Review asks for its idea: which figure goes where, which step comes next, which way the answer moves.
-- Length: aim for about ${REVIEW_QUESTION_TARGET_WORDS} words across the stem and the options together (the items, steps or pairs of the other formats), and never write more than ${REVIEW_QUESTION_MAX_WORDS}. Code counts them, a word being anything between spaces, and refuses a longer question. Keep the setting short, with only the facts the answer depends on. An option states its answer; it carries a reason only when the reason is what the question tests.
+- Length: aim for about ${REVIEW_QUESTION_TARGET_WORDS} words across the stem and the options together (the items, steps or pairs of the other formats), and never write more than ${REVIEW_QUESTION_MAX_WORDS}. Code counts them, a word being anything between spaces, and refuses a longer question. Keep the setting short, with only the facts the answer depends on: when a number, a formula or a detail can go and the answer stays the same, take it out, unless telling what matters from what does not is what the question tests. An option states its answer; it carries a reason only when the reason is what the question tests.
 
 ## Where the answer key comes from, and what is cited
 - The setting, examples and wrong options need no citation; the reason the key is right does.
@@ -122,6 +125,14 @@ function lensLines(lenses: NonNullable<ReviewWriterInput["lenses"]>): string[] {
   ];
 }
 
+/** What the writer is told of a user who finished no lesson on the concept, by how they came to know it. */
+const KNOWN_FROM: Record<NonNullable<ReviewWriterInput["knownFrom"]>, string> = {
+  studied: "They marked it as studied before, so they learned it elsewhere, and they may never have read this note.",
+  class: "Their class covered it, so they learned it there, and they may never have read this note.",
+  split: "They know it from an earlier, wider note it was split out of, and they may never have read this one.",
+  work: "They know it from work they did on it, and they may never have read this note.",
+};
+
 /** The request for one concept: what code gathered, laid out for the writer. */
 export function reviewWriterPrompt(input: ReviewWriterInput, figures: FigureChoices = NO_FIGURES): string {
   const asContext = (n: ReviewWriterInput["concept"]): NoteContext => n;
@@ -136,9 +147,13 @@ export function reviewWriterPrompt(input: ReviewWriterInput, figures: FigureChoi
   const lesson = input.justTaught;
   if (lesson !== undefined) {
     parts.push("", "THE CONCEPT'S FINISHED LESSON (what the user was taught; never a source of facts)");
-    if (lesson.win !== undefined) parts.push(`Its win: ${lesson.win}`);
-    parts.push(`How it taught the concept: ${lesson.taught}`);
-  }
+    if (lesson.text !== undefined) parts.push("The lesson as the user read it, without its pictures and its answers:", "", lesson.text);
+    else {
+      if (lesson.win !== undefined) parts.push(`Its win: ${lesson.win}`);
+      parts.push(`How it taught the concept: ${lesson.taught}`);
+    }
+  } else parts.push("", "THE USER HAD NO LESSON ON THIS CONCEPT", input.knownFrom === undefined ? "They may never have read this note." : KNOWN_FROM[input.knownFrom]);
+  parts.push(...knownIdeasSection(input.ideas));
   if (input.history.length > 0) {
     parts.push("", "THE USER'S LAST QUESTIONS ON THIS CONCEPT (latest first; background, never a source of facts)");
     input.history.forEach((p, i) => parts.push("", pastSection(p, i + 1)));

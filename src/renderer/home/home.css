@@ -378,13 +378,14 @@
     border-color var(--dur) var(--ease);
 }
 
-/* A schedule's card answers the pointer as a Practice skill card does: its edge turns blue, and it darkens while pressed. */
+/* A schedule's card answers the pointer as a Practice skill card does: its edge turns blue, on a dark page it gets lighter, and it changes again while pressed. */
 .progress-line:is(:hover, :focus-visible) {
   border-color: var(--blue-edge);
+  background-image: linear-gradient(var(--hover-lift), var(--hover-lift));
 }
 
 .progress-line:active {
-  background: var(--hover);
+  background-color: var(--hover);
 }
 
 .progress-name {

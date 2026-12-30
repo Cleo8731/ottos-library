@@ -22,6 +22,7 @@ import { defineShape } from "../calls/output-shape.ts";
 import { buildLesson, checkLesson, lessonBlockSchema, lessonBlockSchemaWithCode, lessonSchema } from "../teach/lesson-shape.ts";
 import { openCodeTool, withCodeRules, type CodeRuns } from "../containers/code-tool.ts";
 import { learnerLines } from "../teach/learner-context.ts";
+import { alsoUsesField, alsoUsesProblems, knownIdeasSection } from "../teach/course-ideas.ts";
 import { noteSection } from "../teach/prompt.ts";
 import { SKILL_HARD_RULES, SKILL_LAYOUT, SKILL_QUESTIONS } from "../teach/skill.ts";
 import { closeRows, openDifficulties } from "./difficulties.ts";
@@ -53,6 +54,7 @@ function reteachSchemaFor(withChecked: boolean) {
   });
   return z.object({
     units: z.array(unit).min(1).describe("One unit for each cause, in the order the user should read them (a prerequisite before what builds on it)."),
+    alsoUses: alsoUsesField("the re-teach"),
   });
 }
 
@@ -68,7 +70,7 @@ export interface ReteachContext extends ConversationContext {
 }
 
 /** The problems code finds in what the Teacher wrote: one unit for each cause, and each unit's blocks checked as a lesson's are (the lesson's 60-block guard included; no count of questions). */
-export function checkReteach(out: ReteachOutput, ctx: Pick<ReteachContext, "causes" | "notes">, codeRuns?: CodeRuns): string[] {
+export function checkReteach(out: ReteachOutput, ctx: Pick<ReteachContext, "causes" | "notes" | "ideas">, codeRuns?: CodeRuns): string[] {
   const problems: string[] = [];
   const counts = new Map<number, number>();
   out.units.forEach((u, i) => {
@@ -80,10 +82,13 @@ export function checkReteach(out: ReteachOutput, ctx: Pick<ReteachContext, "caus
     const n = counts.get(i + 1) ?? 0;
     if (n !== 1) problems.push(`units: cause ${i + 1} has ${n} units; write exactly one unit for each cause`);
   });
+  // A unit may teach a cause's concept the user has not learned yet: that is what the re-teach is for.
+  const taught = new Set(ctx.causes.map((c) => c.noteId));
+  problems.push(...alsoUsesProblems(out.alsoUses?.filter((id) => !taught.has(id)), ctx.ideas, "the re-teach"));
   return problems;
 }
 
-export function reteachShape(ctx: Pick<ReteachContext, "causes" | "notes">, onProblems?: (problems: string[]) => void, codeRuns?: CodeRuns) {
+export function reteachShape(ctx: Pick<ReteachContext, "causes" | "notes" | "ideas">, onProblems?: (problems: string[]) => void, codeRuns?: CodeRuns) {
   return defineShape({
     name: "write_reteach",
     description: "Give the finished re-teach: one unit for each cause, each a short lesson. Call it once, when it is complete.",
@@ -114,6 +119,7 @@ export const RETEACH_BRIEF = `You are the Teacher in a personal study app. The u
 - The unit is a lesson in the app's lesson format (see the rules below), short and finishable quickly, with one clear win said in a sentence ("You will be able to ..."). A repeated miss is taught another way.
 - A unit's questions may use what the unit teaches and also what the conversation found the user knows and can build from.
 - A unit may have practice questions where you judge they help, and none are required. The learner gets up to three tries, their feedback shows once a question is done, and nothing is recorded: they are help, not a test. How many to write is your judgement; the lesson's count of two to seven does not apply here. A unit with no question is fine.
+- An idea the request lists as not learned yet is not the user's to use, its terms and its notation included, even where a note uses it: leave it out, or explain the little the unit needs of it. When it is a cause's own concept, the unit teaches it.
 - Order the units so that a prerequisite comes before what builds on it.
 - Do not talk about "the conversation" or "the assessment" or "your ticked rows" in the unit; teach the idea.
 
@@ -139,6 +145,7 @@ export const PRACTICE_RETEACH_BRIEF = RETEACH_BRIEF.replace(
 
 const WHAT_TO_WRITE = `## What to write in each field
 - units: one for each cause. In each: cause (its number), win (one sentence, "You will be able to ..."), goalLine (one line tying the concept to what the user wants from the course when the tie is real, otherwise an empty string), taught (a short record for later teaching: what the unit explained and showed how to do, saying what was given and what was found from it, then the example in a few words; a record, never a source), and blocks (the unit, in order; kinds: heading, text with an optional role and title, example, reveal, question, excerpt).
+- alsoUses: the ids of the course's other ideas a reader must know to follow the units and answer their questions, from the lists in the request. An idea a unit itself explains where it uses it does not count.
 `;
 
 export const RETEACH_SYSTEM = `${RETEACH_BRIEF}${SKILL_HARD_RULES}${SKILL_LAYOUT}${SKILL_QUESTIONS}${WHAT_TO_WRITE}`;
@@ -173,6 +180,7 @@ export function reteachPrompt(ctx: ReteachContext, turnsSoFar: ReturnType<typeof
     for (const a of e.assessments) parts.push(`An earlier conversation (${a.day}) found: ${a.text}`);
     for (const r of e.reteaches) parts.push(`An earlier re-teach (${r.day}), in full:\n${r.text}`);
   }
+  parts.push(...knownIdeasSection(ctx.ideas));
   parts.push("", "ABOUT THE USER", ...learnerLines(ctx.learner, "user", ", so leave goalLine empty"));
   parts.push("", "THE CONVERSATION", turnsSoFar.length === 0 ? "The user pressed \"Teach me now\" before any turn was answered." : "");
   for (const t of turnsSoFar) parts.push("", turnSection(t));

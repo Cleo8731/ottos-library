@@ -17,7 +17,7 @@ import { outOfDateQuestions } from "../src/core/review/freshness.ts";
 import { assessmentOf, assessmentsAbout, checkCauses, checkTurn, latestAssessment, PRACTICE_PROBE_BRIEF, PROBE_BRIEF, replyFits, turnSection, turnsOf, type ConversationContext, type StoredQuestion, type StoredTurn } from "../src/core/review/probe.ts";
 import { taughtToday, dayPlanFor } from "../src/core/review/plan.ts";
 import { QuestionQueue } from "../src/core/review/queue.ts";
-import { RETEACH_SYSTEM, reteachOf } from "../src/core/review/reteach.ts";
+import { checkReteach, RETEACH_SYSTEM, reteachOf } from "../src/core/review/reteach.ts";
 import { ReviewSessions } from "../src/core/review/session.ts";
 import { currentReviewQuestion } from "../src/core/review/question-store.ts";
 import { noteHash } from "../src/core/teach/claims-io.ts";
@@ -272,6 +272,7 @@ test("Continue with rows ticked starts the conversation: each turn is saved as i
     assert.match(first, /THE NOTE OF A TICKED CONCEPT: Binary search/);
     assert.match(first, /A NOTE A TICKED CONCEPT BUILDS ON: Array/);
     assert.match(first, /this is your first turn/);
+    assert.match(first, /THE COURSE'S IDEAS THE USER HAS NOT LEARNED YET/, "the Teacher knows what is not taught yet");
     // The explanation was shown as it was written.
     const writing = w.seen.map((s) => JSON.parse(s) as ReviewView).flatMap((v) => (v.kind === "conversation" && v.conversation.now.state === "writing" ? [v.conversation.now.text] : []));
     assert.ok(writing.some((t) => t.startsWith("Binary search needs")), "the explanation so far reached the window");
@@ -467,6 +468,21 @@ test("a turn is checked: one right option, an idea behind each wrong one, citati
   assert.match(checkTurn(parse(writtenTurn()), ctx, "assess").join("\n"), /give the assessment now/);
   assert.match(checkTurn(parse({ explanation: "", citations: [], next: { type: "go_on" } }), ctx, "turn").join("\n"), /must have an explanation/);
   assert.deepEqual(checkTurn(parse({ ...writtenTurn(), explanation: "Look at arr[1] and x = [1]." }), ctx, "turn"), [], "an index in code is not taken for a citation mark");
+});
+
+test("a turn or a re-teach that needs an idea not learned yet is sent back; an assessment names none, and a cause's own concept may be taught", () => {
+  const ideas = { about: ["cd-05"], learned: [{ id: "cd-01", title: "Array" }], unlearned: [{ id: "cd-07", title: "Bit tricks" }] };
+  const ctx = { ...checkContext(), notes: new Map() as ConversationContext["notes"], ideas };
+  const turn = (alsoUses?: string[]): string => checkTurn({ ...writtenTurn(), citations: [], alsoUses } as unknown as Parameters<typeof checkTurn>[0], ctx, "turn").join("\n");
+  assert.equal(turn(["cd-01"]), "");
+  assert.match(turn(["cd-07"]), /the turn needs "Bit tricks" \(cd-07\), which the user has not learned yet/);
+  assert.match(turn(), /name, by id/);
+  const assessment = { explanation: "", citations: [], next: { type: "assessment", causes: [asCause({ covers: ["cd-05", "cd-09"] })] } };
+  assert.doesNotMatch(checkTurn(assessment as unknown as Parameters<typeof checkTurn>[0], ctx, "assess").join("\n"), /alsoUses/);
+
+  const reteach = (cause: string): string => checkReteach({ units: [], alsoUses: ["cd-07"] } as unknown as Parameters<typeof checkReteach>[0], { causes: [{ noteId: cause }], notes: new Map(), ideas } as unknown as Parameters<typeof checkReteach>[1]).join("\n");
+  assert.match(reteach("cd-05"), /the re-teach needs "Bit tricks"/);
+  assert.doesNotMatch(reteach("cd-07"), /alsoUses/);
 });
 
 test("a refused assessment goes back to the Teacher once with each problem; its second try is kept", async () => {
